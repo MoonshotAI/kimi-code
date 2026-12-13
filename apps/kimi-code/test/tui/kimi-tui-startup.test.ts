@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
@@ -14,12 +14,13 @@ import {
   type ManagedWorkspace,
   type WorktreeListing,
   type WorktreeRemovalCheck,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-oauth';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { BannerProvider } from '#/tui/banner/banner-provider';
 import { readBannerDisplayState } from '#/tui/banner/state';
@@ -321,7 +322,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
 
 function existingDir(name: string): string {
   const base = mkdtempSync(join(tmpdir(), 'kimi-tui-resume-'));
-  onTestFinished(() => rmSync(base, { recursive: true, force: true }));
+  onTestFinished(() => removeDirectory(base));
   const dir = join(base, name);
   mkdirSync(dir, { recursive: true });
   return dir;
@@ -580,8 +581,7 @@ describe('KimiTUI startup', () => {
 
   it('reports the legacy survey setting migration and applies the migrated value', async () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'kimi-tui-survey-home-'));
-    const previousHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     try {
       writeFileSync(join(homeDir, 'tui.toml'), 'disable_feedback_survey = true\n');
       const setConfig = vi.fn(async () => ({}));
@@ -615,8 +615,6 @@ describe('KimiTUI startup', () => {
         'disable_feedback_survey',
       );
     } finally {
-      if (previousHome === undefined) delete process.env['KIMI_CODE_HOME'];
-      else process.env['KIMI_CODE_HOME'] = previousHome;
       rmSync(homeDir, { recursive: true, force: true });
     }
   });
@@ -628,8 +626,7 @@ describe('KimiTUI startup', () => {
     'reports $action for the legacy survey setting migration',
     async ({ legacy, configured, action, reportedConfigured }) => {
       const homeDir = mkdtempSync(join(tmpdir(), 'kimi-tui-survey-home-'));
-      const previousHome = process.env['KIMI_CODE_HOME'];
-      process.env['KIMI_CODE_HOME'] = homeDir;
+      vi.stubEnv('KIMI_CODE_HOME', homeDir);
       try {
         writeFileSync(join(homeDir, 'tui.toml'), `disable_feedback_survey = ${String(legacy)}\n`);
         const setConfig = vi.fn(async () => ({}));
@@ -663,8 +660,6 @@ describe('KimiTUI startup', () => {
           'disable_feedback_survey',
         );
       } finally {
-        if (previousHome === undefined) delete process.env['KIMI_CODE_HOME'];
-        else process.env['KIMI_CODE_HOME'] = previousHome;
         rmSync(homeDir, { recursive: true, force: true });
       }
     },
@@ -1643,6 +1638,126 @@ describe('KimiTUI startup', () => {
       expect(session.setPermission).toHaveBeenCalledWith('auto');
     });
     expect(driver.state.appState.permissionMode).toBe('auto');
+  });
+
+  it('applies --model after picking a session from bare --session', async () => {
+    let model = 'k2';
+    const session = makeSession({
+      id: 'ses-picked',
+      getStatus: vi.fn(async () => ({
+        model,
+        thinkingEffort: 'off',
+        permission: 'manual',
+        planMode: false,
+        contextTokens: 10,
+        maxContextTokens: 100,
+        contextUsage: 0.1,
+      })),
+      setModel: vi.fn(async (alias: string) => {
+        model = alias;
+      }),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [
+        {
+          id: 'ses-picked',
+          title: 'Picked session',
+          workDir: '/tmp/proj-a',
+          updatedAt: Date.now(),
+        },
+      ]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '', model: 'backup' }));
+
+    await (driver as unknown as { initMainTui(): Promise<boolean> }).initMainTui();
+    expect(driver.state.startupState).toBe('picker');
+    await (driver as unknown as { bootstrapFromPicker(): Promise<void> }).bootstrapFromPicker();
+
+    const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    picker.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(session.setModel).toHaveBeenCalledWith('backup');
+    });
+    await vi.waitFor(() => {
+      expect(driver.state.appState.model).toBe('backup');
+    });
+  });
+
+  it('does not show the unavailable model warning when -m overrides the model of a session picked from bare --session', async () => {
+    let warning: string | undefined =
+      'Session model "removed-model" is not configured in config.toml. Use /model to select an available model.';
+    const session = makeSession({
+      id: 'ses-picked',
+      setModel: vi.fn(async () => {
+        warning = undefined;
+      }),
+      getResumeState: vi.fn(() => Object.assign(createResumeState(), { warning })),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [
+        {
+          id: 'ses-picked',
+          title: 'Picked session',
+          workDir: '/tmp/proj-a',
+          updatedAt: Date.now(),
+        },
+      ]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '', model: 'backup' }));
+
+    await (driver as unknown as { initMainTui(): Promise<boolean> }).initMainTui();
+    await (driver as unknown as { bootstrapFromPicker(): Promise<void> }).bootstrapFromPicker();
+
+    const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    picker.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.sessionId).toBe('ses-picked');
+    });
+    expect(session.setModel).toHaveBeenCalledWith('backup');
+    const transcript = driver.state.transcriptContainer
+      .render(120)
+      .join('\n')
+      .replaceAll(/\u001B\[[0-9;]*m/g, '');
+    expect(transcript).not.toContain('is not configured in config.toml');
+  });
+
+  it('shows why -m was rejected after picking a session from bare --session', async () => {
+    const session = makeSession({
+      id: 'ses-picked',
+      setModel: vi.fn(async () => {
+        throw new Error('Model "missing-model" is not configured.');
+      }),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [
+        {
+          id: 'ses-picked',
+          title: 'Picked session',
+          workDir: '/tmp/proj-a',
+          updatedAt: Date.now(),
+        },
+      ]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '', model: 'missing-model' }));
+
+    await (driver as unknown as { initMainTui(): Promise<boolean> }).initMainTui();
+    await (driver as unknown as { bootstrapFromPicker(): Promise<void> }).bootstrapFromPicker();
+
+    const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    picker.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.sessionId).toBe('ses-picked');
+    });
+    await vi.waitFor(() => {
+      const transcript = driver.state.transcriptContainer
+        .render(120)
+        .join('\n')
+        .replaceAll(/\u001B\[[0-9;]*m/g, '');
+      expect(transcript).toContain('Model "missing-model" is not configured.');
+    });
   });
 
   it('skips setPlanMode after picking a session already in plan mode', async () => {
@@ -3098,7 +3213,6 @@ describe('KimiTUI startup', () => {
     vi.stubEnv('TMUX', '');
     tuiModePromptState.settled = false;
     onTestFinished(() => {
-      vi.unstubAllEnvs();
       tuiModePromptState.settled = true;
     });
   }
@@ -4073,7 +4187,6 @@ describe('KimiTUI startup', () => {
       availableModels: {},
       availableProviders: {},
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'managed:kimi-code' });
   });
 
   it('clears the config-derived model when logging out without an active session', async () => {
@@ -4165,7 +4278,7 @@ describe('KimiTUI startup', () => {
       sessionId: 'ses-1',
       model: 'k2',
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai' });
+    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai', trigger: 'user' });
   });
 
   it('clears managed workspace state when logging out managed OAuth while another provider is active', async () => {
@@ -4727,9 +4840,8 @@ describe('KimiTUI startup', () => {
   });
 
   it('writes display state after rendering a once banner', async () => {
-    const originalEnv = { ...process.env };
     const dir = mkdtempSync(join(tmpdir(), 'kimi-startup-banner-'));
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
 
     try {
       const banner = {
@@ -4775,15 +4887,13 @@ describe('KimiTUI startup', () => {
 
       loadSpy.mockRestore();
     } finally {
-      process.env = { ...originalEnv };
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('does not write display state for an always banner', async () => {
-    const originalEnv = { ...process.env };
     const dir = mkdtempSync(join(tmpdir(), 'kimi-startup-banner-'));
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
 
     try {
       const banner = {
@@ -4818,7 +4928,6 @@ describe('KimiTUI startup', () => {
 
       loadSpy.mockRestore();
     } finally {
-      process.env = { ...originalEnv };
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -5002,23 +5111,15 @@ describe('survey telemetry gate wiring', () => {
 
   it('treats the runtime config opt-out as telemetry-disabled', () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', '');
-    try {
-      expect(
-        surveyGateTelemetryDisabled({ ...makeStartupInput(), telemetryDisabled: true }),
-      ).toBe(true);
-      expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(
+      surveyGateTelemetryDisabled({ ...makeStartupInput(), telemetryDisabled: true }),
+    ).toBe(true);
+    expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(false);
   });
 
   it('treats the env kill switch as telemetry-disabled', () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', '1');
-    try {
-      expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(true);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(true);
   });
 });
 
@@ -5035,9 +5136,7 @@ describe('KimiTUI resume location and sessions tabs', () => {
 
   function tempDir(prefix: string): string {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-    onTestFinished(() => {
-      rmSync(dir, { recursive: true, force: true });
-    });
+    onTestFinished(() => removeDirectory(dir));
     return dir;
   }
 
@@ -5282,9 +5381,7 @@ describe('KimiTUI work location', () => {
 
   function tempDir(prefix: string): string {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-    onTestFinished(() => {
-      rmSync(dir, { recursive: true, force: true });
-    });
+    onTestFinished(() => removeDirectory(dir));
     return dir;
   }
 
@@ -5422,9 +5519,6 @@ describe('KimiTUI work location', () => {
 
   it('reloads input history when switching working directories', async () => {
     vi.stubEnv('KIMI_CODE_HOME', tempDir('kimi-location-home-'));
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
     const projectA = tempDir('kimi-location-a-');
     const projectB = tempDir('kimi-location-b-');
     await appendInputHistory(getInputHistoryFile(projectA), { content: 'typed in A' });
@@ -5792,9 +5886,9 @@ describe('KimiTUI work location', () => {
       listWorktrees.mockImplementation(async (cwd: string): Promise<WorktreeListing> => ({
         repoRoot: project,
         currentCheckoutRoot:
-          cwd === managed || cwd.startsWith(`${managed}/`)
+          cwd === managed || cwd.startsWith(`${managed}${sep}`)
             ? managed
-            : cwd === external || cwd.startsWith(`${external}/`)
+            : cwd === external || cwd.startsWith(`${external}${sep}`)
               ? external
               : project,
         bare: false,
@@ -6054,8 +6148,9 @@ describe('KimiTUI work location', () => {
       panel.handleInput(ENTER);
 
       await vi.waitFor(() => {
-        expect(driver.state.appState.workDir).toBe(worktree);
+        expect(transcriptText(driver)).toContain('Now working in worktree fix-login');
       });
+      expect(driver.state.appState.workDir).toBe(worktree);
       expect(harness.createSession).toHaveBeenLastCalledWith(
         expect.objectContaining({ workDir: worktree, environmentId: 'local' }),
       );
@@ -7145,6 +7240,14 @@ describe('KimiTUI work location', () => {
 });
 
 describe('OSC 7577 program resume lifecycle', () => {
+  beforeEach(() => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+    onTestFinished(() => {
+      Object.defineProperty(process, 'platform', platform);
+    });
+  });
+
   const TEST_OSC_TOKEN = 'tui-osc-token';
 
   type Osc7577Event =

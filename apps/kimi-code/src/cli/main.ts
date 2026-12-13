@@ -10,6 +10,7 @@ import {
   type TelemetryClient,
 } from '@moonshot-ai/kimi-code-sdk';
 import {
+  flushTelemetry,
   installCrashHandlers,
   setTelemetryContext,
   shutdownTelemetry,
@@ -20,9 +21,7 @@ import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
 
 import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
 import { runHeadlessMigrate, type MigrateCommandOptions } from '#/migration/index';
-import { installMinidbTextBuildWorker } from '#/native/minidb-worker';
 import { installNativeModuleHook } from '#/native/module-hook';
-import { installKapSearchWorker } from '#/native/search-worker';
 import { cleanupStaleNativeCacheForCurrent } from '#/native/native-assets';
 import { runNativeAssetSmokeIfRequested } from '#/native/smoke';
 import { startupTrace } from '#/utils/startup-trace';
@@ -128,6 +127,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
   const harness = createKimiHarness({
     homeDir: telemetryBootstrap.homeDir,
@@ -189,22 +189,6 @@ function bootstrap(): void {
   const programResumeToken = takeProgramResumeToken(process.env);
   installGlobalProxyDispatcher();
   installNativeModuleHook();
-  const workerInstall = installMinidbTextBuildWorker();
-  startupTrace(
-    workerInstall.status === 'installed'
-      ? `minidb-worker:installed basename=${workerInstall.basename} sha256=${workerInstall.assetSha256}`
-      : workerInstall.status === 'failed'
-        ? `minidb-worker:failed code=${workerInstall.errorCode} sha256=${workerInstall.assetSha256 ?? 'unknown'}`
-        : `minidb-worker:${workerInstall.status}`,
-  );
-  const searchWorkerInstall = installKapSearchWorker();
-  startupTrace(
-    searchWorkerInstall.status === 'installed'
-      ? `search-worker:installed basename=${searchWorkerInstall.basename} sha256=${searchWorkerInstall.assetSha256}`
-      : searchWorkerInstall.status === 'failed'
-        ? `search-worker:failed code=${searchWorkerInstall.errorCode} sha256=${searchWorkerInstall.assetSha256 ?? 'unknown'}`
-        : `search-worker:${searchWorkerInstall.status}`,
-  );
   if (runNativeAssetSmokeIfRequested()) return;
 
   queueMicrotask(() => {

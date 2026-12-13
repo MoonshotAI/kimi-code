@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 import { TEST_GIT_CONFIG } from '#/fixtures/env';
+import { UNUSUAL_PATH_PART } from '#/fixtures/home';
 import { FAKE_MCP_SERVER } from '#/fixtures/mcp';
 import { NETWORK_GUARD_PRELOAD } from '#/fixtures/network';
 import { repoPath } from '#/fixtures/repo';
@@ -33,7 +34,7 @@ function outcomeOf(target: EventTarget): Promise<string> {
 
 it('runs under jsdom with the isolated home and the files testkit ships', () => {
   expect(globalThis).toHaveProperty('document');
-  expect(basename(process.env['HOME'] ?? '')).toMatch(/^testkit-process-/);
+  expect(basename(process.env['HOME'] ?? '').startsWith(`testkit-process${UNUSUAL_PATH_PART}-`)).toBe(true);
   expect(existsSync(TEST_GIT_CONFIG)).toBe(true);
   expect(existsSync(FAKE_MCP_SERVER)).toBe(true);
   expect(existsSync(fileURLToPath(NETWORK_GUARD_PRELOAD))).toBe(true);

@@ -21,7 +21,6 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const scope of scopes) scope.stop();
-  vi.unstubAllGlobals();
 });
 
 function pointer(type: string, x: number, y = 0, pointerId = 1) {

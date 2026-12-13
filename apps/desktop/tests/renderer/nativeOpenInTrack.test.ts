@@ -1,12 +1,46 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openInNativeApp, openTextFileInNative } from '../../src/renderer/lib/nativeOpenIn';
+import { canOpenDirectoryInNative, openDirectoryInNative, openInNativeApp, openTextFileInNative } from '../../src/renderer/lib/nativeOpenIn';
+
+const platform = vi.hoisted(() => ({ current: 'unknown' }));
+
+vi.mock('@moonshot-ai/app-core/lib', () => ({
+  get isMacosDesktop() { return platform.current === 'darwin'; },
+  get isWindowsDesktop() { return platform.current === 'win32'; },
+  get isLinuxDesktop() { return platform.current === 'linux'; },
+}));
 
 const globalRef = globalThis as { window?: unknown };
 const originalWindow = globalRef.window;
 
 afterEach(() => {
+  platform.current = 'unknown';
   if (originalWindow === undefined) delete globalRef.window;
   else globalRef.window = originalWindow;
+});
+
+describe('openDirectoryInNative', () => {
+  it.each([
+    ['darwin', 'finder'],
+    ['win32', 'explorer'],
+    ['linux', 'file-manager'],
+  ])('opens a directory on %s with %s', async (current, appId) => {
+    platform.current = current;
+    const openInApp = vi.fn(async () => ({ ok: true }));
+    bridgeWithTrack(openInApp);
+
+    expect(canOpenDirectoryInNative()).toBe(true);
+    expect(await openDirectoryInNative('/work/dir')).toBe(true);
+    expect(openInApp).toHaveBeenCalledExactlyOnceWith(appId, '/work/dir');
+  });
+
+  it('cannot open a directory on an unknown platform', async () => {
+    const openInApp = vi.fn(async () => ({ ok: true }));
+    bridgeWithTrack(openInApp);
+
+    expect(canOpenDirectoryInNative()).toBe(false);
+    expect(await openDirectoryInNative('/work/dir')).toBe(false);
+    expect(openInApp).not.toHaveBeenCalled();
+  });
 });
 
 function bridgeWithTrack(openInApp: () => Promise<{ ok: boolean; error?: string }>) {

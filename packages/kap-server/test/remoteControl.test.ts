@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import {
   createKimiDeviceId,
   FileTokenStorage,
-  KIMI_CODE_PLATFORM,
   KIMI_CODE_PROVIDER_NAME,
   resolveKimiTokenStorageName,
   type TokenInfo,
@@ -25,7 +24,8 @@ import {
   startRemoteControlRelay,
   type RelayDevice,
 } from '@moonshot-ai/testkit/services';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { holdTimeout } from '@moonshot-ai/testkit/vitest/timers';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import { registerOAuthRoutes } from '../src/routes/oauth';
@@ -125,10 +125,6 @@ describe('server-v2 /api/v1/remote-control', () => {
   afterAll(async () => {
     if (server !== undefined) await server.close();
     if (home !== undefined) await rm(home, { recursive: true, force: true });
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   async function postRemoteControl(enabled: boolean): Promise<Envelope<RemoteControlStatusWire>> {
@@ -495,22 +491,41 @@ describe('server-v2 /api/v1/remote-control', () => {
       }),
     );
 
-    const startedAt = Date.now();
-    const res = await authedFetch(
-      server as RunningServer,
-      base,
-      `/api/v1/remote-control/devices/${deviceId}/deactivate`,
-      { method: 'POST' },
-    );
-    const elapsed = Date.now() - startedAt;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const startedAt = Date.now();
+      let poll = holdTimeout(100);
+      const pending = authedFetch(
+        server as RunningServer,
+        base,
+        `/api/v1/remote-control/devices/${deviceId}/deactivate`,
+        { method: 'POST' },
+      );
+      const nextStep = (): Promise<'polled' | 'answered'> =>
+        Promise.race([poll.scheduled.then(() => 'polled' as const), pending.then(() => 'answered' as const)]);
+      for (let waited = 100; waited <= 5_000; waited += 100) {
+        expect(await nextStep()).toBe('polled');
+        const due = poll;
+        poll = holdTimeout(100);
+        vi.setSystemTime(startedAt + (waited === 5_000 ? 4_999 : waited));
+        due.fire();
+      }
+      expect(await nextStep()).toBe('polled');
+      const due = poll;
+      poll = holdTimeout(100);
+      vi.setSystemTime(startedAt + 5_000);
+      due.fire();
+      expect(await nextStep()).toBe('answered');
 
-    const body = (await res.json()) as Envelope<null>;
-    expect(body.code).toBe(ErrorCode.INTERNAL_ERROR);
-    expect(body.msg).toContain('did not stop in time');
-    expect(elapsed).toBeGreaterThanOrEqual(4900);
-    await rm(remoteControlLockPath(home as string), { force: true });
-    cloud.verify();
-    await cloud.close();
+      const body = (await (await pending).json()) as Envelope<null>;
+      expect(body.code).toBe(ErrorCode.INTERNAL_ERROR);
+      expect(body.msg).toContain('did not stop in time');
+    } finally {
+      vi.useRealTimers();
+      await rm(remoteControlLockPath(home as string), { force: true });
+      cloud.verify();
+      await cloud.close();
+    }
   }, 12000);
 
   it('treats the deterministic device id as local before the lock file exists', async () => {
@@ -839,7 +854,7 @@ describe('remote-control registration identity', () => {
         hostIdentity: {
           productName: 'kimi-code-cli',
           version: '9.9.9',
-          platform: KIMI_CODE_PLATFORM,
+          platform: 'kimi_code_cli',
         },
         serverVersion: '9.9.9',
         host: '127.0.0.1',
@@ -867,7 +882,6 @@ describe('remote-control registration identity', () => {
       if (cliServer !== undefined) await cliServer.close();
       await relay.close();
       await rm(cliHome, { recursive: true, force: true });
-      vi.unstubAllEnvs();
     }
   });
 });

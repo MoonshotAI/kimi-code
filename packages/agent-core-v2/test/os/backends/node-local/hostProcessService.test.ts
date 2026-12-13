@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as nativeJoin } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -153,15 +153,108 @@ describe('HostProcessService', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('redirects child stdout and stderr directly to outputFile without parent pipes', async () => {
+    const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-out-'));
+    try {
+      const outputFile = nativeJoin(dir, 'tasks', 'bash-test0000', 'output.log');
+      const probe = 'const fs=require("node:fs");console.log("out");console.error("err");console.log(JSON.stringify({file:fs.fstatSync(1).isFile(),fifo:Boolean(fs.fstatSync(1).isFIFO?.())}))';
+      const proc = await ix.get(IHostProcessService).spawn(process.execPath, ['-e', probe], { outputFile });
+      expect(proc.outputFile).toBe(outputFile);
+      expect(await collect(proc.stdout)).toBe('');
+      expect(await proc.wait()).toBe(0);
+      await proc.dispose();
+
+      const content = await readFile(outputFile, 'utf8');
+      expect(content).toContain('out\n');
+      expect(content).toContain('err\n');
+      expect(content).toContain('{"file":true,"fifo":false}');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('sets restrictive permissions on outputFile and its parent directories', async () => {
+    const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-mode-'));
+    try {
+      const outputFile = nativeJoin(dir, 'tasks', 'bash-mode0000', 'output.log');
+      const proc = await ix.get(IHostProcessService).spawn(process.execPath, ['-e', ''], { outputFile });
+      proc.stdin.end();
+      await proc.wait();
+      await proc.dispose();
+
+      expect((await stat(outputFile)).mode & 0o777).toBe(0o600);
+      expect((await stat(nativeJoin(dir, 'tasks'))).mode & 0o777).toBe(0o700);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('does not chmod existing ancestor directories of outputFile', async () => {
+    const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-anc-'));
+    const parent = nativeJoin(dir, 'shared');
+    await mkdir(parent, { mode: 0o755 });
+    await chmod(parent, 0o755);
+    try {
+      const outputFile = nativeJoin(parent, 'nested', 'output.log');
+      const proc = await ix.get(IHostProcessService).spawn(process.execPath, ['-e', ''], { outputFile });
+      proc.stdin.end();
+      await proc.wait();
+      await proc.dispose();
+      expect((await stat(parent)).mode & 0o777).toBe(0o755);
+      expect((await stat(nativeJoin(parent, 'nested'))).mode & 0o777).toBe(0o700);
+    } finally {
+      await chmod(parent, 0o700).catch(() => {});
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects a missing command with outputFile without an unhandled rejection', async () => {
+    const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-enoent-'));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const outputFile = nativeJoin(dir, 'tasks', 'bash-enoent00', 'output.log');
+      await expect(
+        ix.get(IHostProcessService).spawn('definitely-not-a-real-command-outputfile-42', [], { outputFile }),
+      ).rejects.toMatchObject({ code: HostProcessErrorCode.SpawnFailed });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
+    const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-detach-'));
+    try {
+      const outputFile = nativeJoin(dir, 'output.log');
+      const doneFile = nativeJoin(dir, 'done');
+      const script = `setTimeout(() => { process.stdout.write("after-parent-dispose\\n"); require("node:fs").writeFileSync(${JSON.stringify(doneFile)}, "ok"); process.exit(0); }, 150)`;
+      const proc = await ix.get(IHostProcessService).spawn(process.execPath, ['-e', script], { outputFile });
+      proc.stdin.end();
+      await proc.dispose();
+      await vi.waitFor(async () => {
+        expect(await readFile(doneFile, 'utf8').catch(() => '')).toBe('ok');
+      });
+      expect(await readFile(outputFile, 'utf8')).toBe('after-parent-dispose\n');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('HostProcessService on Windows', () => {
   let savedPlatform: string;
   let spawnedCommands: string[];
+  let nativeSpawnOptions: Array<{ shell?: boolean; windowsHide?: boolean }>;
   let crossSpawnCalls: Array<{
     command: string;
     args: readonly string[];
-    options: { cwd?: string; env?: Record<string, string> };
+    options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean; detached?: boolean };
   }>;
   let crossSpawnError: (Error & { code: string }) | undefined;
   let autoSpawn: boolean;
@@ -173,6 +266,7 @@ describe('HostProcessService on Windows', () => {
     savedPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'win32' });
     spawnedCommands = [];
+    nativeSpawnOptions = [];
     crossSpawnCalls = [];
     crossSpawnError = undefined;
     autoSpawn = true;
@@ -183,7 +277,7 @@ describe('HostProcessService on Windows', () => {
       default: (
         command: string,
         args: readonly string[],
-        options: { cwd?: string; env?: Record<string, string> },
+        options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean; detached?: boolean },
       ) => {
         crossSpawnCalls.push({ command, args, options });
         if (crossSpawnError !== undefined) throw crossSpawnError;
@@ -206,8 +300,9 @@ describe('HostProcessService on Windows', () => {
         syncSpawns.push({ command, args, options });
         return { status: 0 };
       },
-      spawn: (command: string, args: readonly string[]) => {
+      spawn: (command: string, args: readonly string[], options: { shell?: boolean; windowsHide?: boolean }) => {
         spawnedCommands.push([command, ...args].join(' '));
+        if (command !== 'taskkill') nativeSpawnOptions.push(options);
         const child = Object.assign(new EventEmitter(), {
           pid: 4242,
           stdin: new PassThrough(),
@@ -247,6 +342,38 @@ describe('HostProcessService on Windows', () => {
     crossSpawnChild?.emit('exit', 1);
     proc.forceKillSync?.();
     expect(syncSpawns).toHaveLength(1);
+  });
+
+  it('reports Windows process group liveness until the child exits without probing a negative PID', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('no process group'), { code: 'ESRCH' });
+    });
+    const proc = await new WindowsHostProcessService().spawn('fake-tool');
+    try {
+      expect(proc.isProcessGroupAlive?.()).toBe(true);
+      crossSpawnChild!.emit('exit', 0);
+      expect(proc.isProcessGroupAlive?.()).toBe(false);
+      expect(kill).not.toHaveBeenCalled();
+    } finally {
+      kill.mockRestore();
+      await proc.dispose();
+    }
+  });
+
+  it.each([true, false])('preserves an explicit detached value of %s on Windows', async (detached) => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn('fake-tool', [], { detached });
+    try {
+      expect(crossSpawnCalls).toHaveLength(1);
+      expect(crossSpawnCalls[0]!.options.detached).toBe(detached);
+    } finally {
+      await proc.dispose();
+    }
   });
 
   it('stops waiting for a taskkill that never exits and terminates it', async () => {
@@ -297,6 +424,17 @@ describe('HostProcessService on Windows', () => {
     await new WindowsHostProcessService().spawn('fake-tool', [], { shell: true });
     expect(crossSpawnCalls).toEqual([]);
     expect(spawnedCommands).toEqual(['fake-tool']);
+  });
+
+  it('hides the console window by default for shell and cross-spawn launches', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const svc = new WindowsHostProcessService();
+    await svc.spawn('fake-hook', [], { shell: true });
+    await svc.spawn('fake-tool');
+    expect(nativeSpawnOptions).toEqual([expect.objectContaining({ shell: true, windowsHide: true })]);
+    expect(crossSpawnCalls.map((call) => call.options.windowsHide)).toEqual([true]);
   });
 
   it('normalizes a synchronous spawn failure into HostProcessError', async () => {

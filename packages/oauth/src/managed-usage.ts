@@ -3,16 +3,8 @@ import { z } from 'zod';
 import { fetchManagedJson, type ManagedEndpointFetchOptions } from './managed-fetch';
 import { isRecord } from './utils';
 
-const MANAGED_PREFIX = 'managed:';
-const KIMI_CODE_PLATFORM_ID = 'kimi-code';
 export const DEFAULT_KIMI_CODE_BASE_URL = 'https://api.kimi.com/coding/v1';
 export const GLOBAL_KIMI_CODE_BASE_URL = 'https://api.kimi.ai/coding/v1';
-
-export function isManagedKimiCode(providerKey?: string | null): boolean {
-  if (!providerKey) return false;
-  if (!providerKey.startsWith(MANAGED_PREFIX)) return false;
-  return providerKey.slice(MANAGED_PREFIX.length) === KIMI_CODE_PLATFORM_ID;
-}
 
 export function kimiCodeBaseUrl(): string {
   return (process.env['KIMI_CODE_BASE_URL'] ?? DEFAULT_KIMI_CODE_BASE_URL).replace(/\/+$/, '');

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { sessionsStore } from '../src/stores/sessions';
@@ -82,7 +83,7 @@ function createState({ pooledIds = [], pages, seeded = true }: SetupOptions) {
   const listSessions = vi.fn();
   for (const p of pages) listSessions.mockResolvedValueOnce(p);
   listSessions.mockResolvedValue(page([], false, null));
-  initClientApi({ listSessions } as never);
+  initClientApi(createFakeKimiWebApi({ listSessions } as never));
 
   sessionsStore().setSessions(pooledIds.map((id) => ({ id })) as never);
   const listStore = sessionListStore();
@@ -204,7 +205,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
         new DaemonApiError({ code: 40922, msg: 'mismatch', requestId: 'r' }),
       )
       .mockResolvedValueOnce(page([flatItem('fresh', { updatedAt: 700 })], false, null));
-    initClientApi({ listSessions } as never);
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
 
     await listStore.loadMoreFlatSessions();
 
@@ -221,7 +222,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
   it('non-mismatch failures surface via pushOperationFailure and reset the flag', async () => {
     const { pushOperationFailureMock, listStore } = createState({ pages: [] });
     const listSessions = vi.fn().mockRejectedValue(new Error('boom'));
-    initClientApi({ listSessions } as never);
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
 
     await listStore.loadMoreFlatSessions();
 
@@ -235,7 +236,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
     const listSessions = vi.fn().mockImplementation(
       () => new Promise<SessionsPage>((resolve) => { resolvePage = resolve; }),
     );
-    initClientApi({ listSessions } as never);
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
 
     const first = ws.loadMoreFlatSessions();
     await ws.loadMoreFlatSessions();

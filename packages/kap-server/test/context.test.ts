@@ -1,26 +1,25 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  agentContextOf,
   closeSessionById,
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   getLiveSessionById,
   IAgentLifecycleService,
   IAgentLoopService,
   IEventDispatcher,
-  ISessionTokenCountingService,
   IWireService,
   type ContextMessage,
   type IAgentScopeHandle,
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
-import { estimateTokens } from '@moonshot-ai/agent-core-v2/session/tokenCounting/tokens';
+import { estimateTextTokens as estimateTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -149,7 +148,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -547,11 +546,17 @@ describe('context routes on restored sessions and dynamic tools', () => {
     const main = await seedMainAgent(sid);
     const before = await getJson<ContextItemsResponse>(`/api/v1/sessions/${sid}/context/items`);
     const measured = before.summary.tokens.used * 3;
-    main.accessor.get(ISessionTokenCountingService).rebase(agentContextOf(main), {
-      length: main.accessor.get(IAgentLoopService).history().length,
-      tokens: measured,
-      measured: true,
-    });
+    const loop = main.accessor.get(IAgentLoopService);
+    loop.remind(
+      historyEntryFromContext({ role: 'user', content: [{ type: 'text', text: 'seed prompt' }] }),
+      historyEntryFromContext({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'seed answer' }],
+        toolCalls: [],
+        usage: { inputOther: measured - 10, output: 10, inputCacheRead: 0, inputCacheCreation: 0 },
+      }),
+    );
+    loop.flushReminders();
     await main.accessor.get(IEventDispatcher).flush();
 
     const after = await getJson<ContextItemsResponse>(`/api/v1/sessions/${sid}/context/items`);

@@ -2,14 +2,11 @@ import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { held, say, todoList } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
-import { KeyedResourceLeasePool } from '#/_base/lifecycle/keyedResource';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { appendContext } from '../../agent/contextMemory/stubs';
 import { IEventBus } from '#/app/event/eventBus';
-import { IFeatureManager } from '#/app/feature/featureManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { TodoFeature } from '#/features/todo/todoFeature';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { TODO_LIST_REMINDER_VARIANT } from '#/features/todo/todoListReminder';
@@ -151,29 +148,6 @@ describe('AgentTodoService', () => {
     }
   });
 
-  it('restores todos and resumes operations when the feature is re-provided after restore', async () => {
-    await ctx.get(IAgentTodoService).replace([{ title: 'kept', status: 'in_progress' }]);
-
-    await ctx.get(IFeatureManager).unprovideUnit('todo');
-    expect(() => ctx.get(IAgentTodoService)).toThrow("unknown service 'agentTodoService'");
-
-    ctx.get(IFeatureManager).provideUnit(TodoFeature);
-
-    const revived = await vi.waitFor(() => {
-      const service = ctx.get(IAgentTodoService);
-      expect(service.get()).toEqual([{ title: 'kept', status: 'in_progress' }]);
-      return service;
-    });
-    await revived.replace([
-      { title: 'kept', status: 'done' },
-      { title: 'added', status: 'pending' },
-    ]);
-    expect(revived.get()).toEqual([
-      { title: 'kept', status: 'done' },
-      { title: 'added', status: 'pending' },
-    ]);
-  });
-
   it('filters malformed persisted values during replay', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     const seeded = createTestAgent({ persistence, autoConfigure: false });
@@ -214,7 +188,10 @@ describe('AgentTodoService', () => {
     await runReminderStep(ctx.context);
     expect(reminderCount(ctx.context)).toBe(1);
 
-    const sub = await lifecycle.create({ agentId: 'agent-1' });
+    const sub = await lifecycle.create({
+      agentId: 'agent-1',
+      initialProfile: ctx.get(IAgentLoopService).data(),
+    });
     const subTodo = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentTodoService);
     const subMemory = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentLoopService);
     const remindersBeforeSubTodo = reminderCount(subMemory);
@@ -364,7 +341,7 @@ describe('AgentTodoService turn lifecycle (testkit engine)', () => {
         await expect(
           loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-todo' }),
         ).resolves.toBeUndefined();
-        await expect(loop.promptHandle('blocked-todo')!.completion).resolves.toMatchObject({ state: 'blocked' });
+        await expect(loop.waitPrompt('blocked-todo', 'settled')).resolves.toMatchObject({ state: 'blocked' });
       } finally {
         gate.dispose();
       }
@@ -400,51 +377,4 @@ describe('AgentTodoService turn lifecycle (testkit engine)', () => {
       await agent.expectResumeMatches();
     },
   );
-});
-
-describe('KeyedResourceLeasePool', () => {
-  function nextTick(): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, 0));
-  }
-
-  it('deduplicates concurrent materialization by key', async () => {
-    let creates = 0;
-    const pool = new KeyedResourceLeasePool(
-      { owner: 'todo.test', generation: 1 },
-      async () => {
-        creates += 1;
-        await nextTick();
-        return { dispose: () => {} };
-      },
-    );
-
-    const [first, second] = await Promise.all([pool.acquire('main'), pool.acquire('main')]);
-    expect(creates).toBe(1);
-    expect(first.resource).toBe(second.resource);
-    first.release();
-    second.release();
-    await pool.withdraw();
-  });
-
-  it('rejects stale generation acquires while an existing lease drains', async () => {
-    let disposed = false;
-    const pool = new KeyedResourceLeasePool(
-      { owner: 'todo.test', generation: 2 },
-      () => ({
-        dispose: async () => {
-          await nextTick();
-          disposed = true;
-        },
-      }),
-    );
-    const lease = await pool.acquire('main');
-    const withdrawal = pool.withdraw();
-
-    await expect(pool.acquire('main')).rejects.toThrow('todo.test:2 is withdrawn');
-    await nextTick();
-    expect(disposed).toBe(false);
-    lease.release();
-    await withdrawal;
-    expect(disposed).toBe(true);
-  });
 });

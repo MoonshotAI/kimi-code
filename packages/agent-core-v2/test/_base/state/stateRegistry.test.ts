@@ -1,23 +1,29 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { z } from 'zod';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, type ScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { BugIndicatingError } from '#/_base/errors/errors';
 import { StateRegistry, type StateChange } from '#/_base/state/stateRegistry';
-import { defineState } from '#/state/state';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { AgentStateService } from '#/agent/state/agentStateService';
+import { LifecycleScope } from '#/app/scopes';
 import { IAppStateService } from '#/app/state/appState';
 import { AppStateService } from '#/app/state/appStateService';
 import { IProjectStateService } from '#/project/state/projectState';
 import { ProjectStateService } from '#/project/state/projectStateService';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
-import { IAgentStateService } from '#/agent/state/agentState';
-import { AgentStateService } from '#/agent/state/agentStateService';
+import { defineState } from '#/state/state';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => {
+    add(IAppStateService, AppStateService, ScopeActivation.OnScopeCreated, 'state');
+    add(IProjectStateService, ProjectStateService, ScopeActivation.OnScopeCreated, 'state');
+  },
+  session: (add) => add(ISessionStateService, SessionStateService, ScopeActivation.OnScopeCreated, 'state'),
+  agent: (add) => add(IAgentStateService, AgentStateService, ScopeActivation.OnScopeCreated, 'state'),
+};
 
 describe('StateRegistry', () => {
   const countKey = defineState('test.count', () => 0);
@@ -224,36 +230,7 @@ describe('state services (scoped)', () => {
   let host: ScopedTestHost;
 
   beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IAppStateService,
-      AppStateService,
-      ScopeActivation.OnScopeCreated,
-      'state',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectStateService,
-      ProjectStateService,
-      ScopeActivation.OnScopeCreated,
-      'state',
-    );
-    registerScopedService(
-      LifecycleScope.Session,
-      ISessionStateService,
-      SessionStateService,
-      ScopeActivation.OnScopeCreated,
-      'state',
-    );
-    registerScopedService(
-      LifecycleScope.Agent,
-      IAgentStateService,
-      AgentStateService,
-      ScopeActivation.OnScopeCreated,
-      'state',
-    );
-    host = createScopedTestHost();
+    host = createScopedTestHost([], scopedTestServices);
   });
 
   afterEach(() => host.dispose());

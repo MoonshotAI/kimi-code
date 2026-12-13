@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSkill, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { modelsStore } from '../src/stores/models';
 
@@ -8,7 +9,7 @@ function setup() {
   const listSkills = vi.fn<(sessionId: string) => Promise<AppSkill[]>>();
   const listSkillsForWorkspace = vi.fn<(workspaceId: string) => Promise<AppSkill[]>>();
   const api = { listSkills, listSkillsForWorkspace } as unknown as KimiWebApi;
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key) => key });
   return { listSkills, listSkillsForWorkspace, store: modelsStore() };
 }

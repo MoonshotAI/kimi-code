@@ -11,7 +11,10 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
 }));
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   useWarningsStore: () => ({ pushWarning: vi.fn() }),
-  workspacesStore: () => ({ isLocalWorkspace: workspaceLocation.local.value, visibleWorkspace: workspaceLocation.visibleWorkspace, getFsHome: workspaceLocation.getFsHome }),
+  workspacesStore: () => ({ isLocalWorkspace: workspaceLocation.local.value, visibleWorkspace: workspaceLocation.visibleWorkspace }),
+}));
+vi.mock('@moonshot-ai/app-client/composables', () => ({
+  useDeviceFs: () => ({ getFsHome: workspaceLocation.getFsHome }),
 }));
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';

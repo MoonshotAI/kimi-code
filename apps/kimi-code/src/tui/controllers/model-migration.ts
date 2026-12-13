@@ -174,7 +174,7 @@ export async function maybeShowModelMigrationPrompt(
             host,
             migration.toAlias,
             migration.effort,
-            'model-and-effort',
+            'model',
           );
           if (!switched) {
             resolve();

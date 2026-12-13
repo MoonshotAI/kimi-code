@@ -1,8 +1,11 @@
 import type { DegradedLocation } from '#/app/git/workTree';
-import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/app/worktree/worktreeTelemetry';
+import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/features/worktree/app/worktreeTelemetry';
 import type { PromptPredictionCancelReason } from '#/features/promptPrediction/promptPrediction';
 import type { TowerExitReason } from '#/features/tower/tower';
-import type { SessionCloseReason } from '#/project/sessionLifecycle/sessionLifecycle';
+import type {
+  SessionCloseReason,
+  SessionCreateSource,
+} from '#/project/sessionLifecycle/sessionLifecycle';
 
 import type { TelemetryPrimitive } from './telemetry';
 
@@ -166,7 +169,7 @@ export interface ApiErrorEvent {
 
 export interface SkillInvokedEvent {
   skill_name: string;
-  trigger: 'user-slash' | 'model-tool' | 'nested-skill';
+  trigger: 'user-slash' | 'model-tool';
 }
 
 export interface FlowInvokedEvent {
@@ -591,6 +594,7 @@ export interface ImageCompressEvent {
   final_width: number;
   final_height: number;
   exif_transposed: boolean;
+  jpeg_quality?: number;
   duration_ms: number;
 }
 
@@ -626,11 +630,16 @@ export interface VideoUploadEvent {
 
 export interface SessionStartedEvent {
   resumed: boolean;
+  source: SessionCreateSource;
   experimental_flags: string;
   experimental_beta: boolean;
   is_worktree?: boolean;
   worktree_origin?: WorktreeOrigin;
 }
+
+export interface SessionRenamedEvent {}
+
+export interface SessionDeletedEvent {}
 
 export interface SessionTitleGenerationFinishedEvent {
   trigger: 'auto' | 'manual';
@@ -672,6 +681,22 @@ export interface OauthLoginFinishedEvent {
   provider: string;
   status: 'authenticated' | 'cancelled' | 'expired' | 'denied';
   duration_ms: number;
+  already_logged_in?: boolean;
+  error_type?: string;
+}
+
+export interface LogoutEvent {
+  provider: string;
+  trigger: 'user' | 'revoked';
+}
+
+export interface OauthWorkspaceSwitchFinishedEvent {
+  provider: string;
+  target_type: 'personal' | 'business';
+  business_id: string;
+  outcome: 'ok' | 'error';
+  duration_ms: number;
+  error_type?: string;
 }
 
 export interface OauthModelsRefreshFinishedEvent {
@@ -708,7 +733,7 @@ export interface WebFetchFallbackEvent {
 
 export interface MediaResolveFallbackEvent {
   kind: 'image' | 'video';
-  reason: 'unsupported' | 'read_failed' | 'upload_failed' | 'invalid';
+  reason: 'unsupported' | 'read_failed' | 'upload_failed' | 'invalid' | 'over_budget';
   model?: string;
 }
 
@@ -734,6 +759,54 @@ export interface SessionIndexProjectedEvent {
 export interface SessionIndexMirrorGiveUpEvent {
   pending_count: number;
   consecutive_failures: number;
+}
+
+export interface SessionIndexPrepareFinishedEvent {
+  outcome: 'ready_fresh' | 'ready_reconciled' | 'ready_projected' | 'degraded' | 'timeout';
+  duration_ms: number;
+  deadline_ms?: number;
+}
+
+export interface SessionIndexReadFallbackEvent {
+  operation: 'get' | 'list' | 'list_directory' | 'count';
+  fallback_reason:
+    | 'uninitialized'
+    | 'preparing'
+    | 'degraded'
+    | 'schema_mismatch'
+    | 'checkpoint_missing'
+    | 'checkpoint_timeout'
+    | 'read_error';
+  duration_ms: number;
+}
+
+export interface SessionIndexReconciledEvent {
+  trigger: 'startup' | 'interval' | 'manual' | 'remove';
+  duration_ms: number;
+  scanned_sessions: number;
+  upserted: number;
+  removed: number;
+}
+
+export interface SessionIndexSqliteBusyEvent {
+  operation: string;
+  retries: number;
+  duration_ms: number;
+  exhausted: boolean;
+}
+
+export interface SessionIndexSqliteQuarantinedEvent {
+  operation: string;
+  duration_ms: number;
+}
+
+export interface SessionIndexSqliteSlowEvent {
+  operation: string;
+  duration_ms: number;
+}
+
+export interface SessionIndexMirrorOverflowEvent {
+  pending_count: number;
 }
 
 export interface ProjectLocateDegradedEvent {
@@ -1546,6 +1619,7 @@ export const telemetryEventDefinitions = {
       final_width: 'Output width in pixels',
       final_height: 'Output height in pixels',
       exif_transposed: 'Whether EXIF orientation was applied',
+      jpeg_quality: 'JPEG quality of the sent image; absent unless the output was re-encoded as JPEG',
       duration_ms: 'Compression wall-clock time in milliseconds',
     },
   }),
@@ -1583,6 +1657,8 @@ export const telemetryEventDefinitions = {
     comment: 'A session becomes active (created, forked, or resumed).',
     properties: {
       resumed: 'Whether the session was resumed from disk',
+      source:
+        'How the session became active: startup for a new session, fork for a copied session, resume or reclaimed for an existing session',
       experimental_flags:
         'Sorted comma-separated ids of enabled experimental flags, empty when none are enabled',
       experimental_beta:
@@ -1590,6 +1666,16 @@ export const telemetryEventDefinitions = {
       is_worktree: 'Whether the session runs inside a linked git worktree checkout',
       worktree_origin: 'Whether the worktree is managed by Kimi (product) or created externally; omitted when not a worktree',
     },
+  }),
+  session_renamed: defineTelemetryEvent<SessionRenamedEvent>({
+    owner: 'kimi-code',
+    comment: 'The user changes a session title to a different non-empty custom title.',
+    properties: {},
+  }),
+  session_deleted: defineTelemetryEvent<SessionDeletedEvent>({
+    owner: 'kimi-code',
+    comment: 'A session is permanently deleted from disk.',
+    properties: {},
   }),
   session_title_generation_finished: defineTelemetryEvent<SessionTitleGenerationFinishedEvent>({
     owner: 'kimi-code',
@@ -1637,6 +1723,31 @@ export const telemetryEventDefinitions = {
       provider: 'OAuth provider name',
       status: 'Terminal status of the login flow',
       duration_ms: 'Login flow wall-clock time in milliseconds',
+      already_logged_in:
+        'Whether an authenticated result reused cached credentials without a device authorization flow',
+      error_type:
+        'OAuth error code or error class name when the flow failed; absent on success and user cancellation',
+    },
+  }),
+  logout: defineTelemetryEvent<LogoutEvent>({
+    owner: 'kimi-code',
+    comment: 'Managed credentials are logged out, reported and flushed before local token removal.',
+    properties: {
+      provider: 'OAuth provider name',
+      trigger:
+        'Why the logout happened: user for an explicit logout, revoked for automatic cleanup after business membership revocation',
+    },
+  }),
+  oauth_workspace_switch_finished: defineTelemetryEvent<OauthWorkspaceSwitchFinishedEvent>({
+    owner: 'kimi-code',
+    comment: 'A managed workspace switch attempt settles.',
+    properties: {
+      provider: 'OAuth provider name',
+      target_type: 'Target workspace kind: personal or business',
+      business_id: 'Target business workspace id; empty string when switching to the personal workspace',
+      outcome: 'Whether the workspace switch succeeded',
+      duration_ms: 'Workspace switch wall-clock time in milliseconds',
+      error_type: 'OAuth error code or error class name when the switch failed',
     },
   }),
   oauth_models_refresh_finished: defineTelemetryEvent<OauthModelsRefreshFinishedEvent>({
@@ -1730,6 +1841,68 @@ export const telemetryEventDefinitions = {
     properties: {
       pending_count: 'Number of queued mirror writes left pending',
       consecutive_failures: 'Number of consecutive write failures that triggered the give-up',
+    },
+  }),
+  session_index_prepare_finished: defineTelemetryEvent<SessionIndexPrepareFinishedEvent>({
+    owner: 'kimi-code',
+    comment: 'A session index prepare run settles or exceeds the caller deadline.',
+    properties: {
+      outcome: 'How prepare settled: reused a fresh generation, reconciled, projected from scratch, degraded, or exceeded the deadline',
+      duration_ms: 'Wall-clock time spent in prepare in milliseconds',
+      deadline_ms: 'Caller deadline in milliseconds when one was supplied',
+    },
+  }),
+  session_index_read_fallback: defineTelemetryEvent<SessionIndexReadFallbackEvent>({
+    owner: 'kimi-code',
+    comment: 'A session index read falls back to scanning authoritative session files, reported once per fallback episode and at most once per minute per reason.',
+    properties: {
+      operation: 'Read operation that fell back: get, list, list_directory, or count',
+      fallback_reason: 'Why the read model could not serve this read',
+      duration_ms: 'Wall-clock time spent serving this fallback read in milliseconds',
+    },
+  }),
+  session_index_reconciled: defineTelemetryEvent<SessionIndexReconciledEvent>({
+    owner: 'kimi-code',
+    comment: 'The session index finishes an incremental reconciliation against authoritative session files.',
+    properties: {
+      trigger: 'What scheduled the reconciliation: startup, interval, manual, or remove',
+      duration_ms: 'Reconciliation wall-clock time in milliseconds',
+      scanned_sessions: 'Number of authoritative sessions discovered during reconciliation',
+      upserted: 'Number of session rows inserted or updated',
+      removed: 'Number of stale session rows deleted',
+    },
+  }),
+  session_index_sqlite_busy: defineTelemetryEvent<SessionIndexSqliteBusyEvent>({
+    owner: 'kimi-code',
+    comment: 'A SQLite operation hits repeated lock contention (at least 3 retries) or exhausts its busy retry budget.',
+    properties: {
+      operation: 'SQLite operation that contended on a lock',
+      retries: 'Number of busy retries performed',
+      duration_ms: 'Wall-clock time including retry backoff in milliseconds',
+      exhausted: 'Whether the operation still failed with SQLITE_BUSY after all retries',
+    },
+  }),
+  session_index_sqlite_quarantined: defineTelemetryEvent<SessionIndexSqliteQuarantinedEvent>({
+    owner: 'kimi-code',
+    comment: 'A confirmed corrupt SQLite session index is quarantined and reopened fresh for rebuild.',
+    properties: {
+      operation: 'SQLite operation that encountered the corruption',
+      duration_ms: 'Wall-clock time to confirm corruption, quarantine, and reopen in milliseconds',
+    },
+  }),
+  session_index_sqlite_slow: defineTelemetryEvent<SessionIndexSqliteSlowEvent>({
+    owner: 'kimi-code',
+    comment: 'A synchronous SQLite call on the event-loop thread takes at least 200ms to return, reported at most once per minute per operation.',
+    properties: {
+      operation: 'SQLite operation that ran slowly',
+      duration_ms: 'Synchronous call wall-clock duration in milliseconds',
+    },
+  }),
+  session_index_mirror_overflow: defineTelemetryEvent<SessionIndexMirrorOverflowEvent>({
+    owner: 'kimi-code',
+    comment: 'The session index mirror queue reaches capacity and drops summaries until it drains.',
+    properties: {
+      pending_count: 'Number of queued mirror summaries at capacity',
     },
   }),
   project_locate_degraded: defineTelemetryEvent<ProjectLocateDegradedEvent>({

@@ -1,18 +1,15 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, type TestContext } from 'vitest';
 
-import { afterAll, afterEach, aroundEach, beforeAll, type TestContext } from 'vitest';
-
-import { isolateProcessEnv } from '#/fixtures/env';
-import { createTestHome, osHomeEnv, type TestHome } from '#/fixtures/home';
-import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
+import { createTestHome, type TestHome } from '#/fixtures/home';
 import { startKap, type KapHarness, type KapLaunchOptions, type KapRunningServer, type StartKapOptions } from '#/kap/harness';
 import { verifyKapInvariants } from '#/kap/invariants';
 import { verifyKapRestart } from '#/kap/restart-check';
 import { verifyKapSchemas } from '#/kap/schemas';
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
 import { startKimiServices, type KimiServices, type KimiServicesOptions } from '#/services/kimi-services';
+
+export * from '#/vitest/preset';
+export * from '#/vitest/timers';
 
 export type Use<T> = (value: T) => Promise<void>;
 
@@ -147,28 +144,6 @@ function summarizeLog(line: string): string {
   }
 }
 
-export interface IsolatedTestProcessOptions {
-  readonly keep?: readonly string[];
-  readonly set?: Readonly<Record<string, string | undefined>>;
-  readonly network?: NetworkGuardOptions;
-}
-
-export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
-  const systemTemp = tmpdir();
-  const root = mkdtempSync(join(realpathSync(systemTemp), 'testkit-process-'));
-  const temp = mkdtempSync(join(systemTemp, 'tk-'));
-  const homeEnv = osHomeEnv(root);
-  for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
-  const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };
-  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
-  afterAll(() => {
-    restoreEnv();
-    for (const dir of [temp, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-  });
-  useNetworkGuard(options.network);
-  afterEach(failPassingRetry);
-}
-
 export function useKimiServices(options: KimiServicesOptions = {}): () => KimiServices {
   let services: KimiServices | undefined;
   let previousBaseUrl: string | undefined;
@@ -176,6 +151,14 @@ export function useKimiServices(options: KimiServicesOptions = {}): () => KimiSe
     services = await startKimiServices(options);
     previousBaseUrl = process.env['KIMI_CODE_BASE_URL'];
     process.env['KIMI_CODE_BASE_URL'] = services.baseUrl;
+  });
+  afterEach(async () => {
+    if (services === undefined) return;
+    try {
+      services.verify();
+    } finally {
+      await services.reset();
+    }
   });
   afterAll(async () => {
     if (previousBaseUrl === undefined) delete process.env['KIMI_CODE_BASE_URL'];
@@ -191,24 +174,6 @@ export function useKimiServices(options: KimiServicesOptions = {}): () => KimiSe
     if (services === undefined) throw new Error('useKimiServices() is only ready inside tests, after its beforeAll hook started the fake services.');
     return services;
   };
-}
-
-function failPassingRetry({ task }: TestContext): void {
-  if ((task.result?.retryCount ?? 0) > 0 && task.result?.state === 'pass') {
-    throw new Error(`"${task.name}" failed and then passed on retry, so it is flaky. Find the cause instead of relying on the retry.`);
-  }
-}
-
-export function useNetworkGuard(options: NetworkGuardOptions = {}): void {
-  aroundEach(async (runTest, { onTestFinished }) => {
-    const guard = installNetworkGuard(options);
-    try {
-      onTestFinished(() => guard.assertNoViolations());
-      await runTest();
-    } finally {
-      guard.uninstall();
-    }
-  });
 }
 
 export function describeModel(model: FakeModel): string {

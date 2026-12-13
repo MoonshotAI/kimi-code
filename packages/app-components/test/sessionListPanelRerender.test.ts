@@ -24,6 +24,11 @@ const fakes = vi.hoisted(() => ({
     workspaces: Array<{ id: string }>;
   },
   client: null as unknown as Record<string, unknown>,
+  cliImport: {
+    desktopApp: false,
+    candidateCount: 0,
+    openDialog: vi.fn(async () => {}),
+  },
 }));
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
@@ -31,6 +36,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   sessionsStore: () => fakes.sessions,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
+  cliSessionImportStore: () => fakes.cliImport,
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -221,6 +227,28 @@ describe('SessionListPanel re-render scope', () => {
     expect(title()).toBe('sessions');
   });
 
+  it.each([
+    { scenario: 'in the desktop app', desktopApp: true },
+    { scenario: 'outside the desktop app', desktopApp: false },
+  ])('shows the import entry in the view menu only $scenario', async ({ desktopApp }) => {
+    app?.unmount();
+    fakes.cliImport.desktopApp = desktopApp;
+    fakes.cliImport.openDialog.mockClear();
+    onTestFinished(() => {
+      fakes.cliImport.desktopApp = false;
+    });
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open', canEditWorkspace: true }));
+    app.mount(host);
+
+    host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
+    const importItem = host.querySelector<HTMLButtonElement>('.view-menu .view-menu-import-cli');
+    expect(importItem !== null).toBe(desktopApp);
+
+    importItem?.click();
+    expect(fakes.cliImport.openDialog).toHaveBeenCalledTimes(desktopApp ? 1 : 0);
+  });
+
   it('shows pinned workspaces in the pinned section with working group actions', async () => {
     app?.unmount();
     const pinned = group(0);
@@ -294,7 +322,6 @@ describe('SessionListPanel re-render scope', () => {
     Element.prototype.scrollIntoView = scroll;
     onTestFinished(() => {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
-      vi.unstubAllGlobals();
     });
     app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open' }));
     const panel = app.mount(host) as InstanceType<typeof SessionListPanel>;

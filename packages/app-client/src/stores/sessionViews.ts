@@ -3,6 +3,8 @@ import { defineStore } from 'pinia';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import {
   basename,
+  filterListedSessions,
+  isVisibleToClient,
   STORAGE_KEYS,
   loadUnread,
   parsePinnedEntryKey,
@@ -14,6 +16,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { PinnedEntry, Session, WorkspaceGroup } from '@moonshot-ai/app-core/client/types';
 import { createSessionRowMemo, createWorkspaceGroupMemo } from '@moonshot-ai/app-core/client';
+import { useHostProfile } from '@moonshot-ai/app-core/composables';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { t } from '../client/deps';
 import { clientPinia } from './pinia';
@@ -203,11 +206,15 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     return out;
   });
 
+  const listedSessions = computed<readonly AppSession[]>(() =>
+    filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value),
+  );
+
   const attentionByWorkspace = computed<Record<string, number>>(() => {
     const out: Record<string, number> = {};
     const perSession = attentionBySession.value;
     const { visibleWorkspaceIds, workspaceIdForSession } = workspacesStore();
-    for (const s of sessionsStore().sessions) {
+    for (const s of listedSessions.value) {
       const count = perSession[s.id] ?? 0;
       if (count <= 0) continue;
       const wid = workspaceIdForSession(s);
@@ -221,7 +228,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     const _trackedClock = sessionTimeClock.value;
     const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
     return forViewRows(
-      sessionsStore().sessions
+      listedSessions.value
         .filter((s) => !s.parentSessionId && visibleWorkspaceIds.has(workspaceIdForSession(s)))
         .map((s) => ({
           ...baseRow(s),
@@ -239,7 +246,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
       new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     const frontier = flatSessionsFrontier.value;
     const rows: AppSession[] = [];
-    for (const s of sessionsStore().sessions) {
+    for (const s of listedSessions.value) {
       if (
         s.parentSessionId ||
         s.archived ||
@@ -317,7 +324,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     const pinnedSet = new Set(sessionsStore().pinnedSessionIds);
     const byId = new Map<string, Session[]>();
     const pinnedCountByWorkspace = new Map<string, number>();
-    for (const s of sessionsStore().sessions.toSorted(
+    for (const s of listedSessions.value.toSorted(
       (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
     )) {
       if (s.parentSessionId) continue;
@@ -365,7 +372,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
   const pinnedSessions = computed<Session[]>(() => {
     const _trackedClock = sessionTimeClock.value;
     const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
-    const candidates = sessionsStore().sessions.filter(
+    const candidates = listedSessions.value.filter(
       (s) =>
         !s.parentSessionId && !s.archived && visibleWorkspaceIds.has(workspaceIdForSession(s)),
     );
@@ -467,12 +474,16 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
       pullRequest: s.pullRequest,
       environment: sessionEnvironmentTag(s),
     });
-    const open = sessionsStore().sessions
+    const open = listedSessions.value
       .filter(
         (s) => !s.parentSessionId && !s.archived && workspacesStore().workspaceIdForSession(s) === workspaceId,
       )
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    const done = doneSessions.filter((s) => workspacesStore().workspaceIdForSession(s) === workspaceId);
+      .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    const done = doneSessions.filter(
+      (s) =>
+        isVisibleToClient(s.visibility, useHostProfile().visibilityKind.value) &&
+        workspacesStore().workspaceIdForSession(s) === workspaceId,
+    );
     return [
       ...open.map((s) => toRow(s)),
       ...done.map((s) => toRow(s, s.updatedAt)),

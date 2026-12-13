@@ -1,4 +1,5 @@
 import { LoopControlSchema } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
+import { ImageConfigSchema as CoreImageConfigSchema } from '@moonshot-ai/agent-core-v2/agent/media/imageConfig';
 import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
 import {
   PermissionRuleDecisionSchema,
@@ -8,9 +9,9 @@ import {
 import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
-} from '@moonshot-ai/agent-core-v2/app/flag/flag';
+} from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
-import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/provider-catalog/protocol/protocol';
+import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import { z } from 'zod';
 
@@ -160,10 +161,7 @@ export const McpConfigSchema = z.object({
 
 export type McpConfig = z.infer<typeof McpConfigSchema>;
 
-export const ImageConfigSchema = z.object({
-  maxEdgePx: z.number().int().min(1).optional(),
-  readByteBudget: z.number().int().min(1).optional(),
-});
+export const ImageConfigSchema = CoreImageConfigSchema;
 
 export type ImageConfig = z.infer<typeof ImageConfigSchema>;
 

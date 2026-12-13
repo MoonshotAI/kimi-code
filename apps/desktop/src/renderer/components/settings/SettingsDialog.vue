@@ -19,15 +19,8 @@ import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/ap
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
   buildSecondaryModelPatch,
-  commitLevel,
-  defaultThinkingLevelFor,
-  effortLabel,
   logWarn,
-  modelThinkingAvailability,
   nativePath,
-  segmentsFor,
-  thinkingLevelFromConfig,
-  thinkingLevelToConfig,
   workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
@@ -41,10 +34,10 @@ import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
 import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
-import { downloadTraceLog, isTraceEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
-import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
+import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
+import { useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo, ThinkingLevel } from '../../api/types';
+import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo } from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
 import { SecondaryModelPicker } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
@@ -57,8 +50,8 @@ import {
 import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
-import { createRuntimeEnvironmentVersionTrigger, runtimeEnvironmentBridge } from '../../lib/runtimeEnvironment';
-import type { RuntimeEnvironmentOverrides } from '../../../shared/runtime-environment';
+import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnvironment';
+import { useRuntimeEnvironment } from '../../composables/useRuntimeEnvironment';
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
@@ -166,9 +159,6 @@ const towerToggleEnabled = computed(
 );
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
-const towerPendingRestart = computed(
-  () => towerFeature.value?.enabled === true && !towerFeature.value.active,
-);
 
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
@@ -528,39 +518,16 @@ const appVersionText =
     ? __KIMI_CLIENT_VERSION__
     : '-';
 
+const runtimeEnv = useRuntimeEnvironment();
 const runtimeEnvironmentOpen = ref(false);
-const runtimeEnvironmentOverrides = ref<RuntimeEnvironmentOverrides>({});
 
 async function openRuntimeEnvironment(): Promise<void> {
-  const bridge = runtimeEnvironmentBridge();
-  if (bridge?.getRuntimeEnvironmentOverrides === undefined) return;
-  try {
-    const result = await bridge.getRuntimeEnvironmentOverrides();
-    if (result.status === 'ok') {
-      runtimeEnvironmentOverrides.value = result.overrides;
-      runtimeEnvironmentOpen.value = true;
-    } else if (result.status === 'error') {
-      await confirm({
-        title: t('settings.runtimeEnvironmentTitle'),
-        message: t('settings.runtimeEnvironmentLoadFailed'),
-        confirmLabel: t('common.close'),
-        variant: 'primary',
-      });
-    }
-  } catch {
-    await confirm({
-      title: t('settings.runtimeEnvironmentTitle'),
-      message: t('settings.runtimeEnvironmentLoadFailed'),
-      confirmLabel: t('common.close'),
-      variant: 'primary',
-    });
-  }
+  await runtimeEnv.refreshState();
+  if (!runtimeEnv.available.value) return;
+  runtimeEnvironmentOpen.value = true;
 }
 
 const onAppVersionClick = createRuntimeEnvironmentVersionTrigger(openRuntimeEnvironment);
-
-const coreRefText =
-  typeof __KIMI_CORE_REF__ === 'string' && __KIMI_CORE_REF__.trim() ? __KIMI_CORE_REF__ : '-';
 
 const daemonEndpoint = serverEndpointLabel();
 const copiedServerVersion = ref(false);
@@ -584,6 +551,7 @@ function copyServerAddress(): void {
 }
 
 const updateTracker = useUpdateStatus();
+const { debugContextVisible, setDebugContextVisible } = useDebugContextOverlay();
 const checkingUpdate = ref(false);
 const checkResult = ref<UpdateCheckResult | null>(null);
 
@@ -709,36 +677,6 @@ async function setSecondaryModel(value: { model: string | null; effort?: string 
   emit('updateConfig', {
     secondaryModel: buildSecondaryModelPatch(props.config?.secondaryModel, { ...value, model }),
   });
-}
-
-const defaultModelInfo = computed(() =>
-  props.config?.defaultModel ? modelInfoById.value[props.config.defaultModel] : undefined,
-);
-const defaultThinkingAvailability = computed(() => modelThinkingAvailability(defaultModelInfo.value));
-const defaultThinkingSegments = computed(() => segmentsFor(defaultModelInfo.value));
-
-function defaultThinkingLevel(): ThinkingLevel {
-  return (
-    thinkingLevelFromConfig(props.config?.thinking, defaultModelInfo.value) ??
-    defaultThinkingLevelFor(defaultModelInfo.value)
-  );
-}
-
-const activeDefaultThinkingSegment = computed(() => {
-  const segs = defaultThinkingSegments.value;
-  const level = defaultThinkingLevel();
-  return segs.includes(level) ? level : '';
-});
-
-const defaultThinkingOptions = computed(() =>
-  defaultThinkingSegments.value.map((seg) => ({ value: seg, label: effortLabel(seg) })),
-);
-
-function setDefaultThinkingSegment(draft: string): void {
-  const level = commitLevel(defaultModelInfo.value, draft);
-  emit('updateConfig', {
-    thinking: thinkingLevelToConfig(level),
-  } as Partial<AppConfig>);
 }
 
 function toggleTelemetry(): void {
@@ -1056,7 +994,7 @@ defineExpose({ confirmDiscard });
               <span class="rlabel">
                 <span class="hint">{{ t('settings.preventLidSleepNeedsRepair') }}</span>
               </span>
-              <Button variant="secondary" size="sm" :disabled="preventSleepBusy" @click="onPreventLidSleepRepair">
+              <Button variant="secondary" :disabled="preventSleepBusy" @click="onPreventLidSleepRepair">
                 {{ t('settings.preventLidSleepRepair') }}
               </Button>
             </div>
@@ -1180,8 +1118,8 @@ defineExpose({ confirmDiscard });
                 </span>
                 <span class="account-sub">{{ accountSubtitle }}</span>
               </span>
-              <Button v-if="signedIn && !rcMode" variant="danger" size="sm" @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
-              <Button v-else-if="!signedIn" variant="primary" size="sm" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
+              <Button v-if="signedIn && !rcMode" variant="secondary" danger @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
+              <Button v-else-if="!signedIn" variant="primary" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
             </div>
             </div>
           </section>
@@ -1194,45 +1132,6 @@ defineExpose({ confirmDiscard });
         </section>
 
         <section v-show="activeTab === 'agent'" class="panel">
-          <div v-show="!globalAgentsMdOpen">
-          <section class="sec">
-            <div class="sec-head">
-              <h3 class="sec-title">{{ t('settings.agentDefaults') }}</h3>
-            </div>
-
-            <div class="settings-group">
-            <template v-if="config">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultThinking') }}
-                  <span class="hint">{{ t('settings.defaultThinkingHint') }}</span>
-                </span>
-                <span
-                  v-if="!config.defaultModel"
-                  class="rvalue mono"
-                >{{ t('settings.noDefaultModel') }}</span>
-                <span
-                  v-else-if="defaultThinkingAvailability === 'unsupported'"
-                  class="rvalue mono"
-                >{{ t('status.modeNotSupported') }}</span>
-                <SegmentedControl
-                  v-else-if="defaultThinkingSegments.length > 1"
-                  :model-value="activeDefaultThinkingSegment"
-                  :options="defaultThinkingOptions"
-                  :aria-label="t('settings.defaultThinking')"
-                  @update:model-value="setDefaultThinkingSegment"
-                />
-                <span v-else class="rvalue mono">{{ effortLabel(defaultThinkingSegments[0] ?? 'on') }}</span>
-              </div>
-            </template>
-
-            <div v-else class="empty-config">
-              {{ t('settings.configUnavailable') }}
-            </div>
-            </div>
-          </section>
-          </div>
-
           <GlobalAgentsMdSetting ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
 
           <div v-show="!globalAgentsMdOpen">
@@ -1370,13 +1269,6 @@ defineExpose({ confirmDiscard });
               </span>
               <button class="rvalue app-version-trigger" type="button" @click="onAppVersionClick">{{ appVersionText }}</button>
             </div>
-            <div v-if="desktopBridge" class="row">
-              <span class="rlabel">
-                {{ t('settings.coreRef') }}
-                <span class="hint">{{ t('settings.coreRefHint') }}</span>
-              </span>
-              <span class="rvalue">{{ coreRefText }}</span>
-            </div>
             <div v-if="!desktopBridge" class="row">
               <span class="rlabel">
                 {{ t('settings.serverVersion') }}
@@ -1420,7 +1312,7 @@ defineExpose({ confirmDiscard });
                 <span v-if="checkResultText" class="hint">{{ checkResultText }}</span>
                 <span v-else class="hint">{{ t('settings.checkUpdateHint') }}</span>
               </span>
-              <Button variant="secondary" size="sm" :disabled="checkingUpdate" @click="onCheckUpdate">
+              <Button variant="secondary" :disabled="checkingUpdate" @click="onCheckUpdate">
                 {{ checkingUpdate ? t('settings.updateChecking') : t('settings.checkUpdateBtn') }}
               </Button>
             </div>
@@ -1445,11 +1337,29 @@ defineExpose({ confirmDiscard });
               <span class="rlabel">
                 {{ t('settings.debugMode') }}
                 <span class="hint">{{ t('settings.debugModeHint') }}</span>
+                <span v-if="debugModeLockSource() === 'KIMI_CODE_DEBUG'" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: 'KIMI_CODE_DEBUG' }) }}
+                </span>
+                <span v-else-if="debugModeLockSource() === '?debug=1'" class="hint">
+                  {{ t('settings.debugModeLockedByUrl') }}
+                </span>
               </span>
               <Switch
-                :model-value="isTraceEnabled()"
+                :model-value="isDebugModeEnabled()"
+                :disabled="debugModeLockSource() !== null"
                 :label="t('settings.debugMode')"
-                @update:model-value="setTraceEnabled"
+                @update:model-value="setDebugModeEnabled"
+              />
+            </div>
+            <div v-if="isDebugModeEnabled()" class="row debug-context-row">
+              <span class="rlabel">
+                {{ t('settings.debugContext') }}
+                <span class="hint">{{ t('settings.debugContextHint') }}</span>
+              </span>
+              <Switch
+                :model-value="debugContextVisible"
+                :label="t('settings.debugContext')"
+                @update:model-value="setDebugContextVisible"
               />
             </div>
             <div class="row">
@@ -1457,7 +1367,7 @@ defineExpose({ confirmDiscard });
                 {{ t('settings.exportLog') }}
                 <span class="hint">{{ t('settings.exportLogHint') }}</span>
               </span>
-              <Button variant="secondary" size="sm" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
+              <Button variant="secondary" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
             </div>
             </div>
           </section>
@@ -1654,9 +1564,6 @@ defineExpose({ confirmDiscard });
                 <span v-if="towerLockedByEnv && towerFeature" class="hint">
                   {{ t('settings.lab.lockedByEnv', { env: towerFeature.env }) }}
                 </span>
-                <span v-else-if="towerPendingRestart" class="hint">
-                  {{ t('settings.lab.towerPendingRestart') }}
-                </span>
               </span>
               <Switch
                 :model-value="towerToggleEnabled"
@@ -1719,11 +1626,11 @@ defineExpose({ confirmDiscard });
                       <div class="archive-name">{{ s.title }}</div>
                       <div class="archive-time">{{ t('settings.archivedAt', { time: archiveTime(s.archivedAt ?? s.updatedAt) }) }}</div>
                     </div>
-                    <Button variant="secondary" size="sm" @click="onRestore(s.id)">
+                    <Button variant="secondary" @click="onRestore(s.id)">
                       <Icon name="undo" size="sm" />
                       <span>{{ t('settings.archivedRestore') }}</span>
                     </Button>
-                    <Button variant="danger" size="sm" @click="onDeleteArchived(s)">
+                    <Button variant="secondary" danger @click="onDeleteArchived(s)">
                       <Icon name="trash" size="sm" />
                       <span>{{ t('admin.delete') }}</span>
                     </Button>
@@ -1763,17 +1670,16 @@ defineExpose({ confirmDiscard });
         </div>
       </section>
     </div>
-    <RuntimeEnvironmentDialog
-      v-if="runtimeEnvironmentOpen"
-      :overrides="runtimeEnvironmentOverrides"
-      @close="runtimeEnvironmentOpen = false"
-    />
+    <RuntimeEnvironmentDialog v-model:open="runtimeEnvironmentOpen" />
   </Dialog>
 </template>
 
 <style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
 
 <style scoped>
+.settings-group > .row.debug-context-row {
+  padding-left: calc(var(--space-4) + var(--space-6));
+}
 .sd {
   display: grid;
   grid-template-columns: 184px 1fr;
@@ -1903,7 +1809,6 @@ defineExpose({ confirmDiscard });
 
 
 
-.settings-group > .empty-config { padding: var(--space-3); }
 .account-row {
   display: flex;
   align-items: center;
@@ -1976,13 +1881,6 @@ defineExpose({ confirmDiscard });
 }
 
 
-
-.empty-config {
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-  padding: var(--space-1) 0;
-}
 
 @media (max-width: 640px) {
   .sd {

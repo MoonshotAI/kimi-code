@@ -6,11 +6,13 @@ import { sessionsStore } from '../src/stores/sessions';
 import { chainSteer, promptStore } from '../src/stores/prompt';
 
 const memStorage = new Map<string, string>();
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => memStorage.get(key) ?? null,
-  setItem: (key: string, value: string) => void memStorage.set(key, value),
-  removeItem: (key: string) => void memStorage.delete(key),
-  clear: () => memStorage.clear(),
+beforeEach(() => {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => memStorage.get(key) ?? null,
+    setItem: (key: string, value: string) => void memStorage.set(key, value),
+    removeItem: (key: string) => void memStorage.delete(key),
+    clear: () => memStorage.clear(),
+  });
 });
 
 function envelope(text: string): PromptEnvelope {

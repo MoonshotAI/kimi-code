@@ -520,18 +520,36 @@ describe('client upgrade policy', () => {
 
 describe('client config fetch timeout', () => {
   it('honors a caller-provided timeout', async () => {
-    vi.useFakeTimers();
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
     const fetchImpl = vi.fn(async (_input: unknown, init?: { signal?: AbortSignal }) => {
       return new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => { reject(new Error('aborted')); });
       });
     });
-    const result = client.fetch('estimated_cache_duration', z.object({ version: z.number() }), {
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      timeoutMs: 2_000,
-    });
+    try {
+      const result = client.fetch('estimated_cache_duration', z.object({ version: z.number() }), {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        timeoutMs: 2_000,
+      });
 
-    await vi.advanceTimersByTimeAsync(2_000);
-    await expect(result).resolves.toBeUndefined();
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(2_000);
+      deadline.abort(new DOMException('timed out', 'TimeoutError'));
+      await expect(result).resolves.toBeUndefined();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('uses a five second timeout by default', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      await client.fetch('estimated_cache_duration', configSchema, {
+        fetchImpl: vi.fn(async () => jsonResponse(ENVELOPE)),
+      });
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(5_000);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });

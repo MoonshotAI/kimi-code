@@ -43,7 +43,7 @@ import type {
   SessionRestoreOptions,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, type IEventBus } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type IEventBus, type IImageLimitsService, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -57,6 +57,7 @@ import { AcpSession } from './session';
 import { negotiateVersion } from './version';
 
 const SESSION_NOT_FOUND_CODE = 40404;
+const ACP_VISIBILITY_KIND = 'acp' satisfies VisibilityClientKind;
 
 function isSessionNotFound(error: unknown): boolean {
   return (
@@ -86,6 +87,7 @@ export interface AcpServerOptions {
   readonly terminalAuthEnv?: Readonly<Record<string, string>>;
   readonly terminalAuthLegacyCommand?: string;
   readonly resolveOriginalsDir?: (sessionId: string) => string | undefined;
+  readonly imageLimits: IImageLimitsService;
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly slashCommands?: SlashCommandsResolver;
@@ -98,6 +100,7 @@ export class AcpServer {
   private readonly terminalAuthEnv: Readonly<Record<string, string>> | undefined;
   private readonly terminalAuthLegacyCommand: string | undefined;
   private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined;
+  private readonly imageLimits: IImageLimitsService;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
   private readonly resolveSlashCommands: (
@@ -116,6 +119,7 @@ export class AcpServer {
     this.terminalAuthEnv = opts.terminalAuthEnv;
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
     this.resolveOriginalsDir = opts.resolveOriginalsDir;
+    this.imageLimits = opts.imageLimits;
     this.resolveSessionMode = opts.resolveSessionMode;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
     const slashCommands = opts.slashCommands;
@@ -240,7 +244,7 @@ export class AcpServer {
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
     const cwd = params.cwd ?? undefined;
-    const page = await this.klient.global.sessions.list({});
+    const page = await this.klient.global.sessions.list({ visibility: ACP_VISIBILITY_KIND });
     const sessions: SessionInfo[] = filterSessionSummariesByCwd(page.items, cwd).map(
       sessionSummaryToSessionInfo,
     );
@@ -428,6 +432,7 @@ export class AcpServer {
       this.acpConnection,
       Boolean(this.clientCapabilities?.elicitation?.form),
       this.resolveOriginalsDir,
+      this.imageLimits,
       this.resolveMainAgentBus,
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),

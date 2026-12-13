@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const memStorage = new Map<string, string>();
 const setItemSpy = vi.fn((key: string, value: string) => void memStorage.set(key, value));
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => memStorage.get(key) ?? null,
-  setItem: setItemSpy,
-  removeItem: (key: string) => void memStorage.delete(key),
-  clear: () => memStorage.clear(),
+beforeEach(() => {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => memStorage.get(key) ?? null,
+    setItem: setItemSpy,
+    removeItem: (key: string) => void memStorage.delete(key),
+    clear: () => memStorage.clear(),
+  });
 });
 
 import type { AppSession, AppWorkspace, KimiEventConnection, KimiEventHandlers } from '@moonshot-ai/app-core/api';
@@ -17,6 +19,7 @@ import {
   STORAGE_KEYS,
 } from '@moonshot-ai/app-core/lib';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { usePinnedOrdering } from '../src/composables/usePinnedOrdering';
 import { pinnedOrderStore } from '../src/stores/pinnedOrder';
@@ -201,7 +204,7 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
       listWorktrees: vi.fn(async () => ({ items: [] })),
       getWorkspaceTrust: vi.fn(async () => ({ trusted: true })),
     });
-    initClientApi(clientApiMock as never);
+    initClientApi(createFakeKimiWebApi(clientApiMock as never));
     setKimiClientDeps({ t: (key) => key });
   });
 
@@ -217,7 +220,7 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
     const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
     setFreshKimiClientDeps({ t: (key) => key });
     const { useKimiWebClient, connectEventsIfNeeded } = await import('../src/client/useKimiWebClient');
     const { loadPinnedOrder: loadFreshPinnedOrder, loadPinnedWorkspaces: loadFreshPinnedWorkspaces } = await import('@moonshot-ai/app-core/lib');

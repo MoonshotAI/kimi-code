@@ -7,8 +7,7 @@ const instructions = 'Use the project name Copper Finch in summaries.\n';
 scenario(
   'loads workspace instructions after the user trusts a new folder',
   {
-    onlyOn: ['tui'],
-    reason: 'The TUI presents a workspace trust dialog before opening the conversation.',
+    except: { acp: 'kimi acp never asks whether to trust the folder an editor opens.' },
     workspace: { 'AGENTS.md': instructions },
     workspaceTrust: 'trust',
   },
@@ -18,8 +17,8 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Copper Finch is ready.');
     const requests = model.requests('main');
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.view.system).toContain(instructions.trim());
+    expect(requests, '信任文件夹后的首条问题只请求模型一次').toHaveLength(1);
+    expect(requests[0]?.view.system, '信任后项目指令进入模型的系统提示词').toContain(instructions.trim());
 
     await product.restart();
     await product.expectTranscript('Copper Finch is ready.');
@@ -28,6 +27,6 @@ scenario(
     await product.send('Do you still follow the project instructions?');
     await product.waitIdle();
     await product.expectReply('Copper Finch still follows its instructions.');
-    expect(model.requests('main')[1]?.view.system).toContain(instructions.trim());
+    expect(model.requests('main')[1]?.view.system, '重启后仍将已信任项目的指令交给模型').toContain(instructions.trim());
   },
 );

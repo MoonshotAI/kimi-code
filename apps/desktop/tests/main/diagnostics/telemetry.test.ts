@@ -127,10 +127,6 @@ describe('wireDesktopTelemetry', () => {
     markFirstLaunchReportedMock.mockClear();
   });
 
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it('returns null without touching the telemetry service when config opts out', async () => {
     const { core, telemetryService } = makeCore(false);
     const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
@@ -296,7 +292,6 @@ describe('super properties injection', () => {
   afterEach(() => {
     setDesktopTrackImpl(null);
     setRuntimeLocale(undefined);
-    vi.unstubAllEnvs();
   });
 
   function wiredTrack(): ReturnType<typeof makeAppender> {

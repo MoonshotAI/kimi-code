@@ -4,7 +4,7 @@ import {
   SurveyPopupConfigFeed,
   type SurveyPopupPayload,
 } from '@moonshot-ai/kimi-code-product/session-rating/node';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GutterContainer } from '#/tui/components/chrome/gutter-container';
 import {
@@ -320,18 +320,9 @@ describe('SurveyController UI veto', () => {
 describe('SurveyController model route', () => {
   const MANAGED_BASE_URL = 'https://api.kimi.com/coding/v1';
   const GATEWAY_BASE_URL = 'https://gateway.example.com/coding/v1';
-  const savedBaseUrl = process.env['KIMI_CODE_BASE_URL'];
 
   beforeEach(() => {
-    delete process.env['KIMI_CODE_BASE_URL'];
-  });
-
-  afterEach(() => {
-    if (savedBaseUrl === undefined) {
-      delete process.env['KIMI_CODE_BASE_URL'];
-    } else {
-      process.env['KIMI_CODE_BASE_URL'] = savedBaseUrl;
-    }
+    vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
   });
 
   function useModel(

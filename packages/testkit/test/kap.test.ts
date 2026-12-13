@@ -407,7 +407,10 @@ describe('verifyKapInvariants', () => {
       await Promise.all(client.connectedSockets.map((socket) => socket.close()));
       for (const peer of sockets.clients) peer.terminate();
       await new Promise<void>((resolve) => sockets.close(() => resolve()));
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
     });
     await client.createSession();
     if (options.subscribe === false) return client;

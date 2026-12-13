@@ -9,8 +9,6 @@ import {
 } from '../src/managed-feedback-upload';
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 

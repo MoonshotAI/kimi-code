@@ -10,6 +10,7 @@ import {
   type TelemetryClient,
 } from '@moonshot-ai/kimi-code-sdk';
 import {
+  flushTelemetry,
   setCrashPhase,
   setTelemetryContext,
   shutdownTelemetry,
@@ -69,6 +70,7 @@ export async function runShell(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
   let tui!: KimiTUI;
   const harnessOptions: KimiHarnessOptions = {

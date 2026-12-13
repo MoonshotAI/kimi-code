@@ -215,27 +215,3 @@ export function applyOpenPlatformConfig(
 
   return { defaultModel: modelKey, defaultThinking: options.thinking };
 }
-
-export function removeOpenPlatformConfig(
-  config: ManagedKimiConfigShape,
-  platformId: string,
-): void {
-  delete config.providers[platformId];
-
-  let removedDefault = false;
-  const existingModels = config.models ?? {};
-  for (const [key, model] of Object.entries(existingModels)) {
-    if (!isRecord(model) || model['provider'] !== platformId) continue;
-    delete existingModels[key];
-    if (config.defaultModel === key) removedDefault = true;
-  }
-  config.models = existingModels;
-
-  if (removedDefault) {
-    config.defaultModel = undefined;
-  }
-
-  if (config['defaultProvider'] === platformId) {
-    config['defaultProvider'] = undefined;
-  }
-}

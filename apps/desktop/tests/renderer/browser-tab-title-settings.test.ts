@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { resetClientApi, resetKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 
 vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
@@ -17,7 +18,6 @@ afterEach(() => {
   app = null;
   document.body.innerHTML = '';
   localStorage.clear();
-  vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
 });
@@ -40,7 +40,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
-    initClientApi({} as never);
+    initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({ t: (key: string) => key } as never);
 
     const host = document.createElement('div');
@@ -76,7 +76,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
-    initClientApi({} as never);
+    initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({ t: (key: string) => key } as never);
     useBrowserTabTitle().reloadBrowserTabTitle();
 

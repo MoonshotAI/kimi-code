@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs';
 import { createFakeModel, say, type FakeModel, type PromptCacheEntry, type ViewMessage } from '@moonshot-ai/testkit/model';
 import { expect } from 'vitest';
 
-import type { MockProvider } from './scripted-generate';
+import type { TestModelEndpoint } from './model-endpoint';
 
 const CLIENT_METADATA_HEADER = 'x-msh-client-metadata';
 const AS_MAIN_REQUEST = JSON.stringify({ agent_role: 'main' });
@@ -13,6 +13,7 @@ const TWIN_DEADLINE_MS = 5_000;
 const TAIL_EXCERPT_CHARS = 240;
 
 export const RESUME_CHECK_PROMPT = 'Continue after the resume.';
+export const RESUMED_AGENT_COMPACTED = 'Only the resumed agent ran a compaction before that request.';
 export const RESUME_CHECK_REPLY = 'Resumed.';
 
 export type SentRole = 'main' | 'btw' | 'other';
@@ -26,15 +27,13 @@ export interface SentRequest {
   rejected: boolean;
 }
 
-export class SentRequestLog implements MockProvider {
+export class SentRequestLog implements TestModelEndpoint {
   readonly sent: SentRequest[] = [];
-  private target: MockProvider;
+  private target: TestModelEndpoint;
 
-  constructor(private readonly original: MockProvider) {
+  constructor(private readonly original: TestModelEndpoint) {
     this.target = original;
   }
-
-  readonly respond: MockProvider['respond'] = (request, signal) => this.target.respond(request, signal);
 
   readonly fetch: typeof fetch = async (input, init) => {
     const sent = sentRequestOf(this.sent.length, input, init);
@@ -49,7 +48,7 @@ export class SentRequestLog implements MockProvider {
     }
   };
 
-  redirect(target: MockProvider | undefined): void {
+  redirect(target: TestModelEndpoint | undefined): void {
     this.target = target ?? this.original;
   }
 
@@ -62,8 +61,7 @@ export class SentRequestLog implements MockProvider {
   }
 }
 
-export const parkedProvider: MockProvider = {
-  respond: (request) => ({ request }),
+export const parkedEndpoint: TestModelEndpoint = {
   fetch: (_input, init) =>
     new Promise<Response>((_resolve, reject) => {
       const signal = init?.signal;
@@ -193,7 +191,7 @@ interface Kept {
 }
 
 async function keptFrom(baseline: SentRequest, next: SentRequest): Promise<Kept> {
-  const judge = createFakeModel({ checkMessages: false, checkCalls: false, sideReply: JUDGE_REPLY });
+  const judge = createFakeModel({ checkMessages: false, checkCalls: false, checkRequests: false, sideReply: JUDGE_REPLY });
   judge.lane('main').unscripted({ reply: say(JUDGE_REPLY) });
   try {
     await replay(judge, baseline);
@@ -230,7 +228,7 @@ async function replay(judge: FakeModel, request: SentRequest): Promise<void> {
 }
 
 export function turnEndOf(events: readonly unknown[]): string {
-  const args = recordOf(recordOf(events.findLast(isTurnEnded))?.['args']);
+  const args = recordOf(recordOf(recordOf(events.findLast(isTurnEnded))?.['args'])?.['committed']);
   const reason = typeof args?.['reason'] === 'string' ? args['reason'] : 'without a reason';
   const message = recordOf(args?.['error'])?.['message'];
   return typeof message === 'string' ? `${reason} (${message})` : reason;
@@ -238,7 +236,9 @@ export function turnEndOf(events: readonly unknown[]): string {
 
 function isTurnEnded(entry: unknown): boolean {
   const record = recordOf(entry);
-  return record?.['type'] === '[rpc]' && record['event'] === 'turn.ended';
+  if (record?.['type'] !== '[rpc]' || record['event'] !== 'core.loop.event') return false;
+  const args = recordOf(record['args']);
+  return recordOf(args?.['event'])?.['type'] === 'turn.ended' && args?.['committed'] !== undefined;
 }
 
 function keptPhrase(segments: number): string {

@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const memStorage = new Map<string, string>();
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => memStorage.get(key) ?? null,
-  setItem: (key: string, value: string) => void memStorage.set(key, value),
-  removeItem: (key: string) => void memStorage.delete(key),
-  clear: () => memStorage.clear(),
+beforeEach(() => {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => memStorage.get(key) ?? null,
+    setItem: (key: string, value: string) => void memStorage.set(key, value),
+    removeItem: (key: string) => void memStorage.delete(key),
+    clear: () => memStorage.clear(),
+  });
 });
 
 import type { AppApprovalRequest, AppQuestionRequest, AppSession } from '@moonshot-ai/app-core/api';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { setServerHostProfile } from '@moonshot-ai/app-core/composables';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { approvalsStore } from '../src/stores/approvals';
 import { hostsStore } from '../src/stores/hosts';
 import { pinnedOrderStore } from '../src/stores/pinnedOrder';
@@ -19,6 +23,7 @@ import { formatTime, sessionViewsStore } from '../src/stores/sessionViews';
 import { sessionsStore } from '../src/stores/sessions';
 import { workspacesStore } from '../src/stores/workspaces';
 import { usePinnedOrdering } from '../src/composables/usePinnedOrdering';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { sessionWorktree } from '../src/testing/worktreeFixtures';
 
 const T1 = '2026-01-01T00:00:00.000Z';
@@ -108,15 +113,18 @@ function resetStores(): void {
   views.sessionTimeClock = 0;
   hostsStore().byId = {};
   hostsStore().loaded = false;
+  setServerHostProfile(null);
 }
 
 beforeEach(() => {
   memStorage.clear();
+  initClientApi(createFakeKimiWebApi({ deviceApi: () => createFakeKimiWebApi() }));
   resetStores();
 });
 
 afterEach(() => {
   sessionViewsStore().stopSessionTimeClock();
+  resetClientApi();
   vi.useRealTimers();
 });
 
@@ -136,6 +144,48 @@ describe('isMainTurnActive', () => {
     expect(sessionViewsStore().isMainTurnActive('s1', true)).toBe(true);
     expect(sessionViewsStore().isMainTurnActive('s1')).toBe(true);
     expect(sessionViewsStore().isMainTurnActive('unknown')).toBe(false);
+  });
+});
+
+describe('client visibility filtering', () => {
+  it('keeps non-desktop sessions out of sidebar views on a desktop host until widened, and shows all on cli', () => {
+    seedWorkspaces();
+    setServerHostProfile('desktop');
+    const hidden: AppSession = {
+      ...sessionRow('s-hidden', { updatedAt: T3 }),
+      clientKind: 'cli',
+      visibility: ['cli', 'vscode', 'acp'],
+    };
+    const own = sessionRow('s-own', { updatedAt: T2 });
+    sessionsStore().setSessions([hidden, own]);
+    usePinnedOrdering().pinSession('s-hidden');
+
+    const views = sessionViewsStore();
+    expect(views.sessionsForView.map((s) => s.id)).toEqual(['s-own']);
+    expect(views.flatSessionsAll.map((s) => s.id)).toEqual(['s-own']);
+    expect(views.pinnedSessions).toEqual([]);
+    const groupA = views.workspaceGroups.find((g) => g.workspace.id === 'ws-a');
+    expect(groupA?.sessions.map((s) => s.id)).toEqual(['s-own']);
+    expect(groupA?.pinnedCount).toBe(0);
+    expect(views.recentSessionsForWorkspace('ws-a', 10, []).map((s) => s.id)).not.toContain('s-hidden');
+
+    sessionsStore().setSessions([
+      { ...hidden, visibility: ['cli', 'vscode', 'acp', 'desktop'] },
+      own,
+    ]);
+    expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
+    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
+
+    setServerHostProfile('cli');
+    const vscodeOnly: AppSession = {
+      ...sessionRow('s-vscode', { updatedAt: T3 }),
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    };
+    sessionsStore().setSessions([hidden, own, vscodeOnly]);
+    expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
+    expect(views.sessionsForView.map((s) => s.id)).not.toContain('s-vscode');
+    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
   });
 });
 

@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import OpenAI from 'openai';
 import type { ChatCompletionCreateParamsNonStreaming, ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -196,6 +196,28 @@ describe('prompt cache ledger', () => {
     ]);
   });
 
+  it('takes the message it names as a whole on a protocol that splits messages into blocks', async () => {
+    const model = fakeModel();
+    const client = new Anthropic({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid', fetch: model.fetch, maxRetries: 0 });
+    const ask = (messages: Anthropic.MessageParam[]) =>
+      client.messages.create({
+        model: 'testkit-model',
+        max_tokens: 64,
+        metadata: { user_id: 'session-a' },
+        system: 'You are a careful agent.',
+        tools: [{ name: 'Bash', description: 'Run a command.', input_schema: { type: 'object' } }],
+        messages,
+      });
+    const opening: Anthropic.MessageParam[] = [{ role: 'user', content: 'Read notes.txt.' }, { role: 'assistant', content: 'It says launch on friday.' }];
+
+    await ask([...opening, { role: 'user', content: [{ type: 'text', text: 'The notes are in the docs folder.' }, { type: 'text', text: 'And then?' }] }]);
+    model.expectCacheBreak('undo withdraws the last prompt', { at: 'history', keepsBefore: 'And then?' });
+    await ask([...opening, { role: 'user', content: [{ type: 'text', text: 'Plan mode is active.' }, { type: 'text', text: 'Check again.' }] }]);
+
+    expect(model.promptDifference(0, 1, { keepsBefore: 'And then?' })).toBeUndefined();
+    expect(problemsOf(model)).toEqual([]);
+  });
+
   it('requires a prompt cache key on main requests only when asked, and not on a protocol without one', async () => {
     const unkeyed = async (options: FakeModelOptions) => {
       const model = fakeModel(options);
@@ -237,6 +259,223 @@ describe('prompt cache ledger', () => {
     expect(entries[1]?.break).toBeUndefined();
     expect(entries[2]).toMatchObject({ break: { part: 'history' }, explanation: 'the history restarts after compaction' });
     expect(problemsOf(model)).toEqual([expect.stringContaining('request #3 (every request) does not extend request #2 under prompt cache key "session-1": tools[1] Bash is missing')]);
+  });
+
+  it('lets a compaction request extend the last main request with the latest reply, tool results, and one user instruction', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const instruction: ChatCompletionMessageParam = { role: 'user', content: 'Summarize the conversation.' };
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({
+      messages: [
+        ...SECOND_TURN,
+        {
+          role: 'assistant',
+          content: 'Checking the notes.',
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'Read', arguments: '{"path":"notes.txt"}' } }],
+        },
+        { role: 'tool', tool_call_id: 'call_1', content: 'launch on friday' },
+        instruction,
+      ],
+      role: 'compaction',
+    });
+
+    const entries = model.promptCache();
+    expect(entries[1]).toMatchObject({ role: 'compaction', baseline: 0, break: undefined });
+    expect(entries[1]!.reusedTokens).toBe(entries[0]!.totalTokens);
+    expect(problemsOf(model)).toEqual([]);
+  });
+
+  it('reports a compaction request that leaves out an unanswered tail without declaring a break', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const instruction: ChatCompletionMessageParam = { role: 'user', content: 'Summarize the conversation.' };
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({
+      messages: [...SECOND_TURN.slice(0, -1), instruction],
+      role: 'compaction',
+    });
+
+    expect(model.promptCache()[1]?.break).toMatchObject({ region: 'messages', part: 'history', previous: 'messages[3] user' });
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #1 (every request) does not extend request #0')]);
+  });
+
+  it('lets a Google compaction request extend the last main request with the latest reply, tool results, and instruction', async () => {
+    const instruction = 'Summarize the conversation.';
+    const google = createFakeModel({
+      ...CHECKED,
+      roleOf: (request) => (request.view.messages.at(-1)?.text.endsWith(instruction) ? 'compaction' : 'main'),
+    });
+    google.route('every request', () => true).unscripted({ reply: say('ok') });
+    models.push(google);
+    await google.listen();
+    const client = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { baseUrl: google.origin } });
+    const send = (contents: unknown) =>
+      client.models.generateContent({
+        model: 'testkit-model',
+        contents: contents as never,
+        config: { tools: [{ functionDeclarations: [{ name: 'Bash', parameters: { type: Type.OBJECT, properties: { command: { type: Type.STRING } } } }] }] },
+      });
+
+    const prefix = [
+      { role: 'user', parts: [{ text: 'First question.' }] },
+      { role: 'model', parts: [{ text: 'First answer.' }] },
+      { role: 'user', parts: [{ text: 'Next question.' }] },
+    ];
+    await send(prefix);
+    await send([
+      ...prefix,
+      { role: 'model', parts: [{ functionCall: { name: 'Bash', args: { command: 'ls' } } }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'Bash', response: { output: 'notes.txt' } } }, { text: instruction }] },
+    ]);
+
+    expect(google.promptCache()[1]).toMatchObject({ role: 'compaction', baseline: 0, break: undefined });
+    expect(problemsOf(google)).toEqual([]);
+  });
+
+  it('still rejects a compaction request that edits an earlier part, changes tools, or appends extra messages', async () => {
+    const instruction: ChatCompletionMessageParam = { role: 'user', content: 'Summarize the conversation.' };
+    const instruction2: ChatCompletionMessageParam = { role: 'user', content: 'Keep it short.' };
+
+    const edited = fakeModel();
+    const askEdited = openai(edited);
+    await askEdited({ messages: SECOND_TURN, role: 'main' });
+    await askEdited({ messages: [SYSTEM, { role: 'user', content: 'Read other.txt.' }, instruction], role: 'compaction' });
+    expect(problemsOf(edited)).toEqual([expect.stringContaining('does not extend request #0')]);
+
+    const headerChanged = fakeModel();
+    const askHeader = openai(headerChanged);
+    await askHeader({ messages: SECOND_TURN, role: 'main' });
+    await askHeader({ messages: [SYSTEM, FIRST_TURN[1]!, instruction], tools: [READ], role: 'compaction' });
+    expect(problemsOf(headerChanged)).toEqual([expect.stringContaining('tools[1] Bash is missing')]);
+
+    const extraMessage = fakeModel();
+    const askExtra = openai(extraMessage);
+    await askExtra({ messages: SECOND_TURN, role: 'main' });
+    await askExtra({ messages: [SYSTEM, FIRST_TURN[1]!, instruction2, instruction], role: 'compaction' });
+    expect(problemsOf(extraMessage)).toEqual([expect.stringContaining('does not extend request #0')]);
+
+    const replacedFirstUser = fakeModel();
+    const askReplaced = openai(replacedFirstUser);
+    await askReplaced({ messages: FIRST_TURN, role: 'main' });
+    await askReplaced({ messages: [SYSTEM, instruction], role: 'compaction' });
+    expect(problemsOf(replacedFirstUser)).toEqual([expect.stringContaining('does not extend request #0')]);
+  });
+
+  it('takes the role a test gives a request without client metadata, so a compaction there lets the history restart', async () => {
+    const instruction = 'Summarize the conversation.';
+    const model = createFakeModel({ ...CHECKED, roleOf: (request) => (request.view.messages.at(-1)?.text === instruction ? 'compaction' : undefined) });
+    model.lane('main').unscripted({ reply: say('ok') });
+    model.lane('compaction').unscripted({ reply: say('Summary') });
+    models.push(model);
+    const ask = openai(model);
+    const summary: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Summary: the notes say launch on friday.' }];
+
+    await ask({ messages: SECOND_TURN });
+    await ask({ messages: [...SECOND_TURN, { role: 'assistant', content: 'Noted.' }, { role: 'user', content: instruction }] });
+    await ask({ messages: summary });
+
+    expect(model.requests('compaction').map((request) => request.index)).toEqual([1]);
+    const entries = model.promptCache();
+    expect(entries.map(({ role, baseline }) => ({ role, baseline }))).toEqual([
+      { role: 'main', baseline: undefined },
+      { role: 'compaction', baseline: 0 },
+      { role: 'main', baseline: 0 },
+    ]);
+    expect(entries[2]).toMatchObject({ break: { part: 'history' }, explanation: 'the history restarts after compaction' });
+    expect(problemsOf(model)).toEqual([]);
+  });
+
+  it('keeps the role the client metadata names over the one the test gives', async () => {
+    const model = createFakeModel({ ...CHECKED, roleOf: () => 'compaction' });
+    model.lane('main').unscripted({ reply: say('ok') });
+    models.push(model);
+
+    await openai(model)({ messages: SECOND_TURN, role: 'main' });
+
+    expect(model.requests('main')).toHaveLength(1);
+    expect(model.promptCache().map(({ role }) => role)).toEqual(['main']);
+  });
+
+  it('lets a compaction request that follows another compaction restart the history, but still checks its header', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const summary: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Summary: the notes say launch on friday.' }];
+    const compact = (messages: ChatCompletionMessageParam[]): ChatCompletionMessageParam[] => [...messages, { role: 'user', content: 'Summarize the conversation.' }];
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({ messages: compact(SECOND_TURN), role: 'compaction' });
+    await ask({ messages: compact([...summary, { role: 'user', content: 'Check the shapes.' }]), role: 'compaction' });
+    await ask({ messages: compact(summary), tools: [READ], role: 'compaction' });
+
+    const entries = model.promptCache();
+    expect(entries.map(({ role, baseline }) => ({ role, baseline }))).toEqual([
+      { role: 'main', baseline: undefined },
+      { role: 'compaction', baseline: 0 },
+      { role: 'compaction', baseline: 0 },
+      { role: 'compaction', baseline: 0 },
+    ]);
+    expect(entries[2]).toMatchObject({ break: { part: 'history' }, explanation: 'the history restarts after compaction' });
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #3 (every request) does not extend request #0 under prompt cache key "session-1": tools[1] Bash is missing')]);
+  });
+
+  it('lets the history restart on a model the conversation returns to after it compacted on another model', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const switched: ChatCompletionMessageParam[] = [...SECOND_TURN, { role: 'assistant', content: 'Noted.' }, { role: 'user', content: 'Go on with the small model.' }];
+    const summary: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Summary: the notes say launch on friday.' }];
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({ messages: switched, role: 'main', model: 'small-model' });
+    await ask({ messages: [...switched, { role: 'user', content: 'Summarize the conversation.' }], role: 'compaction', model: 'small-model' });
+    await ask({ messages: summary, role: 'main', model: 'small-model' });
+    await ask({ messages: [...summary, { role: 'assistant', content: 'Ready.' }, { role: 'user', content: 'Go on.' }], role: 'main' });
+
+    const entries = model.promptCache();
+    expect(entries.map(({ role, model: name, baseline }) => ({ role, name, baseline }))).toEqual([
+      { role: 'main', name: 'testkit-model', baseline: undefined },
+      { role: 'main', name: 'small-model', baseline: undefined },
+      { role: 'compaction', name: 'small-model', baseline: 1 },
+      { role: 'main', name: 'small-model', baseline: 1 },
+      { role: 'main', name: 'testkit-model', baseline: 0 },
+    ]);
+    expect(entries[4]).toMatchObject({ break: { part: 'history' }, explanation: 'the history restarts after compaction' });
+    expect(problemsOf(model)).toEqual([]);
+  });
+
+  it('does not let a compaction under another prompt cache key restart the history', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const summary: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Summary: the notes say launch on friday.' }];
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({ messages: [...SECOND_TURN, { role: 'user', content: 'Summarize the conversation.' }], role: 'compaction', key: 'session-2', model: 'small-model' });
+    await ask({ messages: [...summary, { role: 'assistant', content: 'Ready.' }, { role: 'user', content: 'Go on.' }], role: 'main' });
+
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #2 (every request) does not extend request #0 under prompt cache key "session-1"')]);
+  });
+
+  it('lets a declared header change explain the compaction request and the next main request that both compare with the request before it', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const summary: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Summary: the notes say launch on friday.' }];
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    model.expectCacheBreak('the next turn offers only Read', { at: 'header' });
+    await ask({ messages: [...SECOND_TURN, { role: 'user', content: 'Summarize the conversation.' }], tools: [READ], role: 'compaction' });
+    await ask({ messages: summary, tools: [READ], role: 'main' });
+    await ask({ messages: [...summary, { role: 'assistant', content: 'Ready.' }, { role: 'user', content: 'Go on.' }], tools: [READ, BASH], role: 'main' });
+
+    const entries = model.promptCache();
+    expect(entries.map(({ role, baseline, explanation }) => ({ role, baseline, explanation }))).toEqual([
+      { role: 'main', baseline: undefined, explanation: undefined },
+      { role: 'compaction', baseline: 0, explanation: 'the next turn offers only Read' },
+      { role: 'main', baseline: 0, explanation: 'the next turn offers only Read' },
+      { role: 'main', baseline: 2, explanation: undefined },
+    ]);
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #3 (every request) does not extend request #2 under prompt cache key "session-1": tools[1] Bash was inserted before messages[1] user')]);
   });
 
   it('reports a compaction request that drops the oldest messages', async () => {
@@ -665,6 +904,41 @@ describe('prompt cache ledger', () => {
     expect(same?.break).toBeUndefined();
     expect(changed?.break).toMatchObject({ region: 'params', part: 'header', previous: 'params' });
     expect(problemsOf(model)).toEqual([expect.stringContaining('request #2 (every request) does not extend request #1')]);
+  });
+
+  it('tells whether two requests send the same prompt, and names the first difference', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+
+    await ask({ messages: FIRST_TURN });
+    await ask({ messages: SECOND_TURN });
+    await ask({ messages: FIRST_TURN });
+    await ask({ messages: [SYSTEM, { role: 'user', content: 'Read todo.txt.' }] });
+    await ask({ messages: FIRST_TURN, tools: [BASH, READ] });
+    await ask({ messages: FIRST_TURN, key: 'session-2' });
+
+    expect(model.promptDifference(0, 2)).toBeUndefined();
+    expect(model.promptDifference(0, 1)).toBe('messages[2] assistant was added');
+    expect(model.promptDifference(1, 0)).toBe('messages[2] assistant is missing');
+    expect(model.promptDifference(0, 3)).toMatch(/^messages\[1\] user changed from .*notes\.txt.* to .*todo\.txt/);
+    expect(model.promptDifference(0, 4)).toMatch(/^tools\[0\] Read became tools\[0\] Bash$/);
+    expect(model.promptDifference(0, 5)).toBe('the prompt cache key changed from session-1 to session-2');
+    expect(() => model.promptDifference(0, 9)).toThrow('The prompt cache check has not seen request #9');
+  });
+
+  it('names a difference only before the last history message with the text it keeps before', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const kept: ChatCompletionMessageParam = { role: 'user', content: '<system-reminder>Plan mode is on.</system-reminder>' };
+
+    await ask({ messages: SECOND_TURN });
+    await ask({ messages: [...SECOND_TURN.slice(0, -1), kept, SECOND_TURN.at(-1)!] });
+    await ask({ messages: [SYSTEM, { role: 'user', content: 'Read todo.txt.' }, ...SECOND_TURN.slice(2)] });
+
+    expect(model.promptDifference(0, 1)).toMatch(/^messages\[3\] user changed from .*And then\?.* to .*Plan mode is on/);
+    expect(model.promptDifference(0, 1, { keepsBefore: 'And then?' })).toBeUndefined();
+    expect(model.promptDifference(0, 2, { keepsBefore: 'And then?' })).toMatch(/^messages\[1\] user changed from .*notes\.txt.* to .*todo\.txt/);
+    expect(model.promptDifference(0, 1, { keepsBefore: 'Not sent.' })).toBe('request #0 has no history message with "Not sent."');
   });
 
   it('keeps requests with different cache keys apart', async () => {

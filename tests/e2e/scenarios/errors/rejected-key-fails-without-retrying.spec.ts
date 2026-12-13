@@ -10,5 +10,5 @@ scenario('fails the turn at once when the model service rejects the key, without
   await product.waitIdle();
   await product.expectError(refusal);
 
-  expect(model.requests('main').map((request) => request.state)).toEqual(['failed']);
+  expect(model.requests('main').map((request) => request.state), '密钥被拒后立即失败，只请求模型一次').toEqual(['failed']);
 });

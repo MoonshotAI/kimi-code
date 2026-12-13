@@ -8,6 +8,8 @@ import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { initClientApi } from '../../../../packages/app-client/src/client/api';
+import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
 
 const mockWorkspacesView = ref<WorkspaceView[]>([]);
 const mockActiveWorkspaceId = ref<string | null>(null);
@@ -104,6 +106,7 @@ let app: App | undefined;
 let host: HTMLDivElement | undefined;
 
 beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   mockWorkspacesView.value = [];
   mockActiveWorkspaceId.value = null;
@@ -138,6 +141,7 @@ function mountPane(component: unknown) {
   app = createApp({
     render: () =>
       h(component as never, {
+        supportsReplyFeedback: false,
         status: { cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
         working: false,
         onSelectWorkspace,

@@ -1,15 +1,6 @@
-import { Readable, Writable } from "node:stream";
+import { Readable, Writable } from 'node:stream';
 
-import {
-  ndJsonStream,
-  type AgentConnection,
-  type Stream,
-} from "@agentclientprotocol/sdk";
-import {
-  assertKimiHostIdentity,
-  createKimiDefaultHeaders,
-  type KimiHostIdentity,
-} from "@moonshot-ai/kimi-code-oauth";
+import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
 import {
   bootstrap,
   drainLogCloses,
@@ -17,14 +8,18 @@ import {
   drainSessionIndexMirror,
   drainSessionMetadataWrites,
   getLiveSessionById,
+  IAgentEnvironmentOverlay,
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentStateService,
+  IHostFileSystem,
   ISessionContext,
+  ISessionManager,
   IAppendLogStore,
   IEventBus,
   IFlagService,
   ISessionIndexMirror,
+  SyncDescriptor,
   logSeed,
   MAIN_AGENT_ID,
   planKey,
@@ -34,24 +29,68 @@ import {
   type ClientKind,
   type Scope,
   type ScopeSeed,
+  IImageLimitsService,
   sessionMediaOriginalsDir,
-} from "@moonshot-ai/agent-core-v2";
-import type { Klient } from "@moonshot-ai/klient";
-import { createKlient } from "@moonshot-ai/klient/memory";
+} from '@moonshot-ai/agent-core-v2';
+import {
+  assertKimiHostIdentity,
+  createKimiDefaultHeaders,
+  type KimiHostIdentity,
+} from '@moonshot-ai/kimi-code-oauth';
+import type { Klient } from '@moonshot-ai/klient';
+import { createKlient } from '@moonshot-ai/klient/memory';
 
-import { acpClientFromContext } from "./acp-client";
-import { IAcpConnection } from "./acp-fs";
-import "./acp-terminal";
-import { DEFAULT_MODE_ID } from "./modes";
-import { AcpServer, type AcpServerOptions, createAcpAgentApp } from "./server";
+import { acpClientFromContext } from './acp-client';
+import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
+import { AcpEnvironmentOverlay } from './acp-terminal';
+import { DEFAULT_MODE_ID } from './modes';
+import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
-export const ACP_LLM_TIMEOUT_ENV = "KIMI_CODE_ACP_LLM_TIMEOUT_MS";
+export const ACP_LLM_TIMEOUT_ENV = 'KIMI_CODE_ACP_LLM_TIMEOUT_MS';
+const LLM_HEADERS_TIMEOUT_ENV = 'KIMI_CODE_LLM_HEADERS_TIMEOUT_MS';
 
-const ACP_CLIENT_KIND = "acp" satisfies ClientKind;
+const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
+
+let nextTimeoutOverrideId = 0;
+let baseHeadersTimeout: string | undefined;
+const activeTimeoutOverrides: Array<{
+  readonly id: number;
+  readonly value: string;
+}> = [];
+
+function acquireAcpTimeoutOverride(acpTimeout: string | undefined): () => void {
+  if (acpTimeout === undefined || acpTimeout.trim() === '') {
+    return () => {};
+  }
+  if (activeTimeoutOverrides.length === 0) {
+    baseHeadersTimeout = process.env[LLM_HEADERS_TIMEOUT_ENV];
+  }
+  const id = ++nextTimeoutOverrideId;
+  activeTimeoutOverrides.push({ id, value: acpTimeout });
+  process.env[LLM_HEADERS_TIMEOUT_ENV] = acpTimeout;
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const idx = activeTimeoutOverrides.findIndex((entry) => entry.id === id);
+    if (idx !== -1) {
+      activeTimeoutOverrides.splice(idx, 1);
+    }
+    const current = activeTimeoutOverrides.at(-1);
+    if (current !== undefined) {
+      process.env[LLM_HEADERS_TIMEOUT_ENV] = current.value;
+    } else if (baseHeadersTimeout === undefined) {
+      delete process.env[LLM_HEADERS_TIMEOUT_ENV];
+    } else {
+      process.env[LLM_HEADERS_TIMEOUT_ENV] = baseHeadersTimeout;
+    }
+  };
+}
 
 export interface RunAcpServerOptions extends Omit<
   AcpServerOptions,
-  "resolveSessionMode" | "resolveMainAgentBus"
+  'resolveSessionMode' | 'resolveMainAgentBus' | 'imageLimits'
 > {
   readonly homeDir?: string;
   readonly configPath?: string;
@@ -72,7 +111,7 @@ export interface RunningAcpServer {
 
 function redirectConsoleToStderr(): void {
   const sink = (...args: unknown[]): void => {
-    process.stderr.write(`${args.map(String).join(" ")}\n`);
+    process.stderr.write(`${args.map(String).join(' ')}\n`);
   };
   globalThis.console.log = sink;
   globalThis.console.info = sink;
@@ -80,27 +119,16 @@ function redirectConsoleToStderr(): void {
   globalThis.console.debug = sink;
 }
 
+function asciiIdentityFallback(value: string | undefined, fallback: string): string {
+  const cleaned = value?.replaceAll(/[^\u0020-\u007E]/g, '').trim();
+  return cleaned !== undefined && cleaned.length > 0 ? cleaned : fallback;
+}
+
 export async function runAcpServerWithStream(
   stream: Stream,
   opts: RunAcpServerOptions = {},
 ): Promise<RunningAcpServer> {
-  const previousTimeout = process.env["KIMI_CODE_LLM_HEADERS_TIMEOUT_MS"];
-  let didOverrideTimeout = false;
-  const restoreTimeout = (): void => {
-    if (didOverrideTimeout) {
-      if (previousTimeout === undefined) {
-        delete process.env["KIMI_CODE_LLM_HEADERS_TIMEOUT_MS"];
-      } else {
-        process.env["KIMI_CODE_LLM_HEADERS_TIMEOUT_MS"] = previousTimeout;
-      }
-      didOverrideTimeout = false;
-    }
-  };
-  const acpTimeout = process.env[ACP_LLM_TIMEOUT_ENV];
-  if (acpTimeout !== undefined && acpTimeout.trim() !== "") {
-    process.env["KIMI_CODE_LLM_HEADERS_TIMEOUT_MS"] = acpTimeout;
-    didOverrideTimeout = true;
-  }
+  const releaseTimeout = acquireAcpTimeoutOverride(process.env[ACP_LLM_TIMEOUT_ENV]);
   try {
     const homeDir = resolveKimiHome(opts.homeDir);
     const configPath = resolveConfigPath({
@@ -108,28 +136,36 @@ export async function runAcpServerWithStream(
       configPath: opts.configPath,
     });
     const logging = resolveLoggingConfig({ homeDir, env: process.env });
-    const identity: KimiHostIdentity = opts.hostIdentity
+    const clientIdentity: KimiHostIdentity = opts.hostIdentity
       ? assertKimiHostIdentity(opts.hostIdentity)
       : {
-          productName: opts.agentInfo?.name ?? "kimi-code-acp",
-          version: opts.agentInfo?.version ?? "0.0.0",
-          platform: "kimi_code_cli",
+          productName: asciiIdentityFallback(opts.agentInfo?.name, 'kimi-code-acp'),
+          version: asciiIdentityFallback(opts.agentInfo?.version, '0.0.0'),
+          platform: 'kimi_code_cli',
         };
     const requestHeaders =
-      opts.requestHeaders ?? createKimiDefaultHeaders({ homeDir, ...identity });
+      opts.requestHeaders ?? createKimiDefaultHeaders({ homeDir, ...clientIdentity });
     const { app: core } = bootstrap(
       {
         homeDir,
         configPath,
         env: process.env,
-        clientIdentity: identity,
+        clientIdentity,
         args: {
           clientKind: ACP_CLIENT_KIND,
           requestHeaders,
         },
       },
-      [...logSeed(logging), ...(opts.extraSeeds ?? [])],
+      [
+        ...logSeed(logging),
+        [IAcpConnection, new SyncDescriptor(AcpConnection)],
+        ...(opts.extraSeeds ?? []),
+      ],
     );
+    const sessionOverrides = core.accessor.get(ISessionManager).onWillCreateSession?.((event) => {
+      event.contributeSeed(IHostFileSystem, new SyncDescriptor(AcpHostFileSystem));
+      event.contributeSeed(IAgentEnvironmentOverlay, new SyncDescriptor(AcpEnvironmentOverlay));
+    });
     await core.accessor.get(IFlagService).ready;
 
     const klient = createKlient({ scope: core });
@@ -153,23 +189,20 @@ export async function runAcpServerWithStream(
       slashCommands: opts.slashCommands,
       resolveSessionMode: (sessionId) => {
         const session = getLiveSessionById(core.accessor, sessionId);
-        const main = session?.accessor
-          .get(IAgentLifecycleService)
-          .handleOf(MAIN_AGENT_ID);
+        const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
         if (main === undefined) return undefined;
         const states = main.accessor.get(IAgentStateService);
-        if (states.has(planKey) && states.get(planKey).active) return "plan";
+        if (states.has(planKey) && states.get(planKey).active) return 'plan';
         const permission = main.accessor.get(IAgentPermissionModeService).mode;
-        return permission === "manual" ? DEFAULT_MODE_ID : permission;
+        return permission === 'manual' ? DEFAULT_MODE_ID : permission;
       },
       resolveOriginalsDir: (sessionId) => {
         const handle = getLiveSessionById(core.accessor, sessionId);
         return handle === undefined
           ? undefined
-          : sessionMediaOriginalsDir(
-              handle.accessor.get(ISessionContext).sessionDir,
-            );
+          : sessionMediaOriginalsDir(handle.accessor.get(ISessionContext).sessionDir);
       },
+      imageLimits: core.accessor.get(IImageLimitsService),
       resolveMainAgentBus: (sessionId) => {
         const session = getLiveSessionById(core.accessor, sessionId);
         return session?.accessor
@@ -185,6 +218,7 @@ export async function runAcpServerWithStream(
       if (closePromise !== undefined) return closePromise;
       closePromise = (async () => {
         try {
+          sessionOverrides?.dispose();
           await klient.close();
           const appendLogStore = core.accessor.get(IAppendLogStore);
           try {
@@ -200,7 +234,7 @@ export async function runAcpServerWithStream(
           await drainSessionMetadataWrites();
           await drainLogCloses();
         } finally {
-          restoreTimeout();
+          releaseTimeout();
         }
       })();
       return closePromise;
@@ -212,14 +246,12 @@ export async function runAcpServerWithStream(
 
     return { core, klient, conn, close };
   } catch (error) {
-    restoreTimeout();
+    releaseTimeout();
     throw error;
   }
 }
 
-export async function runAcpServer(
-  opts: RunAcpServerOptions = {},
-): Promise<void> {
+export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void> {
   redirectConsoleToStderr();
   const input = (opts.input ?? process.stdin) as Readable;
   const output = (opts.output ?? process.stdout) as Writable;
@@ -237,7 +269,7 @@ function abortedPromise(signal: AbortSignal | undefined): Promise<void> {
       return;
     }
     signal.addEventListener(
-      "abort",
+      'abort',
       () => {
         resolve();
       },

@@ -10,7 +10,6 @@ import {
 } from '#/agent/task/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 import { stubAgentWire } from '../../wire/stubs';
@@ -18,7 +17,9 @@ import {
   agentService,
   createTestAgent,
   homeDirServices,
+  openTestAgent,
   taskServices,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import {
@@ -51,15 +52,15 @@ function processInfo(
 describe('AgentTaskService Wire history', () => {
   let sessionDir: string;
   let ctx: TestAgentContext;
+  const model = useTestkitModel();
 
   beforeEach(async () => {
     sessionDir = await mkdtemp(join(tmpdir(), 'kimi-task-wire-history-'));
-    ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+    ctx = await openTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
   });
 
   afterEach(async () => {
     await ctx.dispose();
-    await drainSessionIndexMirror();
     await rm(sessionDir, { recursive: true, force: true });
   });
 
@@ -77,7 +78,7 @@ describe('AgentTaskService Wire history', () => {
     });
     await ctx.get(IAgentLoopService).settled();
 
-    expect(ctx.llmCalls).toEqual([]);
+    expect(model().requests()).toEqual([]);
     expect(ctx.get(IAgentTaskService).getTask('bash-00000001')).toMatchObject({
       status: 'lost',
       startedAt: 100,
@@ -97,7 +98,7 @@ describe('AgentTaskService Wire history', () => {
     });
     await ctx.get(IAgentLoopService).settled();
 
-    expect(ctx.llmCalls).toEqual([]);
+    expect(model().requests()).toEqual([]);
     expect(emitted.filter((type) => type === 'task.terminated')).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.terminated')).toEqual([]);
   });
@@ -149,7 +150,7 @@ describe('AgentTaskService Wire history', () => {
     const journal = taskHistoryRecords([processInfo()]);
     const wire = {
       ...stubAgentWire(),
-      readRestoreChains: async () => ({ restorable: [], journal }),
+      readRestoreChains: () => ({ restorable: [], journal }),
       readTaskRestore: async () => ({ restorable: [], journal }),
     };
     const subject = createTestAgent(
@@ -170,7 +171,7 @@ describe('AgentTaskService Wire history', () => {
 
   it('prefers a live entry over journal history with the same task id', async () => {
     const tasks = ctx.get(IAgentTaskService);
-    const controlled = await startControlledTaskInLoop(ctx, { description: 'live process' });
+    const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'live process' });
     const taskId = controlled.handler.taskId;
     const historical = processInfo({
       taskId,
@@ -203,7 +204,7 @@ describe('AgentTaskService Wire history', () => {
     });
     await ctx.get(IAgentLoopService).settled();
     const tasks = ctx.get(IAgentTaskService);
-    const controlled = await startControlledTaskInLoop(ctx, { description: 'live process' });
+    const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'live process' });
     const liveId = controlled.handler.taskId;
 
     expect(tasks.list(true).map((info) => info.taskId)).toEqual([liveId]);
@@ -224,14 +225,14 @@ describe('AgentTaskService Wire history', () => {
   it('restores an undelivered terminal notification through Core once', async () => {
     const completed = processInfo({ status: 'completed', endedAt: 200, exitCode: 0 });
     const loop = ctx.get(IAgentLoopService);
-    const quiescence = loop.tryAcquireQuiescence();
+    const quiescence = loop.loop.tryAcquireHold('quiescence');
     expect(quiescence).toBeDefined();
 
     await restoreTaskHistory(ctx, [completed]);
     quiescence!.dispose();
     await loop.settled();
 
-    expect(ctx.llmCalls).toEqual([]);
+    expect(model().requests()).toEqual([]);
     const origins = ctx.get(IAgentLoopService).history().map((message) => message.origin);
     expect(origins.filter((origin) => origin?.kind === 'task' && origin.taskId === completed.taskId)).toHaveLength(1);
     expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(0);
@@ -318,7 +319,7 @@ describe('AgentTaskService Wire history', () => {
     ];
     const fullRead = vi.spyOn(ctx.get(IWireService), 'readRestoreChains');
     const loop = ctx.get(IAgentLoopService);
-    const quiescence = loop.tryAcquireQuiescence();
+    const quiescence = loop.loop.tryAcquireHold('quiescence');
 
     await ctx.restore(records);
     quiescence?.dispose();
@@ -366,7 +367,7 @@ describe('AgentTaskService Wire history', () => {
     await ctx.restore(await ctx.persistedWireRecords());
     await ctx.get(IAgentLoopService).settled();
 
-    expect(ctx.llmCalls).toEqual([]);
+    expect(model().requests()).toEqual([]);
     expect(ctx.get(IAgentTaskService).list(false)).toHaveLength(1);
     expect(ctx.get(IAgentTaskService).getTask('bash-00000001')?.endedAt).toBeNull();
     expect(ctx.get(IAgentLoopService).history().filter((message) =>

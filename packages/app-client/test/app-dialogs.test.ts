@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { nextTick, ref } from 'vue';
 import { openAgentSettings, useAppDialogs } from '../src/composables/useAppDialogs';
 import { useWorkspaceFolderPicker } from '../src/composables/useWorkspaceFolderPicker';
@@ -33,8 +34,6 @@ beforeEach(() => {
   client.activeWorkspaceId.value = 'workspace:new';
   client.activeWorkspaceTrust.value = undefined;
 });
-
-afterEach(() => vi.unstubAllGlobals());
 
 it('cancels a pending workspace submission and preserves its text in the original draft', async () => {
   const storage = new Map<string, string>();
@@ -221,7 +220,7 @@ async function dialogsOnFreshServer(serverValues: Record<string, unknown>) {
   lib.uiPreferences.bind('http://127.0.0.1:58627');
   onboardedSource.read = () => lib.loadOnboarded();
   const clientApi = await import('../src/client/api');
-  clientApi.initClientApi({ getUiPreferences: async () => ({ revision: 3, values: serverValues }) } as never);
+  clientApi.initClientApi(createFakeKimiWebApi({ getUiPreferences: async () => ({ revision: 3, values: serverValues }) } as never));
   const { useAppDialogs: freshAppDialogs } = await import('../src/composables/useAppDialogs');
   const { uiPreferencesStore } = await import('../src/stores/uiPreferences');
   return { dialogs: freshAppDialogs(), sync: () => uiPreferencesStore().refresh(), done: () => clientApi.resetClientApi() };

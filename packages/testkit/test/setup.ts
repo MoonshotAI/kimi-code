@@ -1,3 +1,3 @@
-import { useIsolatedTestProcess } from '#/vitest/index';
+import { useIsolatedTestProcess } from '#/vitest/preset';
 
 useIsolatedTestProcess();

@@ -15,9 +15,3 @@ export function pickForegroundTasks(
     .filter(isDetachableForegroundTask)
     .sort((a, b) => b.startedAt - a.startedAt);
 }
-
-export function pickForegroundTask(
-  tasks: readonly BackgroundTaskInfo[],
-): BackgroundTaskInfo | undefined {
-  return pickForegroundTasks(tasks)[0];
-}

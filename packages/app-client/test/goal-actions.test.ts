@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { goalErrorMessage, useGoalActions, type GoalPromptPipeline } from '../src/composables/useGoalActions';
 import { goalStore } from '../src/stores/goal';
@@ -37,7 +38,7 @@ beforeEach(() => {
   apiMock.updateSession.mockReset();
   apiMock.updateSession.mockResolvedValue({});
   pushFailureSpy.mockReset();
-  initClientApi(apiMock as never);
+  initClientApi(createFakeKimiWebApi(apiMock as never));
 });
 
 afterEach(() => {

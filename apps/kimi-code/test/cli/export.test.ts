@@ -63,11 +63,18 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async (importOriginal) => {
   };
   return {
     ...actual,
-    resolveKimiHome: mocks.resolveKimiHome,
     createKimiHarness: (...args: unknown[]) => {
       mocks.kimiHarnessConstructor(...args);
       return createFakeHarness(args[0] as { readonly homeDir?: string } | undefined);
     },
+  };
+});
+
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk/lite')>();
+  return {
+    ...actual,
+    resolveKimiHome: mocks.resolveKimiHome,
   };
 });
 
@@ -84,6 +91,7 @@ vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
 
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
+  flushTelemetry: vi.fn(async () => {}),
   shutdownTelemetry: mocks.shutdownTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
@@ -97,7 +105,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   resetKimiRegionCache();
   rmSync(tmp, { recursive: true, force: true });
   vi.clearAllMocks();
@@ -397,6 +404,7 @@ describe('kimi export', () => {
           track: mocks.telemetryTrack,
           setContext: mocks.setTelemetryContext,
           withContext: mocks.withTelemetryContext,
+          flush: expect.any(Function),
         },
       }),
     );

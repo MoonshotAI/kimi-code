@@ -9,6 +9,7 @@ import type {
   ThinkingEffort,
   WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-sdk';
+import { formatBusinessWorkspaceName } from '@moonshot-ai/kimi-code-oauth';
 
 import {
   confirmThenPerformModelSwitch,
@@ -53,7 +54,7 @@ function switchedWorkspaceDisplayName(
   profile: ManagedAccountProfile | undefined,
 ): string {
   if (target.kind === 'business') {
-    return profile?.workspaceName ?? chosen.name;
+    return formatBusinessWorkspaceName(profile?.workspaceName ?? chosen.name);
   }
   const nickname = profile?.nickname || chosen.name;
   return nickname.length > 0 && nickname !== 'Personal'
@@ -191,7 +192,7 @@ export class AuthFlowController {
     if (flight.generation !== this.workspaceRefreshGeneration) return;
     if (typeof this.host.harness.auth?.logout === 'function') {
       try {
-        await this.host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
+        await this.host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME, { reason: 'revoked' });
       } catch {}
     }
     try {

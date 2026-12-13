@@ -68,13 +68,10 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
   private readonly layerDisposers = new Map<string, IDisposable>();
   private readonly sourceSubscriptions = new Map<string, IDisposable>();
   private readonly disabledSources: Set<string>;
-  private readonly initialSourceIds = new Set<string>();
-  private readonly extraBaselineNames = new Set<string>();
   private readonly runtimeEmitter = new Emitter<void>();
   private runtimeEntries: Readonly<Record<string, McpServerConfig>> = {};
   private runtimeSource?: McpSource;
   private readonly stdioCwd: () => string;
-  private baseline?: Set<string>;
   private reconcileTail: Promise<void> = Promise.resolve();
   private shutdown?: Promise<void>;
 
@@ -98,7 +95,6 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
       initialSources.find((source) => source.stdioCwd !== undefined)?.stdioCwd ??
       (() => this.context.cwd ?? process.cwd());
     for (const source of initialSources) {
-      this.initialSourceIds.add(source.id);
       this.attachSource(source);
     }
     if (this.managedPolicy !== undefined) {
@@ -107,7 +103,6 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
         MCP_SOURCE_PRIORITY.managed,
         () => this.managedPolicy?.mcpServers ?? {},
       );
-      this.initialSourceIds.add(managedSource.id);
       this.attachSource(managedSource);
       this._register(
         this.managedPolicy.onDidReload(() => {
@@ -116,9 +111,6 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
           void this.scheduleAcquire();
         }),
       );
-    }
-    for (const name of Object.keys(ephemeralServers)) {
-      this.extraBaselineNames.add(name);
     }
     if (Object.keys(ephemeralServers).length > 0) {
       this.attachSource(
@@ -135,7 +127,6 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
     this.ready = configReady.then(async () => {
       if (this.shutdown !== undefined) return;
       this.configSettled = true;
-      this.freezeBaseline();
       this.projectEffectiveEntries();
       await this.scheduleAcquire();
       await this.reconcileTail;
@@ -217,17 +208,6 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
     this.projectEffectiveEntries();
     await this.scheduleAcquire();
     await this.reconcileTail;
-  }
-
-  isBaselineServer(name: string): boolean {
-    if (this.baseline !== undefined) return this.baseline.has(name);
-    const policy = this.managedPolicy?.policy.mcp;
-    if (this.extraBaselineNames.has(name)) {
-      return policy === undefined || isMcpServerAllowedByPolicy(policy, name, false);
-    }
-    return this.activeSourcesAscending().some(
-      (source) => this.initialSourceIds.has(source.id) && Object.hasOwn(this.sourceEntries(source), name),
-    );
   }
 
   override dispose(): void {
@@ -404,22 +384,6 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
     const next = this.reconcileTail.catch(() => undefined).then(work);
     this.reconcileTail = next;
     return next;
-  }
-
-  private freezeBaseline(): void {
-    if (this.baseline !== undefined) return;
-    const sharedLayers = this.activeSourcesAscending()
-      .filter((source) => this.initialSourceIds.has(source.id))
-      .map((source) => this.sourceEntries(source));
-    const policy = this.managedPolicy?.policy.mcp;
-    const extraBaseline =
-      policy === undefined
-        ? [...this.extraBaselineNames]
-        : [...this.extraBaselineNames].filter((name) => isMcpServerAllowedByPolicy(policy, name, false));
-    this.baseline = new Set<string>([
-      ...extraBaseline,
-      ...Object.keys(mergeMcpServerEntries(sharedLayers)),
-    ]);
   }
 }
 

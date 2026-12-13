@@ -1,4 +1,4 @@
-import { ErrorCodes } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes } from '@moonshot-ai/kimi-code-sdk/lite';
 
 export function isGitBashMissingError(error: unknown): boolean {
   return (

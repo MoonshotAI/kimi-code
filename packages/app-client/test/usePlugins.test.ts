@@ -1,6 +1,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { initClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { setKimiClientDeps } from '../src/client/deps';
 
 const apiMock = {
@@ -17,7 +18,7 @@ const apiMock = {
   requestCapabilityPermissions: vi.fn(),
 };
 
-initClientApi(apiMock as never);
+initClientApi(createFakeKimiWebApi(apiMock as never));
 setKimiClientDeps({ t: (key) => key });
 
 import { DaemonApiError, DaemonNetworkError, type AppCapabilityStatus } from '@moonshot-ai/app-core/api';

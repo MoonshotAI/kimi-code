@@ -20,7 +20,7 @@ export const TUI_MODE_SWITCH_BLOCKED_NOTICE =
 export const SESSIONLESS_STARTUP_NOTICE =
   'No session yet — one will be created on your first message.';
 export const TOWER_TEARDOWN_PROMPT =
-  'Tear down the tower: call TowerTeardown and report what it did. It refuses to destroy dirty worktrees unless forced.';
+  'Tear down the tower: call tower.teardown() via TowerExec and report what it did. It refuses to destroy dirty worktrees unless forced.';
 export const EXIT_CONFIRM_WINDOW_MS = 1500;
 export const MAX_AUTO_TITLE_ATTEMPTS = 3;
 export const DOUBLE_ESC_WINDOW_MS = 600;

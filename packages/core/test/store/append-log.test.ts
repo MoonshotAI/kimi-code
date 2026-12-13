@@ -783,6 +783,158 @@ describe('AppendLogStore', () => {
     ]);
   });
 
+  it('decodes a 64 MiB single-line record once across 64 KiB chunks', async () => {
+    const data = Buffer.alloc(48 * 1024 * 1024, 0x61).toString('base64');
+    const line = `${JSON.stringify({ n: 1, data })}\n`;
+    const bytes = enc.encode(line);
+    const chunks: Uint8Array[] = [];
+    for (let offset = 0; offset < bytes.byteLength; offset += 64 * 1024) {
+      chunks.push(bytes.subarray(offset, offset + 64 * 1024));
+    }
+    const log = appendLog(chunkedStorage(chunks));
+    const decodeSpy = vi.spyOn(TextDecoder.prototype, 'decode');
+    try {
+      const out: Array<{ n: number; data: string }> = [];
+      for await (const r of log.read<{ n: number; data: string }>(SCOPE, KEY)) out.push(r);
+
+      expect(out).toHaveLength(1);
+      expect(out[0]?.n).toBe(1);
+      expect(out[0]?.data.length).toBe(data.length);
+      expect(out[0]?.data === data).toBe(true);
+      expect(decodeSpy).toHaveBeenCalledTimes(1);
+      expect(decodeSpy).toHaveBeenCalledWith(expect.any(Uint8Array), { stream: true });
+      const decoded: unknown = decodeSpy.mock.results[0]?.value;
+      expect(typeof decoded === 'string' ? decoded.length : -1).toBe(line.length);
+    } finally {
+      decodeSpy.mockRestore();
+    }
+  });
+
+  it('preserves CRLF stripping, empty-line skipping, and line numbers across chunks', async () => {
+    const raw = `\n\r\n${JSON.stringify({ n: 1 })}\r\n\nGARBAGE\r\n${JSON.stringify({ n: 2 })}\n`;
+    const bytes = enc.encode(raw);
+    const chunks = Array.from(bytes, (b) => new Uint8Array([b]));
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }]);
+    expect(truncations).toHaveLength(1);
+    expect(truncations[0]).toMatchObject({ lineNumber: 5, reason: 'corrupted' });
+  });
+
+  it('keeps a parseable torn final line without a trailing newline across chunks', async () => {
+    const raw = `${JSON.stringify({ n: 1 })}\n{"n":2}`;
+    const bytes = enc.encode(raw);
+    const chunks = [bytes.slice(0, 9), new Uint8Array(0), bytes.slice(9)];
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(truncations).toEqual([]);
+  });
+
+  it('reports an unparseable torn final line ending with CR across chunks', async () => {
+    const raw = `${JSON.stringify({ n: 1 })}\n{"n":\r`;
+    const bytes = enc.encode(raw);
+    const chunks = [bytes.slice(0, 11), bytes.slice(11, 13), bytes.slice(13)];
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }]);
+    expect(truncations).toEqual([{ lineNumber: 2, reason: 'truncated' }]);
+  });
+
+  it('ignores a lone CR at end of stream without reporting truncation', async () => {
+    const raw = `${JSON.stringify({ n: 1 })}\n\r`;
+    const bytes = enc.encode(raw);
+    const chunks = [bytes.slice(0, -1), bytes.slice(-1)];
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }]);
+    expect(truncations).toEqual([]);
+  });
+
+  it('strips a leading BOM split across chunks but keeps a BOM on a later line', async () => {
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf]);
+    const line1 = enc.encode(`${JSON.stringify({ n: 1 })}\n`);
+    const line2 = enc.encode(`${JSON.stringify({ n: 2 })}\n`);
+    const all = new Uint8Array(bom.byteLength + line1.byteLength + bom.byteLength + line2.byteLength);
+    all.set(bom, 0);
+    all.set(line1, bom.byteLength);
+    all.set(bom, bom.byteLength + line1.byteLength);
+    all.set(line2, bom.byteLength + line1.byteLength + bom.byteLength);
+    const chunks = [all.subarray(0, 1), new Uint8Array(0), all.subarray(1, 14), all.subarray(14)];
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }]);
+    expect(truncations).toHaveLength(1);
+    expect(truncations[0]).toMatchObject({ lineNumber: 2, reason: 'corrupted' });
+  });
+
+  it('decodes four-byte UTF-8 characters split across chunks and empty chunks', async () => {
+    const full = `${JSON.stringify({ n: 1, s: '🚀🌍' })}\n${JSON.stringify({ n: 2, s: '😀' })}`;
+    const bytes = enc.encode(full);
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < bytes.byteLength; i += 3) {
+      chunks.push(bytes.subarray(i, i + 3));
+      chunks.push(new Uint8Array(0));
+    }
+    const log = appendLog(chunkedStorage(chunks));
+
+    const out: Array<Rec & { s: string }> = [];
+    for await (const r of log.read<Rec & { s: string }>(SCOPE, KEY)) out.push(r);
+    expect(out).toEqual([
+      { n: 1, s: '🚀🌍' },
+      { n: 2, s: '😀' },
+    ]);
+  });
+
+  it('flushes an incomplete UTF-8 sequence before a newline as a replacement character', async () => {
+    const raw = Buffer.concat([enc.encode('{"s":"'), Buffer.from([0xe4, 0xb8]), enc.encode('"}\n')]);
+    const log = appendLog(chunkedStorage([raw.subarray(0, 7), raw.subarray(7)]));
+
+    const out: Array<{ s: string }> = [];
+    for await (const r of log.read<{ s: string }>(SCOPE, KEY)) out.push(r);
+    expect(out).toEqual([{ s: '\uFFFD' }]);
+  });
+
   it('does not emit onDidWrite when a flush persists nothing', async () => {
     const events: string[] = [];
     record.onDidWrite((write) => events.push(`${write.scope}/${write.key}`));

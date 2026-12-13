@@ -5,7 +5,7 @@ import {
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   type ManagedWorkspace,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -152,6 +152,30 @@ describe('handleWorkspaceCommand', () => {
     expect(stopSpinner).toHaveBeenCalledWith({
       ok: true,
       label: 'Switched to Moonshot Enterprise. Usage will be billed accordingly.',
+    });
+  });
+
+  it('uses "Not set" in the switch progress when the selected business workspace has an empty name', async () => {
+    const [personal, business] = makeWorkspaces();
+    if (business?.kind !== 'business') throw new Error('Expected business fixture');
+    const { host, stopSpinner } = createHostStub({
+      listWorkspacesResult: {
+        kind: 'ok',
+        workspaces: [personal!, { ...business, name: '' }],
+      },
+      onPanelMounted: (panel) => {
+        panel.handleInput?.(DOWN);
+        panel.handleInput?.('\r');
+      },
+    });
+    host.authFlow.switchWorkspace.mockResolvedValueOnce({ displayName: 'Not set' });
+
+    await handleWorkspaceCommand(host);
+
+    expect(host.showLoginProgressSpinner).toHaveBeenCalledWith('Switching to Not set…');
+    expect(stopSpinner).toHaveBeenCalledWith({
+      ok: true,
+      label: 'Switched to Not set. Usage will be billed accordingly.',
     });
   });
 
@@ -802,6 +826,7 @@ describe('handleWorkspaceCommand', () => {
       session: undefined,
       harness: {
         getConfig,
+        track: vi.fn(),
         auth: {
           logout,
           switchWorkspace: vi.fn(async () => {
@@ -863,7 +888,7 @@ describe('handleWorkspaceCommand', () => {
     await commandPromise;
 
     expect(commandSettled).toBe(true);
-    expect(logout).toHaveBeenCalledWith('managed:kimi-code');
+    expect(logout).toHaveBeenCalledWith('managed:kimi-code', { reason: 'revoked' });
     expect(getConfig).toHaveBeenCalledWith({ reload: true });
     expect(setAuthRequired).toHaveBeenCalledWith(true);
     expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');

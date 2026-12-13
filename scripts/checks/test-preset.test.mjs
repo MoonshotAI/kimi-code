@@ -3,19 +3,22 @@ import { test } from 'node:test';
 
 import { loadsPreset, presetProblems } from './test-preset.mjs';
 
-const PRESET = "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';\n\nuseIsolatedTestProcess();\n";
+const PRESET = "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';\n\nuseIsolatedTestProcess();\n";
 const files = {
   'packages/a/test/setup.ts': PRESET,
-  'packages/b/test/setup.ts': "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';\n\nuseIsolatedTestProcess({ set: { KIMI_LOG_LEVEL: 'off' } });\n",
+  'packages/b/test/setup.ts': "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';\n\nuseIsolatedTestProcess({ set: { KIMI_LOG_LEVEL: 'off' } });\n",
+  'packages/d/test/setup.ts': "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';\n\nuseIsolatedTestProcess();\n",
+  'packages/e/test/setup.ts': "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';\nimport {\n  useKimiServices,\n} from '@moonshot-ai/testkit/vitest';\nimport type { KapFixtures } from '@moonshot-ai/testkit/vitest';\n\nuseIsolatedTestProcess();\nuseKimiServices();\n",
   'packages/c/test/setup.ts': "import { cleanup } from '@testing-library/react';\n",
+  'packages/f/test/setup.ts': "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';\nimport type { KapFixtures } from '@moonshot-ai/testkit/vitest';\n\nuseIsolatedTestProcess();\n",
 };
 const readText = (file) => files[file];
 const project = (name, setupFiles) => ({ name, root: `packages/${name}`, setupFiles });
 
 await test('recognizes a setup file that imports the preset and calls it at the top level', () => {
   assert.equal(loadsPreset(PRESET), true);
-  assert.equal(loadsPreset("import { useIsolatedTestProcess } from '#/vitest/index';\n\nuseIsolatedTestProcess();\n"), true);
-  assert.equal(loadsPreset("import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';\n"), false);
+  assert.equal(loadsPreset("import { useIsolatedTestProcess } from '#/vitest/preset';\n\nuseIsolatedTestProcess();\n"), true);
+  assert.equal(loadsPreset("import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';\n"), false);
   assert.equal(loadsPreset("import { useIsolatedTestProcess } from './local';\n\nuseIsolatedTestProcess();\n"), false);
   assert.equal(loadsPreset('useIsolatedTestProcess();\n'), false);
 });
@@ -28,8 +31,21 @@ await test('reports a project without setup files and one whose setup files skip
   const c = project('c', ['packages/c/test/setup.ts']);
   assert.deepEqual(presetProblems([project('none', []), c, c], [], readText), [
     'none (packages/none) has no setupFiles, so nothing calls useIsolatedTestProcess()',
-    'c (packages/c) has setupFiles packages/c/test/setup.ts, but none of them imports useIsolatedTestProcess from @moonshot-ai/testkit/vitest and calls it',
+    'c (packages/c) has setupFiles packages/c/test/setup.ts, but none of them imports useIsolatedTestProcess from @moonshot-ai/testkit/vitest/preset and calls it',
   ]);
+});
+
+await test('reports a setup file that imports the full vitest entry, which drags the KAP harness into every test file, once per project', () => {
+  assert.equal(loadsPreset(files['packages/d/test/setup.ts']), false);
+  assert.equal(loadsPreset("import { useIsolatedTestProcess } from '#/vitest/index';\n\nuseIsolatedTestProcess();\n"), false);
+  assert.equal(loadsPreset(files['packages/e/test/setup.ts']), true);
+  const fullEntry = (name) =>
+    `${name} (packages/${name}) imports the full @moonshot-ai/testkit/vitest entry in packages/${name}/test/setup.ts; a setup file runs before every test file, so import useIsolatedTestProcess from @moonshot-ai/testkit/vitest/preset (#/vitest/preset inside testkit) and leave the full entry, which also loads the KAP harness, the fake model and their dependencies, to the test files that use them`;
+  assert.deepEqual(presetProblems([project('d', ['packages/c/test/setup.ts', 'packages/d/test/setup.ts']), project('e', ['packages/e/test/setup.ts'])], [], readText), [fullEntry('d'), fullEntry('e')]);
+});
+
+await test('accepts a setup file that takes only types from the full vitest entry, because type imports load nothing at run time', () => {
+  assert.deepEqual(presetProblems([project('f', ['packages/f/test/setup.ts'])], [], readText), []);
 });
 
 await test('reports a setup file that does not exist as not loading the preset', () => {

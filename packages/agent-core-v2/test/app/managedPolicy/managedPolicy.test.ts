@@ -11,7 +11,7 @@ import { ErrorCodes, isError2 } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ConfigTarget, IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
-import '#/app/kosongConfig/envOverlay';
+import '#/features/providerCatalog/config/envOverlay';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import type { LoopControl } from '#/agent/loop/loopControlConfig';
 import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';

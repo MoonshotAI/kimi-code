@@ -1,8 +1,6 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 
-import type { Environment, EnvironmentPath } from '#/environment/environment';
-import { isRemoteEnvironment } from '#/environment/shareBinRg';
+import type { EnvironmentPath } from '#/environment/environment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 
@@ -10,10 +8,13 @@ import type { FsSuggestResponse, FsSuggestStreamEvent } from '../fs';
 import { computeMatchPositions, matchesAnyGlob, VCS_METADATA_DIRS } from './fsSearch';
 import { runCommand } from './fsProcess';
 
-export interface FdResolution {
-  readonly path: string;
-  readonly source: 'system-path' | 'share-bin-cached';
-}
+export {
+  ensureFdPath,
+  type EnsureFdPathOptions,
+  type FdProbe,
+  type FdResolution,
+  type FdResolutionSource,
+} from '#/os/backends/node-local/tools/fdLocator';
 
 const FD_USAGE_ERROR_EXIT_CODE = 2;
 
@@ -22,10 +23,6 @@ export class FdArgumentsRejectedError extends Error {
     super(`fd rejected its arguments: ${stderr}`);
     this.name = 'FdArgumentsRejectedError';
   }
-}
-
-interface FdProbe {
-  exec(args: readonly string[]): Promise<{ readonly exitCode: number }>;
 }
 
 interface FdRoot {
@@ -100,39 +97,6 @@ function fdPathQuery(query: string): string {
 function inside(path: EnvironmentPath, candidate: string, root: string): boolean {
   const rel = path.relative(root, candidate);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-}
-
-function binaryName(): string {
-  return process.platform === 'win32' ? 'fd.exe' : 'fd';
-}
-
-function cachedBinaryPath(environment: Environment | undefined): string {
-  if (isRemoteEnvironment(environment)) {
-    const homeDir = environment.host?.homeDir;
-    if (homeDir !== undefined) {
-      const binary = environment.host?.pathClass === 'win32' ? 'fd.exe' : 'fd';
-      return environment.path?.join(homeDir, '.kimi-code', 'bin', binary) ?? `${homeDir}/.kimi-code/bin/${binary}`;
-    }
-  }
-  const override = process.env['KIMI_CODE_HOME'];
-  if (override !== undefined && override !== '') return join(override, 'bin', binaryName());
-  return join(homedir(), '.kimi-code', 'bin', binaryName());
-}
-
-export async function ensureFdPath(
-  probe: FdProbe,
-  options: { readonly signal?: AbortSignal; readonly environment?: Environment } = {},
-): Promise<FdResolution> {
-  if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  for (const binary of ['fd', 'fdfind']) {
-    const result = await probe.exec([binary, '--version']).catch(() => ({ exitCode: -1 }));
-    if (result.exitCode === 0) return { path: binary, source: 'system-path' };
-  }
-  if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  const cached = cachedBinaryPath(options.environment);
-  const result = await probe.exec([cached, '--version']).catch(() => ({ exitCode: -1 }));
-  if (result.exitCode === 0) return { path: cached, source: 'share-bin-cached' };
-  throw new Error('fd is not available');
 }
 
 export async function suggestWithFd(options: FdSuggestOptions): Promise<FsSuggestResponse> {

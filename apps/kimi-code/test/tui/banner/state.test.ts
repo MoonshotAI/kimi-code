@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   emptyBannerDisplayState,
@@ -11,18 +11,15 @@ import {
 } from '#/tui/banner/state';
 import { getBannerStateFile } from '#/utils/paths';
 
-const originalEnv = { ...process.env };
-
 let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'kimi-banner-state-'));
-  process.env['KIMI_CODE_HOME'] = dir;
+  vi.stubEnv('KIMI_CODE_HOME', dir);
 });
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
-  process.env = { ...originalEnv };
 });
 
 describe('banner display state cache', () => {

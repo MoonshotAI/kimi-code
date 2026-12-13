@@ -6,18 +6,24 @@ import {
   type KimiConfig,
   type OAuthRef,
 } from '#/config/index';
+import { timeoutOutcome } from '@moonshot-ai/agent-core-v2/_base/utils/promise';
 import {
   applyManagedKimiCodeConfig,
   applyManagedKimiCodeLogoutConfig,
+  describeManagedOAuthFailure,
+  DeviceCodeExpiredError,
+  DeviceCodeTimeoutError,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   kimiRegionLoginHosts,
+  OAuthError,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeRuntimeAuth,
   type AuthManagedUsageResult,
   type AuthManagedUserInfoResult,
   type AuthStatus,
   type BearerTokenProvider,
+  type DeviceAuthorization,
   type KimiHostIdentity,
   type KimiOAuthLoginOptions,
   type KimiRegion,
@@ -31,6 +37,7 @@ import {
 } from '@moonshot-ai/kimi-code-oauth';
 
 import { mapOAuthTokenError } from '#/oauth-error';
+import type { TelemetryClient } from '#/telemetry';
 
 export type KimiAuthLoginOptions = Omit<KimiOAuthLoginOptions, 'provisionConfig'> & {
   /**
@@ -84,9 +91,12 @@ export interface KimiAuthFacadeOptions {
   readonly onConfigUpdated?: ((config: KimiConfig) => void) | undefined;
   readonly onRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
   readonly onIdentityChanged?: ((change: KimiAuthIdentityChange) => void) | undefined;
+  readonly telemetry?: TelemetryClient;
 }
 
 type SDKManagedConfig = KimiConfig & ManagedKimiConfigShape;
+
+const LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
 
 export class KimiAuthFacade {
   private readonly toolkit: KimiOAuthToolkit<ManagedKimiConfigShape>;
@@ -129,18 +139,54 @@ export class KimiAuthFacade {
       requestedBaseUrl: loginOptions.baseUrl ?? regionHosts?.baseUrl,
       requestedOAuthHost: loginOptions.oauthHost ?? regionHosts?.oauthHost,
     });
-    const result = await this.toolkit.login(providerName, {
-      ...loginOptions,
-      baseUrl: loginAuth.baseUrl,
-      oauthHost: loginAuth.oauthHost,
-      oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
-      provisionConfig: true,
-      onTokenGranted: () => {
-        this.options.onIdentityChanged?.({
-          providerName,
-          kind: 'logged_out',
-        });
-      },
+    const startedAt = Date.now();
+    let deviceFlowStarted = false;
+    const onDeviceCode = loginOptions.onDeviceCode;
+    let result: Awaited<ReturnType<typeof this.toolkit.login>>;
+    try {
+      result = await this.toolkit.login(providerName, {
+        ...loginOptions,
+        baseUrl: loginAuth.baseUrl,
+        oauthHost: loginAuth.oauthHost,
+        oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
+        provisionConfig: true,
+        onDeviceCode: async (auth: DeviceAuthorization) => {
+          deviceFlowStarted = true;
+          await onDeviceCode?.(auth);
+        },
+        onTokenGranted: () => {
+          this.options.onIdentityChanged?.({
+            providerName,
+            kind: 'logged_out',
+          });
+        },
+      });
+    } catch (error) {
+      const cancelled =
+        loginOptions.signal?.aborted === true ||
+        (error instanceof OAuthError && error.message.toLowerCase().includes('aborted'));
+      const expired =
+        error instanceof DeviceCodeExpiredError || error instanceof DeviceCodeTimeoutError;
+      const failure = describeManagedOAuthFailure(error);
+      this.options.telemetry?.track('oauth_login_finished', {
+        provider: providerName ?? KIMI_CODE_PROVIDER_NAME,
+        status: cancelled ? 'cancelled' : expired ? 'expired' : 'denied',
+        duration_ms: Date.now() - startedAt,
+        already_logged_in: false,
+        ...(cancelled
+          ? {}
+          : {
+              error_type:
+                failure.errorCode ?? (error instanceof Error ? error.name : 'unknown'),
+            }),
+      });
+      throw error;
+    }
+    this.options.telemetry?.track('oauth_login_finished', {
+      provider: result.providerName,
+      status: 'authenticated',
+      duration_ms: Date.now() - startedAt,
+      already_logged_in: !deviceFlowStarted,
     });
     if (result.provision === undefined) {
       throw new Error('Kimi auth login did not provision model config.');
@@ -159,11 +205,30 @@ export class KimiAuthFacade {
     };
   }
 
-  async logout(providerName?: string): Promise<KimiAuthLogoutResult> {
-    const result = await this.toolkit.logout(
-      providerName,
-      this.resolveRuntimeManagedAuth(providerName).oauthRef,
-    );
+  async logout(
+    providerName?: string,
+    options?: { readonly reason?: 'revoked' },
+  ): Promise<KimiAuthLogoutResult> {
+    const oauthRef = this.resolveRuntimeManagedAuth(providerName).oauthRef;
+    const telemetry = this.options.telemetry;
+    if (
+      telemetry !== undefined &&
+      (await this.toolkit.getCachedAccessToken(providerName, oauthRef)) !== undefined
+    ) {
+      telemetry.track('logout', {
+        provider: providerName ?? KIMI_CODE_PROVIDER_NAME,
+        trigger: options?.reason === 'revoked' ? 'revoked' : 'user',
+      });
+      if (telemetry.flush !== undefined) {
+        const deadline = timeoutOutcome(LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS, undefined);
+        try {
+          await Promise.race([telemetry.flush(), deadline]);
+        } catch {} finally {
+          deadline.clear();
+        }
+      }
+    }
+    const result = await this.toolkit.logout(providerName, oauthRef);
     this.notifyConfigUpdated();
     this.options.onIdentityChanged?.({
       providerName: result.providerName,
@@ -211,12 +276,34 @@ export class KimiAuthFacade {
     target: WorkspaceTarget,
     providerName: string | undefined = KIMI_CODE_PROVIDER_NAME,
   ): Promise<KimiAuthWorkspaceSwitchResult> {
+    const startedAt = Date.now();
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    const result = await this.toolkit.switchWorkspace(target, providerName, {
-      oauthRef: auth.oauthRef,
-      ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
-      ...(auth.oauthRef.oauthHost !== undefined ? { oauthHost: auth.oauthRef.oauthHost } : {}),
-      provisionConfig: true,
+    let result: Awaited<ReturnType<typeof this.toolkit.switchWorkspace>>;
+    try {
+      result = await this.toolkit.switchWorkspace(target, providerName, {
+        oauthRef: auth.oauthRef,
+        ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
+        ...(auth.oauthRef.oauthHost !== undefined ? { oauthHost: auth.oauthRef.oauthHost } : {}),
+        provisionConfig: true,
+      });
+    } catch (error) {
+      const failure = describeManagedOAuthFailure(error);
+      this.options.telemetry?.track('oauth_workspace_switch_finished', {
+        provider: providerName ?? KIMI_CODE_PROVIDER_NAME,
+        target_type: target.kind,
+        business_id: target.kind === 'business' ? target.businessId : '',
+        outcome: 'error',
+        duration_ms: Date.now() - startedAt,
+        error_type: failure.errorCode ?? (error instanceof Error ? error.name : 'unknown'),
+      });
+      throw error;
+    }
+    this.options.telemetry?.track('oauth_workspace_switch_finished', {
+      provider: result.providerName,
+      target_type: target.kind,
+      business_id: target.kind === 'business' ? target.businessId : '',
+      outcome: 'ok',
+      duration_ms: Date.now() - startedAt,
     });
     if (result.provision !== undefined) {
       this.notifyConfigUpdated();

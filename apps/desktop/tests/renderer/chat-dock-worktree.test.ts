@@ -113,7 +113,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 describe('desktop ChatDock worktree cards', () => {

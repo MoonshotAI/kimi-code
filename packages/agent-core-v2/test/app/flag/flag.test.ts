@@ -23,11 +23,11 @@ import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import {
   BETA_MASTER_CONFIG_KEY,
   type ExperimentalConfig,
-  EXPERIMENTAL_SECTION,
-  IFlagService,
   experimentalFromToml,
   experimentalToToml,
-} from '#/app/flag/flag';
+  MASTER_ENV,
+} from '#/app/flag/experimentalConfig';
+import { EXPERIMENTAL_SECTION, IFlagService } from '#/app/flag/flag';
 import {
   type ExperimentalProfile,
   type ExperimentalSurface,
@@ -35,11 +35,7 @@ import {
   type FlagDefinitionInput,
 } from '#/app/flag/flagRegistry';
 import { FlagRegistryService } from '#/app/flag/flagRegistryService';
-import {
-  EXPERIMENTAL_MIGRATIONS_FILENAME,
-  FlagService,
-  MASTER_ENV,
-} from '#/app/flag/flagService';
+import { EXPERIMENTAL_MIGRATIONS_FILENAME, FlagService } from '#/app/flag/flagService';
 import { TOWER_FLAG_ENV, TOWER_FLAG_ID } from '#/features/tower/tower';
 import { ILogService } from '#/_base/log/log';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';

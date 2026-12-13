@@ -10,7 +10,7 @@ import {
   isKimiError,
   log,
   sameDir,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type {
   ApprovalRequest,
   ApprovalResponse,
@@ -460,6 +460,7 @@ export class KimiTUI {
   private fdDownloadStarted = false;
   sessionEventUnsubscribe: (() => void) | undefined;
   cancelInFlight: (() => void) | undefined;
+  private promptBeforeTurn: { readonly promptId: string; cancelRequested: boolean } | undefined;
   deferUserMessages = false;
   aborted = false;
   lastCompactionTrigger: CompactionStartedEvent['trigger'] | undefined;
@@ -1396,14 +1397,7 @@ export class KimiTUI {
         }
       }
       if (session !== undefined && shouldReplayHistory) {
-        await this.applyStartupModesToResumedSession(session);
-        if (startup.model !== undefined) {
-          try {
-            await session.setModel(startup.model);
-          } catch (error) {
-            this.showError(formatErrorMessage(error));
-          }
-        }
+        await this.applyStartupOverridesToResumedSession(session);
       }
     } catch (error) {
       if (!isOAuthLoginRequiredError(error)) throw error;
@@ -2061,9 +2055,11 @@ export class KimiTUI {
     };
     this.appendTranscriptEntry(entry);
     const skills = prepared.skills;
+    const promptId = randomUUID();
+    this.promptBeforeTurn = { promptId, cancelRequested: false };
     const request = this.trackPendingEntries(
       [entry],
-      this.dispatchPreparedInput(session, input, (parts) => session.promptWithSkills(parts, skills)),
+      this.dispatchPreparedInput(session, input, (parts) => session.promptWithSkills(parts, skills, { promptId })),
     );
     this.staging.trackDispatch(stagingLease, request, (error) => {
       const recovered = this.handlePromptConflict({
@@ -2632,10 +2628,12 @@ export class KimiTUI {
       });
       return;
     }
+    const promptId = submissionId ?? randomUUID();
+    this.promptBeforeTurn = { promptId, cancelRequested: false };
     const request = this.trackPendingEntries(
       [entry],
       this.dispatchPreparedInput(
-        session, sdkInput, (parts) => session.prompt(parts, { promptId: submissionId }),
+        session, sdkInput, (parts) => session.prompt(parts, { promptId }),
       ),
     );
     this.staging.trackDispatch(stagingLease, request, (error) => {
@@ -2959,6 +2957,27 @@ export class KimiTUI {
     return phase !== 'idle' && phase !== 'shell' && !this.state.appState.isCompacting;
   }
 
+  requestCancelBeforeTurn(): void {
+    if (this.promptBeforeTurn !== undefined) this.promptBeforeTurn.cancelRequested = true;
+  }
+
+  acknowledgePromptSubmitted(promptId: string): void {
+    const pending = this.promptBeforeTurn;
+    if (pending?.promptId !== promptId || !pending.cancelRequested) return;
+    void this.session?.cancel({ promptId }).catch(() => {});
+  }
+
+  settlePromptBeforeTurn(promptId: string): boolean {
+    if (this.promptBeforeTurn?.promptId !== promptId) return false;
+    this.promptBeforeTurn = undefined;
+    return true;
+  }
+
+  notePromptTurnStarted(promptId?: string): void {
+    if (this.promptBeforeTurn?.promptId !== promptId) return;
+    this.promptBeforeTurn = undefined;
+  }
+
   acknowledgePromptQueued(promptId: string): void {
     const request = this.queuedSteerRequests.get(promptId);
     if (request === undefined || request.admitted) return;
@@ -3145,6 +3164,11 @@ export class KimiTUI {
     }
     const startsNewTurn = this.state.appState.streamingPhase === 'idle';
     if (startsNewTurn) this.beginSessionRequest();
+    const skillPromptId =
+      prepared === undefined || queuedRequest !== undefined ? queuedRequest?.promptId : randomUUID();
+    if (startsNewTurn && skillPromptId !== undefined) {
+      this.promptBeforeTurn = { promptId: skillPromptId, cancelRequested: false };
+    }
     const steeredEntries: TranscriptEntry[] = input.map((item) => ({
       id: nextTranscriptId(),
       kind: 'user',
@@ -3176,7 +3200,7 @@ export class KimiTUI {
     if (currentTurnId !== undefined && prepared === undefined) this.staging.bindToTurn(stagingLease, currentTurnId);
     const dispatch = (items: readonly SteerInputItem[]) => {
       const payload = combineSteerInput(items);
-      this.notePendingSteer(steeredEntries, payload, queuedRequest?.promptId);
+      this.notePendingSteer(steeredEntries, payload, skillPromptId);
       if (!this.turnCanAcceptSteer()) this.setSteerEntriesPending(steeredEntries, false);
       const request = prepared === undefined
         ? queuedRequest === undefined
@@ -3184,7 +3208,7 @@ export class KimiTUI {
           : session.steer(payload, { promptId: queuedRequest.promptId })
         : session.promptWithSkills(payload, prepared.skills, {
             steerIfActive: true,
-            ...(queuedRequest === undefined ? {} : { promptId: queuedRequest.promptId }),
+            ...(skillPromptId === undefined ? {} : { promptId: skillPromptId }),
           });
       return request.then((result) => {
         this.applySteerSubmission(steeredEntries, result);
@@ -3790,14 +3814,28 @@ export class KimiTUI {
 
   private readonly rejectedStartupModes = { permission: false, plan: false };
 
-  private async applyStartupModesToResumedSession(session: Session): Promise<void> {
+  private async applyStartupOverridesToResumedSession(
+    session: Session,
+    report: (message: string) => void = (message) => this.showError(message),
+  ): Promise<void> {
+    await this.applyStartupModesToResumedSession(session, report);
+    const { model } = this.options.startup;
+    if (model === undefined) return;
+    try {
+      await session.setModel(model);
+    } catch (error) {
+      report(formatErrorMessage(error));
+    }
+  }
+
+  private async applyStartupModesToResumedSession(session: Session, report: (message: string) => void): Promise<void> {
     const { startup } = this.options;
     if (startup.auto || startup.yolo) {
       try {
         await session.setPermission(startup.auto ? 'auto' : 'yolo');
       } catch (error) {
         this.rejectedStartupModes.permission = true;
-        this.showError(formatErrorMessage(error));
+        report(formatErrorMessage(error));
       }
     }
     if (!startup.plan) return;
@@ -3808,7 +3846,7 @@ export class KimiTUI {
       }
     } catch (error) {
       this.rejectedStartupModes.plan = true;
-      this.showError(formatErrorMessage(error));
+      report(formatErrorMessage(error));
     }
   }
 
@@ -4062,7 +4100,11 @@ export class KimiTUI {
     }
   }
 
-  private resumeSession(targetSessionId: string, plan?: ResumePlan): Promise<boolean> {
+  private resumeSession(
+    targetSessionId: string,
+    plan?: ResumePlan,
+    beforeSwitch?: (session: Session) => Promise<void>,
+  ): Promise<boolean> {
     return this.programResume.runHeld(async () => {
       await this.waitForSessionAssembly();
       if (targetSessionId === this.state.appState.sessionId) {
@@ -4094,12 +4136,14 @@ export class KimiTUI {
             await Promise.resolve(session.close?.()).catch(() => {});
             return false;
           }
+          await beforeSwitch?.(session);
           await this.switchToSession(session, switchedNotice(plan.location.cwd));
           if (plan.missing) {
             this.showStatus(missingWorkdirNotice(plan.location.cwd), 'warning');
           }
           return true;
         }
+        await beforeSwitch?.(session);
         await this.switchToSession(session, `Resumed session (${session.id}).`);
         if (plan?.kind === 'here' && plan.missing) {
           this.showStatus(missingWorkdirNotice(this.state.appState.workDir), 'warning');
@@ -5559,6 +5603,7 @@ export class KimiTUI {
     this.editorKeyboard.clearPendingExit();
     this.state.activeDialog = null;
     this.restoreEditor();
+    this.updateActivityPane();
   }
 
   private async deleteSessionFromPicker(session: SessionRow): Promise<void> {
@@ -5700,12 +5745,17 @@ export class KimiTUI {
       return;
     }
 
-    const switched = await this.resumeSession(session.id, plan);
+    const rejected: string[] = [];
+    const switched = await this.resumeSession(
+      session.id,
+      plan,
+      applyStartupModes
+        ? (resumed) => this.applyStartupOverridesToResumedSession(resumed, (message) => rejected.push(message))
+        : undefined,
+    );
+    for (const message of rejected) this.showError(message);
     if (!switched) return;
-    if (applyStartupModes) {
-      await this.applyStartupModesToResumedSession(this.requireSession());
-      this.applyStartupPermissionAndPlanToAppState();
-    }
+    if (applyStartupModes) this.applyStartupPermissionAndPlanToAppState();
     this.hideSessionPicker();
   }
 

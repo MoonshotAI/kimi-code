@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createSessionSelection } from '../src/client/sessionSelection';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
@@ -51,12 +52,12 @@ function createWorkspaceState(
   whenMainConversationLoaded?: (sessionId: string) => Promise<void>,
 ) {
   const state = { sessionLoading: false };
-  initClientApi({
+  initClientApi(createFakeKimiWebApi({
     getSession,
     getGitStatus: vi.fn().mockRejectedValue(new Error('not needed')),
     getSessionGoal: vi.fn(async () => null),
     getSessionWarnings: vi.fn(async () => []),
-  } as never);
+  } as never));
 
   const selection = createSessionSelection({
     modelProvider: { skillsBySession: ref({}), loadSkillsForSession: vi.fn() } as never,

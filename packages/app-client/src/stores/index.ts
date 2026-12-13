@@ -33,3 +33,4 @@ export { useNewSessionEnvironmentStore, newSessionEnvironmentStore, type NewSess
 export { useWorktreesStore, worktreesStore, type WorktreeRemovalItem, type WorktreeRemovalRequest, type WorktreeRemovalState, type WorktreeSessionRemovalFailure } from './worktrees';
 export { usePinnedOrderStore, pinnedOrderStore } from './pinnedOrder';
 export { useUiPreferencesStore, uiPreferencesStore } from './uiPreferences';
+export { useCliSessionImportStore, cliSessionImportStore } from './cliSessionImport';

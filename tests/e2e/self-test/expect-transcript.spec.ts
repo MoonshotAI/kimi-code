@@ -11,9 +11,29 @@ const NO_AGENT_OPENED_TURN_ON_ACP =
   'An ACP editor sees no start of a turn the agent opens on its own, only the usage_update at its end, so the steps cannot wait for the reply of the report turn; turn/background-task-reply-reaches-acp-editor covers that delivery with waitForUsageUpdates.';
 const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
 const COUNT = { prompt: 'Count the workspace files and report the number', description: 'Count files' };
+const WIDE_MARKER = 'The marker between the wide lines.';
+const wideLines = (first: number, count: number): string[] => Array.from({ length: count }, (_, index) => `第 ${first + index} 行：这一行用中文写成，每个字占两格。`);
+const WIDE_ANSWER = [...wideLines(1, 1), WIDE_MARKER, ...wideLines(2, 10)].join('\n\n');
+
+const SESSION_LOAD_LAG_MS = 1_500;
+const LAG_ONLY_ON_WEB = 'Only the Web driver can postpone the session subscription after a reopen, the way a loaded machine answers it late.';
 
 selfTest('expectTranscript', {
   positive: {
+    'finds a prompt written by another terminal after reopening while the session loads late': selfTestCase({ sessionLoadLagMs: SESSION_LOAD_LAG_MS, onlyOn: ['web'], reason: LAG_ONLY_ON_WEB }, async ({ product, model, secondTerminal }) => {
+      model.script(say('Ready to build.'), held('build', say('Build finished.')));
+      const terminal = await secondTerminal();
+      await terminal.send('Get ready to build.');
+      await terminal.waitIdle();
+      await terminal.expectReply('Ready to build.');
+      await terminal.send('Start the long build.');
+      await model.hold('build').reached();
+      await product.restart();
+      await product.expectTranscript('Start the long build.');
+      model.hold('build').release();
+      await terminal.waitIdle();
+      await terminal.expectReply('Build finished.');
+    }),
     'finds a prompt and a reply from an earlier turn': {
       run: async ({ product, model }) => {
         model.script(say('An early answer.'), say('A later answer.'));
@@ -52,6 +72,14 @@ selfTest('expectTranscript', {
       await product.restart();
       await product.expectTranscript('Answer number 1.');
     }),
+    'finds a line once when the reply around it is written in wide characters and spans two pages': {
+      run: async ({ product, model }) => {
+        model.script(say(WIDE_ANSWER));
+        await product.send('Answer in wide characters.');
+        await product.waitIdle();
+        await product.expectTranscript(WIDE_MARKER);
+      },
+    },
     'finds a reply that follows a tool call': {
       workspace: { 'a.txt': 'hello\n' },
       run: async ({ product, model }) => {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
 import type { MenuItemConstructorOptions } from 'electron';
 import {
   asTrayAttention,
@@ -8,7 +9,6 @@ import {
   trayAttentionSummary,
   trayAttentionTitle,
   trayIconPath,
-  trayOpenLabel,
   type TrayAttention,
 } from '../../../src/main/shell/tray';
 
@@ -28,11 +28,10 @@ vi.mock('electron', () => ({
   nativeImage: {
     createFromPath: () => ({ isEmpty: () => false, setTemplateImage: vi.fn() }),
   },
-  Tray: class {
+  Tray: class extends EventEmitter {
     setTitle = vi.fn();
     setToolTip = vi.fn();
     setContextMenu = vi.fn();
-    on = vi.fn();
     destroy = vi.fn();
   },
 }));
@@ -72,13 +71,6 @@ describe('trayIconPath', () => {
     expect(
       trayIconPath({ platform: 'darwin', isPackaged: true, resourcesPath: '/res', appPath: '/repo' }),
     ).toBe(join('/res', 'build', 'trayTemplate.png'));
-  });
-});
-
-describe('trayOpenLabel', () => {
-  it('names the app explicitly in both locales', () => {
-    expect(trayOpenLabel('zh')).toBe('打开 Kimi Code');
-    expect(trayOpenLabel('en')).toBe('Open Kimi Code');
   });
 });
 
@@ -266,6 +258,17 @@ describe('tray telemetry', () => {
     (item?.click as (() => void) | undefined)?.();
   }
 
+  it('shows the main window on both click and double-click on Windows', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', resourcesPath: process.resourcesPath });
+    const { createTray } = await importTray();
+    const actions = fakeActions();
+    const tray = createTray(actions)!;
+    tray.emit('click');
+    expect(actions.showMainWindow).toHaveBeenCalledOnce();
+    tray.emit('double-click');
+    expect(actions.showMainWindow).toHaveBeenCalledTimes(2);
+  });
+
   it('tracks open-session clicks from the attention entries, with the pending total', async () => {
     const { createTray, setTrayAttention } = await importTray();
     const actions = fakeActions();
@@ -284,13 +287,24 @@ describe('tray telemetry', () => {
     });
   });
 
+  it('names the app explicitly in both locales', async () => {
+    const { createTray, setTrayLocale } = await importTray();
+    const actions = fakeActions();
+    createTray(actions);
+    setTrayLocale('zh');
+    clickItem(lastTemplate().find((item) => item.label === '打开 Kimi Code'));
+    setTrayLocale('en');
+    clickItem(lastTemplate().find((item) => item.label === 'Open Kimi Code'));
+    expect(actions.showMainWindow).toHaveBeenCalledTimes(2);
+  });
+
   it('tracks show-window and quit with the pending total', async () => {
     const { createTray, setTrayAttention } = await importTray();
     const actions = fakeActions();
     createTray(actions);
     setTrayAttention(attention({ unread: 2, approvals: 1 }));
     const template = lastTemplate();
-    clickItem(template.find((item) => item.label === trayOpenLabel('en')));
+    clickItem(template.find((item) => item.label === 'Open Kimi Code'));
     expect(actions.showMainWindow).toHaveBeenCalledOnce();
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('tray_action', {
       action: 'show-window',
@@ -330,7 +344,7 @@ describe('tray telemetry', () => {
     const { createTray } = await importTray();
     const actions = fakeActions();
     createTray(actions);
-    clickItem(lastTemplate().find((item) => item.label === trayOpenLabel('en')));
+    clickItem(lastTemplate().find((item) => item.label === 'Open Kimi Code'));
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('tray_action', {
       action: 'show-window',
       pending_count: 0,

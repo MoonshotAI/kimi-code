@@ -113,7 +113,6 @@ afterEach(() => {
   host.remove();
   vi.clearAllTimers();
   vi.useRealTimers();
-  vi.unstubAllGlobals();
   delete (Element.prototype as { animate?: unknown }).animate;
 });
 

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
-import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk';
+import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
   ClipboardMediaError,
@@ -42,6 +42,7 @@ export interface EditorKeyboardHost {
   session: Session | undefined;
   cancelInFlight: (() => void) | undefined;
   harness?: KimiHarness | undefined;
+  requestCancelBeforeTurn?(): void;
 
   handleUserInput(text: string, delivery?: FollowUpDelivery): void;
   readonly btwPanelController: BtwPanelController;
@@ -504,6 +505,7 @@ export class EditorKeyboardController {
       return;
     }
     this.host.cancelRunningShellCommand();
+    this.host.requestCancelBeforeTurn?.();
     void this.host.session?.cancel();
   }
 

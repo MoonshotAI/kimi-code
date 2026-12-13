@@ -73,6 +73,7 @@ function validateHttpTunnelLimits(limits: HttpTunnelLimits): void {
 }
 const HTTP_REQUEST_TIMEOUT_MS = 30_000;
 const REGISTER_TIMEOUT_MS = 10_000;
+const DEFAULT_RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const RELAY_PING_INTERVAL_MS = 30_000;
 const RELAY_SILENCE_TIMEOUT_MS = 300_000;
@@ -165,6 +166,7 @@ export interface RemoteControlOptions {
   readonly onStatus?: (status: RemoteControlStatus) => void;
   readonly pingIntervalMs?: number;
   readonly silenceTimeoutMs?: number;
+  readonly reconnectDelayMs?: number;
   readonly httpTunnelLimits?: Partial<HttpTunnelLimits>;
   readonly signal?: AbortSignal;
 }
@@ -453,6 +455,7 @@ class RemoteControlClient {
   private reconnectImmediately = false;
   private readonly pingIntervalMs: number;
   private readonly silenceTimeoutMs: number;
+  private readonly reconnectDelayMs: number;
   private readonly httpTunnelLimits: HttpTunnelLimits;
   private stopped = false;
   private userRequested = false;
@@ -482,6 +485,7 @@ class RemoteControlClient {
     this.onStatus = options.onStatus ?? (() => {});
     this.pingIntervalMs = options.pingIntervalMs ?? RELAY_PING_INTERVAL_MS;
     this.silenceTimeoutMs = options.silenceTimeoutMs ?? RELAY_SILENCE_TIMEOUT_MS;
+    this.reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
     this.httpTunnelLimits = options.httpTunnelLimits;
   }
 
@@ -555,7 +559,7 @@ class RemoteControlClient {
       this.reconnectAttempt += 1;
       const delay = Math.min(
         MAX_RECONNECT_DELAY_MS,
-        1000 * 2 ** Math.min(this.reconnectAttempt - 1, 5),
+        this.reconnectDelayMs * 2 ** Math.min(this.reconnectAttempt - 1, 5),
       );
       await this.waitForReconnect(delay);
     }
