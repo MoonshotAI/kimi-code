@@ -482,15 +482,16 @@ describe('ReadMediaFileTool', () => {
     expect(Buffer.from(stored!.bytes).equals(png)).toBe(true);
   });
 
-  it('reads image regions at native resolution', async () => {
+  it('describes plain region crops with relative scaling and full_resolution crops at native resolution', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 2100, height: 2100, color: 0x3366ccff }).getBuffer('image/png'),
     );
     const store = testMediaStore();
-    const result = await execute(
-      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
-      { path: '/workspace/big.png', region: { x: 100, y: 50, width: 400, height: 300 } },
-    );
+    const tool = makeTool({ '/workspace/big.png': { data: big } }, undefined, store);
+    const result = await execute(tool, {
+      path: '/workspace/big.png',
+      region: { x: 100, y: 50, width: 400, height: 300 },
+    });
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
     expect(sniffImageDimensions(Buffer.from(stored!.bytes))).toEqual({
       width: 400,
@@ -498,9 +499,21 @@ describe('ReadMediaFileTool', () => {
     });
     const systemText = noteText(result);
     expect(systemText).toContain('2100x2100');
-    expect(systemText).toMatch(/region \(x=100, y=50, width=400, height=300\)/);
-    expect(systemText).toMatch(/native resolution/);
-    expect(systemText).toContain('offset');
+    expect(systemText).toContain('Showing region (x=100, y=50, width=400, height=300) of the original image.');
+    expect(systemText).not.toMatch(/native resolution/);
+    expect(systemText).toContain('scale by the region size (400x300)');
+    expect(systemText).toContain('offset (x=100, y=50)');
+
+    const nativeResult = await execute(tool, {
+      path: '/workspace/big.png',
+      region: { x: 100, y: 50, width: 400, height: 300 },
+      full_resolution: true,
+    });
+    const nativeText = noteText(nativeResult);
+    expect(nativeText).toContain(
+      'Showing region (x=100, y=50, width=400, height=300) of the original image at native resolution.',
+    );
+    expect(nativeText).toContain('locate them within this crop and add the region offset (x=100, y=50)');
   });
 
   it('rejects a region outside the image with the original size in the error', async () => {

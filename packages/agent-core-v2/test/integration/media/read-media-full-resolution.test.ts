@@ -350,8 +350,10 @@ inlineBudgetTest(
       const afterCrop = model.requests('main')[1]!;
       const cropToolText = afterCrop.texts('tool').join('\n');
       expect(cropToolText).toContain(
-        'Showing region (x=0, y=0, width=2400, height=1350) of the original image at native resolution.',
+        'Showing region (x=0, y=0, width=2400, height=1350) of the original image.',
       );
+      expect(cropToolText).not.toContain('at native resolution');
+      expect(cropToolText).toContain('scale by the region size (2400x1350)');
       expect(cropToolText.match(/Image compressed to fit model limits:/g)).toHaveLength(1);
       const cropImages = inlineImages(afterCrop.rawBody);
       expect(cropImages).toHaveLength(1);

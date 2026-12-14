@@ -50,6 +50,7 @@ function buildDescription(): string {
 interface ImageDelivery {
   readonly kind: 'crop' | 'full';
   readonly region?: ImageCropRegion;
+  readonly nativeResolution?: boolean;
 }
 
 function buildMediaNote(input: {
@@ -72,12 +73,22 @@ function buildMediaNote(input: {
   const delivery = input.delivery;
   if (delivery?.kind === 'crop' && delivery.region) {
     const { x, y, width, height } = delivery.region;
-    parts.push(
-      `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
-        'of the original image at native resolution.',
-      'To output coordinates in original-image pixels, locate them within this crop and add ' +
-        `the region offset (x=${String(x)}, y=${String(y)}).`,
-    );
+    if (delivery.nativeResolution === true) {
+      parts.push(
+        `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
+          'of the original image at native resolution.',
+        'To output coordinates in original-image pixels, locate them within this crop and add ' +
+          `the region offset (x=${String(x)}, y=${String(y)}).`,
+      );
+    } else {
+      parts.push(
+        `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
+          'of the original image.',
+        'To output coordinates in original-image pixels, output relative coordinates within this crop first, ' +
+          `scale by the region size (${String(width)}x${String(height)}), and add ` +
+          `the region offset (x=${String(x)}, y=${String(y)}).`,
+      );
+    }
   } else if (delivery?.kind === 'full') {
     parts.push('Shown at native resolution; no downscaling applied.');
   }
@@ -271,12 +282,14 @@ export async function readMediaFileContent(
         }
         mediaBytes = outcome.data;
         mediaMimeType = outcome.mimeType;
+        const nativeResolution = args.full_resolution === true;
         delivery = {
           kind: 'crop',
           region: outcome.region,
+          nativeResolution,
         };
         dimensions = { width: outcome.originalWidth, height: outcome.originalHeight };
-        if (args.full_resolution === true) deliveryBudget = 'original';
+        if (nativeResolution) deliveryBudget = 'original';
       } else if (args.full_resolution === true) {
         delivery = { kind: 'full' };
         deliveryBudget = 'original';
