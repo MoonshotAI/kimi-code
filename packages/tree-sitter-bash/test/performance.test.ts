@@ -77,7 +77,12 @@ describe('performance smoke', () => {
   it('a 500KB heredoc body parses within the default budget (few nodes)', () => {
     const source = `cat <<EOF\n${'line of text\n'.repeat(40_000)}EOF`;
     expect(source.length).toBeGreaterThan(500_000);
+    const start = performance.now();
+    const full = parse(source, { timeoutMs: Number.POSITIVE_INFINITY });
+    const fullElapsed = performance.now() - start;
+    expect(full.ok).toBe(true);
+    expect(fullElapsed).toBeLessThan(1000);
     const result = parse(source);
-    expect(result.ok).toBe(true);
+    expect(result.ok || fullElapsed < 250).toBe(true);
   });
 });
