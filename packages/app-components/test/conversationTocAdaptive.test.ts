@@ -173,27 +173,58 @@ describe('ConversationToc adaptive layout', () => {
     expect(onSelect).toHaveBeenCalledWith('t2');
   });
 
-  it('opens every title immediately on entering the directory and dismisses on leave or Escape', async () => {
-    await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: 't1' }));
-    expect(container.querySelector('.toc-directory')).toBeNull();
-    nav()!.dispatchEvent(new MouseEvent('mouseenter'));
-    await nextTick();
-    expect([...container.querySelectorAll('.toc-title')].map(el => el.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
-    expect(rows()[0]!.getAttribute('aria-expanded')).toBe('true');
-    expect(rows()[0]!.getAttribute('aria-controls')).toBe(container.querySelector('.toc-directory')!.id);
-    container.querySelector('.toc-list')!.dispatchEvent(new Event('scroll'));
-    await nextTick();
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
-    nav()!.dispatchEvent(new MouseEvent('mouseleave'));
-    await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
-    rows()[0]!.focus();
-    await nextTick();
-    expect(container.querySelectorAll('.toc-title')).toHaveLength(3);
-    rows()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
-    expect(rows()[0]!.getAttribute('aria-expanded')).toBe('false');
+  it('opens every title immediately on entering the directory and dismisses after hover leave or on Escape', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: 't1' }));
+      expect(container.querySelector('.toc-directory')).toBeNull();
+      nav()!.dispatchEvent(new MouseEvent('mouseenter'));
+      await nextTick();
+      expect([...container.querySelectorAll('.toc-title')].map(el => el.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
+      expect(rows()[0]!.getAttribute('aria-expanded')).toBe('true');
+      expect(rows()[0]!.getAttribute('aria-controls')).toBe(container.querySelector('.toc-directory')!.id);
+      container.querySelector('.toc-list')!.dispatchEvent(new Event('scroll'));
+      await nextTick();
+      expect(container.querySelector('.toc-directory')).not.toBeNull();
+      nav()!.dispatchEvent(new MouseEvent('mouseleave'));
+      await nextTick();
+      expect(container.querySelector('.toc-directory')).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(container.querySelector('.toc-directory')).toBeNull();
+      rows()[0]!.focus();
+      await nextTick();
+      expect(container.querySelectorAll('.toc-title')).toHaveLength(3);
+      rows()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await nextTick();
+      expect(container.querySelector('.toc-directory')).toBeNull();
+      expect(rows()[0]!.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels the delayed close when the pointer moves back into the outline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: 't1' }));
+      nav()!.dispatchEvent(new MouseEvent('mouseenter'));
+      await nextTick();
+      expect(container.querySelector('.toc-directory')).not.toBeNull();
+
+      nav()!.dispatchEvent(new MouseEvent('mouseleave'));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(container.querySelector('.toc-directory')).not.toBeNull();
+
+      nav()!.dispatchEvent(new MouseEvent('mouseenter'));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(container.querySelector('.toc-directory')).not.toBeNull();
+
+      nav()!.dispatchEvent(new MouseEvent('mouseleave'));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(container.querySelector('.toc-directory')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows edge fades only where content remains and updates after resizing', async () => {
@@ -232,26 +263,31 @@ describe('ConversationToc adaptive layout', () => {
   });
 
   it('smoothly shifts the rail wave within a marker without selecting a turn', async () => {
-    const onSelect = vi.fn();
-    await mountToc(() => ({ items: Array.from({ length: 8 }, (_, i) => turn(i + 1)), activeTurnId: null, onSelect }));
-    const marker = rows()[3]!;
-    marker.getBoundingClientRect = () => ({ top: 24, bottom: 32, height: 8 } as DOMRect);
-    marker.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 28 }));
-    await nextTick();
-    const centered = Number(marker.style.getPropertyValue('--toc-bar-scale'));
-    const neighbor = Number(rows()[4]!.style.getPropertyValue('--toc-bar-scale'));
-    expect(centered).toBe(3.5);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const onSelect = vi.fn();
+      await mountToc(() => ({ items: Array.from({ length: 8 }, (_, i) => turn(i + 1)), activeTurnId: null, onSelect }));
+      const marker = rows()[3]!;
+      marker.getBoundingClientRect = () => ({ top: 24, bottom: 32, height: 8 } as DOMRect);
+      marker.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 28 }));
+      await nextTick();
+      const centered = Number(marker.style.getPropertyValue('--toc-bar-scale'));
+      const neighbor = Number(rows()[4]!.style.getPropertyValue('--toc-bar-scale'));
+      expect(centered).toBe(3.5);
 
-    marker.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 30 }));
-    await nextTick();
-    expect(Number(marker.style.getPropertyValue('--toc-bar-scale'))).toBeLessThan(centered);
-    expect(Number(rows()[4]!.style.getPropertyValue('--toc-bar-scale'))).toBeGreaterThan(neighbor);
-    expect(container.querySelector('.toc-entry.hovered .toc-link')?.getAttribute('aria-label')).toBe('Turn 4');
-    expect(onSelect).not.toHaveBeenCalled();
+      marker.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 30 }));
+      await nextTick();
+      expect(Number(marker.style.getPropertyValue('--toc-bar-scale'))).toBeLessThan(centered);
+      expect(Number(rows()[4]!.style.getPropertyValue('--toc-bar-scale'))).toBeGreaterThan(neighbor);
+      expect(container.querySelector('.toc-entry.hovered .toc-link')?.getAttribute('aria-label')).toBe('Turn 4');
+      expect(onSelect).not.toHaveBeenCalled();
 
-    nav()!.dispatchEvent(new MouseEvent('mouseleave'));
-    await nextTick();
-    expect(rows().every(row => Number(row.style.getPropertyValue('--toc-bar-scale')) === 1)).toBe(true);
+      nav()!.dispatchEvent(new MouseEvent('mouseleave'));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(rows().every(row => Number(row.style.getPropertyValue('--toc-bar-scale')) === 1)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps all entries available in long conversations and selects a title', async () => {

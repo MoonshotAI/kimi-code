@@ -38,6 +38,8 @@ const DIRECTORY_ROW_HEIGHT = 36;
 const DIRECTORY_ROW_GAP = 4;
 const EXPANDED_WIDTH = 260;
 const RIGHT_INSET = 12;
+const HOVER_CLOSE_DELAY_MS = 250;
+let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
 const navRef = ref<HTMLElement | null>(null);
 const expandedWidth = ref(EXPANDED_WIDTH);
@@ -154,7 +156,23 @@ watch([listRef, () => props.items.length, panelHeight], (_, __, onCleanup) => {
 
 watch(() => props.sessionId, closeDirectory, { immediate: true });
 
+function cancelScheduledClose(): void {
+  if (closeTimer === undefined) return;
+  clearTimeout(closeTimer);
+  closeTimer = undefined;
+}
+
+function scheduleCloseDirectory(): void {
+  cancelScheduledClose();
+  if (navRef.value?.contains(document.activeElement)) return;
+  closeTimer = setTimeout(() => {
+    closeTimer = undefined;
+    closeDirectory();
+  }, HOVER_CLOSE_DELAY_MS);
+}
+
 function closeDirectory(): void {
+  cancelScheduledClose();
   listHistoryRef.value?.release();
   alignmentVersion++;
   expanded.value = false;
@@ -166,6 +184,7 @@ function closeDirectory(): void {
 }
 
 function openDirectory(): void {
+  cancelScheduledClose();
   if (expanded.value) return;
   expanded.value = true;
   manualBrowse = false;
@@ -196,6 +215,11 @@ function leaveRail(): void {
   hoverPositioning = false;
   lastRailPointer = null;
   railWavePosition.value = null;
+}
+
+function leaveNav(): void {
+  leaveRail();
+  scheduleCloseDirectory();
 }
 
 let observer: ResizeObserver | null = null;
@@ -253,6 +277,7 @@ watch(() => props.activeTurnId, (id) => {
 }, { immediate: true });
 
 onBeforeUnmount(() => {
+  cancelScheduledClose();
   observer?.disconnect();
   observer = null;
 });
@@ -267,7 +292,7 @@ onBeforeUnmount(() => {
     :style="{ '--toc-rail-step': `${RAIL_ROW_HEIGHT}px`, '--toc-expanded-width': `${expandedWidth}px`, '--toc-panel-height': `${panelHeight}px` }"
     :aria-label="t('conversation.toc')"
     @mouseenter="openDirectory"
-    @mouseleave="closeDirectory"
+    @mouseleave="leaveNav"
     @focusout="clearPreviewOnBlur"
     @keydown.esc.stop="closeDirectory"
   >
@@ -337,6 +362,15 @@ onBeforeUnmount(() => {
   max-height: min(240px, calc(100% - 160px));
   display: flex;
   flex-direction: column;
+}
+.conversation-toc.expanded::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: calc(100% + var(--space-1));
+  height: var(--toc-panel-height);
+  transform: translateY(-50%);
 }
 .toc-scroll {
   min-height: 0;
