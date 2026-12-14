@@ -22,6 +22,7 @@ const props = withDefaults(defineProps<{
   loaded?: boolean;
   error?: string | null;
   busy?: Record<string, boolean>;
+  customTitle?: string;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
 }>(), {
   search: '',
@@ -52,7 +53,7 @@ const sections = computed<ExtensionSection<AppMcpEntry>[]>(() => {
   const query = normalizedQuery.value;
   const filterBy = (entry: AppMcpEntry) => matchesExtensionQuery(query, [entry.name, displayName(entry), entry.summary, entry.plugin?.name]);
   return [
-    { key: 'custom', title: t('extensions.mcp.customServers'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
+    { key: 'custom', title: props.customTitle ?? t('extensions.mcp.customServers'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
     { key: 'plugin', title: t('extensions.mcp.fromPlugins'), rows: props.groups.plugin.filter(filterBy) },
     { key: 'managed', title: t('extensions.mcp.managedGroup'), rows: props.groups.managed.filter(filterBy) },
   ];

@@ -54,6 +54,7 @@ const apiMock = {
   listCapabilities: vi.fn(),
   getPluginInfo: vi.fn(),
   inspectMcpAuthStatuses: vi.fn(),
+  listMcpEntries: vi.fn(),
   listSkillEntries: vi.fn(),
   setSkillEntryEnabled: vi.fn(),
 };
@@ -137,6 +138,7 @@ beforeEach(() => {
   apiMock.listPlugins.mockImplementation(async () => installedPlugins);
   apiMock.listCapabilities.mockResolvedValue([]);
   apiMock.inspectMcpAuthStatuses.mockResolvedValue([]);
+  apiMock.listMcpEntries.mockResolvedValue([]);
   apiMock.getPluginInfo.mockImplementation(async (id: string) => ({
     skills: [{ name: `${id}-skill`, description: 'Declared skill' }],
     mcpServers: [],
@@ -264,6 +266,41 @@ describe('ExtensionsView skills tab', () => {
     } finally {
       fakes.workspaces.push(...saved);
     }
+  });
+
+  it('titles the custom group with the selected project and keeps skills and MCP scopes independent', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('自定义');
+
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    expect(host.querySelector('.ext-scope__trigger')?.textContent?.trim()).toBe('KC 项目 1');
+    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('KC 项目 1');
+
+    apiMock.listMcpEntries.mockClear();
+    [...host.querySelectorAll<HTMLButtonElement>('.ext-kind-tab')]
+      .find((tab) => tab.textContent?.includes('MCP'))!
+      .click();
+    await settle();
+
+    expect(host.querySelector('.ext-scope__trigger')?.textContent?.trim()).toBe('全局');
+    expect(host.querySelector('[data-mcp-group="custom"] .ext-group-title')?.textContent?.trim()).toBe('自定义服务器');
+    expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['global'] });
+
+    [...host.querySelectorAll<HTMLButtonElement>('.ext-kind-tab')]
+      .find((tab) => tab.textContent?.includes('技能'))!
+      .click();
+    await settle();
+
+    expect(host.querySelector('.ext-scope__trigger')?.textContent?.trim()).toBe('KC 项目 1');
+    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('KC 项目 1');
   });
 
   it('toggles a custom skill by path, dims the row, and keeps it in the list', async () => {

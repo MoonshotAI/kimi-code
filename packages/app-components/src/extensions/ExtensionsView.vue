@@ -71,7 +71,15 @@ const marketplaceDraft = ref('');
 const pluginsDraft = ref('');
 const skillsDraft = ref('');
 const mcpDraft = ref('');
-const selectedProjectId = ref<string | null>(null);
+const skillsProjectId = ref<string | null>(null);
+const mcpProjectId = ref<string | null>(null);
+const selectedProjectId = computed({
+  get: () => (installedTab.value === 'mcp' ? mcpProjectId.value : skillsProjectId.value),
+  set: (projectId: string | null) => {
+    if (installedTab.value === 'mcp') mcpProjectId.value = projectId;
+    else skillsProjectId.value = projectId;
+  },
+});
 const addPluginOpen = ref(false);
 const mcpDialogOpen = ref(false);
 const editingMcpEntry = ref<AppMcpEntry | null>(null);
@@ -102,6 +110,14 @@ const localProjects = computed(() =>
     .map((workspace) => ({ id: workspace.id, name: workspace.name })),
 );
 const projectNameById = computed(() => new Map(localProjects.value.map((project) => [project.id, project.name])));
+const skillsProjectName = computed(() => {
+  if (skillsProjectId.value === null) return undefined;
+  return projectNameById.value.get(skillsProjectId.value) ?? skillsProjectId.value;
+});
+const mcpProjectName = computed(() => {
+  if (mcpProjectId.value === null) return undefined;
+  return projectNameById.value.get(mcpProjectId.value) ?? mcpProjectId.value;
+});
 
 const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetails({
   activeView: topTab,
@@ -243,7 +259,7 @@ let mcpLoadedOnce = false;
 function ensureSkillsLoaded(): void {
   if (skillsLoadedOnce) return;
   skillsLoadedOnce = true;
-  void skills.refresh(selectedProjectId.value);
+  void skills.refresh(skillsProjectId.value);
 }
 
 async function refreshMcpList(projectId: string | null): Promise<void> {
@@ -256,13 +272,13 @@ async function refreshMcpList(projectId: string | null): Promise<void> {
 function ensureMcpLoaded(): void {
   if (mcpLoadedOnce) return;
   mcpLoadedOnce = true;
-  void refreshMcpList(selectedProjectId.value);
+  void refreshMcpList(mcpProjectId.value);
 }
 
 function refreshCurrentInstalledTab(): void {
   if (installedTab.value === 'plugins') void refreshAuthorizations();
-  else if (installedTab.value === 'skills') void skills.refresh(selectedProjectId.value);
-  else void refreshMcpList(selectedProjectId.value);
+  else if (installedTab.value === 'skills') void skills.refresh(skillsProjectId.value);
+  else void refreshMcpList(mcpProjectId.value);
 }
 
 watch(
@@ -293,23 +309,34 @@ watch(topTab, (tab) => {
   if (installedTab.value === 'plugins') void refreshAuthorizations();
 });
 
-watch([selectedProjectId, installedTab], ([projectId, tab], previous) => {
-  const scopeChanged = previous !== undefined && previous[0] !== projectId;
-  if (scopeChanged) {
-    trackExtensionsScopeSwitch(projectId === null ? 'global' : 'project');
-  }
-  if (tab === 'mcp') ensureMcpLoaded();
-  if (skillsLoadedOnce && (tab === 'skills' || scopeChanged)) {
-    void skills.refresh(projectId);
-  }
-  if (mcpLoadedOnce && (tab === 'mcp' || scopeChanged)) {
-    void refreshMcpList(projectId);
+watch(skillsProjectId, (projectId, previous) => {
+  if (previous === undefined) return;
+  trackExtensionsScopeSwitch(projectId === null ? 'global' : 'project');
+  if (skillsLoadedOnce) void skills.refresh(projectId);
+});
+
+watch(mcpProjectId, (projectId, previous) => {
+  if (previous === undefined) return;
+  trackExtensionsScopeSwitch(projectId === null ? 'global' : 'project');
+  if (mcpLoadedOnce) void refreshMcpList(projectId);
+});
+
+watch(installedTab, (tab) => {
+  if (tab === 'skills') {
+    if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value);
+    else ensureSkillsLoaded();
+  } else if (tab === 'mcp') {
+    if (mcpLoadedOnce) void refreshMcpList(mcpProjectId.value);
+    else ensureMcpLoaded();
   }
 });
 
 watch(localProjects, (projects) => {
-  if (selectedProjectId.value !== null && !projects.some((project) => project.id === selectedProjectId.value)) {
-    selectedProjectId.value = null;
+  if (skillsProjectId.value !== null && !projects.some((project) => project.id === skillsProjectId.value)) {
+    skillsProjectId.value = null;
+  }
+  if (mcpProjectId.value !== null && !projects.some((project) => project.id === mcpProjectId.value)) {
+    mcpProjectId.value = null;
   }
 });
 
@@ -317,8 +344,8 @@ watch(
   () => state.installed.map((plugin) => `${plugin.id}:${plugin.enabled}`).join(','),
   (next, previous) => {
     if (previous === undefined || next === previous) return;
-    if (skillsLoadedOnce) void skills.refresh(selectedProjectId.value);
-    if (mcpLoadedOnce) void refreshMcpList(selectedProjectId.value);
+    if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value);
+    if (mcpLoadedOnce) void refreshMcpList(mcpProjectId.value);
   },
 );
 
@@ -359,10 +386,10 @@ async function onRefresh(): Promise<void> {
   try {
     let failed = false;
     if (topTab.value === 'installed' && installedTab.value === 'mcp') {
-      await mcp.refresh(selectedProjectId.value);
+      await mcp.refresh(mcpProjectId.value);
       failed = mcp.error.value !== null;
     } else if (topTab.value === 'installed' && installedTab.value === 'skills') {
-      await skills.refresh(selectedProjectId.value);
+      await skills.refresh(skillsProjectId.value);
       failed = skills.error.value !== null;
     } else {
       await refresh(true);
@@ -426,11 +453,11 @@ async function onMcpSaved(mode: 'create' | 'update'): Promise<void> {
   mcpDialogOpen.value = false;
   if (mode === 'create') {
     trackCustomAddResult('mcp', 'success');
-    if (selectedProjectId.value !== null) selectedProjectId.value = null;
+    if (mcpProjectId.value !== null) mcpProjectId.value = null;
   } else {
     trackMcpManageAction(editingMcpEntry.value?.scope ?? 'global', 'edit');
   }
-  await mcp.refresh(selectedProjectId.value);
+  await mcp.refresh(mcpProjectId.value);
   toast({
     mode: 'replace',
     variant: 'success',
@@ -640,12 +667,13 @@ function onPluginAdded(): void {
             :loaded="skills.loaded.value"
             :error="skills.error.value"
             :busy="skills.busy"
+            :custom-title="skillsProjectName"
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
             :plugin-disabled="skills.pluginDisabled"
             :can-manage-plugin="(entry) => entry.plugin !== undefined && skills.isPluginInstalled(entry.plugin.id) !== undefined"
             @toggle="onSkillToggle"
             @manage-plugin="openPluginById"
-            @retry="skills.refresh(selectedProjectId)"
+            @retry="skills.refresh(skillsProjectId)"
           />
 
           <McpPanel
@@ -656,13 +684,14 @@ function onPluginAdded(): void {
             :loaded="mcp.loaded.value"
             :error="mcp.error.value"
             :busy="mcp.busy"
+            :custom-title="mcpProjectName"
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
             @add="onAddSelect('mcp')"
             @edit="openEditMcp"
             @toggle="onMcpToggle"
             @manage-plugin="openPluginById"
             @authorized="trackMcpAuthResult"
-            @retry="refreshMcpList(selectedProjectId)"
+            @retry="refreshMcpList(mcpProjectId)"
           />
         </div>
       </div>

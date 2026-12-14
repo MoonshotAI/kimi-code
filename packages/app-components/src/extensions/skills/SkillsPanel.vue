@@ -25,6 +25,7 @@ const props = withDefaults(defineProps<{
   loaded?: boolean;
   error?: string | null;
   busy?: Record<string, boolean>;
+  customTitle?: string;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
   pluginDisabled?: (entry: AppSkillEntry) => boolean;
   canManagePlugin?: (entry: AppSkillEntry) => boolean;
@@ -56,7 +57,7 @@ const sections = computed<ExtensionSection<AppSkillEntry>[]>(() => {
   const query = normalizedQuery.value;
   const filterBy = (entry: AppSkillEntry) => matchesExtensionQuery(query, [entry.name, entry.description, entry.plugin?.name]);
   return [
-    { key: 'custom', title: t('settings.plugins.custom'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
+    { key: 'custom', title: props.customTitle ?? t('settings.plugins.custom'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
     { key: 'plugin', title: t('extensions.skills.fromPlugins'), rows: props.groups.plugin.filter(filterBy) },
     { key: 'builtin', title: t('extensions.skills.builtin'), rows: props.groups.builtin.filter(filterBy) },
   ];
