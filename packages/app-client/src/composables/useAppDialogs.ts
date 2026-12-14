@@ -47,6 +47,12 @@ watch(showMobileSettings, (open) => {
   if (!open) mobileSettingsInitialTab.value = undefined;
 });
 
+let loginSuccessContinuation: (() => void) | null = null;
+
+watch(showLogin, (open) => {
+  if (!open) loginSuccessContinuation = null;
+});
+
 watch([showSettings, showMobileSettings], ([settingsOpen, mobileOpen]) => {
   if (!settingsOpen && !mobileOpen) {
     settingsHighlightKey.value = undefined;
@@ -122,6 +128,11 @@ function openWorktreeSettingsTab(): void {
 }
 
 registerWorktreeSettingsOpener(openWorktreeSettingsTab);
+
+export function openLoginDialog(options?: { onSuccess?: () => void }): void {
+  loginSuccessContinuation = options?.onSuccess ?? null;
+  showLogin.value = true;
+}
 
 export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boolean }): void {
   const seq = ++dialogOpenSeq;
@@ -269,10 +280,13 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   }
 
   async function handleLoginSuccess(): Promise<void> {
+    const continuation = loginSuccessContinuation;
+    loginSuccessContinuation = null;
     showLogin.value = false;
     await client.checkAuth();
     await client.load();
     void resolveUpgradeRegion(() => client.getOAuthRegion());
+    continuation?.();
   }
 
   return {

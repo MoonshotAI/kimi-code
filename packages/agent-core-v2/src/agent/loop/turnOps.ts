@@ -9,13 +9,13 @@ import {
   ContextClear,
   ContextUndo,
 } from '#/agent/contextMemory/contextEvents';
-import { isUndoAnchorTurnPrompt, isValidUndoCount } from '#/agent/undo/turnUndo';
+import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2, type SerializedEvent2 } from '#/app/event/event2';
 import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
 import { ErrorCodes, isError2 } from '#/errors';
-import { defineState, registerUndoableProtocol } from '#/state/state';
+import { defineState } from '#/state/state';
 
 import { isMaxStepsExceededError, type TurnResult } from './loop';
 import type { TurnEndReason, TurnInterruptReason } from './turnEvents';
@@ -270,17 +270,3 @@ function advanceTurnClock(
     cancelledTurnIds: [...pendingCancellations].toSorted((a, b) => a - b),
   };
 }
-
-registerUndoableProtocol({
-  events: {
-    appendLoopEvent: ContextAppendLoopEvent,
-    turnPrompt: TurnPrompt,
-    turnSteer: TurnSteer,
-    turnEnded: TurnEnded,
-    applyCompaction: ContextApplyCompaction,
-    clear: ContextClear,
-    undo: ContextUndo,
-  },
-  isUndoAnchor: (prompt) => isUndoAnchorTurnPrompt(prompt as TurnPrompt),
-  isValidUndoCount,
-});

@@ -79,11 +79,12 @@ const compactLabel = computed(() => {
           'is-compacting': compactPhase === 'compacting',
           'is-queued': compactPhase === 'queued',
         }"
-        :loading="compactPhase === 'compacting'"
         :icon="compactPhase === 'queued' ? 'clock' : ''"
         :disabled="compactPhase !== 'idle' || !canCompact"
+        :aria-busy="compactPhase === 'compacting' || undefined"
         @click="emit('compact')"
       >
+        <Spinner v-if="compactPhase === 'compacting'" size="xs" />
         {{ compactLabel }}
       </Button>
       <Button
@@ -153,7 +154,7 @@ const compactLabel = computed(() => {
   cursor: progress;
 }
 .ctx-summary-btn.is-compacting :deep(.ui-button__content) {
-  opacity: 1;
+  gap: var(--space-1);
 }
 .ctx-summary-btn.is-queued:disabled {
   opacity: 1;

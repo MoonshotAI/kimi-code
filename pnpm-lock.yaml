@@ -21,6 +21,9 @@ patchedDependencies:
   markstream-vue@2.0.19:
     hash: e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d
     path: patches/markstream-vue@2.0.19.patch
+  playwright-core@1.63.0:
+    hash: 9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7
+    path: patches/playwright-core@1.63.0.patch
 
 importers:
 
@@ -192,9 +195,6 @@ importers:
       '@moonshot-ai/vite-preset':
         specifier: workspace:*
         version: link:../../packages/vite-preset
-      '@playwright/test':
-        specifier: 1.63.0
-        version: 1.63.0
       '@rive-app/canvas':
         specifier: 2.38.5
         version: 2.38.5
@@ -759,6 +759,9 @@ importers:
       js-yaml:
         specifier: ^4.1.1
         version: 4.1.1
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
       linkedom:
         specifier: 0.18.12
         version: 0.18.12
@@ -883,6 +886,9 @@ importers:
       uuid:
         specifier: 14.0.1
         version: 14.0.1
+      vue-router:
+        specifier: 4.6.5
+        version: 4.6.5(vue@3.5.35(typescript@6.0.2))
     devDependencies:
       '@moonshot-ai/testkit':
         specifier: workspace:^
@@ -1061,6 +1067,9 @@ importers:
       '@moonshot-ai/app-i18n':
         specifier: workspace:^
         version: link:../app-i18n
+      '@moonshot-ai/kap-server':
+        specifier: workspace:^
+        version: link:../kap-server
       '@moonshot-ai/testkit':
         specifier: workspace:^
         version: link:../testkit
@@ -1079,6 +1088,9 @@ importers:
       vue-tsc:
         specifier: ~3.2.0
         version: 3.2.9(typescript@6.0.2)
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
 
   packages/app-i18n:
     dependencies:
@@ -1375,6 +1387,9 @@ importers:
       '@moonshot-ai/core':
         specifier: workspace:^
         version: link:../core
+      '@moonshot-ai/kap-server':
+        specifier: workspace:^
+        version: link:../kap-server
       '@moonshot-ai/kimi-code-oauth':
         specifier: workspace:^
         version: link:../oauth
@@ -1567,8 +1582,8 @@ importers:
         specifier: 1.63.0
         version: 1.63.0
       node-pty:
-        specifier: ^1.1.0
-        version: 1.1.0
+        specifier: 1.2.0-beta.19
+        version: 1.2.0-beta.19
 
   tests/scenarios:
     devDependencies:
@@ -9309,6 +9324,9 @@ packages:
   node-pty@1.1.0:
     resolution: {integrity: sha512-20JqtutY6JPXTUnL0ij1uad7Qe1baT46lyolh2sSENDd4sTzKZ4nmAFkeAARDKwmlLjPx6XKRlwRUxwjOy+lUg==}
 
+  node-pty@1.2.0-beta.19:
+    resolution: {integrity: sha512-0+5A9oLX4GYEaPTNAxhVKe8AF4yCnJWdR7V5l4LO9crYafPtJyU73pLDxNxpYvXVuT+4JxxRXZmq4fPTI6630A==}
+
   node-releases@2.0.37:
     resolution: {integrity: sha512-1h5gKZCF+pO/o3Iqt5Jp7wc9rH3eJJ0+nh/CIoiRwjRxde/hAHyLPXYN4V3CqKAbiZPSeJFSWHmJsbkicta0Eg==}
 
@@ -11524,6 +11542,11 @@ packages:
     engines: {node: '>= 22'}
     peerDependencies:
       vue: ^3.0.0
+
+  vue-router@4.6.5:
+    resolution: {integrity: sha512-HBoGqixpB2ej1kI17NotdOatUdKIsi3yfOQ5vhwAhcoHk90+JtwtIy7MEeOqdPi1+npmQVMEu5F+Hvw+3TU48w==}
+    peerDependencies:
+      vue: ^3.5.0
 
   vue-tsc@3.2.9:
     resolution: {integrity: sha512-qm8/nbo+9eZc1SCndm9wT+gq23pM+wRIdHY0wjm83B3lIginHTwcdrLUyTrKjDWXbMVNjKegNrnymhpdqnCL3A==}
@@ -16385,7 +16408,7 @@ snapshots:
       obug: 2.1.1
       std-env: 4.0.0
       tinyrainbow: 3.1.0
-      vitest: 4.1.4(@types/node@24.19.2)(@vitest/coverage-v8@4.1.4)(jsdom@26.1.0)(msw@2.15.0(@types/node@24.19.2)(typescript@6.0.2))(vite@6.4.6(@types/node@24.19.2)(jiti@2.6.1)(lightningcss@1.32.0)(tsx@4.21.0)(yaml@2.9.1))
+      vitest: 4.1.4(@types/node@22.19.17)(@vitest/coverage-v8@4.1.4)(jsdom@26.1.0)(msw@2.15.0(@types/node@22.19.17)(typescript@7.0.2))(vite@8.1.7(@types/node@22.19.17)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.9.1))
 
   '@vitest/expect@4.1.4':
     dependencies:
@@ -20261,6 +20284,10 @@ snapshots:
     dependencies:
       node-addon-api: 7.1.1
 
+  node-pty@1.2.0-beta.19:
+    dependencies:
+      node-addon-api: 7.1.1
+
   node-releases@2.0.37: {}
 
   node-sarif-builder@3.4.0:
@@ -20688,11 +20715,11 @@ snapshots:
       pvutils: 1.2.0
       tslib: 2.8.1
 
-  playwright-core@1.63.0: {}
+  playwright-core@1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7): {}
 
   playwright@1.63.0:
     dependencies:
-      playwright-core: 1.63.0
+      playwright-core: 1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7)
 
   plist@3.1.0:
     dependencies:
@@ -22899,6 +22926,11 @@ snapshots:
       '@intlify/core-base': 11.4.22
       '@intlify/devtools-types': 11.4.22
       '@intlify/shared': 11.4.22
+      '@vue/devtools-api': 6.6.4
+      vue: 3.5.35(typescript@6.0.2)
+
+  vue-router@4.6.5(vue@3.5.35(typescript@6.0.2)):
+    dependencies:
       '@vue/devtools-api': 6.6.4
       vue: 3.5.35(typescript@6.0.2)
 

@@ -1,42 +1,42 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import {
-  type CollectionToken,
-  type CollectionView,
+    type CollectionToken,
+    type CollectionView,
 } from '#/_base/di/collection';
-import { ScopeUnits } from '#/_base/di/fiber';
+import { SyncDescriptor } from '#/_base/di/descriptors';
+import { ScopeUnits, type ServiceClassRecipe } from '#/_base/di/fiber';
 import { createDecorator, ScopeActivation } from '#/_base/di/instantiation';
 import { type InstantiationService } from '#/_base/di/instantiationService';
 import {
-  _clearScopedRegistryForTests,
-  getScopedServiceDescriptors,
-  registerScopedService,
-  type Scope,
+    type Scope,
 } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
-import { createScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
+import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { AgentProfileContribution } from '#/app/agentProfileCatalog/agentProfileContribution';
 import { ConfigSectionContribution } from '#/app/config/configSectionContributions';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { FeatureManagerService } from '#/app/feature/featureManagerService';
 import { LifecycleScope } from '#/app/scopes';
-import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { Feature } from '#/features/feature';
-import { IFeatureAssemblyService } from '#/features/featureAssembly';
-import { FeatureAssemblyService } from '#/features/featureAssemblyService';
 import {
-  AgentModel,
-  AgentModelContribution,
-  defineAgentModel,
-  SessionModelContribution,
-  type SessionModelDefinition,
+    AgentModel,
+    AgentModelContribution,
+    defineAgentModel,
+    SessionModelContribution,
+    type SessionModelDefinition,
 } from '#/state/agentModel';
-import {
-  _clearFeatureRecipesForTests,
-  registerFeature,
-} from '#/features/featureRegistry';
 import type { AgentTool, ToolExecution } from '#/tool/toolContract';
+
+function featureTestServices(...features: ServiceClassRecipe[]): ScopedTestServices {
+  return {
+    app: (add) => {
+      add(IFeatureManager, new SyncDescriptor(FeatureManagerService, [features]), ScopeActivation.OnScopeCreated, 'feature');
+    },
+  };
+}
 
 interface IGreeter {
   readonly _serviceBrand: undefined;
@@ -79,25 +79,6 @@ function collectionViewOf<T>(scope: Scope, token: CollectionToken<T>): Collectio
 }
 
 describe('Feature — built-in capability assembly (src/features)', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    _clearFeatureRecipesForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IFeatureManager,
-      FeatureManagerService,
-      ScopeActivation.OnScopeCreated,
-      'feature',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IFeatureAssemblyService,
-      FeatureAssemblyService,
-      ScopeActivation.OnScopeCreated,
-      'features',
-    );
-  });
-
   it('assembles a registered feature and materializes its contributions per Agent scope', async () => {
     const disposed: string[] = [];
 
@@ -113,9 +94,7 @@ describe('Feature — built-in capability assembly (src/features)', () => {
         this.onDispose(() => disposed.push('test-feature'));
       }
     }
-    registerFeature(TestFeature);
-
-    const host = createScopedTestHost();
+    const host = createScopedTestHost([], featureTestServices(TestFeature));
     const manager = host.app.accessor.get(IFeatureManager);
     expect(manager.units()).toHaveLength(1);
     expect(manager.units()[0]!.name).toBe('test-feature');
@@ -183,9 +162,7 @@ describe('Feature — built-in capability assembly (src/features)', () => {
         this.contributeAgentModel(agentModel);
       }
     }
-    registerFeature(DomainFeature);
-
-    const host = createScopedTestHost();
+    const host = createScopedTestHost([], featureTestServices(DomainFeature));
     const manager = host.app.accessor.get(IFeatureManager);
     const views = [
       collectionViewOf(host.app, SessionModelContribution),
@@ -223,9 +200,7 @@ describe('Feature — built-in capability assembly (src/features)', () => {
         this.contributeAgentService(IGreeter, GreeterService);
       }
     }
-    registerFeature(FirstFeature);
-
-    const host = createScopedTestHost();
+    const host = createScopedTestHost([], featureTestServices(FirstFeature));
     const manager = host.app.accessor.get(IFeatureManager);
     const agent = host.child(LifecycleScope.Agent, 'agent-1');
     const original = agent.accessor.get(IGreeter);
@@ -259,10 +234,8 @@ describe('Feature — built-in capability assembly (src/features)', () => {
         this.contributeAgentService(IGreeter, GreeterService);
       }
     }
-    registerFeature(SharedFeature);
-
-    const first = createScopedTestHost();
-    const second = createScopedTestHost();
+    const first = createScopedTestHost([], featureTestServices(SharedFeature));
+    const second = createScopedTestHost([], featureTestServices(SharedFeature));
     const firstManager = first.app.accessor.get(IFeatureManager);
     const secondManager = second.app.accessor.get(IFeatureManager);
     const firstAgent = first.child(LifecycleScope.Agent, 'agent-1');
@@ -282,6 +255,33 @@ describe('Feature — built-in capability assembly (src/features)', () => {
     second.dispose();
   });
 
+  it('passes SyncDescriptor static arguments ahead of injected dependencies through contributeService', () => {
+    interface IWidget {
+      readonly label: string;
+    }
+    const IWidget = createDecorator<IWidget>('test-feature-widget');
+    class WidgetService implements IWidget {
+      readonly label: string;
+      constructor(prefix: string, @IGreeter greeter: IGreeter) {
+        this.label = `${prefix}:${greeter.greet()}`;
+      }
+    }
+    class WidgetFeature extends Feature {
+      static override readonly name = 'widget-feature';
+
+      constructor() {
+        super();
+        this.contributeAgentService(IGreeter, GreeterService);
+        this.contributeAgentService(IWidget, new SyncDescriptor(WidgetService, ['custom']));
+      }
+    }
+
+    const host = createScopedTestHost([], featureTestServices(WidgetFeature));
+    const agent = host.child(LifecycleScope.Agent, 'agent-1');
+    expect(agent.accessor.get(IWidget).label).toBe('custom:hi');
+    host.dispose();
+  });
+
   it('materializes a per-scope class recipe contributed through contribute()', () => {
     class SoloAgentUnit extends Service {
       static override readonly name = 'solo-feature/agent';
@@ -299,9 +299,7 @@ describe('Feature — built-in capability assembly (src/features)', () => {
         this.contribute(ScopeUnits(LifecycleScope.Agent), SoloAgentUnit);
       }
     }
-    registerFeature(SoloFeature);
-
-    const host = createScopedTestHost();
+    const host = createScopedTestHost([], featureTestServices(SoloFeature));
     const agent = host.child(LifecycleScope.Agent, 'agent-1');
     expect(agent.accessor.get(IGreeter).greet()).toBe('hi');
     host.dispose();

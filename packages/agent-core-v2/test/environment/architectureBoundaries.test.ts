@@ -47,7 +47,7 @@ describe('environment architecture boundaries', () => {
     expect(program).not.toContain('IHostProcessService');
     expect(dependencies).not.toContain('IInstantiationService');
     expect(workspaceInstance).not.toContain('createChild(');
-    expect(workspaceSources).not.toMatch(/registerScopedService\(\s*['"]program['"]/);
+    expect(workspaceSources).not.toContain('servicesByScope');
   });
 
   it('builds every agent OS execution from an environment lease and workspace view', () => {

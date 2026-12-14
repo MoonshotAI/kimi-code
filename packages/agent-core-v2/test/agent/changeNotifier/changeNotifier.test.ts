@@ -10,7 +10,6 @@ import type { Draft } from 'immer';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
-import { OrderedHookSlot } from '#/hooks';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -84,6 +83,7 @@ interface Harness {
   readonly notifier: IAgentChangeNotifierService;
   readonly reminders: CapturedReminder[];
   beginStep(): Promise<void>;
+  runAfterRestore(): Promise<void>;
   readonly eventBus: EventBusService;
   readonly instructionsChange: Emitter<readonly WatchChange[]>;
   readonly skillCatalogChange: Emitter<string>;
@@ -185,6 +185,7 @@ function createHarness(options: {
     pathClass: 'posix',
   } as unknown as IHostEnvironment;
   const agentState = new AgentStateService();
+  const afterRestoreTasks: Array<() => void | Promise<void>> = [];
   const ix = createServices(disposables, {
     additionalServices: (reg) => {
       registerLogServices(reg);
@@ -325,7 +326,10 @@ function createHarness(options: {
       } as IAgentEnvironmentBindingService);
       reg.defineInstance(IEventDispatcher, {
         _serviceBrand: undefined,
-        hooks: { onDidRestore: new OrderedHookSlot() },
+        afterRestore: (_id: string, task: () => void | Promise<void>) => {
+          afterRestoreTasks.push(task);
+          return { dispose: () => {} };
+        },
         dispatch: async (event: unknown) => {
           if (event instanceof ChangeNotifierSnapshotEvent) {
             await beforeSnapshotDispatch.handler?.();
@@ -352,6 +356,9 @@ function createHarness(options: {
     notifier,
     reminders,
     eventBus,
+    runAfterRestore: async () => {
+      for (const task of afterRestoreTasks) await task();
+    },
     beginStep: async () => {
       for (const provider of reminderProviders) {
         await provider({ injectedPositions: [], lastInjectedAt: null, lastInjection: undefined, lastDisclosure: undefined, isNewTurn: true });
@@ -938,7 +945,7 @@ describe('notifySkillChanges', () => {
     expect(h.reminders).toHaveLength(0);
 
     h.skillListing.value = LISTING_AB;
-    await h.ix.get(IEventDispatcher).hooks.onDidRestore.run({});
+    await h.runAfterRestore();
     expect(h.reminders).toHaveLength(0);
 
     await h.beginStep();
@@ -960,7 +967,7 @@ describe('notifySkillChanges', () => {
     });
     h.skillListing.value = LISTING_A;
     await h.notifier.notifySkillChanges();
-    await h.ix.get(IEventDispatcher).hooks.onDidRestore.run({});
+    await h.runAfterRestore();
     await h.beginStep();
     expect(h.reminders).toHaveLength(0);
 
@@ -984,7 +991,7 @@ describe('notifySkillChanges', () => {
     const h = createHarness({ profile: makeProfileData({ profileName: undefined }) });
     h.skillListing.value = LISTING_AB;
 
-    await h.ix.get(IEventDispatcher).hooks.onDidRestore.run({});
+    await h.runAfterRestore();
     await h.beginStep();
 
     expect(h.reminders).toHaveLength(0);

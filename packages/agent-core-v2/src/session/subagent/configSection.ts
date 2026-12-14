@@ -238,6 +238,18 @@ export function subagentModelCandidates(pool: SubagentModelPool): string[] {
 
 export const SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE = `Model alias "${INHERIT_SUBAGENT_MODEL}" is reserved for [secondary_model].follow_main and cannot be configured as a pool entry.`;
 
+function unknownProviders(
+  providers: readonly string[],
+  modelCatalog: IProviderCatalogService,
+): string[] {
+  const known = new Set(modelCatalog.providerIds());
+  for (const alias of modelCatalog.aliases()) {
+    const provider = modelCatalog.lookup(alias)?.spec.provider;
+    if (provider !== undefined) known.add(provider);
+  }
+  return providers.filter((provider) => !known.has(provider));
+}
+
 function usablePoolFromSection(
   section: SecondaryModelConfig | null | undefined,
   modelCatalog: IProviderCatalogService,
@@ -250,58 +262,23 @@ function usablePoolFromSection(
     });
   }
   if (subagentModelCandidates(pool).length === 0) {
+    const providers = section?.providers ?? [];
+    const unknown = unknownProviders(providers, modelCatalog);
+    if (unknown.length > 0) {
+      const names = unknown.map((provider) => `"${provider}"`).join(', ');
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `[secondary_model].providers ${names} ${unknown.length === 1 ? 'is not a configured provider' : 'are not configured providers'}, and follow_main is not enabled, so no subagent model is available; fix or remove ${unknown.length === 1 ? 'it' : 'them'} in [secondary_model], or enable follow_main.`,
+        { details: { section: SECONDARY_MODEL_SECTION, field: 'providers', providers: unknown } },
+      );
+    }
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
-      `[secondary_model].providers (${(section?.providers ?? []).join(', ')}) currently expand to no models in [models], and follow_main is not enabled; add a model under the provider, enable follow_main, or remove it from [secondary_model].`,
+      `[secondary_model].providers (${providers.join(', ')}) currently expand to no models in [models], and follow_main is not enabled; add a model under the provider, enable follow_main, or remove it from [secondary_model].`,
       { details: { section: SECONDARY_MODEL_SECTION, field: 'providers' } },
     );
   }
   return pool;
-}
-
-export function assertValidSubagentModelConfig(
-  config: IConfigService,
-  modelCatalog: IProviderCatalogService,
-): void {
-  const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
-  if (!section) return;
-  if (section.providers !== undefined && section.providers.length > 0) {
-    const knownProviders = new Set(modelCatalog.providerIds());
-    for (const alias of modelCatalog.aliases()) {
-      const bucket = modelCatalog.lookup(alias)?.spec.provider;
-      if (bucket !== undefined) knownProviders.add(bucket);
-    }
-    for (const provider of section.providers) {
-      if (!knownProviders.has(provider)) {
-        throw new Error2(
-          ErrorCodes.CONFIG_INVALID,
-          `[secondary_model].providers entry "${provider}" is not a configured provider.`,
-          { details: { section: SECONDARY_MODEL_SECTION, field: 'providers', provider } },
-        );
-      }
-    }
-  }
-  const pool = usablePoolFromSection(section, modelCatalog);
-  if (pool === undefined) return;
-  const resolved = new Map<string, Model>();
-  for (const alias of Object.keys(pool.models)) {
-    try {
-      resolved.set(alias, modelCatalog.get(alias));
-    } catch (error) {
-      const source = Object.hasOwn(section.models ?? {}, alias)
-        ? '[secondary_model.models]'
-        : '[secondary_model].providers';
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `${source} entry "${alias}" could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error, details: { model: alias } },
-      );
-    }
-  }
-  for (const [alias, model] of resolved) {
-    const entryEffort = pool.models[alias]?.effort;
-    if (entryEffort !== undefined) assertModelSupportsEntryEffort(entryEffort, alias, model);
-  }
 }
 
 function assertModelSupportsEntryEffort(configured: string, alias: string, model: Model): void {

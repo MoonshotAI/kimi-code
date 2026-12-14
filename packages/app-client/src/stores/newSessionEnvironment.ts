@@ -5,6 +5,7 @@ import type {
   AppGitBranch,
   AppWorktreeSetupRequest,
   WorkspaceGitBranches,
+  WorktreeUnavailableReason,
 } from '@moonshot-ai/app-core/api';
 import {
   STORAGE_KEYS,
@@ -14,6 +15,7 @@ import {
   resolveWorktreeSource,
   safeGetJson,
   safeSetJson,
+  worktreeUnavailableReason,
   type NewSessionEnvironment,
   type WorktreeAvailability,
   type WorktreeSourcePreference,
@@ -25,12 +27,15 @@ import { clientPinia } from './pinia';
 export interface WorkspaceBranchesState {
   status: 'loading' | 'ready' | 'failed';
   info?: WorkspaceGitBranches;
+  errorKind?: 'request_failed';
 }
 
 export interface NewSessionEnvironmentView {
   preferred: NewSessionEnvironment;
   effective: NewSessionEnvironment;
   availability: WorktreeAvailability;
+  unavailableReason?: WorktreeUnavailableReason;
+  hasCachedCheck: boolean;
   headBranch?: string;
   branches: AppGitBranch[];
   remotes: string[];
@@ -119,7 +124,7 @@ export const useNewSessionEnvironmentStore = defineStore('kimi.newSessionEnviron
         if (!isCurrent()) return;
         branchesByWorkspace.value = {
           ...branchesByWorkspace.value,
-          [workspaceId]: { status: 'failed', info: previous?.info },
+          [workspaceId]: { status: 'failed', info: previous?.info, errorKind: 'request_failed' },
         };
       }
     })().finally(() => {
@@ -199,10 +204,17 @@ export const useNewSessionEnvironmentStore = defineStore('kimi.newSessionEnviron
     const selected = selection(workspaceId);
     const remoteAvailable = selected?.branch.remoteRef !== undefined;
     const remoteOn = useRemote(workspaceId);
+    const currentAvailability = availability(workspaceId);
     return {
       preferred: preferred.value,
       effective: effectiveEnvironment(workspaceId),
-      availability: availability(workspaceId),
+      availability: currentAvailability,
+      unavailableReason: worktreeUnavailableReason({
+        availability: currentAvailability,
+        info,
+        errorKind: state?.errorKind,
+      }),
+      hasCachedCheck: info !== undefined,
       headBranch: info?.headBranch,
       branches: info?.branches ?? [],
       remotes: info?.remotes ?? [],

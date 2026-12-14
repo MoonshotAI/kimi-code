@@ -115,6 +115,7 @@ timeout = 5
 | [`loop_control`](#loop-control) | `table` | — | Agent 循环控制参数 |
 | [`task`](#task) | `table` | — | 后台任务与 Tower Agent 运行参数；`background` 为 legacy 配置节名称 |
 | [`tools`](#tools) | `table` | — | 全局工具开关 |
+| [`skills`](#skills) | `table` | — | 按名称或路径禁用 Skill |
 | [`image`](#image) | `table` | — | 图片压缩参数 |
 | [`workspace`](#workspace-trust) | `table` | — | 工作区设置，包括信任机制 |
 | [`services`](#services) | `table` | — | 内置外部服务配置 |
@@ -225,7 +226,7 @@ subagent 默认继承 main agent 正在运行的模型。`[secondary_model]` 节
 
 - 候选集合是 `models` 的 key、`providers` 下配置的全部模型；开启 `follow_main` 时再加上保留值 `inherit`。可选模型列表按 [`[models]`](#models) 中条目的顺序列出候选（`inherit` 排在最前，未在 `[models]` 中配置的别名排在最后），与本节的书写顺序无关。
 - `models`：字符串 value 等价于只写 `description`，中英文均可，空字符串表示只列出别名、不给提示。未设置 `effort` 时保存配置仍写成纯字符串，只有显式设置 `effort` 时才写成 `{ description, effort }` 表；内联表与 `[secondary_model.models."<alias>"]` 子表两种写法等价。
-- `providers`：按供应商 ID 动态展开 `[models]` 里的条目，供应商刷新新增或下架模型时，可选模型列表在下一回合自动更新；某个供应商暂时没有已配置模型时，它贡献 0 个候选。如果全部来源展开后没有任何候选且未开启 `follow_main`，建会话与派生会报配置错误，不会静默回退到主模型。在 `models` 里为其中某个模型单独写描述或 `effort` 会覆盖默认值，无需把整组模型抄进 `models`。
+- `providers`：按供应商 ID 动态展开 `[models]` 里的条目，供应商刷新新增或下架模型时，可选模型列表在下一回合自动更新；某个供应商暂时没有已配置模型时，它贡献 0 个候选。如果全部来源展开后没有任何候选且未开启 `follow_main`，派生会报配置错误，不会静默回退到主模型。在 `models` 里为其中某个模型单独写描述或 `effort` 会覆盖默认值，无需把整组模型抄进 `models`。
 - `follow_main`：只在已有池条目（`models` 或 `providers`）时生效；单独写 `follow_main = true` 等同于未配置本节。
 - `rule`：候选只有 1 个时不注入，因为 main agent 没有可挑选的余地；规则会保留在配置里，候选重新变为 2 个及以上时恢复生效。
 - 条目 `effort`：候选中的每个模型都必须支持自己条目上写的档位；未写 `effort` 的模型使用自己的默认档位。
@@ -242,7 +243,7 @@ rule = "常规检索与总结优先使用轻量模型，复杂任务使用高阶
 "kimi-code/kimi-for-coding-highspeed" = "速度快，适合小改动与总结。"
 ```
 
-池别名和 `providers` 引用的是供应商与 `[models]` 的当前配置：如果之后删除供应商、登出账号，或其刷新后的模型列表不再包含 `models` 中列出的某个别名，会话启动时会报出指明失效项的配置错误，修正或移除对应条目即可恢复。系统不会自动改写 `[secondary_model]` 节。在桌面端或 Web 设置页中，无法解析的模型会标注「不可用」，已删除的供应商仍列在「候选模型」中，可以直接在那里移除。
+池别名和 `providers` 引用的是供应商与 `[models]` 的当前配置：如果之后删除供应商、登出账号，或其刷新后的模型列表不再包含 `models` 中列出的某个别名，会话仍可正常启动，main agent 不受影响，但每次绑定到该别名的派生都会报出指明失效别名的配置错误；它是唯一候选时，所有派生都会失败。修正或移除对应条目即可恢复。系统不会自动改写 `[secondary_model]` 节。在桌面端或 Web 设置页中，无法解析的模型会标注「不可用」，已删除的供应商仍列在「候选模型」中，可以直接在那里移除。
 
 在交互式 TUI 中，可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）让 subagent 只用一个模型：不带参数或传入模型别名时打开模型选择器，选择后将 `[secondary_model.models]` 设为仅含该模型，并移除其他候选（连同它们的描述）、`providers` 和 `follow_main`；所选模型已有的描述与档位以及 `rule` 会保留。已有多个候选时，选择器标题会提示选择后将替换现有候选池，按 Esc 可取消。`/secondary-model follow`（同义词 `reset`、`clear`、`off`）清空本节并恢复跟随主模型。
 
@@ -283,7 +284,7 @@ rule = "检索、阅读、总结与简单修改优先使用轻量模型；复杂
 "kimi-code/k3" = { description = "最难的子任务，固定使用 max 档位。", effort = "max" }
 ```
 
-条目的 `effort` 必须是该模型 `support_efforts` 列表中的值（对于可关闭 Thinking 的模型也可以是 `off`）；`managed:kimi-code` 下目前只有 k3 系列声明了 `support_efforts`。配置了模型不支持的 `effort` 会在会话启动时报错并指明对应别名；会话运行中修改配置导致不兼容时，派生绑定到该模型同样会报错。
+条目的 `effort` 必须是该模型 `support_efforts` 列表中的值（对于可关闭 Thinking 的模型也可以是 `off`）；`managed:kimi-code` 下目前只有 k3 系列声明了 `support_efforts`。派生绑定到 `effort` 不受支持的条目时会报错并指明对应别名，池中其他条目不受影响。
 
 如果希望把某个档位封装成独立别名、供 main agent 和 subagent 共用，也可以为同一底层模型注册一个「变体」条目，让 main agent 选别名时同时选定档位：
 
@@ -315,13 +316,14 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 另外注意 main agent 与 subagent 的不对称：对 main agent，全局 `[thinking].effort` 一旦设置就压过变体的 `default_effort`；对绑定池内别名的 subagent，全局 `[thinking]` 不生效，档位只来自条目 `effort` 或变体自己的 `default_effort`。取值与回落规则同 [`[models]` 条目的 `default_effort`](#models)。
 
 ::: warning 注意
-配置错误一律直接报错，不做静默回退。出现以下情况时，会话的创建、恢复（resume）与 fork 都会在启动时失败：
+配置错误一律直接报错，不做静默回退。这些错误不会阻止会话的创建、恢复（resume）与 fork；出现以下情况时，该次派生会报出指明对应条目的配置错误：
 
-- `models` 中的 key 无法解析到已配置的 [`[models]`](#models) 条目，`providers` 中包含未配置的供应商 ID，或保留别名 `inherit` 成了池中候选（写在 `models` 里，或由 `providers` 展开得到）。
-- 未开启 `follow_main`，且 `models`、`providers` 展开后没有任何可用候选（例如所选供应商当前都没有配置模型）。
-- `models` 中点名的模型或 `providers` 展开的模型不支持其条目上写的 `effort`。
+- 派生绑定的别名无法解析到已配置的 [`[models]`](#models) 条目。
+- 派生绑定的模型不支持其条目上写的 `effort`。
+- 保留别名 `inherit` 成了池中候选（写在 `models` 里，或由 `providers` 展开得到）。
+- 未开启 `follow_main`，且 `models`、`providers` 展开后没有任何可用候选（例如所选供应商当前都没有配置模型）；`providers` 中有未配置的供应商时，报错会点名该供应商。
 
-派生绑定模型时也会做同样的检查，因此会话运行中改出的不兼容配置会让该次派生报错，而不会把不支持的档位继续传下去。
+每次派生都按当前配置检查，因此会话运行中修改的配置从下一次派生起生效。除上述情况外，`providers` 中未配置的供应商会被跳过；在桌面端或 Web 设置页中，它仍列在「候选模型」中，可以直接取消勾选。
 :::
 
 ## `thinking`
@@ -417,13 +419,36 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 | `startup_timeout_ms` | `integer` | `30000`（30 秒） | 所有 MCP server 的全局默认连接（启动 + 工具发现）超时（毫秒）；`mcp.json` 的 `startupTimeoutMs` 优先于本节 |
 | `startup_wait_ms` | `integer` | `2000`（2 秒） | 会话初始化时等待首轮 MCP 工具发现的时间上限（毫秒），到点即带着已就绪的工具开始对话，未就绪的 server 继续在后台连接且不会被终止；`0` 表示不等待，取值范围为 `0` 到 `2147483647` |
 | `tool_timeout_ms` | `integer` | `60000`（60 秒） | 所有 MCP server 的全局默认单次工具调用超时（毫秒）；`mcp.json` 的 `toolTimeoutMs` 优先于本节 |
+| `max_stdio_message_bytes` | `integer` | `33554432`（32 MiB） | stdio MCP server 单条按换行分隔的消息最大字节数；超过上限的消息或无换行持续输出会关闭连接并终止该 server。取值范围为 `1` 到 `536870888`，对新建立的连接生效 |
 | `default_deferred` | `boolean` | `true` | [按需加载工具](../customization/mcp.md#按需加载工具)的全局默认：默认所有 MCP server 的工具按需加载，除非 server 在 `mcp.json` 中显式设置 `deferred: false`；server 字段始终优先于本节 |
 | `reconnect_initial_delay_ms` | `integer` | `5000`（5 秒） | MCP server 进入自动重连时，首次重试前的等待时间（毫秒）；每次失败后再翻倍，连接保持 60 秒以上才重新从这个值算起 |
 | `reconnect_max_delay_ms` | `integer` | `300000`（5 分钟） | MCP server 自动重连退避等待的上限（毫秒） |
 
-`startup_timeout_ms`、`startup_wait_ms` 和 `tool_timeout_ms` 可分别被环境变量 `KIMI_MCP_STARTUP_TIMEOUT_MS`、`KIMI_MCP_STARTUP_WAIT_MS` 和 `KIMI_MCP_TOOL_TIMEOUT_MS` 覆盖，优先级高于配置文件。MCP server 的完整配置方式见 [MCP](../customization/mcp.md)。
+`startup_timeout_ms`、`startup_wait_ms`、`tool_timeout_ms` 和 `max_stdio_message_bytes` 可分别被环境变量 `KIMI_MCP_STARTUP_TIMEOUT_MS`、`KIMI_MCP_STARTUP_WAIT_MS`、`KIMI_MCP_TOOL_TIMEOUT_MS` 和 `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES` 覆盖，优先级高于配置文件。MCP server 的完整配置方式见 [MCP](../customization/mcp.md)。
 
 `reconnect_initial_delay_ms` 和 `reconnect_max_delay_ms` 同样可分别被环境变量 `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` 和 `KIMI_MCP_RECONNECT_MAX_DELAY_MS` 覆盖。自动重连作用于 HTTP/SSE server 启动失败以及已建立连接后的意外断连；stdio server 首次启动失败会保持 `failed`，需手动重连。详见 [MCP](../customization/mcp.md)。
+
+## `skills`
+
+`skills` 用于在不修改或删除 `SKILL.md` 的前提下禁用已发现的 Skill。在 `[[skills.config]]` 中逐条声明规则：
+
+```toml
+[[skills.config]]
+name = "review-pr"
+enabled = false
+
+[[skills.config]]
+path = "/Users/me/.agents/skills/deploy/SKILL.md"
+enabled = false
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `name` | `string` | 与 `path` 二选一 | 按 Skill 名称匹配（大小写不敏感），命中所有同名 Skill；插件 Skill 可写 `plugin:skill` |
+| `path` | `string` | 与 `name` 二选一 | 按 `SKILL.md`（或扁平 `.md` 文件）的绝对路径精确匹配单个 Skill 文件 |
+| `enabled` | `boolean` | 是 | `false` 表示禁用；多条规则命中同一 Skill 时，以最后一条为准 |
+
+被禁用的 Skill 不会出现在模型上下文、斜杠命令补全或客户端 Skill 列表中，也无法通过 `/skill:<name>` 或 API 调用。修改后当前会话立即生效；禁用前已加载到对话历史中的内容不会撤回。只想禁止模型自动调用、保留手动调用时，请改用 `SKILL.md` frontmatter 中的 `disableModelInvocation: true`，详见 [Agent Skills](../customization/skills.md#禁用-skill)。
 
 ## `identity`
 
@@ -492,13 +517,13 @@ max_chars = 100000
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `max_edge_px` | `integer` | `2000` | 图片最长边上限（像素）。超过时按比例缩小到该值以内；调大可保留更多细节，代价是更大的请求体积 |
-| `read_byte_budget` | `integer` | `262144`（256 KB） | 模型自行读取图片的单图字节预算（`ReadMediaFile` 默认读取）；`region` 与 `full_resolution` 回读不受此限制 |
+| `read_byte_budget` | `integer` | `512000`（500 KB） | 模型自行读取的图片（`ReadMediaFile` 默认读取）以内嵌方式发给模型时的单图字节预算，超出时在发送前压缩。以文件上传方式发给模型（例如 Kimi 模型）的图片不占请求体，不受此限制，只受 `max_edge_px` 约束；`region` 与 `full_resolution` 回读也不受此限制 |
 
 `max_edge_px` 可被环境变量 `KIMI_IMAGE_MAX_EDGE_PX` 覆盖，`read_byte_budget` 可被 `KIMI_IMAGE_READ_BYTE_BUDGET` 覆盖，优先级均高于配置文件。
 
 ## `database`
 
-`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `database/session-index-v4.sqlite`）。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
+`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `database/session-index-v5.sqlite`）。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

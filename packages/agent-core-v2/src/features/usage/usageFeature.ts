@@ -1,6 +1,5 @@
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { IAgentCacheProbeService } from './agent/cacheProbe';
 import { AgentCacheProbeService } from './agent/cacheProbeService';
@@ -18,5 +17,3 @@ export class UsageFeature extends Feature {
     this.contributeAgentService(IAgentCacheProbeService, AgentCacheProbeService);
   }
 }
-
-registerFeature(UsageFeature);

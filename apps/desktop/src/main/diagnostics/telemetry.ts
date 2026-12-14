@@ -129,7 +129,7 @@ export async function wireDesktopTelemetry(
     startDesktopSystemMetrics({
       sessionCount: async () => {
         const workspaces = await core.accessor.get(IProjectService).list();
-        return core.accessor.get(ISessionIndex).count({ workspaceIds: workspaces.map((w) => w.id) });
+        return core.accessor.get(ISessionIndex).count({ projectIds: workspaces.map((w) => w.id) });
       },
     });
     if (shouldReportFirstLaunch()) {

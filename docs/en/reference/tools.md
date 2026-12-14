@@ -33,7 +33,7 @@ Tail reads return the newest complete lines in the requested range first. If no 
 
 Use `offset` (default 0) and `head_limit` (default 100) to page through matching paths; the result provides the next offset when more matches are available. Set `head_limit: 0` to remove the match-count limit. The character limit still applies: pages end at a complete path and provide the next offset when necessary. Large pages are saved to a file that the agent can read with `Read`. Each call searches the current filesystem again, so file changes can shift results between pages. Timeouts, unreadable directories, or the output capture limit can still leave the search incomplete; the result warns about these cases, and increasing the offset cannot recover uncollected paths.
 
-**`ReadMediaFile`** sends an image or video to the model as multimodal content. It accepts `path`, plus optional image-detail controls such as `region` and `full_resolution`; the file size limit is 100 MB. Default image reads are compressed to the configured model limits. If automatic compression cannot meet those limits safely, the tool returns an error without sending the original image and directs the model to create and read a smaller copy. Availability depends on the current model's vision capabilities (`image_in` / `video_in`).
+**`ReadMediaFile`** sends an image or video to the model as multimodal content. It accepts `path`, plus optional image-detail controls such as `region` and `full_resolution`; the file size limit is 100 MB. Default image reads store the lossless original and fit it before sending according to how the current model receives images: inline requests compress to `max_edge_px` and `read_byte_budget`, while file-upload requests (such as Kimi models) only scale images above `max_edge_px` (see [`image` configuration](../configuration/config-files.md#image)). If an image cannot be decoded safely or still exceeds those limits after compression, the original image is omitted and the model is directed to inspect a `region` or create a smaller copy. Availability depends on the current model's vision capabilities (`image_in` / `video_in`).
 
 ## Shell
 
@@ -148,7 +148,7 @@ The feature is experimental and off by default across surfaces, with separate pr
 
 Existing sessions keep their notification tool availability and prompt unchanged, including after reopening. Turning the feature off hides the progress UI; any existing `NotifyUser` calls finish normally and report that the update was not displayed. Turning it back on restores display for sessions that already have the tool. If a session was created with the feature disabled, start a new session to use updates.
 
-**`Skill`** allows the Agent to actively invoke a registered inline-type Skill. Accepts `skill` (the Skill name) and optional `args` (additional argument text). Only `type = "inline"` Skills can be called via this tool; Skills with `disableModelInvocation: true` are rejected. Maximum nesting depth is 3 levels. See [Agent Skills](../customization/skills.md) for details.
+**`Skill`** allows the Agent to actively invoke a registered inline-type Skill. Accepts `skill` (the Skill name) and optional `args` (additional argument text). Only `type = "inline"` Skills can be called via this tool; Skills with `disableModelInvocation: true` are rejected. See [Agent Skills](../customization/skills.md) for details.
 
 ## Background Tasks
 

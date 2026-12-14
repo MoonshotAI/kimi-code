@@ -2,7 +2,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { getFeatureRecipes } from '@moonshot-ai/agent-core-v2/features/featureRegistry';
+import { EVENT2_REGISTRY } from '@moonshot-ai/agent-core-v2/app/event/event2';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -355,7 +355,7 @@ max_context_size = 262144
     const code = await handleDoctor(deps, { target: 'config' });
 
     expect(code).toBe(0);
-    expect(getFeatureRecipes()).toEqual([]);
+    expect(EVENT2_REGISTRY.size).toBe(0);
   });
 
   it('reports schema-invalid sections with TOML-style field paths', async () => {

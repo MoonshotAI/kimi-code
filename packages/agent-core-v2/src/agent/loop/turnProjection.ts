@@ -35,7 +35,12 @@ import {
 import { apiRequestId, type LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
-import { emptyUsage, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import {
+  emptyUsage,
+  mergeUsagePatch,
+  toPublicUsage,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/usage';
 import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
@@ -497,12 +502,15 @@ export class AgentTurnProjection {
         const errorRequestId = outcome.type === 'failed' ? apiRequestId(outcome.error) : undefined;
         this.activeRequestId = outcome.requestId ?? errorRequestId ?? this.activeRequestId;
         const step = this.active?.current;
-        if (step !== undefined && outcome.type === 'done') step.timing = outcome.timing;
+        if (step !== undefined && outcome.type === 'done') {
+          step.timing = outcome.timing;
+          step.usage = toPublicUsage(outcome.usage);
+        }
         return;
       }
       case 'llm.delta.usage': {
         const step = this.active?.current;
-        if (step !== undefined) step.usage = mergeUsagePatch(step.usage, event.usage);
+        if (step !== undefined) step.usage = toPublicUsage(mergeUsagePatch(step.usage, event.usage));
         return;
       }
       case 'llm.delta.finish': {

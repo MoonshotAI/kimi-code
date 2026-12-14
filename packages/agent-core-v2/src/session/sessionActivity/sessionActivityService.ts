@@ -1,8 +1,5 @@
 import { Disposable, DisposableStore, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  registerScopedService,
   type IAgentScopeHandle,
 } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
@@ -187,10 +184,9 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     const dispatcher = handle.accessor.get(IEventDispatcher) as IEventDispatcher | undefined;
     if (dispatcher !== undefined) {
       subscriptions.add(
-        dispatcher.hooks.onDidRestore.register('sessionActivity', async (_ctx, next) => {
+        dispatcher.afterRestore('sessionActivity', () => {
           this.folds.set(handle.id, seedFold(handle));
           this.recompute('agent_lifecycle');
-          await next();
         }),
       );
     }
@@ -285,11 +281,3 @@ function activityEquals(a: SessionActivityState, b: SessionActivityState): boole
     a.lastTurnReason === b.lastTurnReason
   );
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionActivityView,
-  SessionActivityView,
-  ScopeActivation.OnScopeCreated,
-  'sessionActivity',
-);

@@ -39,12 +39,17 @@ export interface TerminalExit {
   readonly signal: number | undefined;
 }
 
+export function killTerminal(pty: IPty): void {
+  if (pty.pid > 1) killProcessTree(pty.pid);
+  else pty.kill();
+}
+
 export async function loadNodePty(): Promise<typeof import('node-pty')> {
   try {
     return await import('node-pty');
   } catch (cause) {
     throw new Error(
-      'Could not load node-pty. On Linux it is compiled by the apps/desktop postinstall during pnpm install; run pnpm install again and let that postinstall finish.',
+      `Could not load node-pty. tests/e2e loads the prebuilt module node-pty ships for ${process.platform}-${process.arch}; run pnpm install again to restore it.`,
       { cause },
     );
   }
@@ -52,7 +57,6 @@ export async function loadNodePty(): Promise<typeof import('node-pty')> {
 
 export class TerminalProcess {
   readonly label: string;
-  readonly pid: number;
   readonly networkLog: string;
   readonly closed: Promise<TerminalExit>;
   private readonly pty: IPty;
@@ -64,7 +68,6 @@ export class TerminalProcess {
     this.screen = screen;
     this.label = label;
     this.networkLog = networkLog;
-    this.pid = pty.pid;
     pty.onData((text) => {
       screen.write(text);
     });
@@ -92,6 +95,10 @@ export class TerminalProcess {
       env: { ...options.env, ...options.command.env, ...networkGuardEnv(networkLog, options.fetchStubs) },
     });
     return new TerminalProcess(pty, options.label, networkLog, new VirtualTerminal(options.columns, options.rows));
+  }
+
+  get pid(): number {
+    return this.pty.pid;
   }
 
   get exited(): boolean {
@@ -123,7 +130,7 @@ export class TerminalProcess {
 
   async forceKill(): Promise<TerminalExit> {
     if (this.exitState === undefined) {
-      killProcessTree(this.pid);
+      killTerminal(this.pty);
     } else if (process.platform !== 'win32') {
       try {
         process.kill(-this.pid, 'SIGKILL');

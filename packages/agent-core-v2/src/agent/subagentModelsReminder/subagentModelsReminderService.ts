@@ -1,9 +1,7 @@
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IConfigService } from '#/app/config/config';
-import { LifecycleScope } from '#/app/scopes';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -138,11 +136,3 @@ function renderSubagentModelsReminder(disclosure: SubagentModelsDisclosure): str
   }
   return lines.join('\n');
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentSubagentModelsReminderService,
-  AgentSubagentModelsReminderService,
-  ScopeActivation.OnScopeCreated,
-  'subagent',
-);

@@ -26,9 +26,11 @@ export function trayIconPath(env: TrayIconEnv): string {
 export interface TrayActions {
   showMainWindow(): void;
   openSession(sessionId: string): void;
+  reloadWindow(): void;
   exportDiagnostics(locale: TrayLocale): void;
   openLogsFolder(): void;
   quit(): void;
+  forceQuit(): void;
 }
 
 export interface TrayAttentionItem {
@@ -133,9 +135,11 @@ export type TrayLocale = 'en' | 'zh';
 interface TrayStrings {
   pending: string;
   openApp: string;
+  reloadWindow: string;
   exportDiagnostics: string;
   openLogsFolder: string;
   quit: string;
+  forceQuit: string;
   unnamedSession: string;
   moreOverflow: (rest: number) => string;
   unreadPart: (n: number) => string;
@@ -149,9 +153,11 @@ const TRAY_STRINGS: Record<TrayLocale, TrayStrings> = {
   zh: {
     pending: '待处理',
     openApp: '打开 Kimi Code',
+    reloadWindow: '重新加载界面',
     exportDiagnostics: '导出诊断信息…',
     openLogsFolder: '打开日志文件夹',
     quit: '退出',
+    forceQuit: '强制退出',
     unnamedSession: '未命名会话',
     moreOverflow: (rest) => `还有 ${rest} 条待处理…`,
     unreadPart: (n) => `${n} 条未读`,
@@ -163,9 +169,11 @@ const TRAY_STRINGS: Record<TrayLocale, TrayStrings> = {
   en: {
     pending: 'Pending',
     openApp: 'Open Kimi Code',
+    reloadWindow: 'Reload Window',
     exportDiagnostics: 'Export Diagnostics…',
     openLogsFolder: 'Open Logs Folder',
     quit: 'Quit',
+    forceQuit: 'Force Quit',
     unnamedSession: 'Untitled session',
     moreOverflow: (rest) => `${rest} more…`,
     unreadPart: (n) => `${n} unread`,
@@ -250,6 +258,13 @@ function buildTrayMenu(actions: TrayActions, attention: TrayAttention, locale: T
         actions.showMainWindow();
       },
     },
+    {
+      label: strings.reloadWindow,
+      click: () => {
+        trackDesktopEvent('tray_action', { action: 'reload-window', pending_count: pendingCount });
+        actions.reloadWindow();
+      },
+    },
     { type: 'separator' },
     {
       label: strings.exportDiagnostics,
@@ -271,6 +286,13 @@ function buildTrayMenu(actions: TrayActions, attention: TrayAttention, locale: T
       click: () => {
         trackDesktopEvent('tray_action', { action: 'quit', pending_count: pendingCount });
         actions.quit();
+      },
+    },
+    {
+      label: strings.forceQuit,
+      click: () => {
+        trackDesktopEvent('tray_action', { action: 'force-quit', pending_count: pendingCount });
+        actions.forceQuit();
       },
     },
   );

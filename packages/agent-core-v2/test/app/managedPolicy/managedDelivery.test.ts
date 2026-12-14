@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
+import { normalize } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, test as base, it, vi } from 'vitest';
 
@@ -119,7 +120,8 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           .find((record) => record.type === 'profile.bind');
         expect(bindRecord).toBeDefined();
         expect(String(bindRecord!['systemPrompt'])).not.toContain(MANAGED_INSTRUCTIONS_HEADER);
-        expect(JSON.stringify(bindRecord!['agentsMdPaths'])).not.toContain(managedDir);
+        expect(bindRecord!['agentsMdPaths']).toBeDefined();
+        expect(JSON.stringify(normalize(bindRecord!['agentsMdPaths'], { paths: { '<managed>': managedDir } }))).not.toContain('<managed>');
 
         model.expectCacheBreak('synthetic compaction replaces conversation messages');
         await loop.requester.with({
@@ -135,10 +137,6 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           binding: { profile: 'coder', model: loop.getModel() },
         });
         const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
-        model.expectCacheBreak(
-          'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
-          { at: 'header' },
-        );
         const { id } = childLoop.submit({
           role: 'user',
           content: [{ type: 'text', text: 'inspect' }],

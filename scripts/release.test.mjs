@@ -352,17 +352,40 @@ void test('the Windows Bash smoke checks reject broken command lookup and diff e
 });
 
 void test('release workflow runs candidate tests directly and supports manual SHA reruns', () => {
-  const workflow = readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8');
-  assert.match(workflow, /workflow_dispatch:[\s\S]*sha:/);
-  assert.match(workflow, /candidate:[\s\S]*workflow_dispatch/);
-  assert.match(workflow, /candidate:[\s\S]*pnpm run test --exclude='[^']+\/test\/reconnect\/[^']+'/);
-  assert.doesNotMatch(workflow, /gh workflow run ci\.yml/);
-  assert.doesNotMatch(workflow, /gh run watch/);
-  assert.doesNotMatch(workflow, /ci-run-id/);
-  assert.match(workflow, /github\.run_attempt > 1/);
+  const source = readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8');
+  const { jobs } = parse(source);
+  assert.match(source, /workflow_dispatch:[\s\S]*sha:/);
+  assert.match(jobs.candidate.if, /workflow_dispatch/);
+  const tests = jobs['candidate-tests'];
+  assert.equal(tests.needs, 'candidate');
+  assert.equal(tests.if, "needs.candidate.outputs.publish == 'true'");
+  assert.equal(tests.steps[0].with.ref, '${{ needs.candidate.outputs.sha }}');
+  assert.ok(tests.strategy.matrix.shard.length > 1);
+  assert.ok(tests.steps.some((step) => /^pnpm run test --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\} --exclude='[^']+\/test\/reconnect\/[^']+'$/.test(step.run ?? '')));
+  assert.doesNotMatch(source, /gh workflow run ci\.yml/);
+  assert.doesNotMatch(source, /gh run watch/);
+  assert.doesNotMatch(source, /ci-run-id/);
+  assert.match(source, /github\.run_attempt > 1/);
   const ci = readFileSync(fileURLToPath(new URL('../.github/workflows/ci.yml', import.meta.url)), 'utf8');
   assert.doesNotMatch(ci, /branches:\n\s+- 'release\/\*'/);
   assert.match(ci, /pull_request:\n\s+branches-ignore:\n\s+- 'release\/\*'/);
+});
+
+void test('every release job waits for the candidate unit tests to pass', () => {
+  const { jobs } = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8'));
+  const needsOf = (name) => [jobs[name].needs ?? []].flat();
+  const waitsForTests = (name, seen = new Set()) =>
+    needsOf(name).some((dependency) => {
+      if (dependency === 'candidate-tests') return true;
+      if (seen.has(dependency)) return false;
+      seen.add(dependency);
+      return waitsForTests(dependency, seen);
+    });
+  for (const name of Object.keys(jobs)) {
+    if (['version', 'candidate', 'candidate-tests'].includes(name)) continue;
+    assert.ok(waitsForTests(name), `${name} must wait for candidate-tests`);
+    assert.doesNotMatch(String(jobs[name].if ?? ''), /always\(\)|failure\(\)|cancelled\(\)/, `${name} must not run when candidate-tests fails`);
+  }
 });
 
 void test('release plan verification passes a GitHub token for tag lookups', () => {

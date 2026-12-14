@@ -243,6 +243,37 @@ describe("ActionMenu and BusinessMembershipRevokedDialog", () => {
     expect(await screen.findByText("View all workspaces")).toBeTruthy();
   });
 
+  it("renders Not set for unnamed business workspaces and matches the fallback in workspace search", async () => {
+    const personal = BUSINESS_PROFILE.workspaces[0]!;
+    const acme = BUSINESS_PROFILE.workspaces[1]!;
+    const profile: AccountProfileSnapshot = {
+      ...BUSINESS_PROFILE,
+      workspaces: [
+        personal,
+        { ...acme, name: "" },
+        { ...acme, key: "business:biz_blank", businessId: "biz_blank", name: "   " },
+        { ...acme, key: "business:biz_extra", businessId: "biz_extra", name: "Extra Org" },
+      ],
+    };
+    bridgeMock.getAccountProfile.mockResolvedValue({ kind: "ok", profile });
+    useSettingsStore.setState({ accountProfile: profile });
+
+    render(<ActionMenu />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings and account" }));
+
+    await waitFor(() => expect(screen.getByText("Not set")).toBeTruthy());
+    expect(screen.queryByText("Acme AI")).toBeNull();
+
+    fireEvent.click((await screen.findByText("View all workspaces")).closest("button")!);
+    const searchInput = await screen.findByPlaceholderText("Search workspaces…");
+    fireEvent.change(searchInput, { target: { value: "not set" } });
+
+    const matches = await screen.findAllByText("Not set");
+    expect(matches).toHaveLength(2);
+    expect(screen.queryByText("Extra Org")).toBeNull();
+    expect(matches[0]!.closest("button")?.title).toContain("Not set · Business workspace");
+  });
+
   it("blocks Escape dismissal on BusinessMembershipRevokedDialog, renders fallback copy without a profile, and confirms relogin", async () => {
     const onConfirm = vi.fn();
     useSettingsStore.getState().triggerMembershipRevoked();

@@ -10,7 +10,7 @@ import {
   type Session,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { isKittyProtocolActive, TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { isKittyProtocolActive, isViewportTUI } from '@moonshot-ai/pi-tui';
 
 import { EditorSelectorComponent } from '../components/dialogs/editor-selector';
 import { EffortSelectorComponent } from '../components/dialogs/effort-selector';
@@ -1201,7 +1201,7 @@ export async function applyCopyOnSelectChoice(
   }
 
   host.setAppState({ copyOnSelect: enabled });
-  if (host.state.ui instanceof TuiAltScreen) host.state.ui.setCopyOnSelect(enabled);
+  if (isViewportTUI(host.state.ui)) host.state.ui.setCopyOnSelect(enabled);
   host.showStatus(`Copy on select ${enabled ? 'enabled' : 'disabled'}.`);
 }
 
@@ -1238,7 +1238,7 @@ export async function applyScrollSpeedChoice(
   }
 
   host.setAppState({ wheelScrollLines: lines });
-  if (host.state.ui instanceof TuiAltScreen) host.state.ui.setWheelScrollLines(lines);
+  if (isViewportTUI(host.state.ui)) host.state.ui.setWheelScrollLines(lines);
   host.showStatus(`Scroll speed set to ${label}.`, 'success');
 }
 

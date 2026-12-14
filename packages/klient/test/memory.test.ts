@@ -1,5 +1,3 @@
-import { rm } from 'node:fs/promises';
-
 import { describe, expect, it, vi } from 'vitest';
 import {
   ensureMainAgent,
@@ -10,6 +8,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import { defineKlientConformance } from './helpers/conformance.js';
 import { createKlient } from '../src/transports/memory/index.js';
@@ -29,7 +28,7 @@ defineKlientConformance('memory', async () => {
     cleanup: async () => {
       await klient.close();
       app.dispose();
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+      await removeDirectory(homeDir);
     },
   };
 });
@@ -51,7 +50,7 @@ describe('memory dispatcher specifics', () => {
       code: 40001,
     });
     app.dispose();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(homeDir);
   });
 
   it('reads non-function members as properties', async () => {
@@ -61,7 +60,7 @@ describe('memory dispatcher specifics', () => {
       process.platform,
     );
     app.dispose();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(homeDir);
   });
 
   it('rejects session/agent scopes for now', async () => {
@@ -71,7 +70,7 @@ describe('memory dispatcher specifics', () => {
       dispatcher.call({ sessionId: 's1' }, 'sessionIndex', 'list', [{}]),
     ).rejects.toBeInstanceOf(RPCError);
     app.dispose();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(homeDir);
   });
 
   it('delivers wire-cloned payloads including observable turn prompts', async () => {
@@ -116,7 +115,7 @@ describe('memory dispatcher specifics', () => {
     } finally {
       await klient.close();
       app.dispose();
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+      await removeDirectory(homeDir);
     }
   });
 
@@ -134,7 +133,7 @@ describe('memory dispatcher specifics', () => {
       await klient.session(created.id).update({ title: 'renamed' });
       expect(await klient.session(created.id).get()).toMatchObject({ title: 'renamed', ...expected });
 
-      const workspace = await klient.global.workspaces.get(summary!.workspaceId);
+      const workspace = await klient.global.workspaces.get(summary!.projectId);
       expect(workspace).toMatchObject(expected);
 
       await app.accessor.get(IProjectService).addVisibleClients(workspace!.id, ['desktop']);
@@ -145,7 +144,7 @@ describe('memory dispatcher specifics', () => {
     } finally {
       await klient.close();
       app.dispose();
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+      await removeDirectory(homeDir);
     }
   });
 
@@ -193,7 +192,7 @@ describe('memory dispatcher specifics', () => {
     } finally {
       await klient.close();
       app.dispose();
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+      await removeDirectory(homeDir);
     }
   });
 });

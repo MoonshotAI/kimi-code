@@ -957,6 +957,7 @@ describe('manual browser takeover', () => {
     browserControlOwnership.reset();
     const host = createHost();
     attachBrowserAutomationWindow(host as never);
+    control.observeBrowserMainTurn('session-1', 1);
     browserControlOwnership.sync([{ browserId: 'browser-1', sessionId: 'session-1', turnId: 'turn-1', status: 'running' }]);
     browserControlOwnership.takeOver('browser-1');
     for (const request of [
@@ -969,10 +970,50 @@ describe('manual browser takeover', () => {
       expect(result.error?.code).toBe('BROWSER_USER_TAKEOVER');
       expect(result.error?.message).toContain('ask the user');
     }
-    host.setTurnId('turn-2');
+    control.observeBrowserMainTurn('session-1', 2);
     const result = await runBrowserAutomation({ protocol: BROWSER_AUTOMATION_PROTOCOL, operation: 'browser.create_tab' }, undefined, 'session-1');
     expect(result.ok).toBe(true);
     browserControlOwnership.reset();
+  });
+
+  it('activates a tab on the first call of a new turn while the renderer is still catching up to the turn', async () => {
+    browserControlOwnership.reset();
+    const host = createHost();
+    attachBrowserAutomationWindow(host as never);
+    const base = { protocol: BROWSER_AUTOMATION_PROTOCOL } as const;
+    control.observeBrowserMainTurn('session-1', 1);
+    const created = await runBrowserAutomation({ ...base, operation: 'browser.create_tab', url: 'https://example.com/' }, undefined, 'session-1');
+    const tabId = created.tab!.tabId;
+    await runBrowserAutomation({ ...base, operation: 'browser.release_tab', tabId }, undefined, 'session-1');
+
+    control.observeBrowserMainTurn('session-1', 2);
+    const send = host.webContents.send.getMockImplementation()!;
+    host.webContents.send.mockImplementation((channel: string, payload: { requestId: number; command?: { action: string } }) => {
+      if (payload.command?.action === 'activate_tab') host.setTurnId('turn-2-ui');
+      return send(channel, payload);
+    });
+    const activated = await runBrowserAutomation({ ...base, operation: 'browser.activate_tab', tabId }, undefined, 'session-1');
+    expect(activated).toMatchObject({ ok: true, tab: { tabId, active: true } });
+    const navigated = await runBrowserAutomation({ ...base, operation: 'tab.navigate', tabId, url: 'https://example.com/probe' }, undefined, 'session-1');
+    expect(navigated).toMatchObject({ ok: true, tab: { tabId, url: 'https://example.com/probe' } });
+  });
+
+  it('hands back control on a new turn before the renderer reports the new turn', async () => {
+    browserControlOwnership.reset();
+    const host = createHost();
+    attachBrowserAutomationWindow(host as never);
+    const base = { protocol: BROWSER_AUTOMATION_PROTOCOL } as const;
+    control.observeBrowserMainTurn('session-1', 1);
+    const created = await runBrowserAutomation({ ...base, operation: 'browser.create_tab', url: 'https://example.com/' }, undefined, 'session-1');
+    const tab = created.tab!;
+    browserControlOwnership.sync([{ browserId: tab.browserId, sessionId: 'session-1', turnId: 'turn-1', status: 'running' }]);
+    browserControlOwnership.takeOver(tab.browserId);
+    const blocked = await runBrowserAutomation({ ...base, operation: 'browser.activate_tab', tabId: tab.tabId }, undefined, 'session-1');
+    expect(blocked.error?.code).toBe('BROWSER_USER_TAKEOVER');
+
+    control.observeBrowserMainTurn('session-1', 2);
+    const activated = await runBrowserAutomation({ ...base, operation: 'browser.activate_tab', tabId: tab.tabId }, undefined, 'session-1');
+    expect(activated).toMatchObject({ ok: true, tab: { tabId: tab.tabId, active: true } });
   });
 
   it('reports a navigation the page declined without marking the tab failed', async () => {

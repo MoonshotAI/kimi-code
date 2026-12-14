@@ -896,6 +896,42 @@ describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
       }
     },
   );
+
+  fileHistoryEngineTest(
+    'serves the same per-turn changes after a resume when one turn edits several files',
+    async ({ agent, model }) => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), 'file-history-testkit-')));
+      try {
+        const readme = join(dir, 'README.md');
+        const notes = join(dir, 'notes.txt');
+        await writeFile(readme, '# Demo\n\nOld intro line.\nKeep me.\n');
+        await writeFile(notes, 'alpha\nbeta\n');
+        await agent.restorePersisted();
+        await agent.rpc.setPermission({ mode: 'yolo' });
+
+        model.script(
+          edit({ path: notes, old_string: 'beta', new_string: 'gamma' }),
+          edit({ path: readme, old_string: 'Old intro line.', new_string: 'New intro line.\nSecond intro line.' }),
+          say('Edited both.'),
+        );
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Edit both files' }] });
+        await agent.untilTurnEnd();
+        await agent.get(IAgentFileHistoryService).settled();
+
+        const expected = [
+          { path: slashPathOf(readme), status: 'modified', additions: 2, deletions: 1 },
+          { path: slashPathOf(notes), status: 'modified', additions: 1, deletions: 1 },
+        ];
+        expect(await agent.get(IAgentFileHistoryService).changes(0)).toEqual(expected);
+
+        const resumed = await agent.resumeFromWire();
+        expect(await resumed.get(IAgentFileHistoryService).changes(0)).toEqual(expected);
+        expect(resumed.get(IAgentFileHistoryService).history()).toEqual(agent.get(IAgentFileHistoryService).history());
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe('displacedCheckpoints', () => {  function record(turnId: number, phase: 'start' | 'end') {
@@ -1115,6 +1151,23 @@ describe('fileHistoryKey folds at scale', () => {
 
     const second = foldEvents(events, freshState(), { checkpoints: [], tracked: [] });
     expect(second).toEqual(first);
+  });
+
+  it('folds the whole sequence into one draft, as a resume replays it, to the same state as the linear reference', () => {
+    const events = scriptedEvents();
+    const reference: ReferenceState = { checkpoints: [], tracked: [] };
+    const draft = replayImmer.createDraft(freshState());
+    for (const event of events) {
+      const fold = fileHistoryKey.replayable.folds.get(
+        event instanceof FileHistoryCheckpointed ? FileHistoryCheckpointed : FileHistoryTracked,
+      )!;
+      fold(draft, event, foldCtx);
+      referenceFold(reference, event);
+    }
+    const state = replayImmer.finishDraft(draft) as FileHistoryState;
+    expect(state.tracked).toEqual(reference.tracked);
+    expect(state.checkpoints).toEqual(reference.checkpoints);
+    expect(state).toEqual(foldEvents(events, freshState(), { checkpoints: [], tracked: [] }));
   });
 
   it('resumes folding from a mid-sequence state snapshot identically', () => {

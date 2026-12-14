@@ -70,6 +70,9 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock('electron', () => ({ app: mocks.app, nativeTheme: mocks.nativeTheme, powerMonitor: mocks.powerMonitor }));
+vi.mock('../../../src/main/app/single-instance', () => ({
+  acquireSingleInstanceLock: () => mocks.app.requestSingleInstanceLock(),
+}));
 vi.mock('../../../src/main/app/ui-state', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/main/app/ui-state')>()),
   getColorScheme: mocks.getColorScheme,
@@ -101,6 +104,7 @@ vi.mock('../../../src/main/window/main-window', () => ({
   createWindow: mocks.createWindow,
   reportIfStillRunning: mocks.reportIfStillRunning,
   selectSessionInRenderer: vi.fn(),
+  reloadMainWindow: vi.fn(),
   sendLaunchAction: mocks.sendLaunchAction,
   showMainWindow: mocks.showMainWindow,
   setScreenActionHandler: mocks.setScreenActionHandler,
@@ -798,13 +802,20 @@ describe('app startup telemetry', () => {
       mocks.createWindow.mock.invocationCallOrder[0]!,
     );
     const actions = mocks.createTray.mock.calls[0]?.[0] as {
+      reloadWindow: () => void;
       exportDiagnostics: (locale: 'en' | 'zh') => void;
       openLogsFolder: () => void;
+      forceQuit: () => void;
     };
     actions.exportDiagnostics('zh');
     expect(mocks.exportDiagnostics).toHaveBeenCalledWith('zh');
     actions.openLogsFolder();
     expect(mocks.openLogsFolder).toHaveBeenCalledOnce();
+    actions.reloadWindow();
+    expect(vi.mocked(await import('../../../src/main/window/main-window')).reloadMainWindow).toHaveBeenCalledOnce();
+    actions.forceQuit();
+    expect(mocks.markQuitting).toHaveBeenCalledOnce();
+    expect(mocks.markQuitting.mock.invocationCallOrder[0]).toBeLessThan(mocks.app.quit.mock.invocationCallOrder[0]!);
   });
 
   it('tracks app_crashed only for GPU child-process exits', async () => {
