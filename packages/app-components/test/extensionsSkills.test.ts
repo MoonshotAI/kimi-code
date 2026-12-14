@@ -8,7 +8,7 @@ import type { AppPluginSummary, AppSkillEntriesQuery, AppSkillEntry } from '@moo
 import { initClientApi, resetClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { usePlugins, __resetPluginsForTests } from '@moonshot-ai/app-client/composables';
-import { OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
+import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 
 const fakes = vi.hoisted(() => ({
   workspaces: [
@@ -174,12 +174,12 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-async function mountView(options: { openWithDefaultApp?: (path: string) => Promise<boolean> } = {}): Promise<void> {
+async function mountView(options: { revealInFolder?: (path: string) => Promise<boolean> } = {}): Promise<void> {
   app = createApp({ render: () => h(ExtensionsView) });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
-  if (options.openWithDefaultApp !== undefined) {
-    app.provide(OpenWithDefaultAppKey, options.openWithDefaultApp);
+  if (options.revealInFolder !== undefined) {
+    app.provide(RevealInFolderKey, options.revealInFolder);
   }
   app.mount(host);
   await settle();
@@ -240,7 +240,8 @@ describe('ExtensionsView skills tab', () => {
     rowByTitle('docs-notes').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
     const dialog = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)!;
-    expect(dialog.textContent).toContain('项目 · KC 项目 1 · docs-site');
+    expect(dialog.textContent).toContain('项目 · KC 项目 1');
+    expect(dialog.textContent).not.toContain('项目 · KC 项目 1 · docs-site');
     dialog.querySelector<HTMLButtonElement>('.ui-dialog__close')!.click();
     await settle();
 
@@ -356,7 +357,7 @@ describe('ExtensionsView skills tab', () => {
     expect(host.querySelector('.ext-search-empty__title')?.textContent).toBe('没有找到「missing」相关的技能');
   });
 
-  it('shows skill details with copyable path on web and an open button on desktop', async () => {
+  it('shows skill details with selectable path on web and a reveal-in-folder button on desktop', async () => {
     await mountView();
     await openSkillsTab();
 
@@ -368,26 +369,25 @@ describe('ExtensionsView skills tab', () => {
     expect(dialog.textContent).toContain('全局');
     expect(dialog.textContent).toContain('已启用');
     expect(dialog.textContent).toContain('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
-    expect(dialog.querySelector('[aria-label="复制路径"]')).not.toBeNull();
-    expect(dialog.querySelector('[aria-label="用默认应用打开"]')).toBeNull();
+    expect(dialog.querySelector('[aria-label="在文件夹中显示"]')).toBeNull();
 
     app?.unmount();
     document.body.innerHTML = '';
     host = document.createElement('div');
     document.body.append(host);
 
-    const openWithDefaultApp = vi.fn(async () => true);
-    await mountView({ openWithDefaultApp });
+    const revealInFolder = vi.fn(async () => true);
+    await mountView({ revealInFolder });
     await openSkillsTab();
     rowByTitle('global-notes').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
 
     dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
-    dialog.querySelector<HTMLButtonElement>('[aria-label="用默认应用打开"]')!.click();
+    dialog.querySelector<HTMLButtonElement>('[aria-label="在文件夹中显示"]')!.click();
     await settle();
-    expect(openWithDefaultApp).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
+    expect(revealInFolder).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
 
-    document.body.querySelector<HTMLElement>('[role="dialog"] .ui-icon-button')?.click();
+    dialog.querySelector<HTMLElement>('.ui-dialog__close')?.click();
     await settle();
     rowByTitle('write-goal').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
