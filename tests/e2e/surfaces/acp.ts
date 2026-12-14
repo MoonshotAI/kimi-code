@@ -74,6 +74,7 @@ import {
 import { editorServedFile, type WireEvent } from './acp-evidence';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
+import { sessionMismatch } from './session-list';
 import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -277,7 +278,7 @@ function entriesOf(updates: readonly SessionUpdate[]): Entry[] {
 const WAIT_STATUS = 'wait_status: ';
 const ACP_WAIT_STATUS: { readonly [O in WaitOutcome]: string } = { finished: 'completed', interrupted: 'interrupted', 'timed out': 'timed_out' };
 
-function repliesOf(updates: readonly SessionUpdate[]): string[] {
+export function repliesOf(updates: readonly SessionUpdate[]): string[] {
   return entriesOf(updates).flatMap((entry) => (entry.kind === 'reply' ? [entry.text] : []));
 }
 
@@ -788,9 +789,9 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   async expectSessions(titles: readonly string[]): Promise<void> {
     await this.settledForSessions('expectSessions()');
     const sessions = await this.listedSessions('expectSessions()');
-    const listed = sessions.map((session) => session.title ?? '').toSorted();
-    const wanted = titles.toSorted();
-    if (JSON.stringify(listed) !== JSON.stringify(wanted)) {
+    const mismatch = sessionMismatch(titles, sessions.map((session) => session.title ?? ''));
+    if (mismatch !== undefined) {
+      const { wanted, listed } = mismatch;
       throw new Error(`expectSessions() wanted session/list to return ${JSON.stringify(wanted)}, but it returns ${JSON.stringify(listed)}.\n${this.describe()}`);
     }
   }

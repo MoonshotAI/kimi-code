@@ -60,3 +60,9 @@ jobs:
         run: |
           pnpm --filter @moonshot-ai/e2e exec playwright install chromium
           pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --reporter=list web-chromium.spec.ts
+      - name: Install headless Chromium for Linux-only driver checks
+        if: runner.os == 'Linux' && fromJSON(inputs.selection).probes && !fromJSON(inputs.selection).native
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
+      - name: Check driver decisions against independent DOM, terminal and protocol inputs
+        if: fromJSON(inputs.selection).probes && (runner.os == 'Windows' || !fromJSON(inputs.selection).native)
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --config=probes/playwright.config.ts
