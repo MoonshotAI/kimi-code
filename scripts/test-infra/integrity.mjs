@@ -55,8 +55,10 @@ export function checkExecution(record, catalog) {
     }
     if (result.errors.length || !['passed', 'failed'].includes(result.status)) problems.push(`${source} 运行中断或存在套件错误`);
     if (result.cases.length === 0) problems.push(`${source} 空报告`);
+    const assigned = plan.files === undefined ? undefined : new Set(Array.isArray(plan.files) ? plan.files : []);
     for (const entry of result.cases) {
       const { projectName, file, title, status } = entry;
+      if (assigned && !assigned.has(file)) problems.push(`${source} 分片不符 ${file}`);
       const key = caseKey(platform, projectName, file, title);
       const kind = expected.get(key);
       if (!plan.projects.includes(projectName) || entry.repeat !== 0 || (!kind && status !== 'skipped')) {

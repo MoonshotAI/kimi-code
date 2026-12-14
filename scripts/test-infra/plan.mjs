@@ -64,3 +64,22 @@ export function expectedCases(catalog) {
 export function caseKey(platform, project, file, title) {
   return JSON.stringify([platform, project, file, title]);
 }
+
+export function planShards(catalog, mode) {
+  const { shardFiles } = createRequire(import.meta.url)('../../tests/e2e/support/shards.ts');
+  const groups = Map.groupBy(catalog.reports.filter(report => report.shard),
+    ({ platform, projects }) => JSON.stringify([platform, projects]));
+  for (const reports of groups.values()) {
+    const { platform, projects, shard } = reports[0];
+    const all = new Set(catalog.cases.filter(entry => entry.projects.some(option => projects.includes(option.project))).map(entry => entry.file));
+    const planned = shardFiles(platform, projects[0], [...all], shard.total, mode);
+    const unassigned = new Set(all);
+    for (const report of reports) {
+      const files = planned[report.shard.current - 1];
+      if (!files?.length || report.shard.total !== planned.length) throw new Error(`Invalid shard ${report.source}`);
+      for (const file of files) if (!unassigned.delete(file)) throw new Error(`Unexpected or duplicate shard file ${file}`);
+      report.files = files;
+    }
+    if (unassigned.size) throw new Error(`Missing shard file ${unassigned.values().next().value}`);
+  }
+}

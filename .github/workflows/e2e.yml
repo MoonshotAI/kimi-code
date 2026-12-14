@@ -233,6 +233,7 @@ jobs:
         continue-on-error: true
         env:
           E2E_RUN_MACOS: ${{ needs.gate.outputs.macos }}
+          E2E_SHARD_MODE: ${{ github.event_name == 'schedule' && 'nightly' || 'balanced' }}
         run: node scripts/e2e-catalog.mjs --out "${{ runner.temp }}/e2e-catalog/catalog.json"
       - uses: actions/upload-artifact@v7
         with:
@@ -446,6 +447,7 @@ jobs:
         id: suite
         run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/5
         env:
+          E2E_SHARD_MODE: ${{ github.event_name == 'schedule' && 'nightly' || 'balanced' }}
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
@@ -521,6 +523,7 @@ jobs:
         id: suite
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --project=web-insecure --shard=${{ matrix.shard }}/4
         env:
+          E2E_SHARD_MODE: ${{ github.event_name == 'schedule' && 'nightly' || 'balanced' }}
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
@@ -654,6 +657,7 @@ jobs:
         id: suite
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
+          E2E_SHARD_MODE: ${{ github.event_name == 'schedule' && 'nightly' || 'balanced' }}
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
@@ -752,6 +756,7 @@ jobs:
         id: suite
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
+          E2E_SHARD_MODE: ${{ github.event_name == 'schedule' && 'nightly' || 'balanced' }}
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
