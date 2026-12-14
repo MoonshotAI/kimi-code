@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { kimiCodeProjects } from './apps/kimi-code/vitest.projects';
 import { vscodeProjects } from './apps/vscode/vitest.projects';
 import { TimedSequencer } from './scripts/vitest-shards.mjs';
 
@@ -7,7 +8,7 @@ export default defineConfig({
     sequence: { sequencer: TimedSequencer },
     projects: [
       'packages/*',
-      'apps/kimi-code',
+      ...kimiCodeProjects,
       'apps/vis/server',
       'apps/vis/web',
       'apps/desktop',

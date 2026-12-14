@@ -87,9 +87,9 @@ vi.mock('@moonshot-ai/agent-core-v2', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
-  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-oauth')>(
-    '@moonshot-ai/kimi-code-oauth',
+vi.mock('@moonshot-ai/kimi-code-account', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-account')>(
+    '@moonshot-ai/kimi-code-account',
   );
   return {
     ...actual,

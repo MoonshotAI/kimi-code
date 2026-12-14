@@ -171,7 +171,7 @@
     "packages/klient/test/ipc.test.ts": 3,
     "packages/klient/test/memory.test.ts": 1,
     "packages/node-sdk/test/sdk-rpc-client-v2.test.ts": 5,
-    "packages/oauth/test/oauth-manager-multi-process.test.ts": 1,
+    "packages/account/test/oauth-manager-multi-process.test.ts": 1,
     "packages/pi-tui/test/editor.test.ts": 4,
     "packages/pi-tui/test/layout.test.ts": 1,
     "packages/pi-tui/test/stdin-buffer.test.ts": 1,
