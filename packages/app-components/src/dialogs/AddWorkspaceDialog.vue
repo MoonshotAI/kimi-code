@@ -11,7 +11,7 @@ import {
   type FsBrowseResult,
 } from '@moonshot-ai/app-core/api';
 import { basename, isWindowsPath, isWorkspacePathInput, parseWorkspacePathInput } from '@moonshot-ai/app-core/lib';
-import { Banner, Button, Checkbox, Dialog, Icon, IconButton, Input, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Banner, Button, Checkbox, Dialog, Icon, IconButton, Input, isImeKeyEvent, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 
 const { t } = useI18n();
@@ -61,12 +61,6 @@ const newFolderName = ref('');
 const createError = ref('');
 const creatingFolder = ref(false);
 const newFolderInputRef = ref<InstanceType<typeof Input> | null>(null);
-const {
-  handleCompositionStart: handleCreateCompositionStart,
-  handleCompositionEnd: handleCreateCompositionEnd,
-  resetComposition: resetCreateComposition,
-  isComposingKeyEvent: isCreateComposingKeyEvent,
-} = useImeComposition();
 
 async function runSearch(query: string): Promise<void> {
   const root = currentPath.value;
@@ -228,7 +222,6 @@ function resetCreateFolder(): void {
   createOpen.value = false;
   newFolderName.value = '';
   createError.value = '';
-  resetCreateComposition();
 }
 
 function toggleCreateFolder(): void {
@@ -300,12 +293,12 @@ async function submitCreateFolder(): Promise<void> {
 }
 
 function onCreateEnter(e: KeyboardEvent): void {
-  if (isCreateComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   void submitCreateFolder();
 }
 
 function onCreateKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && isCreateComposingKeyEvent(e)) {
+  if (e.key === 'Escape' && isImeKeyEvent(e)) {
     e.stopPropagation();
   }
 }
@@ -402,9 +395,8 @@ function handlePathAdd(): void {
   emit('add', pathTrimmed.value);
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 function onPathEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e) || creatingFolder.value) return;
+  if (isImeKeyEvent(e) || creatingFolder.value) return;
   const active = visibleEntries.value[activePathIndex.value];
   if (pathEditing.value && active !== undefined) {
     if (!loading.value) openEntry(active);
@@ -413,8 +405,8 @@ function onPathEnter(e: KeyboardEvent): void {
   if (pathValid.value) handlePathAdd();
 }
 function onPathKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && isComposingKeyEvent(e)) e.stopPropagation();
-  if (isComposingKeyEvent(e) || !pathEditing.value || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+  if (e.key === 'Escape' && isImeKeyEvent(e)) e.stopPropagation();
+  if (isImeKeyEvent(e) || !pathEditing.value || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
   const count = visibleEntries.value.length;
   if (count === 0) return;
   e.preventDefault();
@@ -510,8 +502,6 @@ onUnmounted(() => {
             @focus="onPathFocus"
             @keydown.enter.stop="onPathEnter"
             @keydown="onPathKeydown"
-            @compositionstart="handleCompositionStart"
-            @compositionend="handleCompositionEnd"
           />
         </div>
         <Spinner v-if="searching" size="sm" />
@@ -557,8 +547,6 @@ onUnmounted(() => {
               @update:model-value="onNewFolderInput"
               @keydown.enter.stop.prevent="onCreateEnter"
               @keydown="onCreateKeydown"
-              @compositionstart="handleCreateCompositionStart"
-              @compositionend="handleCreateCompositionEnd"
             />
           </div>
           <Button

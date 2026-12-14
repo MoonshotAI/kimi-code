@@ -24,7 +24,7 @@ import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-comp
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
 import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
-import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import {
   closestRegion,
   filterWorkspaces,
@@ -580,7 +580,7 @@ const {
   loadingMore,
   conversationTocItems,
   loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
-  keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
+  keyScrollBlocked: (event) => isImeKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
 type ComposerHandle = {
@@ -757,8 +757,6 @@ function composerPopupOpen(): boolean {
   return (dockedComposerRef.value?.anyPopupOpen ?? emptyComposerRef.value?.anyPopupOpen) === true;
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-
 let lastPointerTarget: EventTarget | null = null;
 function onDocumentPointerDown(event: PointerEvent): void {
   lastPointerTarget = event.target;
@@ -793,7 +791,7 @@ function onKeyDown(event: KeyboardEvent): void {
     !composerPopupOpen() &&
     !event.defaultPrevented &&
     !event.repeat &&
-    !isComposingKeyEvent(event)
+    !isImeKeyEvent(event)
   ) {
     if (interruptible.value) {
       event.preventDefault();
@@ -818,8 +816,6 @@ onMounted(() => {
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', onKeyDown);
       document.addEventListener('pointerdown', onDocumentPointerDown, true);
-      document.addEventListener('compositionstart', handleCompositionStart);
-      document.addEventListener('compositionend', handleCompositionEnd);
     }
   });
 });
@@ -829,8 +825,6 @@ onUnmounted(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('keydown', onKeyDown);
     document.removeEventListener('pointerdown', onDocumentPointerDown, true);
-    document.removeEventListener('compositionstart', handleCompositionStart);
-    document.removeEventListener('compositionend', handleCompositionEnd);
   }
 });
 
