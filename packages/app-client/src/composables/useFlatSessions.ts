@@ -9,6 +9,7 @@ import { sessionsStore } from '../stores/sessions';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { workspacesStore } from '../stores/workspaces';
 import { useSessionViews } from './useSessionViews';
+import { useWorkspaceViews } from './useWorkspaceViews';
 import { useWarningActions } from './useWarningActions';
 
 const FLAT_LOAD_MORE_MAX_PAGES = 5;
@@ -17,6 +18,7 @@ export function useFlatSessions() {
   const list = sessionListStore();
   const { pushOperationFailure } = useWarningActions();
   const { unpinnedFlatSessionsAll } = useSessionViews();
+  const { workspacesView } = useWorkspaceViews();
 
   function isTombstoned(sessionId: string): boolean {
     return list.hasArchiveTombstone(sessionId) || list.hasDeletedTombstone(sessionId);
@@ -49,7 +51,7 @@ export function useFlatSessions() {
     }
     list.flatSessionsNextPageToken = page.nextPageToken;
     list.flatSessionsHasMore = page.hasMore;
-    const visibleWorkspaceIds = new Set(workspacesStore().workspacesView.map((w) => w.id));
+    const visibleWorkspaceIds = new Set(workspacesView.value.map((w) => w.id));
     const pinnedWorkspaceIds =
       opts?.excludePinnedWorkspaces === true
         ? new Set(workspacesStore().pinnedWorkspaceIds)

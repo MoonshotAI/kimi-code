@@ -1,27 +1,96 @@
 import { computed } from 'vue';
+import type { AppWorkspace } from '@moonshot-ai/app-core/api';
+import { createRowMemo } from '@moonshot-ai/app-core/client';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import { useHostProfile } from '@moonshot-ai/app-core/composables';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { panelRoots, type PanelRoots } from '@moonshot-ai/app-core/lib';
+import {
+  buildWorkspaceRecencyKeys,
+  filterListedSessions,
+  isVisibleToClient,
+  mergeWorkspaces,
+  nativePath,
+  panelRoots,
+  sortByWorkspaceOrder,
+  sortWorkspacesByRecent,
+  workspaceRootKey,
+  type PanelRoots,
+} from '@moonshot-ai/app-core/lib';
 import { hostsStore } from '../stores/hosts';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
 
+function shortenHome(path: string, home: string | null): string {
+  const display = nativePath(path);
+  if (!home) {
+    const m = path.match(/^\/(?:Users|home)\/[^/]+(\/.*)?$/);
+    return m ? `~${m[1] ?? ''}` : display;
+  }
+  const homeKey = workspaceRootKey(home);
+  const pathKey = workspaceRootKey(path);
+  if (pathKey === homeKey) return '~';
+  if (!pathKey.startsWith(`${homeKey}/`)) return display;
+  return `~${display.slice(home.replace(/[\\/]+$/, '').length)}`;
+}
+
 function createWorkspaceViews() {
   const store = workspacesStore();
 
+  const mergedWorkspaces = computed<AppWorkspace[]>(() =>
+    mergeWorkspaces({
+      workspaces: store.workspaces,
+      sessions: filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value),
+      hiddenWorkspaceIds: store.hiddenWorkspaceIds,
+      sessionsHasMoreByWorkspace: store.sessionsHasMoreByWorkspace,
+    }),
+  );
+
+  const workspaceRecencyKeys = computed<ReadonlyMap<string, number>>(() =>
+    buildWorkspaceRecencyKeys(mergedWorkspaces.value, store.workspaceRecencyFloor),
+  );
+
+  const workspaceViewRows = createRowMemo<WorkspaceView>((view) => view.id);
+
+  const workspacesView = computed<WorkspaceView[]>(() => {
+    const kind = useHostProfile().visibilityKind.value;
+    const views = mergedWorkspaces.value
+      .filter((w) => isVisibleToClient(w.visibility, kind))
+      .map((w) => ({
+        id: w.id,
+        name: w.name,
+        root: w.root,
+        hostId: w.hostId,
+        shortPath: w.hostId === undefined ? shortenHome(w.root, store.fsHome) : nativePath(w.root),
+        additionalDirs: w.additionalDirs,
+        sessionCount: w.sessionCount,
+      }));
+    if (store.workspaceSortMode === 'recent') {
+      return workspaceViewRows(sortWorkspacesByRecent(views, workspaceRecencyKeys.value));
+    }
+    return workspaceViewRows(sortByWorkspaceOrder(views, store.workspaceOrder));
+  });
+
+  const workspaceById = computed<ReadonlyMap<string, WorkspaceView>>(
+    () => new Map(workspacesView.value.map((w) => [w.id, w])),
+  );
+
+  const visibleWorkspaceIds = computed<ReadonlySet<string>>(
+    () => new Set(workspacesView.value.filter((w) => !hostsStore().unavailable(w.hostId)).map((w) => w.id)),
+  );
+
   function firstAvailableWorkspaceId(excludedIds?: ReadonlySet<string>): string | null {
-    return store.workspacesView.find((w) => !excludedIds?.has(w.id) && !hostsStore().unavailable(w.hostId))?.id ?? null;
+    return workspacesView.value.find((w) => !excludedIds?.has(w.id) && !hostsStore().unavailable(w.hostId))?.id ?? null;
   }
 
   const activeWorkspaceId = computed<string | null>(() => {
     const id = store.storedActiveWorkspaceId;
-    if (id && store.visibleWorkspaceIds.has(id)) return id;
+    if (id && visibleWorkspaceIds.value.has(id)) return id;
     return firstAvailableWorkspaceId();
   });
 
   const visibleWorkspace = computed<WorkspaceView | null>(() => {
     const id = activeWorkspaceId.value;
-    return id ? store.workspaceById.get(id) ?? null : null;
+    return id ? workspaceById.value.get(id) ?? null : null;
   });
 
   const isLocalWorkspace = computed<boolean>(() => visibleWorkspace.value?.hostId === undefined);
@@ -38,15 +107,15 @@ function createWorkspaceViews() {
     const currentHostId = visibleWorkspace.value?.hostId;
     const usable = hostsStore().hosts.filter((host) => !hostsStore().blocked(host.id));
     if (currentHostId !== undefined && usable.some((host) => host.id === currentHostId)) return currentHostId;
-    if (store.workspacesView.length === 0 && usable.length === 1 && usable[0]?.status === 'ready') {
+    if (workspacesView.value.length === 0 && usable.length === 1 && usable[0]?.status === 'ready') {
       return usable[0].id;
     }
     return undefined;
   }
 
   function removeWorkspaceMessage(id: string, tr: Translator): string {
-    const workspace = store.mergedWorkspaces.find((w) => w.id === id);
-    const name = store.workspaceById.get(id)?.name ?? id;
+    const workspace = mergedWorkspaces.value.find((w) => w.id === id);
+    const name = workspaceById.value.get(id)?.name ?? id;
     const hostId = workspace?.hostId;
     if (hostId !== undefined) {
       const device = hostsStore().hostLabel(hostId, tr);
@@ -61,6 +130,11 @@ function createWorkspaceViews() {
   }
 
   return {
+    mergedWorkspaces,
+    workspaceRecencyKeys,
+    workspacesView,
+    workspaceById,
+    visibleWorkspaceIds,
     activeWorkspaceId,
     firstAvailableWorkspaceId,
     visibleWorkspace,

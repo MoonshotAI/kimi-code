@@ -32,7 +32,7 @@ export function useWorkspaceTrustActions(t: Translator) {
   const store = workspacesStore();
   const hosts = hostsStore();
   const { pushOperationFailure } = useWarningActions();
-  const { activeWorkspaceId } = useWorkspaceViews();
+  const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
 
   function reportTrustError(workspaceId: string, error: WorkspaceTrustError): void {
     store.setTrustError(workspaceId, error);
@@ -53,7 +53,7 @@ export function useWorkspaceTrustActions(t: Translator) {
   function ensureWorkspaceTrust(workspaceId: string, options?: ReadRequestOptions): Promise<WorkspaceTrustResult> {
     if (
       options?.signal?.aborted ||
-      hosts.blocked(store.mergedWorkspaces.find((w) => w.id === workspaceId)?.hostId)
+      hosts.blocked(mergedWorkspaces.value.find((w) => w.id === workspaceId)?.hostId)
     ) {
       return Promise.resolve({ status: 'aborted' });
     }

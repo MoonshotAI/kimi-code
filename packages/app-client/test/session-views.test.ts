@@ -26,6 +26,7 @@ import { usePinnedOrdering } from '../src/composables/usePinnedOrdering';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { sessionWorktree } from '../src/testing/worktreeFixtures';
 import { useSessionViews } from '../src/composables/useSessionViews';
+import { useWorkspaceViews } from '../src/composables/useWorkspaceViews';
 
 const {
   sessionsForView,
@@ -894,9 +895,11 @@ describe('view identity stability', () => {
 
   it('keeps the workspace view identity when sessions change without touching workspaces', () => {
     seedTwo();
-    const before = workspacesStore().workspacesView;
+    const { workspacesView } = useWorkspaceViews();
+    const before = workspacesView.value;
+    expect(before.map((workspace) => workspace.id)).toEqual(['ws-a', 'ws-b']);
     bumpUsage('s2');
-    expect(workspacesStore().workspacesView).toBe(before);
+    expect(workspacesView.value).toBe(before);
   });
 });
 

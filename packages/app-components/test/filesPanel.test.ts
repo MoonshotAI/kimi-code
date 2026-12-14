@@ -19,9 +19,9 @@ const fakes = vi.hoisted(() => ({
   },
   workspaces: null as unknown as {
     workspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
-    mergedWorkspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
   },
   views: null as unknown as {
+    mergedWorkspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
     activePanelRoots: { root: string; roots: string[] };
   },
   previewOptions: null as unknown as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } },
@@ -45,7 +45,10 @@ vi.mock('@moonshot-ai/app-client/contracts', () => ({ track: vi.fn() }));
 vi.mock('@moonshot-ai/app-client/composables', async () => {
   const { toRef } = await import('vue');
   return {
-    useWorkspaceViews: () => ({ activePanelRoots: toRef(() => fakes.views.activePanelRoots) }),
+    useWorkspaceViews: () => ({
+      activePanelRoots: toRef(() => fakes.views.activePanelRoots),
+      mergedWorkspaces: toRef(() => fakes.views.mergedWorkspaces),
+    }),
     useFilePreview: (options: unknown) => {
       fakes.previewOptions = options as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } };
       return fakes.preview;
@@ -139,9 +142,9 @@ beforeEach(() => {
   ]);
   fakes.workspaces = reactive({
     workspaces: items,
-    mergedWorkspaces: items,
   });
   fakes.views = reactive({
+    mergedWorkspaces: items,
     activePanelRoots: { root: '/repo', roots: ['/repo', '/extra-a'] },
   });
   fakes.previewOptions = null;
@@ -246,7 +249,7 @@ describe('FilesPanel draft preview scope', () => {
   });
 
   it('queries the home directory on the active workspace host', async () => {
-    fakes.workspaces.mergedWorkspaces[0]!.hostId = 'devbox';
+    fakes.views.mergedWorkspaces[0]!.hostId = 'devbox';
     await mountPanel();
 
     await fakes.previewOptions.client.getFsHome();

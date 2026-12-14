@@ -1,17 +1,11 @@
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as uuidv4 } from 'uuid';
 import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
 import { shallowEqualArray } from '@moonshot-ai/app-core/api';
-import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
-import { createRowMemo, errorInfo } from '@moonshot-ai/app-core/client';
-import { useHostProfile } from '@moonshot-ai/app-core/composables';
+import { errorInfo } from '@moonshot-ai/app-core/client';
 import {
-  buildWorkspaceRecencyKeys,
-  currentActivityKeys,
-  filterListedSessions,
   followUiPreferences,
-  isVisibleToClient,
   loadActiveWorkspace,
   loadHiddenWorkspaceIds,
   loadPinnedWorkspaces,
@@ -19,13 +13,8 @@ import {
   loadWorkspaceOrder,
   loadWorkspaceRecencyFloor,
   loadWorkspaceSort,
-  mergeWorkspaces,
   migrateWorkspaceLocalOverrides,
-  nativePath,
   panelRoots,
-  pruneRecencyFloor,
-  reconcileRecencyFloor,
-  reconcileWorkspaceOrder,
   safeRemove,
   saveActiveWorkspace,
   saveHiddenWorkspaceIds,
@@ -35,16 +24,12 @@ import {
   saveWorkspaceRecencyFloor,
   saveWorkspaceSort,
   sessionWorkingDirectory,
-  sortByWorkspaceOrder,
-  sortWorkspacesByRecent,
   STORAGE_KEYS,
   UI_PREFERENCE_KEYS,
   workspaceRootKey,
   type PanelRoots,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
-import { sessionsStore } from './sessions';
-import { hostsStore } from './hosts';
 import { clientPinia } from './pinia';
 
 export const SESSIONS_INITIAL_PAGE_SIZE = 5;
@@ -80,19 +65,6 @@ export interface SessionGroupsMapping {
   cursors: Record<string, string | undefined>;
   counts: Record<string, number>;
   liveIds: string[];
-}
-
-function shortenHome(path: string, home: string | null): string {
-  const display = nativePath(path);
-  if (!home) {
-    const m = path.match(/^\/(?:Users|home)\/[^/]+(\/.*)?$/);
-    return m ? `~${m[1] ?? ''}` : display;
-  }
-  const homeKey = workspaceRootKey(home);
-  const pathKey = workspaceRootKey(path);
-  if (pathKey === homeKey) return '~';
-  if (!pathKey.startsWith(`${homeKey}/`)) return display;
-  return `~${display.slice(home.replace(/[\\/]+$/, '').length)}`;
 }
 
 function applyWorkspaceNameOverrides(workspaces: AppWorkspace[]): AppWorkspace[] {
@@ -226,48 +198,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     );
   }
 
-  const mergedWorkspaces = computed<AppWorkspace[]>(() =>
-    mergeWorkspaces({
-      workspaces: workspaces.value,
-      sessions: filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value),
-      hiddenWorkspaceIds: hiddenWorkspaceIds.value,
-      sessionsHasMoreByWorkspace: sessionsHasMoreByWorkspace.value,
-    }),
-  );
-
-  const workspaceRecencyKeys = computed<ReadonlyMap<string, number>>(() =>
-    buildWorkspaceRecencyKeys(mergedWorkspaces.value, workspaceRecencyFloor.value),
-  );
-
-  const workspaceViewRows = createRowMemo<WorkspaceView>((view) => view.id);
-
-  const workspacesView = computed<WorkspaceView[]>(() => {
-    const kind = useHostProfile().visibilityKind.value;
-    const views = mergedWorkspaces.value
-      .filter((w) => isVisibleToClient(w.visibility, kind))
-      .map((w) => ({
-        id: w.id,
-        name: w.name,
-        root: w.root,
-        hostId: w.hostId,
-        shortPath: w.hostId === undefined ? shortenHome(w.root, fsHome.value) : nativePath(w.root),
-        additionalDirs: w.additionalDirs,
-        sessionCount: w.sessionCount,
-      }));
-    if (workspaceSortMode.value === 'recent') {
-      return workspaceViewRows(sortWorkspacesByRecent(views, workspaceRecencyKeys.value));
-    }
-    return workspaceViewRows(sortByWorkspaceOrder(views, workspaceOrder.value));
-  });
-
-  const workspaceById = computed<ReadonlyMap<string, WorkspaceView>>(
-    () => new Map(workspacesView.value.map((w) => [w.id, w])),
-  );
-
-  const visibleWorkspaceIds = computed<ReadonlySet<string>>(
-    () => new Set(workspacesView.value.filter((w) => !hostsStore().unavailable(w.hostId)).map((w) => w.id)),
-  );
-
   function sessionPanelRoots(session: AppSession): PanelRoots {
     const id = workspaceIdForSession(session);
     return panelRoots({ cwd: sessionWorkingDirectory(session) }, workspaces.value.find((w) => w.id === id));
@@ -316,17 +246,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     clearWorkspacePaginationState(workspaceIds);
   }
 
-  watch(
-    () => sessionsStore().sessions,
-    (sessions) => {
-      const current = currentActivityKeys(sessions, workspaceIdForSession);
-      const { next, changed } = reconcileRecencyFloor(workspaceRecencyFloor.value, current);
-      if (!changed) return;
-      workspaceRecencyFloor.value = next;
-      saveWorkspaceRecencyFloor(next);
-    },
-  );
-
   const requestedWorkspaceIds = new Set<string>();
 
   function claimUnseenWorkspaceIds(sessions: readonly Pick<AppSession, 'workspaceId'>[]): string[] {
@@ -370,20 +289,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     savePinnedWorkspaces(ids);
   }
 
-  function reconcileOrder(currentIds: string[]): void {
-    const next = reconcileWorkspaceOrder(currentIds, workspaceOrder.value, workspaceRecencyKeys.value);
-    if (next !== null) {
-      workspaceOrder.value = next;
-      saveWorkspaceOrder(next);
-    }
-    const { next: prunedFloor, changed: floorChanged } = pruneRecencyFloor(
-      workspaceRecencyFloor.value,
-      new Set(currentIds),
-    );
-    if (floorChanged) {
-      workspaceRecencyFloor.value = prunedFloor;
-      saveWorkspaceRecencyFloor(prunedFloor);
-    }
+  function setWorkspaceRecencyFloor(next: Record<string, number>): void {
+    workspaceRecencyFloor.value = next;
+    saveWorkspaceRecencyFloor(next);
   }
 
   function applyWorkspaceList(list: AppWorkspace[], requestedAt: number): void {
@@ -581,17 +489,12 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     workspaceIdByRoot,
     workspaceIdForSession,
     sessionBelongsToWorkspace,
-    mergedWorkspaces,
-    workspaceRecencyKeys,
-    workspacesView,
-    workspaceById,
-    visibleWorkspaceIds,
     sessionPanelRoots,
     selectWorkspace,
     setWorkspaceSortMode,
     reorderWorkspaces,
     setPinnedWorkspaceIds,
-    reconcileOrder,
+    setWorkspaceRecencyFloor,
     claimUnseenWorkspaceIds,
     releaseUnseenWorkspaceIds,
     mergeListedWorkspaces,
