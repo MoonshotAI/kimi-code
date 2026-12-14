@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { WidthSwitch } from "../src/components/markdown-elements.ts";
+import { MarkdownTable, WidthSwitch } from "../src/components/markdown-elements.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
@@ -126,9 +126,38 @@ function randomLines(random: Random): string[] {
 	return Array.from({ length: random.int(0, 4) }, () => "x".repeat(random.int(0, 30)));
 }
 
+const switchChoices = new WeakMap<WidthSwitch, readonly (readonly [Element, number])[]>();
+const tableCells = new WeakMap<MarkdownTable, readonly (readonly string[])[]>();
+
+function tableOf(cells: readonly (readonly string[])[]): MarkdownTable {
+	const columns = cells[0]!.length;
+	const bars = 3 * columns + 1;
+	const columnWidths = (width: number): number[] | undefined => {
+		const room = Math.floor((width - bars) / columns);
+		if (room < 1) return undefined;
+		return Array.from({ length: columns }, (_, column) =>
+			Math.min(room, Math.max(1, ...cells.map((row) => row[column]!.length))),
+		);
+	};
+	const element = new MarkdownTable(cells, columnWidths, (line) => line);
+	tableCells.set(element, cells);
+	return element;
+}
+
 function randomTree(random: Random, depth: number): Element {
 	if (depth >= 3 || random.chance(0.45)) {
+		if (random.chance(0.1)) {
+			const columns = random.int(1, 3);
+			const cell = () => Array.from({ length: random.int(0, 3) }, () => "x".repeat(random.int(1, 5))).join(" ");
+			return tableOf(Array.from({ length: random.int(1, 3) }, () => Array.from({ length: columns }, cell)));
+		}
 		return random.chance(0.3) ? new LiveCanvas(...randomLines(random)) : new TextCanvas(...randomLines(random));
+	}
+	if (random.chance(0.15)) {
+		const choices = Array.from({ length: random.int(1, 3) }, () => [randomTree(random, 3), random.int(0, 30)] as const);
+		const widthSwitch = new WidthSwitch(choices);
+		switchChoices.set(widthSwitch, choices);
+		return widthSwitch;
 	}
 	const box = random.chance(0.25) ? new ScrollView() : new Box();
 	if (random.chance(0.3)) box.style.flexDirection = "row";
@@ -152,18 +181,25 @@ function randomTree(random: Random, depth: number): Element {
 	return box;
 }
 
+function styledLike<T extends Element>(copy: T, element: Element): T {
+	Object.assign(copy.style, element.style);
+	copy.hidden = element.hidden;
+	return copy;
+}
+
 /** Builds the same tree out of fresh elements, which a document then has to lay out from scratch. */
 function copyOf(element: Element): Element {
+	if (element instanceof WidthSwitch) {
+		const choices = switchChoices.get(element)!.map(([choice, minWidth]) => [copyOf(choice), minWidth] as const);
+		return styledLike(new WidthSwitch(choices), element);
+	}
+	if (element instanceof MarkdownTable) return styledLike(tableOf(tableCells.get(element)!), element);
 	if (element instanceof TextCanvas) {
 		const canvas = element instanceof LiveCanvas ? new LiveCanvas(...element.lines) : new TextCanvas(...element.lines);
-		Object.assign(canvas.style, element.style);
-		canvas.hidden = element.hidden;
-		return canvas;
+		return styledLike(canvas, element);
 	}
 	const box = element as Box;
-	const copy = box instanceof ScrollView ? new ScrollView() : new Box();
-	Object.assign(copy.style, box.style);
-	copy.hidden = box.hidden;
+	const copy = styledLike(box instanceof ScrollView ? new ScrollView() : new Box(), box);
 	if (copy instanceof ScrollView) copy.scrollTop = (box as ScrollView).scrollTop;
 	copy.append(...box.children.map((child) => copyOf(child)));
 	return copy;
@@ -175,19 +211,30 @@ function elementsOf(element: Element, into: Element[] = []): Element[] {
 	return into;
 }
 
+/** The elements a change can pick: copyOf builds a table again from its cells, so nothing inside one changes. */
+function changeableElementsOf(element: Element, into: Element[] = []): Element[] {
+	into.push(element);
+	if (element instanceof MarkdownTable) return into;
+	for (const child of element.children) changeableElementsOf(child, into);
+	return into;
+}
+
 function rectsOf(root: Element) {
 	return elementsOf(root).map((element) => element.getBoundingClientRect());
 }
 
 function mutate(random: Random, root: Element): void {
-	const elements = elementsOf(root);
+	const elements = changeableElementsOf(root);
 	for (const element of elements) {
 		if (!(element instanceof LiveCanvas) || !random.chance(0.5)) continue;
 		element.lines = random.chance(0.5) ? linesOfTheSameWidths(element.lines) : randomLines(random);
 	}
-	const boxes = elements.filter((element): element is Box => element instanceof Box);
+	// A WidthSwitch and a table keep the children they were made with.
+	const keepsChildren = (element: Element) => element instanceof WidthSwitch || element instanceof MarkdownTable;
+	const boxes = elements.filter((element): element is Box => element instanceof Box && !keepsChildren(element));
 	if (boxes.length === 0) return;
 	const element = random.pick(elements);
+	const moves = element !== root && !(element.parent instanceof WidthSwitch);
 	switch (random.int(0, 8)) {
 		case 0:
 			if (element instanceof TextCanvas) element.setLines(...randomLines(random));
@@ -199,11 +246,11 @@ function mutate(random: Random, root: Element): void {
 			random.pick(boxes).append(randomTree(random, 2));
 			return;
 		case 3:
-			if (element !== root) element.remove();
+			if (moves) element.remove();
 			return;
 		case 4: {
 			const box = random.pick(boxes);
-			if (element !== root && !elementsOf(element).includes(box)) {
+			if (moves && !elementsOf(element).includes(box)) {
 				box.insertBefore(element, box.children[random.int(0, Math.max(0, box.children.length - 1))] ?? null);
 			}
 			return;

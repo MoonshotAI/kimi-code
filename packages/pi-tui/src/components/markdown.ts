@@ -2,7 +2,7 @@ import { Marked, type Token, Tokenizer, type TokenizerExtension, type Tokens, ty
 import markedCjkFriendly from "marked-cjk-friendly";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../dom/ansi-component-element.ts";
 import { charStyleFromAnsi } from "../dom/ansi-style.ts";
-import { Box, type Element, layoutSymbol } from "../dom/element.ts";
+import { Box, type Element, invalidateLayout, layoutSymbol } from "../dom/element.ts";
 import { TextBlock } from "../dom/text.ts";
 import { renderLatex } from "../latex.ts";
 import { getCapabilities, hyperlink, isImageLine } from "../terminal-image.ts";
@@ -706,8 +706,13 @@ export class Markdown implements DomComponent {
 		if (hasText && children.length === 0) children.push(new BlankRows(1));
 		// Written past the style, which would ask the document for the frame this tree is already being built for.
 		const padding = root[layoutSymbol].style;
-		padding.paddingTop = hasText ? this.paddingY : 0;
-		padding.paddingBottom = padding.paddingTop;
+		const paddingY = hasText ? this.paddingY : 0;
+		if (padding.paddingTop !== paddingY) {
+			padding.paddingTop = paddingY;
+			padding.paddingBottom = paddingY;
+			root[layoutSymbol].firstDirtyChild = 0;
+			invalidateLayout(root);
+		}
 		setChildren(root, children);
 		this.elementText = text;
 		this.elementBlocks = blocks;

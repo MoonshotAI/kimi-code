@@ -134,7 +134,11 @@ export class LayoutNode {
 	readonly style: BoxStyle & TextBlockStyle = {};
 	/** Relative to the parent's top left corner, as if the parent did not scroll; EMPTY_RECT while not laid out. */
 	rect: Rect = EMPTY_RECT;
-	/** Children before this index kept their layout since the element was last laid out. */
+	/**
+	 * The first child to lay out again: the first one that changed or that a change to the element added or moved, or
+	 * one that asked, when it was placed, to be laid out again on the next frame. The children before it kept their
+	 * layout since the element was last laid out.
+	 */
 	firstDirtyChild = NO_DIRTY_CHILD;
 	/** Inner width at which the children were last placed at their natural heights in a column, or -1. */
 	flowWidth = -1;
@@ -210,7 +214,21 @@ export function hostOf(element: Element): DocumentHost | undefined {
 	return top[layoutSymbol].extras?.host;
 }
 
-/** Marks the element and its ancestors to be laid out again, and returns the host of their document, if any. */
+/**
+ * Marks the element and its ancestors to be laid out again, and returns the host of their document, if any. Whatever
+ * changes how an element is measured or placed calls it, or later layouts keep what they measured and placed before
+ * the change; whatever moves children also lowers firstDirtyChild to the first child it moves, as a style change
+ * does. A few writers set layout state without calling it, where nothing kept from before goes stale:
+ * - WidthSwitch and MarkdownTable show a choice and size the cells as they are laid out, where calling this would lay
+ *   them and their ancestors out again for nothing: on every frame, or on the frame after each change if only a
+ *   change called it. What they write follows from the width they are laid out at, measurements and places inside
+ *   them are kept per width, and their measuring hooks work it out from the width rather than read it.
+ * - CodeBlockElement sets the minimum height of the code right before replacing its text, which calls this.
+ * - The legacy bridge sets the hidden flag, padding, gap, direction, alignment and sizing of the elements it makes,
+ *   which are volatile: laid out on every frame, without keeping a measurement. It sets the sizing of a
+ *   DomComponent's element too, which only the element's parent reads: one of the bridge's own elements, or the
+ *   document root, under which it is always the same.
+ */
 export function invalidateLayout(element: Element): DocumentHost | undefined {
 	let child = element;
 	let node = element[layoutSymbol];

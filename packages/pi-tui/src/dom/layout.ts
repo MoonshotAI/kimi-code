@@ -195,7 +195,11 @@ function resumeIndex(node: LayoutNode, from: number, width: number): number {
 	return Math.max(0, Math.min(from, node.children.length));
 }
 
-/** Children before `start` keep the places they took when the column was last laid out at this width. */
+/**
+ * Children before `start` keep the places they took when the column was last laid out at this width, and measuring
+ * the column's natural height reads them too. They are where the children would flow to: resumeIndex starts past 0
+ * only when that layout gave each child the height it asks for, and nothing before `start` changed since.
+ */
 function flowColumn(node: LayoutNode, start: number, width: number, contentTop: number): ColumnFlow {
 	const { children, style } = node;
 	const gap = style.gap ?? 0;
@@ -358,12 +362,13 @@ function forgetLayout(element: Element): void {
 /**
  * Places the element in its parent and lays out whatever changed inside it. Returns whether it has to be laid out
  * again on the next frame: it, or an element it placed inside it, is volatile, or something in it changed while it
- * was laid out.
+ * was laid out. The parent then lowers its firstDirtyChild to the element's index, so the parent returns true as
+ * well.
  */
 function placeElement(element: Element, x: number, y: number, width: number, height: number): boolean {
 	const node = element[layoutSymbol];
 	const placed = node.rect;
-	if (!node.dirty && placed !== EMPTY_RECT && placed.width === width && placed.height === height) {
+	if (!needsLayout(node) && placed !== EMPTY_RECT && placed.width === width && placed.height === height) {
 		if (placed.x !== x || placed.y !== y) node.rect = new PlacedRect(x, y, width, height);
 		return false;
 	}
@@ -377,11 +382,11 @@ function placeElement(element: Element, x: number, y: number, width: number, hei
 	} else {
 		canvasHooksOf(element)?.beforeLayout?.(node.rect);
 	}
-	if (!isVolatile(node) && node.firstDirtyChild === NO_DIRTY_CHILD) {
-		return node.dirty;
-	}
-	node.dirty = true;
-	return true;
+	return needsLayout(node);
+}
+
+function needsLayout(node: LayoutNode): boolean {
+	return node.dirty || node.firstDirtyChild !== NO_DIRTY_CHILD || isVolatile(node);
 }
 
 function placeContent(box: Box, from: number): void {
@@ -453,6 +458,9 @@ function placeColumn(
 	if (box[hooksSymbol]?.placesInFlow?.()) return placeInFlow(node, width, left, top, gap);
 	const start = resumeIndex(node, from, width);
 	const flow = flowColumn(node, start, width, top);
+	// A scroll view lets its children take the heights they ask for; another column does when those heights, with the
+	// gaps, add up to its own, so nothing grows or shrinks. That is the usual case: a box in a column is placed at the
+	// height it asks for.
 	if (height === undefined || flow.bottom - top === height) {
 		node.flowWidth = width;
 		placeColumnChildren(node, start, flow.top, flow.heights, left, width, gap);
