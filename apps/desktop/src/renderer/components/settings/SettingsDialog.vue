@@ -29,7 +29,7 @@ import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
+import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
@@ -73,6 +73,8 @@ function onRunningSendModeChange(mode: RunningSendMode): void {
   setRunningSendMode(mode);
   track('settings_changed', { key: 'running-send-mode', value: mode, source_panel: 'settings' });
 }
+
+const runningSendOptions = computed(() => runningSendModeOptions(t));
 
 const { sessionMentions } = useSessionMentions();
 const desktopBridge = hasDesktopBridge();
@@ -1178,10 +1180,7 @@ defineExpose({ confirmDiscard });
               </span>
               <SegmentedControl
                 :model-value="runningSendMode"
-                :options="[
-                  { value: 'steer', label: t('settings.runningSendSteer') },
-                  { value: 'queue', label: t('settings.runningSendQueue') },
-                ]"
+                :options="runningSendOptions"
                 :aria-label="t('settings.runningSendMode')"
                 @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
               />
