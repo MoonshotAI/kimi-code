@@ -466,6 +466,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		style.paddingRight = insets.right;
 		style.paddingBottom = insets.bottom;
 		style.paddingLeft = insets.left;
+		style.userSelect = legacy.userSelect;
 		const sizedChild = placement.definite && legacy.children.length === 1;
 		element.measureMode = placement.measureMode;
 		element.flow = !sizedChild;
@@ -514,6 +515,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		const element = node.element as LegacyScrollElement;
 		element.measureMode = placement.measureMode;
 		element.content = legacy.component;
+		element[layoutSymbol].style.userSelect = legacy.userSelect;
 		node.children.push(
 			this.project(legacy.component, {
 				definite: false,

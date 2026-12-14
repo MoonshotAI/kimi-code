@@ -64,10 +64,18 @@ export interface BoxStyle extends FlexItemStyle {
 	/** "solid" draws │ down the left column of the box, which its content then starts after, as a CSS border does. */
 	borderLeftStyle?: "none" | "solid";
 	borderLeftColor?: Color;
-	userSelect?: UserSelect;
+	/**
+	 * "contain" works as CSS user-select: contain does: a selection started in the box cannot extend outside it, and
+	 * one started outside it ends at its edge instead of in it, while one that extends across it includes its content.
+	 * A drag that leaves the box keeps its end on the part of the box that shows.
+	 */
+	userSelect?: UserSelect | "contain";
 }
 
-/** Whether text can be selected; an element without a value takes the closest one set around it, as in CSS. */
+/**
+ * Whether text can be selected. An element without a value takes the closest one set around it, as in CSS, where a
+ * box set to "contain" passes on "text".
+ */
 export type UserSelect = "text" | "none";
 
 /** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
@@ -131,7 +139,7 @@ const DIRTY = 4;
 export class LayoutNode {
 	parent: Element | null = null;
 	children: readonly Element[] = NO_CHILDREN;
-	readonly style: BoxStyle & TextBlockStyle = {};
+	readonly style: BoxStyle & CharStyle = {};
 	/** Relative to the parent's top left corner, as if the parent did not scroll; EMPTY_RECT while not laid out. */
 	rect: Rect = EMPTY_RECT;
 	/**
@@ -372,7 +380,10 @@ export abstract class Element {
 	declare readonly [hooksSymbol]?: LayoutHooks;
 	/** @internal */
 	readonly [layoutSymbol] = new LayoutNode();
-	readonly style: FlexItemStyle & SpanStyle = notifyingStyle(this, this[layoutSymbol].style);
+	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect"> = notifyingStyle(
+		this,
+		this[layoutSymbol].style,
+	);
 
 	get parent(): Element | null {
 		return this[layoutSymbol].parent;

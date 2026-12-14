@@ -13,6 +13,11 @@ export interface ScrollViewOptions {
 	scrollbarThumbStyle?: (text: string) => string;
 	scrollbarHideDelayMs?: number;
 	onScroll?: (scrollTop: number) => void;
+	/**
+	 * "contain" makes the view a selection boundary on TuiDomScreen, as the userSelect style of that name does on a DOM
+	 * Box. TuiAltScreen already keeps a selection in the scroll view it starts in.
+	 */
+	userSelect?: "contain";
 }
 
 export interface ScrollViewScrollToOptions {
@@ -25,6 +30,7 @@ export class ScrollView extends Container {
 	readonly followEnd: boolean;
 	readonly primary: boolean;
 	readonly overscroll: "chain" | "contain";
+	private readonly userSelect: "contain" | undefined;
 	readonly scrollbarTrackStyle: (text: string) => string;
 	readonly scrollbarThumbStyle: (text: string) => string;
 	private currentScrollbar: ScrollViewScrollbar;
@@ -51,6 +57,7 @@ export class ScrollView extends Container {
 		this.followingEnd = this.followEnd;
 		this.primary = options.primary ?? false;
 		this.overscroll = options.overscroll ?? "chain";
+		this.userSelect = options.userSelect;
 		this.currentScrollbar = options.scrollbar ?? "hidden";
 		this.scrollbarTrackStyle = options.scrollbarTrackStyle ?? ((text) => `\x1b[90m${text}\x1b[39m`);
 		this.scrollbarThumbStyle = options.scrollbarThumbStyle ?? ((text) => `\x1b[37m${text}\x1b[39m`);
@@ -238,6 +245,6 @@ export class ScrollView extends Container {
 	}
 
 	[LAYOUT_NODE](): ScrollLayoutNode {
-		return { type: "scroll", component: this.child, state: this };
+		return { type: "scroll", component: this.child, state: this, userSelect: this.userSelect };
 	}
 }

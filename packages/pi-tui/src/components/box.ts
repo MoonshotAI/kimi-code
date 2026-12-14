@@ -40,6 +40,11 @@ export interface BoxOptions {
 	readonly borderColor?: (text: string) => string;
 	readonly title?: string;
 	readonly padding?: number | BoxPadding;
+	/**
+	 * "contain" makes the box, with its border and padding, a selection boundary on TuiDomScreen, as the userSelect
+	 * style of that name does on a DOM Box. TuiAltScreen ignores it.
+	 */
+	readonly userSelect?: "contain";
 }
 
 interface BorderGlyphs {
@@ -164,6 +169,7 @@ export class Box extends Container {
 	private readonly glyphs: BorderGlyphs;
 	private readonly borderColor: (text: string) => string;
 	private readonly padding: NormalizedPadding;
+	private readonly userSelect: "contain" | undefined;
 	private title: string | undefined;
 	private renderChildCache?: ChildLines;
 	private renderOutputCache?: {
@@ -181,6 +187,7 @@ export class Box extends Container {
 		this.borderColor = options.borderColor ?? identityStyle;
 		this.padding = normalizePadding(options.padding);
 		this.title = options.title;
+		this.userSelect = options.userSelect;
 	}
 
 	setTitle(title?: string): void {
@@ -391,6 +398,7 @@ export class Box extends Container {
 			insets: this.getInsets(),
 			skipLayoutMouseDispatch: this.handleMouse === Box.prototype.handleMouse,
 			paintFrame: (rect, clip, screen, totalWidth) => this.paintFrame(rect, clip, screen, totalWidth),
+			userSelect: this.userSelect,
 		};
 	}
 }

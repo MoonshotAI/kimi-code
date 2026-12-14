@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
-import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
+import { ScrollView as LegacyScrollView, type ScrollViewOptions } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { Box, type BoxStyle, type Element } from "../src/dom/element.ts";
@@ -107,6 +107,14 @@ function spacer(): Box {
 	return box({ height: 1 });
 }
 
+function contained(...children: Element[]): Box {
+	return box({ userSelect: "contain" }, ...children);
+}
+
+function lineTexts(from: number, to: number): string[] {
+	return Array.from({ length: to - from + 1 }, (_, index) => `line ${from + index}`);
+}
+
 function mounted(root: Box): DomComponent {
 	return { [DOM_ELEMENT]: () => root, render: () => [], invalidate: () => {} };
 }
@@ -171,6 +179,20 @@ class Screen {
 	stop(): void {
 		this.tui.stop();
 	}
+}
+
+async function showScrollView(screen: Screen, options: ScrollViewOptions): Promise<LegacyScrollView> {
+	const view = new LegacyScrollView(mounted(box({}, ...lineTexts(1, 20).map((text) => block(text)))), options);
+	screen.tui.host.setLayoutRoot(
+		new VStack([
+			{ component: mounted(box({}, block("question"))), shrink: 0 },
+			{ component: view, basis: 0, grow: 1 },
+			{ component: mounted(box({}, block("footer"))), shrink: 0 },
+		]),
+	);
+	await screen.tui.start();
+	await screen.tui.draw();
+	return view;
 }
 
 const MERMAID = [
@@ -277,7 +299,7 @@ describe("TuiDomScreen text selection", () => {
 			]);
 
 			assert.strictEqual(
-				await screen.select([5, 1], [5, 6]),
+				await screen.select([5, 2], [5, 6]),
 				"export function add(a: number, b: number): number {\n  return a + b;\n}",
 			);
 			assert.deepStrictEqual(screen.highlighted().slice(1, 7), [
@@ -313,7 +335,7 @@ describe("TuiDomScreen text selection", () => {
 			]);
 
 			assert.strictEqual(
-				await screen.select([3, 1], [38, 8]),
+				await screen.select([5, 2], [38, 8]),
 				"阶段\t核心交付内容\nTB2\t原生 TextBlock 与跨消息干净复制\nTB3\t顶层 Popover 补全",
 			);
 			assert.deepStrictEqual(screen.highlighted().slice(1, 9), [
@@ -353,7 +375,7 @@ describe("TuiDomScreen text selection", () => {
 			]);
 
 			assert.strictEqual(
-				await screen.select([0, 1], [39, 7]),
+				await screen.select([2, 1], [39, 7]),
 				"Name\tNote\tValue\nfoo\t\t42\n\tbar\t\nbaz\tqux\t7",
 			);
 			assert.strictEqual(await screen.select([2, 3], [39, 5]), "foo\t\t42\n\tbar");
@@ -424,14 +446,14 @@ describe("TuiDomScreen text selection", () => {
 			]);
 			const matrix: [string, Cell, Cell, string][] = [
 				["from the gutter to past the end of a line", [0, 0], [30, 0], "short question"],
-				["from a message marker", [1, 2], [8, 2], "one an"],
+				["to a message marker", [8, 2], [1, 2], "one an"],
 				["from past the end of a line, backwards", [30, 2], [7, 2], "answer"],
 				["from a blank row between messages", [10, 1], [8, 2], "one an"],
 				["to a blank row, which ends where the next text starts", [3, 2], [20, 3], "one answer"],
-				["from a fence", [3, 4], [11, 6], "first();\nsecond("],
-				["from the margin of a code line", [3, 6], [13, 6], "second();"],
+				["to a fence above the code", [11, 6], [3, 4], "first();\nsecond("],
+				["to the margin of a code line", [13, 6], [3, 6], "second();"],
 				["to a fence below the code", [5, 5], [10, 7], "first();\nsecond();"],
-				["from a border between two cells", [9, 10], [11, 10], "b"],
+				["to a border between two cells", [11, 10], [9, 10], "b"],
 				["from the row past the last text", [20, 11], [9, 10], "b"],
 			];
 			for (const [name, from, to, expected] of matrix) {
@@ -666,6 +688,120 @@ describe("TuiDomScreen text selection", () => {
 			requested = unpinned;
 			await screen.tui.draw();
 			assert.strictEqual(await screen.copy(), "alpha");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a selection started in a box set to contain in it, ending on the box where the pointer leaves it", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			await screen.show(
+				block("before the box"),
+				contained(block("inside one"), block("inside two")),
+				block("after the box"),
+			);
+			assert.strictEqual(await screen.select([2, 1], [5, 3]), "side one\ninside");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 4), ["", "side one", "inside", ""]);
+			assert.strictEqual(await screen.select([2, 1], [5, 0]), "side");
+			assert.strictEqual(await screen.select([2, 2], [19, 5]), "side two");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("ends a selection from outside a box set to contain at its edge, and takes all of it when extending across", async () => {
+		const screen = new Screen(30, 6);
+		try {
+			await screen.show(
+				contained(block("before the box"), contained(block("inside one"), block("inside two")), block("after the box")),
+				block("outside"),
+			);
+			assert.strictEqual(await screen.select([7, 0], [4, 1]), "the box");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["the box", "", ""]);
+			assert.strictEqual(await screen.select([7, 0], [4, 2]), "the box");
+			assert.strictEqual(await screen.select([4, 3], [4, 2]), "after");
+			assert.strictEqual(await screen.select([7, 0], [4, 4]), "the box\ninside one\ninside two\nafter");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 5), ["the box", "inside one", "inside two", "after", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a drag past a scroll view set to contain on the rows that show, and scrolls to extend it", async () => {
+		const screen = new Screen(20, 10);
+		try {
+			const view = await showScrollView(screen, { follow: "end", userSelect: "contain" });
+			assert.deepStrictEqual(screen.tui.screen(), ["question", ...lineTexts(13, 20), "footer"]);
+			assert.strictEqual(await screen.select([2, 2], [2, 0]), "ne 13\nlin");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "ne 13", "lin"]);
+			assert.strictEqual(await screen.select([2, 2], [3, 9]), ["ne 14", ...lineTexts(15, 19), "line"].join("\n"));
+
+			await screen.input(press([2, 1]), drag([2, 0]));
+			for (let frame = 0; frame < 50 && view.scrollTop > 10; frame++) await screen.tui.flush();
+			await screen.input(release([2, 0]));
+			const top = view.scrollTop;
+			assert.ok(top <= 10 && top >= 5, `expected the view to scroll up a little, it is at ${top}`);
+			const copied = screen.copied.at(-1);
+			assert.strictEqual(copied, [`ne ${top + 1}`, ...lineTexts(top + 2, 12), "lin"].join("\n"));
+			assert.strictEqual(screen.highlighted().slice(1, 14 - top).join("\n"), copied);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("lets a selection leave a scroll view that is not set to contain, taking the rows scrolled out of view", async () => {
+		const screen = new Screen(20, 10);
+		try {
+			await showScrollView(screen, { follow: "end" });
+			assert.strictEqual(await screen.select([2, 2], [3, 9]), ["ne 14", ...lineTexts(15, 20), "foot"].join("\n"));
+			assert.strictEqual(await screen.select([2, 1], [3, 0]), ["stion", ...lineTexts(1, 12), "lin"].join("\n"));
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts no selection from a press on text that cannot be selected, and keeps the selection there is", async () => {
+		const screen = new Screen(30, 4);
+		try {
+			await screen.show(userMessage("short question"), assistantMessage(block("one answer")));
+			assert.strictEqual(await screen.select([3, 0], [7, 0]), "short");
+			assert.strictEqual(await screen.select([1, 0], [8, 2]), undefined);
+			assert.strictEqual(await screen.click([1, 2]), undefined);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["short", "", ""]);
+			assert.strictEqual(await screen.copy(), "short");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects in a box set to contain under one that is not selectable, and does not pass contain on", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			await screen.show(
+				box({ userSelect: "none" }, block("a marker"), contained(block("first inner"), box({}, block("second inner")))),
+			);
+			assert.strictEqual(await screen.select([0, 0], [5, 2]), undefined);
+			assert.strictEqual(await screen.select([0, 1], [5, 2]), "first inner\nsecond");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a double or triple click in a box set to contain, and the drag that extends it, in the box", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			await screen.show(
+				block("outside above"),
+				contained(block("first line"), block("second line")),
+				block("outside below"),
+			);
+			assert.strictEqual(await screen.click([2, 1], 3), "first line");
+			await screen.input(press([2, 1]), release([2, 1]), press([2, 1]), release([2, 1]), press([2, 1]), drag([2, 3]));
+			await screen.input(release([2, 3]));
+			assert.strictEqual(screen.copied.at(-1), "first line\nsecond line");
+			await screen.input(press([2, 2]), release([2, 2]), press([2, 2]), drag([3, 0]), release([3, 0]));
+			assert.strictEqual(screen.copied.at(-1), "first line\nsecond");
 		} finally {
 			screen.stop();
 		}

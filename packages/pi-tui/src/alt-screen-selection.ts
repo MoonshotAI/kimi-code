@@ -94,6 +94,7 @@ export interface SelectionRelease {
 	readonly click: boolean;
 	readonly url: string | undefined;
 	readonly clickCount: number;
+	readonly startedSelection: boolean;
 }
 
 type Granularity = "character" | "word" | "line";
@@ -114,6 +115,7 @@ export class TextSelection<P> {
 	private press: { readonly x: number; readonly y: number } | undefined;
 	private dragged = false;
 	private pressedUrl: string | undefined;
+	private startedSelection = false;
 
 	constructor(model: SelectionModel<P>) {
 		this.model = model;
@@ -124,7 +126,7 @@ export class TextSelection<P> {
 	}
 
 	get scrollView(): ScrollView | undefined {
-		return this.anchor && this.model.scrollViewOf(this.anchor);
+		return this.startedSelection && this.anchor ? this.model.scrollViewOf(this.anchor) : undefined;
 	}
 
 	range(): SelectionRange<P> | undefined {
@@ -146,19 +148,21 @@ export class TextSelection<P> {
 		const word = anchor && this.model.wordAt(anchor);
 		const clickCount = this.countClick(word);
 		const range = clickCount === 2 ? word : clickCount === 3 && anchor ? this.model.lineAt(anchor) : undefined;
+		this.dragged = false;
+		this.pressedUrl = range ? undefined : this.model.linkAt(x, y);
+		this.startedSelection = anchor !== undefined;
+		if (!anchor) return;
 		this.granularity = range ? (clickCount === 2 ? "word" : "line") : "character";
 		this.initialRange = range;
 		this.anchor = range?.start ?? anchor;
 		this.focus = range?.end ?? anchor;
-		this.dragged = false;
-		this.pressedUrl = range ? undefined : this.model.linkAt(x, y);
 	}
 
 	dragTo(x: number, y: number): void {
 		this.dragged = true;
 		this.lastClick = undefined;
 		this.pressedUrl = undefined;
-		const point = this.anchor && this.model.pointAt(x, y, this.anchor);
+		const point = this.startedSelection && this.anchor && this.model.pointAt(x, y, this.anchor);
 		if (point) this.extendTo(point);
 	}
 
@@ -172,14 +176,14 @@ export class TextSelection<P> {
 		if (!press) return undefined;
 		this.press = undefined;
 		let click = !this.dragged && press.x === x && press.y === y;
-		if (this.anchor) {
+		if (this.startedSelection && this.anchor) {
 			const point = this.model.pointAt(x, y, this.anchor);
 			if (point) this.extendTo(point);
 			click = !this.dragged && point !== undefined && this.model.compare(this.anchor, point) === 0;
 		}
 		const url = click ? this.pressedUrl : undefined;
 		this.pressedUrl = undefined;
-		return { click, url, clickCount: this.lastClick?.count ?? 1 };
+		return { click, url, clickCount: this.lastClick?.count ?? 1, startedSelection: this.startedSelection };
 	}
 
 	stopPressing(): void {

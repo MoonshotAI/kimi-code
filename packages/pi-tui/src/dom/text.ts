@@ -4,7 +4,9 @@ import { graphemesOf, graphemeWidth, normalizeTerminalOutput, THAI_LAO_AM_REGEX 
 import type { ParsedLine } from "./ansi-line.ts";
 import { CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
 import {
+	type BoxStyle,
 	type CanvasHooks,
+	type CharStyle,
 	Element,
 	hooksSymbol,
 	hostOf,
@@ -16,7 +18,6 @@ import {
 	type SpanStyle,
 	styleChangedSymbol,
 	type TextBlockStyle,
-	type UserSelect,
 } from "./element.ts";
 import { TextLayout } from "./text-layout.ts";
 
@@ -27,7 +28,7 @@ interface RunStyle {
 	readonly bg: number;
 	readonly attrs: number;
 	readonly link: string;
-	readonly userSelect: UserSelect | undefined;
+	readonly userSelect: BoxStyle["userSelect"];
 }
 
 // A class rather than an object literal: V8 shares hidden classes between literals that have as many properties and
@@ -105,7 +106,11 @@ export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])
 const TAB = 0x09;
 const TAB_WIDTH = 3;
 
-function resolveStyle(outer: RunStyle, style: SpanStyle, href: string | undefined): RunStyle {
+function resolveStyle(
+	outer: RunStyle,
+	style: CharStyle & Pick<BoxStyle, "userSelect">,
+	href: string | undefined,
+): RunStyle {
 	let attrs = outer.attrs;
 	for (const [key, attr] of TEXT_ATTRIBUTES) {
 		const value = style[key];
@@ -521,7 +526,7 @@ export function selectableText(block: TextBlock, selectable: boolean): Selectabl
 	const ranges: number[] = [];
 	for (let index = 0; index < runs.length; index++) {
 		const { start, style } = runs[index]!;
-		if (!(style.userSelect === undefined ? selectable : style.userSelect === "text")) continue;
+		if (!(style.userSelect === undefined ? selectable : style.userSelect !== "none")) continue;
 		const end = runs[index + 1]?.start ?? renderedText.length;
 		if (ranges.at(-1) === start) ranges[ranges.length - 1] = end;
 		else ranges.push(start, end);
@@ -533,10 +538,10 @@ export function isTextSelectable(block: TextBlock, renderedOffset: number): bool
 	const content = block[contentSymbol];
 	if (content.stale) flatten(content);
 	const own = content.runs[runIndexAt(content.runs, renderedOffset)]?.style.userSelect;
-	if (own !== undefined) return own === "text";
+	if (own !== undefined) return own !== "none";
 	for (let parent = block.parent; parent; parent = parent.parent) {
 		const inherited = parent[layoutSymbol].style.userSelect;
-		if (inherited !== undefined) return inherited === "text";
+		if (inherited !== undefined) return inherited !== "none";
 	}
 	return true;
 }

@@ -1522,7 +1522,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					return;
 				}
 			}
-			if (this.copyOnSelect) void this.copySelectionToClipboard();
+			if (this.copyOnSelect && release.startedSelection) void this.copySelectionToClipboard();
 			this.requestRender();
 			return;
 		}

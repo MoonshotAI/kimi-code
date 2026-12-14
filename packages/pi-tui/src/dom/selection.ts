@@ -17,7 +17,7 @@ import {
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
 import { CellAttr, type CellBuffer } from "./cell-buffer.ts";
 import { firstVisibleChild, forEachVisibleChild, MANY_CHILDREN, type TuiDocument } from "./document.ts";
-import { Box, type Element, EMPTY_RECT, layoutSymbol, type Rect, ScrollView, type UserSelect } from "./element.ts";
+import { Box, type BoxStyle, type Element, EMPTY_RECT, layoutSymbol, type Rect, ScrollView } from "./element.ts";
 import { contentFrame, intersect, screenRect } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
@@ -39,9 +39,14 @@ export interface RowPoint {
 	readonly boundary: boolean;
 }
 
-export type ElementPoint = TextPoint | RowPoint;
+export interface EdgePoint {
+	readonly kind: "edge";
+	readonly scope: Box;
+	readonly box: Box;
+	readonly after: boolean;
+}
 
-type Leaf = TextBlock | AnsiComponentElement;
+export type ElementPoint = TextPoint | RowPoint | EdgePoint;
 
 interface Placed {
 	readonly rect: Rect;
@@ -69,6 +74,18 @@ interface VisibleLeaf {
 	readonly selectable: boolean;
 }
 
+interface Hit extends Placed {
+	readonly element: Element;
+	readonly selectable: boolean;
+}
+
+interface Bounds {
+	readonly startPath: readonly number[];
+	readonly endPath: readonly number[];
+	readonly startCutDepth: number;
+	readonly endCutDepth: number;
+}
+
 function contains(rect: Rect, x: number, y: number): boolean {
 	return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
 }
@@ -82,8 +99,8 @@ function rowsOf(rect: Rect, top: number, bottom: number): Rect {
 	return { x: rect.x, y, width: rect.width, height: Math.max(0, Math.min(rect.y + rect.height, bottom) - y) };
 }
 
-function selectableBy(value: UserSelect | undefined, inherited: boolean): boolean {
-	return value === undefined ? inherited : value === "text";
+function selectableBy(value: BoxStyle["userSelect"], inherited: boolean): boolean {
+	return value === undefined ? inherited : value !== "none";
 }
 
 function childSelectable(box: Box, selectable: boolean): boolean {
@@ -93,7 +110,7 @@ function childSelectable(box: Box, selectable: boolean): boolean {
 function selectableWithin(element: Element | null): boolean {
 	for (let at = element; at; at = at.parent) {
 		const value = at[layoutSymbol].style.userSelect;
-		if (value !== undefined) return value === "text";
+		if (value !== undefined) return value !== "none";
 	}
 	return true;
 }
@@ -102,8 +119,22 @@ function isPlaced(element: Element): boolean {
 	return element[layoutSymbol].rect !== EMPTY_RECT && !element.hidden;
 }
 
-function isLeaf(element: Element): element is Leaf {
-	return element instanceof TextBlock || element instanceof AnsiComponentElement;
+function isContain(element: Element): element is Box {
+	return element instanceof Box && element[layoutSymbol].style.userSelect === "contain";
+}
+
+function elementOf(point: ElementPoint): Element {
+	return point.kind === "edge" ? point.box : point.leaf;
+}
+
+function edgeOf(scope: Box, box: Box, after: boolean): EdgePoint {
+	return { kind: "edge", scope, box, after };
+}
+
+function edgeToward(anchor: ElementPoint, box: Box): EdgePoint {
+	const after =
+		anchor.kind === "edge" && anchor.box === box ? anchor.after : (treeOrder(elementOf(anchor), box) ?? 0) > 0;
+	return edgeOf(anchor.scope, box, after);
 }
 
 function childRect(box: Box, rect: Rect, child: Rect): Rect {
@@ -257,32 +288,43 @@ function shownRows(leaf: AnsiComponentElement, rect: Rect): { first: number; cou
 	return { first: lineOffset, count: Math.max(0, Math.min(rect.height, lines.length - lineOffset)) };
 }
 
-function segmentOf(leaf: Leaf, rect: Rect, y: number, selectable: boolean, scope: Box): RowSegment | undefined {
-	if (leaf instanceof TextBlock) {
-		const text = selectableText(leaf, selectable);
+function segmentOf({ element, rect, selectable }: VisibleLeaf, y: number, scope: Box): RowSegment | undefined {
+	if (isContain(element)) {
+		return {
+			left: rect.x,
+			right: rect.x + rect.width,
+			start: edgeOf(scope, element, false),
+			end: edgeOf(scope, element, true),
+		};
+	}
+	if (element instanceof TextBlock) {
+		const text = selectableText(element, selectable);
 		const line = y - rect.y;
 		const span = line < rowCount(text) ? lineSpan(text, line) : undefined;
 		if (!span) return undefined;
 		return {
 			left: rect.x + span.left,
 			right: rect.x + span.right,
-			start: textBoundary(scope, leaf, span.start),
-			end: textBoundary(scope, leaf, span.end),
+			start: textBoundary(scope, element, span.start),
+			end: textBoundary(scope, element, span.end),
 		};
 	}
-	if (!selectableBy(leaf[layoutSymbol].style.userSelect, selectable)) return undefined;
-	const rows = shownRows(leaf, rect);
+	if (!(element instanceof AnsiComponentElement) || !selectableBy(element[layoutSymbol].style.userSelect, selectable)) {
+		return undefined;
+	}
+	const rows = shownRows(element, rect);
 	if (y - rect.y >= rows.count) return undefined;
 	const row = rows.first + y - rect.y;
 	return {
 		left: rect.x,
 		right: rect.x + rect.width,
-		start: rowBoundary(scope, leaf, row, 0),
-		end: rowBoundary(scope, leaf, row, rowWidth(leaf, row)),
+		start: rowBoundary(scope, element, row, 0),
+		end: rowBoundary(scope, element, row, rowWidth(element, row)),
 	};
 }
 
 function leafStart({ element, rect, clip, selectable }: VisibleLeaf, scope: Box): ElementPoint | undefined {
+	if (isContain(element)) return edgeOf(scope, element, false);
 	const first = clip.y - rect.y;
 	const end = first + clip.height;
 	if (element instanceof TextBlock) {
@@ -301,6 +343,7 @@ function leafStart({ element, rect, clip, selectable }: VisibleLeaf, scope: Box)
 }
 
 function leafEnd({ element, rect, clip, selectable }: VisibleLeaf, scope: Box): ElementPoint | undefined {
+	if (isContain(element)) return edgeOf(scope, element, true);
 	const first = clip.y - rect.y;
 	const end = first + clip.height;
 	if (element instanceof TextBlock) {
@@ -338,7 +381,7 @@ function someVisibleLeaf(
 		(element, childScreen, childClip) => {
 			if (found) return;
 			found =
-				element instanceof Box
+				element instanceof Box && !isContain(element)
 					? someVisibleLeaf(element, childScreen, childClip, inner, visit)
 					: visit({ element, rect: childScreen, clip: childClip, selectable: inner });
 		},
@@ -366,41 +409,51 @@ function childAt(box: Box, rect: Rect, clip: Rect, x: number, y: number): (Place
 	return undefined;
 }
 
-function hitTest(scope: Box, rect: Rect, clip: Rect, x: number, y: number, selectable: boolean) {
+function hitTest(scope: Box, rect: Rect, clip: Rect, x: number, y: number, selectable: boolean): Hit {
 	let element: Element = scope;
 	let placed: Placed = { rect, clip };
 	let inherited = selectable;
-	let scrollView: Box = scope;
-	for (;;) {
-		if (!(element instanceof Box)) break;
-		if (element instanceof ScrollView) scrollView = element;
+	while (element instanceof Box) {
 		const child = childAt(element, placed.rect, placed.clip, x, y);
 		if (!child) break;
 		inherited = childSelectable(element, inherited);
 		element = child.element;
 		placed = child;
+		if (isContain(element)) break;
 	}
-	return { element, rect: placed.rect, selectable: inherited, scrollView };
+	return { element, rect: placed.rect, clip: placed.clip, selectable: inherited };
 }
 
-function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selectable: boolean, scope: Box) {
-	const text = selectableText(block, selectable);
-	const { layout, ranges } = text;
+function graphemeAt(text: SelectableText, rect: Rect, x: number, y: number): number | undefined {
+	const { layout } = text;
 	const line = y - rect.y;
 	if (line >= rowCount(text)) return undefined;
 	const row = layout.lines[line]!;
 	let left = rect.x;
 	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
 		const width = layout.graphemeWidth(index);
-		if (width > 0 && x < left + width) {
-			const start = layout.graphemeStart(index);
-			if (isSelectable(ranges, start)) return textGrapheme(scope, block, start);
-			const caret = nearestSelectable(ranges, start);
-			return caret === undefined ? undefined : textBoundary(scope, block, caret);
-		}
+		if (width > 0 && x < left + width) return layout.graphemeStart(index);
 		left += width;
 	}
 	return undefined;
+}
+
+function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selectable: boolean, scope: Box) {
+	const text = selectableText(block, selectable);
+	const start = graphemeAt(text, rect, x, y);
+	if (start === undefined) return undefined;
+	if (isSelectable(text.ranges, start)) return textGrapheme(scope, block, start);
+	const caret = nearestSelectable(text.ranges, start);
+	return caret === undefined ? undefined : textBoundary(scope, block, caret);
+}
+
+function startsSelection({ element, rect, selectable }: Hit, x: number, y: number): boolean {
+	if (element instanceof TextBlock) {
+		const text = selectableText(element, selectable);
+		const offset = graphemeAt(text, rect, x, y);
+		if (offset !== undefined) return isSelectable(text.ranges, offset);
+	}
+	return selectableBy(element[layoutSymbol].style.userSelect, selectable);
 }
 
 function blankRows(box: Box, rect: Rect, top: number, bottom: number): number {
@@ -447,11 +500,26 @@ function joinSeparators(separators: string, next: string): string {
 }
 
 function treeOrderOf(a: ElementPoint, b: ElementPoint): number | undefined {
-	if (a.leaf !== b.leaf) return treeOrder(a.leaf, b.leaf);
+	const elementA = elementOf(a);
+	const elementB = elementOf(b);
+	if (elementA !== elementB) return treeOrder(elementA, elementB);
+	if (a.kind === "edge" && b.kind === "edge") return Number(a.after) - Number(b.after);
+	if (a.kind === "edge" || b.kind === "edge") return undefined;
 	const boundaryFirst = Number(!a.boundary) - Number(!b.boundary);
 	if (a.kind === "text" && b.kind === "text") return a.offset - b.offset || boundaryFirst;
 	if (a.kind === "row" && b.kind === "row") return a.row - b.row || a.col - b.col || boundaryFirst;
 	return undefined;
+}
+
+function boundsOf(start: ElementPoint, end: ElementPoint): Bounds | undefined {
+	const startPath = pathTo(start.scope, elementOf(start));
+	const endPath = pathTo(end.scope, elementOf(end));
+	if (!startPath || !endPath) return undefined;
+	const startCutDepth = start.kind === "edge" ? startPath.length - 1 : startPath.length;
+	const endCutDepth = end.kind === "edge" ? endPath.length - 1 : endPath.length;
+	if (start.kind === "edge" && start.after) startPath[startCutDepth]! += 1;
+	if (end.kind === "edge" && !end.after) endPath[endCutDepth]! -= 1;
+	return { startPath, endPath, startCutDepth, endCutDepth };
 }
 
 class TextCollector {
@@ -459,36 +527,29 @@ class TextCollector {
 	private readonly root: Box;
 	private readonly start: ElementPoint;
 	private readonly end: ElementPoint;
-	private readonly startPath: readonly number[];
-	private readonly endPath: readonly number[];
+	private readonly bounds: Bounds;
 	private last: { readonly leaf: Element; readonly bottom: number } | undefined;
 	private separators = "";
 
-	constructor(
-		root: Box,
-		start: ElementPoint,
-		end: ElementPoint,
-		startPath: readonly number[],
-		endPath: readonly number[],
-	) {
+	constructor(root: Box, start: ElementPoint, end: ElementPoint, bounds: Bounds) {
 		this.root = root;
 		this.start = start;
 		this.end = end;
-		this.startPath = startPath;
-		this.endPath = endPath;
+		this.bounds = bounds;
 	}
 
 	visit(box: Box, rect: Rect, depth: number, onStart: boolean, onEnd: boolean, selectable: boolean): void {
+		const { startPath, endPath, startCutDepth, endCutDepth } = this.bounds;
 		const children = box[layoutSymbol].children;
 		const inner = childSelectable(box, selectable);
-		const first = onStart ? this.startPath[depth]! : 0;
-		const last = onEnd ? this.endPath[depth]! : children.length - 1;
+		const first = onStart ? startPath[depth]! : 0;
+		const last = onEnd ? endPath[depth]! : children.length - 1;
 		for (let index = first; index <= last; index++) {
 			const child = children[index]!;
 			if (!isPlaced(child)) continue;
 			const screen = childRect(box, rect, child[layoutSymbol].rect);
-			const childOnStart = onStart && index === first;
-			const childOnEnd = onEnd && index === last;
+			const childOnStart = onStart && index === first && depth < startCutDepth;
+			const childOnEnd = onEnd && index === last && depth < endCutDepth;
 			if (child instanceof Box) this.visit(child, screen, depth + 1, childOnStart, childOnEnd, inner);
 			else if (child instanceof TextBlock) this.addText(child, screen, childOnStart, childOnEnd, inner);
 			else if (child instanceof AnsiComponentElement && selectableBy(child[layoutSymbol].style.userSelect, inner)) {
@@ -560,15 +621,26 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		if (overOverlay || rect.width === 0 || rect.height === 0) return undefined;
 		const column = clamp(x, rect.x, rect.x + rect.width - 1);
 		const row = clamp(y, rect.y, rect.y + rect.height - 1);
-		return this.inFrame(() => this.pointIn(hitTest(root, rect, rect, column, row, true).scrollView, column, row));
+		return this.inFrame(() => {
+			let scope = root;
+			let hit = hitTest(root, rect, rect, column, row, true);
+			while (hit.element !== scope && isContain(hit.element)) {
+				scope = hit.element;
+				hit = hitTest(scope, hit.rect, hit.clip, column, row, hit.selectable);
+			}
+			return startsSelection(hit, column, row) ? this.pointIn(scope, column, row, undefined) : undefined;
+		});
 	}
 
 	pointAt(x: number, y: number, anchor: ElementPoint): ElementPoint | undefined {
-		return this.inFrame(() => this.pointIn(anchor.scope, x, y));
+		return this.inFrame(() => this.pointIn(anchor.scope, x, y, anchor));
 	}
 
 	scrollViewOf(point: ElementPoint): ScrollViewComponent | undefined {
-		return scrollViewComponentOf(point.scope);
+		for (let at = elementOf(point).parent; at; at = at.parent) {
+			if (at instanceof ScrollView) return scrollViewComponentOf(at);
+		}
+		return undefined;
 	}
 
 	compare(a: ElementPoint, b: ElementPoint): number | undefined {
@@ -576,7 +648,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 
 	wordAt(point: ElementPoint): SelectionRange<ElementPoint> | undefined {
-		if (point.boundary) return { start: point, end: point };
+		if (point.kind === "edge" || point.boundary) return { start: point, end: point };
 		const { scope } = point;
 		if (point.kind === "row") {
 			const line = stripTerminalSequences(point.leaf[renderedSymbol].lines[point.row] ?? "");
@@ -601,6 +673,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 
 	lineAt(point: ElementPoint): SelectionRange<ElementPoint> {
 		const { scope } = point;
+		if (point.kind === "edge") return { start: point, end: point };
 		if (point.kind === "row") {
 			return {
 				start: rowBoundary(scope, point.leaf, point.row, 0),
@@ -614,10 +687,9 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	textOf({ start, end }: SelectionRange<ElementPoint>): string | undefined {
 		const { scope } = start;
 		const placed = end.scope === scope ? placementIn(this.document.root, scope) : undefined;
-		const startPath = placed && pathTo(scope, start.leaf);
-		const endPath = placed && pathTo(scope, end.leaf);
-		if (!placed || !startPath || !endPath) return undefined;
-		const collector = new TextCollector(this.document.root, start, end, startPath, endPath);
+		const bounds = placed && boundsOf(start, end);
+		if (!placed || !bounds) return undefined;
+		const collector = new TextCollector(this.document.root, start, end, bounds);
 		this.inFrame(() => collector.visit(scope, placed.rect, 0, true, true, selectableWithin(scope.parent)));
 		return collector.text === "" ? undefined : collector.text;
 	}
@@ -630,7 +702,8 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 
 	isAttached(point: ElementPoint): boolean {
-		return point.leaf.isConnected && pathTo(point.scope, point.leaf) !== undefined;
+		const element = elementOf(point);
+		return element.isConnected && pathTo(point.scope, element) !== undefined;
 	}
 
 	beforeEffects(points: readonly ElementPoint[]): void {
@@ -655,9 +728,9 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	highlight({ start, end }: SelectionRange<ElementPoint>, buffer: CellBuffer, rowShift: number): void {
 		const { scope } = start;
 		const placed = placementIn(this.document.root, scope);
-		const startPath = placed && pathTo(scope, start.leaf);
-		const endPath = placed && pathTo(scope, end.leaf);
-		if (!placed || !startPath || !endPath) return;
+		const bounds = placed && boundsOf(start, end);
+		if (!placed || !bounds) return;
+		const { startPath, endPath, startCutDepth, endCutDepth } = bounds;
 		const visit = (
 			box: Box,
 			rect: Rect,
@@ -676,8 +749,8 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 				clip,
 				(child, childScreen, childClip, _state, index) => {
 					if (index < first || index > last) return;
-					const childOnStart = onStart && index === first;
-					const childOnEnd = onEnd && index === last;
+					const childOnStart = onStart && index === first && depth < startCutDepth;
+					const childOnEnd = onEnd && index === last && depth < endCutDepth;
 					if (child instanceof Box) {
 						visit(child, childScreen, childClip, depth + 1, childOnStart, childOnEnd, inner);
 					} else if (child instanceof TextBlock) {
@@ -701,7 +774,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		return inDocumentFrame(this.document[textSweepSymbol], read);
 	}
 
-	private pointIn(scope: Box, x: number, y: number): ElementPoint | undefined {
+	private pointIn(scope: Box, x: number, y: number, anchor: ElementPoint | undefined): ElementPoint | undefined {
 		const placed = placementIn(this.document.root, scope);
 		if (!placed || placed.clip.width === 0 || placed.clip.height === 0) return undefined;
 		const { rect, clip } = placed;
@@ -710,6 +783,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const selectable = selectableWithin(scope.parent);
 		const hit = hitTest(scope, rect, clip, column, row, selectable);
 		const { element } = hit;
+		if (anchor && element !== scope && isContain(element)) return edgeToward(anchor, element);
 		if (element instanceof AnsiComponentElement && selectableBy(element[layoutSymbol].style.userSelect, hit.selectable)) {
 			const rows = shownRows(element, hit.rect);
 			if (row - hit.rect.y < rows.count) {
@@ -726,7 +800,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	private nearestOnRow(scope: Box, { rect, clip }: Placed, column: number, row: number): ElementPoint | undefined {
 		const segments: RowSegment[] = [];
 		someVisibleLeaf(scope, rect, rowsOf(clip, row, row + 1), selectableWithin(scope.parent), (leaf) => {
-			const segment = isLeaf(leaf.element) ? segmentOf(leaf.element, leaf.rect, row, leaf.selectable, scope) : undefined;
+			const segment = segmentOf(leaf, row, scope);
 			if (segment) segments.push(segment);
 			return false;
 		});
