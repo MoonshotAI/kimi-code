@@ -76,7 +76,10 @@ describe('SearchSessionsDialog workspace paths', () => {
 
     await search('code/app');
     expect(workspaceRows()).toBe(1);
-    expect(document.querySelector('.sd-ws-path')?.innerHTML).toBe('~\\<mark>code\\app</mark>');
+    const path = document.querySelector('.sd-ws-path');
+    expect(path?.textContent).toBe('~\\code\\app');
+    expect(document.querySelector('.sd-path-head')?.innerHTML).toBe('~\\<mark>code</mark>');
+    expect(document.querySelector('.sd-path-tail')?.innerHTML).toBe('<mark>\\app</mark>');
   });
 });
 
@@ -97,5 +100,35 @@ describe('SearchSessionsDialog result caps', () => {
     await mountDialog(300);
     await search('project-12');
     expect(workspaceRows()).toBe(11);
+  });
+});
+
+describe('SearchSessionsDialog type filter', () => {
+  function key(name: string, init: KeyboardEventInit = {}): void {
+    const input = document.querySelector<HTMLInputElement>('.sd-search input');
+    input!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }));
+  }
+
+  it('lists every project under the project filter and only sessions under the session filter', async () => {
+    await mountDialog(10, 4);
+    expect(workspaceRows()).toBe(3);
+    key('ArrowRight');
+    await nextTick();
+    expect(workspaceRows()).toBe(10);
+    expect(document.querySelectorAll('.sd-row:not(.sd-row-ws)').length).toBe(0);
+    key('ArrowRight');
+    await nextTick();
+    expect(workspaceRows()).toBe(0);
+    expect(document.querySelectorAll('.sd-row:not(.sd-row-ws)').length).toBe(4);
+  });
+
+  it('uses Tab to switch type once a query is typed and shows the result count', async () => {
+    await mountDialog(5, 5);
+    await search('project-1');
+    expect(document.querySelector('.sd-count')?.textContent).toBe('2 results');
+    key('Tab');
+    await nextTick();
+    expect(document.querySelector('.sd-tab.on')?.textContent?.trim()).toBe('Projects');
+    expect(document.querySelector('.sd-count')?.textContent).toBe('1 results');
   });
 });

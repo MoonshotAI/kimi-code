@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session, WorkspaceView } from '@moonshot-ai/app-core/client/types';
-import { highlightHtml, pathSearchKey, snippet } from '@moonshot-ai/app-core/lib';
-import { Dialog, EmptyState, Icon, Input, Kbd, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { escapeHtml, escapeRegExp, highlightHtml, pathSearchKey, snippet } from '@moonshot-ai/app-core/lib';
+import { Dialog, Icon, IconButton, Input, Kbd, useImeComposition } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 
@@ -51,15 +51,33 @@ const RESULT_CAP = 200;
 const EMPTY_QUERY_WORKSPACE_CAP = 3;
 const WORKSPACE_RESULT_CAP = 50;
 
+type Filter = 'all' | 'workspace' | 'session';
+const FILTERS: Filter[] = ['all', 'workspace', 'session'];
+const filter = ref<Filter>('all');
+const filterLabels = computed<Record<Filter, string>>(() => ({
+  all: t('sidebar.searchFilterAll'),
+  workspace: t('sidebar.searchFilterWorkspaces'),
+  session: t('sidebar.searchFilterSessions'),
+}));
+
+function cycleFilter(delta: number): void {
+  const i = FILTERS.indexOf(filter.value);
+  filter.value = FILTERS[(i + delta + FILTERS.length) % FILTERS.length]!;
+}
+
 const items = computed<Item[]>(() => {
   const q = query.value.trim().toLowerCase();
+  const kind = filter.value;
   const workspaces: Item[] = [];
+  const source = kind === 'session' ? [] : props.workspaces;
   if (q.length === 0) {
-    for (const w of props.workspaces.slice(0, EMPTY_QUERY_WORKSPACE_CAP)) {
+    // The "all" view shows a few recent projects; the project filter lists every one.
+    const cap = kind === 'workspace' ? WORKSPACE_RESULT_CAP : EMPTY_QUERY_WORKSPACE_CAP;
+    for (const w of source.slice(0, cap)) {
       workspaces.push({ kind: 'workspace', key: `ws:${w.id}`, hit: { workspace: w, inName: false, inPath: false } });
     }
   } else {
-    for (const w of props.workspaces) {
+    for (const w of source) {
       const inName = w.name.toLowerCase().includes(q);
       const inPath = pathSearchKey(w.shortPath).includes(pathSearchKey(q));
       if (!inName && !inPath) continue;
@@ -68,7 +86,7 @@ const items = computed<Item[]>(() => {
     }
   }
   const sessions: Item[] = [];
-  for (const s of props.sessions) {
+  for (const s of kind === 'workspace' ? [] : props.sessions) {
     const title = s.title ?? '';
     const last = s.lastPrompt ?? '';
     const ws = s.workspaceName ?? '';
@@ -88,7 +106,9 @@ const items = computed<Item[]>(() => {
     });
     if (sessions.length >= RESULT_CAP) break;
   }
-  if (workspaces.length > 0 && sessions.length > 0) {
+  // Group labels only when a query matches both kinds; the default
+  // "recent" view is one continuous list (projects first, then sessions).
+  if (q.length > 0 && workspaces.length > 0 && sessions.length > 0) {
     workspaces[0]!.section = { label: t('sidebar.workspaces'), count: workspaces.length };
     sessions[0]!.section = { label: t('sidebar.sessionsHeader'), count: sessions.length };
   }
@@ -97,8 +117,9 @@ const items = computed<Item[]>(() => {
 
 const selectedIndex = ref(0);
 
-watch(query, () => {
+watch([query, filter], () => {
   selectedIndex.value = 0;
+  if (listRef.value) listRef.value.scrollTop = 0;
 });
 
 function clampIndex(i: number): number {
@@ -133,6 +154,11 @@ function clearQuery(): void {
   inputRef.value?.focus();
 }
 
+function closeDialog(): void {
+  open.value = false;
+  emit('close');
+}
+
 function openSelected(): void {
   const item = items.value[selectedIndex.value];
   if (!item) return;
@@ -160,8 +186,51 @@ function onKeydown(e: KeyboardEvent): void {
   } else if (e.key === 'Enter') {
     e.preventDefault();
     openSelected();
+  } else if (e.key === 'Tab') {
+    // Tab switches the type filter; stop it before the dialog's focus trap.
+    e.preventDefault();
+    e.stopPropagation();
+    cycleFilter(e.shiftKey ? -1 : 1);
+  } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && query.value.length === 0) {
+    // With an empty box ← / → switch the type; with text they move the caret.
+    e.preventDefault();
+    cycleFilter(e.key === 'ArrowLeft' ? -1 : 1);
   }
 }
+
+/**
+ * Split a path into a shrinkable head and a fixed tail (last segment) so a
+ * long path ellipsizes in the middle and keeps the project folder visible.
+ * Highlight ranges are computed on the whole path, so a match that spans the
+ * split is still marked on both sides.
+ */
+function pathParts(path: string, q: string): { head: string; tail: string } {
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const split = cut > 0 ? cut : 0;
+  const ranges: Array<[number, number]> = [];
+  const needle = q.trim();
+  if (needle.length > 0) {
+    const source = escapeRegExp(needle).replaceAll('\\\\', '/').replaceAll('/', '[\\\\/]');
+    for (const m of path.matchAll(new RegExp(source, 'gi'))) {
+      if (m[0].length > 0) ranges.push([m.index, m.index + m[0].length]);
+    }
+  }
+  const slice = (from: number, to: number): string => {
+    let out = '';
+    let pos = from;
+    for (const [s, e] of ranges) {
+      const a = Math.max(s, from);
+      const b = Math.min(e, to);
+      if (a >= b) continue;
+      out += escapeHtml(path.slice(pos, a)) + `<mark>${escapeHtml(path.slice(a, b))}</mark>`;
+      pos = b;
+    }
+    return out + escapeHtml(path.slice(pos, to));
+  };
+  return { head: slice(0, split), tail: slice(split, path.length) };
+}
+
+const trimmedQuery = computed(() => query.value.trim());
 
 onMounted(() => {
   inputRef.value?.focus();
@@ -171,44 +240,77 @@ onMounted(() => {
 <template>
   <Dialog
     v-model:open="open"
-    :title="t('sidebar.searchPlaceholder')"
+    :aria-label="t('sidebar.searchPlaceholder')"
     size="lg"
-    height="fixed"
+    hide-close
     :padded="false"
+    panel-class="sd-dialog"
     :initial-focus="focusInput"
     @close="emit('close')"
   >
     <div class="sd-body">
       <div class="sd-search">
+        <Icon class="sd-search-icon" name="search" />
         <Input
           ref="inputRef"
           v-model="query"
-          :placeholder="t('sidebar.searchPlaceholder')"
+          embedded
+          :placeholder="t('sidebar.searchInputPlaceholder')"
           autocomplete="off"
           spellcheck="false"
           @keydown="onKeydown"
           @compositionstart="handleCompositionStart"
           @compositionend="handleCompositionEnd"
         />
-        <Tooltip :text="t('sidebar.searchClear')">
-          <button
-            type="button"
-            class="search-clear"
-            :class="{ 'is-on': query.length > 0 }"
+        <div class="sd-search-actions">
+          <IconButton
+            v-if="query.length > 0"
+            class="sd-clear"
+            size="sm"
             tabindex="-1"
-            :aria-label="t('sidebar.searchClear')"
+            :label="t('sidebar.searchClear')"
+            :tooltip="t('sidebar.searchClear')"
             @click="clearQuery"
           >
-            <Icon name="close" size="sm" />
+            <Icon name="close-filled" />
+          </IconButton>
+          <IconButton
+            class="sd-close"
+            size="sm"
+            :label="t('common.close')"
+            :tooltip="t('common.close')"
+            @click="closeDialog"
+          >
+            <Icon name="close" />
+          </IconButton>
+        </div>
+      </div>
+
+      <div class="sd-filter">
+        <div class="sd-tabs" role="tablist">
+          <button
+            v-for="f in FILTERS"
+            :key="f"
+            type="button"
+            class="sd-tab"
+            :class="{ on: filter === f }"
+            role="tab"
+            tabindex="-1"
+            :aria-selected="filter === f"
+            @mousedown.prevent
+            @click="filter = f"
+          >
+            {{ filterLabels[f] }}
           </button>
-        </Tooltip>
+        </div>
+        <span v-if="trimmedQuery" class="sd-count">{{ t('sidebar.searchResultCount', { count: items.length }) }}</span>
       </div>
 
       <div ref="listRef" class="sd-list" role="listbox">
         <template v-if="items.length > 0">
           <template v-for="(item, i) in items" :key="item.key">
             <div v-if="item.section" class="sd-section" aria-hidden="true">
-              <span>{{ item.section.label }}</span>
+              <span class="sd-section-label">{{ item.section.label }}</span>
               <span class="sd-section-count">{{ item.section.count }}</span>
             </div>
             <button
@@ -220,61 +322,73 @@ onMounted(() => {
               @click="openWorkspaceHit(item.hit.workspace.id)"
               @mousemove="selectedIndex = i"
             >
-              <Icon class="sd-folder" name="folder-closed" size="sm" />
-              <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-              <span
-                class="sd-ws-name"
-                v-html="highlightHtml(item.hit.workspace.name, item.hit.inName ? query : '')"
-              ></span>
-              <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-              <span
-                class="sd-ws-path"
-                v-html="highlightHtml(item.hit.workspace.shortPath, item.hit.inPath ? query : '')"
-              ></span>
+              <Icon class="sd-icon" name="folder-closed" />
+              <span class="sd-text">
+                <span class="sd-line1">
+                  <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
+                  <span class="sd-title sd-ws-name" v-html="highlightHtml(item.hit.workspace.name, item.hit.inName ? query : '')"></span>
+                </span>
+                <span class="sd-line2 sd-ws-path">
+                  <!-- eslint-disable vue/no-v-html -- pathParts escapes the source before injecting <mark>. -->
+                  <span class="sd-path-head" v-html="pathParts(item.hit.workspace.shortPath, item.hit.inPath ? query : '').head"></span>
+                  <span class="sd-path-tail" v-html="pathParts(item.hit.workspace.shortPath, item.hit.inPath ? query : '').tail"></span>
+                  <!-- eslint-enable vue/no-v-html -->
+                </span>
+              </span>
             </button>
             <button
               v-else
               class="sd-row"
-              :class="{ on: i === selectedIndex, active: item.hit.session.id === activeId }"
+              :class="{ on: i === selectedIndex }"
               role="option"
               :aria-selected="i === selectedIndex"
               @click="openHit(item.hit.session.id)"
               @mousemove="selectedIndex = i"
             >
-              <span class="sd-line1">
-                <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-                <span class="sd-title" v-html="highlightHtml(item.hit.session.title, item.hit.inTitle ? query : '')"></span>
-                <span class="sd-time">{{ item.hit.session.time }}</span>
-              </span>
-              <span class="sd-line2">
-                <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-                <span
-                  class="sd-meta-ws"
-                  v-html="highlightHtml(item.hit.session.workspaceName ?? item.hit.session.workspaceId ?? '', item.hit.inWorkspace ? query : '')"
-                ></span>
-                <template v-if="item.hit.snippetText">
-                  <span class="sd-meta-sep" aria-hidden="true">·</span>
+              <Icon class="sd-icon" name="message" />
+              <span class="sd-text">
+                <span class="sd-line1">
                   <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-                  <span class="sd-meta-snippet" v-html="highlightHtml(item.hit.snippetText, query)"></span>
-                </template>
+                  <span class="sd-title" v-html="highlightHtml(item.hit.session.title, item.hit.inTitle ? query : '')"></span>
+                  <span class="sd-time">{{ item.hit.session.time }}</span>
+                </span>
+                <span class="sd-line2">
+                  <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
+                  <span
+                    class="sd-meta-ws"
+                    v-html="highlightHtml(item.hit.session.workspaceName ?? item.hit.session.workspaceId ?? '', item.hit.inWorkspace ? query : '')"
+                  ></span>
+                  <template v-if="item.hit.snippetText">
+                    <span class="sd-meta-sep" aria-hidden="true">｜</span>
+                    <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
+                    <span class="sd-meta-snippet" v-html="highlightHtml(item.hit.snippetText, query)"></span>
+                  </template>
+                </span>
               </span>
             </button>
           </template>
         </template>
         <div v-else class="sd-empty">
-          <EmptyState :title="query.trim() ? t('sidebar.searchNoResults') : t('sidebar.searchEmpty')">
-            <template #icon>
-              <Icon name="search" size="lg" />
-            </template>
-          </EmptyState>
+          <span class="sd-empty-well"><Icon name="search" /></span>
+          <span class="sd-empty-title">
+            {{ trimmedQuery ? t('sidebar.searchNoResultsFor', { query: trimmedQuery }) : t('sidebar.searchEmpty') }}
+          </span>
         </div>
       </div>
 
       <div class="sd-foot" aria-hidden="true">
-        <span class="sd-hint"><Kbd :keys="['arrowup', 'arrowdown']" />{{ t('sidebar.searchHintSelect') }}</span>
-        <span class="sd-dot">·</span>
+        <span class="sd-hint">
+          <span class="sd-keys"><Kbd :keys="['arrowup']" /><Kbd :keys="['arrowdown']" /></span>
+          {{ t('sidebar.searchHintSelect') }}
+        </span>
+        <span class="sd-hint">
+          <span class="sd-keys">
+            <Kbd v-if="query.length > 0" :keys="['tab']" />
+            <template v-else><Kbd :keys="['arrowleft']" /><Kbd :keys="['arrowright']" /></template>
+          </span>
+          {{ t('sidebar.searchHintSwitchType') }}
+        </span>
         <span class="sd-hint"><Kbd :keys="['enter']" />{{ t('sidebar.searchHintOpen') }}</span>
-        <span class="sd-dot">·</span>
         <span class="sd-hint"><Kbd :keys="['escape']" />{{ t('sidebar.searchHintClose') }}</span>
       </div>
     </div>
@@ -282,84 +396,132 @@ onMounted(() => {
 </template>
 
 <style scoped>
-
-.sd-search {
-  position: relative;
-  margin: 0 22px;
-  padding-bottom: var(--space-1);
-}
-.sd-search :deep(.ui-input) { padding-right: 30px; }
-
-.search-clear {
-  position: absolute;
-  top: 0;
-  bottom: var(--space-1);
-  right: var(--space-2);
-  margin-block: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-hover);
-  color: var(--color-text-faint);
-  cursor: pointer;
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease-out), visibility var(--duration-fast),
-    background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.search-clear.is-on { visibility: visible; opacity: 1; }
-.search-clear:hover { background: var(--color-selected); color: var(--color-text-muted); }
-.search-clear:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-@media (prefers-reduced-motion: reduce) {
-  .search-clear { transition: none; }
-}
-
+/*
+ * Global search (Figma 10 · 搜索 2.0).
+ * Alignment lines: icons / group labels / keycaps at x16, text at x40.
+ */
 .sd-body {
-  height: 100%;
-  min-height: 0;
+  --sd-lh-b2: calc(20px + var(--ui-shift));
+  --sd-lh-c1: calc(18px + var(--ui-shift));
+  --sd-ic: calc(18px + var(--ui-shift));
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding-top: 4px;
-}
-.sd-list {
-  flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-1) var(--space-2);
-  --sd-gutter: var(--p-ic-md);
-  --sd-gap: var(--space-2);
-}
-.sd-section {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3) var(--space-1);
+  /* Dialog grows with its content up to 520 (about 7.5 rows), then only the list scrolls. */
+  max-height: calc(min(520px, 100vh - var(--space-8) * 2) - 1px);
   font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-section-label);
-  text-transform: uppercase;
-  color: var(--color-text-faint);
-  user-select: none;
-}
-.sd-section-count { font-weight: var(--weight-regular); }
-.sd-section:first-child { padding-top: var(--space-1); }
-.sd-section:not(:first-child) {
-  margin-top: var(--space-1);
-  border-top: var(--p-hairline) solid var(--color-line);
 }
 
-.sd-row {
+/* ── Search row: 48 = IconButton 26 + 11 above/below ── */
+.sd-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: 48px;
+  padding: 0 11px 0 var(--space-4);
+}
+
+/* ── Type filter: 36 = 0 + tab 26 + 10, tucked under the search row; tab fill starts at x16 ── */
+.sd-filter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-4) calc(var(--space-2) + var(--space-05));
+  border-bottom: var(--p-hairline) solid var(--color-line);
+}
+.sd-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.sd-tab {
+  flex: none;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--sd-lh-c1);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.sd-tab:hover { background: var(--color-hover); }
+.sd-tab.on {
+  background: var(--color-fill-2);
+  color: var(--color-text);
+}
+.sd-count {
+  flex: none;
+  font-size: var(--text-xs);
+  line-height: var(--sd-lh-c1);
+  color: var(--color-text-faint);
+  white-space: nowrap;
+}
+.sd-search-icon {
+  flex: none;
+  width: var(--sd-ic);
+  height: var(--sd-ic);
+  color: var(--color-text-faint);
+}
+.sd-search :deep(.ui-input) {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  font-size: var(--text-base);
+  line-height: var(--sd-lh-b2);
+  color: var(--color-text);
+}
+.sd-search :deep(.ui-input::placeholder) { color: var(--color-text-faint); }
+.sd-search-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.sd-search-actions :deep(svg) { width: 18px; height: 18px; }
+.sd-clear { color: var(--color-text-faint); }
+.sd-clear:hover { background: var(--color-hover); color: var(--color-text-muted); }
+.sd-close { color: var(--color-text); }
+.sd-close:hover { background: var(--color-hover); color: var(--color-text); }
+
+/* ── Results ── */
+.sd-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding: var(--space-2);
+}
+.sd-section {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 5px var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--sd-lh-c1);
+  color: var(--color-text-faint);
+  user-select: none;
+}
+.sd-section-label { flex: 1; min-width: 0; }
+.sd-section-count { flex: none; }
+/* Groups sit 8 apart: 2 (row gap) + 6. */
+.sd-section:not(:first-child) { margin-top: var(--space-1-5); }
+
+.sd-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1-5) var(--space-2);
   border: none;
   border-radius: var(--radius-md);
   background: none;
@@ -368,136 +530,151 @@ onMounted(() => {
   font-family: var(--font-ui);
   color: var(--color-text);
 }
-.sd-row:hover {
-  background: var(--color-hover);
-}
+/* Hover moves the selection, so both states share one fill (F1). */
 .sd-row.on,
 .sd-row:focus-visible {
   outline: none;
-  background: var(--color-selected);
+  background: var(--color-hover);
 }
-.sd-row.active .sd-title {
-  color: var(--color-accent-hover);
-}
-
-.sd-row-ws {
-  flex-direction: row;
-  align-items: center;
-  gap: var(--sd-gap);
-}
-.sd-folder {
+.sd-icon {
   flex: none;
-  width: var(--sd-gutter);
-  color: var(--color-text-muted);
-}
-.sd-ws-name {
-  flex: none;
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-base);
+  width: var(--sd-ic);
+  height: var(--sd-ic);
   color: var(--color-text);
 }
-.sd-ws-path {
+.sd-text {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
+  display: flex;
+  flex-direction: column;
 }
-
 .sd-line1,
 .sd-line2 {
-  padding-left: calc(var(--sd-gutter) + var(--sd-gap));
-}
-.sd-line1 {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  white-space: nowrap;
 }
 .sd-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--text-base);
+  line-height: var(--sd-lh-b2);
   color: var(--color-text);
 }
 .sd-time {
   flex: none;
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--sd-lh-c1);
   color: var(--color-text-faint);
 }
 .sd-line2 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
+  gap: 0;
   font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  line-height: var(--sd-lh-c1);
+  color: var(--color-text-faint);
 }
 .sd-meta-ws {
   flex: none;
   max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.sd-meta-sep { color: var(--color-text-faint); }
+.sd-meta-sep { flex: none; }
 .sd-meta-snippet {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+/* Path: middle ellipsis — head shrinks, last folder stays. */
+.sd-path-head {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sd-path-tail {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.sd-title :deep(mark),
-.sd-ws-name :deep(mark) {
-  background: var(--color-accent-soft);
-  color: inherit;
-  font-weight: var(--weight-semibold);
-  border-radius: var(--radius-xs);
-  padding: 0 1px;
-}
-.sd-line2 :deep(mark),
-.sd-ws-path :deep(mark) {
-  background: var(--color-accent-soft);
-  color: var(--color-text);
-  font-weight: var(--weight-medium);
-  border-radius: var(--radius-xs);
-  padding: 0 1px;
+/* Match highlight: accent text, no background. */
+.sd-row :deep(mark) {
+  background: none;
+  color: var(--color-accent);
 }
 
+/* ── Empty ── */
 .sd-empty {
-  height: 100%;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-8) var(--space-4);
+}
+.sd-empty-well {
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
+}
+.sd-empty-well :deep(svg) { width: 16px; height: 16px; }
+.sd-empty-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-base);
+  line-height: var(--sd-lh-b2);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
 }
 
+/* ── Footer: 36 = 9 + keycap 18 + 9 ── */
 .sd-foot {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-4);
+  gap: var(--space-4);
+  padding: 9px var(--space-4);
   border-top: var(--p-hairline) solid var(--color-line);
-  font-family: var(--font-ui);
   font-size: var(--text-xs);
+  line-height: var(--sd-lh-c1);
   color: var(--color-text-faint);
 }
-.sd-hint {
+.sd-hint,
+.sd-keys {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
 }
-.sd-dot { margin: 0 var(--space-1); }
+/* Keycap symbols are Secondary; the hint labels stay Tertiary. */
+.sd-foot :deep(.ui-kbd) {
+  color: var(--color-text-muted);
+}
+</style>
+
+<style>
+/*
+ * The panel is teleported, so this block is unscoped. Pin the top edge where a
+ * full-height (520) dialog would sit, so results changing the height only
+ * move the bottom edge instead of re-centering the whole dialog.
+ */
+@media (min-width: 641px) {
+  .ui-dialog.sd-dialog {
+    align-self: flex-start;
+    margin-top: calc((100vh - min(520px, 100vh - var(--space-8) * 2)) / 2 - var(--space-6));
+  }
+}
 </style>
