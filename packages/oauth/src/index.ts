@@ -5,8 +5,21 @@ export {
   OAuthConnectionError,
   OAuthError,
   OAuthUnauthorizedError,
+  OAuthWorkspaceSwitchError,
   RetryableRefreshError,
 } from './errors';
+export type { OAuthWorkspaceSwitchErrorOptions } from './errors';
+
+export {
+  BUSINESS_MEMBERSHIP_REVOKED_CODES,
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+  BUSINESS_WORKSPACE_DISABLED_MESSAGE,
+  BusinessMembershipRevokedError,
+  describeManagedOAuthFailure,
+  isBusinessMembershipRevokedCode,
+} from './business-membership';
+export type { BusinessMembershipRevokedCode, ManagedOAuthFailureInfo } from './business-membership';
 
 export type {
   DeviceAuthorization,
@@ -22,7 +35,13 @@ export type { TokenStorage } from './storage';
 export { FileTokenStorage } from './storage';
 
 export type { DevicePollResult, RefreshOptions } from './oauth';
-export { pollDeviceToken, refreshAccessToken, requestDeviceAuthorization } from './oauth';
+export {
+  pollDeviceToken,
+  refreshAccessToken,
+  requestDeviceAuthorization,
+  switchWorkspaceToken,
+  WORKSPACE_SWITCH_GRANT_TYPE,
+} from './oauth';
 
 export type { LoginOptions, OAuthManagerOptions, OAuthRefreshOutcome } from './oauth-manager';
 export { OAuthManager, defaultRefreshThreshold, newInstanceId } from './oauth-manager';
@@ -34,7 +53,6 @@ export {
   createKimiDeviceId,
   createKimiUserAgent,
   KIMI_CODE_CUSTOM_HEADERS_ENV,
-  KIMI_CODE_PLATFORM,
   parseKimiCodeCustomHeaders,
   readKimiDeviceId,
   replaceUserAgentProduct,
@@ -136,7 +154,6 @@ export {
   boosterWalletInfoSchema,
   fetchManagedUsage,
   formatDuration,
-  isManagedKimiCode,
   isManagedKimiCodeBaseUrl,
   kimiCodeBaseUrl,
   kimiCodeUsageUrl,
@@ -163,8 +180,16 @@ export type {
   FetchChatTitleResult,
 } from './managed-tools';
 
-export { fetchSubmitFeedback, fetchUpdateFeedback, kimiCodeFeedbackUrl } from './managed-feedback';
+export {
+  FEEDBACK_PRESIGN_TIMEOUT_MS,
+  FEEDBACK_REQUEST_TIMEOUT_MS,
+  feedbackActionUrl,
+  fetchSubmitFeedback,
+  fetchUpdateFeedback,
+  kimiCodeFeedbackUrl,
+} from './managed-feedback';
 export type {
+  FeedbackAction,
   FetchSubmitFeedbackError,
   FetchSubmitFeedbackOk,
   FetchSubmitFeedbackResult,
@@ -173,6 +198,7 @@ export type {
 } from './managed-feedback';
 
 export {
+  FEEDBACK_COMPLETE_TIMEOUT_MS,
   fetchCompleteFeedbackUpload,
   fetchCreateFeedbackUploadUrl,
   kimiCodeFeedbackUploadCompleteUrl,
@@ -196,7 +222,6 @@ export {
   isOpenPlatformId,
   OPEN_PLATFORMS,
   OpenPlatformApiError,
-  removeOpenPlatformConfig,
 } from './open-platform';
 export type {
   ApplyOpenPlatformResult,
@@ -239,6 +264,28 @@ export type {
   ProviderCredentialView,
 } from './provider-credential';
 
+export {
+  activeBusinessWorkspaceName,
+  buildManagedAccountProfile,
+  fetchManagedAccountProfile,
+  fetchManagedWorkspaces,
+  formatBusinessWorkspaceName,
+  kimiCodeWorkspacesUrl,
+  parseManagedWorkspacesPayload,
+  UNNAMED_BUSINESS_WORKSPACE_NAME,
+} from './managed-workspaces';
+export type {
+  FetchManagedAccountProfileOk,
+  FetchManagedWorkspacesError,
+  FetchManagedWorkspacesOk,
+  ManagedAccountProfile,
+  ManagedAccountProfileResult,
+  ManagedEndpointFetchOptions,
+  ManagedWorkspace,
+  ManagedWorkspacesResult,
+  WorkspaceTarget,
+} from './managed-workspaces';
+
 export { KimiOAuthToolkit, resolveKimiTokenStorageName } from './toolkit';
 export type {
   AuthManagedUsageResult,
@@ -251,6 +298,8 @@ export type {
   KimiOAuthLogoutResult,
   KimiOAuthTokenRef,
   KimiOAuthToolkitOptions,
+  KimiOAuthWorkspaceOptions,
+  KimiOAuthWorkspaceSwitchResult,
 } from './toolkit';
 
 export { refreshProviderModels } from './refreshProviderModels';

@@ -150,7 +150,7 @@ describe('DaemonKimiWebApi.updateProvider', () => {
       defaultModel: 'gpt-4.1',
       models: [
         { model: 'gpt-4.1', maxContextSize: 1047576, displayName: 'GPT-4.1', maxOutputSize: 32768 },
-        { model: 'gpt-4.1-mini', maxContextSize: 1047576 },
+        { model: 'gpt-4.1-mini', maxContextSize: 1047576, protocol: 'openai_responses' },
       ],
     });
 
@@ -164,7 +164,7 @@ describe('DaemonKimiWebApi.updateProvider', () => {
       default_model: 'gpt-4.1',
       models: [
         { model: 'gpt-4.1', max_context_size: 1047576, display_name: 'GPT-4.1', max_output_size: 32768 },
-        { model: 'gpt-4.1-mini', max_context_size: 1047576 },
+        { model: 'gpt-4.1-mini', max_context_size: 1047576, protocol: 'openai_responses' },
       ],
     });
     expect(result).toEqual({
@@ -411,6 +411,96 @@ describe('DaemonKimiWebApi.importCatalogProvider', () => {
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(JSON.parse(init.body as string)).toEqual({ catalog_id: 'openai' });
+  });
+});
+
+describe('DaemonKimiWebApi.fetchProviderModels', () => {
+  it('POSTs the snake_case body with the daemon bearer token and keeps the key out of traces', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      envelope({
+        ok: true,
+        models: [{ id: 'example-pro', owned_by: 'acme' }, { id: 'example-lite' }],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const restRequest = vi.fn();
+    const api = new DaemonKimiWebApi({
+      origin: 'http://test.local',
+      identity,
+      credentialStore: { getToken: () => 'daemon-token' },
+      tracer: { restRequest },
+    });
+
+    const result = await api.fetchProviderModels({
+      type: 'openai',
+      baseUrl: 'http://127.0.0.1:11434',
+      apiKey: 'sk-trace-secret',
+      providerId: 'local-llm',
+      headers: { 'X-Org': 'acme' },
+      timeoutMs: 12_000,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/providers:fetch_models');
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer daemon-token');
+    expect(JSON.parse(init.body as string)).toEqual({
+      type: 'openai',
+      base_url: 'http://127.0.0.1:11434',
+      api_key: 'sk-trace-secret',
+      provider_id: 'local-llm',
+      headers: { 'X-Org': 'acme' },
+      timeout_ms: 12_000,
+    });
+    expect(restRequest.mock.calls[0]?.[0]?.body).toBeUndefined();
+    expect(JSON.stringify(restRequest.mock.calls)).not.toContain('sk-trace-secret');
+    expect(result).toEqual({
+      ok: true,
+      models: [{ id: 'example-pro', ownedBy: 'acme' }, { id: 'example-lite' }],
+    });
+  });
+
+  it('omits blank api_key and maps wire error kinds to app kinds', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        envelope({ ok: false, kind: 'not_found', status: 404, detail: 'tried /v1/models' }),
+      )
+      .mockResolvedValueOnce(
+        envelope({ ok: false, kind: 'too_large', status: 200, detail: 'over limit' }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = makeApi();
+
+    const notFound = await api.fetchProviderModels({
+      type: 'openai',
+      baseUrl: 'https://api.example.com',
+      apiKey: '   ',
+      providerId: 'saved',
+    });
+    const tooLarge = await api.fetchProviderModels({
+      type: 'openai',
+      baseUrl: 'https://api.example.com',
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      type: 'openai',
+      base_url: 'https://api.example.com',
+      provider_id: 'saved',
+    });
+    expect(notFound).toEqual({
+      ok: false,
+      kind: 'notFound',
+      status: 404,
+      detail: 'tried /v1/models',
+    });
+    expect(tooLarge).toEqual({
+      ok: false,
+      kind: 'tooLarge',
+      status: 200,
+      detail: 'over limit',
+    });
   });
 });
 

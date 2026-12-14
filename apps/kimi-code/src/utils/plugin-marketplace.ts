@@ -7,7 +7,7 @@ import {
   withLatestVersions,
   type PluginMarketplace,
   type PluginMarketplaceEntry,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
@@ -29,7 +29,7 @@ export {
   type PluginMarketplaceEntry,
   type PluginMarketplaceTier,
   type MarketplaceUpdateStatus,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 export interface LoadPluginMarketplaceOptions {
   readonly workDir: string;

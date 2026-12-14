@@ -28,14 +28,14 @@ scenario(
     await product.expectReply('Still the same workspace.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
+    expect(requests, '前提：加目录前后及重启后共三次主通道请求').toHaveLength(3);
     const announced = requests.map((request) => ADDED.test(request.remindersSinceReply.join('\n')));
-    expect(announced[0]).toBe(false);
-    expect(announced.slice(1)).toContain(true);
-    expect(requests.map((request) => request.view.system)).toEqual(requests.map(() => requests[0]?.view.system));
-    expect(requests.map((request) => request.tools)).toEqual(requests.map(() => requests[0]?.tools));
+    expect(announced[0], '添加前，模型没有收到新增目录提醒').toBe(false);
+    expect(announced.slice(1), '添加后，模型收到 docs 目录加入工作区的提醒').toContain(true);
+    expect(requests.map((request) => request.view.system), '加目录及重启都不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
+    expect(requests.map((request) => request.tools), '加目录及重启都不改工具列表').toEqual(requests.map(() => requests[0]?.tools));
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.map((entry) => entry.baseline)).toEqual([undefined, main[0]?.request, main[1]?.request]);
-    expect(main.every((entry) => entry.break === undefined)).toBe(true);
+    expect(main.map((entry) => entry.baseline), '加目录及重启后，主通道逐次接续缓存前缀').toEqual([undefined, main[0]?.request, main[1]?.request]);
+    expect(main.every((entry) => entry.break === undefined), '加目录及重启都没有打断提示词缓存').toBe(true);
   },
 );

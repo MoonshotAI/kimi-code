@@ -13,7 +13,6 @@ export interface TranscriptScrollBindingOptions {
   loadingMore: Readonly<Ref<boolean>>;
   conversationTocItems: Readonly<Ref<readonly { id: string }[]>>;
   loadOlderMessages: (sessionId: string) => Promise<unknown>;
-  syncWideTableToc: () => void;
   keyScrollBlocked: (event: KeyboardEvent) => boolean;
 }
 
@@ -58,7 +57,6 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
     loadingMore,
     conversationTocItems,
     loadOlderMessages,
-    syncWideTableToc,
     keyScrollBlocked,
   } = options;
 
@@ -89,8 +87,6 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
   function bindChatPane(el: Element | ComponentPublicInstance | null): void {
     const node = toHtmlEl(el);
     if (node === scroll.scroller.value) return;
-    scroll.scroller.value?.removeEventListener('kimi-table-layout', syncWideTableToc);
-    node?.addEventListener('kimi-table-layout', syncWideTableToc);
     scroll.bindScroller(node);
   }
 
@@ -130,8 +126,6 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
       loadingOlder.delete(sid);
     }
   }
-
-  watch(() => [sessionId(), turns.value.length], () => syncWideTableToc(), { flush: 'post' });
 
   return {
     panesRef: scroll.scroller,

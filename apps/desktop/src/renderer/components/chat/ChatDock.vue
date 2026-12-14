@@ -12,6 +12,7 @@ import { Composer, type ComposerEmits } from '@moonshot-ai/app-components';
 import { GoalPanel } from '@moonshot-ai/app-components';
 import { PlanPanel } from '@moonshot-ai/app-components';
 import { QuestionCard } from '@moonshot-ai/app-components';
+import { CreateDecisionCard, useCreateCardActions } from '@moonshot-ai/app-components';
 import ApprovalCard from './ApprovalCard.vue';
 import { TasksPane } from '@moonshot-ai/app-components';
 import { SubagentGrid } from '@moonshot-ai/app-components';
@@ -77,7 +78,7 @@ watch(() => props.dockPanel, (panel) => {
 const planMode = client.planMode;
 const planArmed = client.planArmed;
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
   () =>
     panelApi?.isExpanded() === true &&
@@ -87,6 +88,8 @@ const focusComposer = computed(
 const panelExpanded = computed(() => panelApi?.isExpanded() === true);
 const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
 const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
+const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
+const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null);
 
 const goalStatusLabel = computed(() => {
   switch (goal.value?.status) {
@@ -218,7 +221,7 @@ function addFiles(files: File[]): boolean {
 }
 
 function hasInsertableComposer(): boolean {
-  return composerRef.value !== null && !hasPendingCard.value;
+  return composerRef.value !== null && !composerHidden.value;
 }
 
 function loadAttachmentsForEdit(atts: TurnAttachment[]): void {
@@ -308,8 +311,8 @@ watch(
   },
 );
 
-watch(hasPendingCard, (pending) => {
-  if (pending) composerRef.value?.closeOverlays?.();
+watch(composerHidden, (hidden) => {
+  if (hidden) composerRef.value?.closeOverlays?.();
 });
 
 let dockResizeObserver: ResizeObserver | null = null;
@@ -682,8 +685,14 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
     </Teleport>
     <slot name="notice" />
     <Teleport :to="pfcHost" :disabled="!focusComposer || pfcHost === null">
+      <CreateDecisionCard
+        v-if="!hasPendingCard && worktreeCard"
+        :view="worktreeCard"
+        :busy-action="worktreeBusyAction"
+        @action="runWorktreeAction"
+      />
       <Composer
-        :style="hasPendingCard ? { display: 'none' } : undefined"
+        :style="composerHidden ? { display: 'none' } : undefined"
         :status-note="props.statusNote"
         :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
         :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
@@ -725,7 +734,13 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   z-index: var(--z-sticky);
 }
 .chat-dock.has-popup { z-index: var(--z-dropdown); }
-.chat-dock.align-center { margin-left: auto; margin-right: auto; }
+.chat-dock.align-center {
+  --dock-inline-left: calc(16px + var(--transcript-gutter, 0px));
+  --dock-inline-right: calc(16px + var(--transcript-gutter, 0px));
+  max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));
+  margin-left: auto;
+  margin-right: auto;
+}
 .chat-dock.align-left { margin-left: 0; margin-right: auto; }
 .chat-dock.align-mobile { max-width: none; }
 
@@ -860,6 +875,9 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 }
 .dock-workbar ~ :deep(.composer) {
   padding-top: var(--space-1);
+}
+.dock-workbar ~ :deep(.composer:has(.composer-tip)) {
+  padding-top: var(--space-2);
 }
 .dock-workbar :deep(.ui-pill) {
   position: relative;

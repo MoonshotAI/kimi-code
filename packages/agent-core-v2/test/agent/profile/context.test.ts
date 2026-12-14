@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'pathe';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -8,7 +9,6 @@ import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import {
   extractAgentsMdPathsFromSystemPrompt,
-  loadAgentsMd,
   loadAgentsMdDetailed,
   prepareSystemPromptContext,
 } from '#/agent/profile/context';
@@ -35,7 +35,7 @@ afterEach(async () => {
   await Promise.all(extraDirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe('loadAgentsMd user-level discovery', () => {
+describe('loadAgentsMdDetailed user-level discovery', () => {
   it('loads user-level branded and generic files before project-level', async () => {
     await mkdir(join(homeDir, '.kimi-code'), { recursive: true });
     await writeFile(join(homeDir, '.kimi-code', 'AGENTS.md'), 'user branded', 'utf-8');
@@ -43,7 +43,7 @@ describe('loadAgentsMd user-level discovery', () => {
     await writeFile(join(homeDir, '.agents', 'AGENTS.md'), 'user generic', 'utf-8');
     await writeFile(join(workDir, 'AGENTS.md'), 'project instructions', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('user branded');
     expect(result).toContain('user generic');
@@ -56,7 +56,7 @@ describe('loadAgentsMd user-level discovery', () => {
     await mkdir(join(homeDir, '.agents'), { recursive: true });
     await writeFile(join(homeDir, '.agents', 'AGENTS.md'), 'dot-agents generic', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('dot-agents generic');
   });
@@ -64,23 +64,23 @@ describe('loadAgentsMd user-level discovery', () => {
   it('falls back to project-level only when no user-level files exist', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'project only', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('project only');
-    expect(result).not.toContain(homeDir);
+    expect(result).not.toContain(slashPathOf(homeDir));
   });
 
   it('does not load the same file twice when the work dir is the home dir', async () => {
     await mkdir(join(homeDir, '.kimi-code'), { recursive: true });
     await writeFile(join(homeDir, '.kimi-code', 'AGENTS.md'), 'home branded', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, homeDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, homeDir)).content;
 
     expect(result.split('home branded').length - 1).toBe(1);
   });
 });
 
-describe('loadAgentsMd symlinked files', () => {
+describe('loadAgentsMdDetailed symlinked files', () => {
   it('follows symlinks when loading user-level and project-level AGENTS.md', async () => {
     const targetDir = await mkdtemp(join(tmpdir(), 'kimi-agents-target-'));
     extraDirs.push(targetDir);
@@ -93,14 +93,14 @@ describe('loadAgentsMd symlinked files', () => {
     await symlink(brandTarget, join(homeDir, '.kimi-code', 'AGENTS.md'));
     await symlink(projectTarget, join(workDir, 'AGENTS.md'));
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('brand via symlink');
     expect(result).toContain('project via symlink');
   });
 });
 
-describe('loadAgentsMd unreadable paths', () => {
+describe('loadAgentsMdDetailed unreadable paths', () => {
   it('warns when an instruction file exists but is a dangling symlink', async () => {
     const brandHome = await mkdtemp(join(tmpdir(), 'kimi-agents-brand-'));
     extraDirs.push(brandHome);
@@ -114,7 +114,7 @@ describe('loadAgentsMd unreadable paths', () => {
   });
 });
 
-describe('loadAgentsMd brand home (KIMI_CODE_HOME)', () => {
+describe('loadAgentsMdDetailed brand home (KIMI_CODE_HOME)', () => {
   let brandHome: string;
 
   beforeEach(async () => {
@@ -130,7 +130,7 @@ describe('loadAgentsMd brand home (KIMI_CODE_HOME)', () => {
     await mkdir(join(homeDir, '.agents'), { recursive: true });
     await writeFile(join(homeDir, '.agents', 'AGENTS.md'), 'real home generic', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir, brandHome);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir, brandHome)).content;
 
     expect(result).toContain('brand home instructions');
     expect(result).toContain('real home generic');
@@ -141,7 +141,7 @@ describe('loadAgentsMd brand home (KIMI_CODE_HOME)', () => {
     await mkdir(join(homeDir, '.kimi-code'), { recursive: true });
     await writeFile(join(homeDir, '.kimi-code', 'AGENTS.md'), 'stale real-home brand', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir, brandHome);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir, brandHome)).content;
 
     expect(result).toContain('brand wins');
     expect(result).not.toContain('stale real-home brand');
@@ -151,13 +151,13 @@ describe('loadAgentsMd brand home (KIMI_CODE_HOME)', () => {
     await mkdir(join(homeDir, '.kimi-code'), { recursive: true });
     await writeFile(join(homeDir, '.kimi-code', 'AGENTS.md'), 'fallback branded', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('fallback branded');
   });
 });
 
-describe('loadAgentsMd nested project hierarchy', () => {
+describe('loadAgentsMdDetailed nested project hierarchy', () => {
   it('loads AGENTS.md from the project root down to the cwd in root→leaf order', async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'kimi-agents-project-'));
     extraDirs.push(projectRoot);
@@ -168,7 +168,7 @@ describe('loadAgentsMd nested project hierarchy', () => {
     await writeFile(join(projectRoot, 'packages', 'AGENTS.md'), 'packages instructions', 'utf-8');
     await writeFile(join(leaf, 'AGENTS.md'), 'leaf instructions', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, leaf);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, leaf)).content;
 
     expect(result).toContain('root instructions');
     expect(result).toContain('packages instructions');
@@ -178,12 +178,12 @@ describe('loadAgentsMd nested project hierarchy', () => {
   });
 });
 
-describe('loadAgentsMd oversized content', () => {
+describe('loadAgentsMdDetailed oversized content', () => {
   it('keeps the full content when AGENTS.md exceeds the recommended size', async () => {
     const largeContent = 'x'.repeat(40 * 1024);
     await writeFile(join(workDir, 'AGENTS.md'), largeContent, 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain(largeContent);
     expect(result).not.toContain('truncated or omitted');
@@ -306,5 +306,125 @@ describe('loadAgentsMdDetailed discovered paths', () => {
     const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
 
     expect(result.agentsMdPaths).toEqual([normalize(join(workDir, 'AGENTS.md'))]);
+  });
+});
+
+describe('prepareSystemPromptContext directory listing', () => {
+  it('keeps VCS metadata and node_modules collapsed to one line and omits .DS_Store in the working directory listing', async () => {
+    for (const vcsDir of ['.git', '.hg', '.svn', '.jj', '.bzr', '.sl']) {
+      await mkdir(join(workDir, vcsDir, 'metadata'), { recursive: true });
+    }
+    await mkdir(join(workDir, 'node_modules', 'typescript', 'lib'), { recursive: true });
+    await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
+    await mkdir(join(workDir, '.github', 'workflows'), { recursive: true });
+    await mkdir(join(workDir, '.agents', 'skills'), { recursive: true });
+    await mkdir(join(workDir, 'src', 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
+    await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
+    await writeFile(join(workDir, '.gitignore'), 'node_modules/\n', 'utf-8');
+    await writeFile(join(workDir, 'package.json'), '{}\n', 'utf-8');
+    await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toBe(
+      [
+        '├── .agents/',
+        '├── .bzr/',
+        '├── .git/',
+        '├── .github/',
+        '├── .hg/',
+        '├── .jj/',
+        '├── .sl/',
+        '├── .svn/',
+        '├── node_modules/',
+        '├── src/',
+        '│   ├── node_modules/',
+        '│   └── index.ts',
+        '├── .gitignore',
+        '└── package.json',
+      ].join('\n'),
+    );
+    expect(result.cwdListing).not.toContain('metadata/');
+    expect(result.cwdListing).not.toContain('.bin/');
+    expect(result.cwdListing).not.toContain('typescript/');
+    expect(result.cwdListing).not.toContain('workflows/');
+    expect(result.cwdListing).not.toContain('.DS_Store');
+  });
+
+  it('lists gitdir files and symlinked node_modules without expanding them', async () => {
+    const storeDir = await mkdtemp(join(tmpdir(), 'kimi-agents-store-'));
+    extraDirs.push(storeDir);
+    await mkdir(join(storeDir, 'worktrees', 'example'), { recursive: true });
+    await writeFile(
+      join(workDir, '.git'),
+      `gitdir: ${join(storeDir, 'worktrees', 'example')}\n`,
+      'utf-8',
+    );
+    await symlink(storeDir, join(workDir, 'node_modules'));
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'app.ts'), 'export {};\n', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toBe(
+      ['├── src/', '│   └── app.ts', '├── .git', '└── node_modules'].join('\n'),
+    );
+    expect(result.cwdListing).not.toContain('worktrees');
+  });
+
+  it('counts collapsed directories without counting .DS_Store when the directory listing is truncated', async () => {
+    await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
+    await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
+    await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
+    for (let i = 1; i <= 31; i++) {
+      await writeFile(join(workDir, `file-${String(i).padStart(2, '0')}.txt`), 'x', 'utf-8');
+    }
+    for (let i = 1; i <= 10; i++) {
+      await writeFile(join(workDir, 'src', `part-${String(i).padStart(2, '0')}.ts`), 'x', 'utf-8');
+    }
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toContain('├── .git/\n├── node_modules/\n');
+    expect(result.cwdListing).toContain('│   └── part-10.ts\n');
+    expect(result.cwdListing).toContain('└── ... and 4 more entries');
+    expect(result.cwdListing).not.toContain('objects/');
+    expect(result.cwdListing).not.toContain('.bin/');
+    expect(result.cwdListing).not.toContain('.DS_Store');
+  });
+
+  it('collapses VCS metadata and node_modules and omits .DS_Store in additional directories while expanding other hidden directories', async () => {
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-agents-extra-listing-'));
+    extraDirs.push(extraDir);
+    await mkdir(join(extraDir, '.git', 'objects'), { recursive: true });
+    await mkdir(join(extraDir, 'node_modules', 'pkg'), { recursive: true });
+    await mkdir(join(extraDir, '.github', 'workflows'), { recursive: true });
+    await mkdir(join(extraDir, 'lib', 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(join(extraDir, 'lib', 'util.ts'), 'export {};\n', 'utf-8');
+    await writeFile(join(extraDir, 'lib', '.DS_Store'), '', 'utf-8');
+    await writeFile(join(extraDir, '.DS_Store'), '', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir, undefined, {
+      additionalDirs: [extraDir],
+    });
+
+    expect(result.additionalDirsInfo).toBe(
+      [
+        `### ${extraDir}`,
+        '├── .git/',
+        '├── .github/',
+        '│   └── workflows/',
+        '├── lib/',
+        '│   ├── node_modules/',
+        '│   └── util.ts',
+        '└── node_modules/',
+      ].join('\n'),
+    );
+    expect(result.additionalDirsInfo).not.toContain('objects/');
+    expect(result.additionalDirsInfo).not.toContain('pkg/');
+    expect(result.additionalDirsInfo).not.toContain('.DS_Store');
   });
 });

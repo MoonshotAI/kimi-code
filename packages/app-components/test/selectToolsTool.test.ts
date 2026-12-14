@@ -22,7 +22,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function tool(over: Partial<ToolCall> = {}, names = ['mcp__demo__alpha']): ToolCall {

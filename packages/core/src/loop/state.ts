@@ -1,5 +1,6 @@
 import { annotateBundledSkillParts, type UserPromptOrigin } from '#/llm/origin';
 import type { Message, ToolCall, ToolMessage, UserMessage } from '#/llm/message';
+import type { LoopHoldKind } from './contract/hold';
 import type { Inbox } from './contract/inbox';
 import type { LoopProfile } from './contract/profile';
 import type { LoopRecordState } from './record';
@@ -14,6 +15,10 @@ export interface LoopState {
   readonly status: 'idle' | 'running' | 'interrupted';
   readonly held: boolean;
   readonly resetting: boolean;
+  readonly hold: LoopHoldKind | undefined;
+  readonly gated: boolean;
+  readonly quiescing: boolean;
+  readonly hasPendingWork: boolean;
   readonly inbox: Readonly<Inbox>;
   readonly profile: LoopProfile;
   readonly messages: readonly Message[];
@@ -21,6 +26,7 @@ export interface LoopState {
   readonly turn?: LoopTurn;
   readonly calls: readonly LoopToolCall[];
   readonly completionPending: boolean;
+  readonly danglingToolCallIds: ReadonlySet<string>;
 }
 
 export function canContinue(messages: readonly Message[]): boolean {

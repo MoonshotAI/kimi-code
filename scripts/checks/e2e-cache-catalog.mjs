@@ -5,6 +5,9 @@ import { join, resolve } from 'node:path';
 
 import { parse } from 'yaml';
 
+import { findSources, isProductCode, sourceKey } from './e2e-cache-sources.mjs';
+import { trackedFiles } from './ratchet.mjs';
+
 const ROOT = resolve(import.meta.dirname, '../..');
 const CATALOG_FILE = 'tests/e2e/scenarios/cache/catalog.yaml';
 const CACHE_SCENARIOS = 'tests/e2e/scenarios/cache/';
@@ -17,12 +20,18 @@ const KINDS = {
   engine: { where: (test) => /^packages\/[^/]+\/test\//.test(test), place: 'a package test in packages/<name>/test/' },
 };
 const ID = /^[A-F][0-9]+$/;
+const SOURCE_KINDS = ['resolver', 'recovery', 'rebuild', 'record', 'command', 'config'];
+const SOURCE_FIELDS = ['kind', 'name', 'file', 'affects', 'entries', 'gap', 'reason'];
+const EFFECTS = ['request', 'nothing'];
 
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
 
 export function readCatalog(text) {
-  const entries = parse(text)?.entries;
-  return Array.isArray(entries) ? { entries, problems: [] } : { entries: [], problems: [`${CATALOG_FILE} must have an entries list`] };
+  const { entries, sources } = parse(text) ?? {};
+  const problems = [];
+  if (!Array.isArray(entries)) problems.push(`${CATALOG_FILE} must have an entries list`);
+  if (!Array.isArray(sources)) problems.push(`${CATALOG_FILE} must have a sources list`);
+  return { entries: Array.isArray(entries) ? entries : [], sources: Array.isArray(sources) ? sources : [], problems };
 }
 
 function entryProblems(entry, index, readText) {
@@ -80,6 +89,51 @@ export function catalogProblems({ entries, scenarios, readText }) {
   return problems;
 }
 
+function sourceFieldProblems(source, key, ids) {
+  const problems = Object.keys(source ?? {})
+    .filter((field) => !SOURCE_FIELDS.includes(field))
+    .map((field) => `${key}: unknown field ${field}; a source takes ${SOURCE_FIELDS.join(', ')}`);
+  if (!SOURCE_KINDS.includes(source?.kind)) problems.push(`${key}: kind must be one of ${SOURCE_KINDS.join(', ')}`);
+  if (!filled(source?.name)) problems.push(`${key}: name must say which ${source?.kind ?? 'source'} it is`);
+  if (source?.kind === 'rebuild' && !filled(source.file)) problems.push(`${key}: a rebuild needs the file of its call site`);
+  if (source?.kind !== 'rebuild' && source?.file !== undefined) problems.push(`${key}: only a rebuild takes a file`);
+  const entries = source?.entries ?? [];
+  if (!Array.isArray(entries)) return [...problems, `${key}: entries must be a list of entry ids`];
+  if (source?.affects === 'request') {
+    if (entries.length === 0 && !filled(source.gap)) problems.push(`${key}: a source that can change the request needs the entries that cover what it changes, or a gap that says what no test covers yet`);
+    for (const id of entries.filter((id) => !ids.has(id))) problems.push(`${key}: entry ${JSON.stringify(id)} does not exist`);
+  } else if (source?.affects === 'nothing') {
+    if (!filled(source.reason)) problems.push(`${key}: a source that cannot change the request needs a reason that says why`);
+    if (entries.length > 0 || source.gap !== undefined) problems.push(`${key}: a source that cannot change the request takes no entries and no gap`);
+  } else {
+    problems.push(`${key}: affects must be one of ${EFFECTS.join(', ')}`);
+  }
+  return problems;
+}
+
+export function sourceProblems({ sources, entries, found }) {
+  const ids = new Set(entries.map((entry) => entry?.id).filter(filled));
+  const listed = new Set();
+  const problems = [];
+  sources.forEach((source, index) => {
+    const key = filled(source?.kind) && filled(source?.name) ? sourceKey(source) : `source ${index + 1}`;
+    problems.push(...sourceFieldProblems(source, key, ids));
+    if (listed.has(key)) problems.push(`${key} is listed twice`);
+    listed.add(key);
+  });
+  const present = new Set(found.map(sourceKey));
+  for (const source of found.filter((candidate) => !listed.has(sourceKey(candidate)))) {
+    problems.push(
+      `${sourceKey(source)} (${source.where}) is not in sources; list it with affects: request and the entries that cover what it changes (or a gap), ` +
+        'or with affects: nothing and the reason it cannot change what the product sends to the model service',
+    );
+  }
+  for (const key of [...listed].filter((candidate) => !present.has(candidate) && !candidate.startsWith('source '))) {
+    problems.push(`${key} is in sources, but the code no longer has it; remove it`);
+  }
+  return problems;
+}
+
 function cacheScenarios() {
   return readdirSync(join(ROOT, CACHE_SCENARIOS))
     .filter((name) => name.endsWith('.spec.ts'))
@@ -92,22 +146,29 @@ export function main(args) {
     process.stderr.write(`✗ e2e-cache-catalog: unsupported arguments ${args.join(' ')}\n`);
     return 2;
   }
-  const { entries, problems: readProblems } = readCatalog(readFileSync(join(ROOT, CATALOG_FILE), 'utf8'));
+  const { entries, sources, problems: readProblems } = readCatalog(readFileSync(join(ROOT, CATALOG_FILE), 'utf8'));
   const scenarios = cacheScenarios();
   const readText = (file) => (existsSync(join(ROOT, file)) ? readFileSync(join(ROOT, file), 'utf8') : undefined);
-  const problems = [...readProblems, ...catalogProblems({ entries, scenarios, readText })];
+  const { found, problems: codeProblems } = findSources(trackedFiles(ROOT, isProductCode), readText);
+  const problems = [...readProblems, ...catalogProblems({ entries, scenarios, readText }), ...codeProblems, ...sourceProblems({ sources, entries, found })];
   if (problems.length > 0) {
     process.stderr.write(
       [
         `✗ e2e-cache-catalog: ${problems.length} problem(s) in ${CATALOG_FILE}`,
-        '  Why: the catalog is the list of everything that may change what the product sends to the model service. An entry without a test, or a cache scenario that is not listed, is a hole nobody sees.',
+        '  Why: the catalog is the list of everything that may change what the product sends to the model service, and its sources list is the code that can make such a change. ' +
+          'An entry without a test, a cache scenario that is not listed, or a source nobody has classified is a hole nobody sees.',
         ...problems.map((problem) => `  - ${problem}`),
       ].join('\n') + '\n',
     );
     return 1;
   }
   const gaps = entries.filter((entry) => filled(entry.gap)).length;
-  process.stdout.write(`✓ e2e-cache-catalog: ${entries.length} entries, ${scenarios.length} cache scenarios listed, ${gaps} entries with a recorded gap\n`);
+  const changing = sources.filter((source) => source.affects === 'request');
+  const sourceGaps = changing.filter((source) => filled(source.gap)).length;
+  process.stdout.write(
+    `✓ e2e-cache-catalog: ${entries.length} entries, ${scenarios.length} cache scenarios listed, ${gaps} entries with a recorded gap; ` +
+      `${sources.length} sources, ${changing.length} of them can change the request (${sourceGaps} with a recorded gap)\n`,
+  );
   return 0;
 }
 

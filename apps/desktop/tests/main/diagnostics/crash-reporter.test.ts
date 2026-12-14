@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mkdtemp, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,10 +39,6 @@ beforeEach(async () => {
   mocks.version = '1.2.0';
   mocks.isPackaged = true;
   vi.stubEnv('KIMI_CODE_HOME', await mkdtemp(join(tmpdir(), 'kimi-crash-home-')));
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
 });
 
 describe('startCrashReporter', () => {

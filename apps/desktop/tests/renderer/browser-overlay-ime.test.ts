@@ -21,7 +21,7 @@ const renderer = createRenderer<HostNode, HostNode>({
   parentNode: (node) => node.parent ?? null, nextSibling: () => null,
   setScopeId: () => {},
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); });
 
 
 it.each([{ isComposing: true, keyCode: 27 }, { isComposing: false, keyCode: 229 }])('preserves annotation comments during IME keyboard events %j', (composition) => {

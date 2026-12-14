@@ -8,7 +8,6 @@ import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { ChatPane, JumpToBottomPill } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
-import { isWideTableLayoutActive, useWideTableToc } from '@moonshot-ai/app-components';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -16,7 +15,7 @@ import { Composer } from '@moonshot-ai/app-components';
 import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
-import { useSessionInfoLayout } from '../../composables/useSessionInfoLayout';
+import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { keepScrollWhileHidden, toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
@@ -24,21 +23,30 @@ import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
 import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
+import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
 import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, TooltipBoundaryKey, useImeComposition, useOverlayScrollbar } from '@moonshot-ai/app-ui';
-import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
-import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import {
+  closestRegion,
+  filterWorkspaces,
+  halfViewportJumpPillDistance,
+  isEditableTarget,
+  isFindKeyEvent,
+  isMacosDesktop,
+  isSelectAllKeyEvent,
+  JUMP_PILL_HIDE_DISTANCE,
+  safeRemove,
+  selectContentsOf,
+  STORAGE_KEYS,
+  type MainView,
+} from '@moonshot-ai/app-core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
-import { closestRegion, isEditableTarget, isSelectAllKeyEvent, selectContentsOf } from '@moonshot-ai/app-core/lib';
-import { isFindKeyEvent } from '@moonshot-ai/app-core/lib';
-import { halfViewportJumpPillDistance, JUMP_PILL_HIDE_DISTANCE } from '@moonshot-ai/app-core/lib';
 import { reviveQuoteBlockLinks } from '@moonshot-ai/app-composer/model';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
 import { track } from '../../lib/track';
-import { useComposerAutoFocus, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
+import { useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { workspacesStore, sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
@@ -72,7 +80,9 @@ const props = defineProps<{
   mobile?: boolean;
   loadingMoreError?: boolean;
   rightPanelOpen?: boolean;
-  mainView?: 'chat' | 'sessionAdmin';
+  conversationWidth?: number;
+  layoutMoving?: boolean;
+  mainView?: MainView;
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
   floating?: 'open' | 'collapsed';
@@ -122,8 +132,10 @@ const screenshotProps = computed(() => ({
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
+const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const turns = client.turns;
+const modelContext = client.activeModelContext;
 const approvals = client.pendingApprovals;
 const tasks = client.tasks;
 const todos = client.todos;
@@ -144,6 +156,10 @@ const workspaceName = computed(() => client.visibleWorkspace.value?.name);
 const activeHostId = computed(() => client.visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
 const panelRoots = computed(() => workspacesStore().activePanelRoots);
+const sessionWorktree = client.activeSessionWorktree;
+const interruptible = computed(
+  () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
+);
 const turnError = computed(() => client.activeTurnError.value ?? null);
 const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
 const turnEnd = client.activeTurnEnd;
@@ -180,18 +196,20 @@ const showTrustDialog = computed(
 const conversationRootRef = ref<HTMLElement | null>(null);
 provide(TooltipBoundaryKey, computed(() => (props.floating === undefined ? null : conversationRootRef.value)));
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
-const sessionInfoEligible = computed(() =>
-  !props.mobile && props.mainView !== 'sessionAdmin' && !isEmptyDraft.value,
+const sessionInfoEligible = computed(
+  () => !props.mobile && props.floating === undefined && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
 );
+const conversationWidth = computed(() => props.conversationWidth ?? 0);
+const activeSessionId = computed(() => props.sessionId);
+const rightPanelOpen = computed(() => props.rightPanelOpen === true);
 const {
-  hostWidth: conversationHostWidth,
   mode: sessionInfoMode,
   visible: sessionInfoVisible,
   toggle: toggleSessionInfo,
 } = useSessionInfoLayout({
-  host: conversationRootRef,
-  activeSessionId: computed(() => props.sessionId),
-  rightPanelOpen: computed(() => props.rightPanelOpen === true),
+  conversationWidth,
+  activeSessionId,
+  rightPanelOpen,
   eligible: sessionInfoEligible,
 });
 
@@ -386,8 +404,8 @@ function resolveAgentTaskId(toolCallId: string): string | undefined {
   return undefined;
 }
 provide(ResolveAgentTaskIdKey, resolveAgentTaskId);
-const modelDisplay = inject(ModelDisplayKey);
-const subagentEffort = inject(SubagentEffortKey);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 function resolveAgentModel(
   toolCallId: string,
   agentId?: string,
@@ -480,15 +498,14 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
     })),
 );
 
-const { tocHidden: tocHiddenByWideTable, syncWideTable } = useWideTableToc();
-const wideTableActive = computed(() => isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value));
-const sessionInfoPanelVisible = computed(
-  () => sessionInfoVisible.value && !wideTableActive.value && props.floating === undefined,
-);
-
-function syncWideTableToc(): void {
-  syncWideTable(panesRef.value);
-}
+const sessionInfoAnimated = useSessionInfoMotion({
+  shown: sessionInfoVisible,
+  mode: sessionInfoMode,
+  activeSessionId,
+  eligible: sessionInfoEligible,
+  rightPanelOpen,
+  layoutMoving: computed(() => props.layoutMoving === true),
+});
 
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   questions.value.length > 0 ? questions.value[0] : undefined,
@@ -578,7 +595,6 @@ const {
   loadingMore,
   conversationTocItems,
   loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
-  syncWideTableToc,
   keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
@@ -757,7 +773,7 @@ const forkPending = computed(
 
 const { armed: escInterruptArmed, press: pressEscInterrupt, reset: resetEscInterrupt } = useEscInterrupt({
   sessionId: () => props.sessionId,
-  working: () => props.working,
+  working: () => interruptible.value,
   interrupt: handleInterrupt,
 });
 
@@ -808,7 +824,7 @@ function onKeyDown(event: KeyboardEvent): void {
     !event.repeat &&
     !isComposingKeyEvent(event)
   ) {
-    if (props.working) {
+    if (interruptible.value) {
       event.preventDefault();
       pressEscInterrupt();
     }
@@ -880,12 +896,14 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
     <slot v-if="floating !== undefined" name="floating" />
     <ChatHeader
       v-else-if="!mobile && !(turns.length === 0 && !sessionLoading)"
-      :session-info-enabled="sessionInfoPanelVisible"
-      :session-info-disabled="wideTableActive"
+      :session-info-enabled="sessionInfoVisible"
+      :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
+      :debug-context-active="showDebugContext"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
       @toggle-session-info="toggleSessionInfo"
+      @toggle-debug-context="toggleDebugContext"
     />
     <div
       v-else-if="!mobile"
@@ -901,7 +919,6 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
       :active-turn-id="activeTurnId"
       :mobile="mobile"
       :session-loading="sessionLoading"
-      :table-expanded="wideTableActive"
       :window-history="!mobile && turns.length > 40"
       @select="scrollToTurn"
     />
@@ -913,6 +930,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
         :ref="bindChatPane"
         class="panes chat-scroll"
         :class="{
+          'is-transcript': !isEmptyDraft,
           'is-following': following,
           scrolling: panesScrolling,
         }"
@@ -947,7 +965,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
                   <button
                     ref="wsChipRef"
                     type="button"
-                    class="ws-chip"
+                    class="chip-trigger ws-chip"
                     :class="{ open: wsPickOpen }"
                     aria-haspopup="dialog"
                     :aria-expanded="wsPickOpen"
@@ -955,7 +973,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
                   >
                     <WorkspaceIcon :host-id="activeHostId" status="all" />
                     <span class="ws-chip-name">{{ activeWorkspaceLabel }}</span>
-                    <Icon class="ws-chip-chev" name="chevron-down" size="sm" />
+                    <Icon class="chip-trigger-chev" name="chevron-down" size="sm" />
                   </button>
                 </Tooltip>
                 <Menu
@@ -1004,10 +1022,14 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
                   </MenuItem>
                 </Menu>
               </div>
-              <button v-else type="button" class="ws-chip ws-ghost" @click="emit('addWorkspace')">
+              <button v-else type="button" class="chip-trigger ws-chip ws-ghost" @click="emit('addWorkspace')">
                 <Icon name="folder-plus" />
                 <span>{{ t('conversation.addWorkspace') }}</span>
               </button>
+              <template v-if="hasWorkspaces">
+                <CreateEnvironmentPicker :workspace-id="activeWorkspaceId" />
+                <CreateSourceBranchPicker :workspace-id="activeWorkspaceId" />
+              </template>
               <HostNotice class="empty-host-notice" :host-id="activeHostId" />
               <KimiMascotPeek ref="mascotRef" class="ws-mascot" />
             </div>
@@ -1056,6 +1078,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
               :history-state="historyState"
               :render-all-history="transcriptSearchOpen || historySelection"
               :cwd="status.cwd"
+              :worktree="sessionWorktree"
               :approvals="approvals"
               :questions="questions"
               :turn-active="turnActive"
@@ -1071,6 +1094,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
               :turn-failed="turnFailed"
               :turn-error="turnError"
               :turn-retry="turnRetry"
+              :model-context="modelContext"
               @resume-turn="handleResumeTurn"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"
@@ -1152,9 +1176,9 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
         @click="scrollToBottom(true)"
       />
       </div>
-      <Transition name="session-info-slide">
+      <Transition name="session-info-slide" :css="sessionInfoAnimated">
       <SessionInfoPanel
-        v-if="sessionInfoPanelVisible"
+        v-if="sessionInfoVisible"
         :key="sessionInfoMode"
         :session-id="sessionInfoSessionId"
         :mode="sessionInfoMode"
@@ -1196,9 +1220,11 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   </section>
 </template>
 
+<style scoped src="@moonshot-ai/app-components/chip-trigger.css"></style>
 <style scoped>
 .con {
   --read-max: 760px;
+  --transcript-gutter: 36px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1233,6 +1259,12 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   overflow-y: auto;
   overflow-anchor: none;
   scrollbar-gutter: stable;
+}
+.panes.is-transcript {
+  container-type: inline-size;
+}
+.con:not(.mobile) .panes.is-transcript {
+  padding-inline: var(--transcript-gutter);
 }
 
 .panes::-webkit-scrollbar {
@@ -1331,9 +1363,6 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   --ui-overlay-thumb-reach-right: calc(-1 * var(--space-05));
   right: var(--space-05);
 }
-.con.floating {
-  --color-chat-scroll-edge: light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 60%));
-}
 .con.floating :deep(.chat-dock) {
   position: relative;
   inset: auto;
@@ -1369,7 +1398,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;
-  transition: width var(--duration-slow) var(--ease-in-out);
+  transition: width var(--motion-layout);
 }
 .chat-layout > .session-info-slide-enter-from.is-sidebar,
 .chat-layout > .session-info-slide-leave-to.is-sidebar {
@@ -1407,6 +1436,33 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   .content-wrap.align-mobile {
     width: 100%;
     min-width: 0;
+  }
+  .con.mobile .ws-pill-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+    height: auto;
+    padding: 0 var(--dock-inline-right, max(12px, var(--safe-right))) var(--space-1) var(--dock-inline-left, max(12px, var(--safe-left)));
+  }
+  .con.mobile .ws-pill-row :deep(.chip-trigger) {
+    height: 32px;
+    margin-bottom: 0;
+    padding: 0 var(--space-3);
+    font-size: var(--text-sm);
+  }
+  .con.mobile .ws-anchor,
+  .con.mobile .ws-pill-row :deep(.wsb) {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .con.mobile .ws-mascot {
+    display: none;
+  }
+  .con.mobile .empty-host-notice {
+    flex: 1 1 100%;
+    order: 1;
+    margin: 0;
   }
 }
 
@@ -1460,6 +1516,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   box-sizing: border-box;
   display: flex;
   align-items: flex-end;
+  gap: var(--space-1);
   height: 36px;
   padding: 0 var(--dock-inline-right, 16px) 0 calc(var(--dock-inline-left, 16px) + var(--space-4));
   font-family: var(--font-ui);
@@ -1478,30 +1535,6 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   min-width: 0;
 }
 
-.ws-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  height: 28px;
-  margin-bottom: 4px;
-  padding: 0 var(--space-2);
-  background: var(--color-selected);
-  -webkit-backdrop-filter: blur(30px);
-  backdrop-filter: blur(30px);
-  border: none;
-  border-radius: 10px;
-  color: var(--color-text);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-  transition: color var(--duration-base) var(--ease-out);
-}
-.ws-chip:hover,
-.ws-chip.open {
-  color: var(--color-text-strong);
-}
-.ws-chip:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .ws-chip > .kw-icon { flex: none; }
 .ws-chip-name {
   min-width: 0;
@@ -1510,11 +1543,6 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   white-space: nowrap;
   font-weight: var(--weight-option-label);
 }
-.ws-chip-chev {
-  flex: none;
-  transition: transform var(--duration-base) var(--ease-out);
-}
-.ws-chip.open .ws-chip-chev { transform: rotate(180deg); }
 
 .ws-backdrop {
   position: fixed;

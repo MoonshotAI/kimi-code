@@ -1,9 +1,11 @@
+import type { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { type Event, type IWaitUntil } from '#/_base/event';
 import type { BindAgentInput } from '#/agent/profile/profile';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 
 export type SessionCreateSource = 'startup' | 'resume' | 'reclaimed' | 'fork';
 
@@ -19,6 +21,7 @@ export interface CreateSessionOptions {
   readonly environmentCwd?: string;
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
   readonly disabledMcpSources?: readonly string[];
+  readonly clientKind?: ClientKind;
   readonly prepare?: (session: ISessionScopeHandle) => Promise<void>;
 }
 
@@ -28,6 +31,7 @@ export interface ForkSessionOptions {
   readonly title?: string;
   readonly metadata?: Record<string, unknown>;
   readonly turnIndex?: number;
+  readonly clientKind?: ClientKind;
 }
 
 export interface ResumeSessionOptions {
@@ -47,6 +51,7 @@ export interface CreateChildSessionOptions {
   readonly newSessionId?: string;
   readonly title?: string;
   readonly metadata?: Record<string, unknown>;
+  readonly clientKind?: ClientKind;
 }
 
 export interface SessionCreatedEvent {
@@ -78,7 +83,7 @@ export interface SessionWillCreateEvent {
   readonly sessionId: string;
   readonly onDidCreateScope: Event<ISessionScopeHandle>;
   readSeed<T>(id: ServiceIdentifier<T>): T;
-  contributeSeed<T>(id: ServiceIdentifier<T>, value: T): void;
+  contributeSeed<T>(id: ServiceIdentifier<T>, value: T | SyncDescriptor<T>): void;
   onSessionDispose(dispose: () => void): void;
 }
 

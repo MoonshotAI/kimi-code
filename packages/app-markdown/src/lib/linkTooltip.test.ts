@@ -784,6 +784,15 @@ describe('linkTooltip singleton (ensureLinkTooltip)', () => {
     expect(visibleNow()).toBe(false);
   });
 
+  it('Escape from the focused anchor hides and consumes the event', () => {
+    const link = hoverLink('https://example.com');
+    const event = stubEvent(link, { key: 'Escape' });
+    fireDoc('keydown', event as never);
+    expect(event.defaultPrevented).toBe(true);
+    expect(event.propagationStopped).toBe(true);
+    expect(visibleNow()).toBe(false);
+  });
+
   it('Escape with focus outside a hover-visible bubble closes it but propagates', () => {
     const composer = new StubEl('textarea');
     hoverLink('https://example.com');

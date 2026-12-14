@@ -1,25 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const memStorage = new Map<string, string>();
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => memStorage.get(key) ?? null,
-  setItem: (key: string, value: string) => void memStorage.set(key, value),
-  removeItem: (key: string) => void memStorage.delete(key),
-  clear: () => memStorage.clear(),
+beforeEach(() => {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => memStorage.get(key) ?? null,
+    setItem: (key: string, value: string) => void memStorage.set(key, value),
+    removeItem: (key: string) => void memStorage.delete(key),
+    clear: () => memStorage.clear(),
+  });
 });
 
-import { useSessionMentions } from '@moonshot-ai/app-core/composables';
-import type { AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { setServerHostProfile, useSessionMentions } from '@moonshot-ai/app-core/composables';
+import type { AppSession } from '@moonshot-ai/app-core/api';
 import { serializeMention } from '@moonshot-ai/app-composer/model';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { useKimiWebClient } from '../src/client/useKimiWebClient';
 import { buildPromptContent } from '../src/lib/browserReferenceSubmission';
-import { sessionLogPath, sessionMentionCandidates, withSessionReferences } from '../src/lib/sessionReferences';
+import {
+  hasUnresolvedSessionReferences,
+  resolveSessionReferences,
+  sessionLogPath,
+  sessionMentionCandidates,
+  withSessionReferences,
+} from '../src/lib/sessionReferences';
 import { configStore } from '../src/stores/config';
 import { sessionsStore } from '../src/stores/sessions';
 
 const APP_WORKSPACE = 'wd_app_0123456789ab';
 const API_WORKSPACE = 'wd_api_0123456789ab';
+const HOME = '/home/me/.kimi-code';
 
 function session(id: string, overrides: Partial<AppSession> = {}): AppSession {
   return {
@@ -47,8 +58,12 @@ function session(id: string, overrides: Partial<AppSession> = {}): AppSession {
   };
 }
 
-function mention(sessionId: string, title: string, workspaceId = APP_WORKSPACE): string {
-  return serializeMention({ kind: 'session', name: title, path: `${workspaceId}/${sessionId}` });
+function mention(sessionId: string, title: string): string {
+  return serializeMention({ kind: 'session', name: title, path: sessionId });
+}
+
+function logPath(workspaceId: string, sessionId: string): string {
+  return `${HOME}/sessions/${workspaceId}/${sessionId}/agents/main/wire.jsonl`;
 }
 
 describe('sessionMentionCandidates', () => {
@@ -95,6 +110,8 @@ describe('session mentions lab switch', () => {
     configStore().resetConfig();
     useSessionMentions().setSessionMentions(false);
     sessionsStore().setSessions([]);
+    setServerHostProfile(null);
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -107,7 +124,7 @@ describe('session mentions lab switch', () => {
       dangerousBypassAuth: false,
       experimentalFlags: { session_mentions: true },
       experimentalBeta: {
-        profile: 'cli' as const,
+        profile: 'desktop' as const,
         enabled: false,
         source: 'default' as const,
         env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
@@ -130,17 +147,19 @@ describe('session mentions lab switch', () => {
       webTitle: 'Kimi',
       homeDir: '/home/me/.kimi-code',
     }));
-    setKimiClientDeps({
-      api: () => ({ listSessions, setConfig, getMeta }) as unknown as KimiWebApi,
-      t: (key) => key,
-    });
+    initClientApi(createFakeKimiWebApi({ listSessions, setConfig, getMeta } as never));
+    setKimiClientDeps({ t: (key) => key });
     configStore().experimentalBeta = {
-      profile: 'cli',
+      profile: 'desktop',
       enabled: false,
       source: 'default',
       env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
     };
-    sessionsStore().setSessions([session('loaded')]);
+    setServerHostProfile('desktop');
+    sessionsStore().setSessions([
+      session('loaded', { clientKind: 'desktop', visibility: ['desktop', 'cli'] }),
+      session('hidden-cli', { clientKind: 'cli', visibility: ['cli'] }),
+    ]);
     const client = useKimiWebClient();
     const signal = new AbortController().signal;
 
@@ -150,7 +169,7 @@ describe('session mentions lab switch', () => {
 
     expect(await configStore().setExperimentalFlag('session_mentions', true)).toBe(true);
 
-    expect(setConfig).toHaveBeenCalledWith({ experimental: { cli: { session_mentions: true } } });
+    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { session_mentions: true } } });
     expect(localStorage.getItem('kimi-web.session-mentions')).toBeNull();
     expect(client.sessionMentionCandidates.value.map((candidate) => candidate.id)).toEqual(['loaded']);
     expect((await client.searchSessionMentions('found', { signal })).map((candidate) => candidate.id)).toEqual(['found']);
@@ -160,37 +179,51 @@ describe('session mentions lab switch', () => {
 
 describe('sessionLogPath', () => {
   it('points at the main agent event log under the Kimi Code home', () => {
-    const ref = { workspaceId: APP_WORKSPACE, sessionId: 'session_1' };
-    expect(sessionLogPath('/home/me/.kimi-code/', ref)).toBe(`/home/me/.kimi-code/sessions/${APP_WORKSPACE}/session_1/agents/main/wire.jsonl`);
-    expect(sessionLogPath('C:\\Users\\me\\.kimi-code', ref)).toBe(`C:/Users/me/.kimi-code/sessions/${APP_WORKSPACE}/session_1/agents/main/wire.jsonl`);
+    expect(sessionLogPath('/home/me/.kimi-code/', APP_WORKSPACE, 'session_1')).toBe(logPath(APP_WORKSPACE, 'session_1'));
+    expect(sessionLogPath('C:\\Users\\me\\.kimi-code', APP_WORKSPACE, 'session_1')).toBe(`C:/Users/me/.kimi-code/sessions/${APP_WORKSPACE}/session_1/agents/main/wire.jsonl`);
   });
 });
 
 describe('withSessionReferences', () => {
+  const getSession = vi.fn<(sessionId: string, options?: unknown) => Promise<AppSession>>();
+
   beforeEach(() => {
-    configStore().homeDir = '/home/me/.kimi-code';
+    configStore().homeDir = HOME;
+    sessionsStore().setSessions([
+      session('session_1'),
+      session('session_9', { workspaceId: API_WORKSPACE }),
+      session('remote_loaded', { hostId: 'devbox' }),
+    ]);
+    initClientApi(createFakeKimiWebApi({ getSession } as unknown as KimiWebApi));
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
     configStore().homeDir = '';
+    sessionsStore().setSessions([]);
+    getSession.mockReset();
+    resetClientApi();
+    resetKimiClientDeps();
   });
 
   it('leaves prompts without session mentions untouched', () => {
     const text = 'see [a.ts](src/a.ts) and [deploy](kimi-code://skill/deploy)';
+    expect(hasUnresolvedSessionReferences(text)).toBe(false);
     expect(withSessionReferences(text)).toBe(text);
   });
 
   it('appends one escaped log reference per mentioned session under the server data directory', () => {
     const link = mention('session_1', 'Fix "login" <redirect>');
-    const other = mention('session_9', 'Elsewhere', API_WORKSPACE);
+    const other = mention('session_9', 'Elsewhere');
     const text = `compare ${link} with ${link} and ${other}`;
 
+    expect(hasUnresolvedSessionReferences(text)).toBe(false);
     expect(withSessionReferences(text)).toBe([
       text,
       '',
       '<referenced_sessions>',
-      `<session id="session_1" title="Fix &quot;login&quot; &lt;redirect&gt;" log="/home/me/.kimi-code/sessions/${APP_WORKSPACE}/session_1/agents/main/wire.jsonl" />`,
-      `<session id="session_9" title="Elsewhere" log="/home/me/.kimi-code/sessions/${API_WORKSPACE}/session_9/agents/main/wire.jsonl" />`,
+      `<session id="session_1" title="Fix &quot;login&quot; &lt;redirect&gt;" log="${logPath(APP_WORKSPACE, 'session_1')}" />`,
+      `<session id="session_9" title="Elsewhere" log="${logPath(API_WORKSPACE, 'session_9')}" />`,
       '</referenced_sessions>',
     ].join('\n'));
   });
@@ -201,12 +234,63 @@ describe('withSessionReferences', () => {
     expect(withSessionReferences(text)).toBe(text);
   });
 
+  it('looks up a session that is not loaded before listing it', async () => {
+    getSession.mockResolvedValue(session('session_old', { workspaceId: API_WORKSPACE }));
+    const text = `continue ${mention('session_old', 'Old work')}`;
+    expect(hasUnresolvedSessionReferences(text)).toBe(true);
+    expect(withSessionReferences(text)).toBe(text);
+
+    await resolveSessionReferences(text);
+
+    expect(getSession).toHaveBeenCalledExactlyOnceWith('session_old', { background: true });
+    expect(withSessionReferences(text)).toContain(`<session id="session_old" title="Old work" log="${logPath(API_WORKSPACE, 'session_old')}" />`);
+  });
+
+  it('looks an unloaded session up again before each send and drops it once it is gone', async () => {
+    getSession.mockResolvedValueOnce(session('session_deleted_later', { workspaceId: API_WORKSPACE }));
+    const text = `continue ${mention('session_deleted_later', 'Old work')}`;
+    await resolveSessionReferences(text);
+    expect(withSessionReferences(text)).toContain('id="session_deleted_later"');
+
+    getSession.mockRejectedValueOnce(new Error('session not found'));
+    expect(hasUnresolvedSessionReferences(text)).toBe(true);
+    await resolveSessionReferences(text);
+
+    expect(getSession).toHaveBeenCalledTimes(2);
+    expect(withSessionReferences(text)).toBe(text);
+  });
+
+  it('leaves out sessions on a remote host and retries sessions it could not fetch', async () => {
+    getSession.mockImplementation(async (id) => {
+      if (id === 'remote_fetched') return session('remote_fetched', { hostId: 'devbox' });
+      throw new Error('session not found');
+    });
+    const text = [
+      mention('remote_loaded', 'Loaded remote'),
+      mention('remote_fetched', 'Fetched remote'),
+      mention('gone', 'Deleted'),
+      mention('session_1', 'Here'),
+    ].join(' ');
+
+    await resolveSessionReferences(text);
+
+    expect(getSession.mock.calls.map(([id]) => id).toSorted()).toEqual(['gone', 'remote_fetched']);
+    const block = withSessionReferences(text).slice(text.length);
+    expect(block).toContain('id="session_1"');
+    expect(block).not.toMatch(/remote_loaded|remote_fetched|gone/);
+    expect(hasUnresolvedSessionReferences(text)).toBe(true);
+  });
+
+  it('lists sessions referenced with the earlier <workspaceId>/<sessionId> links', () => {
+    const text = 'continue [Old](kimi-code://session/wd_app_0123456789ab/session_1)';
+    expect(hasUnresolvedSessionReferences(text)).toBe(false);
+    expect(withSessionReferences(text)).toContain(`<session id="session_1" title="Old" log="${logPath(APP_WORKSPACE, 'session_1')}" />`);
+  });
+
   it('adds the references to the text part submitted to the server', () => {
     const parts = buildPromptContent({ text: `continue ${mention('session_1', 'Fix login')}`, attachments: [] });
     expect(parts).toHaveLength(1);
     expect(parts[0]?.type).toBe('text');
-    expect(parts[0]?.type === 'text' && parts[0].text).toContain(
-      `log="/home/me/.kimi-code/sessions/${APP_WORKSPACE}/session_1/agents/main/wire.jsonl"`,
-    );
+    expect(parts[0]?.type === 'text' && parts[0].text).toContain(`log="${logPath(APP_WORKSPACE, 'session_1')}"`);
   });
 });

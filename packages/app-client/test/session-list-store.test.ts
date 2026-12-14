@@ -1,14 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 
-import type { AppConfig, AppSession, AppWorkspace, KimiWebApi, ReadRequestOptions, SessionsPage } from '@moonshot-ai/app-core/api';
+import type { AppConfig, AppSession, AppWorkspace, ReadRequestOptions, SessionsPage } from '@moonshot-ai/app-core/api';
 import { connectionStore } from '../src/stores/connection';
 import { filesStore } from '../src/stores/files';
 import { workspacesStore } from '../src/stores/workspaces';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { configStore } from '../src/stores/config';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { sessionsStore } from '../src/stores/sessions';
+import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
+
+const { loadFileTreeChildren, observeSessionMoves } = useWorkspaceFiles();
 
 function makeSession(id: string, updatedAt: string): AppSession {
   return { id, title: `Session ${id}`, createdAt: updatedAt, updatedAt, cwd: '/workspace' } as AppSession;
@@ -124,7 +130,8 @@ describe('sessionListStore title domain', () => {
   const failureMock = vi.fn();
 
   beforeEach(() => {
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(createFakeKimiWebApi(apiMock as never));
+    setKimiClientDeps({ t: (key) => key });
     setSessionListHooks({
       pushOperationFailure: failureMock,
       notify: notifyMock,
@@ -133,6 +140,7 @@ describe('sessionListStore title domain', () => {
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
     setSessionListHooks(null);
   });
@@ -268,12 +276,14 @@ describe('sessionListStore cancellable background reads', () => {
     sessionsStore().setActiveSessionId('active');
     connectionStore().eventCountBySession.clear();
     workspacesStore().workspaces = [{ id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 1 }];
-    setKimiClientDeps({ api: () => ({ getSession, listSessions, listSessionGroups }) as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(createFakeKimiWebApi({ getSession, listSessions, listSessionGroups } as never));
+    setKimiClientDeps({ t: (key) => key });
     setSessionListHooks({ pushOperationFailure: failure });
   });
 
   afterEach(() => {
     sessionListStore().cancelBackgroundReads();
+    resetClientApi();
     resetKimiClientDeps();
     setSessionListHooks(null);
   });
@@ -520,6 +530,8 @@ describe('session directories after a project moves', () => {
   const listDirectory = vi.fn();
   const getGitStatus = vi.fn();
   const setWorkspacePrimary = vi.fn();
+  const { setWorkspacePrimary: promoteWorkspacePrimary } = useWorkspaceActions({ t: (key) => key, refreshWorkspaceSkills: vi.fn() });
+  let stopObserving: (() => void) | undefined;
 
   function project(root: string, extra: Partial<AppWorkspace> = {}): AppWorkspace {
     return { id: 'wm_m', root, name: 'M', kind: 'managed', additionalDirs: ['/m1', '/m2'].filter((dir) => dir !== root), sessionCount: 3, ...extra };
@@ -541,10 +553,12 @@ describe('session directories after a project moves', () => {
 
   beforeEach(() => {
     sessionListStore();
+    stopObserving = observeSessionMoves();
     listDirectory.mockReset().mockResolvedValue({ items: [], truncated: false });
     getGitStatus.mockReset().mockResolvedValue({ pullRequest: null });
     setWorkspacePrimary.mockReset().mockImplementation(async (_id: string, path: string) => project(path));
-    setKimiClientDeps({ api: () => ({ listDirectory, getGitStatus, setWorkspacePrimary }) as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(createFakeKimiWebApi({ listDirectory, getGitStatus, setWorkspacePrimary } as never));
+    setKimiClientDeps({ t: (key) => key });
     workspacesStore().hiddenWorkspaceIds = [];
     workspacesStore().workspaces = [project('/m1'), { ...project('/m1'), id: 'wm_other' }];
     workspacesStore().selectWorkspace('wm_m');
@@ -558,10 +572,13 @@ describe('session directories after a project moves', () => {
   });
 
   afterEach(() => {
+    stopObserving?.();
+    stopObserving = undefined;
     for (const id of Object.keys(filesStore().fileTreeBySession)) filesStore().clearSessionFileTree(id);
     sessionsStore().setActiveSessionId(undefined);
     sessionsStore().setSessions([]);
     workspacesStore().workspaces = [];
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -580,7 +597,7 @@ describe('session directories after a project moves', () => {
   it('reads the files of moved sessions again and keeps those of the others', async () => {
     listDirectory.mockResolvedValue({ items: [{ path: 'm1.txt', name: 'm1.txt', kind: 'file' }], truncated: false });
     sessionsStore().setSessions([row('follows', '/m1'), row('also-follows', '/m1'), row('worktree', '/m1-wt')]);
-    for (const id of ['follows', 'also-follows', 'worktree']) await filesStore().loadFileTreeChildren(id, '.');
+    for (const id of ['follows', 'also-follows', 'worktree']) await loadFileTreeChildren(id, '.');
     listDirectory.mockReset().mockResolvedValue({ items: [{ path: 'm2.txt', name: 'm2.txt', kind: 'file' }], truncated: false });
     await moveProject('/m2');
 
@@ -593,7 +610,7 @@ describe('session directories after a project moves', () => {
   });
 
   it.each([
-    ['the project primary is changed', () => workspacesStore().setWorkspacePrimary({ id: 'wm_m', path: '/m2' })],
+    ['the project primary is changed', () => promoteWorkspacePrimary({ id: 'wm_m', path: '/m2' })],
     ['the session gets a new directory', () => Promise.resolve(sessionsStore().updateSession('follows', (session) => ({ ...session, cwd: '/m2' })))],
   ])('lists the new directory when %s while the old one is still being read', async (_source, move) => {
     let serverDir = '/m1';
@@ -602,7 +619,7 @@ describe('session directories after a project moves', () => {
       const name = `${serverDir.slice(1)}.txt`;
       return new Promise((resolve) => answers.push(() => resolve({ items: [{ path: name, name, kind: 'file' }], truncated: false })));
     });
-    const oldListing = filesStore().loadFileTreeChildren('follows', '.');
+    const oldListing = loadFileTreeChildren('follows', '.');
     serverDir = '/m2';
     await move();
     await nextTick();
@@ -625,7 +642,8 @@ describe('facade bridge (rawState accessors → sessionList store)', () => {
   const clientApiMock: Record<string, unknown> = {};
 
   beforeEach(() => {
-    setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(createFakeKimiWebApi(clientApiMock as never));
+    setKimiClientDeps({ t: (key) => key });
     clientApiMock.connectEvents = vi.fn(() => ({
       subscribeConversation: vi.fn(),
       unsubscribeConversation: vi.fn(),
@@ -635,11 +653,14 @@ describe('facade bridge (rawState accessors → sessionList store)', () => {
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
   it('facade computeds track store pagination state (read direction)', async () => {
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionListStore: freshSessionListStore } = await import('../src/stores/sessionList');
     const client = useKimiWebClient();
@@ -656,6 +677,8 @@ describe('facade bridge (rawState accessors → sessionList store)', () => {
 
   it('facade renameSession writes doneSessions through to the store (write direction)', async () => {
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionListStore: freshSessionListStore } = await import('../src/stores/sessionList');
     const client = useKimiWebClient();

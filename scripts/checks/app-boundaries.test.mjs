@@ -198,17 +198,18 @@ await test('non-browser Vue components count every direct API call and IPC acces
     [CONVERSATION]: [
       '<script setup lang="ts">',
       'const api = getKimiWebApi();',
+      'const client = getClientApi();',
       'const next = getKimiWebApi();',
       'window.kimiDesktop?.show();',
       'window.kimiDesktop?.hide();',
       '</script>',
     ].join('\n'),
-    'packages/app-components/src/chat/AuthMedia.vue': '<script setup lang="ts">await fetch(url); await fetch(other); model.fetch(input);</script>',
-    [BROWSER_TAB]: '<script setup lang="ts">window.kimiDesktop?.browserFocus(id); fetch(url);</script>',
+    'packages/app-components/src/chat/AuthMedia.vue': '<script setup lang="ts">await fetch(url); await fetch(other); model.fetch(input); model.getClientApi();</script>',
+    [BROWSER_TAB]: '<script setup lang="ts">window.kimiDesktop?.browserFocus(id); fetch(url); getClientApi();</script>',
   });
   assert.deepEqual(counts, {
     'view-direct-api': {
-      [CONVERSATION]: 2,
+      [CONVERSATION]: 3,
       'packages/app-components/src/chat/AuthMedia.vue': 2,
     },
     'view-direct-ipc': {

@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'tsdown';
 
 import { rawTextPlugin } from '../../build/raw-text-plugin.mjs';
+import { esmEntryAlias } from '../../build/esm-entry-alias.mjs';
 import { BUILT_IN_CATALOG_DEFINE, builtInCatalogDefine } from './scripts/built-in-catalog.mjs';
 
 const appRoot = import.meta.dirname;
@@ -25,6 +26,7 @@ export default defineConfig({
   },
   plugins: [rawTextPlugin()],
   alias: {
+    ...esmEntryAlias,
     '@': resolve(appRoot, 'src'),
   },
   define: {

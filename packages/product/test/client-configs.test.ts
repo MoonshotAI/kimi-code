@@ -8,7 +8,7 @@ import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
-import { clientUpgradePolicySchema, isUpgradeRequired } from '#/client-configs/node/upgrade-policy';
+import { clientUpgradePolicySchema, isUpgradeRequired, resolveUpgradeMinimumVersion } from '#/client-configs/node/upgrade-policy';
 
 let region: KimiRegion = 'mainland-cn';
 let baseUrlOverride: string | undefined;
@@ -483,8 +483,28 @@ describe('client upgrade policy', () => {
     expect(clientUpgradePolicySchema.parse({
       cli_min_version: '0.6.0',
       desktop_min_version: 'invalid',
-    })).toEqual({ cliMinVersion: '0.6.0', desktopMinVersion: null });
-    expect(clientUpgradePolicySchema.parse(null)).toEqual({ cliMinVersion: null, desktopMinVersion: null });
+    })).toEqual({ cliMinVersion: '0.6.0', desktopMinVersion: null, channels: {} });
+    expect(clientUpgradePolicySchema.parse(null)).toEqual({ cliMinVersion: null, desktopMinVersion: null, channels: {} });
+  });
+
+  it('parses per-channel minimums and resolves stable without falling back to global', () => {
+    const policy = clientUpgradePolicySchema.parse({
+      cli_min_version: '0.9.0',
+      desktop_min_version: '1.9.0',
+      channels: {
+        stable: { cli_min_version: '0.6.0', desktop_min_version: 'invalid' },
+        broken: 'not-a-table',
+      },
+    });
+    expect(policy.channels['stable']).toEqual({ cliMinVersion: '0.6.0', desktopMinVersion: null });
+    expect(policy.channels['broken']).toBeUndefined();
+    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'latest')).toBe('0.9.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'canary')).toBe('0.9.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'desktop', 'latest')).toBe('1.9.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'stable')).toBe('0.6.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'desktop', 'stable')).toBeNull();
+    const withoutStable = clientUpgradePolicySchema.parse({ cli_min_version: '0.9.0' });
+    expect(resolveUpgradeMinimumVersion(withoutStable, 'cli', 'stable')).toBeNull();
   });
 
   it('requires upgrade only below a valid minimum using semver ordering', () => {
@@ -500,18 +520,36 @@ describe('client upgrade policy', () => {
 
 describe('client config fetch timeout', () => {
   it('honors a caller-provided timeout', async () => {
-    vi.useFakeTimers();
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
     const fetchImpl = vi.fn(async (_input: unknown, init?: { signal?: AbortSignal }) => {
       return new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => { reject(new Error('aborted')); });
       });
     });
-    const result = client.fetch('estimated_cache_duration', z.object({ version: z.number() }), {
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      timeoutMs: 2_000,
-    });
+    try {
+      const result = client.fetch('estimated_cache_duration', z.object({ version: z.number() }), {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        timeoutMs: 2_000,
+      });
 
-    await vi.advanceTimersByTimeAsync(2_000);
-    await expect(result).resolves.toBeUndefined();
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(2_000);
+      deadline.abort(new DOMException('timed out', 'TimeoutError'));
+      await expect(result).resolves.toBeUndefined();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('uses a five second timeout by default', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      await client.fetch('estimated_cache_duration', configSchema, {
+        fetchImpl: vi.fn(async () => jsonResponse(ENVELOPE)),
+      });
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(5_000);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });

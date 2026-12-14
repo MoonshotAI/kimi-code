@@ -2,6 +2,8 @@ import { ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AppSession } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createSessionSelection } from '../src/client/sessionSelection';
 import { createConversationPool } from '../src/composables/useConversations';
@@ -38,12 +40,12 @@ describe('session selection transcript prefetch', () => {
   beforeEach(() => {
     sessionsStore().setSessions([session('a'), session('b')]);
     sessionsStore().setActiveSessionId('a');
-    setKimiClientDeps({
-      api: () => ({
+    initClientApi(createFakeKimiWebApi({
         getGitStatus: vi.fn().mockRejectedValue(new Error('not needed')),
         getSessionGoal: vi.fn(async () => null),
         getSessionWarnings: vi.fn(async () => []),
-      }),
+      } as never));
+    setKimiClientDeps({
       t: (key) => key,
     });
     setProductTracker({ track: vi.fn() });
@@ -51,10 +53,10 @@ describe('session selection transcript prefetch', () => {
 
   afterEach(() => {
     setWorkspacesHooks(null);
+    resetClientApi();
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   });
 
   it('subscribes the conversation before the active session flips', async () => {
@@ -105,10 +107,11 @@ describe('session selection transcript prefetch', () => {
     });
     setWorkspacesHooks({
       selectSession: selection.selectSession,
-      setActiveSessionId,
-      setSessionLoading: setLoading,
-      setMainView: vi.fn(),
-      writeSessionUrl: vi.fn(),
+      openDraft: () => {
+        setActiveSessionId(undefined);
+        setLoading(false);
+      },
+      leaveToDraft: vi.fn(),
     });
 
     await selection.selectSession('a', { urlMode: 'none' });

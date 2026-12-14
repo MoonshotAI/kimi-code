@@ -27,7 +27,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function tool(command: string, over: Partial<ToolCall> = {}): ToolCall {

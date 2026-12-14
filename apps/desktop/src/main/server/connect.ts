@@ -19,11 +19,13 @@ import { diagnosticRoots, log, logStartup, redactUrlForLog } from '../diagnostic
 import { trackDesktopEvent } from '../diagnostics/track';
 import { restoreRemoteControlOnStartup } from './remote-control-restore';
 import { continueSessionsAfterRestart } from './session-continue';
+import { resolvePrPreviewRendererDistRoot } from '../release/pr-preview-runtime';
 import { IPC } from '../ipc/ipc-channels';
 import { setBrowserChatLayerLaunchUrl } from '../browser/browser-chat-layer';
 import type { StartupConnectResultEvent } from '../diagnostics/telemetry-events';
 
 let serverHandle: DesktopServerHandle | null = null;
+let closingServerHandle: DesktopServerHandle | null = null;
 let serverInitialization: Promise<DesktopServerHandle | null> | null = null;
 let serverCloseRequested = false;
 let serverClosePromise: Promise<void> | null = null;
@@ -37,6 +39,8 @@ type ConnectFailurePhase = NonNullable<StartupConnectResultEvent['failure_phase'
 let connectQueue: Promise<void> = Promise.resolve();
 
 export function rendererDistRoot(): string {
+  const previewDist = resolvePrPreviewRendererDistRoot();
+  if (previewDist !== null) return previewDist;
   return app.isPackaged
     ? join(process.resourcesPath, 'desktop-dist')
     : join(app.getAppPath(), 'desktop-dist');
@@ -84,6 +88,10 @@ export function embeddedServerOrigin(): string | null {
   return serverHandle?.origin ?? null;
 }
 
+export function recoverServerHosts(): void {
+  serverHandle?.recoverHosts();
+}
+
 export function readServerToken(): string | undefined {
   try {
     const token = readFileSync(serverTokenPath(resolveKimiHome()), 'utf-8').trim();
@@ -101,8 +109,13 @@ export function closeServerHandle(): Promise<void> {
     } catch {}
     const handle = serverHandle;
     serverHandle = null;
+    closingServerHandle = handle;
     await handle?.close();
   })());
+}
+
+export function killServerChildProcessesSync(): void {
+  (serverHandle ?? closingServerHandle)?.killChildProcessesSync();
 }
 
 export function shutdownServerTelemetry(): Promise<void> | null {
@@ -206,7 +219,6 @@ async function connectOnce(win: MainWindow): Promise<void> {
             webAssetsDir:
               devBase === undefined || assetsReady ? rendererDistRoot() : undefined,
             extraCorsOrigins: devBase === undefined ? [] : [new URL(devBase).origin],
-            debugEndpoints: !app.isPackaged,
           });
           logStartup('server-ready', `took=${Date.now() - serverStartedAt}ms`);
           serverHandle = handle;

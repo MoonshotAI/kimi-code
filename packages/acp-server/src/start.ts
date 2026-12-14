@@ -8,38 +8,48 @@ import {
   drainSessionIndexMirror,
   drainSessionMetadataWrites,
   getLiveSessionById,
+  IAgentEnvironmentOverlay,
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentStateService,
+  IHostFileSystem,
   ISessionContext,
+  ISessionManager,
   IAppendLogStore,
+  IEventBus,
   IFlagService,
   ISessionIndexMirror,
+  SyncDescriptor,
   logSeed,
   MAIN_AGENT_ID,
   planKey,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  type ClientKind,
   type Scope,
   type ScopeSeed,
+  IImageLimitsService,
   sessionMediaOriginalsDir,
 } from '@moonshot-ai/agent-core-v2';
 import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
 
 import { acpClientFromContext } from './acp-client';
-import { IAcpConnection } from './acp-fs';
-import './acp-terminal';
+import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
+import { AcpEnvironmentOverlay } from './acp-terminal';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode'> {
+const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
+
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus' | 'imageLimits'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
   readonly output?: NodeJS.WritableStream;
   readonly extraSeeds?: ScopeSeed;
+  readonly signal?: AbortSignal;
 }
 
 export interface RunningAcpServer {
@@ -76,9 +86,20 @@ export async function runAcpServerWithStream(
         version: opts.agentInfo?.version ?? '0.0.0',
         platform: 'kimi_code_cli',
       },
+      args: {
+        clientKind: ACP_CLIENT_KIND,
+      },
     },
-    [...logSeed(logging), ...(opts.extraSeeds ?? [])],
+    [
+      ...logSeed(logging),
+      [IAcpConnection, new SyncDescriptor(AcpConnection)],
+      ...(opts.extraSeeds ?? []),
+    ],
   );
+  const sessionOverrides = core.accessor.get(ISessionManager).onWillCreateSession?.((event) => {
+    event.contributeSeed(IHostFileSystem, new SyncDescriptor(AcpHostFileSystem));
+    event.contributeSeed(IAgentEnvironmentOverlay, new SyncDescriptor(AcpEnvironmentOverlay));
+  });
   await core.accessor.get(IFlagService).ready;
 
   const klient = createKlient({ scope: core });
@@ -115,6 +136,11 @@ export async function runAcpServerWithStream(
         ? undefined
         : sessionMediaOriginalsDir(handle.accessor.get(ISessionContext).sessionDir);
     },
+    imageLimits: core.accessor.get(IImageLimitsService),
+    resolveMainAgentBus: (sessionId) => {
+      const session = getLiveSessionById(core.accessor, sessionId);
+      return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IEventBus);
+    },
   });
   resolveServer(server);
 
@@ -122,6 +148,7 @@ export async function runAcpServerWithStream(
   const close = async (): Promise<void> => {
     if (closePromise !== undefined) return closePromise;
     closePromise = (async () => {
+      sessionOverrides?.dispose();
       await klient.close();
       const appendLogStore = core.accessor.get(IAppendLogStore);
       try {
@@ -153,6 +180,19 @@ export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void
   const output = (opts.output ?? process.stdout) as Writable;
   const stream = ndJsonStream(Writable.toWeb(output), Readable.toWeb(input));
   const server = await runAcpServerWithStream(stream, opts);
-  await server.conn.closed;
+  await Promise.race([server.conn.closed, abortedPromise(opts.signal)]);
   await server.close();
+}
+
+function abortedPromise(signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal === undefined) return;
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    signal.addEventListener('abort', () => {
+      resolve();
+    }, { once: true });
+  });
 }

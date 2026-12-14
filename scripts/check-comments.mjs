@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import ignore from 'ignore';
@@ -212,12 +212,21 @@ function preview(comment) {
   return text.length > 72 ? `${text.slice(0, 69)}...` : text;
 }
 
+function realPath(file) {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    return file;
+  }
+}
+
 function main(argv) {
-  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+  const root = realPath(execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim());
   const fix = argv.includes('--fix');
   const targets = argv
     .filter((arg) => arg !== '--fix')
-    .map((arg) => path.relative(root, path.resolve(arg)))
+    .map((arg) => path.resolve(arg))
+    .map((file) => path.relative(root, path.join(realPath(path.dirname(file)), path.basename(file))))
     .filter((file) => file !== '' && !file.startsWith('..') && !path.isAbsolute(file));
   const full = targets.length === 0 || targets.includes(ALLOWLIST_FILE);
   const files = full

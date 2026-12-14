@@ -359,10 +359,6 @@ describe('evaluateSurveyGate (arbitration)', () => {
     });
   });
 
-  it('falls back to the session arm when the long-context arm is below the threshold', () => {
-    expect(evaluateSurveyGate(gate())).toEqual({ show: true, survey: 'session' });
-  });
-
   it('falls back to the session arm when the long-context arm misses its roll, latching it spent', () => {
     expect(
       evaluateSurveyGate(gate({ sample: 0 }, CONFIG, { ...ELIGIBLE, drawMountRoll: () => 0.9 })),

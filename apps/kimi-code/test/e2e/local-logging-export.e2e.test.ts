@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { Command } from 'commander';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerExportCommand } from '#/cli/sub/export';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
@@ -16,29 +16,15 @@ const ENABLED = process.env['KIMI_E2E'] === '1';
 
 let homeDir: string;
 let workDir: string;
-let oldHome: string | undefined;
-let oldLogLevel: string | undefined;
 
 beforeEach(async () => {
   homeDir = await mkdtemp(join(tmpdir(), 'kimi-cli-log-home-'));
   workDir = await mkdtemp(join(tmpdir(), 'kimi-cli-log-work-'));
-  oldHome = process.env['KIMI_CODE_HOME'];
-  oldLogLevel = process.env['KIMI_LOG_LEVEL'];
-  process.env['KIMI_CODE_HOME'] = homeDir;
-  process.env['KIMI_LOG_LEVEL'] = 'info';
+  vi.stubEnv('KIMI_CODE_HOME', homeDir);
+  vi.stubEnv('KIMI_LOG_LEVEL', 'info');
 });
 
 afterEach(async () => {
-  if (oldHome === undefined) {
-    delete process.env['KIMI_CODE_HOME'];
-  } else {
-    process.env['KIMI_CODE_HOME'] = oldHome;
-  }
-  if (oldLogLevel === undefined) {
-    delete process.env['KIMI_LOG_LEVEL'];
-  } else {
-    process.env['KIMI_LOG_LEVEL'] = oldLogLevel;
-  }
   await rm(homeDir, { recursive: true, force: true });
   await rm(workDir, { recursive: true, force: true });
 });

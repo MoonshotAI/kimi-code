@@ -5,6 +5,7 @@ export default {
   skills: 'Skills',
   sessions: 'Sessions',
   backToMentions: 'Back',
+  project: 'Project',
   global: 'Global',
   builtin: 'Built-in',
   plugin: 'Plugin',

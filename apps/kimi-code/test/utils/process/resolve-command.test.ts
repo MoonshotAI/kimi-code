@@ -2,11 +2,10 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveCommandPath, resolveTrustedExecutable } from '#/utils/process/resolve-command';
 
-const originalEnv = { ...process.env };
 const originalPlatform = process.platform;
 let tempDirs: string[] = [];
 
@@ -15,7 +14,6 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   }
   tempDirs = [];
-  process.env = { ...originalEnv };
   Object.defineProperty(process, 'platform', { value: originalPlatform });
 });
 
@@ -35,8 +33,8 @@ it('resolves a PATH executable from the filesystem root', () => {
   const tool = join(bin, name);
   writeFileSync(tool, '');
   chmodSync(tool, 0o755);
-  process.env['PATH'] = bin;
-  process.env['PATHEXT'] = '.EXE';
+  vi.stubEnv('PATH', bin);
+  vi.stubEnv('PATHEXT', '.EXE');
 
   expect(resolveCommandPath(name, parse(bin).root)).toBe(tool);
 });
@@ -48,7 +46,7 @@ describe('resolveCommandPath (posix)', () => {
     const tool = join(bin, 'mytool');
     writeFileSync(tool, '#!/bin/sh\nexit 0\n');
     chmodSync(tool, 0o755);
-    process.env['PATH'] = bin;
+    vi.stubEnv('PATH', bin);
 
     expect(resolveCommandPath('mytool', cwd)).toBe(tool);
   });
@@ -58,7 +56,7 @@ describe('resolveCommandPath (posix)', () => {
     const cwd = makeTempDir('kimi-resolve-cwd-');
     writeFileSync(join(bin, 'mytool'), '#!/bin/sh\nexit 0\n');
     chmodSync(join(bin, 'mytool'), 0o644);
-    process.env['PATH'] = bin;
+    vi.stubEnv('PATH', bin);
 
     expect(resolveCommandPath('mytool', cwd)).toBeUndefined();
   });
@@ -68,7 +66,7 @@ describe('resolveCommandPath (posix)', () => {
     const tool = join(cwd, 'mytool');
     writeFileSync(tool, '#!/bin/sh\nexit 0\n');
     chmodSync(tool, 0o755);
-    process.env['PATH'] = cwd;
+    vi.stubEnv('PATH', cwd);
 
     expect(resolveCommandPath('mytool', cwd)).toBeUndefined();
   });
@@ -78,7 +76,7 @@ describe('resolveCommandPath (posix)', () => {
     const tool = join(cwd, 'mytool');
     writeFileSync(tool, '#!/bin/sh\nexit 0\n');
     chmodSync(tool, 0o755);
-    process.env['PATH'] = '.';
+    vi.stubEnv('PATH', '.');
 
     expect(resolveCommandPath('mytool', cwd)).toBeUndefined();
   });
@@ -90,7 +88,7 @@ describe('resolveCommandPath (posix)', () => {
     const tool = join(nested, 'mytool');
     writeFileSync(tool, '#!/bin/sh\nexit 0\n');
     chmodSync(tool, 0o755);
-    process.env['PATH'] = nested;
+    vi.stubEnv('PATH', nested);
 
     expect(resolveCommandPath('mytool', cwd)).toBeUndefined();
   });
@@ -103,7 +101,7 @@ describe('resolveCommandPath (posix)', () => {
     chmodSync(tool, 0o755);
     const link = join(makeTempDir('kimi-resolve-link-'), 'workspace');
     symlinkSync(cwd, link);
-    process.env['PATH'] = join(link, 'bin');
+    vi.stubEnv('PATH', join(link, 'bin'));
 
     expect(resolveCommandPath('mytool', cwd)).toBeUndefined();
     expect(resolveCommandPath('mytool', link)).toBeUndefined();
@@ -116,14 +114,14 @@ describe('resolveCommandPath (posix)', () => {
       writeFileSync(join(dir, 'mytool'), '#!/bin/sh\nexit 0\n');
       chmodSync(join(dir, 'mytool'), 0o755);
     }
-    process.env['PATH'] = `${cwd}:${bin}`;
+    vi.stubEnv('PATH', `${cwd}:${bin}`);
     expect(resolveCommandPath('mytool', cwd)).toBe(join(bin, 'mytool'));
   });
 
   it('returns undefined when the command is not on PATH', () => {
     const bin = makeTempDir('kimi-resolve-bin-');
     const cwd = makeTempDir('kimi-resolve-cwd-');
-    process.env['PATH'] = bin;
+    vi.stubEnv('PATH', bin);
 
     expect(resolveCommandPath('definitely-not-a-real-command', cwd)).toBeUndefined();
   });
@@ -136,8 +134,8 @@ describe('resolveCommandPath (win32)', () => {
     const cwd = makeTempDir('kimi-resolve-cwd-');
     const shim = join(bin, 'npm.CMD');
     writeFileSync(shim, '@echo off\r\n');
-    process.env['PATH'] = bin;
-    process.env['PATHEXT'] = '.COM;.EXE;.BAT;.CMD';
+    vi.stubEnv('PATH', bin);
+    vi.stubEnv('PATHEXT', '.COM;.EXE;.BAT;.CMD');
 
     expect(resolveCommandPath('npm', cwd)).toBe(shim);
   });
@@ -148,8 +146,8 @@ describe('resolveCommandPath (win32)', () => {
     const cwd = makeTempDir('kimi-resolve-cwd-');
     const shim = join(bin, 'npm.cmd');
     writeFileSync(shim, '@echo off\r\n');
-    process.env['PATH'] = bin;
-    process.env['PATHEXT'] = '.COM;.EXE;.BAT;.CMD';
+    vi.stubEnv('PATH', bin);
+    vi.stubEnv('PATHEXT', '.COM;.EXE;.BAT;.CMD');
 
     expect(resolveCommandPath('npm.cmd', cwd)).toBe(shim);
   });
@@ -160,8 +158,8 @@ describe('resolveCommandPath (win32)', () => {
     const cwd = makeTempDir('kimi-resolve-cwd-');
     const shim = join(bin, 'bun.EXE');
     writeFileSync(shim, 'MZ');
-    process.env['PATH'] = bin;
-    delete process.env['PATHEXT'];
+    vi.stubEnv('PATH', bin);
+    vi.stubEnv('PATHEXT', undefined);
 
     expect(resolveCommandPath('bun', cwd)).toBe(shim);
   });
@@ -170,8 +168,8 @@ describe('resolveCommandPath (win32)', () => {
     mockPlatform('win32');
     const cwd = makeTempDir('kimi-resolve-cwd-');
     writeFileSync(join(cwd, 'npm.cmd'), '@echo off\r\n');
-    process.env['PATH'] = cwd;
-    process.env['PATHEXT'] = '.COM;.EXE;.BAT;.CMD';
+    vi.stubEnv('PATH', cwd);
+    vi.stubEnv('PATHEXT', '.COM;.EXE;.BAT;.CMD');
 
     expect(resolveCommandPath('npm', cwd)).toBeUndefined();
   });

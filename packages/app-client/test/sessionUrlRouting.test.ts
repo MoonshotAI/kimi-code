@@ -1,67 +1,66 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createSessionRoute } from '../src/client/sessionRoute';
 import type { ExtendedState } from '../src/client/types';
 
-function fakeWindow(pathname: string) {
-  return {
-    location: { pathname, search: '' },
-    history: { pushState: vi.fn(), replaceState: vi.fn() },
-    addEventListener: vi.fn(),
-  };
-}
-
 function route() {
   const state = { mainView: 'chat', activeSessionId: undefined, sessions: [] } as unknown as ExtendedState;
+  let navigation = 0;
   return createSessionRoute(state, {
     selectSession: async () => {},
     fetchSessionIntoList: async () => 'ok',
     setActiveSessionId: () => {},
+    beginNavigation: () => ++navigation,
+    isCurrentNavigation: (step) => step === navigation,
   });
 }
 
 function install(sessionUrlRouting?: boolean): void {
   setKimiClientDeps({
-    api: () => ({}) as KimiWebApi,
     t: (key) => key,
-    ...(sessionUrlRouting === undefined ? {} : { sessionUrlRouting }),
+    sessionUrlRouting,
   });
 }
 
 describe('session url routing', () => {
-  let win: ReturnType<typeof fakeWindow>;
-
   beforeEach(() => {
-    win = fakeWindow('/browser-chat-layer.html');
-    vi.stubGlobal('window', win);
+    window.history.replaceState(null, '', '/browser-chat-layer.html');
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
     resetKimiClientDeps();
   });
 
-  it('writes the session url and listens for history by default', () => {
+  it('writes the session url and listens for history by default', async () => {
+    const pushState = vi.spyOn(window.history, 'pushState');
+    const replaceState = vi.spyOn(window.history, 'replaceState');
     install();
     const r = route();
     r.writeSessionUrl('session-1', 'push');
     r.writeSessionUrl(undefined, 'replace');
-    r.bindSessionRoute();
-    expect(win.history.pushState).toHaveBeenCalledOnce();
-    expect(win.history.replaceState).toHaveBeenCalledOnce();
-    expect(win.addEventListener).toHaveBeenCalledWith('popstate', expect.any(Function));
+    await r.bindSessionRoute();
+    expect(window.location.pathname).toBe('/');
+    expect(pushState).toHaveBeenCalledOnce();
+    expect(replaceState).toHaveBeenCalled();
+    pushState.mockRestore();
+    replaceState.mockRestore();
   });
 
-  it('leaves the page url and history alone when the host turns routing off', () => {
+  it('leaves the page url and history alone when the host turns routing off', async () => {
+    const pushState = vi.spyOn(window.history, 'pushState');
+    const replaceState = vi.spyOn(window.history, 'replaceState');
     install(false);
     const r = route();
     r.writeSessionUrl('session-1', 'push');
     r.writeSessionUrl(undefined, 'replace');
     r.openSessionAdmin();
-    r.bindSessionRoute();
-    expect(win.history.pushState).not.toHaveBeenCalled();
-    expect(win.history.replaceState).not.toHaveBeenCalled();
-    expect(win.addEventListener).not.toHaveBeenCalled();
+    r.watchDraftEntry();
+    await r.bindSessionRoute();
+    expect(window.location.pathname).toBe('/browser-chat-layer.html');
+    expect(pushState).not.toHaveBeenCalled();
+    expect(replaceState).not.toHaveBeenCalled();
+    pushState.mockRestore();
+    replaceState.mockRestore();
   });
 });

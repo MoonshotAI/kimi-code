@@ -24,6 +24,44 @@ export function syncDirSync(dirPath: string): void {
   }
 }
 
+const WINDOWS_REPLACE_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const WINDOWS_REPLACE_ATTEMPTS = 100;
+const WINDOWS_REPLACE_RETRY_INTERVAL_MS = 10;
+
+export async function replaceFile(source: string, target: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rename(source, target);
+      return;
+    } catch (error) {
+      if (!isTransientWindowsReplaceError(error) || attempt === WINDOWS_REPLACE_ATTEMPTS) throw error;
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, WINDOWS_REPLACE_RETRY_INTERVAL_MS);
+    });
+  }
+}
+
+export async function forceReplaceFile(source: string, target: string): Promise<void> {
+  try {
+    await replaceFile(source, target);
+    return;
+  } catch (error) {
+    if (!isTransientWindowsReplaceError(error)) throw error;
+  }
+  try {
+    await unlink(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  await rename(source, target);
+}
+
+function isTransientWindowsReplaceError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return process.platform === 'win32' && code !== undefined && WINDOWS_REPLACE_RETRY_CODES.has(code);
+}
+
 export async function writeFileAtomicDurable(
   filePath: string,
   content: string | Uint8Array,
@@ -38,15 +76,7 @@ export async function writeFileAtomicDurable(
     } finally {
       await fh.close();
     }
-    if (process.platform === 'win32') {
-      try {
-        await unlink(filePath);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT') throw error;
-      }
-    }
-    await rename(tmpPath, filePath);
+    await forceReplaceFile(tmpPath, filePath);
     renamed = true;
     await syncDir(dirname(filePath));
   } finally {
@@ -92,16 +122,8 @@ export async function atomicWrite(
     } finally {
       await fh.close();
     }
-    if (process.platform === 'win32') {
-      try {
-        await unlink(filePath);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT') throw error;
-      }
-    }
     signal?.throwIfAborted();
-    await rename(tmpPath, filePath);
+    await forceReplaceFile(tmpPath, filePath);
     renamed = true;
   } finally {
     if (!renamed) {
@@ -145,16 +167,8 @@ export async function atomicWriteStream(
     } finally {
       await fh.close();
     }
-    if (process.platform === 'win32') {
-      try {
-        await unlink(filePath);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT') throw error;
-      }
-    }
     signal?.throwIfAborted();
-    await rename(tmpPath, filePath);
+    await forceReplaceFile(tmpPath, filePath);
     renamed = true;
   } finally {
     signal?.removeEventListener('abort', onAbort);

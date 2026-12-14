@@ -1,7 +1,7 @@
 <!-- @moonshot-ai/app-markdown — Markdown.vue -->
 <script lang="ts">
 import { setCustomComponents } from 'markstream-vue';
-import MarkdownImage from './MarkdownImage.vue';
+import MarkdownImage, { MarkdownImageUrlsKey } from './MarkdownImage.vue';
 
 setCustomComponents('kimi-markdown', { image: MarkdownImage });
 </script>
@@ -12,8 +12,9 @@ import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstream-vue';
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
-import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, sessionMentionPath, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
+import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { fileUrlPath, isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
+import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
 import { splitFrontmatter } from './lib/frontmatter';
@@ -69,11 +70,16 @@ const { t } = useKimiI18n();
 const injectedResolveImage = inject(ResolveImageKey, undefined);
 const resolveImageFn = computed(() => {
   const fn = props.resolveImage ?? injectedResolveImage;
-  return fn === undefined ? undefined : (src: string) => fn(decodeImageSrc(src));
+  return fn === undefined ? undefined : async (src: string) => {
+    const decoded = decodeImageSrc(src);
+    const resolved = await fn(decoded);
+    return resolved === decoded && decoded !== src ? fn(src) : resolved;
+  };
 });
 const openSidebarBrowserUrl = inject(OpenSidebarBrowserUrlKey, undefined);
 const resolveOpenLocalHtmlFile = inject(OpenLocalHtmlFileKey, undefined);
 const openFileLink = inject(OpenFileLinkKey, undefined);
+const resolveOpenSessionLink = inject(OpenSessionLinkKey, undefined);
 const pinScroll = inject(PinScrollKey, undefined);
 const mdRef = ref<HTMLElement | null>(null);
 const props = withDefaults(
@@ -193,6 +199,8 @@ const allowBatchRender = computed(() => !props.streaming && !historyState);
 
 const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
 const pendingImages = new Set<string>();
+const blobImageUrls = new Map<string, string>();
+provide(MarkdownImageUrlsKey, (src) => blobImageUrls.get(src));
 
 const images = computed(() => imageSources(markdownBody.value));
 
@@ -239,6 +247,7 @@ watch(resolveImageFn, () => {
   imageResolutionEpoch += 1;
   resolvedImages.clear();
   pendingImages.clear();
+  blobImageUrls.clear();
   queueImageResolution();
 })
 
@@ -248,8 +257,15 @@ function rewriteImageSrcs(text: string): string {
   const sub = (src: string): string | null => {
     if (!isLocalImageSrc(src)) return null;
     const resolved = resolvedImages.get(src);
-    if (resolved === undefined) return pendingImageSrc(images.value.findIndex(image => image.src === src));
-    return resolved === '' ? null : resolved;
+    const index = images.value.findIndex(image => image.src === src);
+    if (resolved === undefined) return pendingImageSrc(index);
+    if (resolved === '') return null;
+    if (resolved.startsWith('blob:')) {
+      const token = `https://example.invalid/blob/${index}`;
+      blobImageUrls.set(token, resolved);
+      return token;
+    }
+    return resolved;
   };
   return rewriteImageSources(text, images.value, sub);
 }
@@ -267,13 +283,30 @@ historyState?.set(imageSizesKey, imageSizes);
 function imageSourceOf(src: string): { key: string; pending: boolean } {
   const index = pendingImageIndex(src);
   if (index !== null) return { key: images.value[index]?.src ?? src, pending: true };
+  const target = blobImageUrls.get(src) ?? src;
   for (const [original, resolved] of resolvedImages) {
-    if (resolved === src) return { key: original, pending: false };
+    if (resolved === target) return { key: original, pending: false };
   }
   return { key: src, pending: false };
 }
 
 provide(MarkdownImageSizesKey, createMarkdownImageSizes(imageSizes, imageSourceOf));
+
+function localImagePath(src: string): string | undefined {
+  if (!isLocalImageSrc(src)) return undefined;
+  const filePath = fileUrlPath(src);
+  if (filePath !== null) return filePath;
+  const path = decodeImageSrc(src);
+  if (path === '~' || path.startsWith('~/')) return undefined;
+  return isAbsoluteLocalPath(path) || !/^[a-z][a-z\d+.-]*:/i.test(path) ? path : undefined;
+}
+
+const openMarkdownImage = inject(OpenMarkdownImageKey, undefined);
+provide(
+  OpenMarkdownImageKey,
+  openMarkdownImage &&
+    ((payload) => openMarkdownImage({ ...payload, path: payload.path ?? localImagePath(imageSourceOf(payload.src).key) })),
+);
 
 function resolveCandidate(rawPath: string): FilePathResolution | null {
   const resolver = props.resolveFilePath;
@@ -396,8 +429,11 @@ function processMarkdownLinks(): void {
     link.removeAttribute('title');
     const pathLike = kind === 'file' || kind === 'folder';
     const skill = kind === 'skill' ? decodeSkillMention(href) : undefined;
-    const session = kind === 'session' ? decodeSessionMention(href) : null;
-    const path = skill?.path ?? (session === null ? mentionHrefToPath(href) : sessionMentionPath(session));
+    const sessionId = kind === 'session' ? decodeSessionMention(href) : null;
+    const openSession = sessionId === null || resolveOpenSessionLink?.() === undefined
+      ? undefined
+      : () => resolveOpenSessionLink?.()?.(sessionId);
+    const path = skill?.path ?? sessionId ?? mentionHrefToPath(href);
     const name = unescapeRenderedLinkText(link.textContent ?? '');
     link.classList.add('mention-pill', `mention-${kind}`);
     link.dataset.mentionKind = kind;
@@ -410,7 +446,7 @@ function processMarkdownLinks(): void {
       if (actionPath !== link.dataset.mentionPath) link.dataset.mentionActionPath = actionPath;
     }
     if (!pathLike || props.openFile) link.removeAttribute('href');
-    if (kind === 'skill' || (kind === 'file' && props.openFile)) {
+    if (kind === 'skill' || (kind === 'file' && props.openFile) || openSession !== undefined) {
       link.tabIndex = 0;
       link.setAttribute('role', 'button');
     }
@@ -442,11 +478,20 @@ function processMarkdownLinks(): void {
       }
     }
     link.addEventListener('click', (event) => {
-      if (kind !== 'skill' && !props.openFile) return;
+      if (kind !== 'skill' && !props.openFile && openSession === undefined) return;
       event.preventDefault();
       event.stopPropagation();
       if (kind === 'file') openFileTarget({ ...fileTarget, ...resolvedOpenTarget(fileTarget.path) });
+      openSession?.();
     });
+    if (openSession !== undefined) {
+      link.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) openSession();
+      });
+    }
     if (kind === 'file' && props.openFile) {
       link.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -1739,12 +1784,13 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.image-node__img) {
   display: block;
   max-width: 100%;
+  max-height: var(--markdown-image-max-height);
   min-width: 0;
   min-height: 0;
   height: auto;
 }
 .md :deep(.image-node-container.md-image-sized .image-node__img) {
-  width: var(--md-image-width);
+  width: min(var(--md-image-width), calc(var(--markdown-image-max-height) * var(--md-image-ratio)));
   aspect-ratio: var(--md-image-ratio);
 }
 .md :deep(.image-node-container.md-image-pending .image-node__img) {

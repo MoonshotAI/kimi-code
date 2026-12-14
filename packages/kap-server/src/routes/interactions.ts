@@ -24,9 +24,9 @@ import {
   type InteractionOutcome,
   type InteractionRespondRequest,
 } from '../protocol/interaction';
-import { listPendingInteractions } from '../protocol/interaction-wire';
+import { listPendingInteractions } from '../services/conversation/interactionWire';
 import { type QuestionItem } from '../protocol/question';
-import { toWireQuestion } from '../protocol/question-wire';
+import { toWireQuestion } from '../services/conversation/questionWire';
 
 interface InteractionRouteHost {
   get(

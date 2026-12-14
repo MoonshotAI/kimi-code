@@ -53,17 +53,26 @@ export function recordAgentEvents() {
   const snapshotFrom = (start: number, end = entries.length): EventSnapshot =>
     snapshot(entries.slice(start, end));
 
-  const recordedRpc = (event: string, start: number): number =>
-    entries.findIndex(
-      (entry, index) => index >= start && entry.type === '[rpc]' && entry.event === event,
-    );
+  const matchesAwaitedEvent = (entry: RecordedEventEntry, event: string): boolean => {
+    if (entry.type !== '[rpc]') return false;
+    if (entry.event === event) return true;
+    if (event !== 'turn.ended' || entry.event !== 'core.loop.event') return false;
+    const args = entry.args as {
+      readonly event?: { readonly type?: unknown };
+      readonly committed?: unknown;
+    } | null;
+    return args?.event?.type === 'turn.ended' && args.committed !== undefined;
+  };
+
+  const recordedEvent = (event: string, start: number): number =>
+    entries.findIndex((entry, index) => index >= start && matchesAwaitedEvent(entry, event));
 
   const emit = (entry: RecordedEventEntry): RecordedEventEntry => {
     entries.push(entry);
 
     for (let index = eventWaiters.length - 1; index >= 0; index -= 1) {
       const waiter = eventWaiters[index]!;
-      if (entry.type !== '[rpc]' || waiter.event !== entry.event) continue;
+      if (!matchesAwaitedEvent(entry, waiter.event)) continue;
       eventWaiters.splice(index, 1);
       cursor = Math.max(cursor, entries.length);
       waiter.resolve(snapshotFrom(waiter.start));
@@ -111,7 +120,7 @@ export function recordAgentEvents() {
 
     until(event: string): Promise<EventSnapshot> {
       const start = cursor;
-      const found = recordedRpc(event, start);
+      const found = recordedEvent(event, start);
       if (found >= 0) {
         cursor = found + 1;
         return Promise.resolve(snapshotFrom(start, found + 1));

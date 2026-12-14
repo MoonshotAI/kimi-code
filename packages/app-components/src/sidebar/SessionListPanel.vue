@@ -5,6 +5,7 @@ import '../lib/anchored-menu.css';
 import type { PinnedEntry, WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import {
   copyTextToClipboard,
+  followUiPreferences,
   loadCollapsedWorkspaces,
   loadSessionsSectionCollapsed,
   loadSidebarViewMode,
@@ -15,6 +16,7 @@ import {
   saveSessionsSectionCollapsed,
   saveSidebarViewMode,
   nativePath,
+  UI_PREFERENCE_KEYS,
   visibleOpenGroups,
   type DropPosition,
   type PinnedInsertTarget,
@@ -23,7 +25,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
@@ -305,6 +307,20 @@ function onDropPinnedSession(id: string): void {
 }
 
 const listMode = ref<SidebarViewMode>(loadSidebarViewMode());
+onBeforeUnmount(
+  followUiPreferences(
+    [
+      UI_PREFERENCE_KEYS.sidebarSessionsSectionCollapsed,
+      UI_PREFERENCE_KEYS.sidebarCollapsedWorkspaces,
+      UI_PREFERENCE_KEYS.sidebarViewMode,
+    ],
+    () => {
+      sessionsCollapsed.value = loadSessionsSectionCollapsed();
+      collapsedIds.value = new Set(loadCollapsedWorkspaces());
+      listMode.value = loadSidebarViewMode();
+    },
+  ),
+);
 
 const sectionHeaderTitle = computed(() =>
   props.statusTab === 'workspaces'
@@ -493,6 +509,13 @@ function chooseSortMode(mode: WorkspaceSortMode): void {
 function openSessionAdmin(): void {
   client.openSessionAdmin();
   closeViewMenu();
+}
+
+const cliImport = cliSessionImportStore();
+
+function openCliSessionImport(): void {
+  closeViewMenu();
+  void cliImport.openDialog();
 }
 
 const renamingFlatId = ref<string | null>(null);
@@ -1115,6 +1138,13 @@ defineExpose({
             <MenuItem @click="openSessionAdmin">
               <Icon name="session-admin" size="sm" />
               {{ t('sidebar.sessionAdmin') }}
+            </MenuItem>
+          </template>
+          <template v-if="cliImport.desktopApp">
+            <MenuItem separator />
+            <MenuItem class="view-menu-import-cli" @click="openCliSessionImport">
+              <Icon name="download" size="sm" />
+              {{ t('cliSessionImport.menuImport') }}
             </MenuItem>
           </template>
         </Menu>

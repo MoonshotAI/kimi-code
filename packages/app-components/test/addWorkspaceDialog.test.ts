@@ -103,7 +103,7 @@ describe('AddWorkspaceDialog multi-select mode', () => {
     expect(document.querySelectorAll('.pathbar input')).toHaveLength(1);
     expect(document.querySelector('.filter-input')).toBeNull();
     expect(document.querySelectorAll('.actions .ui-button')).toHaveLength(2);
-    expect(document.querySelector('.actions .ui-button--secondary')).toBeNull();
+    expect([...document.querySelectorAll('.actions .ui-button--secondary')].every((el) => el.textContent?.trim() === 'Cancel')).toBe(true);
     expect(primaryAction().disabled).toBe(false);
     expect(primaryAction().textContent).toBe('Add current folder');
     const input = document.querySelector<HTMLInputElement>('.pathbar input')!;
@@ -236,7 +236,7 @@ describe('AddWorkspaceDialog multi-select mode', () => {
     await settled();
 
     expect(document.querySelector('.fl-empty')).not.toBeNull();
-    expect(document.querySelector('.actions .ui-button--secondary')).toBeNull();
+    expect([...document.querySelectorAll('.actions .ui-button--secondary')].every((el) => el.textContent?.trim() === 'Cancel')).toBe(true);
     expect(primaryAction().disabled).toBe(false);
     expect(primaryAction().textContent).toBe('Add current folder');
 

@@ -266,7 +266,7 @@ function syncSession(): void {
   if (!loaded.value || current === null) return;
   const target = current.sessionId;
   if (target === (activeSessionId.value ?? '')) return;
-  if (target === '') client.clearActiveSession();
+  if (target === '') client.openDraft();
   else void client.selectSession(target, { urlMode: 'none', skipTrack: true });
 }
 

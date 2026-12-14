@@ -113,6 +113,21 @@ describe('ProviderManagerComponent', () => {
     expect(onDeleteSource).toHaveBeenCalledWith(['acme']);
   });
 
+  it('labels a provider and its delete confirmation with its display name, deleting it by key', () => {
+    const onDeleteSource = vi.fn();
+    const component = makeComponent({
+      providers: {
+        acme: { baseUrl: 'https://acme.test', displayName: 'Acme Gateway' },
+      } as unknown as Record<string, ProviderConfig>,
+      onDeleteSource,
+    });
+    expect(rendered(component)).toContain('Acme Gateway');
+    component.handleInput('D');
+    expect(rendered(component)).toContain('Delete platform "Acme Gateway"?');
+    component.handleInput('y');
+    expect(onDeleteSource).toHaveBeenCalledWith(['acme']);
+  });
+
   it('closes on Esc', () => {
     const onClose = vi.fn();
     const component = makeComponent({
