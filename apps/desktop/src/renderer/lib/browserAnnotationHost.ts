@@ -6,7 +6,7 @@ import { nextTick, ref } from 'vue';
 import { registerExternalMenuSurface } from '@moonshot-ai/app-ui';
 import { browserTargetName } from '@moonshot-ai/app-composer/features/browser-reference';
 import { browserCaptureBindingId, removedBrowserCaptureBindings, parseBrowserCapture, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { formatShortcutText, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import type { BrowserReferenceComposerTarget, BrowserReferenceEditResult, BrowserReferenceScreenshotState, ComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
 import type { BrowserAnnotationAsset, BrowserAnnotationLocation, BrowserAnnotationPickOptions, BrowserAnnotationPickResult } from '../../shared/browser-annotation';
@@ -163,7 +163,9 @@ export function createBrowserAnnotationHost(options: {
           labelGap: css('--space-1'),
           labelMaxWidth: css('--browser-annotation-label-max-width'),
           regionLabel: options.t('browserReference.kind.region'),
-          hintLabel: options.t('browserReference.pickHint', { modifier: isMacosDesktop ? '⌘' : 'Alt' }),
+          hintLabel: options.t('browserReference.pickHint', {
+            modifier: formatShortcutText([isMacosDesktop ? 'mod' : 'alt'], isMacosDesktop)[0] ?? 'Alt',
+          }),
           modifierKey: isMacosDesktop ? 'Meta' : 'Alt',
           contextTargetId,
           ordinal: Math.max(0, ...editor.getBrowserReferenceData().captures.map((entry) => entry.ordinal)) + 1,

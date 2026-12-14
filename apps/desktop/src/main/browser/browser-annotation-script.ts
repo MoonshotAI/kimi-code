@@ -42,7 +42,7 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
     glass.dataset.kimiBrowserPicker = 'true';
     hint.dataset.kimiBrowserPickerHint = 'true';
     hint.setAttribute('aria-hidden', 'true');
-    hint.textContent = options.hintLabel || 'Click to select · ' + (modifierKey === 'Meta' ? '⌘' : 'Alt') + '+Scroll for parent element · Esc to cancel';
+    hint.textContent = options.hintLabel || 'Click to select · ' + (modifierKey === 'Meta' ? 'Command' : 'Alt') + '+Scroll for parent element · Esc to cancel';
     Object.assign(glass.style, { position: 'fixed', inset: '0', zIndex: '2147483647', cursor: 'crosshair', touchAction: 'none' });
     Object.assign(highlight.style, { position: 'absolute', pointerEvents: 'none', border: '2px solid', borderColor: options.borderColor, backgroundColor: options.fillColor, borderRadius: options.borderRadius, transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming, boxSizing: 'border-box', display: 'none' });
     Object.assign(badge.style, { position: 'absolute', display: 'none', pointerEvents: 'none', backgroundColor: options.borderColor, color: options.labelColor, borderRadius: options.borderRadius, fontFamily: options.labelFont, fontSize: options.labelFontSize, lineHeight: 'normal', padding: options.labelPadding, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', boxSizing: 'border-box', transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming });
