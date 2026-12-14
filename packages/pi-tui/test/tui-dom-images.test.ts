@@ -117,10 +117,14 @@ class MessageCanvas extends CellCanvas {
 
 class MountedTranscript implements DomComponent {
 	readonly box = new ElementBox();
+	renders = 0;
 	private readonly parts: readonly (MessageCanvas | Lines)[];
+	private readonly indent: string;
 
-	constructor(parts: readonly (MessageCanvas | Lines)[]) {
+	constructor(parts: readonly (MessageCanvas | Lines)[], indent: number) {
 		this.parts = parts;
+		this.indent = " ".repeat(indent);
+		this.box.style.paddingLeft = indent;
 		this.box.append(...parts.map((part) => (part instanceof Lines ? new AnsiComponentElement(part) : part)));
 	}
 
@@ -129,7 +133,9 @@ class MountedTranscript implements DomComponent {
 	}
 
 	render(): readonly string[] {
-		return this.parts.flatMap((part) => (part instanceof Lines ? part.render() : part.lines));
+		this.renders++;
+		const lines = this.parts.flatMap((part) => (part instanceof Lines ? part.render() : part.lines));
+		return lines.map((line) => this.indent + line);
 	}
 
 	invalidate(): void {}
@@ -138,10 +144,11 @@ class MountedTranscript implements DomComponent {
 interface MountedFixture {
 	readonly root: Component;
 	readonly transcript: ScrollView;
+	readonly content: MountedTranscript;
 	readonly messages: MessageCanvas[];
 }
 
-function buildMountedFixture(): MountedFixture {
+function buildMountedFixture(indent = 0): MountedFixture {
 	const messages: MessageCanvas[] = [];
 	const parts: (MessageCanvas | Lines)[] = [];
 	for (let index = 0; index < IMAGE_COUNT; index++) {
@@ -149,9 +156,10 @@ function buildMountedFixture(): MountedFixture {
 		messages.push(message);
 		parts.push(message, new Lines(imageLines(index)));
 	}
-	const content = new MountedTranscript(parts);
+	const content = new MountedTranscript(parts, indent);
 	const transcript = new ScrollView(content, { follow: "end", primary: true, scrollbar: "hidden" });
-	return { root: new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]), transcript, messages };
+	const root = new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]);
+	return { root, transcript, content, messages };
 }
 
 interface ITerm2Fixture {
@@ -296,6 +304,21 @@ describe("TuiDomScreen images", () => {
 		}
 		await pair.step("scroll to the end", (side) => side.fixture.transcript.scrollToEnd());
 		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
+		await pair.stop();
+	});
+
+	it("crops the image an element tree shows at a column without rendering the tree as lines", async () => {
+		const pair = new Pair(() => buildMountedFixture(2), KITTY);
+		await pair.step("first frame", () => {});
+		await pair.step("scroll an image partly above the transcript", (side) => side.fixture.transcript.scrollBy(-2));
+		const cropped = /\x1b\[\d+;1H {2}\x1b_G[^;]*,y=\d+,h=\d+,r=2;/;
+		assert.match(pair.dom.terminal.writes.at(-1) ?? "", cropped, "crops the image cut off at the top in its column");
+		await pair.step("a message above the images grows", (side) =>
+			side.fixture.messages[IMAGE_COUNT - 2]!.setLines(["message", "grown"]),
+		);
+		await pair.step("scroll up a line", (side) => side.fixture.transcript.scrollBy(-1));
+		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
+		assert.strictEqual(pair.dom.fixture.content.renders, 0);
 		await pair.stop();
 	});
 

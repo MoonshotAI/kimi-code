@@ -36,6 +36,7 @@ export interface LayoutBox {
 	lineOffset?: number;
 	scrollView?: ScrollView;
 	scrollContentLines?: readonly string[];
+	scrollImageLines?(start: number, end: number): ReadonlyMap<number, string>;
 	paintFrame?: (rect: BoxLayoutRect, clip: BoxLayoutRect, screen: string[], totalWidth: number) => void;
 	layer: number;
 }
@@ -513,21 +514,17 @@ function paintTree(box: LayoutBox, screen: string[], totalWidth: number, scrollb
 	}
 	for (const child of box.children) paintTree(child, screen, totalWidth, scrollbars);
 
-	if (
-		box.scrollView &&
-		box.scrollView.scrollTop > 0 &&
-		box.rect.height > 0 &&
-		getMaxKittyImageRows() > 0 &&
-		box.scrollContentLines
-	) {
+	if (box.scrollView && box.scrollView.scrollTop > 0 && box.rect.height > 0 && getMaxKittyImageRows() > 0) {
 		// Find the nearest image line above the viewport. Placeholder rows below an
 		// image line may contain padding, borders, or side-by-side text, so the search
 		// is bounded by the tallest registered image instead of by row content.
 		const scrollTop = box.scrollView.scrollTop;
 		const minRow = Math.max(0, scrollTop - getMaxKittyImageRows());
+		const imageLines =
+			box.scrollImageLines?.(minRow, scrollTop) ?? imageLinesOf(box.scrollContentLines ?? [], minRow, scrollTop);
 		for (let imageRow = scrollTop - 1; imageRow >= minRow; imageRow--) {
-			const imageLine = box.scrollContentLines[imageRow] ?? "";
-			if (!isImageLine(imageLine)) continue;
+			const imageLine = imageLines.get(imageRow);
+			if (imageLine === undefined) continue;
 			const metadata = getKittyImageMetadata(imageLine);
 			if (!metadata) continue;
 			const hiddenRows = scrollTop - imageRow;
@@ -542,6 +539,15 @@ function paintTree(box: LayoutBox, screen: string[], totalWidth: number, scrollb
 
 	if (scrollbars) paintScrollbar(box, screen, totalWidth);
 	box.paintFrame?.(box.rect, box.clip, screen, totalWidth);
+}
+
+export function imageLinesOf(lines: readonly string[], start: number, end: number): Map<number, string> {
+	const imageLines = new Map<number, string>();
+	for (let row = start; row < Math.min(end, lines.length); row++) {
+		const line = lines[row]!;
+		if (isImageLine(line)) imageLines.set(row, line);
+	}
+	return imageLines;
 }
 
 /**

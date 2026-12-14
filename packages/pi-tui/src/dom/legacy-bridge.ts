@@ -1,6 +1,7 @@
 import type { ScrollView as LegacyScrollView } from "../components/scroll-view.ts";
 import { type StackSizing, visibleStackEntries } from "../components/stack.ts";
 import {
+	imageLinesOf,
 	type LayoutBox,
 	type LayoutFrame,
 	type LayoutRenderCache,
@@ -18,6 +19,7 @@ import {
 	type ScrollLayoutNode,
 	type StackLayoutNode,
 } from "../layout-node.ts";
+import { isImageLine } from "../terminal-image.ts";
 import type { Component } from "../tui.ts";
 import {
 	AnsiComponentElement,
@@ -203,9 +205,10 @@ class ScrollLayoutBox implements LayoutBox {
 	private readonly context: MeasureContext | undefined;
 	private readonly content: Component;
 	private readonly contentWidth: number;
+	private readonly mountedContent: Box | undefined;
 	private contentLines: readonly string[] | undefined;
 
-	constructor(component: Component, rect: Rect, clip: Rect, element: LegacyScrollElement) {
+	constructor(component: Component, rect: Rect, clip: Rect, element: LegacyScrollElement, contentNode?: BridgeNode) {
 		this.component = component;
 		this.rect = rect;
 		this.clip = clip;
@@ -213,11 +216,44 @@ class ScrollLayoutBox implements LayoutBox {
 		this.context = element.frameContext;
 		this.content = element.content;
 		this.contentWidth = element.contentLinesWidth;
+		this.mountedContent = contentNode?.kind === "mounted" ? (contentNode.element as Box) : undefined;
 	}
 
 	get scrollContentLines(): readonly string[] {
 		this.contentLines ??= this.context ? renderCached(this.context, this.content, this.contentWidth) : NO_LINES;
 		return this.contentLines;
+	}
+
+	scrollImageLines(start: number, end: number): ReadonlyMap<number, string> {
+		if (!this.mountedContent) return imageLinesOf(this.scrollContentLines, start, end);
+		const imageLines = new Map<number, string>();
+		const contentRect = this.children[0]?.rect;
+		if (!contentRect) return imageLines;
+		const rows = { ...contentRect, y: contentRect.y + start, height: end - start };
+		const search: ImageLineSearch = { imageLines, contentRect };
+		forEachVisibleChild(this.mountedContent, contentRect, rows, addAnsiComponentImageLines, search);
+		return imageLines;
+	}
+}
+
+interface ImageLineSearch {
+	readonly imageLines: Map<number, string>;
+	readonly contentRect: Rect;
+}
+
+function addAnsiComponentImageLines(element: Element, rect: Rect, clip: Rect, search: ImageLineSearch): void {
+	if (element instanceof Box) {
+		forEachVisibleChild(element, rect, clip, addAnsiComponentImageLines, search);
+		return;
+	}
+	if (!(element instanceof AnsiComponentElement)) return;
+	const { lines, lineOffset } = element[renderedSymbol];
+	const { imageLines, contentRect } = search;
+	for (let y = clip.y; y < clip.y + clip.height; y++) {
+		const line = lines[lineOffset + y - rect.y];
+		const row = y - contentRect.y;
+		if (!line || imageLines.has(row) || !isImageLine(line)) continue;
+		imageLines.set(row, " ".repeat(rect.x - contentRect.x) + line);
 	}
 }
 
@@ -225,7 +261,7 @@ function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect
 	if (node.kind === "leaf") return ansiComponentBox(node.element as LegacyLeafElement, rect, clip, parent);
 	const box: LayoutBox =
 		node.kind === "scroll"
-			? new ScrollLayoutBox(node.component, rect, clip, node.element as LegacyScrollElement)
+			? new ScrollLayoutBox(node.component, rect, clip, node.element as LegacyScrollElement, node.children[0])
 			: { component: node.component, rect, clip, children: [], layer: 0 };
 	if (parent) box.parent = parent;
 	switch (node.kind) {
