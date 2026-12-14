@@ -5,7 +5,7 @@ import {
   kimiRegionProfile,
   resolveKimiCodeRuntimeAuth,
   type BearerTokenProvider,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IRegionService } from '#/app/region/region';

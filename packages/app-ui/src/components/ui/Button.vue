@@ -80,6 +80,8 @@ const capParts = computed<CapPart[]>(() =>
   justify-content: center;
   gap: var(--space-1);
   padding: 0 10px;
+  background-color: transparent;
+  background-image: linear-gradient(transparent, transparent);
   border: var(--p-hairline) solid transparent;
   border-radius: var(--radius-button);
   font-family: var(--font-ui);
@@ -88,7 +90,8 @@ const capParts = computed<CapPart[]>(() =>
   cursor: pointer;
   white-space: nowrap;
   box-shadow: none;
-  transition: background var(--duration-base) var(--ease-out),
+  transition: background-color var(--duration-base) var(--ease-out),
+    background-image var(--duration-base) var(--ease-out),
     border-color var(--duration-base) var(--ease-out),
     color var(--duration-base) var(--ease-out);
 }
@@ -145,71 +148,61 @@ const capParts = computed<CapPart[]>(() =>
 .ui-button--lg .ui-button__icon { width: 20px; height: 20px; }
 
 .ui-button--primary {
-  background: var(--color-text);
+  background-color: var(--color-text);
   color: var(--color-bg);
 }
 .ui-button--primary:not(:disabled):hover,
 .ui-button--primary:not(:disabled):active {
-  background: linear-gradient(var(--color-fill-on-inverted), var(--color-fill-on-inverted)), linear-gradient(var(--color-text), var(--color-text));
+  background-image: linear-gradient(var(--color-fill-on-inverted), var(--color-fill-on-inverted));
 }
 .ui-button--primary:disabled {
-  background: var(--color-fill-3);
+  background-color: var(--color-fill-3);
   color: var(--color-text-quaternary);
 }
 
 .ui-button--secondary {
-  background: var(--color-fill-1);
+  background-color: var(--color-fill-1);
   color: var(--color-text);
 }
 .ui-button--secondary:not(:disabled):hover,
 .ui-button--secondary:not(:disabled):active {
-  background-color: transparent;
-  background-image: linear-gradient(var(--color-fill-1), var(--color-fill-1)), linear-gradient(var(--color-fill-1), var(--color-fill-1));
+  background-image: linear-gradient(var(--color-fill-1), var(--color-fill-1));
 }
 .ui-button--secondary:disabled {
-  background: var(--color-fill-1);
+  background-color: var(--color-fill-1);
   color: var(--color-text-quaternary);
 }
 
 .ui-button--outline {
-  background: transparent;
+  background-color: transparent;
   color: var(--color-text);
   border-color: var(--color-line);
 }
 .ui-button--outline:not(:disabled):hover,
 .ui-button--outline:not(:disabled):active {
-  background: var(--color-fill-1);
+  background-color: var(--color-fill-1);
 }
 .ui-button--outline:disabled {
-  background: transparent;
+  background-color: transparent;
   color: var(--color-text-quaternary);
   border-color: var(--color-line);
 }
 
 .ui-button--primary.ui-button--danger {
-  background: var(--color-danger);
+  background-color: var(--color-danger);
   color: #ffffff;
 }
-.ui-button--primary.ui-button--danger:not(:disabled):hover,
-.ui-button--primary.ui-button--danger:not(:disabled):active {
-  background: linear-gradient(var(--color-fill-on-inverted), var(--color-fill-on-inverted)), linear-gradient(var(--color-danger), var(--color-danger));
-}
 .ui-button--primary.ui-button--danger:disabled {
-  background: var(--color-fill-3);
+  background-color: var(--color-fill-3);
   color: var(--color-text-quaternary);
 }
 
 .ui-button--secondary.ui-button--danger {
-  background: var(--color-fill-1);
+  background-color: var(--color-fill-1);
   color: var(--color-danger);
 }
-.ui-button--secondary.ui-button--danger:not(:disabled):hover,
-.ui-button--secondary.ui-button--danger:not(:disabled):active {
-  background-color: transparent;
-  background-image: linear-gradient(var(--color-fill-1), var(--color-fill-1)), linear-gradient(var(--color-fill-1), var(--color-fill-1));
-}
 .ui-button--secondary.ui-button--danger:disabled {
-  background: var(--color-fill-1);
+  background-color: var(--color-fill-1);
   color: var(--color-text-quaternary);
 }
 

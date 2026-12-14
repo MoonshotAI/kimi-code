@@ -18,7 +18,7 @@ import {
   EXIT_CONFIRM_WINDOW_MS,
   LLM_NOT_SET_MESSAGE,
 } from '../constant/kimi-tui';
-import { isKeyRelease, isKeyRepeat, Key, matchesKey, TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { isKeyRelease, isKeyRepeat, isViewportTUI, Key, matchesKey } from '@moonshot-ai/pi-tui';
 import { normalizeCapsLockedCtrl } from '../components/editor/custom-editor';
 import { FOLLOW_UP_KEYMAP, resolveFollowUpBehavior, type FollowUpDelivery } from '../config';
 import { MEDIA_STAGING_TTL_SECONDS } from '../constant/media';
@@ -437,7 +437,7 @@ export class EditorKeyboardController {
 
   private handleSelectionCopyKey(data: string): { consume: true } | undefined {
     const { ui } = this.host.state;
-    if (!(ui instanceof TuiAltScreen)) {
+    if (!isViewportTUI(ui)) {
       this.copyKeyHeld = false;
       return undefined;
     }

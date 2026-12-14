@@ -3996,6 +3996,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
     TMUX: undefined,
     TERMUX_VERSION: undefined,
     KIMI_CODE_TUI_FULL_SCREEN: variant === 'regular' ? '0' : undefined,
+    KIMI_CODE_EXPERIMENTAL_TUI_DOM: variant === 'dom' ? '1' : undefined,
     ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
   });
   const clipboard = await standInClipboard(home.root);

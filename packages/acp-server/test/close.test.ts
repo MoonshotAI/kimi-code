@@ -456,9 +456,9 @@ describe("acp-server session/close", () => {
     const teardownStarted = new Promise<void>((resolve) => {
       markTeardownStarted = resolve;
     });
-    let rejectTeardown!: (error: Error) => void;
-    const teardownGate = new Promise<void>((_resolve, reject) => {
-      rejectTeardown = reject;
+    let releaseTeardown!: () => void;
+    const teardownGate = new Promise<void>((resolve) => {
+      releaseTeardown = resolve;
     });
     const originalSession = c.server.klient.session.bind(c.server.klient);
     vi.spyOn(c.server.klient, "session").mockImplementation((id) => {
@@ -466,24 +466,27 @@ describe("acp-server session/close", () => {
       if (id === existing.sessionId) {
         const originalClose = handle.close.bind(handle);
         vi.spyOn(handle, "close").mockImplementation(async () => {
-          markTeardownStarted();
           await originalClose();
+          markTeardownStarted();
           await teardownGate;
+          throw new Error("forced concurrent teardown failure");
         });
       }
       return handle;
     });
 
     const newReq = c.send("session/new", { cwd: homeDir, mcpServers: [] });
+    void newReq.catch(() => {});
     await createStarted;
     const closeReq = c.send("session/close", { sessionId: existing.sessionId });
+    void closeReq.catch(() => {});
     await teardownStarted;
 
     const shutdown = c.close();
     void shutdown.catch(() => {});
 
     try {
-      rejectTeardown(new Error("forced concurrent teardown failure"));
+      releaseTeardown();
       await expect(closeReq).rejects.toThrow();
       releaseCreate();
       await expect(newReq).rejects.toThrow("ACP server is closing");

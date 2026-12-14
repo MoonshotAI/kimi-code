@@ -1,6 +1,6 @@
 import { basename, join, relative } from 'pathe';
 
-import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 import type { ClientKind } from '#/app/clientKind/clientKind';
 
 import {

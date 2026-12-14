@@ -278,12 +278,13 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
   host = document.createElement('div');
   document.body.append(host);
   let panel!: ReturnType<typeof usePanelTabs>;
+  let motion!: ReturnType<typeof useLayoutMotion>;
   const client = mocks.client as ReturnType<typeof createMockClient>;
   const filePreview = createFilePreviewMock();
   app = createApp({
     setup() {
       panel = usePanelTabs({ client: client as never, sideWidth: ref(240), t: (key: string) => key });
-      const motion = useLayoutMotion({
+      motion = useLayoutMotion({
         mobile: ref(false),
         sidebarCollapsed: ref(false),
         panelVisible: panel.panelVisible,
@@ -330,7 +331,7 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
   app.provide(SubagentEffortKey, () => undefined);
   if (options.fetchContent) app.provide(FetchTurnFileContentKey, options.fetchContent);
   app.mount(host);
-  return { panel, host };
+  return { panel, host, motion };
 }
 
 describe('session switch panel transitions', () => {
@@ -464,6 +465,36 @@ describe('session switch panel transitions', () => {
     await flushAnimationFrame();
     await flushAnimationFrame();
     expect(syncBounds.mock.calls.length).toBe(settled);
+  });
+
+  it('waits for a lagging panel transition before reporting the slide settled', async () => {
+    const realComputedStyle = window.getComputedStyle.bind(window);
+    vi.stubGlobal('getComputedStyle', (element: Element) => element.classList.contains('global-preview')
+      ? { transitionDuration: '0.26s' } as CSSStyleDeclaration
+      : realComputedStyle(element));
+    const { panel, host, motion } = mountShell({ withPanelTabs: true });
+    const tab = panel.addSessionBrowserTab('session-a', { browserId: 'browser-1' });
+    await nextTick();
+    const preview = host.querySelector('.global-preview')!;
+    let transitioning = true;
+    Object.defineProperty(preview, 'getAnimations', {
+      configurable: true,
+      value: () => transitioning ? [{ transitionProperty: 'width', playState: 'running' }] : [],
+    });
+    panel.activateTab(tab.id);
+    await nextTick();
+    await nextTick();
+    let settled = false;
+    void motion.whenLayoutSettled().then(() => { settled = true; });
+    finishPanelSlide(preview);
+    await settleTransitions();
+    expect(settled).toBe(false);
+    transitioning = false;
+    await settleTransitions();
+    expect(settled).toBe(true);
+    const syncedAtSettled = syncBounds.mock.calls.length;
+    await settleTransitions();
+    expect(syncBounds.mock.calls.length).toBe(syncedAtSettled);
   });
 
   it('only transitions header padding while the layout is moving', () => {
