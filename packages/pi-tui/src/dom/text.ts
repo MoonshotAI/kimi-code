@@ -43,7 +43,7 @@ class StyleRun {
 }
 
 interface SpanContent {
-	readonly nodes: InlineNode[];
+	nodes: InlineNode[];
 	href: string | undefined;
 	renderedStart: number;
 	renderedEnd: number;
@@ -51,12 +51,14 @@ interface SpanContent {
 
 const contentSymbol = Symbol("pi-tui.dom.content");
 
+const NO_RUNS: readonly StyleRun[] = Object.freeze([]);
+
 class BlockContent implements CanvasHooks {
 	readonly block: TextBlock;
-	readonly nodes: InlineNode[] = [];
+	nodes: InlineNode[] = [];
 	stale = true;
 	renderedText = "";
-	runs: StyleRun[] = [];
+	runs: readonly StyleRun[] = NO_RUNS;
 	fill = 0;
 	hasThaiLaoAm = false;
 	layout: TextLayout | undefined = undefined;
@@ -202,7 +204,9 @@ function assertCanContain(container: TextBlock | Span, nodes: readonly InlineNod
 }
 
 function appendNodes(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
-	const list = container[contentSymbol].nodes;
+	const content = container[contentSymbol];
+	const list = content.nodes;
+	const wasEmpty = list.length === 0;
 	for (const node of nodes) {
 		if (typeof node !== "string") {
 			removeSpan(node);
@@ -214,6 +218,8 @@ function appendNodes(container: TextBlock | Span, nodes: readonly InlineNode[]):
 			else list.push(node);
 		}
 	}
+	// Pushing leaves room for more children, which most blocks and spans never get: keep a copy without it.
+	if (wasEmpty && list.length > 0) content.nodes = list.slice();
 }
 
 function removeSpan(span: Span): void {

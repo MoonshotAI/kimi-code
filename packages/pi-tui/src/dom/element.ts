@@ -193,23 +193,36 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 
 export const styleChangedSymbol = Symbol("pi-tui.dom.styleChanged");
 
+const ownerSymbol = Symbol("pi-tui.dom.owner");
+
+interface OwnedStyle extends BoxStyle {
+	readonly [ownerSymbol]: Element;
+}
+
+const notifyingHandler: ProxyHandler<OwnedStyle> = {
+	set(target, key, value) {
+		if (!Object.is(Reflect.get(target, key), value)) {
+			Reflect.set(target, key, value);
+			target[ownerSymbol][styleChangedSymbol](key);
+		}
+		return true;
+	},
+	deleteProperty(target, key) {
+		if (Object.hasOwn(target, key)) {
+			Reflect.deleteProperty(target, key);
+			target[ownerSymbol][styleChangedSymbol](key);
+		}
+		return true;
+	},
+};
+
+function attachOwner(values: BoxStyle, element: Element): asserts values is OwnedStyle {
+	Object.defineProperty(values, ownerSymbol, { value: element });
+}
+
 function notifyingStyle(element: Element, values: BoxStyle): BoxStyle {
-	return new Proxy(values, {
-		set(target, key, value) {
-			if (!Object.is(Reflect.get(target, key), value)) {
-				Reflect.set(target, key, value);
-				element[styleChangedSymbol](key);
-			}
-			return true;
-		},
-		deleteProperty(target, key) {
-			if (Object.hasOwn(target, key)) {
-				Reflect.deleteProperty(target, key);
-				element[styleChangedSymbol](key);
-			}
-			return true;
-		},
-	});
+	attachOwner(values, element);
+	return new Proxy(values, notifyingHandler);
 }
 
 /** Takes the element out of its parent's children, and returns the host of the document it leaves, if any. */

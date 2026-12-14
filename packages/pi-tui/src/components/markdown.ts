@@ -497,14 +497,16 @@ interface InlineStyleContext {
 	stylePrefix: string;
 }
 
+interface HighlightedCode {
+	highlightedCode?: Map<string, string[]>;
+}
+
 /** A top-level block of the last render, keyed by its source, reused by the next render. */
-interface RenderedBlock {
+interface RenderedBlock extends HighlightedCode {
 	/** Width and type of the following block (which decides the spacing) that the lines were rendered for. */
 	width: number;
 	nextTokenType: string | undefined;
 	lines: string[];
-	/** Highlighted lines of the block's code, keyed by language and source; they survive a resize or new spacing. */
-	highlightedCode: Map<string, string[]>;
 }
 
 /** Where a block's elements go: inside the inline style around them, and inside quotes that style each line. */
@@ -519,15 +521,12 @@ const TOP_LEVEL: ElementContext = { lineStyle: (line) => line };
 /** Blocks whose elements are built from their structure, which cannot show a new version of the block in place. */
 const STRUCTURED_BLOCKS: ReadonlySet<string> = new Set(["list", "blockquote", "table", "latexBlock", "hr"]);
 
-/** A top-level block of the element tree, kept while its source is unchanged. */
-interface BlockElements {
+interface BlockElements extends HighlightedCode {
 	readonly raw: string;
 	readonly type: string;
 	readonly element: Element;
 	/** The blank row after the block, made the first time the block needs one. */
 	blank?: BlankRows;
-	/** Highlighted lines of the block's code, keyed by language and source, shared with render(). */
-	readonly highlightedCode: Map<string, string[]>;
 }
 
 export class Markdown implements DomComponent {
@@ -552,8 +551,7 @@ export class Markdown implements DomComponent {
 	// Held weakly like the tokens: the blocks repeat the source in their keys and the code in their highlighting, and
 	// only a burst of renders, such as streaming or a resize, needs them.
 	private blocks?: WeakRef<Map<string, RenderedBlock>>;
-	// Highlighted code of the block being rendered or built as elements, only set while that runs.
-	private blockHighlightedCode?: Map<string, string[]>;
+	private highlightingBlock?: HighlightedCode;
 	// The element tree, made on first use. A transform depends on the width and a background fills whole rows, which
 	// elements do not model, so with either the tree shows the rendered lines instead.
 	private elementRoot?: Box;
@@ -630,7 +628,7 @@ export class Markdown implements DomComponent {
 		const previousBlocks = this.blocks?.deref();
 		const blocks = new Map<string, RenderedBlock>();
 		this.blocks = new WeakRef(blocks);
-		let elementCode: Map<string, Map<string, string[]>> | undefined;
+		let elementCode: Map<string, Map<string, string[]> | undefined> | undefined;
 		const contentLines: string[] = [];
 		for (let i = 0; i < tokens.length; i++) {
 			const token = tokens[i]!;
@@ -640,7 +638,7 @@ export class Markdown implements DomComponent {
 				width: -1,
 				nextTokenType,
 				lines: [],
-				highlightedCode: (elementCode ??= this.elementHighlightedCode()).get(token.raw) ?? new Map(),
+				highlightedCode: (elementCode ??= this.elementHighlightedCode()).get(token.raw),
 			};
 			if (block.width !== width || block.nextTokenType !== nextTokenType) {
 				this.renderBlock(block, token, nextTokenType, width, contentWidth);
@@ -737,9 +735,9 @@ export class Markdown implements DomComponent {
 			if (kept) return kept;
 			const replaced = previous[index];
 			if (replaced && !taken.has(replaced) && replaced.type === token.type) {
-				const highlightedCode = new Map<string, string[]>();
-				if (this.updateBlockElement(replaced.element, token, highlightedCode)) {
-					return { ...replaced, raw: token.raw, highlightedCode };
+				const code: HighlightedCode = {};
+				if (this.updateBlockElement(replaced.element, token, code)) {
+					return { ...replaced, raw: token.raw, highlightedCode: code.highlightedCode };
 				}
 			}
 			return this.newBlockElements(token);
@@ -747,19 +745,19 @@ export class Markdown implements DomComponent {
 	}
 
 	private newBlockElements(token: Token): BlockElements {
-		const highlightedCode = this.blocks?.deref()?.get(token.raw)?.highlightedCode ?? new Map<string, string[]>();
+		const code: HighlightedCode = { highlightedCode: this.blocks?.deref()?.get(token.raw)?.highlightedCode };
 		const element = isImageLine(token.raw)
-			? this.imageElement(token, highlightedCode)
-			: this.withHighlightedCode(highlightedCode, () => this.blockElement(token, TOP_LEVEL));
-		return { raw: token.raw, type: token.type, element, highlightedCode };
+			? this.imageElement(token, code)
+			: this.withHighlightedCode(code, () => this.blockElement(token, TOP_LEVEL));
+		return { raw: token.raw, type: token.type, element, highlightedCode: code.highlightedCode };
 	}
 
 	/** Shows a new version of a top-level block in the elements of the old one, when they can take it. */
-	private updateBlockElement(element: Element, token: Token, highlightedCode: Map<string, string[]>): boolean {
+	private updateBlockElement(element: Element, token: Token, code: HighlightedCode): boolean {
 		if (isImageLine(token.raw)) return false;
 		if (token.type === "code") {
 			if (!(element instanceof CodeBlockElement)) return false;
-			this.withHighlightedCode(highlightedCode, () => this.updateCode(element, token as Tokens.Code, TOP_LEVEL));
+			this.withHighlightedCode(code, () => this.updateCode(element, token as Tokens.Code, TOP_LEVEL));
 			return true;
 		}
 		if (STRUCTURED_BLOCKS.has(token.type) || !(element instanceof TextBlock)) return false;
@@ -767,7 +765,7 @@ export class Markdown implements DomComponent {
 	}
 
 	/** The highlighted code the element tree keeps for each top-level block, by the block's source. */
-	private elementHighlightedCode(): Map<string, Map<string, string[]>> {
+	private elementHighlightedCode(): Map<string, Map<string, string[]> | undefined> {
 		return new Map(this.elementBlocks?.map((block) => [block.raw, block.highlightedCode]));
 	}
 
@@ -775,14 +773,14 @@ export class Markdown implements DomComponent {
 	 * A block with an image, shown as its rendered lines, since the image is drawn over the rows of those lines. With
 	 * horizontal padding the lines start after the padding, where render() starts only the lines without an image.
 	 */
-	private imageElement(token: Token, highlightedCode: Map<string, string[]>): AnsiComponentElement {
+	private imageElement(token: Token, code: HighlightedCode): AnsiComponentElement {
 		let renderedWidth = -1;
 		let lines: readonly string[] = [];
 		return new AnsiComponentElement({
 			render: (width) => {
 				if (width !== renderedWidth) {
 					renderedWidth = width;
-					lines = this.withHighlightedCode(highlightedCode, () => this.wrappedLines(token, undefined, width));
+					lines = this.withHighlightedCode(code, () => this.wrappedLines(token, undefined, width));
 				}
 				return lines;
 			},
@@ -959,7 +957,7 @@ export class Markdown implements DomComponent {
 		const rightMargin = " ".repeat(this.paddingX);
 		const bgFn = this.defaultTextStyle?.bgColor;
 		const lines: string[] = [];
-		const blockLines = this.withHighlightedCode(block.highlightedCode, () =>
+		const blockLines = this.withHighlightedCode(block, () =>
 			this.wrappedLines(token, nextTokenType, contentWidth),
 		);
 		for (const line of blockLines) {
@@ -991,13 +989,12 @@ export class Markdown implements DomComponent {
 		return tokenLines.flatMap((line) => (isImageLine(line) ? [line] : wrapTextWithAnsi(line, width)));
 	}
 
-	/** Runs `render` with the highlighted code of the block it renders. */
-	private withHighlightedCode<T>(highlightedCode: Map<string, string[]>, render: () => T): T {
-		this.blockHighlightedCode = highlightedCode;
+	private withHighlightedCode<T>(block: HighlightedCode, render: () => T): T {
+		this.highlightingBlock = block;
 		try {
 			return render();
 		} finally {
-			this.blockHighlightedCode = undefined;
+			this.highlightingBlock = undefined;
 		}
 	}
 
@@ -1290,10 +1287,11 @@ export class Markdown implements DomComponent {
 			return token.text.split("\n").map((codeLine) => this.theme.codeBlock(codeLine));
 		}
 		const key = `${token.lang ?? ""}\0${token.text}`;
-		let highlighted = this.blockHighlightedCode?.get(key);
+		const block = this.highlightingBlock;
+		let highlighted = block?.highlightedCode?.get(key);
 		if (!highlighted) {
 			highlighted = this.theme.highlightCode(token.text, token.lang);
-			this.blockHighlightedCode?.set(key, highlighted);
+			if (block) (block.highlightedCode ??= new Map()).set(key, highlighted);
 		}
 		return highlighted;
 	}
