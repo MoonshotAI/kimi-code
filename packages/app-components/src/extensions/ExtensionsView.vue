@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
@@ -64,6 +64,21 @@ const selectedProjectId = ref<string | null>(null);
 const addPluginOpen = ref(false);
 const refreshing = ref(false);
 const pageRef = ref<HTMLElement | null>(null);
+const scrolling = ref(false);
+let scrollHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+function onPageScroll(): void {
+  scrolling.value = true;
+  if (scrollHideTimer) clearTimeout(scrollHideTimer);
+  scrollHideTimer = setTimeout(() => {
+    scrolling.value = false;
+    scrollHideTimer = null;
+  }, 900);
+}
+
+onBeforeUnmount(() => {
+  if (scrollHideTimer) clearTimeout(scrollHideTimer);
+});
 
 const skills = useSkills({ locale });
 const localProjects = computed(() =>
@@ -307,7 +322,7 @@ function onPluginAdded(): void {
   <section class="ext-page" :class="{ 'macos-desktop': isMacosDesktop }" @keydown.esc="selectedRow && closeDetails()">
     <header class="ext-topbar" aria-hidden="true" />
 
-    <div v-if="selectedRow" ref="pageRef" class="ext-scroll">
+    <div v-if="selectedRow" ref="pageRef" class="ext-scroll" :class="{ scrolling }" @scroll="onPageScroll">
       <div class="ext-container">
         <PluginDetails
           :row="selectedRow"
@@ -322,7 +337,7 @@ function onPluginAdded(): void {
       </div>
     </div>
 
-    <div v-else ref="pageRef" class="ext-body">
+    <div v-else ref="pageRef" class="ext-body" :class="{ scrolling }" @scroll="onPageScroll">
       <div class="ext-fixed">
         <div class="ext-container ext-container--fixed">
           <div class="ext-header">
@@ -495,11 +510,13 @@ function onPluginAdded(): void {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
 }
 
 .ext-fixed {
-  position: relative;
-  z-index: 10;
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
   flex: none;
   padding-bottom: 16px;
   background: var(--color-bg);
@@ -509,7 +526,33 @@ function onPluginAdded(): void {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
+}
+
+.ext-scroll--list {
+  flex: none;
+  min-height: auto;
+  overflow: visible;
+}
+
+.ext-body::-webkit-scrollbar,
+.ext-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.ext-body::-webkit-scrollbar-thumb,
+.ext-scroll::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-full);
+  background: transparent;
+}
+
+.ext-body.scrolling::-webkit-scrollbar-thumb,
+.ext-scroll.scrolling::-webkit-scrollbar-thumb {
+  background: var(--color-fill-3);
+}
+
+.ext-body.scrolling::-webkit-scrollbar-thumb:hover,
+.ext-scroll.scrolling::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-faint);
 }
 
 .ext-container {

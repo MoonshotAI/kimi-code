@@ -367,6 +367,22 @@ describe('ExtensionsView', () => {
     expect(detailsToggle?.disabled).toBe(true);
   });
 
+  it('keeps the sticky header and list inside one shared scroll container', async () => {
+    await mountPanel();
+    const body = host.querySelector<HTMLElement>('.ext-body')!;
+    const fixed = host.querySelector<HTMLElement>('.ext-fixed')!;
+    const list = host.querySelector<HTMLElement>('.ext-scroll--list')!;
+
+    expect(fixed.parentElement).toBe(body);
+    expect(list.parentElement).toBe(body);
+    expect(list.querySelector('.ext-fixed')).toBeNull();
+    expect(body.classList.contains('scrolling')).toBe(false);
+
+    body.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    expect(body.classList.contains('scrolling')).toBe(true);
+  });
+
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
     rowData.push(
       row('vercel', {
