@@ -1,7 +1,15 @@
 import { cursorLineOffset } from "../layout.ts";
 import type { Component } from "../tui.ts";
 import { visibleWidth } from "../utils.ts";
-import { type Box, type CanvasHooks, Element, type FlexItemStyle, hooksSymbol, layoutSymbol } from "./element.ts";
+import {
+	type Box,
+	type CanvasHooks,
+	Element,
+	ensureExtras,
+	type FlexItemStyle,
+	hooksSymbol,
+	layoutSymbol,
+} from "./element.ts";
 
 export const DOM_ELEMENT = Symbol("pi-tui.dom.element");
 
@@ -58,7 +66,7 @@ export class AnsiComponentElement extends Element {
 	constructor(component: Component) {
 		super();
 		this.component = component;
-		this[layoutSymbol].polled = true;
+		ensureExtras(this[layoutSymbol]).polled = true;
 	}
 
 	/** The lines the component renders at `width`, rendered once until the element is polled or measured at another. */

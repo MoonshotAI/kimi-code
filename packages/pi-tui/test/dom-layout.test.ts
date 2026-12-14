@@ -414,7 +414,7 @@ describe("TuiDocument layout", () => {
 
 		assert.deepStrictEqual(render().rows, ["full", "    "]);
 		assert.deepStrictEqual(view.layouts, []);
-		assert.deepStrictEqual(view[layoutSymbol].rect, { x: 4, y: 0, width: 0, height: 2 });
+		assert.deepStrictEqual(view.getBoundingClientRect(), { x: 4, y: 0, width: 0, height: 2 });
 	});
 
 	it("writes no cell and puts no cursor outside the visible part of a canvas", () => {
@@ -477,7 +477,7 @@ describe("TuiDocument layout", () => {
 
 		layoutDocument(document, 20, 2);
 		assert.deepStrictEqual(
-			[column, row, leaf].map((element) => element[layoutSymbol].rect),
+			[column, row, leaf].map((element) => element.getBoundingClientRect()),
 			[
 				{ x: 0, y: 0, width: 7, height: 2 },
 				{ x: 8, y: 0, width: 8, height: 2 },

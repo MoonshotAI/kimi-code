@@ -1,6 +1,7 @@
 import { type ParsedLine, parseAnsiLine } from "../dom/ansi-line.ts";
 import { spansFromAnsi } from "../dom/ansi-style.ts";
 import {
+	appendChildren,
 	Box,
 	type BoxHooks,
 	CellCanvas,
@@ -66,6 +67,11 @@ export function updateLinesElement(block: TextBlock, lines: readonly string[]): 
 export function setChildren(box: Box, children: readonly Element[]): void {
 	const current = box[layoutSymbol].children;
 	if (current.length === children.length && children.every((child, index) => current[index] === child)) return;
+	if (current.length === 0) {
+		for (const child of children) detach(child);
+		appendChildren(box, children);
+		return;
+	}
 	const kept = new Set(children);
 	for (const child of [...current]) {
 		if (!kept.has(child)) detach(child);

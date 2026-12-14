@@ -10,7 +10,25 @@ export interface Rect {
 	readonly height: number;
 }
 
-export const EMPTY_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
+/**
+ * A class of its own, since object literals with the same keys share a hidden class with whatever other code builds
+ * them: once one of those stores a fraction, V8 keeps that field of all of them in heap numbers.
+ */
+export class PlacedRect implements Rect {
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
+
+	constructor(x: number, y: number, width: number, height: number) {
+		this.x = x;
+		this.y = y;
+		this.width = width;
+		this.height = height;
+	}
+}
+
+export const EMPTY_RECT: Rect = new PlacedRect(0, 0, 0, 0);
 
 /** How an element is sized as a child of a Box. */
 export interface FlexItemStyle {
@@ -77,43 +95,84 @@ export interface PaintContext {
 export const layoutSymbol = Symbol("pi-tui.dom.layout");
 export const hooksSymbol = Symbol("pi-tui.dom.hooks");
 
-export interface LayoutNode {
-	parent: Element | null;
-	readonly children: Element[];
-	hidden: boolean;
-	readonly style: BoxStyle & TextBlockStyle;
-	inline: boolean;
+// Small integers rather than NaN or Infinity, which V8 would keep in a heap number of its own in every node.
+export const NOT_MEASURED = -0x40000000;
+export const NO_DIRTY_CHILD = 0x3fffffff;
+
+const NO_CHILDREN: readonly Element[] = Object.freeze([]);
+
+export class LayoutExtras {
 	/** Replaces the flex item style with a legacy stack entry, which components may change while they render. */
-	sizing?: StackSizing;
-	/** Relative to the parent's top left corner, as if the parent did not scroll; EMPTY_RECT while not laid out. */
-	rect: Rect;
-	host?: DocumentHost;
+	sizing: StackSizing | undefined = undefined;
+	host: DocumentHost | undefined = undefined;
 	/** Laid out and measured again on every frame, because nothing reports when its layout changes. */
-	volatile: boolean;
+	volatile = false;
 	/**
 	 * A leaf that cannot report when its measurements change: an AnsiComponentElement that a bridge did not project, or
 	 * a CellCanvas without reportsLayoutChanges. Each layout that may follow a change measures it again where its
 	 * measurements are cached, and lays it out again, with its ancestors, when one of them changed.
 	 */
-	polled: boolean;
+	polled = false;
 	/** Whether a descendant may be polled; set when one is inserted, and cleared by the layout that finds none. */
-	containsPolled: boolean;
-	/** The element or a descendant changed since the element was last laid out. */
-	dirty: boolean;
-	/** Children before this index kept their layout since the element was last laid out. */
-	firstDirtyChild: number;
-	/** Inner width at which the children were last placed at their natural heights in a column, or -1. */
-	flowWidth: number;
-	naturalHeightAt: number;
-	naturalHeight: number;
+	containsPolled = false;
 	/**
 	 * The layout pass that measured the cached natural height from a volatile element, and the only pass it holds
 	 * in; 0 when it read none and holds until something inside changes.
 	 */
-	naturalHeightPass: number;
-	intrinsicWidthAt: number;
-	intrinsicWidth: number;
-	intrinsicWidthPass: number;
+	naturalHeightPass = 0;
+	intrinsicWidthAt = NOT_MEASURED;
+	intrinsicWidth = 0;
+	intrinsicWidthPass = 0;
+}
+
+const HIDDEN = 1;
+const INLINE = 2;
+const DIRTY = 4;
+
+export class LayoutNode {
+	parent: Element | null = null;
+	children: readonly Element[] = NO_CHILDREN;
+	readonly style: BoxStyle & TextBlockStyle = {};
+	/** Relative to the parent's top left corner, as if the parent did not scroll; EMPTY_RECT while not laid out. */
+	rect: Rect = EMPTY_RECT;
+	/** Children before this index kept their layout since the element was last laid out. */
+	firstDirtyChild = NO_DIRTY_CHILD;
+	/** Inner width at which the children were last placed at their natural heights in a column, or -1. */
+	flowWidth = -1;
+	naturalHeightAt = NOT_MEASURED;
+	naturalHeight = 0;
+	extras: LayoutExtras | null = null;
+	private flags = DIRTY;
+
+	get hidden(): boolean {
+		return (this.flags & HIDDEN) !== 0;
+	}
+
+	set hidden(hidden: boolean) {
+		this.flags = hidden ? this.flags | HIDDEN : this.flags & ~HIDDEN;
+	}
+
+	get inline(): boolean {
+		return (this.flags & INLINE) !== 0;
+	}
+
+	set inline(inline: boolean) {
+		this.flags = inline ? this.flags | INLINE : this.flags & ~INLINE;
+	}
+
+	/** The element or a descendant changed since the element was last laid out. */
+	get dirty(): boolean {
+		return (this.flags & DIRTY) !== 0;
+	}
+
+	set dirty(dirty: boolean) {
+		this.flags = dirty ? this.flags | DIRTY : this.flags & ~DIRTY;
+	}
+}
+
+export function ensureExtras(node: LayoutNode): LayoutExtras {
+	node.extras ??= new LayoutExtras();
+	return node.extras;
 }
 
 export interface LayoutHooks {
@@ -142,14 +201,14 @@ export interface ScrollHooks extends BoxHooks {
 
 export function createDocumentRoot(host: DocumentHost): Box {
 	const root = new Box();
-	root[layoutSymbol].host = host;
+	ensureExtras(root[layoutSymbol]).host = host;
 	return root;
 }
 
 export function hostOf(element: Element): DocumentHost | undefined {
 	let top = element;
 	for (let parent = element.parent; parent; parent = parent.parent) top = parent;
-	return top[layoutSymbol].host;
+	return top[layoutSymbol].extras?.host;
 }
 
 /** Marks the element and its ancestors to be laid out again, and returns the host of their document, if any. */
@@ -163,13 +222,13 @@ export function invalidateLayout(element: Element): DocumentHost | undefined {
 		markDirty(node);
 		child = parent;
 	}
-	return node.host;
+	return node.extras?.host;
 }
 
 function markDirty(node: LayoutNode): void {
 	node.dirty = true;
-	node.naturalHeightAt = Number.NaN;
-	node.intrinsicWidthAt = Number.NaN;
+	node.naturalHeightAt = NOT_MEASURED;
+	if (node.extras) node.extras.intrinsicWidthAt = NOT_MEASURED;
 }
 
 function childrenChanged(parent: Element, index: number): DocumentHost | undefined {
@@ -230,7 +289,7 @@ export function detach(element: Element): DocumentHost | undefined {
 	const node = element[layoutSymbol];
 	const parent = node.parent;
 	if (!parent) return undefined;
-	const siblings = parent[layoutSymbol].children;
+	const siblings = ensureChildArray(parent);
 	const index = siblings.lastIndexOf(element);
 	siblings.splice(index, 1);
 	node.parent = null;
@@ -240,23 +299,51 @@ export function detach(element: Element): DocumentHost | undefined {
 
 /** Puts an element without a parent at `index` among the box's children, and returns the host of its document. */
 export function insertChild(box: Box, element: Element, index: number): DocumentHost | undefined {
-	box[layoutSymbol].children.splice(index, 0, element);
+	const node = box[layoutSymbol];
+	if (node.children === NO_CHILDREN) node.children = [element];
+	else ensureChildArray(box).splice(index, 0, element);
 	element[layoutSymbol].parent = box;
 	markContainsPolled(box, element);
 	return childrenChanged(box, index);
 }
 
+/**
+ * Puts distinct elements without a parent last among the box's children, and returns the host of its document. A box
+ * without an array of its own gets one of their exact size, since V8 leaves spare room in an array grown by pushing.
+ */
+export function appendChildren(box: Box, elements: readonly Element[]): DocumentHost | undefined {
+	const node = box[layoutSymbol];
+	const index = node.children.length;
+	if (node.children !== NO_CHILDREN) {
+		const children = ensureChildArray(box);
+		for (const element of elements) children.push(element);
+	} else if (elements.length > 0) {
+		node.children = elements.slice();
+	}
+	for (const element of elements) {
+		element[layoutSymbol].parent = box;
+		markContainsPolled(box, element);
+	}
+	return childrenChanged(box, index);
+}
+
+export function ensureChildArray(element: Element): Element[] {
+	const node = element[layoutSymbol];
+	if (node.children === NO_CHILDREN) node.children = [];
+	return node.children as Element[];
+}
+
 /** Records on the box and its ancestors that a polled leaf may be inside them, when `child` is or holds one. */
 export function markContainsPolled(box: Box, child: Element): void {
-	const { polled, containsPolled } = child[layoutSymbol];
-	if (!polled && !containsPolled) return;
-	for (let node: Element | null = box; node && !node[layoutSymbol].containsPolled; node = node.parent) {
-		node[layoutSymbol].containsPolled = true;
+	const { extras } = child[layoutSymbol];
+	if (!extras || (!extras.polled && !extras.containsPolled)) return;
+	for (let node: Element | null = box; node && !node[layoutSymbol].extras?.containsPolled; node = node.parent) {
+		ensureExtras(node[layoutSymbol]).containsPolled = true;
 	}
 }
 
 function assertCanContain(box: Box, element: Element): void {
-	if (element[layoutSymbol].host) throw new Error("The document root cannot be moved");
+	if (element[layoutSymbol].extras?.host) throw new Error("The document root cannot be moved");
 	if (element[layoutSymbol].inline) throw new Error("A Span can only be put in a TextBlock or a Span");
 	for (let ancestor: Element | null = box; ancestor; ancestor = ancestor.parent) {
 		if (ancestor === element) throw new Error("An element cannot be inserted into itself or its descendants");
@@ -265,34 +352,19 @@ function assertCanContain(box: Box, element: Element): void {
 
 export abstract class Element {
 	declare readonly [hooksSymbol]?: LayoutHooks;
-	readonly [layoutSymbol]: LayoutNode = {
-		parent: null,
-		children: [],
-		hidden: false,
-		style: {},
-		inline: false,
-		rect: EMPTY_RECT,
-		volatile: false,
-		polled: false,
-		containsPolled: false,
-		dirty: true,
-		firstDirtyChild: Number.POSITIVE_INFINITY,
-		flowWidth: -1,
-		naturalHeightAt: Number.NaN,
-		naturalHeight: 0,
-		naturalHeightPass: 0,
-		intrinsicWidthAt: Number.NaN,
-		intrinsicWidth: 0,
-		intrinsicWidthPass: 0,
-	};
+	readonly [layoutSymbol] = new LayoutNode();
 	readonly style: FlexItemStyle & SpanStyle = notifyingStyle(this, this[layoutSymbol].style);
 
 	get parent(): Element | null {
 		return this[layoutSymbol].parent;
 	}
 
+	/**
+	 * The child elements, in one array that stays the same for the element's life and changes as they do, like the
+	 * live collection a browser returns.
+	 */
 	get children(): readonly Element[] {
-		return this[layoutSymbol].children;
+		return ensureChildArray(this);
 	}
 
 	/** Whether the element is the root of a document or inside one. */
@@ -312,7 +384,7 @@ export abstract class Element {
 	}
 
 	remove(): void {
-		if (this[layoutSymbol].host) throw new Error("The document root cannot be removed");
+		if (this[layoutSymbol].extras?.host) throw new Error("The document root cannot be removed");
 		detach(this)?.requestRender();
 	}
 
@@ -334,12 +406,12 @@ export abstract class Element {
 		let x = 0;
 		let y = 0;
 		for (let element: Element = this; ; ) {
-			const { rect, hidden, parent, host } = element[layoutSymbol];
+			const { rect, hidden, parent, extras } = element[layoutSymbol];
 			if (rect === EMPTY_RECT || hidden) break;
 			x += rect.x;
 			y += rect.y;
 			if (!parent) {
-				if (host) return { x, y, width, height };
+				if (extras?.host) return { x, y, width, height };
 				break;
 			}
 			if (parent instanceof ScrollView) y -= parent.scrollTop;
@@ -354,7 +426,11 @@ export class Box extends Element {
 	declare readonly [hooksSymbol]?: BoxHooks;
 
 	append(...elements: Element[]): void {
-		for (const element of elements) this.insertBefore(element, null);
+		for (const element of elements) assertCanContain(this, element);
+		for (const element of elements) detach(element)?.requestRender();
+		const distinct = elements.length < 2 || new Set(elements).size === elements.length;
+		const appended = distinct ? elements : elements.filter((element, index) => elements.lastIndexOf(element) === index);
+		appendChildren(this, appended)?.requestRender();
 	}
 
 	/** Insert `element` before `child`, or last when `child` is null, moving it out of its current parent. */
@@ -374,7 +450,7 @@ export class Box extends Element {
 			child[layoutSymbol].parent = null;
 			child[layoutSymbol].rect = EMPTY_RECT;
 		}
-		children.length = 0;
+		if (children.length > 0) ensureChildArray(this).length = 0;
 		this.append(...elements);
 		childrenChanged(this, 0)?.requestRender();
 	}
@@ -424,7 +500,7 @@ export abstract class CellCanvas extends Element {
 
 	constructor() {
 		super();
-		this[layoutSymbol].polled = !(new.target as typeof CellCanvas).reportsLayoutChanges;
+		if (!(new.target as typeof CellCanvas).reportsLayoutChanges) ensureExtras(this[layoutSymbol]).polled = true;
 	}
 
 	/** Measures and lays out the canvas again on the next frame, and asks its document for that frame. */

@@ -6,11 +6,16 @@ import {
 	type CanvasHooks,
 	type Element,
 	EMPTY_RECT,
+	ensureExtras,
 	hooksSymbol,
 	invalidateLayout,
+	type LayoutExtras,
 	type LayoutHooks,
 	type LayoutNode,
 	layoutSymbol,
+	NO_DIRTY_CHILD,
+	NOT_MEASURED,
+	PlacedRect,
 	type Rect,
 	ScrollView,
 } from "./element.ts";
@@ -153,8 +158,13 @@ function visibleChildren(box: Box): Element[] {
 	return box[layoutSymbol].children.filter((child) => !child.hidden);
 }
 
+function isVolatile(node: LayoutNode): boolean {
+	return node.extras?.volatile === true;
+}
+
 function sizingOf(child: Element, direction: "row" | "column"): StackSizing {
-	const { sizing, style } = child[layoutSymbol];
+	const { extras, style } = child[layoutSymbol];
+	const sizing = extras?.sizing;
 	if (sizing) return sizing;
 	const row = direction === "row";
 	return {
@@ -174,7 +184,8 @@ function allocateMainAxis(
 	measure: (child: Element) => number,
 ): number[] {
 	const bases = children.map((child) => {
-		const { sizing, style } = child[layoutSymbol];
+		const { extras, style } = child[layoutSymbol];
+		const sizing = extras?.sizing;
 		const basis = sizing ? sizing.basis : style.flexBasis;
 		return typeof basis === "number" ? basis : measure(child);
 	});
@@ -195,7 +206,7 @@ function extent(sizes: readonly number[], gap: number): number {
 
 /** The first child of a column whose place has to be worked out again, when the column is laid out at `width`. */
 function resumeIndex(node: LayoutNode, from: number, width: number): number {
-	if (node.volatile || node.flowWidth !== width) return 0;
+	if (isVolatile(node) || node.flowWidth !== width) return 0;
 	return Math.max(0, Math.min(from, node.children.length));
 }
 
@@ -236,25 +247,28 @@ function planRow(style: BoxStyle, children: readonly Element[], width: number, h
 function naturalHeight(element: Element, width: number): number {
 	const node = element[layoutSymbol];
 	if (node.style.height !== undefined) return node.style.height;
-	const cachedIn = node.naturalHeightPass;
+	const { extras } = node;
+	const cachedIn = extras ? extras.naturalHeightPass : 0;
 	if (node.naturalHeightAt === width && (cachedIn === 0 || cachedIn === pass)) {
 		if (cachedIn !== 0) volatileReads++;
 		return node.naturalHeight;
 	}
 	const reads = volatileReads;
 	const height = measureNaturalHeight(element, width);
-	if (node.volatile) {
+	if (isVolatile(node)) {
 		volatileReads++;
 	} else {
 		node.naturalHeightAt = width;
 		node.naturalHeight = height;
-		node.naturalHeightPass = volatileReads === reads ? 0 : pass;
+		const measuredIn = volatileReads === reads ? 0 : pass;
+		if (measuredIn !== 0 || node.extras) ensureExtras(node).naturalHeightPass = measuredIn;
 	}
 	return height;
 }
 
 function sizedFromVolatile(node: LayoutNode): boolean {
-	return node.naturalHeightPass === pass || node.intrinsicWidthPass === pass;
+	const { extras } = node;
+	return extras !== null && (extras.naturalHeightPass === pass || extras.intrinsicWidthPass === pass);
 }
 
 function measureNaturalHeight(element: Element, width: number): number {
@@ -276,19 +290,23 @@ function measureNaturalHeight(element: Element, width: number): number {
 function intrinsicWidth(element: Element, width: number): number {
 	const node = element[layoutSymbol];
 	if (node.style.width !== undefined) return node.style.width;
-	const cachedIn = node.intrinsicWidthPass;
-	if (node.intrinsicWidthAt === width && (cachedIn === 0 || cachedIn === pass)) {
-		if (cachedIn !== 0) volatileReads++;
-		return node.intrinsicWidth;
+	const cached = node.extras;
+	if (cached && cached.intrinsicWidthAt === width) {
+		const cachedIn = cached.intrinsicWidthPass;
+		if (cachedIn === 0 || cachedIn === pass) {
+			if (cachedIn !== 0) volatileReads++;
+			return cached.intrinsicWidth;
+		}
 	}
 	const reads = volatileReads;
 	const measured = measureIntrinsicWidth(element, width);
-	if (node.volatile) {
+	if (isVolatile(node)) {
 		volatileReads++;
 	} else {
-		node.intrinsicWidthAt = width;
-		node.intrinsicWidth = measured;
-		node.intrinsicWidthPass = volatileReads === reads ? 0 : pass;
+		const extras = ensureExtras(node);
+		extras.intrinsicWidthAt = width;
+		extras.intrinsicWidth = measured;
+		extras.intrinsicWidthPass = volatileReads === reads ? 0 : pass;
 	}
 	return measured;
 }
@@ -320,28 +338,30 @@ function measureIntrinsicWidth(element: Element, width: number): number {
  */
 function poll(element: Element): boolean {
 	const node = element[layoutSymbol];
-	if (node.polled) {
-		pollLeaf(element, node);
+	const { extras } = node;
+	if (!extras) return false;
+	if (extras.polled) {
+		pollLeaf(element, node, extras);
 		return true;
 	}
-	if (!node.containsPolled) return false;
+	if (!extras.containsPolled) return false;
 	let contains = false;
 	for (const child of node.children) {
 		if (poll(child)) contains = true;
 	}
-	node.containsPolled = contains;
+	extras.containsPolled = contains;
 	return contains;
 }
 
-function pollLeaf(element: Element, node: LayoutNode): void {
+function pollLeaf(element: Element, node: LayoutNode, extras: LayoutExtras): void {
 	const canvas = canvasHooksOf(element);
 	if (!canvas) return;
 	canvas.beforePoll?.();
 	const heightAt = node.naturalHeightAt;
-	const widthAt = node.intrinsicWidthAt;
+	const widthAt = extras.intrinsicWidthAt;
 	if (
-		(!Number.isNaN(heightAt) && canvas.measureHeight(Math.max(1, heightAt)) !== node.naturalHeight) ||
-		(!Number.isNaN(widthAt) && canvas.measureWidth(widthAt) !== node.intrinsicWidth)
+		(heightAt !== NOT_MEASURED && canvas.measureHeight(Math.max(1, heightAt)) !== node.naturalHeight) ||
+		(widthAt !== NOT_MEASURED && canvas.measureWidth(widthAt) !== extras.intrinsicWidth)
 	) {
 		invalidateLayout(element);
 	} else if (node.rect !== EMPTY_RECT) {
@@ -366,20 +386,20 @@ function placeElement(element: Element, x: number, y: number, width: number, hei
 	const node = element[layoutSymbol];
 	const placed = node.rect;
 	if (!node.dirty && placed !== EMPTY_RECT && placed.width === width && placed.height === height) {
-		if (placed.x !== x || placed.y !== y) node.rect = { x, y, width, height };
+		if (placed.x !== x || placed.y !== y) node.rect = new PlacedRect(x, y, width, height);
 		return sizedFromVolatile(node);
 	}
 	const from = node.firstDirtyChild;
-	node.rect = { x, y, width, height };
+	node.rect = new PlacedRect(x, y, width, height);
 	node.dirty = false;
-	node.firstDirtyChild = Number.POSITIVE_INFINITY;
+	node.firstDirtyChild = NO_DIRTY_CHILD;
 	if (element instanceof Box) {
 		element[hooksSymbol]?.beforeLayout?.(node.rect);
 		placeContent(element, from);
 	} else {
 		canvasHooksOf(element)?.beforeLayout?.(node.rect);
 	}
-	if (!node.volatile && !sizedFromVolatile(node) && node.firstDirtyChild === Number.POSITIVE_INFINITY) {
+	if (!isVolatile(node) && !sizedFromVolatile(node) && node.firstDirtyChild === NO_DIRTY_CHILD) {
 		return node.dirty;
 	}
 	node.dirty = true;

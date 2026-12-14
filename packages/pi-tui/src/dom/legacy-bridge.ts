@@ -33,6 +33,8 @@ import {
 	detach,
 	type Element,
 	EMPTY_RECT,
+	ensureChildArray,
+	ensureExtras,
 	hooksSymbol,
 	insertChild,
 	invalidateLayout,
@@ -88,9 +90,9 @@ class LegacyLeafElement extends AnsiComponentElement {
 	constructor(measures: LegacyMeasures, component: Component) {
 		super(component);
 		this.measures = measures;
-		const node = this[layoutSymbol];
-		node.polled = false;
-		node.volatile = true;
+		const extras = ensureExtras(this[layoutSymbol]);
+		extras.polled = false;
+		extras.volatile = true;
 	}
 
 	override [linesAtSymbol](width: number): readonly string[] {
@@ -115,7 +117,7 @@ class LegacyBoxElement extends Box {
 
 	constructor(measures: LegacyMeasures, component: Component) {
 		super();
-		this[layoutSymbol].volatile = true;
+		ensureExtras(this[layoutSymbol]).volatile = true;
 		this.measures = measures;
 		this.component = component;
 	}
@@ -148,7 +150,7 @@ class LegacyScrollElement extends ScrollView {
 
 	constructor(measures: LegacyMeasures, component: Component, node: ScrollLayoutNode) {
 		super();
-		this[layoutSymbol].volatile = true;
+		ensureExtras(this[layoutSymbol]).volatile = true;
 		this.measures = measures;
 		this.component = component;
 		this.content = node.component;
@@ -169,7 +171,7 @@ export function scrollViewComponentOf(element: Element): LegacyScrollView | unde
 }
 
 function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
-	const children = box[layoutSymbol].children;
+	const children = ensureChildArray(box);
 	if (children.length === nodes.length && nodes.every((node, index) => children[index] === node.element)) return;
 	for (const child of children) {
 		if (child[layoutSymbol].parent === box) child[layoutSymbol].parent = null;
@@ -281,7 +283,7 @@ function ownedByBridge(element: Element): boolean {
 
 function unmount(box: Element): void {
 	const node = box[layoutSymbol];
-	node.sizing = undefined;
+	if (node.extras) node.extras.sizing = undefined;
 	if (node.parent && ownedByBridge(node.parent)) detach(box);
 }
 
@@ -395,7 +397,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		const mounted = !repeated && isDomComponent(component) ? component[DOM_ELEMENT]() : undefined;
 		const legacy = mounted ? undefined : getLayoutNode(component);
 		const node = this.nodeFor(component, legacy, mounted, repeated);
-		node.element[layoutSymbol].sizing = placement.sizing;
+		ensureExtras(node.element[layoutSymbol]).sizing = placement.sizing;
 		if (node.kind === "mounted") {
 			this.mounted.push(node);
 			return node;
