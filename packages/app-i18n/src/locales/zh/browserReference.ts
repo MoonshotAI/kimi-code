@@ -23,4 +23,8 @@ export default {
   named: '{kind}：{name}',
   numbered: '{kind} · {number}',
   kind: { button: '按钮', input: '输入框', image: '图片', link: '链接', heading: '标题', element: '元素', region: '区域' },
+  discardDraftTitle: '丢弃草稿？',
+  discardDraftMessage: '已输入的评论尚未保存，关闭后将丢失。',
+  discardDraftConfirm: '丢弃',
+  discardDraftCancel: '取消',
 };

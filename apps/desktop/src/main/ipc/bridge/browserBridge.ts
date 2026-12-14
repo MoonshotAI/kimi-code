@@ -186,6 +186,7 @@ export type BrowserBridge = {
   onBrowserOverlayClosed: (cb: (payload: BrowserOverlayClosed) => void) => () => void;
   browserOverlayOpenDialog: (request: BrowserOverlayDialogRequest) => void;
   browserOverlayCloseDialog: (dialogId: string) => void;
+  browserOverlayDismissDialog: (dialogId: string) => void;
   onBrowserOverlayDialogAction: (cb: (payload: BrowserOverlayDialogAction) => void) => () => void;
   onBrowserOverlayDialogClosed: (cb: (payload: BrowserOverlayDialogClosed) => void) => () => void;
 };
@@ -581,6 +582,11 @@ export const browserBridge: BrowserBridge = {
   browserOverlayCloseDialog: (dialogId) => {
     if (asBrowserOverlayMenuId(dialogId) !== null) {
       ipcRenderer.send('kimi:browser-overlay-dialog-close', dialogId);
+    }
+  },
+  browserOverlayDismissDialog: (dialogId) => {
+    if (asBrowserOverlayMenuId(dialogId) !== null) {
+      ipcRenderer.send('kimi:browser-overlay-dialog-dismiss', dialogId);
     }
   },
   onBrowserOverlayDialogAction: (cb) => {

@@ -80,6 +80,7 @@ const WHITELIST = [
   'browserOpenLocalFile',
   'browserLocalPagesAllowed',
   'browserOverlayCloseDialog',
+  'browserOverlayDismissDialog',
   'browserOverlayOpenDialog',
   'browserReload',
   'browserPrint',
@@ -883,7 +884,10 @@ describe('kimiDesktop preload bridge', () => {
     exposed.browserOverlayCloseDialog('global-confirm');
     expect(send).toHaveBeenCalledWith('kimi:browser-overlay-dialog-close', 'global-confirm');
     exposed.browserOverlayCloseDialog('bad id');
-    expect(send).toHaveBeenCalledTimes(2);
+    exposed.browserOverlayDismissDialog('global-confirm');
+    expect(send).toHaveBeenCalledWith('kimi:browser-overlay-dialog-dismiss', 'global-confirm');
+    exposed.browserOverlayDismissDialog('bad id');
+    expect(send).toHaveBeenCalledTimes(3);
 
     const action = vi.fn();
     const closed = vi.fn();

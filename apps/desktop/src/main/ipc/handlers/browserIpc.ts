@@ -95,6 +95,8 @@ import {
   submitBrowserOverlayForm,
   closeBrowserOverlayMenu,
   closeBrowserOverlayDialog,
+  focusBrowserOverlay,
+  requestBrowserOverlayDialogDismiss,
   isBrowserOverlaySender,
   markBrowserOverlayReady,
   markBrowserOverlayHidden,
@@ -559,6 +561,11 @@ export function registerBrowserIpc(): void {
     const id = asBrowserOverlayMenuId(dialogId);
     if (id !== null) closeBrowserOverlayDialog(id, 'programmatic');
   });
+  ipcMain.on(IPC.browserOverlayDialogDismiss, (event, dialogId: unknown) => {
+    if (!isMainRendererSender(event.sender)) return;
+    const id = asBrowserOverlayMenuId(dialogId);
+    if (id !== null) requestBrowserOverlayDialogDismiss(id);
+  });
   ipcMain.on(IPC.browserOverlayReady, (event) => {
     if (isBrowserOverlaySender(event.sender)) markBrowserOverlayReady(event.sender);
   });
@@ -586,5 +593,8 @@ export function registerBrowserIpc(): void {
     if (!isBrowserOverlaySender(event.sender)) return;
     const request = asBrowserOverlayDismissRequest(payload);
     if (request !== null) dismissBrowserOverlay(event.sender, request);
+  });
+  ipcMain.on(IPC.browserOverlayFocus, (event) => {
+    if (isBrowserOverlaySender(event.sender)) focusBrowserOverlay(event.sender);
   });
 }

@@ -8,6 +8,7 @@ import type {
 interface BrowserOverlayDialogBridge {
   browserOverlayOpenDialog: (request: BrowserOverlayDialogRequest) => void;
   browserOverlayCloseDialog: (dialogId: string) => void;
+  browserOverlayDismissDialog?: (dialogId: string) => void;
   onBrowserOverlayDialogAction: (cb: (payload: BrowserOverlayDialogAction) => void) => () => void;
   onBrowserOverlayDialogClosed: (cb: (payload: BrowserOverlayDialogClosed) => void) => () => void;
 }
@@ -129,7 +130,9 @@ export function registerBrowserOverlayDialog(options: {
   }
 
   function onOutsidePointer(): void {
-    if (open && currentRequest?.anchor !== undefined) options.onCancel();
+    if (!open || currentRequest?.anchor === undefined) return;
+    if (nativeBridge?.browserOverlayDismissDialog) nativeBridge.browserOverlayDismissDialog(activeId);
+    else options.onCancel();
   }
 
   document.addEventListener('mousedown', onOutsidePointer, true);

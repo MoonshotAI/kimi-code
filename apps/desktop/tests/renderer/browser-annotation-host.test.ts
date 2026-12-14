@@ -4,12 +4,22 @@ import type { BrowserReferenceComposerTarget } from '@moonshot-ai/app-components
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 
 const dialogs = vi.hoisted(() => ({
-  handlers: null as null | { onConfirm(value?: string): void; onAuxiliary(value?: string): void; onCancel(): void },
+  useRealAdapter: false,
+  handlers: null as null | { id: string; onConfirm(value?: string, checked?: boolean): void; onAuxiliary(value?: string, checked?: boolean): void; onCancel(): void },
   show: vi.fn(), dispose: vi.fn(), release: vi.fn(),
 }));
 
 vi.mock('@moonshot-ai/app-ui', () => ({ registerExternalMenuSurface: () => dialogs.release }));
-vi.mock('../../src/renderer/lib/browserOverlayDialog', () => ({ registerBrowserOverlayDialog: (handlers: NonNullable<typeof dialogs.handlers>) => { dialogs.handlers = handlers; return { available: true, show: dialogs.show, dispose: dialogs.dispose }; } }));
+vi.mock('../../src/renderer/lib/browserOverlayDialog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/lib/browserOverlayDialog')>();
+  return {
+    registerBrowserOverlayDialog: (handlers: NonNullable<typeof dialogs.handlers>) => {
+      if (dialogs.useRealAdapter) return actual.registerBrowserOverlayDialog(handlers);
+      dialogs.handlers = handlers;
+      return { available: true, show: dialogs.show, dispose: dialogs.dispose };
+    },
+  };
+});
 
 import { createBrowserAnnotationHost } from '../../src/renderer/lib/browserAnnotationHost';
 
@@ -23,6 +33,7 @@ const reference = { id: 'ref-example', captureId: capture.id, comment: 'Original
 
 beforeEach(() => {
   vi.clearAllMocks();
+  dialogs.useRealAdapter = false;
   dialogs.handlers = null;
   vi.stubGlobal('document', { activeElement: null, documentElement: {} });
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
@@ -66,6 +77,65 @@ describe('browser annotation screenshot recovery controls', () => {
     dialogs.handlers!.onAuxiliary('Late comment');
     await expect(result).resolves.toBeNull();
     expect(dialogs.dispose).toHaveBeenCalledOnce();
+    expect(dialogs.release).toHaveBeenCalledOnce();
+    editorHost.dispose();
+  });
+
+  it('requests overlay dismissal on outside mousedown and only cancels once the overlay closes', async () => {
+    dialogs.useRealAdapter = true;
+    let outsidePointer: (() => void) | undefined;
+    let closedListener: ((payload: { dialogId: string; reason: 'dismiss' }) => void) | undefined;
+    const openDialog = vi.fn();
+    const closeDialog = vi.fn();
+    const dismissDialog = vi.fn();
+    vi.stubGlobal('document', {
+      activeElement: null,
+      documentElement: {},
+      addEventListener: vi.fn((type: string, cb: () => void) => {
+        if (type === 'mousedown') outsidePointer = cb;
+      }),
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal('window', {
+      innerWidth: 1200,
+      innerHeight: 800,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      localStorage: { length: 0 },
+      matchMedia: () => ({ matches: false }),
+      kimiDesktop: {
+        browserCollectAnnotationAssets: vi.fn(async () => {}),
+        browserPickAnnotation: vi.fn(),
+        browserCancelAnnotationPick: vi.fn(),
+        browserReadAnnotationAsset: vi.fn(),
+        browserCompleteAnnotationCapture: vi.fn(async () => {}),
+        browserShowAnnotation: vi.fn(),
+        browserHideAnnotation: vi.fn(),
+        browserOverlayOpenDialog: openDialog,
+        browserOverlayCloseDialog: closeDialog,
+        browserOverlayDismissDialog: dismissDialog,
+        onBrowserOverlayDialogAction: () => () => {},
+        onBrowserOverlayDialogClosed: (cb: typeof closedListener) => {
+          closedListener = cb;
+          return () => {};
+        },
+      },
+    });
+    const editorHost = host();
+    let settled: unknown = 'pending';
+    const result = editorHost.edit(reference, capture, undefined, false);
+    void result.then((value) => { settled = value; });
+    const dialogId = openDialog.mock.lastCall?.[0].dialogId as string;
+
+    outsidePointer?.();
+    await Promise.resolve();
+    expect(dismissDialog).toHaveBeenCalledExactlyOnceWith(dialogId);
+    expect(settled).toBe('pending');
+    expect(closeDialog).not.toHaveBeenCalled();
+    expect(dialogs.release).not.toHaveBeenCalled();
+
+    closedListener?.({ dialogId, reason: 'dismiss' });
+    await expect(result).resolves.toBeNull();
     expect(dialogs.release).toHaveBeenCalledOnce();
     editorHost.dispose();
   });

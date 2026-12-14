@@ -295,6 +295,10 @@ export function asBrowserOverlayDismissRequest(value: unknown): BrowserOverlayDi
   return browserValidators.Dismiss.Parse(value);
 }
 
+export function isBrowserOverlayDismissRequest(value: unknown): value is BrowserOverlayDismissRequest {
+  return asBrowserOverlayDismissRequest(value) !== null;
+}
+
 export const browserValidators = {
   MenuConfig: defineBrowserValidator(MenuConfig),
   Shown: defineBrowserValidator(Shown),

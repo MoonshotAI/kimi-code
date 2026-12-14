@@ -64,7 +64,7 @@ let overlayEntry: BrowserOverlayEntry | null = null;
 onBrowserOverlayOutsidePointer(() => {
   closeBrowserOverlayMenu(undefined, 'dismiss');
   const current = liveEntry()?.current;
-  if (current?.kind === 'dialog' && current.anchor !== undefined) closeBrowserOverlayDialog(undefined, 'dismiss');
+  if (current?.kind === 'dialog' && current.anchor !== undefined) requestBrowserOverlayDialogDismiss(current.dialogId);
 });
 
 function liveHost(): MainWindow | null {
@@ -277,7 +277,7 @@ export function attachBrowserOverlayWindow(win: MainWindow): void {
   win.on('blur', () => {
     if (liveEntry()?.current?.kind === 'menu') closeBrowserOverlayMenu(undefined, 'window-blur');
     const current = liveEntry()?.current;
-    if (current?.kind === 'dialog' && current.anchor !== undefined) closeBrowserOverlayDialog(undefined, 'window-blur');
+    if (current?.kind === 'dialog' && current.anchor !== undefined && !current.annotation) closeBrowserOverlayDialog(undefined, 'window-blur');
   });
   win.on('move', () => {
     if (liveEntry()?.current?.kind === 'menu') closeBrowserOverlayMenu(undefined, 'window-move');
@@ -353,6 +353,26 @@ export function closeBrowserOverlayDialog(
   if (dialogId !== undefined && entry.current.dialogId !== dialogId) return;
   if ((reason === 'dismiss' || reason === 'escape') && entry.current.loading === true) return;
   hideEntry(entry, reason);
+}
+
+export function requestBrowserOverlayDialogDismiss(dialogId?: string): void {
+  const entry = liveEntry();
+  const current = entry?.current;
+  if (entry === null || !current || current.kind !== 'dialog') return;
+  if (dialogId !== undefined && current.dialogId !== dialogId) return;
+  if (current.loading === true || current.dismissible === false) return;
+  entry.view.webContents.send(IPC.browserOverlayDismissRequest, {
+    requestId: current.requestId,
+    reason: 'dismiss',
+  } satisfies BrowserOverlayDismissRequest);
+}
+
+export function focusBrowserOverlay(contents: WebContents): void {
+  const entry = liveEntry();
+  const current = entry?.current;
+  if (entry === null || !current || entry.view.webContents !== contents) return;
+  if (current.kind === 'dialog' && current.preserveFocus) return;
+  if (entry.host.isFocused()) entry.view.webContents.focus();
 }
 
 export function isBrowserOverlaySender(contents: WebContents): boolean {
