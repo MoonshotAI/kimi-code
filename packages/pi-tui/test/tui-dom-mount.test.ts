@@ -329,6 +329,35 @@ describe("TuiDomScreen mounted element trees", () => {
 		tui.stop();
 	});
 
+	it("shows the rows a legacy component renders now, and moves what follows it only when it has more", async () => {
+		const legacy = new Lines("legacy 1", "legacy 2");
+		const first = new TextCanvas("first");
+		const last = new TextCanvas("last");
+		const mounted = new Mounted();
+		mounted.box.append(first, new AnsiComponentElement(legacy), last);
+		const tui = new TestTui(10, 4);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { scrollbar: "hidden" }));
+		assert.deepStrictEqual(await tui.draw(), ["first", "legacy 1", "legacy 2", "last"]);
+		const places = () => [first.getBoundingClientRect(), last.getBoundingClientRect()];
+		const before = places();
+		const measurements = first.measurements + last.measurements;
+
+		legacy.setLines("legacy A", "legacy B");
+		assert.deepStrictEqual(await tui.draw(), ["first", "legacy A", "legacy B", "last"]);
+		assert.deepStrictEqual(places(), before, "the rows take the same place, so nothing around them moves");
+
+		legacy.setLines("legacy A");
+		assert.deepStrictEqual(await tui.draw(), ["first", "legacy A", "last", ""]);
+		assert.deepStrictEqual(places(), [before[0], { ...before[1]!, y: before[1]!.y - 1 }]);
+
+		legacy.setLines("legacy A", "legacy B", "legacy C");
+		assert.deepStrictEqual(await tui.draw(), ["first", "legacy A", "legacy B", "legacy C"]);
+		assert.deepStrictEqual(places(), [before[0], { ...before[1]!, y: before[1]!.y + 1 }]);
+		assert.strictEqual(first.measurements + last.measurements, measurements);
+		tui.stop();
+	});
+
 	it("draws legacy components and a mounted tree that share a row, each in its own cells, under a scroll bar", async () => {
 		const mounted = new Mounted("\x1b[31mnative\x1b[39m");
 		mounted.box.append(new TextCanvas("\x1b[31mnative\x1b[39m"));

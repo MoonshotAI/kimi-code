@@ -90,6 +90,14 @@ export interface LayoutNode {
 	host?: DocumentHost;
 	/** Laid out and measured again on every frame, because nothing reports when its layout changes. */
 	volatile: boolean;
+	/**
+	 * A leaf that cannot report when its measurements change: an AnsiComponentElement that a bridge did not project, or
+	 * a CellCanvas without reportsLayoutChanges. Each layout that may follow a change measures it again where its
+	 * measurements are cached, and lays it out again, with its ancestors, when one of them changed.
+	 */
+	polled: boolean;
+	/** Whether a descendant may be polled; set when one is inserted, and cleared by the layout that finds none. */
+	containsPolled: boolean;
 	/** The element or a descendant changed since the element was last laid out. */
 	dirty: boolean;
 	/** Children before this index kept their layout since the element was last laid out. */
@@ -116,6 +124,8 @@ export interface CanvasHooks extends LayoutHooks {
 	measureWidth(width: number): number;
 	measureHeight(width: number): number;
 	paint(context: PaintContext): void;
+	/** Called before a polled leaf is measured again, since what it measures may have changed. */
+	beforePoll?(): void;
 }
 
 export interface BoxHooks extends LayoutHooks {
@@ -219,7 +229,17 @@ export function detach(element: Element): DocumentHost | undefined {
 export function insertChild(box: Box, element: Element, index: number): DocumentHost | undefined {
 	box[layoutSymbol].children.splice(index, 0, element);
 	element[layoutSymbol].parent = box;
+	markContainsPolled(box, element);
 	return childrenChanged(box, index);
+}
+
+/** Records on the box and its ancestors that a polled leaf may be inside them, when `child` is or holds one. */
+export function markContainsPolled(box: Box, child: Element): void {
+	const { polled, containsPolled } = child[layoutSymbol];
+	if (!polled && !containsPolled) return;
+	for (let node: Element | null = box; node && !node[layoutSymbol].containsPolled; node = node.parent) {
+		node[layoutSymbol].containsPolled = true;
+	}
 }
 
 function assertCanContain(box: Box, element: Element): void {
@@ -239,6 +259,8 @@ export abstract class Element {
 		inline: false,
 		rect: EMPTY_RECT,
 		volatile: false,
+		polled: false,
+		containsPolled: false,
 		dirty: true,
 		firstDirtyChild: Number.POSITIVE_INFINITY,
 		flowWidth: -1,
@@ -373,8 +395,9 @@ export class ScrollView extends Box {
 
 export abstract class CellCanvas extends Element {
 	/**
-	 * Whether the canvas calls requestLayout() whenever its measurements change. Any other canvas is measured and
-	 * laid out again, with its ancestors, on every frame.
+	 * Whether the canvas calls requestLayout() whenever its measurements change. Any other canvas is measured again
+	 * at the start of every frame that may change it, and laid out again, with its ancestors, when a measurement
+	 * changed.
 	 */
 	static readonly reportsLayoutChanges: boolean = false;
 
@@ -387,7 +410,7 @@ export abstract class CellCanvas extends Element {
 
 	constructor() {
 		super();
-		this[layoutSymbol].volatile = !(new.target as typeof CellCanvas).reportsLayoutChanges;
+		this[layoutSymbol].polled = !(new.target as typeof CellCanvas).reportsLayoutChanges;
 	}
 
 	/** Measures and lays out the canvas again on the next frame, and asks its document for that frame. */

@@ -1,5 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
+import { WidthSwitch } from "../src/components/markdown-elements.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
@@ -104,6 +105,10 @@ function createRandom(seed: number) {
 
 type Random = ReturnType<typeof createRandom>;
 
+function linesOfTheSameWidths(lines: readonly string[]): string[] {
+	return lines.map((line) => "y".repeat(line.length));
+}
+
 function randomLines(random: Random): string[] {
 	return Array.from({ length: random.int(0, 4) }, () => "x".repeat(random.int(0, 30)));
 }
@@ -164,7 +169,8 @@ function rectsOf(root: Element) {
 function mutate(random: Random, root: Element): void {
 	const elements = elementsOf(root);
 	for (const element of elements) {
-		if (element instanceof LiveCanvas && random.chance(0.5)) element.lines = randomLines(random);
+		if (!(element instanceof LiveCanvas) || !random.chance(0.5)) continue;
+		element.lines = random.chance(0.5) ? linesOfTheSameWidths(element.lines) : randomLines(random);
 	}
 	const boxes = elements.filter((element): element is Box => element instanceof Box);
 	if (boxes.length === 0) return;
@@ -341,6 +347,20 @@ describe("incremental layout", () => {
 		live.lines = ["abcd"];
 		folded.hidden = false;
 		assert.deepStrictEqual(render(), ["", "", "", "", "next", ""]);
+	});
+
+	it("measures a canvas that never reports changes again when a WidthSwitch shows it as the switch is laid out", () => {
+		const { document, render } = createDocument(10, 3);
+		const live = new LiveCanvas("wide 1");
+		const sized = column(new WidthSwitch([[live, 8], [new TextCanvas("narrow"), 0]]));
+		document.root.append(sized, new TextCanvas("next"));
+		assert.deepStrictEqual(render(), ["wide 1", "next", ""]);
+		sized.style.width = 7;
+		assert.deepStrictEqual(render(), ["narrow", "next", ""]);
+
+		live.lines = ["wide A", "wide B"];
+		sized.style.width = 10;
+		assert.deepStrictEqual(render(), ["wide A", "wide B", "next"]);
 	});
 
 	it("moves what follows a canvas that never reports changes after it grows scrolled out of view", () => {

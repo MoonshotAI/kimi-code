@@ -1,7 +1,7 @@
 import { cursorLineOffset } from "../layout.ts";
 import type { Component } from "../tui.ts";
 import { visibleWidth } from "../utils.ts";
-import { type Box, type CanvasHooks, Element, hooksSymbol, layoutSymbol, type Rect } from "./element.ts";
+import { type Box, type CanvasHooks, Element, hooksSymbol, layoutSymbol } from "./element.ts";
 
 export const DOM_ELEMENT = Symbol("pi-tui.dom.element");
 
@@ -19,21 +19,8 @@ export function isDomComponent(component: Component): component is DomComponent 
 	return DOM_ELEMENT in component;
 }
 
-type RenderComponent = (component: Component, width: number) => readonly string[];
-
-let renderComponent: RenderComponent = (component, width) => component.render(width);
-
-export function withComponentRenderer(render: RenderComponent, layout: () => void): void {
-	const outer = renderComponent;
-	renderComponent = render;
-	try {
-		layout();
-	} finally {
-		renderComponent = outer;
-	}
-}
-
 export const renderedSymbol = Symbol("pi-tui.dom.rendered");
+export const linesAtSymbol = Symbol("pi-tui.dom.linesAt");
 
 export interface RenderedLines {
 	lines: readonly string[];
@@ -44,32 +31,45 @@ const NO_LINES: readonly string[] = [];
 
 /**
  * A component that is not an element tree, sized and drawn from the lines its render(width) returns, like a replaced
- * element in a browser. Nothing reports when the component changes, so it is measured and laid out on every frame.
- * TuiDomScreen shows it inside the element tree of a DomComponent, with image lines placed as they are for other
- * components.
+ * element in a browser. Nothing reports when the component changes, so every frame that may change it renders it
+ * again, once, and lays it out again only when its lines take other rows or columns. TuiDomScreen shows it inside the
+ * element tree of a DomComponent, with image lines placed as they are for other components.
  */
 export class AnsiComponentElement extends Element {
 	readonly component: Component;
 	readonly [renderedSymbol]: RenderedLines = { lines: NO_LINES, lineOffset: 0 };
 	readonly [hooksSymbol]: CanvasHooks = {
-		measureWidth: (width) => widestLine(renderComponent(this.component, width)),
-		measureHeight: (width) => renderComponent(this.component, width).length,
-		beforeLayout: (rect) => renderInto(this[renderedSymbol], this.component, rect),
+		measureWidth: (width) => widestLine(this[linesAtSymbol](width)),
+		measureHeight: (width) => this[linesAtSymbol](width).length,
+		beforeLayout: (rect) => {
+			const rendered = this[renderedSymbol];
+			rendered.lines = rect.width > 0 ? this[linesAtSymbol](rect.width) : NO_LINES;
+			rendered.lineOffset = cursorLineOffset(rendered.lines, rect.height);
+		},
+		beforePoll: () => {
+			this.cachedWidth = -1;
+		},
 		paint: () => {},
 	};
+	private cachedWidth = -1;
+	private cachedLines: readonly string[] = NO_LINES;
 
 	constructor(component: Component) {
 		super();
 		this.component = component;
-		this[layoutSymbol].volatile = true;
+		this[layoutSymbol].polled = true;
+	}
+
+	/** The lines the component renders at `width`, rendered once until the element is polled or measured at another. */
+	[linesAtSymbol](width: number): readonly string[] {
+		if (width !== this.cachedWidth) {
+			this.cachedLines = this.component.render(width);
+			this.cachedWidth = width;
+		}
+		return this.cachedLines;
 	}
 }
 
 function widestLine(lines: readonly string[]): number {
 	return lines.reduce((max, line) => Math.max(max, visibleWidth(line)), 0);
-}
-
-function renderInto(rendered: RenderedLines, component: Component, rect: Rect): void {
-	rendered.lines = rect.width > 0 ? renderComponent(component, rect.width) : NO_LINES;
-	rendered.lineOffset = cursorLineOffset(rendered.lines, rect.height);
 }

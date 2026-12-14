@@ -23,8 +23,8 @@ import {
 	AnsiComponentElement,
 	DOM_ELEMENT,
 	isDomComponent,
+	linesAtSymbol,
 	renderedSymbol,
-	withComponentRenderer,
 } from "./ansi-component-element.ts";
 import { forEachVisibleChild, type TuiDocument } from "./document.ts";
 import {
@@ -37,6 +37,7 @@ import {
 	insertChild,
 	invalidateLayout,
 	layoutSymbol,
+	markContainsPolled,
 	type Rect,
 	type ScrollHooks,
 	ScrollView,
@@ -52,6 +53,7 @@ const AUTO: StackSizing = {};
 const NO_LINES: readonly string[] = [];
 
 interface LegacyMeasures {
+	render(component: Component, width: number): readonly string[];
 	naturalHeight(component: Component, width: number, mode: MeasureMode): number;
 	intrinsicWidth(component: Component, width: number): number;
 	scrollLaidOut(element: LegacyScrollElement, contentHeight: number, viewportHeight: number): void;
@@ -76,7 +78,25 @@ export interface LegacyBridgeHost {
 	requestViewRender(): void;
 }
 
-class LegacyLeafElement extends AnsiComponentElement {}
+/**
+ * A projected leaf renders through the frame's render cache, shared with the legacy measurements of the boxes around
+ * it, and is laid out on every frame, in the order TuiAltScreen renders the components.
+ */
+class LegacyLeafElement extends AnsiComponentElement {
+	private readonly measures: LegacyMeasures;
+
+	constructor(measures: LegacyMeasures, component: Component) {
+		super(component);
+		this.measures = measures;
+		const node = this[layoutSymbol];
+		node.polled = false;
+		node.volatile = true;
+	}
+
+	override [linesAtSymbol](width: number): readonly string[] {
+		return this.measures.render(this.component, width);
+	}
+}
 
 class LegacyBoxElement extends Box {
 	override readonly [hooksSymbol]: BoxHooks = {
@@ -158,6 +178,7 @@ function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 	for (const node of nodes) {
 		children.push(node.element);
 		node.element[layoutSymbol].parent = box;
+		markContainsPolled(box, node.element);
 	}
 	box[layoutSymbol].firstDirtyChild = 0;
 	invalidateLayout(box);
@@ -290,8 +311,6 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	private attached: Element | undefined;
 	private primaryScrollView: LegacyScrollView | undefined;
 	private primaryElement: LegacyScrollElement | undefined;
-	private readonly renderComponent = (component: Component, width: number): readonly string[] =>
-		renderCached(this.context, component, width);
 
 	constructor(host: LegacyBridgeHost) {
 		this.requestViewRender = () => host.requestViewRender();
@@ -317,7 +336,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", sizing: FILL });
 		this.attachRoot(document.root, root?.element);
 		this.unmountRemovedBoxes();
-		withComponentRenderer(this.renderComponent, () => layoutDocument(document, width, height));
+		layoutDocument(document, width, height, reusableOutput === undefined);
 		document.scrollingElement = this.primaryElement ?? null;
 		const rootBox: LayoutBox = root
 			? rootBoxOf(document.root, root)
@@ -332,6 +351,10 @@ export class LegacyComponentBridge implements LegacyMeasures {
 			...(this.primaryScrollView === undefined ? {} : { primaryScrollView: this.primaryScrollView }),
 			renderCache: this.context.renderCache,
 		};
+	}
+
+	render(component: Component, width: number): readonly string[] {
+		return renderCached(this.context, component, width);
 	}
 
 	naturalHeight(component: Component, width: number, mode: MeasureMode): number {
@@ -480,7 +503,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	}
 
 	private createElement(component: Component, kind: NodeKind, legacy: LegacyLayoutNode | undefined): Element {
-		if (kind === "leaf") return new LegacyLeafElement(component);
+		if (kind === "leaf") return new LegacyLeafElement(this, component);
 		if (kind === "scroll") return new LegacyScrollElement(this, component, legacy as ScrollLayoutNode);
 		return new LegacyBoxElement(this, component);
 	}

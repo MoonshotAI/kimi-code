@@ -9,6 +9,7 @@ import {
 	type Element,
 	EMPTY_RECT,
 	hooksSymbol,
+	invalidateLayout,
 	type LayoutNode,
 	layoutSymbol,
 	type Rect,
@@ -71,20 +72,25 @@ function inPass<T>(layout: () => T): T {
 }
 
 /**
- * Lays out the elements that changed since the last layout, and those that cannot say whether they changed. A
- * ScrollView lays its content out as if it were not scrolled; painting subtracts its scrollTop.
+ * Lays out the elements that changed since the last layout, and those that cannot say whether they changed. Polled
+ * leaves are measured again first, unless `pollLeaves` is false because nothing they show can have changed since the
+ * last layout. A ScrollView lays its content out as if it were not scrolled; painting subtracts its scrollTop.
  */
-export function layoutDocument(document: TuiDocument, columns: number, rows: number): void {
+export function layoutDocument(document: TuiDocument, columns: number, rows: number, pollLeaves = true): void {
 	const { root } = document;
 	if (root.hidden) {
 		clearLayout(root);
 		return;
 	}
-	inPass(() => placeElement(root, 0, 0, columns, rows));
+	inPass(() => {
+		if (pollLeaves) poll(root);
+		placeElement(root, 0, 0, columns, rows);
+	});
 }
 
 export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {
 	return inPass(() => {
+		poll(element);
 		const node = element[layoutSymbol];
 		const placed = node.rect;
 		const ownWidth = columnChildWidth(element, width);
@@ -299,6 +305,44 @@ function measureIntrinsicWidth(element: Element, width: number): number {
 			? extent(allocateMainAxis(children, "row", undefined, gap, measure), gap)
 			: children.reduce((max, child) => Math.max(max, measure(child)), 0);
 	return width - inner + used;
+}
+
+/**
+ * Measures the polled leaves in the subtree again where their measurements are cached: a leaf whose measurements
+ * changed is laid out again with its ancestors, and any other one that is placed runs beforeLayout again at its place,
+ * so it paints what changed in it. Hidden leaves are measured too, because a box can show a hidden child as it is laid
+ * out, after the poll, as WidthSwitch does when it chooses by width, and then places the child at the height cached
+ * for it. Returns whether the subtree has a polled leaf.
+ */
+function poll(element: Element): boolean {
+	const node = element[layoutSymbol];
+	if (node.polled) {
+		pollLeaf(element, node);
+		return true;
+	}
+	if (!node.containsPolled) return false;
+	let contains = false;
+	for (const child of node.children) {
+		if (poll(child)) contains = true;
+	}
+	node.containsPolled = contains;
+	return contains;
+}
+
+function pollLeaf(element: Element, node: LayoutNode): void {
+	const canvas = canvasHooksOf(element);
+	if (!canvas) return;
+	canvas.beforePoll?.();
+	const heightAt = node.naturalHeightAt;
+	const widthAt = node.intrinsicWidthAt;
+	if (
+		(!Number.isNaN(heightAt) && canvas.measureHeight(Math.max(1, heightAt)) !== node.naturalHeight) ||
+		(!Number.isNaN(widthAt) && canvas.measureWidth(widthAt) !== node.intrinsicWidth)
+	) {
+		invalidateLayout(element);
+	} else if (node.rect !== EMPTY_RECT) {
+		canvas.beforeLayout?.(node.rect);
+	}
 }
 
 function clearLayout(element: Element): void {
