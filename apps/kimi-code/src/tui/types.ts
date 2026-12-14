@@ -368,6 +368,7 @@ export interface KimiTUIOptions {
   startup: TUIStartupOptions;
   resolvedTuiMode?: TuiMode;
   animationFrameRate?: number;
+  tuiDom?: boolean;
 }
 
 export interface PendingExit {

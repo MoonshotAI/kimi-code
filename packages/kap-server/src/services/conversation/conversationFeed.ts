@@ -28,9 +28,10 @@ import {
   ContextClear,
   ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
+import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
 import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
-import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
+import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { isMediaPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
@@ -62,6 +63,15 @@ import {
   type RunningWork,
 } from './conversationFold';
 import { isoTime, mediaPartOf, mediaTypeOf, mediaUrlOf, retryStateOf } from './conversationItems';
+import {
+  withModelContext,
+  type DebugConversationItem,
+  type DebugConversationTurn,
+  type DebugConversationTurnsPage,
+  type ModelContextEntry,
+  type ModelContextItem,
+  type ModelContextSnapshot,
+} from './modelContext';
 
 const UNDOABLE_ORIGINS: ReadonlySet<string> = new Set(['user', 'skill', 'plugin_command']);
 
@@ -69,7 +79,30 @@ type Unframed<T> = T extends unknown ? Omit<T, 'session_id' | 'agent_id' | 'even
 
 export type ConversationEvent = Unframed<Exclude<ConversationMessage, TurnsMessage | TurnsFailedMessage>>;
 
+export type ModelContextEvent =
+  | { readonly type: 'item.ended'; readonly turn_id: string; readonly item: ModelContextItem }
+  | ({ readonly type: 'model_context.snapshot' } & ModelContextSnapshot);
+
+export type FeedEvent = ConversationEvent | ModelContextEvent;
+
 export type ConversationListener = (event: ConversationEvent) => void;
+
+export type ModelContextListener = (event: FeedEvent) => void;
+
+export interface ConversationPageOptions {
+  readonly debugContext?: boolean;
+}
+
+interface FeedSubscriber {
+  readonly debugContext: boolean;
+  readonly send: ModelContextListener;
+}
+
+interface FlushTarget {
+  readonly send: (event: FeedEvent) => void;
+  readonly live: ReadonlyMap<string, LiveItem>;
+  readonly owner: boolean;
+}
 
 interface LiveItem {
   readonly turnId: string;
@@ -103,6 +136,9 @@ const RECORD_EVENTS = [
   FullCompactionCancel,
   ContextClear,
   ContextUndo,
+  ProfileBind,
+  ConfigUpdate,
+  LlmToolsSnapshot,
 ];
 
 const BLOBREF_PREFIX = 'blobref:';
@@ -118,6 +154,10 @@ const COMPACTION_CANCELLED_NOTICE: Notice = {
 export class ConversationFeed implements IDisposable {
   private state: ConversationState;
   private sent: readonly ConversationTurn[] = [];
+  private sentDebug: readonly DebugConversationTurn[] = [];
+  private sentSnapshot: ModelContextSnapshot = {};
+  private debugView: { readonly state: ConversationState; readonly turns: readonly DebugConversationTurn[] } | undefined;
+  private readonly debugTurnCache = new WeakMap<ConversationTurn, { readonly entries: readonly ModelContextEntry[] | undefined; readonly turn: DebugConversationTurn }>();
   private started = false;
   private beforeReplay: ConversationState | undefined;
   private flushQueued = false;
@@ -126,7 +166,7 @@ export class ConversationFeed implements IDisposable {
   private readonly live = new Map<string, LiveItem>();
   private readonly tools = new Map<string, LiveTool>();
   private readonly streamToolIds = new Map<string, Map<number | string | undefined, string>>();
-  private readonly listeners = new Set<ConversationListener>();
+  private readonly listeners = new Set<FeedSubscriber>();
   private readonly disposables: IDisposable[] = [];
   private undoQueue: Promise<unknown> = Promise.resolve();
   readonly ready: Promise<ConversationFeed>;
@@ -135,7 +175,7 @@ export class ConversationFeed implements IDisposable {
     private readonly handle: IAgentScopeHandle,
     fork?: ConversationFork,
   ) {
-    this.state = createConversationState(handle.id, fork, process.env['KIMI_CODE_DEBUG'] === '1');
+    this.state = createConversationState(handle.id, fork, true);
     this.ready = this.start().then(
       () => this,
       (error: unknown) => {
@@ -206,18 +246,39 @@ export class ConversationFeed implements IDisposable {
   }
 
   subscribe(listener: ConversationListener): IDisposable {
-    this.listeners.add(listener);
-    return { dispose: () => { this.listeners.delete(listener); } };
+    return this.addSubscriber({
+      debugContext: false,
+      send: (event) => {
+        if (!isModelContextEvent(event)) listener(event);
+      },
+    });
   }
 
-  async page(before: number | undefined, limit: number): Promise<ConversationTurnsPage> {
+  subscribeWithModelContext(listener: ModelContextListener): IDisposable {
+    return this.addSubscriber({ debugContext: true, send: listener });
+  }
+
+  private addSubscriber(subscriber: FeedSubscriber): IDisposable {
+    this.listeners.add(subscriber);
+    return { dispose: () => { this.listeners.delete(subscriber); } };
+  }
+
+  modelContextSnapshot(): ModelContextSnapshot {
     this.flushPending();
-    const turns = (this.beforeReplay ?? this.state).turns;
+    return (this.beforeReplay ?? this.state).modelContextSnapshot;
+  }
+
+  async page(before: number | undefined, limit: number): Promise<ConversationTurnsPage>;
+  async page(before: number | undefined, limit: number, options: ConversationPageOptions): Promise<DebugConversationTurnsPage>;
+  async page(before: number | undefined, limit: number, options: ConversationPageOptions = {}): Promise<DebugConversationTurnsPage> {
+    this.flushPending();
+    const state = this.beforeReplay ?? this.state;
+    const turns: readonly DebugConversationTurn[] = options.debugContext === true ? this.debugTurnsOf(state) : state.turns;
     const end = before === undefined ? turns.length : turns.findIndex((turn) => turn.ordinal >= before);
     const stop = end === -1 ? turns.length : end;
     const start = Math.max(0, stop - limit);
     const selected = turns.slice(start, stop).map((turn) => this.withLive(turn));
-    const page: ConversationTurn[] = [];
+    const page: DebugConversationTurn[] = [];
     let bytes = 0;
     for (const turn of selected.toReversed()) {
       const remaining = PAGE_BYTES - PAGE_ENVELOPE_BYTES - bytes;
@@ -318,6 +379,8 @@ export class ConversationFeed implements IDisposable {
       }
     });
     this.sent = this.state.turns;
+    this.sentDebug = this.debugTurnsOf(this.state);
+    this.sentSnapshot = this.state.modelContextSnapshot;
     this.started = true;
   }
 
@@ -354,79 +417,132 @@ export class ConversationFeed implements IDisposable {
   private flush(): void {
     this.flushQueued = false;
     if (this.disposed || this.beforeReplay !== undefined) return;
-    const previous = this.sent;
+    const live = new Map(this.live);
     const next = this.state.turns;
-    if (previous === next) return;
-    this.sent = next;
+    if (this.sent !== next) {
+      const previous = this.sent;
+      this.sent = next;
+      this.flushTurns(previous, next, { send: (event) => { this.emitTo(false, event); }, live, owner: true });
+    }
+    const nextDebug = this.debugTurnsOf(this.state);
+    if (this.sentDebug !== nextDebug) {
+      const previous = this.sentDebug;
+      this.sentDebug = nextDebug;
+      this.flushTurns(previous, nextDebug, { send: (event) => { this.emitTo(true, event); }, live, owner: false });
+    }
+    if (this.sentSnapshot !== this.state.modelContextSnapshot) {
+      this.sentSnapshot = this.state.modelContextSnapshot;
+      this.emitTo(true, { type: 'model_context.snapshot', ...this.sentSnapshot });
+    }
+  }
+
+  private flushTurns(previous: readonly DebugConversationTurn[], next: readonly DebugConversationTurn[], target: FlushTarget): void {
     const nextById = new Map(next.map((turn) => [turn.turn_id, turn]));
     const removed = previous.filter((turn) => !nextById.has(turn.turn_id)).map((turn) => turn.turn_id);
     if (removed.length > 0) {
-      const gone = new Set(removed);
-      this.dropLive((entry) => gone.has(entry.turnId), false);
-      for (const [toolCallId, tool] of this.tools) {
-        if (gone.has(tool.turnId)) this.tools.delete(toolCallId);
+      if (target.owner) {
+        const gone = new Set(removed);
+        this.dropLive((entry) => gone.has(entry.turnId), false);
+        for (const [toolCallId, tool] of this.tools) {
+          if (gone.has(tool.turnId)) this.tools.delete(toolCallId);
+        }
       }
-      this.emit({ type: 'turns.removed', turn_ids: removed });
+      target.send({ type: 'turns.removed', turn_ids: removed });
     }
     const previousById = new Map(previous.map((turn) => [turn.turn_id, turn]));
     for (const turn of next) {
       const before = previousById.get(turn.turn_id);
-      if (before !== turn) this.emitTurnChanges(before, turn);
+      if (before !== turn) this.emitTurnChanges(before, turn, target);
     }
   }
 
-  private emitTurnChanges(before: ConversationTurn | undefined, turn: ConversationTurn): void {
+  private debugTurnsOf(state: ConversationState): readonly DebugConversationTurn[] {
+    if (this.debugView?.state.turns === state.turns && this.debugView.state.modelContext === state.modelContext) {
+      return this.debugView.turns;
+    }
+    const turns = state.turns.map((turn) => {
+      const entries = state.modelContext[turn.turn_id];
+      const cached = this.debugTurnCache.get(turn);
+      if (cached !== undefined && cached.entries === entries) return cached.turn;
+      const merged = withModelContext(turn, entries);
+      this.debugTurnCache.set(turn, { entries, turn: merged });
+      return merged;
+    });
+    this.debugView = { state, turns };
+    return turns;
+  }
+
+  private emitTurnChanges(before: DebugConversationTurn | undefined, turn: DebugConversationTurn, target: FlushTarget): void {
     const header = headerOf(turn);
     const previous = before === undefined ? undefined : headerOf(before);
     if (previous === undefined || (previous.status === 'ended' && header.status === 'running')) {
-      this.emit({ type: 'turn.started', turn: header });
+      target.send({ type: 'turn.started', turn: header });
     }
-    this.emitItemChanges(before, turn);
-    this.dropLive((entry) => entry.turnId === turn.turn_id && !this.liveStepOpen(turn, entry.stepId));
-    if (previous !== undefined) this.emitTurnUpdates(previous, header);
+    this.emitItemChanges(before, turn, target);
+    if (target.owner) this.dropLive((entry) => entry.turnId === turn.turn_id && !this.liveStepOpen(header, entry.stepId));
+    if (previous !== undefined) this.emitTurnUpdates(previous, header, target.send);
     if (header.status === 'ended' && (previous?.status !== 'ended' || !sameJson(previous, header))) {
-      this.emit({ type: 'turn.ended', turn: header });
+      target.send({ type: 'turn.ended', turn: header });
     }
   }
 
-  private emitTurnUpdates(previous: ConversationTurnHeader, header: ConversationTurnHeader): void {
+  private emitTurnUpdates(previous: ConversationTurnHeader, header: ConversationTurnHeader, send: (event: FeedEvent) => void): void {
     const earlier = new Map(previous.steps.map((step) => [step.index, step]));
     const steps = header.steps.filter((step) => !sameJson(earlier.get(step.index), step));
-    for (const step of steps) this.emit({ type: 'turn.updated', turn_id: header.turn_id, step, retry: header.retry });
+    for (const step of steps) send({ type: 'turn.updated', turn_id: header.turn_id, step, retry: header.retry });
     if (steps.length === 0 && header.status === 'running' && !sameJson(previous.retry, header.retry)) {
-      this.emit({ type: 'turn.updated', turn_id: header.turn_id, retry: header.retry });
+      send({ type: 'turn.updated', turn_id: header.turn_id, retry: header.retry });
     }
   }
 
-  private emitItemChanges(before: ConversationTurn | undefined, turn: ConversationTurn): void {
-    const previous = new Map(before?.items.map((item) => [item.item_id, item]));
+  private emitItemChanges(before: DebugConversationTurn | undefined, turn: DebugConversationTurn, target: FlushTarget): void {
+    const previous = new Map<string, DebugConversationItem>(before?.items.map((item) => [item.item_id, item]));
     const kept = new Set(turn.items.map((item) => item.item_id));
     for (const itemId of previous.keys()) {
-      if (!kept.has(itemId)) this.emit({ type: 'item.removed', turn_id: turn.turn_id, item_id: itemId });
+      if (!kept.has(itemId)) target.send({ type: 'item.removed', turn_id: turn.turn_id, item_id: itemId });
     }
     for (const item of turn.items) {
       const old = previous.get(item.item_id);
       if (old === item) continue;
-      const live = this.live.get(item.item_id);
-      this.live.delete(item.item_id);
-      const earlier = live?.item ?? (old === undefined ? undefined : this.withLiveFields(old));
-      this.emitItemChange(turn.turn_id, earlier, this.withLiveFields(item));
-      if (item.type === 'tool_call' && item.status === 'ended') this.tools.delete(item.item_id);
+      if (item.type === 'model_context') {
+        if (old === undefined) target.send({ type: 'item.ended', turn_id: turn.turn_id, item });
+        continue;
+      }
+      const live = target.live.get(item.item_id);
+      if (target.owner) this.live.delete(item.item_id);
+      const earlier = live?.item ?? (old === undefined || old.type === 'model_context' ? undefined : this.withLiveFields(old));
+      this.emitItemChange(turn.turn_id, earlier, this.withLiveFields(item), target.send);
+      if (target.owner && item.type === 'tool_call' && item.status === 'ended') this.tools.delete(item.item_id);
     }
   }
 
-  private emitItemChange(turnId: string, before: ConversationItem | undefined, after: ConversationItem): void {
+  private emitItemChange(
+    turnId: string,
+    before: ConversationItem | undefined,
+    after: ConversationItem,
+    send: (event: FeedEvent) => void,
+  ): void {
     if (after.status === 'ended') {
-      if (before?.status !== 'ended' || !sameJson(before, after)) this.emit({ type: 'item.ended', turn_id: turnId, item: after });
+      if (before?.status !== 'ended') {
+        send({ type: 'item.ended', turn_id: turnId, item: after });
+        return;
+      }
+      if (!sameJson(before, after)) {
+        if (sameJson({ ...before, debug: undefined }, { ...after, debug: undefined })) {
+          send({ type: 'item.updated', turn_id: turnId, item_id: after.item_id, set: { debug: after.debug } });
+        } else {
+          send({ type: 'item.ended', turn_id: turnId, item: after });
+        }
+      }
       return;
     }
     if (before === undefined) {
-      this.emit({ type: 'item.started', turn_id: turnId, item: after });
+      send({ type: 'item.started', turn_id: turnId, item: after });
       return;
     }
     if (before.type !== 'tool_call' || after.type !== 'tool_call') return;
     const set = changedFields(before, after);
-    if (Object.keys(set).length > 0) this.emit({ type: 'item.updated', turn_id: turnId, item_id: after.item_id, set });
+    if (Object.keys(set).length > 0) send({ type: 'item.updated', turn_id: turnId, item_id: after.item_id, set });
   }
 
   private onStreamPart(
@@ -562,7 +678,7 @@ export class ConversationFeed implements IDisposable {
     const before = this.withLiveFields(target.item);
     const fields: LiveToolFields = { output: current?.fields.output, fields: event.fields };
     this.tools.set(event.toolCallId, { turnId: target.turn.turn_id, fields, outputOffset });
-    this.emitItemChange(target.turn.turn_id, before, this.withLiveFields(target.item));
+    this.emitItemChange(target.turn.turn_id, before, this.withLiveFields(target.item), (event) => { this.emit(event); });
     if (event.output === undefined || event.output.offset !== outputOffset || event.output.text.length === 0) return;
     const text = event.output.text;
     this.tools.set(event.toolCallId, {
@@ -585,7 +701,7 @@ export class ConversationFeed implements IDisposable {
     return { turn, stepId: step.id, stepIndex: step.index };
   }
 
-  private liveStepOpen(turn: ConversationTurn, stepId: string): boolean {
+  private liveStepOpen(turn: ConversationTurnHeader, stepId: string): boolean {
     if (turn.status !== 'running') return false;
     const step = this.state.steps[turn.turn_id]?.findLast((candidate) => candidate.id === stepId);
     return step !== undefined && !step.ended;
@@ -605,9 +721,10 @@ export class ConversationFeed implements IDisposable {
     return tool === undefined ? item : { ...item, ...tool.fields };
   }
 
-  private withLive(turn: ConversationTurn): ConversationTurn {
+  private withLive(turn: DebugConversationTurn): DebugConversationTurn {
     const live = [...this.live.values()].filter((entry) => entry.turnId === turn.turn_id).map((entry) => entry.item);
-    return { ...turn, items: [...turn.items.map((item) => this.withLiveFields(item)), ...live] };
+    const items = turn.items.map((item) => (item.type === 'model_context' ? item : this.withLiveFields(item)));
+    return { ...turn, items: [...items, ...live] };
   }
 
   private dropLive(match: (entry: LiveItem) => boolean, announce = true): void {
@@ -618,7 +735,7 @@ export class ConversationFeed implements IDisposable {
     }
   }
 
-  private async withLoadedMedia(turn: ConversationTurn): Promise<ConversationTurn> {
+  private async withLoadedMedia(turn: DebugConversationTurn): Promise<DebugConversationTurn> {
     const refs = new Map<string, Media['kind']>();
     for (const media of turn.items.flatMap(mediaOf)) {
       if (media.kind !== 'file' && media.url?.startsWith(BLOBREF_PREFIX) === true) refs.set(media.url, media.kind);
@@ -645,14 +762,28 @@ export class ConversationFeed implements IDisposable {
     }
   }
 
-  private emit(event: ConversationEvent): void {
-    for (const listener of this.listeners) {
+  private emit(event: FeedEvent): void {
+    for (const subscriber of this.listeners) {
       try {
-        listener(event);
+        subscriber.send(event);
       } catch {
       }
     }
   }
+
+  private emitTo(debugContext: boolean, event: FeedEvent): void {
+    for (const subscriber of this.listeners) {
+      if (subscriber.debugContext !== debugContext) continue;
+      try {
+        subscriber.send(event);
+      } catch {
+      }
+    }
+  }
+}
+
+function isModelContextEvent(event: FeedEvent): event is ModelContextEvent {
+  return event.type === 'model_context.snapshot' || (event.type === 'item.ended' && event.item.type === 'model_context');
 }
 
 function stepKey(turnId: number, step: number): string {
@@ -664,7 +795,7 @@ function opensWithUserInput(turn: ConversationTurn): boolean {
   return turn.kind === 'agent' && opener?.type === 'user_message' && UNDOABLE_ORIGINS.has(opener.origin.kind);
 }
 
-function headerOf(turn: ConversationTurn): ConversationTurnHeader {
+function headerOf(turn: DebugConversationTurn): ConversationTurnHeader {
   const { items: _items, ...header } = turn;
   return header;
 }
@@ -687,12 +818,12 @@ function errorNotice(error: {
   };
 }
 
-function mediaOf(item: ConversationItem): readonly { readonly kind: Media['kind'] | 'file'; readonly url?: string }[] {
+function mediaOf(item: DebugConversationItem): readonly { readonly kind: Media['kind'] | 'file'; readonly url?: string }[] {
   if (item.type === 'user_message') return item.attachments;
   return item.type === 'tool_call' ? item.media ?? [] : [];
 }
 
-function withLoadedUrls(item: ConversationItem, loaded: ReadonlyMap<string, string>): ConversationItem {
+function withLoadedUrls(item: DebugConversationItem, loaded: ReadonlyMap<string, string>): DebugConversationItem {
   const swap = <M extends { readonly url?: string; readonly media_type?: string }>(media: M): M => {
     const url = media.url === undefined ? undefined : loaded.get(media.url);
     return url === undefined ? media : { ...media, url, media_type: mediaTypeOf(url) };
@@ -701,7 +832,7 @@ function withLoadedUrls(item: ConversationItem, loaded: ReadonlyMap<string, stri
   return item.type === 'tool_call' && item.media !== undefined ? { ...item, media: item.media.map(swap) } : item;
 }
 
-function turnBytes(turn: ConversationTurn): number {
+function turnBytes(turn: DebugConversationTurn): number {
   return Buffer.byteLength(JSON.stringify(turn)) + 1;
 }
 

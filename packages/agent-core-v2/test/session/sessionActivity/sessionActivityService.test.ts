@@ -2,43 +2,47 @@ import { STEERED, type LoopEmitted, type TurnOutcome } from '@moonshot-ai/core/l
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore, type IDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  _clearScopedRegistryForTests,
-  ScopeActivation,
-  registerScopedService,
-  type IAgentScopeHandle,
-  type Scope,
+    ScopeActivation,
+    type IAgentScopeHandle,
+    type Scope,
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair, type ScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { abortError, userCancellationReason } from '#/_base/utils/abort';
-import { IEventBus } from '#/app/event/eventBus';
-import { IEventDispatcher } from '#/state/eventDispatcher';
-import { OrderedHookSlot } from '#/hooks';
-import type { Event2, Event2Class } from '#/app/event/event2';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
+import { IAgentTaskService } from '#/agent/task/task';
+import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
+import type { Event2, Event2Class } from '#/app/event/event2';
+import { IEventBus } from '#/app/event/eventBus';
+import { LifecycleScope } from '#/app/scopes';
 import { interactions } from '#/human/interaction/facade';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import {
-  ISessionActivityView,
-  type SessionActivityChangedEvent,
-} from '#/session/sessionActivity/sessionActivity';
-import { SessionActivityView } from '#/session/sessionActivity/sessionActivityService';
-import { ISessionStateService } from '#/session/state/sessionState';
-import { SessionStateService } from '#/session/state/sessionStateService';
 import { IProjectStateService } from '#/project/state/projectState';
 import { ProjectStateService } from '#/project/state/projectStateService';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import {
+    ISessionActivityView,
+    type SessionActivityChangedEvent,
+} from '#/session/sessionActivity/sessionActivity';
+import { SessionActivityView } from '#/session/sessionActivity/sessionActivityService';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionStateService } from '#/session/state/sessionState';
+import { SessionStateService } from '#/session/state/sessionStateService';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
+const scopedTestServices: ScopedTestServices = {
+  session: (add) => {
+    add(ISessionStateService, SessionStateService, ScopeActivation.OnScopeCreated, 'state');
+    add(IAgentLifecycleService, FakeAgentLifecycle, ScopeActivation.OnDemand, 'agentLifecycle');
+    add(ISessionActivityView, SessionActivityView, ScopeActivation.OnScopeCreated, 'sessionActivity');
+  },
+};
 
 const SESSION_ID = 'session-a';
 
@@ -68,7 +72,7 @@ class FakeAgentHandle {
   readonly kind = LifecycleScope.Agent;
   readonly bus = new FakeBus();
   readonly state = new AgentStateService();
-  readonly restoreSlot = new OrderedHookSlot<Record<string, never>>();
+  readonly afterRestoreTasks: Array<() => void | Promise<void>> = [];
   loopState: 'idle' | 'running' = 'idle';
   activeTasks: string[] = [];
   compactingValue: unknown = null;
@@ -80,7 +84,14 @@ class FakeAgentHandle {
     this.accessor = {
       get: (token: unknown) => {
         if (token === IEventBus) return this.bus;
-        if (token === IEventDispatcher) return { hooks: { onDidRestore: this.restoreSlot } };
+        if (token === IEventDispatcher) {
+          return {
+            afterRestore: (_id: string, task: () => void | Promise<void>) => {
+              this.afterRestoreTasks.push(task);
+              return { dispose: () => {} };
+            },
+          };
+        }
         if (token === IAgentLoopService) {
           return { snapshot: () => ({ state: this.loopState }) };
         }
@@ -151,7 +162,7 @@ class FakeAgentHandle {
   }
 
   async runRestore(): Promise<void> {
-    await this.restoreSlot.run({});
+    for (const task of this.afterRestoreTasks) await task();
   }
 
   dispose(): void {}
@@ -210,9 +221,6 @@ class FakeAgentLifecycle implements IAgentLifecycleService {
   remove(): Promise<void> {
     throw new Error('not implemented');
   }
-  broadcastPermissionMode(): void {
-    throw new Error('not implemented');
-  }
   adopt(): AgentContext {
     throw new Error('not implemented');
   }
@@ -225,13 +233,8 @@ describe('ISessionActivityView (Session scope aggregate of agent activity + inte
   let lifecycle: FakeAgentLifecycle;
 
   beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(LifecycleScope.Session, ISessionStateService, SessionStateService, ScopeActivation.OnScopeCreated, 'state');
-    registerScopedService(LifecycleScope.Session, IAgentLifecycleService, FakeAgentLifecycle, ScopeActivation.OnDemand, 'agentLifecycle');
-    registerScopedService(LifecycleScope.Session, ISessionActivityView, SessionActivityView, ScopeActivation.OnScopeCreated, 'sessionActivity');
-
     disposables = new DisposableStore();
-    host = createScopedTestHost();
+    host = createScopedTestHost([], scopedTestServices);
     session = host.child(LifecycleScope.Session, SESSION_ID, [
       stubPair(IProjectStateService, new ProjectStateService()),
       stubPair(ISessionContext, { sessionId: SESSION_ID } as ISessionContext),

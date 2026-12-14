@@ -440,6 +440,7 @@ watch(
   gap: var(--space-1);
   max-width: 100%;
   min-width: 0;
+  overflow: hidden;
   padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-full);
@@ -451,7 +452,7 @@ watch(
   transition: filter var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
 }
 .dbg--test .dbg-pill {
-  --dbg-pill-bg: #ea580c;
+  --dbg-pill-bg: var(--color-orange);
 }
 .dbg-pill:hover {
   filter: brightness(1.08);
@@ -486,6 +487,15 @@ watch(
   }
 }
 
+@container sidebar-header (max-width: 120px) {
+  .dbg--macos:not(.dbg--pr):not(.dbg--test) .dbg-pill {
+    padding: var(--space-1);
+  }
+  .dbg--macos:not(.dbg--pr):not(.dbg--test) .dbg-pill-text {
+    display: none;
+  }
+}
+
 .dbg-menu {
   min-width: 248px;
   z-index: var(--z-modal-dropdown);
@@ -493,7 +503,7 @@ watch(
 
 .dbg--test ~ .dbg-menu .dbg-test-icon,
 :global(.dbg-menu) .ui-menu-item.is-selected .dbg-test-icon {
-  color: #ea580c;
+  color: var(--color-orange);
 }
 
 .dbg-env-item-body {

@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
 
 import * as fc from 'fast-check';
-import { batch, call, disconnect, held, say, streamError, think, thinkSigned, type Hold, type ModelRequest, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
+import { createTestHome } from '@moonshot-ai/testkit/fixtures';
+import { batch, call, disconnect, held, read, say, streamError, think, thinkSigned, write, type Hold, type ModelRequest, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -82,7 +84,7 @@ export interface RetryPlan {
 
 export type SequenceOps = 'pr' | 'nightly';
 
-export type Interruption = 'steer' | 'queue' | 'stop' | 'background task';
+export type Interruption = 'steer' | 'queue' | 'stop' | 'fork' | 'background task' | 'queue behind a notice';
 
 export interface HoldPlan {
   readonly interruption: Interruption;
@@ -96,7 +98,6 @@ interface HeldTurn {
   readonly turn: number;
   readonly text: string;
   readonly hold: Hold;
-  readonly request: ModelRequest;
   readonly retriesToolCalls: boolean;
 }
 
@@ -180,7 +181,7 @@ export function replyPlan(config: SequenceConfig, ops: SequenceOps = 'pr'): fc.A
 }
 
 export function holdPlan(ops: SequenceOps = 'pr'): fc.Arbitrary<HoldPlan> {
-  const interruptions: Interruption[] = ops === 'pr' ? ['steer', 'queue', 'stop'] : ['steer', 'queue', 'stop', 'background task'];
+  const interruptions: Interruption[] = ops === 'pr' ? ['steer', 'queue', 'stop', 'fork'] : ['steer', 'queue', 'stop', 'fork', 'background task', 'queue behind a notice'];
   return fc.record({
     interruption: fc.constantFrom(...interruptions),
     step: fc.nat({ max: 3 }),
@@ -191,7 +192,10 @@ export function holdPlan(ops: SequenceOps = 'pr'): fc.Arbitrary<HoldPlan> {
 export function sequenceCommands(config: SequenceConfig, ops: SequenceOps = 'pr'): fc.Arbitrary<SequenceCommand>[] {
   const prompt = config.images ? fc.constantFrom<TurnKind>('prompt', 'prompt', 'image') : fc.constant<TurnKind>('prompt');
   const reply = replyPlan(config, ops);
-  const nightly: fc.WeightedArbitrary<SequenceCommand>[] = ops === 'nightly' ? [{ arbitrary: fc.constant<SequenceCommand>(new BackgroundTaskCommand()), weight: 2 }] : [];
+  const nightly: fc.WeightedArbitrary<SequenceCommand>[] = ops === 'nightly' ? [
+    { arbitrary: fc.constant<SequenceCommand>(new BackgroundTaskCommand()), weight: 2 },
+    { arbitrary: fc.tuple(fc.constantFrom<ToolResultCase>('read after write', 'invalid arguments'), fc.nat({ max: 999 })).map(([kind, value]) => new ToolResultCommand(kind, value)), weight: 1 },
+  ] : [];
   const optional: fc.WeightedArbitrary<SequenceCommand>[] = config.thinking
     ? [{ arbitrary: reply.map((plan): SequenceCommand => new ThinkingCommand(plan)), weight: 1 }]
     : [];
@@ -208,6 +212,7 @@ export function sequenceCommands(config: SequenceConfig, ops: SequenceOps = 'pr'
       { arbitrary: mcpEvents(), weight: 1 },
       { arbitrary: fc.tuple(reply, holdPlan(ops)).map(([plan, hold]): SequenceCommand => new InterruptedPromptCommand(plan, hold)), weight: 4 },
       { arbitrary: fc.constant<SequenceCommand>(new RestartCommand()), weight: 2 },
+      { arbitrary: fc.tuple(fc.boolean(), fc.nat({ max: 15 })).map(([whole, pick]): SequenceCommand => new ForkCommand(whole, pick)), weight: 2 },
       { arbitrary: fc.constant<SequenceCommand>(new UndoCommand()), weight: 2 },
       { arbitrary: fc.constant<SequenceCommand>(new UndoResubmitCommand()), weight: 3 },
       { arbitrary: fc.boolean().map((rejected): SequenceCommand => new CompactCommand(rejected)), weight: 1 },
@@ -232,20 +237,33 @@ function mcpEvents(): fc.Arbitrary<SequenceCommand> {
 }
 
 async function runTurn(state: SequenceState, conversation: Conversation, plan: ReplyPlan, kind: TurnKind, step: string): Promise<void> {
+  return runScriptedTurn(state, conversation, stepsOf(state.nextTurn, plan, state), plan.answers, kind, step);
+}
+
+async function runScriptedTurn(
+  state: SequenceState,
+  conversation: Conversation,
+  steps: readonly ScriptedStep[],
+  answers: readonly ApprovalAnswer[],
+  kind: TurnKind,
+  step: string,
+  checkResults?: (requests: readonly ModelRequest[]) => string[],
+): Promise<void> {
   const turn = state.nextTurn;
   state.nextTurn += 1;
   const text = turnText(turn, 'Check the shapes.');
   const since = conversation.model.requests().length;
   const stops = conversation.stops;
-  const script = { turn, text, steps: stepsOf(turn, plan, state), answers: plan.answers };
+  const script = { turn, text, steps, answers };
   if (kind === 'skill') await conversation.activateSkill(script);
   else await conversation.prompt(script, kind === 'image');
   state.turnPrompts.push(text);
   await conversation.settle();
   await syncPlan(state, conversation);
-  const requests = conversation.turnRequests(turn, since).map((request) => request.index);
+  const observed = conversation.turnRequests(turn, since);
+  const requests = observed.map((request) => request.index);
   const finished = requests.length > 0 && conversation.stops === stops ? { turn, text, kind, requests } : undefined;
-  checkStep(state, conversation, step, [], finished);
+  checkStep(state, conversation, step, checkResults?.(conversation.model.requests().slice(since)) ?? [], finished);
 }
 
 export function stepsOf(turn: number, plan: ReplyPlan, state: Readonly<SequenceState>): ScriptedStep[] {
@@ -343,7 +361,7 @@ function todosOf(turn: number): { readonly title: string; readonly status: 'pend
 function checkStep(state: SequenceState, conversation: Conversation, step: string, problems: readonly string[] = [], finished?: FinishedTurn): void {
   state.lastTurn = finished;
   state.backgroundTasks = conversation.processes.count;
-  const undoable = conversation.check(step, state.turnPrompts.length, problems);
+  const undoable = conversation.check(step, state.turnPrompts, problems);
   state.turnPrompts.splice(0, state.turnPrompts.length - undoable);
 }
 
@@ -372,6 +390,45 @@ export class PromptCommand implements SequenceCommand {
   toString(): string {
     const how = { prompt: 'prompt', image: 'prompt with an image', skill: `activate the skill` }[this.kind];
     return `${how}: ${describePlan(this.plan)}`;
+  }
+}
+
+type ToolResultCase = 'read after write' | 'invalid arguments';
+
+export class ToolResultCommand implements SequenceCommand {
+  constructor(readonly kind: ToolResultCase, readonly value: number) {}
+
+  check(state: Readonly<SequenceState>): boolean {
+    return state.planFile === undefined && state.permission !== 'auto';
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const turn = state.nextTurn;
+    const callId = `result_${String(turn)}`;
+    const observe = (reply: ReplyStep, expected: string) => {
+      const step = state.config.provider === 'google-genai' && state.config.thinking ? withFirstCallSigned(reply) : reply;
+      const steps = [step, say(`Turn ${String(turn)} is done.`)];
+      return runScriptedTurn(state, conversation, steps, [], 'prompt', this.toString(), (requests) => {
+        const result = requests.flatMap((request) => request.view.messages).find((message) => message.role === 'tool' && message.callId === callId);
+        return result?.text.includes(expected) === true ? [] : [`expected tool result ${callId} to contain ${JSON.stringify(expected)}, got ${JSON.stringify(result?.text)}`];
+      });
+    };
+    if (this.kind === 'invalid arguments') {
+      await observe(call(SHAPE_TOOL, { shape: this.value }, { id: callId, invalid: true }), 'Invalid args for tool');
+      return;
+    }
+    const home = await createTestHome('tool-sequence');
+    try {
+      const path = join(home.workspace, 'sample.txt');
+      const content = `sample ${String(turn)}.${String(this.value)}`;
+      await observe(batch(write({ path, content }), read(path, { id: callId })), content);
+    } finally {
+      await home.remove();
+    }
+  }
+
+  toString(): string {
+    return `tool result: ${this.kind} (${String(this.value)})`;
   }
 }
 
@@ -418,6 +475,7 @@ export class ShellCommand implements SequenceCommand {
   async run(state: SequenceState, conversation: Conversation): Promise<void> {
     state.shellCommands += 1;
     const command = `ls shapes-${String(state.shellCommands)}`;
+    conversation.ledger.act();
     const result = await conversation.agent.rpc.runShellCommand({ command });
     const problems = result.isError === true ? [`the shell command ${command} failed: ${result.stderr}`] : [];
     checkStep(state, conversation, this.toString(command), problems);
@@ -493,15 +551,15 @@ export class InterruptedPromptCommand implements SequenceCommand {
     state.turnPrompts.push(text);
     const hold = conversation.model.hold(holdName);
     const request = (await conversation.untilHeld(hold)) ? await hold.reached() : undefined;
-    if (request !== undefined) await this.interrupt(state, conversation, { turn, text, hold, request, retriesToolCalls: retriedCalls.length > 0 });
+    const interrupted = request === undefined ? [] : await this.interrupt(state, conversation, { turn, text, hold, retriesToolCalls: retriedCalls.length > 0 });
     await conversation.settle();
     await syncPlan(state, conversation);
-    const problems = request === undefined ? [] : steerMissedRetry(conversation, request.index, retriedCalls);
+    const problems = request === undefined ? [] : [...interrupted, ...steerMissedRetry(conversation, request.index, retriedCalls)];
     checkStep(state, conversation, request === undefined ? `${this.toString()} (the turn ended before it reached the hold)` : this.toString(), problems);
   }
 
   toString(): string {
-    const interruption = { steer: 'steer', queue: 'queue another prompt', stop: 'stop', 'background task': 'let a background task finish' }[this.hold.interruption];
+    const interruption = { steer: 'steer', queue: 'queue another prompt', stop: 'stop', fork: 'fork the session', 'background task': 'let a background task finish', 'queue behind a notice': 'let a background task finish, then queue another prompt' }[this.hold.interruption];
     const where = `${this.hold.partial ? 'partway through' : 'at the start of'} reply step ${String(this.hold.step + 1)}`;
     return `prompt and ${interruption} ${where}: ${describePlan(this.plan)}`;
   }
@@ -510,15 +568,16 @@ export class InterruptedPromptCommand implements SequenceCommand {
     return Math.min(this.hold.step, steps.length - 1);
   }
 
-  private async interrupt(state: SequenceState, conversation: Conversation, { turn, text, hold, request, retriesToolCalls }: HeldTurn): Promise<void> {
+  private async interrupt(state: SequenceState, conversation: Conversation, { turn, text, hold, retriesToolCalls }: HeldTurn): Promise<readonly string[]> {
     switch (this.hold.interruption) {
       case 'steer': {
         const steer = turnText(turn, 'Also look at the error shapes.');
         state.turnPrompts.push(steer);
+        conversation.ledger.act();
+        conversation.sending(steer);
         if (!retriesToolCalls) {
-          conversation.expectSteerMergedIntoResults(request);
           await conversation.agent.rpc.steer({ input: [{ type: 'text', text: steer }] });
-          return;
+          return [];
         }
         const steered = conversation.agent.onceAny(['prompt.steered']);
         const sent = conversation.agent.rpc.steer({ input: [{ type: 'text', text: steer }] });
@@ -526,24 +585,31 @@ export class InterruptedPromptCommand implements SequenceCommand {
         hold.release();
         await conversation.settle();
         await sent;
-        return;
+        return [];
       }
-      case 'queue': {
+      case 'queue':
+      case 'queue behind a notice': {
+        if (this.hold.interruption === 'queue behind a notice') await conversation.finishBackgroundTaskWhileHeld(hold, false);
         const queuedTurn = state.nextTurn;
         state.nextTurn += 1;
         const queued = turnText(queuedTurn, 'Then summarize.');
         await conversation.prompt({ turn: queuedTurn, text: queued, steps: [say(`Turn ${String(queuedTurn)} is done.`)], answers: [] });
         hold.release();
         state.turnPrompts.push(queued);
-        return;
+        return [];
       }
       case 'stop':
+        conversation.ledger.cancel();
         await conversation.agent.rpc.cancel({});
-        conversation.expectNextMessageMergedIntoResults(request, text);
-        return;
+        return [];
+      case 'fork': {
+        const { problems } = await conversation.fork(undefined, text);
+        hold.release();
+        return problems;
+      }
       case 'background task':
         await conversation.finishBackgroundTaskWhileHeld(hold);
-        return;
+        return [];
     }
   }
 }
@@ -577,6 +643,26 @@ export class RestartCommand implements SequenceCommand {
 
   toString(): string {
     return 'restart';
+  }
+}
+
+export class ForkCommand implements SequenceCommand {
+  constructor(
+    readonly whole: boolean,
+    readonly pick: number,
+  ) {}
+
+  check(state: Readonly<SequenceState>): boolean {
+    return state.nextTurn > 1;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const { step, problems } = await conversation.fork(this.whole ? undefined : this.pick);
+    checkStep(state, conversation, step, problems);
+  }
+
+  toString(): string {
+    return this.whole ? 'fork the session' : `fork at finished turn ${String(this.pick)} (modulo the turns on the wire)`;
   }
 }
 
@@ -654,8 +740,8 @@ export class CompactCommand implements SequenceCommand {
 
   async run(state: SequenceState, conversation: Conversation): Promise<void> {
     const rejected = this.rejected && conversation.canRejectCompaction();
-    await conversation.compact(rejected);
-    state.turnPrompts.length = 0;
+    const compacted = await conversation.compact(rejected);
+    if (compacted) state.turnPrompts.length = 0;
     checkStep(state, conversation, this.toString(rejected));
   }
 
@@ -785,12 +871,14 @@ export class PermissionCommand implements SequenceCommand {
 const COMMAND_TYPES = {
   PromptCommand,
   ThinkingCommand,
+  ToolResultCommand,
   ClearPlanCommand,
   ShellCommand,
   PlanModeCommand,
   SwarmCommand,
   InterruptedPromptCommand,
   RestartCommand,
+  ForkCommand,
   UndoCommand,
   UndoResubmitCommand,
   CompactCommand,

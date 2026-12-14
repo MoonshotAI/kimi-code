@@ -528,7 +528,7 @@ onUnmounted(() => {
         <Button
           v-if="mkdirFs"
           class="new-folder-trigger"
-          variant="ghost"
+          variant="outline"
           size="xs"
           :aria-expanded="createOpen"
           :disabled="loading || !currentPath || creatingFolder"
@@ -564,14 +564,12 @@ onUnmounted(() => {
           <Button
             class="new-folder-submit"
             variant="primary"
-            size="sm"
             :loading="creatingFolder"
             @click="submitCreateFolder"
           >{{ t('workspace.newFolderSubmit') }}</Button>
           <Button
             class="new-folder-cancel"
-            variant="ghost"
-            size="sm"
+            variant="secondary"
             :disabled="creatingFolder"
             @click="cancelCreateFolder"
           >{{ t('workspace.cancel') }}</Button>
@@ -642,7 +640,7 @@ onUnmounted(() => {
       <Banner v-if="error" class="add-error" variant="danger" role="alert">{{ error }}</Banner>
 
       <div class="actions">
-        <Button variant="ghost" :disabled="creatingFolder" @click="emit('close')">{{ t('workspace.cancel') }}</Button>
+        <Button variant="secondary" :disabled="creatingFolder" @click="emit('close')">{{ t('workspace.cancel') }}</Button>
         <Tooltip v-if="showPrimaryAction" :text="primaryTooltip">
           <Button
             variant="primary"

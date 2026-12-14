@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AuthMedia from './AuthMedia.vue';
-import { Icon, Menu, MenuItem, Tooltip, openDialogCount } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem, Tooltip, openDialogCount } from '@moonshot-ai/app-ui';
 import { openImagePreview, type ImagePreviewHandle } from '@moonshot-ai/app-client/lib';
 import { getClientApi } from '@moonshot-ai/app-client/client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
@@ -342,16 +342,23 @@ onBeforeUnmount(() => {
         <div v-if="caption" class="media-lightbox-name">{{ caption }}</div>
       </div>
     </div>
-    <Tooltip v-else-if="imageOpened" :text="t('model.close')">
-      <button
-        type="button"
-        class="media-lightbox-close"
-        :aria-label="t('model.close')"
-        @click="emit('close')"
-      >
-        <Icon name="close" size="sm" />
-      </button>
-    </Tooltip>
+    <div v-else-if="imageOpened" class="media-lightbox-toolbar">
+      <IconButton :label="t('mediaPreview.copyImage')" :tooltip="t('mediaPreview.copyImage')" @click="copyImage">
+        <Icon name="copy" size="md" />
+      </IconButton>
+      <IconButton :label="t('mediaPreview.saveAs')" :tooltip="t('mediaPreview.saveAs')" @click="saveAs">
+        <Icon name="download" size="md" />
+      </IconButton>
+      <IconButton v-if="canReveal" :label="t('mediaPreview.reveal')" :tooltip="t('mediaPreview.reveal')" @click="reveal">
+        <Icon name="folder" size="md" />
+      </IconButton>
+      <IconButton v-if="canOpenDefault" :label="t('mediaPreview.openDefault')" :tooltip="t('mediaPreview.openDefault')" @click="openDefault">
+        <Icon name="external-link" size="md" />
+      </IconButton>
+      <IconButton :label="t('model.close')" :tooltip="t('model.close')" @click="emit('close')">
+        <Icon name="close" size="md" />
+      </IconButton>
+    </div>
     <div
       v-if="isImage && menuPos"
       ref="menuBoxRef"
@@ -439,6 +446,21 @@ onBeforeUnmount(() => {
 .media-lightbox-close:hover {
   border-color: var(--color-line-strong);
   background: var(--color-surface-sunken);
+}
+.media-lightbox-toolbar {
+  position: fixed;
+  top: calc(var(--space-4) + var(--media-preview-top-inset, 0px));
+  right: var(--space-6);
+  z-index: var(--z-modal-dropdown);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sm);
+  -webkit-app-region: no-drag;
 }
 .media-preview-menu {
   z-index: var(--z-modal-dropdown);

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { McpServer } from '@agentclientprotocol/sdk';
-import type { ContentPart } from '@moonshot-ai/agent-core-v2';
+import { MAX_IMAGE_EDGE_PX, type ContentPart } from '@moonshot-ai/agent-core-v2';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -115,7 +115,7 @@ describe('compressPromptImageParts', () => {
       { type: 'text', text: 'look' },
       imagePart(heic),
       imagePart(alias),
-    ]);
+    ], { maxImageEdgePx: MAX_IMAGE_EDGE_PX });
     expect(out).toEqual([{ type: 'text', text: 'look' }, imagePart(heic), imagePart(alias)]);
   });
 

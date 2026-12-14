@@ -243,6 +243,9 @@ kimi
 
 如需让 Vertex 请求走自定义（如代理）端点，可设置 `base_url`（或 `GOOGLE_VERTEX_BASE_URL` 环境变量）；不填时使用 SDK 默认的区域化 `*-aiplatform.googleapis.com` 地址。结尾的 `/v1beta1` 会在请求前去掉。SDK 随后自行追加 `/v1beta1/publishers/google/models/…`。
 
+## OAuth 与凭证管理
+
+Kimi Code 托管服务使用 OAuth。运行 `/login` 后，客户端会自动保存和刷新凭证，无需在 `config.toml` 中手动填写 API 密钥。
 
 ## 下一步
 

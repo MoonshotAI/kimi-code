@@ -34,7 +34,7 @@ describe('committed turn.ended boundary subscribers (testkit engine)', () => {
   );
 
   test(
-    'commits token counting, interaction cancellation, and swarm auto-exit between turn.ended and prompt.completed',
+    'commits interaction cancellation and swarm auto-exit between turn.ended and prompt.completed',
     async ({ agent, model }) => {
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
@@ -78,20 +78,19 @@ describe('committed turn.ended boundary subscribers (testkit engine)', () => {
       const records = persistence.records;
       const turnEnded = indexOfRecord(records, 'turn.ended');
       const promptCompleted = indexOfRecord(records, 'prompt.completed');
-      const tokenRecorded = indexOfRecord(records, 'token_counting.turn_recorded');
       const interactionResolved = indexOfRecord(records, 'interaction.resolved');
       const swarmExited = indexOfRecord(records, 'swarm_mode.exit');
 
       expect(turnEnded).toBeGreaterThanOrEqual(0);
       expect(promptCompleted).toBeGreaterThan(turnEnded);
-      for (const derived of [tokenRecorded, interactionResolved, swarmExited]) {
+      expect(indexOfRecord(records, 'token_counting.turn_recorded')).toBe(-1);
+      for (const derived of [interactionResolved, swarmExited]) {
         expect(derived).toBeGreaterThan(turnEnded);
         expect(derived).toBeLessThan(promptCompleted);
       }
       expect(records.slice(turnEnded, promptCompleted + 1).map((record) => record.type)).toEqual([
         'turn.ended',
         'interaction.resolved',
-        'token_counting.turn_recorded',
         'swarm_mode.exit',
         'prompt.completed',
       ]);
@@ -160,8 +159,7 @@ describe('goal continuation at the committed turn.ended boundary (testkit engine
       const secondCompleted = indexOfRecord(records, 'prompt.completed', firstCompleted + 1);
 
       expect(firstCompleted).toBeGreaterThan(firstEnded);
-      expect(indexOfRecord(records, 'token_counting.turn_recorded')).toBeGreaterThan(firstEnded);
-      expect(indexOfRecord(records, 'token_counting.turn_recorded')).toBeLessThan(firstCompleted);
+      expect(indexOfRecord(records, 'token_counting.turn_recorded')).toBe(-1);
       expect(secondPrompt).toBeGreaterThan(firstCompleted);
       expect(secondEnded).toBeGreaterThan(secondPrompt);
       expect(secondCompleted).toBeGreaterThan(secondEnded);

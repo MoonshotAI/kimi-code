@@ -30,9 +30,9 @@ scenario(
     await product.waitIdle();
 
     const continued = model.requests('main')[3];
-    expect(continued?.texts('user')).toEqual(expect.arrayContaining([HARBOR, 'Add a ferry to the harbor trip']));
-    expect(continued?.texts('assistant')).toContain('Harbor plan ready.');
-    expect(continued?.texts('user').some((text) => text === MEADOW || text === SUMMIT)).toBe(false);
+    expect(continued?.texts('user'), '搜索打开的会话带着自己的原问题和追问').toEqual(expect.arrayContaining([HARBOR, 'Add a ferry to the harbor trip']));
+    expect(continued?.texts('assistant'), '搜索打开的会话保留自己的模型回复').toContain('Harbor plan ready.');
+    expect(continued?.texts('user').some((text) => text === MEADOW || text === SUMMIT), '搜索打开的会话不混入其他会话的问题').toBe(false);
     await product.expectSessions([HARBOR, MEADOW, SUMMIT]);
   },
 );

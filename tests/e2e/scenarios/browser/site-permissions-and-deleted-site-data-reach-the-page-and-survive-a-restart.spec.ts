@@ -20,7 +20,7 @@ scenario(
     );
     await product.send('Open the permission probe and store its data.');
     await product.waitIdle();
-    await expect.poll(() => site.decisions).toEqual([FRESH, 'Site data stored']);
+    await expect.poll(() => site.decisions, { message: '前提：页面初始无授权和数据，并成功写入站点数据' }).toEqual([FRESH, 'Site data stored']);
 
     await product.setSitePermission('Notifications', 'Allow');
     await product.setSitePermission('Location', 'Block');
@@ -34,10 +34,10 @@ scenario(
     );
     await product.send('Reload the probe and ask for permissions.');
     await product.waitIdle();
-    await expect.poll(() => site.decisions.slice(2)).toEqual([STORED, ASKED]);
+    await expect.poll(() => site.decisions.slice(2), { message: '重载后页面实际收到通知授权与定位拒绝，数据仍在' }).toEqual([STORED, ASKED]);
 
     await product.deleteSiteData();
-    await expect.poll(() => site.decisions.slice(4)).toEqual([CLEARED]);
+    await expect.poll(() => site.decisions.slice(4), { message: '删除站点数据后，存储已清空而权限保留' }).toEqual([CLEARED]);
 
     await product.restart();
     model.script(
@@ -48,10 +48,10 @@ scenario(
     );
     await product.send('Open the probe again and ask for permissions.');
     await product.waitIdle();
-    await expect.poll(() => site.decisions.slice(5)).toContain(ASKED);
+    await expect.poll(() => site.decisions.slice(5), { message: '重启后实际请求权限，通知仍获准而定位仍被拒' }).toContain(ASKED);
     const afterRestart = site.decisions.slice(5);
-    expect(afterRestart).toContain(CLEARED);
-    expect(afterRestart.filter((decision) => decision !== CLEARED && decision !== ASKED)).toEqual([]);
+    expect(afterRestart, '重启后页面存储仍为空，权限设置仍保留').toContain(CLEARED);
+    expect(afterRestart.filter((decision) => decision !== CLEARED && decision !== ASKED), '重启后页面只报告清空状态和预期的权限结果').toEqual([]);
     await product.expectReply('The probe asked for permissions after the restart.');
   },
 );

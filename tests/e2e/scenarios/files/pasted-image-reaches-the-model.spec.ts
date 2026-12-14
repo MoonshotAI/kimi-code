@@ -31,8 +31,8 @@ scenario(
     await product.expectReply('Still a red rectangle.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(2);
-    expect(requests[0]?.firstUserText).toContain('What is in this screenshot?');
-    expect(requests.map(userImages)).toEqual([1, 1]);
+    expect(requests, '粘图与重启后的追问各请求模型一次').toHaveLength(2);
+    expect(requests[0]?.firstUserText, '粘贴的图片随用户的问题一起发给模型').toContain('What is in this screenshot?');
+    expect(requests.map(userImages), '重启前后的请求都保留一张粘贴图片').toEqual([1, 1]);
   },
 );

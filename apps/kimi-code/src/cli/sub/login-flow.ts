@@ -7,7 +7,7 @@ import {
   KIMI_REGION_PROFILES,
   OAuthAccessDeniedError,
   type KimiRegion,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   flushTelemetry,
   initializeTelemetry,

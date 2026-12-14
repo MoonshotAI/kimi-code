@@ -1,9 +1,21 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
-import { agentSpaceOf } from '#/agent/agentContext/agentSpace';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import type { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
+import type { ContextMessage } from '#/agent/contextMemory/types';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IConfigService } from '#/app/config/config';
-import { ISessionEventBus } from '#/app/event/eventBus';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import {
+  estimateMessagesTokens,
+  estimateMessageTokens,
+  estimateTextTokens,
+  estimateToolsTokens,
+  BASE_REQUEST_SCAFFOLD_TOKENS,
+  SYSTEM_MESSAGE_ENVELOPE_TOKENS,
+} from '@moonshot-ai/core/llm/context-usage';
+import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
+import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+
 import {
   TOKEN_COUNTING_SECTION,
   type TokenCountingConfig,
@@ -13,43 +25,16 @@ import type {
   TokenCountingRequest,
   TokenCountingStrategy,
 } from '../agent/tokenCounting';
-import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
-import {
-  estimateTokens,
-  estimateTokensForMessage,
-  estimateTokensForMessages,
-  estimateTokensForTools,
-} from './tokens';
-import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-
-import {
-  ISessionTokenCountingService,
-  type TokenCountingRebaseInput,
-} from './sessionTokenCounting';
-import { TokenCountingAgentModelDefinition } from './tokenCountingAgentModel';
+import { ISessionTokenCountingService } from './sessionTokenCounting';
 
 export class SessionTokenCountingService extends Disposable implements ISessionTokenCountingService {
   declare readonly _serviceBrand: undefined;
 
   constructor(
     @IConfigService private readonly config: IConfigService,
-    @ISessionEventBus eventBus: ISessionEventBus,
-    @IAgentLifecycleService agentLifecycle: IAgentLifecycleService,
+    @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
   ) {
     super();
-    this._register(
-      onCoreTurnLifecycle(eventBus, {
-        onEnded: (event, envelope) => {
-          const agent = agentLifecycle.get(envelope.agentId);
-          if (agent === undefined) return;
-          void agentSpaceOf(agent).use(
-            TokenCountingAgentModelDefinition,
-            (model) => model.recordTurn(event.turnId, this.strategy),
-          );
-        },
-      }),
-    );
   }
 
   get strategy(): TokenCountingStrategy {
@@ -60,67 +45,107 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
   }
 
   get(agent: AgentContext, start?: number, end?: number): ContextSize {
-    return agentSpaceOf(agent).use(TokenCountingAgentModelDefinition, (model) =>
-      model.get(start, end),
-    );
-  }
-
-  measured(
-    agent: AgentContext,
-    input: readonly Message[],
-    output: readonly Message[],
-    usage: TokenUsage,
-  ): void {
-    void agentSpaceOf(agent).use(TokenCountingAgentModelDefinition, (model) =>
-      model.measured(input, output, usage),
-    );
+    const history = this.historyOf(agent);
+    const from = normalizeSliceIndex(start ?? 0, history.length);
+    const to = normalizeSliceIndex(end ?? history.length, history.length);
+    if (to <= from) return { size: 0, measured: 0, estimated: 0 };
+    const anchorIndex = findLatestUsageIndex(history, history.length);
+    const boundary = anchorIndex >= 0 ? anchorIndex + 1 : 0;
+    const measuredEnd = Math.min(to, boundary);
+    const estimatedStart = Math.max(from, boundary);
+    const measured =
+      from === 0 && measuredEnd === boundary
+        ? (anchorIndex >= 0 ? messageUsageTotal(history[anchorIndex]!) : 0)
+        : estimateMessagesTokens(history.slice(from, measuredEnd));
+    const estimated = estimateMessagesTokens(history.slice(estimatedStart, to));
+    return { size: measured + estimated, measured, estimated };
   }
 
   latestMeasured(agent: AgentContext): number {
-    return agentSpaceOf(agent).use(TokenCountingAgentModelDefinition, (model) =>
-      model.latestMeasured(),
-    );
+    const history = this.historyOf(agent);
+    for (let i = history.length - 1; i >= 0; i--) {
+      const usage = assistantUsageOf(history[i]!);
+      if (usage !== undefined && usageSourceOf(usage) !== 'estimated') {
+        return messageUsageTotal(history[i]!);
+      }
+    }
+    return 0;
   }
 
   statusSize(agent: AgentContext): number {
-    return agentSpaceOf(agent).use(TokenCountingAgentModelDefinition, (model) =>
-      model.statusSize(this.strategy),
-    );
-  }
-
-  recordTruncation(agent: AgentContext, cutIndex: number): void {
-    void agentSpaceOf(agent).use(TokenCountingAgentModelDefinition, (model) =>
-      model.recordTruncation(cutIndex),
-    );
-  }
-
-  rebase(agent: AgentContext, input: TokenCountingRebaseInput): void {
-    void agentSpaceOf(agent).use(TokenCountingAgentModelDefinition, (model) =>
-      model.rebase(input),
+    if (this.strategy === 'measured') return this.latestMeasured(agent);
+    const history = this.historyOf(agent);
+    if (this.strategy === 'estimated') return estimateMessagesTokens(history);
+    if (history.length === 0) return 0;
+    const projected = this.get(agent);
+    if (projected.measured > 0) return projected.size;
+    const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
+    if (loop === undefined) return estimateMessagesTokens(history);
+    const systemPrompt = loop.getSystemPrompt();
+    const tools = loop.previewRequestContent().tools.filter((tool) => tool.deferred !== true);
+    return (
+      BASE_REQUEST_SCAFFOLD_TOKENS +
+      (systemPrompt.length > 0 ? SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(systemPrompt) : 0) +
+      estimateToolsTokens(tools) +
+      estimateMessagesTokens(history)
     );
   }
 
   requestSize(request: TokenCountingRequest): number {
     return (
-      this.estimateText(request.systemPrompt) +
-      this.estimateTools(request.tools) +
-      this.estimateMessages(request.messages)
+      BASE_REQUEST_SCAFFOLD_TOKENS +
+      (request.systemPrompt.length > 0
+        ? SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(request.systemPrompt)
+        : 0) +
+      estimateToolsTokens(request.tools) +
+      estimateMessagesTokens(request.messages)
     );
   }
 
   estimateText(text: string): number {
-    return estimateTokens(text);
+    return estimateTextTokens(text);
   }
 
   estimateMessage(message: Message): number {
-    return estimateTokensForMessage(message);
+    return estimateMessageTokens(message);
   }
 
   estimateMessages(messages: readonly Message[]): number {
-    return estimateTokensForMessages(messages);
+    return estimateMessagesTokens(messages);
   }
 
   estimateTools(tools: readonly Tool[]): number {
-    return estimateTokensForTools(tools);
+    return estimateToolsTokens(tools);
   }
+
+  private historyOf(agent: AgentContext): readonly Message[] {
+    const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
+    if (loop !== undefined) return loop.history();
+    return (agent.space as AgentSpaceImpl).readHistory?.() ?? [];
+  }
+}
+
+function findLatestUsageIndex(history: readonly Message[], end: number): number {
+  const limit = Math.min(end, history.length);
+  for (let i = limit - 1; i >= 0; i--) {
+    if (messageUsageTotal(history[i]!) > 0) return i;
+  }
+  return -1;
+}
+
+function assistantUsageOf(message: Message): TokenUsage | undefined {
+  if (message.role !== 'assistant') return undefined;
+  return (message as ContextMessage).usage ?? message.attributes?.usage;
+}
+
+function messageUsageTotal(message: Message): number {
+  const usage = assistantUsageOf(message);
+  if (usage === undefined) return 0;
+  const total = grandTotal(usage);
+  return Number.isFinite(total) && total > 0 ? total : 0;
+}
+
+function normalizeSliceIndex(index: number, length: number): number {
+  if (index < 0) return Math.max(length + index, 0);
+  return Math.min(index, length);
 }
