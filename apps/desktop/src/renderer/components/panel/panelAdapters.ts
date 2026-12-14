@@ -154,6 +154,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         turnNumber: latestTurnNumber,
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
         onOpenFile: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
+        onOpenFileTab: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
       };
     }
     case 'turn-diff': {

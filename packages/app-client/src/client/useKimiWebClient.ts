@@ -118,6 +118,7 @@ import { useTaskActions } from '../composables/useTaskActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useFileDiffs } from '../composables/useFileDiffs';
+import { refreshChangesForSession } from '../composables/useChanges';
 import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useDeviceFs } from '../composables/useDeviceFs';
@@ -3603,6 +3604,7 @@ function onMainTurnEnd(
     ? sessionReadScope.options(sid)
     : sessionReadScope.offscreenOptions(sid);
   void loadGitStatus(sid, readOptions);
+  refreshChangesForSession(sid);
   void refreshSessionInfo(sid, readOptions);
   refreshSessionWarnings(sid, readOptions);
   void modelsStore().loadSkillsForSession(sid, readOptions);

@@ -461,3 +461,20 @@ export function useChanges() {
     disposeSession,
   };
 }
+
+export function refreshChangesForSession(sessionId: string): void {
+  const store = changesStore();
+  const prefix = `${sessionId}\0`;
+  const roots: Array<string | undefined> = [];
+  for (const key of Object.keys(store.views)) {
+    if (key === sessionId || key.startsWith(prefix)) {
+      const root = key.slice(sessionId.length + 1);
+      roots.push(root === '' ? undefined : root);
+    }
+  }
+  if (roots.length === 0) return;
+  const { refreshChanges } = useChanges();
+  for (const root of roots) {
+    void refreshChanges(sessionId, { root });
+  }
+}

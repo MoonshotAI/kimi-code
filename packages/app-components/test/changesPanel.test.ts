@@ -6,6 +6,7 @@ import type { GitStatusEntry, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../../app-client/src/client/api';
 import { createFakeKimiWebApi } from '../../app-client/src/testing/fakeKimiWebApi';
 import { changesStore } from '../../app-client/src/stores/changes';
+import { useChanges } from '../../app-client/src/composables/useChanges';
 import { orderChangeFiles, fuzzyFilterFiles, buildChangeTreeRows } from '../src/changes/changesNavigation';
 import ChangesPanel from '../src/changes/ChangesPanel.vue';
 
@@ -206,6 +207,45 @@ describe('ChangesPanel', () => {
     await flush();
     expect(changesStore().prefs.layout).toBe('split');
     expect(el.querySelectorAll('.cdl-srow').length).toBeGreaterThan(0);
+  });
+
+  it('toggles individual file cards and reloads reused cards when switching to Last turn', async () => {
+    apiMock.getTurnFileChanges.mockResolvedValue([{ path: 'src/gitService.ts', status: 'modified', additions: 1, deletions: 1 }]);
+    apiMock.getTurnFileContent = vi.fn().mockImplementation(async (_sid: string, _turn: number, _path: string, phase: string) => ({
+      version: 1,
+      content: phase === 'start' ? 'turn before\n' : 'turn after\n',
+    }));
+    initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+    const el = mountPanel();
+    await flush();
+
+    const firstCard = el.querySelector<HTMLElement>('.cfc[data-path="src/gitService.ts"]')!;
+    expect(firstCard.classList.contains('is-open')).toBe(true);
+    firstCard.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
+    await flush();
+    expect(firstCard.classList.contains('is-open')).toBe(false);
+    firstCard.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
+    await flush();
+    expect(firstCard.classList.contains('is-open')).toBe(true);
+
+    await useChanges().selectScope('s1', 'turn', { root: '/repo', turnNumber: 5 });
+    await flush();
+    const turnCard = el.querySelector<HTMLElement>('.cfc[data-path="src/gitService.ts"]')!;
+    expect(turnCard.textContent).toContain('turn after');
+  });
+
+  it('shows a revision error banner even when repository status is already loaded', async () => {
+    const el = mountPanel();
+    await flush();
+    apiMock.getGitStatus.mockImplementation(async (_sid, input) => {
+      if (input?.revision?.scope === 'branch') throw new Error('unknown revision: no-such-branch');
+      return statusFixture();
+    });
+
+    await useChanges().selectScope('s1', 'branch', { root: '/repo', baseRef: 'no-such-branch' });
+    await flush();
+
+    expect(el.querySelector('.cp-banner.is-error')?.textContent).toContain('no-such-branch');
   });
 
   it('emits attachComment when submitting an inline line comment', async () => {

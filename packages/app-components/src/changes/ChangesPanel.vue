@@ -148,9 +148,9 @@ watch(
 );
 
 watch(
-  () => view.value?.statusVersion,
-  (version, prev) => {
-    if (!props.sessionId || !version || prev === undefined || version === prev) return;
+  () => (view.value ? changesScopeToken(view.value) : ''),
+  (token, prev) => {
+    if (!props.sessionId || !token || prev === undefined || token === prev) return;
     for (const file of files.value) {
       if (!store.isFileCollapsed(viewKey.value, file.path)) requestFileDiff(file, true);
     }
@@ -183,9 +183,9 @@ function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: 
 
 function toggleFile(file: ChangeFileSummary): void {
   const key = viewKey.value;
-  const next = store.isFileCollapsed(key, file.path);
-  store.setFileCollapsed(key, file.path, next);
-  if (!next) requestFileDiff(file);
+  const collapse = !store.isFileCollapsed(key, file.path);
+  store.setFileCollapsed(key, file.path, collapse);
+  if (!collapse) requestFileDiff(file);
 }
 
 function toggleCollapseAll(): void {
@@ -513,7 +513,12 @@ onBeforeUnmount(() => {
       @toggle-collapse-all="toggleCollapseAll"
     />
 
-    <div v-if="bannerMessage" class="cp-banner">
+    <div v-if="view?.error && gitStatus" class="cp-banner is-error" role="alert">
+      <Icon name="alert-triangle" size="sm" />
+      <span class="cp-banner-text">{{ view.error }}</span>
+      <button type="button" class="cp-banner-retry" @click="onRefresh">{{ t('diff.retry') }}</button>
+    </div>
+    <div v-else-if="bannerMessage" class="cp-banner">
       <Icon name="info" size="sm" />
       <span class="cp-banner-text">{{ bannerMessage }}</span>
       <IconButton size="sm" :label="t('diff.dismiss')" @click="bannerDismissed = true">
@@ -523,7 +528,7 @@ onBeforeUnmount(() => {
 
     <div class="cp-body" data-panel-content>
       <div v-if="view?.error && !gitStatus" class="cp-empty">
-        <b>{{ t('diff.notGitRepo') }}</b>
+        <b>{{ gitStatus ? t('diff.loadFailed') : t('diff.notGitRepo') }}</b>
         <span>{{ view.error }}</span>
       </div>
       <div v-else-if="view?.loading && !gitStatus" class="cp-empty">
@@ -671,6 +676,21 @@ onBeforeUnmount(() => {
   font-size: var(--text-xs);
   flex: none;
 }
+.cp-banner.is-error {
+  background: var(--color-danger-soft);
+  border-bottom-color: var(--color-danger-bd);
+  color: var(--color-danger);
+}
+.cp-banner-retry {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--color-link);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  padding: 0 6px;
+}
 .cp-banner-text {
   flex: 1;
   min-width: 0;
@@ -684,6 +704,7 @@ onBeforeUnmount(() => {
   display: flex;
 }
 .cp-list {
+  position: relative;
   flex: 1;
   min-width: 0;
   overflow: auto;

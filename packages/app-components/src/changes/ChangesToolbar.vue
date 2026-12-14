@@ -448,7 +448,7 @@ const displayMenuStyle = computed(() => {
 .ctb-display-menu {
   position: absolute;
   z-index: 40;
-  max-height: 75%;
+  max-height: min(420px, 70vh);
   overflow-y: auto;
 }
 .ctb-spin {
