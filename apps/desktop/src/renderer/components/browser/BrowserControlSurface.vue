@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { Button, Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
 import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import { browserControlDuration, type BrowserControlActivity, type BrowserControlActivityKind, type BrowserControlDialogs, type BrowserControlPointer, type BrowserControlSurface, type BrowserControlSurfaceBridge } from '../../../shared/browser-control';
@@ -121,8 +121,13 @@ function onKeydown(event: KeyboardEvent): void {
 
 function warnBlocked(event?: Event): void {
   if (event?.target instanceof Element && event.target.closest('.control-toolbar')) return;
-  blocked.value = true;
   clearTimeout(blockedTimer);
+  if (blocked.value) {
+    blocked.value = false;
+    void nextTick(() => { blocked.value = true; });
+  } else {
+    blocked.value = true;
+  }
   blockedTimer = setTimeout(() => { blocked.value = false; }, 1000);
 }
 
@@ -305,8 +310,15 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; backg
 .control-ring { animation: control-click calc(var(--duration-slow) * 3) var(--ease-out) forwards; }
 .control-target { position: absolute; border: var(--browser-control-ring-width) solid var(--color-accent); border-radius: var(--radius-sm); background: var(--browser-control-target-fill); box-shadow: var(--browser-control-ring-shadow); pointer-events: none; animation: control-target var(--duration-base) var(--ease-out); }
 .control-scan { position: absolute; left: 0; right: 0; top: 0; height: var(--browser-control-scan-height); border-bottom: var(--browser-control-edge) solid var(--browser-control-scan-edge); background: linear-gradient(to bottom, transparent, var(--browser-control-scan-fill)); pointer-events: none; animation: control-scan var(--browser-control-scan-duration) var(--ease-in-out) forwards; }
-.control-toolbar.blocked { border-color: var(--color-danger); color: var(--color-danger); animation: control-blocked calc(var(--duration-slow) * 2) var(--ease-out) 2; }
-@keyframes control-blocked { 50% { background: var(--color-danger-soft); box-shadow: var(--shadow-menu), 0 0 0 var(--browser-control-ring-width) var(--color-danger-bd); } }
+.control-toolbar.blocked { animation: control-blocked 400ms var(--ease-in-out); }
+@keyframes control-blocked {
+  0%, 100% { transform: translateX(-50%); border-color: var(--color-line); background: var(--color-surface-raised); box-shadow: var(--shadow-menu); }
+  15%, 35% { border-color: var(--color-danger-bd); background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface-raised)); box-shadow: var(--shadow-menu), 0 0 0 2px var(--color-danger-soft); }
+  15% { transform: translateX(calc(-50% - 4px)); }
+  35% { transform: translateX(calc(-50% + 4px)); }
+  55% { transform: translateX(calc(-50% - 2px)); }
+  75% { transform: translateX(calc(-50% + 2px)); }
+}
 @keyframes control-hold { from { transform: translate(-50%, -50%) scale(.4); } to { transform: translate(-50%, -50%) scale(1); } }
 @keyframes control-appear { from { opacity: 0; } }
 @keyframes control-spectrum { to { transform: translate(-50%, -50%) rotate(360deg); } }
@@ -319,7 +331,7 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; backg
 .reduced .control-held-ring { animation: none; transform: translate(-50%, -50%); }
 .reduced .control-target { animation: none; }
 .reduced .control-scan { bottom: 0; height: auto; border-bottom: 0; background: var(--browser-control-scan-fill); animation-name: ui-fade-out; }
-.reduced .control-toolbar.blocked { animation: none; background: var(--color-danger-soft); }
+.reduced .control-toolbar.blocked { animation: none; border-color: var(--color-danger-bd); background: var(--color-surface-raised); box-shadow: var(--shadow-menu), 0 0 0 2px var(--color-danger-soft); }
 @media (max-width: 280px) { .control-toolbar { flex-direction: column; } .control-status { align-items: center; } .control-actions { border-left: 0; padding-left: 0; } }
 @media (max-width: 340px) { .control-toolbar { gap: var(--space-2); padding-inline: var(--space-2); max-width: calc(100% - var(--space-4)); } }
 </style>
