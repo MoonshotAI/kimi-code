@@ -1,11 +1,13 @@
 .ext-menu {
   min-width: 160px;
+  padding: 4px;
 }
 
 .ext-menu .ui-menu-item {
   min-height: 32px;
-  padding: 6px 10px;
+  padding: 6px 8px;
   gap: 8px;
+  border-radius: var(--radius-md);
   font-size: var(--text-base);
   line-height: 20px;
   box-sizing: border-box;
@@ -13,4 +15,9 @@
 
 .ext-menu button.ui-menu-item svg {
   color: currentColor;
+}
+
+.ext-menu .ui-menu-sep {
+  height: var(--p-hairline);
+  margin: 4px 8px;
 }
