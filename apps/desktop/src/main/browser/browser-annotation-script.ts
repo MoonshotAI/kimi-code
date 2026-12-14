@@ -219,9 +219,10 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
       glass.addEventListener('wheel', event => {
         if (!event.isTrusted || start || finished) return;
         if (!(modifierKey === 'Meta' ? event.metaKey : event.altKey) || event.ctrlKey) return;
-        if (Math.abs(event.deltaY) < 2) return;
-        if (event.deltaY > 0) {
-          if (event.deltaY >= 12) {
+        const deltaY = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1);
+        if (Math.abs(deltaY) < 2) return;
+        if (deltaY > 0) {
+          if (deltaY >= 12) {
             wheelDistance = 0;
             lastWheelAt = Date.now();
           }
@@ -244,7 +245,7 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
           wheelDistance = 0;
         }
         lastWheelAt = now;
-        wheelDistance += Math.min(60, -event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1));
+        wheelDistance += Math.min(60, -deltaY);
         if (wheelDistance >= 50) {
           wheelDistance = 0;
           wheelArmed = false;

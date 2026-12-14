@@ -368,6 +368,34 @@ describe('browser annotation captures', () => {
     h.context.__kimiBrowserAnnotations.cancel?.();
   });
 
+  it('normalizes line and page wheel deltas before applying pixel thresholds', () => {
+    const h = pickerHarness({ ...pickStyle, modifierKey: 'Meta' });
+    h.fire('pointermove', { clientX: 20, clientY: 25 });
+    for (let i = 0; i < 3; i++) {
+      const event = h.fire('wheel', { deltaY: -1, deltaMode: 1, metaKey: true });
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      h.advance(16);
+    }
+    expect(h.ancestorHighlight.style['display']).toBe('none');
+    const downLine = h.fire('wheel', { deltaY: 1, deltaMode: 1, metaKey: true });
+    expect(downLine.preventDefault).not.toHaveBeenCalled();
+    for (let i = 0; i < 3; i++) {
+      h.fire('wheel', { deltaY: -1, deltaMode: 1, metaKey: true });
+      h.advance(16);
+    }
+    expect(h.ancestorHighlight.style['display']).toBe('none');
+    h.fire('wheel', { deltaY: -1, deltaMode: 1, metaKey: true });
+    expect(h.ancestorHighlight.style).toMatchObject({ display: 'block', width: '300px' });
+    expect(h.badge.textContent).toContain('#parent');
+
+    h.advance(400);
+    const pageUp = h.fire('wheel', { deltaY: -1, deltaMode: 2, metaKey: true });
+    expect(pageUp.preventDefault).toHaveBeenCalledOnce();
+    expect(h.ancestorHighlight.style['width']).toBe('600px');
+    expect(h.badge.textContent).toContain('#grandparent');
+    h.context.__kimiBrowserAnnotations.cancel?.();
+  });
+
   it('ignores bare wheel, pinch zoom and non-platform modifiers without blocking page scroll', () => {
     const mac = pickerHarness({ ...pickStyle, modifierKey: 'Meta' });
     mac.fire('pointermove', { clientX: 20, clientY: 25 });
