@@ -9,6 +9,6 @@ export class YoloModeApprovePermissionPolicyService implements PermissionPolicy 
   readonly name = 'yolo-mode-approve';
 
   evaluate(_context: PermissionPolicyContext, mode: PermissionMode): PermissionPolicyResult | undefined {
-    return mode === 'yolo' ? { kind: 'approve' } : undefined;
+    return mode === 'yolo' ? { kind: 'approve', unconditional: true } : undefined;
   }
 }

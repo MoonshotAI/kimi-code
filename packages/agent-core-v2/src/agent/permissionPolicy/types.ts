@@ -41,11 +41,14 @@ export type PermissionPolicyResolution =
 
 export interface PermissionPolicyContext extends ResolvedToolExecutionHookContext {}
 
+export type AskReviewable = 'never' | 'auto' | 'always';
+
 export type PermissionPolicyResult =
   | {
       readonly kind: 'approve';
       readonly reason?: PermissionDecisionReason;
       readonly executionMetadata?: unknown;
+      readonly unconditional?: boolean;
     }
   | {
       readonly kind: 'deny';
@@ -54,6 +57,7 @@ export type PermissionPolicyResult =
     }
   | {
       readonly kind: 'ask';
+      readonly reviewable: AskReviewable;
       readonly reason?: PermissionDecisionReason;
       readonly approvalDetail?: ApprovalReviewDetail;
       readonly resolveApproval?: (

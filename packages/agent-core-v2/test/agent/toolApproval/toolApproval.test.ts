@@ -81,7 +81,7 @@ function makeContext(
 function ask(
   overrides: Partial<Extract<PermissionPolicyResult, { kind: 'ask' }>> = {},
 ): Extract<PermissionPolicyResult, { kind: 'ask' }> {
-  return { kind: 'ask', ...overrides };
+  return { kind: 'ask', reviewable: 'never', ...overrides };
 }
 
 describe('AgentToolApprovalService', () => {

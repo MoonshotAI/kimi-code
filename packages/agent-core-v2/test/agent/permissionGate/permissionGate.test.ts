@@ -191,7 +191,7 @@ describe('AgentPermissionGate', () => {
 
   it('requests tool approval on an ask resolution', async () => {
     const synthetic: BeforeExecuteDecision = { veto: { output: 'Plan review handled.' } };
-    const ask: PermissionPolicyResolution = { kind: 'ask' };
+    const ask: PermissionPolicyResolution = { kind: 'ask', reviewable: 'never' };
     policyResult = { policyName: 'p', result: ask };
     requestToolApproval.mockResolvedValue(synthetic);
     make();
@@ -239,9 +239,9 @@ describe('AgentPermissionGate', () => {
     expect(decision).toBeUndefined();
   });
 
-  const fallbackAsk: PermissionPolicyEvaluation = { policyName: 'fallback-ask', result: { kind: 'ask' } };
-  const configuredAsk: PermissionPolicyEvaluation = { policyName: 'user-configured-ask', result: { kind: 'ask' } };
-  const modeApproval: PermissionPolicyEvaluation = { policyName: 'auto-mode-approve', result: { kind: 'approve' } };
+  const fallbackAsk: PermissionPolicyEvaluation = { policyName: 'fallback-ask', result: { kind: 'ask', reviewable: 'always' } };
+  const configuredAsk: PermissionPolicyEvaluation = { policyName: 'user-configured-ask', result: { kind: 'ask', reviewable: 'auto' } };
+  const modeApproval: PermissionPolicyEvaluation = { policyName: 'auto-mode-approve', result: { kind: 'approve', unconditional: true } };
   const allowPolicy = (policyName: string): PermissionPolicyEvaluation => ({ policyName, result: { kind: 'approve' } });
   const denyPolicy: PermissionPolicyEvaluation = { policyName: 'user-configured-deny', result: { kind: 'deny', message: 'no' } };
 
@@ -280,7 +280,7 @@ describe('AgentPermissionGate', () => {
   );
 
   it('passes the asking policy name and routes a denial back to approval in Ask When Needed', async () => {
-    policyResult = { policyName: 'sensitive-file-access-ask', result: { kind: 'ask' } };
+    policyResult = { policyName: 'sensitive-file-access-ask', result: { kind: 'ask', reviewable: 'always' } };
     autoReviewOutcome = { decision: 'deny', risk: 'high' };
     autoReviewEnabled = true;
     mode = 'yolo';
@@ -363,13 +363,39 @@ describe('AgentPermissionGate', () => {
     );
   });
 
+  it.each(['allow', 'unavailable'] as const)(
+    'requires human approval when a user-ask review started in Never Ask finishes in Ask When Needed with %s',
+    async (outcome) => {
+      autoReviewEnabled = true;
+      policyResult = modeApproval;
+      manualPolicyResult = configuredAsk;
+      mode = 'auto';
+      review.mockImplementation(async () => {
+        mode = 'yolo';
+        return outcome === 'allow'
+          ? { decision: 'allow', risk: 'low' }
+          : { decision: 'failed', kind: 'unavailable', reason: 'Review timed out.' };
+      });
+      make();
+
+      await executorEvents.fireBeforeExecute(makeContext('Bash'));
+
+      expect(review).toHaveBeenCalledTimes(1);
+      expect(resolvePermissionResolution).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'ask' }),
+        expect.anything(),
+        'auto-review',
+      );
+    },
+  );
+
   it('lets the user override a high-risk review denial in Ask When Needed and explains it without a user', () => {
     const risk = 'high';
     const onUnderlyingApproved = vi.fn(() => undefined);
     const { result } = resolveAutoReview(
       makeContext('Bash'),
       modeApproval,
-      { kind: 'ask', reason: { executable_name: 'ssh' }, resolveApproval: onUnderlyingApproved },
+      { kind: 'ask', reviewable: 'always', reason: { executable_name: 'ssh' }, resolveApproval: onUnderlyingApproved },
       { decision: 'deny', risk, reason: 'Too broad.' },
       'yolo',
     );
@@ -409,7 +435,7 @@ describe('AgentPermissionGate', () => {
     const { result } = resolveAutoReview(
       makeContext('Bash'),
       modeApproval,
-      { kind: 'ask', reason: { executable_name: 'git' } },
+      { kind: 'ask', reviewable: 'always', reason: { executable_name: 'git' } },
       { decision: 'deny', risk, reason: 'Pushing tags was not authorized.' },
       'auto',
     );
@@ -426,7 +452,7 @@ describe('AgentPermissionGate', () => {
     const autoResult = resolveAutoReview(
       makeContext('Bash'),
       modeApproval,
-      { kind: 'ask', reason: { dangerous_command: 'rm -rf' } },
+      { kind: 'ask', reviewable: 'always', reason: { dangerous_command: 'rm -rf' } },
       failure,
       'auto',
     ).result;
@@ -442,7 +468,7 @@ describe('AgentPermissionGate', () => {
     const yoloResult = resolveAutoReview(
       makeContext('Bash'),
       modeApproval,
-      { kind: 'ask', reason: { dangerous_command: 'rm -rf' }, resolveApproval: onUnderlyingApproved },
+      { kind: 'ask', reviewable: 'always', reason: { dangerous_command: 'rm -rf' }, resolveApproval: onUnderlyingApproved },
       failure,
       'yolo',
     ).result;

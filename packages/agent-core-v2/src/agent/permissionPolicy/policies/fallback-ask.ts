@@ -10,6 +10,6 @@ export class FallbackAskPermissionPolicyService implements PermissionPolicy {
 
   evaluate(context: ResolvedToolExecutionHookContext): PermissionPolicyResult {
     const reason = context.toolCall.name === 'Bash' ? bashReadOnlyFallbackReason(context) : undefined;
-    return { kind: 'ask', ...(reason === undefined ? {} : { reason }) };
+    return { kind: 'ask', reviewable: 'always', ...(reason === undefined ? {} : { reason }) };
   }
 }

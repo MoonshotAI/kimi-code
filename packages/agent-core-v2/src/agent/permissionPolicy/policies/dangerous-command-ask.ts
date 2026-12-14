@@ -139,10 +139,10 @@ export class DangerousCommandAskPermissionPolicyService implements PermissionPol
           );
     if (verdict === undefined) return undefined;
     if (verdict.kind === 'dangerous') {
-      return { kind: 'ask', reason: { dangerous_command: verdict.command } };
+      return { kind: 'ask', reviewable: 'always', reason: { dangerous_command: verdict.command } };
     }
     if (mode === 'yolo') return undefined;
-    return { kind: 'ask', reason: { unanalyzable_command: true } };
+    return { kind: 'ask', reviewable: 'always', reason: { unanalyzable_command: true } };
   }
 }
 

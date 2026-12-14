@@ -663,29 +663,24 @@ describe('AgentPermissionPolicyService chain', () => {
 
   it('keeps dangerous command detection for manual re-evaluation on non-interactive hosts', async () => {
     hostArgs = { ...hostArgs, nonInteractive: true };
-    mode = 'auto';
-    rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' });
-    const input = { toolName: 'Bash', args: { command: 'rm -rf build', timeout: 60 } };
-
-    await expect(evaluate(input)).resolves.toMatchObject({
-      policyName: 'auto-mode-approve',
-      result: { kind: 'approve' },
-    });
-    await expect(evaluate(input, { mode: 'manual' })).resolves.toMatchObject({
-      policyName: 'dangerous-command-ask',
-      result: { kind: 'ask' },
-    });
-
     mode = 'yolo';
-    await expect(evaluate(input)).resolves.toMatchObject({
-      policyName: 'user-configured-allow',
-      result: { kind: 'approve' },
-    });
     autoReviewEnabled = true;
-    await expect(evaluate(input)).resolves.toMatchObject({
-      policyName: 'dangerous-command-ask',
-      result: { kind: 'ask' },
+    const context = policyContext({ toolName: 'Bash', args: { command: 'rm -rf build', timeout: 60 } });
+    const evaluation = await service().evaluate(context);
+    expect(evaluation).toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve', unconditional: true },
     });
+    await expect(evaluate({ toolName: 'Bash', args: { command: 'rm -rf build', timeout: 60 } }, { mode: 'manual' })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask', reviewable: 'always' },
+    });
+    if (evaluation === undefined) throw new Error('expected evaluation');
+
+    const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'failed', kind: 'unavailable', reason: 'timeout' }));
+    const reviewer = createAutoReviewReviewer(ix.get(IFlagService), ix.get(IAgentPermissionModeService), service(), { review });
+    expect(await reviewer(context, evaluation)).toBeUndefined();
+    expect(review).toHaveBeenCalledWith(expect.anything(), 'dangerous-command-ask');
   });
 
   it('reads the current permission mode at each policy step unless overridden', async () => {
@@ -742,23 +737,6 @@ describe('AgentPermissionPolicyService chain', () => {
     });
   });
 
-  it('keeps dangerous command detection above allow rules in yolo when auto review is enabled', async () => {
-    mode = 'yolo';
-    autoReviewEnabled = true;
-    rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' });
-    sessionApprovalRulePatterns.push('Bash(shutdown -h now)');
-
-    for (const command of ['rm -rf build', 'shutdown -h now']) {
-      await expect(evaluate({
-        toolName: 'Bash',
-        args: { command, timeout: 60 },
-      })).resolves.toMatchObject({
-        policyName: 'dangerous-command-ask',
-        result: { kind: 'ask' },
-      });
-    }
-  });
-
   it('keeps managed ask rules in human approval instead of delegating them to auto review', async () => {
     autoReviewEnabled = true;
     managedRules = [{ decision: 'ask', scope: 'managed', pattern: 'Bash(git push *)' }];
@@ -790,16 +768,20 @@ describe('AgentPermissionPolicyService chain', () => {
     );
   });
 
-  it('does not let session approval history exempt dangerous commands', async () => {
+  it('lets allow rules and exact session approvals bypass dangerous command guards in manual mode', async () => {
+    rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' });
     sessionApprovalRulePatterns.push('Bash(shutdown -h now)');
 
-    await expect(evaluate({
-      toolName: 'Bash',
-      args: { command: 'shutdown -h now', timeout: 60 },
-    })).resolves.toMatchObject({
-      policyName: 'dangerous-command-ask',
-      result: { kind: 'ask' },
-    });
+    for (const [command, policyName, kind] of [
+      ['rm -rf build', 'user-configured-allow', 'approve'],
+      ['shutdown -h now', 'session-approval-history', 'approve'],
+      ['shutdown -r now', 'dangerous-command-ask', 'ask'],
+    ] as const) {
+      await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({
+        policyName,
+        result: { kind },
+      });
+    }
   });
 
   it('keeps deny rules above dangerous command ask', async () => {
@@ -842,8 +824,8 @@ describe('AgentPermissionPolicyService chain', () => {
       result: { kind: 'approve' },
     });
     await expect(evaluate(bash('rm -rf build'), { mode: 'manual' })).resolves.toMatchObject({
-      policyName: 'dangerous-command-ask',
-      result: { kind: 'ask' },
+      policyName: 'user-configured-allow',
+      result: { kind: 'approve' },
     });
   });
 
@@ -889,6 +871,38 @@ describe('AgentPermissionPolicyService chain', () => {
       expect(JSON.stringify(records)).not.toContain('private');
     }
   });
+
+  const askRm: PermissionRule = { decision: 'ask', scope: 'user', pattern: 'Bash(rm *)' };
+
+  it.each([
+    ['yolo', false, [askRm], [], 'rm -rf build', 0, 1],
+    ['yolo', true, [askRm], [], 'rm -rf build', 0, 1],
+    ['yolo', false, [{ decision: 'allow', scope: 'project', pattern: 'Bash(sudo *)' }, { decision: 'ask', scope: 'user', pattern: 'Bash(sudo *)' }], [], 'sudo rm -rf dir', 0, 1],
+    ['yolo', false, [{ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' }], [], 'rm -rf build', 0, 0],
+    ['yolo', false, [askRm], ['Bash(rm -rf build)'], 'rm -rf build', 0, 0],
+    ['yolo', false, [askRm], ['Bash(rm -rf build)'], 'rm -rf dist', 0, 1],
+    ['auto', false, [askRm], [], 'rm -rf build', 1, 0],
+    ['yolo', false, [], [], 'rm -rf build', 1, 0],
+  ] satisfies Array<[PermissionMode, boolean, PermissionRule[], string[], string, number, number]>)(
+    'keeps explicit rules ahead of dangerous command review (%s nonInteractive=%s %s)',
+    async (nextMode, nonInteractive, configuredRules, sessionApprovals, command, expectedReviews, expectedHumanAsks) => {
+      autoReviewEnabled = true;
+      mode = nextMode;
+      hostArgs = { ...hostArgs, nonInteractive };
+      rules = [...configuredRules];
+      sessionApprovalRulePatterns = [...sessionApprovals];
+      const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'allow', risk: 'low' }));
+      const gate = ix.get(IAgentPermissionGate);
+      disposables.add(gate.registerReviewer(
+        createAutoReviewReviewer(ix.get(IFlagService), ix.get(IAgentPermissionModeService), service(), { review }),
+      ));
+
+      await executorEvents.fireBeforeExecute(policyContext({ toolName: 'Bash', args: { command, timeout: 60 } }));
+
+      expect(review).toHaveBeenCalledTimes(expectedReviews);
+      expect(requestToolApproval).toHaveBeenCalledTimes(expectedHumanAsks);
+    },
+  );
 });
 
 describe('AgentPermissionPolicyService git cwd write approval', () => {

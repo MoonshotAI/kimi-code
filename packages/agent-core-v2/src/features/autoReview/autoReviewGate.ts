@@ -30,25 +30,37 @@ export function createAutoReviewReviewer(
     if (
       !flags.enabled(AUTO_REVIEW_FLAG_ID) ||
       modes.mode === 'manual' ||
-      evaluation.policyName === 'user-configured-ask' ||
-      (evaluation.policyName === 'managed-rule' && evaluation.result.kind === 'ask') ||
       (context.toolCall.name !== 'Bash' && !isMcpToolName(context.toolCall.name))
     ) {
       return undefined;
     }
-    const askEval = evaluation.result.kind === 'ask'
-      ? evaluation
-      : evaluation.result.kind === 'approve'
-        ? await policies.evaluate(context, { mode: 'manual' })
-        : undefined;
-    if (askEval?.result.kind !== 'ask') return undefined;
+    let askEval: PermissionPolicyEvaluation | undefined;
+    if (evaluation.result.kind === 'ask') {
+      askEval = evaluation;
+    } else if (evaluation.result.kind === 'approve' && evaluation.result.unconditional === true) {
+      const manual = await policies.evaluate(context, { mode: 'manual' });
+      askEval = manual?.result.kind === 'ask' ? manual : undefined;
+    }
+    if (askEval?.result.kind !== 'ask' || !canDelegateReview(askEval.result, modes.mode)) {
+      return undefined;
+    }
     const review = await reviewService.review(context, askEval.policyName);
     const mode = flags.enabled(AUTO_REVIEW_FLAG_ID) ? modes.mode : 'manual';
-    if (review.decision === 'failed' && review.kind === 'unavailable' && mode !== 'manual') {
+    if (
+      canDelegateReview(askEval.result, mode) &&
+      review.decision === 'failed' &&
+      review.kind === 'unavailable'
+    ) {
       return undefined;
     }
     return resolveAutoReview(context, evaluation, askEval.result, review, mode);
   };
+}
+
+function canDelegateReview(ask: AskPolicyResult, mode: PermissionMode): boolean {
+  if (mode === 'manual' || ask.reviewable === 'never') return false;
+  if (mode === 'yolo' && ask.reviewable === 'auto') return false;
+  return true;
 }
 
 export function resolveAutoReview(
@@ -58,7 +70,7 @@ export function resolveAutoReview(
   review: AutoReviewOutcome,
   mode: PermissionMode,
 ): PermissionPolicyEvaluation {
-  if (review.decision === 'allow' && mode !== 'manual') {
+  if (review.decision === 'allow' && canDelegateReview(baseAsk, mode)) {
     return {
       policyName: AUTO_REVIEW_ORIGIN,
       result: {
