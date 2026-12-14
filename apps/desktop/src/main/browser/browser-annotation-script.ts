@@ -37,12 +37,18 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
     const highlight = document.createElement('div');
     const badge = document.createElement('div');
     const ancestorHighlight = document.createElement('div');
+    const hint = document.createElement('div');
+    const modifierKey = options.modifierKey ?? (/Mac|iPod|iPhone|iPad/.test(typeof navigator === 'undefined' ? '' : navigator.platform) ? 'Meta' : 'Alt');
     glass.dataset.kimiBrowserPicker = 'true';
+    hint.dataset.kimiBrowserPickerHint = 'true';
+    hint.setAttribute('aria-hidden', 'true');
+    hint.textContent = options.hintLabel || 'Click to select · ' + (modifierKey === 'Meta' ? '⌘' : 'Alt') + '+Scroll for parent element · Esc to cancel';
     Object.assign(glass.style, { position: 'fixed', inset: '0', zIndex: '2147483647', cursor: 'crosshair', touchAction: 'none' });
     Object.assign(highlight.style, { position: 'absolute', pointerEvents: 'none', border: '2px solid', borderColor: options.borderColor, backgroundColor: options.fillColor, borderRadius: options.borderRadius, transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming, boxSizing: 'border-box', display: 'none' });
     Object.assign(badge.style, { position: 'absolute', display: 'none', pointerEvents: 'none', backgroundColor: options.borderColor, color: options.labelColor, borderRadius: options.borderRadius, fontFamily: options.labelFont, fontSize: options.labelFontSize, lineHeight: 'normal', padding: options.labelPadding, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', boxSizing: 'border-box', transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming });
     Object.assign(ancestorHighlight.style, { position: 'absolute', pointerEvents: 'none', border: '2px solid', borderColor: options.ancestorColor, borderRadius: options.borderRadius, transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming, transitionProperty: 'left, top, width, height', boxSizing: 'border-box', display: 'none' });
-    glass.append(highlight, badge, ancestorHighlight);
+    Object.assign(hint.style, { position: 'absolute', left: '50%', bottom: '20px', transform: 'translateX(-50%)', maxWidth: 'calc(100vw - 32px)', pointerEvents: 'none', userSelect: 'none', backgroundColor: 'rgba(0, 0, 0, 0.75)', color: 'white', borderRadius: '999px', padding: '6px 12px', fontFamily: options.labelFont, fontSize: options.labelFontSize, lineHeight: '1.5', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', boxSizing: 'border-box', boxShadow: '0 2px 8px rgba(0, 0, 0, 0.2)' });
+    glass.append(highlight, badge, ancestorHighlight, hint);
     document.documentElement.append(glass);
     let start = null;
     let selected = null;
@@ -54,11 +60,17 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
     let committedAncestor = null;
     let ancestorTimer = 0;
     let wheelDistance = 0;
+    let wheelArmed = true;
+    let lastWheelAt = 0;
+    let lastStepAt = 0;
+    let lastModifierWheelAt = 0;
     const resetAncestor = () => {
       clearTimeout(ancestorTimer);
       ancestorTimer = 0;
       ancestorBase = pendingAncestor = committedAncestor = null;
       wheelDistance = 0;
+      wheelArmed = true;
+      lastWheelAt = lastStepAt = lastModifierWheelAt = 0;
       ancestorHighlight.style.display = 'none';
     };
     const viewport = () => ({ width: innerWidth, height: innerHeight, scrollX, scrollY, zoomFactor: 1, devicePixelRatio });
@@ -188,7 +200,13 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
         glass.setPointerCapture(event.pointerId);
       });
       glass.addEventListener('pointermove', event => {
-        if (pointer && (pointer.x !== event.clientX || pointer.y !== event.clientY)) resetAncestor();
+        const moved = pointer ? Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) : Infinity;
+        if (!start && pointer && moved <= 8 && Date.now() - lastModifierWheelAt < 1000) {
+          const element = pendingAncestor ?? committedAncestor ?? under(pointer.x, pointer.y);
+          paint(element?.getBoundingClientRect(), element, pendingAncestor ? ancestorBase : null);
+          return;
+        }
+        if (pointer && moved > 0) resetAncestor();
         pointer = { x: event.clientX, y: event.clientY };
         if (start) {
           paint(selectionRect(event));
@@ -200,14 +218,37 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
       glass.addEventListener('pointerleave', () => { resetAncestor(); pointer = null; if (!start) paint(null); });
       glass.addEventListener('wheel', event => {
         if (!event.isTrusted || start || finished) return;
-        if (pointer && (pointer.x !== event.clientX || pointer.y !== event.clientY)) resetAncestor();
-        pointer = { x: event.clientX, y: event.clientY };
-        if (event.deltaY >= 0) { resetAncestor(); scheduleRepaint(); return; }
+        if (!(modifierKey === 'Meta' ? event.metaKey : event.altKey) || event.ctrlKey) return;
+        if (Math.abs(event.deltaY) < 2) return;
+        if (event.deltaY > 0) {
+          if (event.deltaY >= 12) {
+            wheelDistance = 0;
+            lastWheelAt = Date.now();
+          }
+          return;
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
-        wheelDistance += -event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1);
-        if (wheelDistance >= 48) {
+        const now = Date.now();
+        const moved = pointer ? Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) : Infinity;
+        if (pointer && moved > 8) resetAncestor();
+        if (!pointer || moved > 8) pointer = { x: event.clientX, y: event.clientY };
+        lastModifierWheelAt = now;
+        if (!wheelArmed) {
+          if (now - lastStepAt < 300 || now - lastWheelAt <= 120) {
+            wheelDistance = 0;
+            lastWheelAt = now;
+            return;
+          }
+          wheelArmed = true;
           wheelDistance = 0;
+        }
+        lastWheelAt = now;
+        wheelDistance += Math.min(60, -event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1));
+        if (wheelDistance >= 50) {
+          wheelDistance = 0;
+          wheelArmed = false;
+          lastStepAt = now;
           const base = ancestorBase ?? committedAncestor ?? under(pointer.x, pointer.y);
           const candidate = (pendingAncestor ?? base)?.parentElement;
           if (candidate?.isConnected) {
@@ -222,7 +263,7 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
           committedAncestor = pendingAncestor.isConnected ? pendingAncestor : null;
           pendingAncestor = ancestorBase = null;
           wheelDistance = 0;
-          const element = committedAncestor ?? under(pointer.x, pointer.y);
+          const element = committedAncestor ?? (pointer ? under(pointer.x, pointer.y) : null);
           paint(element?.getBoundingClientRect(), element);
         }, 1000);
       }, { passive: false });
