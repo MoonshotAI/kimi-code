@@ -323,6 +323,7 @@ function reportScroll(): void {
 watch(
   () => view.value?.parked,
   (parked, wasParked) => {
+    if (parked) hit = false;
     if (parked !== false || wasParked !== true) return;
     requestAnimationFrame(() => requestAnimationFrame(() => send({ type: 'presented' })));
   },

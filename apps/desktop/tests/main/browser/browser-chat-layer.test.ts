@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   class FakeWebContents {
@@ -39,10 +39,10 @@ const mocks = vi.hoisted(() => {
     }
     setBounds(value: { x: number; y: number; width: number; height: number }): void { this.bounds = value; }
     getBounds(): { x: number; y: number; width: number; height: number } { return this.bounds; }
-    setIgnoreMouseEvents(ignore: boolean, options?: { forward?: boolean }): void {
+    setIgnoreMouseEvents = vi.fn((ignore: boolean, options?: { forward?: boolean }): void => {
       this.ignoring = ignore;
       this.forward = ignore ? options?.forward : undefined;
-    }
+    });
     setShape = vi.fn();
     setAlwaysOnTop = vi.fn();
     moveTop = vi.fn();
@@ -114,8 +114,17 @@ async function setup() {
   return { layer, host };
 }
 
+const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
 describe('browser chat layer view', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', platform);
+  });
 
   it('tells the host when a native browser menu covers the card, and keeps that while the card is handed back', async () => {
     const { layer, host } = await setup();
@@ -245,6 +254,28 @@ describe('browser chat layer view', () => {
     layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'menu-open', open: false });
     expect(created.ignoring).toBe(true);
     expect(created.forward).toBe(true);
+
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'pointer-hit', hit: true });
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'menu-open', open: true });
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'menu-open', open: false });
+    expect(created.ignoring).toBe(false);
+  });
+
+  it('does not touch native input or window ordering on drag updates while the pointer is captured', async () => {
+    const { layer } = await setup();
+    layer.setBrowserChatLayer({ visible: true, bounds: { x: 100, y: 80, width: 800, height: 600 }, view: { ...view, frame: { left: 380, top: 20, width: 400, height: 500 } } });
+    const created = mocks.FakeLayerWindow.instances[0]!;
+    layer.markBrowserChatLayerReady(created.webContents as never);
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'pointer-hit', hit: true });
+    created.setIgnoreMouseEvents.mockClear();
+    created.moveTop.mockClear();
+
+    for (let step = 1; step <= 5; step += 1) {
+      layer.setBrowserChatLayer({ visible: true, bounds: { x: 100, y: 80, width: 800, height: 600 }, view: { ...view, frame: { left: 380 - step * 20, top: 20, width: 400, height: 500 } } });
+    }
+
+    expect(created.setIgnoreMouseEvents).not.toHaveBeenCalled();
+    expect(created.moveTop).not.toHaveBeenCalled();
   });
 
   it('shapes the input region around the card and its shadow on Linux without global cursor polling', async () => {
