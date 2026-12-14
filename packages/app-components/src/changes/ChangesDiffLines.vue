@@ -14,7 +14,6 @@ import ChangesCommentBox from './ChangesCommentBox.vue';
 
 export interface DiffCommentTarget {
   hunkId: string;
-  rowKey: string;
   line: number;
   side: DiffSide;
 }
@@ -69,10 +68,21 @@ function cellNo(cell: DiffCell | null, side: DiffSide): number | undefined {
   return side === 'old' ? cell.oldNo : cell.newNo;
 }
 
-function commentOn(rowKey: string, cell: DiffCell, side: DiffSide): void {
+function commentOn(cell: DiffCell, side: DiffSide): void {
   const line = side === 'old' ? cell.oldNo : cell.newNo;
   if (line === undefined) return;
-  emit('startComment', { hunkId: props.hunk.id, rowKey, line, side });
+  emit('startComment', { hunkId: props.hunk.id, line, side });
+}
+
+function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
+  const target = props.commentTarget;
+  return (
+    target !== null &&
+    target !== undefined &&
+    target.hunkId === props.hunk.id &&
+    target.side === side &&
+    target.line === lineNo
+  );
 }
 </script>
 
@@ -90,14 +100,14 @@ function commentOn(rowKey: string, cell: DiffCell, side: DiffSide): void {
                 type="button"
                 class="cdl-plus"
                 :aria-label="t('diff.commentOnLine', { line: row.newNo ?? row.oldNo })"
-                @click.stop="commentOn(row.key, row, row.newNo !== undefined ? 'new' : 'old')"
+                @click.stop="commentOn(row, row.kind === 'del' ? 'old' : 'new')"
               >+</button>
             </span>
             <span class="cdl-marker" aria-hidden="true">{{ row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : '' }}</span>
             <span class="cdl-code"><template v-for="(seg, si) in segmentsOf(row, row.kind === 'del' ? 'old' : 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></span>
           </div>
           <ChangesCommentBox
-            v-if="commentTarget?.rowKey === row.key"
+            v-if="isCommentTarget(row.kind === 'del' ? 'old' : 'new', row.kind === 'del' ? row.oldNo : row.newNo)"
             :file-name="fileName"
             :line="commentTarget.line"
             :draft="commentDraft"
@@ -111,7 +121,16 @@ function commentOn(rowKey: string, cell: DiffCell, side: DiffSide): void {
       <template v-else>
         <template v-for="row in splitRows" :key="row.key">
           <div class="cdl-srow" :data-line="cellNo(row.right, 'new') ?? cellNo(row.left, 'old')">
-            <span class="cdl-gut" :class="row.left ? `is-${row.left.kind}` : 'is-empty'">{{ cellNo(row.left, 'old') ?? '' }}</span>
+            <span class="cdl-gut" :class="row.left ? `is-${row.left.kind}` : 'is-empty'">
+              {{ cellNo(row.left, 'old') ?? '' }}
+              <button
+                v-if="row.left && row.left.oldNo !== undefined"
+                type="button"
+                class="cdl-plus cdl-plus-left"
+                :aria-label="t('diff.commentOnLine', { line: row.left.oldNo })"
+                @click.stop="commentOn(row.left, 'old')"
+              >+</button>
+            </span>
             <span class="cdl-code cdl-left" :class="row.left ? `is-${row.left.kind}` : 'is-empty'"><template v-if="row.left"><template v-for="(seg, si) in segmentsOf(row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
             <span class="cdl-gut cdl-right-gut" :class="row.right ? `is-${row.right.kind}` : 'is-empty'">
               {{ cellNo(row.right, 'new') ?? '' }}
@@ -120,13 +139,13 @@ function commentOn(rowKey: string, cell: DiffCell, side: DiffSide): void {
                 type="button"
                 class="cdl-plus"
                 :aria-label="t('diff.commentOnLine', { line: row.right.newNo })"
-                @click.stop="commentOn(row.key, row.right, 'new')"
+                @click.stop="commentOn(row.right, 'new')"
               >+</button>
             </span>
             <span class="cdl-code" :class="row.right ? `is-${row.right.kind}` : 'is-empty'"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
           </div>
           <ChangesCommentBox
-            v-if="commentTarget?.rowKey === row.key"
+            v-if="isCommentTarget('old', cellNo(row.left, 'old')) || isCommentTarget('new', cellNo(row.right, 'new'))"
             class="cdl-cbox-split"
             :file-name="fileName"
             :line="commentTarget.line"
@@ -245,6 +264,10 @@ function commentOn(rowKey: string, cell: DiffCell, side: DiffSide): void {
   cursor: pointer;
   opacity: 0;
   z-index: 3;
+}
+.cdl-plus-left {
+  right: auto;
+  left: -8px;
 }
 .cdl-row:hover .cdl-plus,
 .cdl-srow:hover .cdl-plus,

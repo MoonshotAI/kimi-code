@@ -145,7 +145,99 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     const rows = el.querySelectorAll('.cdl-row');
     expect(rows).toHaveLength(2);
     rows[1]!.querySelector<HTMLButtonElement>('.cdl-plus')!.click();
-    expect(startComment).toHaveBeenCalledWith({ hunkId: hunk.id, rowKey: `${hunk.id}-1`, line: 10, side: 'new' });
+    expect(startComment).toHaveBeenCalledWith({ hunkId: hunk.id, line: 10, side: 'new' });
+  });
+
+  it('matches only the staged location when identical edits appear in multiple hunks', () => {
+    const uncommitted = parseDiff('@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n@@ -100,2 +100,2 @@\n ctx\n-old\n+new\n');
+    const staged = parseDiff('@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n');
+    const hunks = buildHunks(uncommitted, staged);
+    expect(hunks[0]!.staged).toBe(true);
+    expect(hunks[1]!.staged).toBeUndefined();
+  });
+
+  it('keeps an open comment anchored to its line across layout switches and supports old-side split comments', async () => {
+    const startComment = vi.fn();
+    const hunk = buildHunks(parseDiff('@@ -10,2 +10,2 @@\n-old\n+new\n context line\n'))[0]!;
+    const el = mount(ChangesDiffLines, {
+      hunk,
+      fileName: 'a.ts',
+      layout: 'unified',
+      wrap: false,
+      wordHighlight: true,
+      hideWhitespace: false,
+      tokensFor: () => null,
+      commentTarget: { hunkId: hunk.id, line: 10, side: 'new' },
+      commentDraft: 'note',
+      onStartComment: startComment,
+    });
+    await nextTick();
+    expect(el.querySelectorAll('.cdl-row')[1]!.nextElementSibling?.classList.contains('ccb')).toBe(true);
+
+    const splitHost = mount(ChangesDiffLines, {
+      hunk,
+      fileName: 'a.ts',
+      layout: 'split',
+      wrap: false,
+      wordHighlight: true,
+      hideWhitespace: false,
+      tokensFor: () => null,
+      commentTarget: { hunkId: hunk.id, line: 10, side: 'new' },
+      commentDraft: 'note',
+      onStartComment: startComment,
+    });
+    await nextTick();
+    const splitRows = splitHost.querySelectorAll('.cdl-srow');
+    expect(splitRows[0]!.nextElementSibling?.classList.contains('ccb')).toBe(true);
+    splitRows[0]!.querySelector<HTMLButtonElement>('.cdl-plus-left')!.click();
+    expect(startComment).toHaveBeenCalledWith({ hunkId: hunk.id, line: 10, side: 'old' });
+  });
+
+  it('offers context expansion between git patch hunks and shows binary and timeout states', async () => {
+    const expandContext = vi.fn();
+    const loadDiff = vi.fn();
+    const file: ChangeFileSummary = { path: 'src/a.ts', status: 'modified', stagedState: 'none', additions: 2, deletions: 2, generated: false };
+    const el = mount(ChangesFileCard, {
+      file,
+      expanded: true,
+      layout: 'unified',
+      wrap: false,
+      wordHighlight: true,
+      hideWhitespace: false,
+      diff: { lines: parseDiff('@@ -10,1 +10,1 @@\n-a\n+b\n@@ -50,1 +50,1 @@\n-c\n+d\n'), loading: false },
+      onExpandContext: expandContext,
+    });
+    await nextTick();
+    const expandButtons = el.querySelectorAll<HTMLButtonElement>('.cfc-exp');
+    expect(expandButtons.length).toBe(2);
+    expect(expandButtons[1]!.textContent).toContain('39');
+    expandButtons[1]!.click();
+    expect(expandContext).toHaveBeenCalledWith(2000);
+
+    const binHost = mount(ChangesFileCard, {
+      file: { path: 'dist/bun.lockb', status: 'modified', stagedState: 'none', additions: null, deletions: null, binary: true, generated: true },
+      expanded: true,
+      layout: 'unified',
+      wrap: false,
+      wordHighlight: true,
+      hideWhitespace: false,
+      onLoadDiff: loadDiff,
+    });
+    await nextTick();
+    expect(loadDiff).toHaveBeenCalledTimes(1);
+    expect(binHost.querySelector('.cfc-loading')).not.toBeNull();
+
+    const timeoutHost = mount(ChangesFileCard, {
+      file,
+      expanded: true,
+      layout: 'unified',
+      wrap: false,
+      wordHighlight: true,
+      hideWhitespace: false,
+      diff: { lines: [], loading: false, unavailable: 'timeout' },
+    });
+    await nextTick();
+    expect(timeoutHost.textContent).toContain('Diff unavailable');
   });
 
   it('lazily loads expanded files and keeps generated files behind a Show diff prompt', async () => {

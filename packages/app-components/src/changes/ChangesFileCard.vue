@@ -68,7 +68,7 @@ watch(
   () => [props.expanded, props.file.path] as const,
   ([expanded]) => {
     if (!expanded) return;
-    if (props.file.generated && !revealGenerated.value) return;
+    if (props.file.generated && !props.file.binary && !revealGenerated.value) return;
     if (props.diff === undefined) emit('loadDiff');
   },
   { immediate: true },
@@ -76,7 +76,7 @@ watch(
 
 function onToggle(): void {
   emit('toggle');
-  if (!props.expanded && (!props.file.generated || revealGenerated.value) && props.diff === undefined) {
+  if (!props.expanded && (!props.file.generated || props.file.binary || revealGenerated.value) && props.diff === undefined) {
     emit('loadDiff');
   }
 }
@@ -102,19 +102,32 @@ const stats = computed(() => {
   return null;
 });
 
-const hasHiddenContext = computed(() => hunks.value.some((h) => h.gapBefore && !h.gapBefore.expanded));
 const isNewFile = computed(() => props.file.status === 'added' && hunks.value[0]?.oldStart === 0);
+const fullContextLoaded = computed(() => props.diff?.contextLines === 2000);
+
+function omittedBefore(index: number): number {
+  const hunk = hunks.value[index];
+  if (!hunk) return 0;
+  if (hunk.gapBefore) return hunk.gapBefore.expanded ? 0 : hunk.gapBefore.count;
+  if (fullContextLoaded.value || hunk.oldStart <= 0) return 0;
+  if (index === 0) return Math.max(0, hunk.oldStart - 1);
+  const prev = hunks.value[index - 1]!;
+  let prevEnd = prev.oldStart;
+  for (const line of prev.lines) {
+    if (line.oldNo !== undefined && line.oldNo > prevEnd) prevEnd = line.oldNo;
+  }
+  return Math.max(0, hunk.oldStart - prevEnd - 1);
+}
 
 function expandGap(hunk: ChangeHunk): void {
-  if (props.diff?.contextLines === undefined && hunk.gapBefore) {
+  if (hunk.gapBefore) {
     expandedGaps.value = { ...expandedGaps.value, [hunk.id]: true };
     return;
   }
   emit('expandContext', 2000);
 }
 
-function gapLabel(hunk: ChangeHunk): string {
-  const count = hunk.gapBefore?.count ?? 0;
+function gapLabel(count: number): string {
   return t(count === 1 ? 'diff.showUnchangedLinesOne' : 'diff.showUnchangedLinesOther', { number: count });
 }
 </script>
@@ -176,7 +189,7 @@ function gapLabel(hunk: ChangeHunk): string {
         <span>{{ t('diff.binaryFile') }}</span>
       </div>
       <div v-else-if="diff.unavailable === 'oversize'" class="cfc-placeholder">{{ t('diff.diffOversize') }}</div>
-      <div v-else-if="diff.unavailable === 'missing'" class="cfc-placeholder">{{ t('diff.diffUnavailable') }}</div>
+      <div v-else-if="diff.unavailable === 'missing' || diff.unavailable === 'timeout'" class="cfc-placeholder">{{ t('diff.diffUnavailable') }}</div>
       <div v-else-if="diff.error && rawLines.length === 0" class="cfc-placeholder">
         <span>{{ t('diff.loadFailed') }}</span>
         <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
@@ -188,22 +201,13 @@ function gapLabel(hunk: ChangeHunk): string {
         <div v-for="(hunk, hi) in hunks" :key="hunk.id" class="cfc-hunk">
           <div class="cfc-hh" :class="{ 'is-staged': showStagedBadges && hunk.staged }">
             <button
-              v-if="hunk.gapBefore && !hunk.gapBefore.expanded"
+              v-if="omittedBefore(hi) > 0"
               type="button"
               class="cfc-exp"
               @click="expandGap(hunk)"
             >
               <Icon name="expand" size="sm" />
-              <span>{{ gapLabel(hunk) }}</span>
-            </button>
-            <button
-              v-else-if="hi > 0 && hasHiddenContext && diff?.contextLines !== 2000"
-              type="button"
-              class="cfc-exp"
-              @click="emit('expandContext', 2000)"
-            >
-              <Icon name="expand" size="sm" />
-              <span>@@ {{ hunk.oldStart }}</span>
+              <span>{{ gapLabel(omittedBefore(hi)) }}</span>
             </button>
             <span v-else class="cfc-range">{{ isNewFile && hi === 0 ? t('diff.newFile') : `@@ ${hunk.oldStart}` }}</span>
             <span class="cfc-ctx">{{ hunk.header }}</span>

@@ -63,27 +63,48 @@ function changedSignature(lines: readonly DiffViewLine[]): string {
     .join('\n');
 }
 
-function markStagedHunks(hunks: ChangeHunk[], stagedLines: readonly DiffViewLine[] | undefined): void {
-  if (!stagedLines || stagedLines.length === 0) return;
-  const stagedSigs = new Set(splitRawHunks(stagedLines).map((lines) => changedSignature(lines)).filter((sig) => sig.length > 0));
-  for (const hunk of hunks) {
-    if (stagedSigs.has(changedSignature(hunk.lines))) hunk.staged = true;
+function oldLineSpan(lines: readonly DiffViewLine[], fallbackStart: number): [number, number] {
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (const line of lines) {
+    if (line.oldNo === undefined) continue;
+    if (line.oldNo < min) min = line.oldNo;
+    if (line.oldNo > max) max = line.oldNo;
   }
+  if (!Number.isFinite(min)) return [fallbackStart, fallbackStart];
+  return [min, max];
 }
 
-function splitRawHunks(lines: readonly DiffViewLine[]): DiffViewLine[][] {
-  const out: DiffViewLine[][] = [];
+function markStagedHunks(hunks: ChangeHunk[], stagedLines: readonly DiffViewLine[] | undefined): void {
+  if (!stagedLines || stagedLines.length === 0) return;
+  const stagedHunks: Array<{ sig: string; min: number; max: number }> = [];
+  let stagedOldStart = 0;
   let current: DiffViewLine[] = [];
-  for (const line of lines) {
+  const flushStaged = (): void => {
+    const sig = changedSignature(current);
+    if (sig.length > 0) {
+      const [min, max] = oldLineSpan(current, stagedOldStart);
+      stagedHunks.push({ sig, min, max });
+    }
+    current = [];
+  };
+  for (const line of stagedLines) {
     if (line.type === 'hunk') {
-      if (current.length > 0) out.push(current);
-      current = [];
+      flushStaged();
+      stagedOldStart = parseHunkHeader(line.text)?.oldStart ?? 0;
       continue;
     }
     current.push(line);
   }
-  if (current.length > 0) out.push(current);
-  return out;
+  flushStaged();
+
+  for (const hunk of hunks) {
+    const sig = changedSignature(hunk.lines);
+    if (sig.length === 0) continue;
+    const [min, max] = oldLineSpan(hunk.lines, hunk.oldStart);
+    const matched = stagedHunks.some((s) => s.sig === sig && s.min <= max && min <= s.max);
+    if (matched) hunk.staged = true;
+  }
 }
 
 function foldWholeFileLines(lines: readonly DiffViewLine[]): ChangeHunk[] {

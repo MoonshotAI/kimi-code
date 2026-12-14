@@ -77,6 +77,9 @@ export function useDiffHighlighter(path: Ref<string>, lines: Ref<readonly DiffVi
   }
 
   function schedule(): void {
+    ticket++;
+    oldMap.value = null;
+    newMap.value = null;
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
