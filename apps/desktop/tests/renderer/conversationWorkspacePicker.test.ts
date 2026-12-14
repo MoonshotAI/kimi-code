@@ -296,16 +296,18 @@ describe('floating ConversationPane without a conversation', () => {
 });
 
 describe('floating ConversationPane work pills', () => {
-  it.each(['todos', 'bash', 'subagent'])('asks the host to open a collapsed card when the %s panel opens', async (panel) => {
+  it.each(['todos', 'bash', 'subagent'])('toggles the %s popover without expanding a collapsed card', async (panel) => {
     const onExpand = vi.fn();
     const { el } = mountPane(DesktopConversationPane, { floating: 'collapsed', onExpand });
     await nextTick();
     el.querySelector<HTMLButtonElement>(`.dock-pill[data-panel="${panel}"]`)!.click();
     await nextTick();
-    expect(onExpand).toHaveBeenCalledOnce();
+    expect(onExpand).not.toHaveBeenCalled();
+    expect(el.querySelector('.con')?.classList.contains('transcript-hidden')).toBe(true);
     el.querySelector<HTMLButtonElement>(`.dock-pill[data-panel="${panel}"]`)!.click();
     await nextTick();
-    expect(onExpand).toHaveBeenCalledOnce();
+    expect(onExpand).not.toHaveBeenCalled();
+    expect(el.querySelector('.con')?.classList.contains('transcript-hidden')).toBe(true);
   });
 
   it('leaves an open card alone', async () => {

@@ -2857,7 +2857,6 @@ function openPr(url: string): void {
       @interrupt="handleInterrupt"
       @continue="handleContinue"
       @steer-queued="handleSteerQueued"
-      @expand="setChatCardState('open')"
       @toggle-pin="togglePinFromHeader"
       @configure-model="openProviderSettings()"
       @open-media="onOpenMedia"
