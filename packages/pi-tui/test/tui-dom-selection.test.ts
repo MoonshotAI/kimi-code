@@ -301,7 +301,7 @@ describe("TuiDomScreen text selection", () => {
 			]);
 
 			assert.strictEqual(
-				await screen.select([5, 2], [5, 6]),
+				await screen.select([5, 1], [5, 6]),
 				"export function add(a: number, b: number): number {\n  return a + b;\n}",
 			);
 			assert.deepStrictEqual(screen.highlighted().slice(1, 7), [
@@ -337,7 +337,7 @@ describe("TuiDomScreen text selection", () => {
 			]);
 
 			assert.strictEqual(
-				await screen.select([5, 2], [38, 8]),
+				await screen.select([3, 1], [38, 8]),
 				"阶段\t核心交付内容\nTB2\t原生 TextBlock 与跨消息干净复制\nTB3\t顶层 Popover 补全",
 			);
 			assert.deepStrictEqual(screen.highlighted().slice(1, 9), [
@@ -377,7 +377,7 @@ describe("TuiDomScreen text selection", () => {
 			]);
 
 			assert.strictEqual(
-				await screen.select([2, 1], [39, 7]),
+				await screen.select([0, 1], [39, 7]),
 				"Name\tNote\tValue\nfoo\t\t42\n\tbar\t\nbaz\tqux\t7",
 			);
 			assert.strictEqual(await screen.select([2, 3], [39, 5]), "foo\t\t42\n\tbar");
@@ -448,14 +448,14 @@ describe("TuiDomScreen text selection", () => {
 			]);
 			const matrix: [string, Cell, Cell, string][] = [
 				["from the gutter to past the end of a line", [0, 0], [30, 0], "short question"],
-				["to a message marker", [8, 2], [1, 2], "one an"],
+				["from a message marker", [1, 2], [8, 2], "one an"],
 				["from past the end of a line, backwards", [30, 2], [7, 2], "answer"],
 				["from a blank row between messages", [10, 1], [8, 2], "one an"],
 				["to a blank row, which ends where the next text starts", [3, 2], [20, 3], "one answer"],
-				["to a fence above the code", [11, 6], [3, 4], "first();\nsecond("],
-				["to the margin of a code line", [13, 6], [3, 6], "second();"],
+				["from a fence", [3, 4], [11, 6], "first();\nsecond("],
+				["from the margin of a code line", [3, 6], [13, 6], "second();"],
 				["to a fence below the code", [5, 5], [10, 7], "first();\nsecond();"],
-				["to a border between two cells", [11, 10], [9, 10], "b"],
+				["from a border between two cells", [9, 10], [11, 10], "b"],
 				["from the row past the last text", [20, 11], [9, 10], "b"],
 			];
 			for (const [name, from, to, expected] of matrix) {
@@ -813,14 +813,14 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
-	it("starts no selection from a press on text that cannot be selected, and keeps the selection there is", async () => {
+	it("starts no selection from a press in a box set to none, and keeps the selection there is", async () => {
 		const screen = new Screen(30, 4);
 		try {
-			await screen.show(userMessage("short question"), assistantMessage(block("one answer")));
-			assert.strictEqual(await screen.select([3, 0], [7, 0]), "short");
-			assert.strictEqual(await screen.select([1, 0], [8, 2]), undefined);
-			assert.strictEqual(await screen.click([1, 2]), undefined);
-			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["short", "", ""]);
+			await screen.show(userMessage("short question"), box({ paddingLeft: 1, userSelect: "none" }, block("status line")));
+			assert.strictEqual(await screen.select([1, 0], [7, 0]), "short");
+			assert.strictEqual(await screen.select([4, 1], [12, 0]), undefined);
+			assert.strictEqual(await screen.click([0, 1]), undefined);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["short", ""]);
 			assert.strictEqual(await screen.copy(), "short");
 		} finally {
 			screen.stop();

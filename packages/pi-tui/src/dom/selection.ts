@@ -448,6 +448,7 @@ function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selecta
 }
 
 function startsSelection({ element, rect, selectable }: Hit, x: number, y: number): boolean {
+	if (selectable && !(element instanceof Box)) return true;
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
 		const offset = graphemeAt(text, rect, x, y);

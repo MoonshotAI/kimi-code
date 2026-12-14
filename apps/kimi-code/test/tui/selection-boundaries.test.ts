@@ -66,7 +66,7 @@ function addAssistant(state: State, text: string): void {
   state.transcriptContainer.addChild(message);
 }
 
-async function mount(tuiDom: boolean): Promise<{ state: State; vt: VirtualTerminal }> {
+async function start(tuiDom: boolean): Promise<{ state: State; vt: VirtualTerminal }> {
   const state = createTUIState({
     initialAppState: appState(),
     startup: { continueLast: false, yolo: false, auto: false, plan: false },
@@ -78,6 +78,11 @@ async function mount(tuiDom: boolean): Promise<{ state: State; vt: VirtualTermin
   state.editorContainer.addChild(state.editor);
   state.ui.start();
   await vt.waitForRender();
+  return { state, vt };
+}
+
+async function mount(tuiDom: boolean): Promise<{ state: State; vt: VirtualTerminal }> {
+  const { state, vt } = await start(tuiDom);
   addUser(state, 'u1', 'earlier question 1');
   addAssistant(state, 'earlier answer 1');
   addUser(state, 'u2', 'earlier question 2');
@@ -251,6 +256,26 @@ describe('selection boundaries on the DOM host', () => {
       expect(highlightedRows(vt)).toEqual([' stat']);
       expect(await select(vt, [column + 3, status], [5, rowOf(vt, '│ >')])).toBe('tus line text');
       expect(highlightedRows(vt)).toEqual(['tus line text']);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('starts a drag on a message marker, a code fence or a table border from the nearest text', async () => {
+    const { state, vt } = await start(true);
+    try {
+      addAssistant(state, 'Some text here.\n\n```ts\nconst x = 1;\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |');
+      state.ui.requestRender();
+      await vt.waitForRender();
+      const rows = screenRows(vt);
+      const at = (text: string, offset = 0): Cell => {
+        const row = rowOf(vt, text);
+        return [rows[row]!.indexOf(text) + offset, row];
+      };
+      expect(await select(vt, at('●'), at('const x', 6))).toBe('Some text here.\n\nconst x');
+      expect(highlightedRows(vt)).toEqual(['Some text here.', '', '', 'const x']);
+      expect(await select(vt, at('```ts', 2), at('│ 1 │ 2', 6))).toBe('const x = 1;\n\na\tb\n1\t2');
+      expect(await select(vt, at('┌'), at('│ a │ b', 6))).toBe('a\tb');
     } finally {
       state.ui.stop();
     }
