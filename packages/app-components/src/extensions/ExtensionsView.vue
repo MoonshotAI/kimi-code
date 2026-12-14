@@ -993,10 +993,11 @@ function onPluginAdded(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 32px;
+  min-width: 62px;
+  height: 36px;
   padding: 0 12px;
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--color-text-muted);
   font-family: var(--font-ui);
