@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import './extensionsMenu.css';
 
 export interface ExtensionsScopeProject {
   id: string;
@@ -62,7 +63,7 @@ async function openSubmenu(): Promise<void> {
   const width = subEl.offsetWidth || 240;
   const left = rect.left - width - 4 >= 8 ? rect.left - width - 4 : rect.right + 4;
   submenuLeft.value = Math.max(8, Math.min(left, window.innerWidth - width - 8));
-  submenuTop.value = Math.max(8, Math.min(rect.top - 6, window.innerHeight - subEl.offsetHeight - 8));
+  submenuTop.value = Math.max(8, Math.min(rect.top - 4, window.innerHeight - subEl.offsetHeight - 8));
   searchRef.value?.focus();
 }
 
@@ -135,7 +136,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
       <Menu
         v-if="open"
         ref="menuRef"
-        class="ui-menu-floating ext-scope__menu"
+        class="ui-menu-floating ext-menu ext-scope__menu"
         :style="menuStyle"
         @click.stop
       >
@@ -151,12 +152,13 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
         >
           <MenuItem
             has-popup="menu"
+            :active="submenuOpen"
             :expanded="submenuOpen"
             @click="openSubmenu"
           >
             <span class="ext-scope__row">
               <span>{{ t('extensions.scopeProject') }}</span>
-              <Icon name="chevron-right" size="sm" />
+              <Icon class="ext-scope__chevron" name="chevron-right" size="sm" />
             </span>
           </MenuItem>
         </div>
@@ -166,7 +168,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
       <Menu
         v-if="open && submenuOpen"
         ref="submenuRef"
-        class="ui-menu-floating ext-scope__submenu"
+        class="ui-menu-floating ext-menu ext-scope__submenu"
         :style="{ left: `${submenuLeft}px`, top: `${submenuTop}px` }"
         role="dialog"
         @click.stop
@@ -175,6 +177,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
         <MenuSearch
           ref="searchRef"
           v-model="query"
+          class="ext-scope__search"
           :placeholder="t('extensions.searchProjects')"
           @navigate="focusProjectItem($event === 'ArrowDown' ? 1 : -1)"
           @escape="submenuOpen = false"
@@ -188,7 +191,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
           >
             <span class="ext-scope__row">
               <span class="ext-scope__project">
-                <Icon name="folder" size="sm" />
+                <Icon name="folder-closed" size="sm" />
                 <span class="ext-scope__project-name">{{ project.name }}</span>
               </span>
             </span>
@@ -216,7 +219,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
   padding: 0 10px;
   border: none;
   border-radius: var(--radius-md);
-  background: var(--color-hover);
+  background: var(--color-selected);
   color: var(--color-text);
   font-family: var(--font-ui);
   font-size: var(--text-base);
@@ -224,7 +227,11 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
 }
 
 .ext-scope__trigger:hover {
-  background: var(--color-selected);
+  background: var(--color-selected-hover);
+}
+
+.ext-scope__trigger :deep(svg) {
+  color: var(--color-text-faint);
 }
 
 .ext-scope__label {
@@ -235,20 +242,54 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
 }
 
 .ext-scope__menu {
-  width: 200px;
+  width: 208px;
+}
+
+.ext-scope__menu :deep(.ui-menu-item.is-selected),
+.ext-scope__submenu :deep(.ui-menu-item.is-selected) {
+  background: transparent;
+}
+
+.ext-scope__menu :deep(.ui-menu-item.is-selected:hover),
+.ext-scope__submenu :deep(.ui-menu-item.is-selected:hover) {
+  background: var(--color-hover);
+}
+
+.ext-scope__menu :deep(button.ui-menu-item .ext-scope__chevron) {
+  color: var(--color-text-faint);
 }
 
 .ext-scope__submenu {
   position: fixed;
   z-index: 1000;
-  width: 240px;
-  padding: 0;
+  width: 250px;
+}
+
+.ext-scope__submenu :deep(.ext-scope__search) {
+  position: relative;
+  gap: 6px;
+  margin-bottom: 4px;
+  padding: 8px 8px 12px;
+}
+
+.ext-scope__submenu :deep(.ext-scope__search::after) {
+  content: '';
+  position: absolute;
+  right: 12px;
+  bottom: 0;
+  left: 12px;
+  height: var(--p-hairline);
+  background: var(--color-line);
+}
+
+.ext-scope__submenu :deep(.ext-scope__search .ui-menu-search__input) {
+  font-size: var(--text-base);
+  line-height: 20px;
 }
 
 .ext-scope__projects {
   max-height: 280px;
   overflow-y: auto;
-  padding: 4px;
 }
 
 .ext-scope__row {
