@@ -688,6 +688,7 @@ function onPluginAdded(): void {
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .ext-fixed {
@@ -703,6 +704,7 @@ function onPluginAdded(): void {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .ext-scroll--list {
