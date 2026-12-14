@@ -1,4 +1,4 @@
-import { Text, TuiAltScreen, TuiDomScreen, type Terminal } from '@moonshot-ai/pi-tui';
+import { Spacer, Text, TuiAltScreen, TuiDomScreen, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -120,7 +120,9 @@ function screenRows(vt: VirtualTerminal): string[] {
 }
 
 function rowOf(vt: VirtualTerminal, text: string): number {
-  return screenRows(vt).findIndex((row) => row.includes(text));
+  const row = screenRows(vt).findIndex((line) => line.includes(text));
+  if (row < 0) throw new Error(`expected row containing ${JSON.stringify(text)}`);
+  return row;
 }
 
 function highlighted(vt: VirtualTerminal, row: number): string {
@@ -149,6 +151,16 @@ async function select(vt: VirtualTerminal, from: Cell, to: Cell): Promise<string
   vt.sendInput(mouse(32, to));
   vt.sendInput(mouse(0, to, 'm'));
   await vt.waitForRender();
+  return vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
+}
+
+async function selectNow(host: TuiDomScreen, vt: VirtualTerminal, from: Cell, to: Cell): Promise<string | undefined> {
+  vi.mocked(copyTextToClipboard).mockClear();
+  vt.sendInput(mouse(0, from));
+  vt.sendInput(mouse(32, to));
+  vt.sendInput(mouse(0, to, 'm'));
+  host.renderNow();
+  await vt.flush();
   return vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
 }
 
@@ -247,40 +259,61 @@ describe('selection boundaries on the DOM host', () => {
     }
   });
 
-  it('ends a drag from outside at the edge of the transcript or the editor, never in them', async () => {
+  it('keeps a drag from the queue or notify slot inside that slot, never taking the transcript', async () => {
     const { state, vt } = await mountDom();
     try {
       state.queueContainer.addChild(new Text('queued note text', 0, 0));
+      state.notifyPanelContainer.addChild(new Text('update available', 0, 0));
       state.ui.requestRender();
       await vt.waitForRender();
+      expect(screenRows(vt)[0]).toContain('❯ the question');
+
       const note = rowOf(vt, 'queued note text');
       const column = screenRows(vt)[note]!.indexOf('queued');
-      expect(await select(vt, [column + 3, note], [5, note - 3])).toBe('queu');
+      expect(await select(vt, [column + 3, note], [0, 0])).toBe('queu');
       expect(highlightedRows(vt)).toEqual(['queu']);
-      expect(await select(vt, [column + 3, note], [5, rowOf(vt, '│ >')])).toBe('ued note text');
+      expect(await select(vt, [column + 3, note], [79, rowOf(vt, '│ >')])).toBe('ued note text');
       expect(highlightedRows(vt)).toEqual(['ued note text']);
+
+      const notify = rowOf(vt, 'update available');
+      const notifyCol = screenRows(vt)[notify]!.indexOf('update');
+      expect(await select(vt, [notifyCol + 6, notify], [0, 0])).toBe('update');
+      expect(highlightedRows(vt)).toEqual(['update']);
+
+      state.btwPanelContainer.addChild(new Spacer(1));
+      state.btwPanelContainer.addChild(new Text('side note', 0, 0));
+      state.ui.requestRender();
+      await vt.waitForRender();
+      const side = rowOf(vt, 'side note');
+      expect(await select(vt, [4, side - 1], [0, 0])).toBeUndefined();
+      expect(highlightedRows(vt)).toEqual([]);
+      expect(await select(vt, [4, side - 1], [4, side])).toBe('side');
+      expect(highlightedRows(vt)).toEqual(['side']);
     } finally {
       state.ui.stop();
     }
   });
 
-  it('starts nothing from a press on the activity line, so a drag from it to the pinned question copies nothing', async () => {
+  it('starts nothing from a press on the activity line and keeps the selection there is', async () => {
     const { state, vt } = await mountDom();
     try {
+      const top = rowOf(vt, 'answer line 13');
+      expect(await select(vt, [3, top], [8, top])).toBe('answer');
       state.activityContainer.addChild(new Text('Worked for 1s · done', 1, 0));
       state.ui.requestRender();
       await vt.waitForRender();
       const activity = rowOf(vt, 'Worked for 1s');
+      expect(activity).toBeGreaterThan(0);
       expect(screenRows(vt)[0]).toContain('❯ the question');
       expect(await select(vt, [5, activity], [5, 0])).toBeUndefined();
-      expect(highlightedRows(vt)).toEqual([]);
+      expect(highlightedRows(vt)).toEqual(['answer']);
     } finally {
       state.ui.stop();
     }
   });
 
-  it('selects by dragging in a panel or a confirm box that takes the place of the editor', async () => {
-    const { state, vt } = await start(true);
+  it('selects by dragging in a panel or a confirm box that takes the place of the editor, without taking the transcript', async () => {
+    const { state, vt } = await mountDom();
     try {
       const approval = new ApprovalPanelComponent(
         {
@@ -306,10 +339,19 @@ describe('selection boundaries on the DOM host', () => {
       state.ui.setFocus(approval);
       state.ui.requestRender();
       await vt.waitForRender();
+      expect(screenRows(vt)[0]).toContain('❯ the question');
       const description = rowOf(vt, 'Update README.md');
       const column = screenRows(vt)[description]!.indexOf('Update');
       expect(await select(vt, [column, description], [column + 5, description])).toBe('Update');
       expect(highlightedRows(vt)).toEqual(['Update']);
+
+      const head = rowOf(vt, 'WriteFile');
+      const headCol = screenRows(vt)[head]!.indexOf('WriteFile');
+      const fromHead = await select(vt, [headCol + 5, head], [0, 0]);
+      expect(fromHead).toBeDefined();
+      expect(fromHead).not.toContain('answer line');
+      expect(fromHead).not.toContain('earlier');
+      expect(highlightedRows(vt).join('\n')).toBe(fromHead);
 
       const picker = new ChoicePickerComponent({
         title: 'Switch the model?',
@@ -365,6 +407,39 @@ describe('selection boundaries on the DOM host', () => {
       state.ui.stop();
     }
   });
+
+  it('takes no transcript text into a drag that starts anywhere below the transcript', async () => {
+    const { state, vt, host } = await mountDom();
+    try {
+      state.activityContainer.addChild(new Text('Worked for 1s · done', 1, 0));
+      state.notifyPanelContainer.addChild(new Text('update available', 0, 0));
+      state.queueContainer.addChild(new Text('queued note text', 0, 0));
+      state.btwPanelContainer.addChild(new Text('side note', 0, 0));
+      state.surveyContainer.addChild(new Text('survey choice', 0, 0));
+      state.ui.requestRender();
+      await vt.waitForRender();
+      expect(screenRows(vt)[0]).toContain('❯ the question');
+      const dockTop = rowOf(vt, 'Worked for 1s');
+      const middle = rowOf(vt, 'answer line 13');
+      expect(middle).toBeLessThan(dockTop);
+
+      const pinnedQuestion = 0;
+      const leaks: string[] = [];
+      for (let y = dockTop; y < HEIGHT; y++) {
+        for (let x = 0; x < WIDTH; x++) {
+          for (const end of [[x, middle], [x, pinnedQuestion]] as const) {
+            const copied = await selectNow(host, vt, [x, y], end);
+            if (copied !== undefined && /answer|earlier|the question/.test(copied)) {
+              leaks.push(`${String(x)},${String(y)} to ${end.join(',')}: ${JSON.stringify(copied)}`);
+            }
+          }
+        }
+      }
+      expect(leaks).toEqual([]);
+    } finally {
+      state.ui.stop();
+    }
+  }, 30_000);
 });
 
 describe('selection on the legacy host', () => {

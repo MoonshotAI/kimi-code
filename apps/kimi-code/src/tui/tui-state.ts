@@ -6,6 +6,7 @@ import {
   VStack,
   type TUI,
 } from '@moonshot-ai/pi-tui';
+import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
@@ -110,6 +111,7 @@ export class TuiLayoutShell {
       });
       dockContainer.addChild(state.surveyContainer, { shrink: 0, minSize: 0 });
       const editorSlot = new VStack();
+      setLegacyUserSelect(editorSlot, 'contain');
       editorSlot.addChild(state.editorContainer, EDITOR_SLOT_ENTRY);
       dockContainer.addChild(editorSlot, EDITOR_SLOT_ENTRY);
       if (this.footerMounted) {
@@ -248,10 +250,13 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   const transcriptContainer = new TranscriptContainer(CHROME_GUTTER, CHROME_GUTTER, ui);
   const activityContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
   const queueContainer = new DockSlotContainer();
+  setLegacyUserSelect(queueContainer, 'contain');
   const queuePane = new QueuePaneComponent();
   const notifyPanelContainer = new DockSlotContainer();
+  setLegacyUserSelect(notifyPanelContainer, 'contain');
   const notifyPanel = new NotifyPanelComponent();
   const btwPanelContainer = new DockSlotContainer();
+  setLegacyUserSelect(btwPanelContainer, 'contain');
   const surveyContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
   const editorContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
   const editor = new CustomEditor(ui, {
