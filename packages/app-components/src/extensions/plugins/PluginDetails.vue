@@ -207,7 +207,7 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           {{ t('settings.plugins.unsupported') }}
         </p>
       </div>
-      <PluginActions :row="row" @installed="emit('installed', $event)" />
+      <PluginActions :row="row" hide-details @installed="emit('installed', $event)" />
     </div>
 
     <PluginStatus :row="row" hide-unsupported />
@@ -359,11 +359,10 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 }
 
 .plugin-details__section {
-  gap: 16px;
+  gap: 12px;
 }
 
 .plugin-details__section-title {
-  margin-bottom: 16px;
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);

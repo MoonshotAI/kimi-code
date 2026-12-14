@@ -29,6 +29,7 @@ import '../extensionsMenu.css';
 const props = defineProps<{
   row: PluginViewModel;
   installVariant?: 'primary' | 'secondary';
+  hideDetails?: boolean;
 }>();
 const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
 const { t } = useI18n();
@@ -151,7 +152,16 @@ async function install(): Promise<void> {
       state.rowErrors[props.row.catalogEntry.id],
     );
   }
-  if (firstInstall && result === 'installed') emit('installed', props.row);
+  if (firstInstall && result === 'installed') {
+    emit('installed', props.row);
+    toast({
+      layout: 'bar',
+      mode: 'replace',
+      variant: 'success',
+      title: t('extensions.installSucceeded'),
+      duration: 3_000,
+    });
+  }
   if (!firstInstall || result !== 'installed') return;
   const entry = props.row.catalogEntry;
   if (entry === undefined || entry.capabilityId !== undefined) return;
@@ -253,7 +263,16 @@ async function removePlugin(): Promise<void> {
   if (id === undefined || removeBusy.value) return;
   try {
     await remove(id);
-    if (state.rowErrors[id] === undefined) trackPluginManageAction(props.row, 'remove');
+    if (state.rowErrors[id] === undefined) {
+      trackPluginManageAction(props.row, 'remove');
+      toast({
+        layout: 'bar',
+        mode: 'replace',
+        variant: 'success',
+        title: t('extensions.uninstallSucceeded'),
+        duration: 3_000,
+      });
+    }
   } finally {
     removeConfirmOpen.value = false;
     void nextTick(restoreFocus);
@@ -301,7 +320,7 @@ async function removePlugin(): Promise<void> {
           @click.stop
           @keydown="onMenuKeydown"
         >
-          <MenuItem :disabled="rowBusy" @click="viewDetails">
+          <MenuItem v-if="!hideDetails" :disabled="rowBusy" @click="viewDetails">
             {{ t('extensions.viewDetails') }}
           </MenuItem>
           <MenuItem :disabled="rowBusy || checkingUpdates" @click="checkUpdates">
@@ -374,11 +393,6 @@ async function removePlugin(): Promise<void> {
   align-items: center;
   gap: 12px;
   min-width: 0;
-}
-
-.plugin-actions__credit-identity :deep(.plugin-icon) {
-  border-color: transparent;
-  background: var(--color-fill-2);
 }
 
 .plugin-actions__credit-name {

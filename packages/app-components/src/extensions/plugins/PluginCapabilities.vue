@@ -127,10 +127,7 @@ function confirmReset(): void {
     </div>
     <template v-else>
       <section v-if="hasMcpServers" class="plugin-capabilities__group">
-        <h5 class="plugin-capabilities__group-title">
-          <span>{{ t('settings.plugins.mcp') }}</span>
-          <span class="plugin-capabilities__count">{{ capabilities?.mcpServers.length ?? 0 }}</span>
-        </h5>
+        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.mcp') }}</h5>
         <ul class="plugin-capabilities__list">
           <li v-for="server in capabilities?.mcpServers" :key="server.runtimeName" class="plugin-capabilities__item">
             <img
@@ -221,10 +218,7 @@ function confirmReset(): void {
         </ul>
       </section>
       <section v-if="hasSkills" class="plugin-capabilities__group">
-        <h5 class="plugin-capabilities__group-title">
-          <span>{{ t('settings.plugins.skills') }}</span>
-          <span class="plugin-capabilities__count">{{ capabilities?.skills.length ?? 0 }}</span>
-        </h5>
+        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.skills') }}</h5>
         <ul class="plugin-capabilities__list">
           <li v-for="skill in capabilities?.skills" :key="skill.name" class="plugin-capabilities__item">
             <div class="plugin-capabilities__icon plugin-capabilities__icon--default">
@@ -267,7 +261,7 @@ function confirmReset(): void {
 }
 
 .plugin-capabilities__group {
-  gap: 20px;
+  gap: 8px;
 }
 
 .plugin-capabilities__group-title,
@@ -277,20 +271,10 @@ function confirmReset(): void {
 }
 
 .plugin-capabilities__group-title {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
   line-height: 20px;
-}
-
-.plugin-capabilities__count {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
-  line-height: 18px;
 }
 
 .plugin-capabilities__list {
@@ -329,7 +313,7 @@ function confirmReset(): void {
   align-items: center;
   justify-content: center;
   border: var(--p-hairline) solid var(--color-line);
-  background: var(--color-fill-1);
+  background: transparent;
   color: var(--color-text-muted);
 }
 
