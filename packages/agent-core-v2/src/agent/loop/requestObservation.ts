@@ -180,11 +180,11 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   }
 
   noteModel(request: ResolvedRequestContext): void {
-    const { source, model } = request;
+    const { source, model, modelAlias } = request;
     if (source.type !== 'turn' || source.step === undefined) return;
     this.attribution.noteModel(this.scopeContext.agentId, source.turnId, source.step, {
       model: model.spec.name, provider: model.protocol, isKfc: isManagedKimiCodeBaseUrl(model.endpoint.baseUrl),
-    });
+    }, modelAlias);
   }
 
   recordAttempt(
