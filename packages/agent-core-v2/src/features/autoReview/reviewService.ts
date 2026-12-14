@@ -42,7 +42,6 @@ import {
   buildReviewMessages,
   extractAuthorization,
   sameAuthorization,
-  type ReviewCallDecision,
   type ReviewCallDecisions,
   type ReviewGitStatus,
   type ReviewText,
@@ -86,7 +85,6 @@ const EMPTY_ANCESTRY: AutoReviewAncestry = { authorization: [], callDecisions: {
 interface ReviewSnapshot {
   readonly history: readonly ContextMessage[];
   readonly authorization: readonly ReviewText[];
-  readonly callDecisions: Record<string, ReviewCallDecision>;
   readonly cwd: string;
   readonly messages: readonly Message[];
 }
@@ -174,14 +172,6 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         modelAlias = result.modelAlias;
         outcome = result.outcome;
         if (outcome.decision === 'failed') break;
-        if (this.states.get(autoReviewCallDecisionsKey) !== snapshot.callDecisions) {
-          outcome = {
-            decision: 'deny',
-            risk: 'medium',
-            reason: 'Parallel approval state changed during review.',
-          };
-          break;
-        }
         const history = this.loop.history();
         const changed = this.workspace.workDir !== snapshot.cwd
           || (history !== snapshot.history && !sameAuthorization(snapshot.authorization, this.authorizationOf(history)));
@@ -264,7 +254,6 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     const cwd = this.workspace.workDir;
     const projectInstructions = await abortable(this.sessionReview.projectInstructions(), signal);
     const gitStatus = await abortable(this.readGitStatus(cwd, context), signal);
-    const callDecisions = this.states.get(autoReviewCallDecisionsKey);
     const messages = buildReviewMessages(
       history,
       this.inheritedAuthorization(),
@@ -273,10 +262,10 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       cwd,
       context,
       this.bashParser,
-      { ...this.ancestry().callDecisions, ...callDecisions },
+      this.callDecisions(),
       gitStatus,
     );
-    return { history, authorization, callDecisions, cwd, messages };
+    return { history, authorization, cwd, messages };
   }
 
   private async readGitStatus(
