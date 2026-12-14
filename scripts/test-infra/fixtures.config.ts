@@ -12,7 +12,10 @@ export default defineConfig({
         ...project,
         test: {
           ...project.test,
-          include: ['test/tui/kimi-tui-startup.test.ts'],
+          include: [
+            'test/tui/kimi-tui-startup.test.ts',
+            ...(project.test.name === 'cli' ? ['test/cli/login.test.ts', 'test/cli/run-shell.test.ts'] : []),
+          ],
           setupFiles: [...project.test.setupFiles, resolve(import.meta.dirname, 'listeners.ts')],
         },
       })),

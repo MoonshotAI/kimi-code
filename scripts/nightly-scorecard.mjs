@@ -160,7 +160,7 @@ function percent(value) {
   return `${(value * 100).toFixed(1).replace(/\.0$/, '')}%`;
 }
 
-function headline({ nights, green, streak, cases, unstable, problems, execution }) {
+function headline({ nights, green, streak, cases, unstable, problems, execution, coverageFailures, missingHistory }) {
   const parts = [`近 ${nights} 晚全绿 ${green} 晚（目标 ${percent(GREEN_RATE_TARGET)}）`];
   if (streak > 0) parts.push(`已连红 ${streak} 晚`);
   if (execution?.complete === false) parts.push('常规 E2E 结果不完整，暂停计算当晚通过率');
@@ -169,6 +169,8 @@ function headline({ nights, green, streak, cases, unstable, problems, execution 
     return `${PLATFORMS[platform] ?? platform} ${percent(passed / counts.ran)}${execution ? `（${passed}/${counts.ran}）` : ''}`;
   }).join('、')}`);
   parts.push(`近 ${nights} 晚时红时绿的用例 ${unstable} 条`);
+  if (coverageFailures) parts.push(`插桩单测 ${coverageFailures} 条失败，见覆盖率对照`);
+  if (missingHistory) parts.push(`${missingHistory} 次历史记录缺失`);
   if (problems > 0) parts.push(`有 ${problems} 项数据没读全，见运行页摘要`);
   return `记分卡：${parts.join('；')}`;
 }
@@ -226,7 +228,12 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
     platform: 'all',
     run: { id: record.run.id, url: record.run.url, createdAt: record.run.createdAt },
     nights: nights.map(night => ({ id: night.run.id, sha: night.run.sha, createdAt: night.run.createdAt, green: night.missing === true ? null : greenNight(night) })),
-    headline: headline({ nights: known.length, green, streak, cases, unstable: window.unstable, problems: problems.length, execution }),
+    headline: headline({
+      nights: known.length, green, streak, cases, unstable: window.unstable, execution,
+      problems: problems.filter(problem => !/^前 \d+ 次定时运行里有 \d+ 次的记录没读到/.test(problem)).length,
+      missingHistory: nights.length - known.length,
+      coverageFailures: metrics.find(item => item.name === 'unit.coverage.tests_failed')?.value,
+    }),
     ...(execution && { execution }),
     problems,
     metrics,
@@ -250,7 +257,7 @@ function labelText(labels) {
 }
 
 export function scorecardMarkdown(card) {
-  const headlineNames = new Set(['nightly.jobs.ran', 'nightly.jobs.failed', 'nightly.green', 'nightly.green_nights', 'nightly.green_rate', 'nightly.red_streak', 'e2e.cases.ran', 'e2e.cases.failed', 'e2e.cases.pass_rate', 'e2e.repeat.cases.ran', 'e2e.repeat.cases.failed', 'e2e.cases.unstable', 'e2e.cases.unstable_rate', 'nightly.failures', 'unit.files.ran', 'unit.tests.ran', 'unit.tests.failed']);
+  const headlineNames = new Set(['nightly.jobs.ran', 'nightly.jobs.failed', 'nightly.green', 'nightly.green_nights', 'nightly.green_rate', 'nightly.red_streak', 'e2e.cases.ran', 'e2e.cases.failed', 'e2e.cases.pass_rate', 'e2e.repeat.cases.ran', 'e2e.repeat.cases.failed', 'e2e.cases.unstable', 'e2e.cases.unstable_rate', 'nightly.failures', 'unit.files.ran', 'unit.tests.ran', 'unit.tests.failed', 'unit.coverage.tests_ran', 'unit.coverage.tests_failed']);
   const own = card.metrics.filter(entry => headlineNames.has(entry.name));
   const others = card.metrics.filter(entry => !headlineNames.has(entry.name) && !COVERAGE_METRICS.has(entry.name));
   const counts = new Map();
