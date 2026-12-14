@@ -1743,7 +1743,7 @@ const {
   parked: browserChatLayerHandOff.parked,
   layout: floatingChatLayout,
   resolveArea: activeBrowserViewport,
-  title: computed(() => sessionViews.activeSessionTitle || ''),
+  title: computed(() => activeSessionTitle.value || ''),
   sessionId: computed(() => activeSessionId.value ?? ''),
   session: floatingChatSession.session,
   running: computed(() => Boolean(working.value)),
@@ -2882,7 +2882,7 @@ function openPr(url: string): void {
       <template #floating>
         <FloatingChatChrome
           :state="floatingChatLayout.state"
-          :title="sessionViews.activeSessionTitle || t('layout.floatingChatAria')"
+          :title="activeSessionTitle || t('layout.floatingChatAria')"
           :session="floatingChatSession.session.value"
           :running="Boolean(working)"
           :handles="floatingChatResizeHandles"
@@ -2940,7 +2940,7 @@ function openPr(url: string): void {
       :can-open-term="canOpenTermTab"
       :can-open-browser="canOpenBrowserTab"
       :browser-occluded="browserOccluded"
-      :chat-title="sessionViews.activeSessionTitle || t('layout.floatingChatAria')"
+      :chat-title="activeSessionTitle || t('layout.floatingChatAria')"
       @open-browser-settings="openBrowserSettings"
       :on-quote-action="handleQuoteAction"
       @mouseup="onPreviewQuoteMouseup"

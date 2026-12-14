@@ -2,7 +2,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core';
 import type { SessionMenuAction } from '@moonshot-ai/app-components';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useSessionViews } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { sessionListStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
 import type { useKimiWebClient } from '@moonshot-ai/app-client/client';
@@ -28,7 +28,7 @@ export function useFloatingChatSession(client: Client) {
     if (!id) return null;
     const open = client.sessions.value.find((s) => s.id === id);
     const unread = sessionViewsStore().unreadBySession[id] ?? false;
-    if (open !== undefined) return { id, title: open.title, pinned: sessionViewsStore().activeSessionPinned, unread, stateTag: 'open' };
+    if (open !== undefined) return { id, title: open.title, pinned: useSessionViews().activeSessionPinned.value, unread, stateTag: 'open' };
     const done = sessionListStore().doneSessions.find((s) => s.id === id);
     return done === undefined ? null : { id, title: done.title, pinned: false, unread, stateTag: 'done' };
   });
