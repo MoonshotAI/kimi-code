@@ -105,7 +105,12 @@ export class LayoutExtras {
 	/** Replaces the flex item style with a legacy stack entry, which components may change while they render. */
 	sizing: StackSizing | undefined = undefined;
 	host: DocumentHost | undefined = undefined;
-	/** Laid out and measured again on every frame, because nothing reports when its layout changes. */
+	/**
+	 * Laid out again on every frame and never keeps a measurement, because nothing reports when its layout changes.
+	 * Only the elements a bridge projects legacy components onto are volatile, and the bridge puts them only under one
+	 * another or the document root, which layoutDocument places without measuring it, so no measurement it caches on
+	 * another element reads one.
+	 */
 	volatile = false;
 	/**
 	 * A leaf that cannot report when its measurements change: an AnsiComponentElement that a bridge did not project, or
@@ -115,14 +120,8 @@ export class LayoutExtras {
 	polled = false;
 	/** Whether a descendant may be polled; set when one is inserted, and cleared by the layout that finds none. */
 	containsPolled = false;
-	/**
-	 * The layout pass that measured the cached natural height from a volatile element, and the only pass it holds
-	 * in; 0 when it read none and holds until something inside changes.
-	 */
-	naturalHeightPass = 0;
 	intrinsicWidthAt = NOT_MEASURED;
 	intrinsicWidth = 0;
-	intrinsicWidthPass = 0;
 }
 
 const HIDDEN = 1;

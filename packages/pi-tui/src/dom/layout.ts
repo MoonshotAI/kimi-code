@@ -66,21 +66,6 @@ export function intersect(a: Rect, b: Rect): Rect {
 	return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
 }
 
-let pass = 0;
-let passUnderWay = false;
-let volatileReads = 0;
-
-function inPass<T>(layout: () => T): T {
-	if (passUnderWay) return layout();
-	passUnderWay = true;
-	pass++;
-	try {
-		return layout();
-	} finally {
-		passUnderWay = false;
-	}
-}
-
 /**
  * Lays out the elements that changed since the last layout, and those that cannot say whether they changed. Polled
  * leaves are measured again first, unless `pollLeaves` is false because nothing they show can have changed since the
@@ -92,29 +77,25 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 		clearLayout(root);
 		return;
 	}
-	inDocumentFrame(document[textSweepSymbol], () =>
-		inPass(() => {
-			if (pollLeaves) poll(root);
-			placeOrForget(root, 0, 0, columns, rows);
-		}),
-	);
+	inDocumentFrame(document[textSweepSymbol], () => {
+		if (pollLeaves) poll(root);
+		placeOrForget(root, 0, 0, columns, rows);
+	});
 }
 
 export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {
-	return inPass(() => {
-		poll(element);
-		const node = element[layoutSymbol];
-		const placed = node.rect;
-		const ownWidth = columnChildWidth(element, width);
-		const height = flowHeight(element, ownWidth, styleSizing(element, "column"));
-		try {
-			placeOrForget(element, 0, 0, ownWidth, height);
-			return use({ x: 0, y: 0, width: ownWidth, height });
-		} finally {
-			if (placed === EMPTY_RECT || (placed.width === ownWidth && placed.height === height)) node.rect = placed;
-			else placeOrForget(element, placed.x, placed.y, placed.width, placed.height);
-		}
-	});
+	poll(element);
+	const node = element[layoutSymbol];
+	const placed = node.rect;
+	const ownWidth = columnChildWidth(element, width);
+	const height = flowHeight(element, ownWidth, styleSizing(element, "column"));
+	try {
+		placeOrForget(element, 0, 0, ownWidth, height);
+		return use({ x: 0, y: 0, width: ownWidth, height });
+	} finally {
+		if (placed === EMPTY_RECT || (placed.width === ownWidth && placed.height === height)) node.rect = placed;
+		else placeOrForget(element, placed.x, placed.y, placed.width, placed.height);
+	}
 }
 
 /** Where the box puts its children, from the box's own place on screen and the part of it that shows. */
@@ -251,28 +232,13 @@ function planRow(style: BoxStyle, children: readonly Element[], width: number, h
 function naturalHeight(element: Element, width: number): number {
 	const node = element[layoutSymbol];
 	if (node.style.height !== undefined) return node.style.height;
-	const { extras } = node;
-	const cachedIn = extras ? extras.naturalHeightPass : 0;
-	if (node.naturalHeightAt === width && (cachedIn === 0 || cachedIn === pass)) {
-		if (cachedIn !== 0) volatileReads++;
-		return node.naturalHeight;
-	}
-	const reads = volatileReads;
+	if (node.naturalHeightAt === width) return node.naturalHeight;
 	const height = measureNaturalHeight(element, width);
-	if (isVolatile(node)) {
-		volatileReads++;
-	} else {
+	if (!isVolatile(node)) {
 		node.naturalHeightAt = width;
 		node.naturalHeight = height;
-		const measuredIn = volatileReads === reads ? 0 : pass;
-		if (measuredIn !== 0 || node.extras) ensureExtras(node).naturalHeightPass = measuredIn;
 	}
 	return height;
-}
-
-function sizedFromVolatile(node: LayoutNode): boolean {
-	const { extras } = node;
-	return extras !== null && (extras.naturalHeightPass === pass || extras.intrinsicWidthPass === pass);
 }
 
 function measureNaturalHeight(element: Element, width: number): number {
@@ -295,22 +261,12 @@ function intrinsicWidth(element: Element, width: number): number {
 	const node = element[layoutSymbol];
 	if (node.style.width !== undefined) return node.style.width;
 	const cached = node.extras;
-	if (cached && cached.intrinsicWidthAt === width) {
-		const cachedIn = cached.intrinsicWidthPass;
-		if (cachedIn === 0 || cachedIn === pass) {
-			if (cachedIn !== 0) volatileReads++;
-			return cached.intrinsicWidth;
-		}
-	}
-	const reads = volatileReads;
+	if (cached && cached.intrinsicWidthAt === width) return cached.intrinsicWidth;
 	const measured = measureIntrinsicWidth(element, width);
-	if (isVolatile(node)) {
-		volatileReads++;
-	} else {
+	if (!isVolatile(node)) {
 		const extras = ensureExtras(node);
 		extras.intrinsicWidthAt = width;
 		extras.intrinsicWidth = measured;
-		extras.intrinsicWidthPass = volatileReads === reads ? 0 : pass;
 	}
 	return measured;
 }
@@ -401,15 +357,15 @@ function forgetLayout(element: Element): void {
 
 /**
  * Places the element in its parent and lays out whatever changed inside it. Returns whether it has to be laid out
- * again on the next frame, because its size, its layout or something inside it comes from an element that cannot
- * say when it changes.
+ * again on the next frame: it, or an element it placed inside it, is volatile, or something in it changed while it
+ * was laid out.
  */
 function placeElement(element: Element, x: number, y: number, width: number, height: number): boolean {
 	const node = element[layoutSymbol];
 	const placed = node.rect;
 	if (!node.dirty && placed !== EMPTY_RECT && placed.width === width && placed.height === height) {
 		if (placed.x !== x || placed.y !== y) node.rect = new PlacedRect(x, y, width, height);
-		return sizedFromVolatile(node);
+		return false;
 	}
 	const from = node.firstDirtyChild;
 	node.rect = new PlacedRect(x, y, width, height);
@@ -421,7 +377,7 @@ function placeElement(element: Element, x: number, y: number, width: number, hei
 	} else {
 		canvasHooksOf(element)?.beforeLayout?.(node.rect);
 	}
-	if (!isVolatile(node) && !sizedFromVolatile(node) && node.firstDirtyChild === NO_DIRTY_CHILD) {
+	if (!isVolatile(node) && node.firstDirtyChild === NO_DIRTY_CHILD) {
 		return node.dirty;
 	}
 	node.dirty = true;
