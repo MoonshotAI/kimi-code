@@ -125,7 +125,7 @@ import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
 import { useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
-import { useDeviceFs } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
@@ -218,10 +218,23 @@ onUnmounted(observeDesktopFailureToasts(client.notify, t));
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
-const { visibleWorkspace, activeWorkspaceId } = storeToRefs(workspaces);
+const {
+  activeWorkspaceId,
+  visibleWorkspace,
+  activePanelRoot,
+  isLocalWorkspace,
+  defaultCreateHostId,
+  removeWorkspaceMessage,
+} = useWorkspaceViews();
 const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
-const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
-  storeToRefs(sessionViews);
+const {
+  mobileWorkspaceGroups,
+  pinnedSessions,
+  attentionBySession,
+  attentionByWorkspace,
+  activeLastTurnReason,
+  activeSessionTitle,
+} = useSessionViews();
 const { models, activeModels } = storeToRefs(modelsStore());
 const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmStore());
 const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
@@ -270,6 +283,8 @@ const {
   loadMoreFlatSessions,
   createWorkspace,
   saveWorkspace,
+  openNewSessionDraft,
+  openMostRecentWorkspaceByRoot,
   getUsage,
 } = client;
 watchStartupMilestones(initialized, bootStage);
@@ -286,7 +301,7 @@ const terminalEverOpened = ref(terminalOpen.value);
 watch(terminalOpen, (isOpen) => {
   if (isOpen) terminalEverOpened.value = true;
 });
-const terminalCwd = computed(() => workspaces.activePanelRoot);
+const terminalCwd = computed(() => activePanelRoot.value);
 function terminalBucketKey(sessionId: string, workspaceId: string | null): string {
   return sessionId === '' ? nativeTerminalDraftKey(workspaceId) : sessionId;
 }
@@ -338,7 +353,7 @@ function togglePinFromHeader(id: string): void {
     questionCount: client.questions.value.length,
     approvalCount: client.pendingApprovals.value.length,
     pendingInteraction: session?.pendingInteraction,
-    lastTurnReason: sessionViews.activeLastTurnReason ?? undefined,
+    lastTurnReason: activeLastTurnReason.value ?? undefined,
   });
 });
 
@@ -555,7 +570,7 @@ const openInService: OpenInService = {
 provide(OpenInServiceKey, openInService);
 
 async function openWorkspaceInDefaultApp(): Promise<void> {
-  const root = workspaces.activePanelRoot;
+  const root = activePanelRoot.value;
   if (!root) return;
   const apps = await openInService.catalog();
   const target = resolveOpenInTarget(
@@ -1110,7 +1125,7 @@ const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
 const localPagesCapability = createLocalPagesCapability(() => getLocalFileBrowserBridge()?.browserLocalPagesAllowed() ?? Promise.resolve(false));
 const localHtmlOpener = createLocalHtmlOpener({
   bridge: getLocalFileBrowserBridge(),
-  enabled: () => canOpenBrowserTab.value && workspaces.isLocalWorkspace,
+  enabled: () => canOpenBrowserTab.value && isLocalWorkspace.value,
   context: () => ({ sessionId: client.activeSessionId.value, workspaceId: client.activeWorkspaceId.value }),
   draftPromotion: () => client.getDraftPromotion(),
   interactionVersion: () => panel.panelInteractionVersion.value,
@@ -1913,7 +1928,7 @@ async function confirmDeleteWorkspace(id: string): Promise<void> {
     .map((s) => s.id);
   const confirmed = await confirm({
     title: t('sidebar.removeWorkspace'),
-    message: workspaces.removeWorkspaceMessage(id, t),
+    message: removeWorkspaceMessage(id, t),
     confirmLabel: t('workspace.removeAction'),
     variant: 'danger',
     action: async () => {
@@ -2590,7 +2605,7 @@ const {
 } = useWorkspaceFolderPicker();
 
 function requestWorkspaceDialog(hostId?: string): void {
-  workspaceDialog.value = { mode: 'create', dirs: [], hostId: hostId ?? workspaces.defaultCreateHostId() };
+  workspaceDialog.value = { mode: 'create', dirs: [], hostId: hostId ?? defaultCreateHostId() };
 }
 
 function openWorkspaceEditor(ws: WorkspaceView): void {
@@ -2677,7 +2692,7 @@ async function openWorkspaceByRoot(root: string, newChat = false): Promise<void>
     handleCloseAddWorkspace();
     await nextTick();
   }
-  const existing = workspaces.openMostRecentWorkspaceByRoot(root, newChat);
+  const existing = openMostRecentWorkspaceByRoot(root, newChat);
   if (existing) {
     if (newChat) focusComposerAfterDraft();
     return;
@@ -2719,7 +2734,7 @@ function setFontScaleFromSettings(
 }
 
 function handleCreateSession(): void {
-  if (workspaces.openNewSessionDraft()) focusComposerAfterDraft();
+  if (openNewSessionDraft()) focusComposerAfterDraft();
 }
 
 function handleCreateSessionInWorkspace(workspaceId: string): void {
@@ -2815,7 +2830,7 @@ function openPr(url: string): void {
     <MobileTopBar
       v-else
       :workspace="visibleWorkspace"
-      :session-title="sessionViews.activeSessionTitle"
+      :session-title="activeSessionTitle"
       :status="activeDisplayStatus"
       @open-switcher="showMobileSwitcher = true"
       @open-settings="runShortcutAction('openSettings', 'button')"

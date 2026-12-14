@@ -25,6 +25,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '@moonshot-ai/app-client/contracts';
@@ -75,14 +76,18 @@ const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 
-const allGroups = computed(() => sessionViews.workspaceGroups);
-const groups = computed(() => sessionViews.unpinnedWorkspaceGroups);
-const pinnedWorkspaceGroups = computed(() => sessionViews.pinnedWorkspaceGroups);
-const pinnedSessions = computed(() => sessionViews.pinnedSessions);
+const {
+  workspaceGroups: allGroups,
+  unpinnedWorkspaceGroups: groups,
+  pinnedWorkspaceGroups,
+  pinnedSessions,
+  pinnedEntries: viewPinnedEntries,
+  pendingBySession,
+} = useSessionViews();
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
 const pinnedWorkspaceIdsSet = computed(() => new Set(pinnedWorkspaceIds.value));
 const pinnedEntries = computed<PinnedEntry[]>(() => {
-  if (sessionViews.pinnedEntries) return sessionViews.pinnedEntries;
+  if (viewPinnedEntries.value) return viewPinnedEntries.value;
   return [
     ...pinnedWorkspaceGroups.value.map((group) => ({
       key: pinnedWorkspaceKey(group.workspace.id),
@@ -96,9 +101,8 @@ const pinnedEntries = computed<PinnedEntry[]>(() => {
     })),
   ];
 });
-const pendingBySession = computed(() => sessionViews.pendingBySession);
 const unreadBySession = computed(() => sessionViews.unreadBySession);
-const activeWorkspaceId = computed(() => workspaces.activeWorkspaceId);
+const { activeWorkspaceId } = useWorkspaceViews();
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
 const flatSessions = computed(() => {
