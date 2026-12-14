@@ -366,6 +366,7 @@ onBeforeUnmount(() => {
 .conversation-toc.expanded::before {
   content: '';
   position: absolute;
+  z-index: -1;
   top: 50%;
   left: 0;
   width: calc(100% + var(--space-1));
