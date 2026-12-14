@@ -250,13 +250,13 @@ describe('ChatPane in debug mode', () => {
     expect(isTraceEnabled()).toBe(false);
   });
 
-  it('shows the model and request id of each step below its metrics', async () => {
+  it('shows the provider, model and request id of each step below its metrics', async () => {
     const pane = mountStream();
 
     await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(2));
     const [metrics, identity] = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
     expect(metrics).toBe('TTFT 420ms · 100.0 tok/s · in 2k (cache 40%) · out 300 · tool_calls');
-    expect(identity).toBe('kimi-k3 · req_example_1');
+    expect(identity).toBe('kimi/kimi-k3 · req_example_1');
     expect(pane.querySelector('.request-debug')?.getAttribute('title')).toMatch(
       /^provider kimi\nmodel kimi-k3\nrequest_id req_example_1\n/,
     );
