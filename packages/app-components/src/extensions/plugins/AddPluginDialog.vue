@@ -27,6 +27,22 @@ const failure = computed(() =>
   describeCustomPluginInstallError(state.rowErrors[CUSTOM_INSTALL_ROW_ID], source.value, t),
 );
 
+watch(
+  () => props.open,
+  (open) => {
+    if (open) return;
+    source.value = '';
+    dragOver.value = false;
+    state.rowErrors[CUSTOM_INSTALL_ROW_ID] = undefined;
+  },
+);
+
+watch(source, () => {
+  if (state.rowErrors[CUSTOM_INSTALL_ROW_ID] !== undefined) {
+    state.rowErrors[CUSTOM_INSTALL_ROW_ID] = undefined;
+  }
+});
+
 watch(() => [props.open, state.rowErrors[CUSTOM_INSTALL_ROW_ID]], () => {
   detailsOpen.value = false;
 });

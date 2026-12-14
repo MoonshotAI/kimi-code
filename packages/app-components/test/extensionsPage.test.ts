@@ -1228,6 +1228,30 @@ describe('ExtensionsView', () => {
     expect(dialog.querySelector('.pp-error-details')).toBeNull();
   });
 
+  it('resets custom install input and error after the modal is closed and reopened', async () => {
+    await mountPanel();
+    await openAddPluginDialog();
+    await settle();
+    const input = customDialog()!.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'bad');
+    customDialog()!.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+    expect(customDialog()?.querySelector('[role="alert"]')).not.toBeNull();
+
+    [...customDialog()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Cancel')!
+      .click();
+    await settle();
+
+    await openAddPluginDialog();
+    await settle();
+    expect(customDialog()?.querySelector<HTMLInputElement>('input')?.value).toBe('');
+    expect(customDialog()?.querySelector('[role="alert"]')).toBeNull();
+    expect(customDialog()?.querySelector('.pp-custom-hint')).not.toBeNull();
+  });
+
   it.each([
     {
       label: 'remote missing manifest',
