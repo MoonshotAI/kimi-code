@@ -55,7 +55,7 @@ workspace_node_modules=(
   "pkg_server-e2e:/workspace/kimi-code/packages/klient/node_modules"
   "pkg_migration-legacy:/workspace/kimi-code/packages/migration-legacy/node_modules"
   "pkg_node-sdk:/workspace/kimi-code/packages/node-sdk/node_modules"
-  "pkg_oauth:/workspace/kimi-code/packages/oauth/node_modules"
+  "pkg_account:/workspace/kimi-code/packages/account/node_modules"
   "pkg_protocol:/workspace/kimi-code/packages/protocol/node_modules"
   "pkg_services:/workspace/kimi-code/packages/services/node_modules"
   "pkg_telemetry:/workspace/kimi-code/packages/telemetry/node_modules"
