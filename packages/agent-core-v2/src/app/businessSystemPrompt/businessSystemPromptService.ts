@@ -6,13 +6,11 @@ import {
 } from '@moonshot-ai/kimi-code-oauth';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IOAuthService } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { kimiRegionEnv } from '#/app/region/regionService';
-import { LifecycleScope } from '#/app/scopes';
 import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -267,11 +265,3 @@ function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>
     signal.removeEventListener('abort', onAbort);
   });
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IBusinessSystemPromptService,
-  BusinessSystemPromptService,
-  ScopeActivation.OnScopeCreated,
-  'businessSystemPrompt',
-);

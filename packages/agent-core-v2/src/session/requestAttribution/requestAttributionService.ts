@@ -1,6 +1,4 @@
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
 import type { RequestModel, TurnModelStep } from '#/agent/loop/turnOps';
 
 import {
@@ -89,11 +87,3 @@ export class SessionRequestAttributionService
     return Array.from(turn.steps.values()).flatMap(step => [step.request, ...step.subagents]);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionRequestAttributionService,
-  SessionRequestAttributionService,
-  ScopeActivation.OnScopeCreated,
-  'requestAttribution',
-);

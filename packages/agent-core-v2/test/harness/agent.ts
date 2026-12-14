@@ -1,84 +1,218 @@
 import { EventEmitter } from 'node:events';
-import { appendContext } from '../agent/contextMemory/stubs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
+import { appendContext } from '../agent/contextMemory/stubs';
 
 import { createControlledPromise } from '@antfu/utils';
 import { expect, vi } from 'vitest';
 
-import { toDisposable } from '#/_base/di/lifecycle';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import type { InstantiationService } from '#/_base/di/instantiationService';
-import type { IAgentScopeHandle } from '#/_base/di/scope';
-import type { AgentContext } from '#/agent/agentContext/agentContext';
-import { drainLogCloses } from '#/_base/log/logService';
-import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
-import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
-import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
-import { IFeatureManager } from '#/app/feature/featureManager';
-import { IFlagService } from '#/app/flag/flag';
-import { ISessionNotify } from '#/features/notify/sessionNotify';
-import { notifyUserAvailable } from '#/features/notify/notifyUserAvailability';
-import { getConfigSectionContributions } from '#/app/config/configSectionContributions';
-import { applySectionEnv } from '#/app/config/configService';
+import { toDisposable } from '#/_base/di/lifecycle';
 import { Emitter, Event, type IWaitUntil } from '#/_base/event';
-import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import type { LogContext, LogLevel } from '#/_base/log/log';
+import { ILogOptions } from '#/_base/log/logConfig';
+import { drainLogCloses } from '#/_base/log/logService';
 import type { Promisable, PromisifyMethods } from '#/_base/utils/types';
-import type { AgentTaskInfo } from '#/agent/task/task';
+import type { AgentContext } from '#/agent/agentContext/agentContext';
+import { type AgentModelInstanceOf } from '#/agent/agentContext/agentSpace';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
-import { ProjectStateService } from '#/project/state/projectStateService';
-import { IHostEnvironment, type PathClass } from '#/os/interface/hostEnvironment';
-import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
-import '#/features/reminder/reminderFeature';
-import { BUILTIN_REPLAYABLE_STATE_KEYS } from '../state/builtinReplayableKeys';
-import type { ContextMessage, AgentContextData } from '#/agent/contextMemory/types';
-import { IAgentCronService } from '#/features/cron/cronService';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { IAgentGoalService } from '#/features/goal/goalService';
-import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
-import { GoalDeadlineSchedulerService } from '#/features/goal/goalDeadlineSchedulerService';
-import { IManagedPolicyOptions } from '#/app/managedPolicy/managedPolicy';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
-import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
-import { McpConnectionManager } from '#/mcpCore/connection-manager';
-import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
-import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
-import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
-import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
-import { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogData';
+import { type AgentCommandInfo, IAgentCommandService } from '#/agent/command/agentCommand';
+import type { AgentContextData, ContextMessage } from '#/agent/contextMemory/types';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import type {
+    LoopNotifyMessage,
+    PromptLaunchResult,
+    PromptPayload,
+    SteerResult,
+} from '#/agent/loop/loop';
+import { TurnPrompt } from '#/agent/loop/turnOps';
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import { IAgentPlanService, type PlanData } from '#/features/plan/plan';
+import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
+import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
 import {
-  IAgentProfileService,
-  type AgentConfigData,
-  type ProfileSetModelResult,
+    IAgentProfileService,
+    type AgentConfigData,
+    type ProfileSetModelResult,
 } from '#/agent/profile/profile';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import type {
-  LoopNotifyMessage,
-  PromptLaunchResult,
-  PromptPayload,
-  SteerResult,
-} from '#/agent/loop/loop';
-import type { AgentCommandInfo } from '#/agent/command/agentCommand';
-import { IAgentCommandService } from '#/agent/command/agentCommand';
-import type { CreateGoalInput, GoalSnapshot, GoalToolResult } from '#/features/goal/types';
-import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { RunShellCommandInput, RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
-import type { SwarmModeTrigger } from '#/features/swarm/agent/swarm';
-import type { UserToolRegistration } from '#/agent/userTool/userTool';
-import type { ActivatePluginCommandPayload } from '#/agent/pluginCommand/pluginCommand';
-import { IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
-import type {
-  ToolInfo,
-  ExecutableTool,
-  ExecutableToolOutput as ToolOutput,
-  ExecutableToolResult,
-} from '#/tool/toolContract';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { AgentStateService } from '#/agent/state/agentStateService';
+import type { AgentTaskInfo } from '#/agent/task/task';
+import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';
+import { IAgentConversationUndoService } from '#/agent/undo/undo';
+import type { UserToolRegistration } from '#/agent/userTool/userTool';
+import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import type { EnvironmentDisclosureSnapshot } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { createDefaultScopedServices } from '#/app/composition/defaultComposition';
+import { getConfigSectionContributions } from '#/app/config/configSectionContributions';
+import { applySectionEnv } from '#/app/config/configService';
+import { EVENT2_REGISTRY, event2FromRecord } from '#/app/event/event2';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
+import { IFeatureManager } from '#/app/feature/featureManager';
+import { IFlagService } from '#/app/flag/flag';
+import { IManagedPolicyOptions } from '#/app/managedPolicy/managedPolicy';
+import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
+import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { noopTelemetryService, type TelemetryContextPatch } from '#/app/telemetry/telemetry';
+import type { EnvironmentLease } from '#/environment/environment';
+import { LocalEnvironment } from '#/environment/localEnvironment';
+import { IAgentCronService } from '#/features/cron/cronService';
+import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
+import { GoalDeadlineSchedulerService } from '#/features/goal/goalDeadlineSchedulerService';
+import { IAgentGoalService } from '#/features/goal/goalService';
+import type { CreateGoalInput, GoalSnapshot, GoalToolResult } from '#/features/goal/types';
+import type { ApprovalRequest, ApprovalResponse } from '#/features/interaction/approval';
+import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
+import { notifyUserAvailable } from '#/features/notify/notifyUserAvailability';
+import { ISessionNotify } from '#/features/notify/sessionNotify';
+import { IAgentPlanService, type PlanData } from '#/features/plan/plan';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
+import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
+import { IModelOAuthTokens } from '#/features/providerCatalog/catalog/model/model-oauth';
+import {
+    type ProviderConfig,
+    type ProvidersSection,
+} from '#/features/providerCatalog/catalog/provider/provider';
+import {
+    DEFAULT_MODEL_SECTION,
+    DEFAULT_PROVIDER_SECTION,
+    MODELS_SECTION,
+    PROVIDERS_SECTION,
+} from '#/features/providerCatalog/config/configSection';
+import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { summarizeSkill, type SkillCatalog } from '#/features/skill/catalog/types';
+import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+import { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogData';
+import { type PromptWithSkillsInput, type PromptWithSkillsResult, type SkillActivationInput } from '#/features/skill/skill';
+import { IAgentSkillService } from '#/features/skill/skillService';
+import type { SwarmModeTrigger } from '#/features/swarm/agent/swarm';
+import { ISessionSwarmService } from '#/features/swarm/session/sessionSwarm';
+import { type TodoItem } from '#/features/todo/todoItem';
+import { IAgentTodoService } from '#/features/todo/todoService';
+import { type AgentLLMRequestSource, type UsageStatus } from '#/features/usage/agent/usage';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
+import { interactions } from '#/human/interaction/facade';
+import {
+    INTERACTION_TAG_SESSION_ID,
+    type Interaction,
+    type InteractionKind,
+} from '#/human/interaction/interaction';
+import {
+    AgentExternalHooksService,
+    AgentFullCompactionService,
+    AgentPermissionGate,
+    AgentPermissionRulesService,
+    AgentProfileService,
+    AgentSwarmService,
+    AgentTaskHistoryService,
+    AgentTaskOutputService,
+    AgentTaskRequestService,
+    AgentUserToolService,
+    BlobStoreService,
+    bootstrapSeed,
+    createAppScope,
+    FileStorageService,
+    IAgentExternalHooksService,
+    IAgentFullCompactionService,
+    IAgentLoopService,
+    IAgentPermissionGate,
+    IAgentPermissionModeService,
+    IAgentPermissionRulesService,
+    IAgentScopeContext,
+    IAgentShellCommandService,
+    IAgentSwarmService,
+    IAgentTaskHistoryService,
+    IAgentTaskOutputService,
+    IAgentTaskService,
+    IAgentToolActivationService,
+    IAgentToolRegistryService,
+    IAgentUserToolService,
+    IAppendLogStore,
+    IAppStateService,
+    IBlobStore,
+    IBootstrapService,
+    IConfigService,
+    IExternalHooksRunnerService,
+    IFileSystemStorageService,
+    IHostFileSystem,
+    IHostProcessService,
+    ILogService,
+    InMemorySessionLockService,
+    InMemoryStorageService,
+    IProjectPermissionRulesService,
+    IProjectStateService,
+    IProjectTrust,
+    ISessionBtwService,
+    ISessionContext,
+    ISessionLockService,
+    ISessionMetadata,
+    ISessionRunGate,
+    ISessionTokenCountingService,
+    ISessionUsageService,
+    ISessionWorkdir,
+    ISessionWorkspaceContext,
+    ITelemetryService,
+    LifecycleScope,
+    makeAgentScopeContext,
+    resolveBootstrapOptions,
+    SessionWorkspaceContextService,
+    SyncDescriptor,
+    WIRE_MIN_READER_VERSION,
+    WIRE_PROTOCOL_VERSION,
+    type IDisposable,
+    type Scope,
+    type ScopeSeed,
+    type ServiceIdentifier
+} from '#/index';
+import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { IHostEnvironment, type PathClass } from '#/os/interface/hostEnvironment';
+import type { IHostProcess } from '#/os/interface/hostProcess';
+import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
+import {
+    type SessionCreatedEvent,
+    type SessionWillCloseEvent,
+} from '#/project/sessionLifecycle/sessionLifecycle';
+import { ProjectStateService } from '#/project/state/projectStateService';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
+import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
+import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
+import { ISessionStateService } from '#/session/state/sessionState';
+import type { PathAccessOperation } from '#/session/workspaceContext/workspaceContext';
+import { workspaceContextAdditionalDirsKey } from '#/session/workspaceContext/workspaceContextService';
+import { type AgentModelDefinition } from '#/state/agentModel';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import { EventDispatcherService } from '#/state/eventDispatcherService';
+import type { StateKey } from '#/state/state';
+import type {
+    ExecutableTool,
+    ExecutableToolResult,
+    ToolInfo,
+    ExecutableToolOutput as ToolOutput,
+} from '#/tool/toolContract';
+import { sliceMainRecordsForFork, type PendingMainWork } from '#/wire/forkTurnSlice';
+import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { flattenChain } from '#/wire/tree/fork';
+import { IWireService } from '#/wire/wire';
+import { WireService } from '#/wire/wireService';
+import {
+    type ContentPart,
+    type Message as KosongMessage,
+    type ToolDescription as KosongTool
+} from '@moonshot-ai/core/llm/message';
+import { type ModelCapability } from '@moonshot-ai/core/llm/request';
+import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { BUILTIN_REPLAYABLE_STATE_KEYS } from '../state/builtinReplayableKeys';
+import { stubSessionRunGate } from '../stubs';
 
 type EmptyPayload = {};
 type CreateGoalPayload = CreateGoalInput;
@@ -102,184 +236,41 @@ interface SetThinkingPayload { readonly level: string }
 interface StopTaskPayload { readonly taskId: string; readonly reason?: string }
 interface UndoHistoryPayload { readonly count: number }
 interface UnregisterToolPayload { readonly name: string }
-import { type AgentLLMRequestSource, type UsageStatus } from '#/features/usage/agent/usage';
-import { type PromptWithSkillsInput, type PromptWithSkillsResult, type SkillActivationInput } from '#/features/skill/skill';
-import { IAgentSkillService } from '#/features/skill/skillService';
-import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
-import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import type { EnvironmentBinding, EnvironmentLease } from '#/environment/environment';
-import { LocalEnvironment } from '#/environment/localEnvironment';
-import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
-import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
-import { IAgentStateService } from '#/agent/state/agentState';
-import { AgentStateService } from '#/agent/state/agentStateService';
-import { ISessionStateService } from '#/session/state/sessionState';
-import { workspaceContextAdditionalDirsKey } from '#/session/workspaceContext/workspaceContextService';
-import type { StateKey } from '#/state/state';
-import { IEventDispatcher } from '#/state/eventDispatcher';
-import { EventDispatcherService } from '#/state/eventDispatcherService';
-import { EVENT2_REGISTRY, event2FromRecord } from '#/app/event/event2';
-import { summarizeSkill, type SkillCatalog } from '#/features/skill/catalog/types';
-import { type ModelCapability, type ThinkingEffort } from '@moonshot-ai/core/llm/request';
-import {
-  isToolCall,
-  isToolCallPart,
-  type ContentPart,
-  type Message as KosongMessage,
-  type ToolDescription as KosongTool,
-} from '@moonshot-ai/core/llm/message';
-import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { type AgentModelDefinition } from '#/state/agentModel';
-import { type AgentModelInstanceOf } from '#/agent/agentContext/agentSpace';
-import { IAgentTodoService } from '#/features/todo/todoService';
-import { type TodoItem } from '#/features/todo/todoItem';
-import type { ILogger, LogContext, LogLevel } from '#/_base/log/log';
-import { ILogOptions } from '#/_base/log/logConfig';
-import {
-  WIRE_MIN_READER_VERSION,
-  WIRE_PROTOCOL_VERSION,
-  AgentTaskRequestService,
-  AgentTaskHistoryService,
-  IAgentTaskHistoryService,
-  AgentTaskOutputService,
-  IAgentTaskOutputService,
-  AgentExternalHooksService,
-  FileStorageService,
-  InMemoryStorageService,
-  InMemorySessionLockService,
-  ISessionLockService,
-  ISessionRunGate,
-  AgentFullCompactionService,
-  IAppendLogStore,
-  IFileSystemStorageService,
-  ISessionMetadata,
-  IAgentTaskService,
-  IBlobStore,
-  BlobStoreService,
-  IBootstrapService,
-  IConfigService,
-  IAgentLoopService,
-  IAgentExternalHooksService,
-  IExternalHooksRunnerService,
-  IAgentFullCompactionService,
-  ILogService,
-  IAgentPermissionGate,
-  IAgentPermissionModeService,
-  IAgentPermissionRulesService,
-  IProjectPermissionRulesService,
-  IHostFileSystem,
-  IHostProcessService,
-  ISessionBtwService,
-  ISessionContext,
-  ISessionWorkdir,
-  IAgentScopeContext,
-  makeAgentScopeContext,
-  IAgentShellCommandService,
-  IAgentSwarmService,
-  AgentSwarmService,
-  ISessionTokenCountingService,
-  IAppStateService,
-  ITelemetryService,
-  IAgentToolRegistryService,
-  IAgentToolActivationService,
-  IAgentUserToolService,
-  ISessionUsageService,
-  ISessionWorkspaceContext,
-  IProjectStateService,
-  IProjectTrust,
-  LifecycleScope,
-  AgentMcpService,
-  AgentPermissionGate,
-  AgentPermissionRulesService,
-  AgentProfileService,
-  SyncDescriptor,
-  AgentUserToolService,
-  SessionWorkspaceContextService,
-  bootstrap,
-  bootstrapSeed,
-  createAppScope,
-  resolveBootstrapOptions,
-  type IDisposable,
-  type Scope,
-  type ScopeSeed,
-  type ServiceIdentifier,
-} from '#/index';
-import {
-  type SessionCreatedEvent,
-  type SessionWillCloseEvent,
-} from '#/project/sessionLifecycle/sessionLifecycle';
-import { stubSessionRunGate } from '../stubs';
-import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
-import { ISessionManager } from '#/app/sessionManager/sessionManager';
-import { IWireService } from '#/wire/wire';
-import { WireService } from '#/wire/wireService';
-import { flattenChain } from '#/wire/tree/fork';
-import { sliceMainRecordsForFork, type PendingMainWork } from '#/wire/forkTurnSlice';
-import { TurnPrompt } from '#/agent/loop/turnOps';
-import { UsageRecord } from '#/features/usage/agent/usageOps';
-import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
-import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
-import {
-  DEFAULT_MODEL_SECTION,
-  DEFAULT_PROVIDER_SECTION,
-  MODELS_SECTION,
-  PROVIDERS_SECTION,
-} from '#/features/providerCatalog/config/configSection';
-import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
-import { IModelOAuthTokens } from '#/features/providerCatalog/catalog/model/model-oauth';
-import {
-  type ProviderConfig,
-  type ProvidersSection,
-} from '#/features/providerCatalog/catalog/provider/provider';
-import type { ApprovalRequest, ApprovalResponse } from '#/features/interaction/approval';
-import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
-import {
-  INTERACTION_TAG_SESSION_ID,
-  type Interaction,
-  type InteractionKind,
-} from '#/human/interaction/interaction';
-import { interactions } from '#/human/interaction/facade';
-import type { IHostProcess } from '#/os/interface/hostProcess';
-import type { EnvironmentDisclosureSnapshot } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import { ISessionSwarmService } from '#/features/swarm/session/sessionSwarm';
-import type { PathAccessOperation } from '#/session/workspaceContext/workspaceContext';
-
 import { stubAgentIdentity } from '../app/agentIdentity/stubs';
 import { stubClientIdentity } from '../app/bootstrap/stubs';
 import { recordAgentEvents, type RecordedEventEntry } from '../snapshot/events';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
 
+import { IProviderCatalogService, ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import {
-  failingModelEndpoint,
-  noModelEndpoint,
-  withModelEndpoint,
-  type TestModelEndpoint,
+    failingModelEndpoint,
+    noModelEndpoint,
+    withModelEndpoint,
+    type TestModelEndpoint,
 } from './model-endpoint';
 import {
-  createTwinModel,
-  forkBreaks,
-  parkedEndpoint,
-  reportingResumeChecks,
-  reportResumeCheck,
-  resumeBreak,
-  RESUME_CHECK_PROMPT,
-  RESUMED_AGENT_COMPACTED,
-  SentRequestLog,
-  tailDifference,
-  turnEndOf,
-  TwinDeadline,
-  type SentRequest,
+    createTwinModel,
+    forkBreaks,
+    parkedEndpoint,
+    reportingResumeChecks,
+    reportResumeCheck,
+    RESUME_CHECK_PROMPT,
+    resumeBreak,
+    RESUMED_AGENT_COMPACTED,
+    SentRequestLog,
+    tailDifference,
+    turnEndOf,
+    TwinDeadline,
+    type SentRequest,
 } from './resume-twin';
 import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import {
-  DEFAULT_TEST_SYSTEM_PROMPT,
-  type EventSnapshot,
-  type EventSnapshotEntry,
-  type WireSnapshotEntry,
+    DEFAULT_TEST_SYSTEM_PROMPT,
+    type EventSnapshot,
+    type EventSnapshotEntry,
+    type WireSnapshotEntry,
 } from './snapshots';
-import { IProviderCatalogService, ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const TEST_HOME_DIR = '/nonexistent';
 
@@ -1311,7 +1302,7 @@ export class AgentTestContext {
       this.serviceOverrides,
       'app',
     ), () => this.telemetryMuted);
-    this.root = createAppScope({ seeds: appSeeds });
+    this.root = createAppScope({ seeds: appSeeds, servicesByScope: createDefaultScopedServices(resolveBootstrapOptions({ homeDir: '/tmp/kimi-code-agent-app-v2-test', cwd: this.cwd, osHomeDir: TEST_HOME_DIR, env: process.env, clientIdentity: stubClientIdentity })) });
     reassertServiceOverrides(this.serviceOverrides, 'app', this.root.instantiation);
     const hookRunnerSeed = appSeeds.find(([id]) => id === IExternalHooksRunnerService);
     if (hookRunnerSeed !== undefined) {

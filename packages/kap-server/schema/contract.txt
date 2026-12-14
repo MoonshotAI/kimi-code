@@ -2977,6 +2977,7 @@ POST /api/v1/sessions/{session_id}/profile request: object
 POST /api/v1/sessions/{session_id}/profile response 200: oneOf
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.code: enum 0
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.compacting: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.compacting_started_at: any optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.missing_model: string optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.model: string optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.permission_mode: enum "auto"|"manual"|"yolo" optional
@@ -4421,6 +4422,7 @@ ws client message unsubscribe.type: const "unsubscribe"
 ws client message unsubscribe: object
 ws server message agent.agent_id: string minLength=1
 ws server message agent.compacting: boolean
+ws server message agent.compacting_started_at: string optional
 ws server message agent.event_created_at: string
 ws server message agent.missing_model: string optional
 ws server message agent.model: string optional

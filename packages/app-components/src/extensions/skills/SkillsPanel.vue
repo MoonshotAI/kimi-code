@@ -167,7 +167,7 @@ defineExpose({ openDetails, rowKey });
               v-if="entry.toggleable"
               :model-value="entry.enabled"
               :disabled="entry.path !== undefined && busy?.[entry.path] === true"
-              :aria-label="t('extensions.skills.enableSkill')"
+              :label="t('extensions.skills.enableSkill')"
               @update:model-value="emit('toggle', entry, $event)"
             />
             <ExtensionRowMenu

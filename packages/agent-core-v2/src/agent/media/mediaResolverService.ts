@@ -1,7 +1,5 @@
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { abortable } from '#/_base/utils/abort';
 import { defineState } from '#/state/state';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -12,7 +10,6 @@ import { IAgentBlobService, MISSING_MEDIA_PLACEHOLDER } from '#/agent/blob/agent
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IFileService } from '#/app/file/fileService';
-import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ImageUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';
 import {
@@ -913,7 +910,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       if (isMediaUploadAuthError(error)) throw error;
       if (error instanceof ImageUploadUnsupportedError) {
         this.imageUploadUnsupported.add(model.providerType ?? model.protocol);
-      } else if (error instanceof MediaUploadFailedError) {
+      } else {
         await this.markUploadInlineOnly(upload.coords);
       }
       this.telemetry.track2('media_resolve_fallback', {
@@ -1355,11 +1352,3 @@ async function readStream(stream: NodeJS.ReadableStream, signal?: AbortSignal): 
     signal?.removeEventListener('abort', onAbort);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentMediaResolverService,
-  AgentMediaResolverService,
-  ScopeActivation.OnScopeCreated,
-  'media',
-);

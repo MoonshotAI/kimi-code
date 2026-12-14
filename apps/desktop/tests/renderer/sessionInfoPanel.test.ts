@@ -1070,6 +1070,22 @@ describe('ActivityNotice compaction timer', () => {
       vi.useRealTimers();
     }
   });
+
+  it('counts from the provided start time immediately on mount', async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now() - 12_000;
+      mount(ActivityNotice, { startedAt });
+      await nextTick();
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('12秒');
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await nextTick();
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('13秒');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('Wide table session info layout', () => {

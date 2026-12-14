@@ -8,11 +8,9 @@ import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair, type ScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService, type HostArgsInput } from '#/app/bootstrap/bootstrap';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
@@ -20,29 +18,31 @@ import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import type { MarketplacePluginInstall } from '#/app/plugin/marketplaceService';
 import { IPluginService } from '#/app/plugin/plugin';
 import {
-  installResolvedMarketplacePlugin,
-  PluginService,
+    installResolvedMarketplacePlugin,
+    PluginService,
 } from '#/app/plugin/pluginService';
-import * as pluginStore from '#/app/plugin/store';
 import type { InstalledFile, InstalledRecord } from '#/app/plugin/store';
+import * as pluginStore from '#/app/plugin/store';
 import type { PluginMutationSummary, ReloadSummary } from '#/app/plugin/types';
 import { IRegionService } from '#/app/region/region';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ITelemetryService,
-  noopTelemetryService,
-  type TelemetryAppenderRecord,
+    ITelemetryService,
+    noopTelemetryService,
+    type TelemetryAppenderRecord,
 } from '#/app/telemetry/telemetry';
 import { TelemetryService } from '#/app/telemetry/telemetryService';
-import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import { type ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { stubProviderService } from '../provider/stubs';
-import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(IPluginService, PluginService, ScopeActivation.OnDemand, 'plugin'),
+};
 
 vi.mock('#/app/plugin/store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('#/app/plugin/store')>();
@@ -90,7 +90,7 @@ function makeHost(
       invalidateFromConfiguration,
     } as unknown as McpOAuthService),
     stubPair(ILogService, stubLog()),
-  ]);
+  ], scopedTestServices);
 }
 
 async function writeInstalledFile(homeDir: string, contents: string): Promise<void> {
@@ -174,14 +174,6 @@ describe('PluginService (plugin boundary)', () => {
   }
 
   beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IPluginService,
-      PluginService,
-      ScopeActivation.OnDemand,
-      'plugin',
-    );
     readInstalled.mockClear();
     writeInstalled.mockClear();
     cancelAuthorization.mockClear();

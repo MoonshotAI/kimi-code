@@ -2,10 +2,8 @@ import { join } from 'pathe';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import type { Event } from '#/_base/event';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { LifecycleScope } from '#/app/scopes';
 import { ErrorCodes, Error2 } from '#/errors';
 import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -160,10 +158,3 @@ function configError(message: string, cause?: unknown): Error2 {
   return new Error2(ErrorCodes.CONFIG_INVALID, message, { cause });
 }
 
-registerScopedService(
-  LifecycleScope.App,
-  IMcpConfigStore,
-  McpConfigStore,
-  ScopeActivation.OnScopeCreated,
-  'mcpConfig',
-);
