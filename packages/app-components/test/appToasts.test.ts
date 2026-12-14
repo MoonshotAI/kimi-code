@@ -144,4 +144,17 @@ describe('AppToasts notice items', () => {
 
     expect(warningsStore().warnings.map((warning) => warning.position)).toEqual(['top-right']);
   });
+
+  it('renders a title-only notice as a compact card and keeps notices with a message full-width', async () => {
+    warningsStore().setWarnings([
+      { severity: 'success', title: '删除成功' },
+      { severity: 'warning', title: '配置警告', message: 'Ignored invalid config section [permission]' },
+    ]);
+    await nextTick();
+
+    const cards = [...host.querySelectorAll('.ui-toast')];
+    expect(cards).toHaveLength(2);
+    expect(cards[0]?.classList.contains('ui-toast--compact')).toBe(true);
+    expect(cards[1]?.classList.contains('ui-toast--compact')).toBe(false);
+  });
 });

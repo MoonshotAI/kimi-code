@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue';
+import { Comment, Fragment, onUnmounted, ref, Text, type VNode } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import IconButton from './IconButton.vue';
@@ -15,6 +15,10 @@ const props = withDefaults(defineProps<ToastOptions>(), {
 });
 
 const emit = defineEmits<{ close: [] }>();
+const slots = defineSlots<{
+  default?: () => VNode[];
+  icon?: () => VNode[];
+}>();
 
 const { t } = useKimiI18n();
 
@@ -29,6 +33,23 @@ const timer = useToastTimer({
 
 function dismiss(): void {
   emit('close');
+}
+
+function hasSlotContent(nodes: VNode[]): boolean {
+  return nodes.some((node) => {
+    if (node.type === Comment) return false;
+    if (node.type === Text) return typeof node.children === 'string' && node.children.trim().length > 0;
+    if (node.type === Fragment && Array.isArray(node.children)) return hasSlotContent(node.children as VNode[]);
+    return true;
+  });
+}
+
+function isCompactCard(): boolean {
+  return !props.message
+    && !props.copyLink
+    && !props.details?.length
+    && !props.actions?.length
+    && !hasSlotContent(slots.default?.() ?? []);
 }
 
 function resume(): void {
@@ -106,7 +127,7 @@ onUnmounted(() => {
   <div
     v-else
     class="ui-toast"
-    :class="`ui-toast--${variant}`"
+    :class="[`ui-toast--${variant}`, { 'ui-toast--compact': isCompactCard() }]"
     role="status"
     @pointerenter="timer.pause"
     @pointerleave="resume"
@@ -206,6 +227,14 @@ onUnmounted(() => {
 }
 .ui-toast--danger .ui-toast__msg { color: var(--color-danger); }
 .ui-toast__close { flex: none; margin: -3px -4px 0 0; }
+.ui-toast.ui-toast--compact {
+  align-items: center;
+  gap: var(--space-2);
+  width: fit-content;
+  max-width: min(360px, 100%);
+  padding: 6px 8px 6px 12px;
+}
+.ui-toast--compact .ui-toast__close { margin: 0; }
 .ui-toast__actions {
   display: flex;
   flex-wrap: wrap;
