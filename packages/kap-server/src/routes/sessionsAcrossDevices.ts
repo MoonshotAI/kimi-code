@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 
-import type { ClientKind } from '@moonshot-ai/agent-core-v2';
 import { qualifyDeviceWorkspaceId } from '@moonshot-ai/kimi-code-product/device-workspaces';
 import { z } from 'zod';
 
@@ -105,7 +104,6 @@ async function collectSources(
   devices: DeviceSources,
   local: (query: Query) => Promise<SessionsListOutcome>,
   unavailable: string[],
-  clientKind?: ClientKind,
 ): Promise<{ sources: Source[]; deviceIds: string[] }> {
   const filter = query.workspace_id === undefined ? undefined : new Set([query.workspace_id].flat());
   const configured = devices.sources();
@@ -117,7 +115,7 @@ async function collectSources(
     }
     let projectIds: string[];
     try {
-      projectIds = (await deviceProjects<{ id: string }>(session, clientKind)).map((project) => project.id);
+      projectIds = (await deviceProjects<{ id: string }>(session)).map((project) => project.id);
     } catch (error) {
       if (error instanceof DeviceSourceError && error.code !== undefined) throw error;
       unavailable.push(device.id);
@@ -131,7 +129,7 @@ async function collectSources(
       key: device.id,
       deviceId: device.id,
       workspaceIds: allowed,
-      fetch: (next) => deviceGet<Page>(session, '/api/v1/sessions', next, undefined, clientKind),
+      fetch: (next) => deviceGet<Page>(session, '/api/v1/sessions', next),
     };
   }));
   return {
@@ -288,7 +286,6 @@ export async function listSessionsAcrossDevices(
   query: ListSessionsQuery,
   devices: DeviceSources,
   local: (query: Query) => Promise<SessionsListOutcome>,
-  clientKind?: ClientKind,
 ): Promise<SessionsListOutcome> {
   const { devices: _devices, ...base } = query;
   if (base.archived_only === true) base.archived = 'true';
@@ -296,7 +293,7 @@ export async function listSessionsAcrossDevices(
   if (base.exclude_empty === true) base.has_prompt = true;
   const context = contextFor(base);
   try {
-    const { sources, deviceIds } = await collectSources(base, devices, local, context.unavailable, clientKind);
+    const { sources, deviceIds } = await collectSources(base, devices, local, context.unavailable);
     let data: Page;
     if (context.query.page === undefined || context.query.page === 1) {
       data = await mergePage(context, sources, deviceIds);
@@ -323,11 +320,10 @@ export async function listAllSessionsAcrossDevices(
   query: Query,
   devices: DeviceSources,
   local: (query: Query) => Promise<SessionsListOutcome>,
-  clientKind?: ClientKind,
 ): Promise<SessionsListOutcome> {
   const context = contextFor({ ...query, fields: undefined });
   try {
-    const { sources } = await collectSources(context.query, devices, local, context.unavailable, clientKind);
+    const { sources } = await collectSources(context.query, devices, local, context.unavailable);
     const items: Session[] = [];
     for (const source of sources) {
       let buffer = await load(source, context);

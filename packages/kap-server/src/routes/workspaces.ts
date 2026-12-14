@@ -62,11 +62,10 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, d
       querystring: listWorkspacesQuerySchema,
       success: { data: listWorkspacesResponseSchema },
       description:
-        'List registered workspaces. devices=include adds the workspaces every device lists that the caller can see, tagged with device_id',
+        'List registered workspaces. devices=include adds the workspaces each device lists for its own clients, tagged with device_id',
       tags: ['workspaces'],
     },
     async (req, reply) => {
-      const deviceClientKind = core.accessor.get(IBootstrapService).clientKind;
       const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
       const items = (await core.accessor.get(IProjectService).list()).filter((ws) =>
         isVisibleToClient(ws.visibility, clientKind),
@@ -76,13 +75,12 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, d
         reply.send(okEnvelope({ items: projected }, req.id));
         return;
       }
-      const remote = await collectFromDevices(devices, (session) => deviceProjects<WorkspaceWire>(session, deviceClientKind));
-      const visibleRemote = remote.items.filter((ws) => isVisibleToClient(ws.visibility, clientKind));
+      const remote = await collectFromDevices(devices, (session) => deviceProjects<WorkspaceWire>(session));
       reply.send(
         okEnvelope({
           items: [
             ...projected,
-            ...visibleRemote.map((ws) => ({ ...ws, id: qualifyDeviceWorkspaceId(ws.device_id, ws.id) })),
+            ...remote.items.map((ws) => ({ ...ws, id: qualifyDeviceWorkspaceId(ws.device_id, ws.id) })),
           ],
         }, req.id),
       );

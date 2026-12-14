@@ -101,7 +101,6 @@ export type BroadcastFrame =
   | ConversationMessage;
 
 export interface BroadcastTarget {
-  readonly viaDeviceBridge?: boolean;
   send(frame: BroadcastFrame, delivery?: BroadcastDelivery): void;
 }
 
@@ -866,10 +865,8 @@ export class SessionEventBroadcaster {
     } as EventEnvelope;
     for (const target of this.globalTargets) {
       if (onlyTarget !== undefined && target !== onlyTarget) continue;
-      if (target.viaDeviceBridge !== true) {
-        if (hiddenWorkspace) continue;
-        if (hiddenSession && deletedTargets?.has(target) !== true) continue;
-      }
+      if (hiddenWorkspace) continue;
+      if (hiddenSession && deletedTargets?.has(target) !== true) continue;
       try {
         target.send(envelope, 'immediate');
       } catch {

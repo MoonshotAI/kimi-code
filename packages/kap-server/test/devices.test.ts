@@ -139,23 +139,18 @@ describe('device proxy path', () => {
     ).toEqual({
       host: '127.0.0.1',
       'x-kimi-client-id': 'client',
-      'x-kimi-caller-client-kind': undefined,
     });
   });
 
-  it('replaces a spoofed caller client kind with the proxy server client kind', () => {
+  it('drops a caller client kind so the device lists sessions as its own clients see them', () => {
     expect(
-      upstreamHeaders(
-        {
-          'x-kimi-caller-client-kind': 'acp',
-          'x-kimi-access-channel': 'rc',
-        },
-        'desktop',
-      ),
+      upstreamHeaders({
+        'x-kimi-caller-client-kind': 'acp',
+        'x-kimi-access-channel': 'rc',
+      }),
     ).toEqual({
       host: '127.0.0.1',
       'x-kimi-access-channel': 'rc',
-      'x-kimi-caller-client-kind': 'desktop',
     });
   });
 });
@@ -1239,58 +1234,6 @@ describe('device WebSocket backpressure', () => {
       await vi.waitFor(() => {
         expect(received).toEqual(['first', 'second']);
       });
-    } finally {
-      ws.terminate();
-      await app.close();
-    }
-  });
-
-  it('filters hidden remote session and workspace events for a desktop caller while keeping subscribed deletions', async () => {
-    const app = Fastify();
-    await app.listen({ host: '127.0.0.1', port: 0 });
-    const address = app.server.address();
-    if (address === null || typeof address === 'string') throw new Error('missing test server address');
-    let push!: (data: string) => void;
-    const sent: string[] = [];
-    const session = {
-      request: async () => { throw new Error('unexpected HTTP request'); },
-      openWebSocket: (_path: string, handlers: { onMessage(data: string): void }) => {
-        push = handlers.onMessage;
-        return { send: (data: string) => { sent.push(data); }, close() {} };
-      },
-    };
-    app.server.on('upgrade', (req, upgradeSocket, head) => {
-      void proxyDeviceWebSocket(
-        { session: () => session } as never,
-        { deviceId: 'dev', path: '/api/v1/ws' },
-        req,
-        upgradeSocket,
-        head,
-        'desktop',
-      );
-    });
-    const ws = new WebSocketClient(`ws://127.0.0.1:${address.port}/api/v1/devices/dev/proxy/api/v1/ws`);
-    const frames: Record<string, unknown>[] = [];
-    ws.on('message', (raw) => {
-      const text = Array.isArray(raw) ? Buffer.concat(raw).toString('utf8') : Buffer.from(raw as Buffer).toString('utf8');
-      frames.push(JSON.parse(text) as Record<string, unknown>);
-    });
-    try {
-      await new Promise<void>((resolve) => ws.once('open', resolve));
-      ws.send(JSON.stringify({ type: 'subscribe', request_id: 'r1', session_id: 's-hidden' }));
-      await vi.waitFor(() => expect(sent).toHaveLength(1));
-
-      push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-hidden', visibility: ['cli'] } }));
-      push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-web', visibility: ['desktop', 'cli'] } }));
-      push(JSON.stringify({ type: 'workspace', change: 'created', workspace: { id: 'wd_1', visibility: ['cli'] } }));
-      push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-other-hidden', visibility: ['cli'] } }));
-      push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-hidden', visibility: ['cli'] } }));
-
-      await vi.waitFor(() => expect(frames).toHaveLength(2));
-      expect(frames).toEqual([
-        { type: 'session', change: 'created', session: { id: 's-web', visibility: ['desktop', 'cli'] } },
-        { type: 'session', change: 'deleted', session: { id: 's-hidden', visibility: ['cli'] } },
-      ]);
     } finally {
       ws.terminate();
       await app.close();

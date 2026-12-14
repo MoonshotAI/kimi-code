@@ -4,7 +4,7 @@ import type { AppSession } from '@moonshot-ai/app-core/api';
 import {
   basename,
   filterListedSessions,
-  isVisibleToClient,
+  isListedToClient,
   STORAGE_KEYS,
   loadUnread,
   parsePinnedEntryKey,
@@ -483,7 +483,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
       .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
     const done = doneSessions.filter(
       (s) =>
-        isVisibleToClient(s.visibility, useHostProfile().visibilityKind.value) &&
+        isListedToClient(s, useHostProfile().visibilityKind.value) &&
         workspacesStore().workspaceIdForSession(s) === workspaceId,
     );
     return [
