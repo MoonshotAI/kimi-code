@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp, nextTick, type App } from 'vue';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { parseDiff } from '@moonshot-ai/app-core/client';
+import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
+
+import {
+  buildHunks,
+  buildSplitRows,
+  buildUnifiedRows,
+  computeWordMarks,
+  filterHunkLines,
+} from '../src/changes/diffModel';
+import { buildLineSegments } from '../src/changes/diffSegments';
+import ChangesDiffLines from '../src/changes/ChangesDiffLines.vue';
+import ChangesFileCard from '../src/changes/ChangesFileCard.vue';
+import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
+
+let app: App | undefined;
+let host: HTMLDivElement | undefined;
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+});
+
+afterEach(() => {
+  app?.unmount();
+  host?.remove();
+  app = undefined;
+  host = undefined;
+  vi.unstubAllGlobals();
+});
+
+function mount(component: unknown, props: Record<string, unknown>): HTMLDivElement {
+  host = document.createElement('div');
+  document.body.append(host);
+  app = createApp(component as never, props);
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  return host;
+}
+
+describe('changes diffModel', () => {
+  it('splits git patches into hunks and marks hunks that match the staged patch', () => {
+    const uncommitted = parseDiff([
+      '@@ -10,3 +10,4 @@ function alpha()',
+      ' ctx',
+      '-old',
+      '+staged',
+      '+unstaged',
+      '@@ -40,2 +41,2 @@ function beta()',
+      '-x',
+      '+y',
+    ].join('\n'));
+    const staged = parseDiff([
+      '@@ -10,2 +10,3 @@ function alpha()',
+      '-old',
+      '+staged',
+      '+unstaged',
+    ].join('\n'));
+
+    const hunks = buildHunks(uncommitted, staged);
+    expect(hunks).toHaveLength(2);
+    expect(hunks[0]).toMatchObject({ oldStart: 10, newStart: 10, header: 'function alpha()', staged: true });
+    expect(hunks[1]).toMatchObject({ oldStart: 40, newStart: 41, header: 'function beta()' });
+    expect(hunks[1]!.staged).toBeUndefined();
+  });
+
+  it('folds whole-file snapshot diffs into context hunks with expandable gaps', () => {
+    const lines: DiffViewLine[] = [];
+    for (let n = 1; n <= 30; n++) {
+      lines.push(n === 20 ? { type: 'del', text: 'before', oldNo: n } : { type: 'context', text: `line ${n}`, oldNo: n, newNo: n });
+      if (n === 20) lines.push({ type: 'add', text: 'after', newNo: 20 });
+    }
+    const hunks = buildHunks(lines);
+    expect(hunks).toHaveLength(1);
+    expect(hunks[0]!.gapBefore?.count).toBe(16);
+    expect(hunks[0]!.lines[0]).toMatchObject({ type: 'context', oldNo: 17 });
+  });
+
+  it('pairs deleted and added rows in unified and split layouts with word-level marks', () => {
+    const hunk = buildHunks(parseDiff('@@ -1,2 +1,2 @@\n-const timeoutMs = 300;\n+const timeoutMs = 500;\n keep();\n'))[0]!;
+    const unified = buildUnifiedRows(hunk, { wordHighlight: true, hideWhitespace: false });
+    expect(unified.map((r) => r.kind)).toEqual(['del', 'add', 'context']);
+    expect(unified[0]!.mark).toBeDefined();
+    expect(unified[0]!.text.slice(...unified[0]!.mark!)).toBe('300');
+    expect(unified[1]!.text.slice(...unified[1]!.mark!)).toBe('500');
+
+    const split = buildSplitRows(hunk, { wordHighlight: true, hideWhitespace: false });
+    expect(split).toHaveLength(2);
+    expect(split[0]!.left?.kind).toBe('del');
+    expect(split[0]!.right?.kind).toBe('add');
+    expect(split[1]!.left).toBe(split[1]!.right);
+  });
+
+  it('skips word marks when most of the line changed and trims to word boundaries', () => {
+    expect(computeWordMarks('abc', 'xyz')).toBeNull();
+    const marks = computeWordMarks('foo.bar(1)', 'foo.baz(1)');
+    expect(marks?.oldMark).toEqual([4, 7]);
+    expect(marks?.newMark).toEqual([4, 7]);
+  });
+
+  it('filters whitespace-only edit pairs when requested', () => {
+    const lines = parseDiff('@@ -1,2 +1,2 @@\n-  a();\n+    a();\n-real\n+changed\n');
+    const filtered = filterHunkLines(lines, true);
+    expect(filtered.map((l) => l.text)).toEqual(['real', 'changed']);
+  });
+
+  it('splits syntax tokens across word-mark boundaries', () => {
+    const segments = buildLineSegments(
+      'abcdef',
+      [{ content: 'abc', color: 'red' }, { content: 'def', color: 'blue' }],
+      [2, 4],
+    );
+    expect(segments).toEqual([
+      { text: 'ab', color: 'red', marked: false },
+      { text: 'c', color: 'red', marked: true },
+      { text: 'd', color: 'blue', marked: true },
+      { text: 'ef', color: 'blue', marked: false },
+    ]);
+  });
+});
+
+describe('ChangesDiffLines and ChangesFileCard', () => {
+  it('renders unified rows and opens a line comment target from the + button', async () => {
+    const startComment = vi.fn();
+    const hunk = buildHunks(parseDiff('@@ -10,1 +10,1 @@\n-old\n+new\n'))[0]!;
+    const el = mount(ChangesDiffLines, {
+      hunk,
+      fileName: 'a.ts',
+      layout: 'unified',
+      wrap: false,
+      wordHighlight: true,
+      hideWhitespace: false,
+      tokensFor: () => null,
+      onStartComment: startComment,
+    });
+    await nextTick();
+    const rows = el.querySelectorAll('.cdl-row');
+    expect(rows).toHaveLength(2);
+    rows[1]!.querySelector<HTMLButtonElement>('.cdl-plus')!.click();
+    expect(startComment).toHaveBeenCalledWith({ hunkId: hunk.id, rowKey: `${hunk.id}-1`, line: 10, side: 'new' });
+  });
+
+  it('lazily loads expanded files and keeps generated files behind a Show diff prompt', async () => {
+    const file: ChangeFileSummary = {
+      path: 'packages/app/pnpm-lock.yaml',
+      status: 'modified',
+      stagedState: 'part',
+      additions: 12,
+      deletions: 4,
+      generated: true,
+    };
+    const loadDiff = vi.fn();
+    const el = mount(ChangesFileCard, {
+      file,
+      expanded: true,
+      layout: 'unified',
+      wrap: false,
+      wordHighlight: true,
+      hideWhitespace: false,
+      showStagedBadges: true,
+      onLoadDiff: loadDiff,
+    });
+    await nextTick();
+    expect(loadDiff).not.toHaveBeenCalled();
+    expect(el.textContent).toContain('Partly staged');
+    expect(el.textContent).toContain('+12');
+    expect(el.querySelector('.cfc-dir')?.textContent).toBe('packages/app/');
+    el.querySelector<HTMLButtonElement>('.cfc-link')!.click();
+    await nextTick();
+    expect(loadDiff).toHaveBeenCalledTimes(1);
+  });
+});

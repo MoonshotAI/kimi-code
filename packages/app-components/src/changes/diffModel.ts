@@ -1,0 +1,326 @@
+import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
+
+export type DiffLayout = 'unified' | 'split';
+export type DiffCellKind = 'context' | 'add' | 'del';
+
+export interface DiffCell {
+  kind: DiffCellKind;
+  text: string;
+  oldNo?: number;
+  newNo?: number;
+  mark?: readonly [number, number];
+}
+
+export interface UnifiedDiffRow extends DiffCell {
+  key: string;
+}
+
+export interface SplitDiffRow {
+  key: string;
+  left: DiffCell | null;
+  right: DiffCell | null;
+}
+
+export interface HiddenContextGap {
+  count: number;
+  lines: DiffViewLine[];
+  expanded?: boolean;
+}
+
+export interface ChangeHunk {
+  id: string;
+  oldStart: number;
+  newStart: number;
+  header: string;
+  lines: DiffViewLine[];
+  staged?: boolean;
+  gapBefore?: HiddenContextGap;
+}
+
+export interface DiffRenderOptions {
+  layout: DiffLayout;
+  wordHighlight: boolean;
+  hideWhitespace: boolean;
+}
+
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
+const CONTEXT_RADIUS = 3;
+
+export function parseHunkHeader(text: string): { oldStart: number; newStart: number; header: string } | null {
+  const match = HUNK_HEADER.exec(text);
+  if (!match) return null;
+  return {
+    oldStart: Number.parseInt(match[1]!, 10),
+    newStart: Number.parseInt(match[3]!, 10),
+    header: match[5] ?? '',
+  };
+}
+
+function changedSignature(lines: readonly DiffViewLine[]): string {
+  return lines
+    .filter((line) => line.type === 'add' || line.type === 'del')
+    .map((line) => `${line.type === 'add' ? '+' : '-'}${line.text}`)
+    .join('\n');
+}
+
+function markStagedHunks(hunks: ChangeHunk[], stagedLines: readonly DiffViewLine[] | undefined): void {
+  if (!stagedLines || stagedLines.length === 0) return;
+  const stagedSigs = new Set(splitRawHunks(stagedLines).map((lines) => changedSignature(lines)).filter((sig) => sig.length > 0));
+  for (const hunk of hunks) {
+    if (stagedSigs.has(changedSignature(hunk.lines))) hunk.staged = true;
+  }
+}
+
+function splitRawHunks(lines: readonly DiffViewLine[]): DiffViewLine[][] {
+  const out: DiffViewLine[][] = [];
+  let current: DiffViewLine[] = [];
+  for (const line of lines) {
+    if (line.type === 'hunk') {
+      if (current.length > 0) out.push(current);
+      current = [];
+      continue;
+    }
+    current.push(line);
+  }
+  if (current.length > 0) out.push(current);
+  return out;
+}
+
+function foldWholeFileLines(lines: readonly DiffViewLine[]): ChangeHunk[] {
+  const changedIdx: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const type = lines[i]!.type;
+    if (type === 'add' || type === 'del') changedIdx.push(i);
+  }
+  if (changedIdx.length === 0) return [];
+
+  const ranges: Array<[number, number]> = [];
+  for (const idx of changedIdx) {
+    const start = Math.max(0, idx - CONTEXT_RADIUS);
+    const end = Math.min(lines.length - 1, idx + CONTEXT_RADIUS);
+    const last = ranges[ranges.length - 1];
+    if (last && start <= last[1] + 1) last[1] = end;
+    else ranges.push([start, end]);
+  }
+
+  const hunks: ChangeHunk[] = [];
+  let cursor = 0;
+  ranges.forEach(([start, end], index) => {
+    const slice = lines.slice(start, end + 1);
+    const firstOld = slice.find((l) => l.oldNo !== undefined)?.oldNo ?? 0;
+    const firstNew = slice.find((l) => l.newNo !== undefined)?.newNo ?? 0;
+    const gapLines = lines.slice(cursor, start);
+    hunks.push({
+      id: `turn-${index}`,
+      oldStart: firstOld,
+      newStart: firstNew,
+      header: '',
+      lines: [...slice],
+      ...(gapLines.length > 0 ? { gapBefore: { count: gapLines.length, lines: [...gapLines] } } : {}),
+    });
+    cursor = end + 1;
+  });
+  return hunks;
+}
+
+export function buildHunks(lines: readonly DiffViewLine[], stagedLines?: readonly DiffViewLine[]): ChangeHunk[] {
+  const hasMarkers = lines.some((line) => line.type === 'hunk');
+  if (!hasMarkers) {
+    const folded = foldWholeFileLines(lines);
+    markStagedHunks(folded, stagedLines);
+    return folded;
+  }
+
+  const hunks: ChangeHunk[] = [];
+  let oldStart = 0;
+  let newStart = 0;
+  let header = '';
+  let current: DiffViewLine[] = [];
+  const flush = (): void => {
+    if (current.length === 0) return;
+    hunks.push({
+      id: `h-${hunks.length}-${oldStart}-${newStart}`,
+      oldStart,
+      newStart,
+      header,
+      lines: current,
+    });
+    current = [];
+  };
+  for (const line of lines) {
+    if (line.type === 'hunk') {
+      flush();
+      const parsed = parseHunkHeader(line.text);
+      oldStart = parsed?.oldStart ?? 0;
+      newStart = parsed?.newStart ?? 0;
+      header = parsed?.header ?? line.text;
+      continue;
+    }
+    current.push(line);
+  }
+  flush();
+  markStagedHunks(hunks, stagedLines);
+  return hunks;
+}
+
+export function isWhitespaceOnlyChange(oldText: string, newText: string): boolean {
+  return oldText.replace(/\s+/g, '') === newText.replace(/\s+/g, '') && oldText !== newText;
+}
+
+type PairedBlock =
+  | { kind: 'context'; line: DiffViewLine }
+  | { kind: 'change'; dels: DiffViewLine[]; adds: DiffViewLine[] };
+
+function pairDiffLines(lines: readonly DiffViewLine[]): PairedBlock[] {
+  const blocks: PairedBlock[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (line.type === 'hunk') {
+      i++;
+      continue;
+    }
+    if (line.type === 'context') {
+      blocks.push({ kind: 'context', line });
+      i++;
+      continue;
+    }
+    const dels: DiffViewLine[] = [];
+    while (i < lines.length && lines[i]!.type === 'del') dels.push(lines[i++]!);
+    const adds: DiffViewLine[] = [];
+    while (i < lines.length && lines[i]!.type === 'add') adds.push(lines[i++]!);
+    blocks.push({ kind: 'change', dels, adds });
+  }
+  return blocks;
+}
+
+export function filterHunkLines(lines: readonly DiffViewLine[], hideWhitespace: boolean): DiffViewLine[] {
+  if (!hideWhitespace) return lines.filter((line) => line.type !== 'hunk');
+  const out: DiffViewLine[] = [];
+  for (const block of pairDiffLines(lines)) {
+    if (block.kind === 'context') {
+      out.push(block.line);
+      continue;
+    }
+    const { dels, adds } = block;
+    const pairCount = Math.min(dels.length, adds.length);
+    for (let k = 0; k < pairCount; k++) {
+      if (!isWhitespaceOnlyChange(dels[k]!.text, adds[k]!.text)) {
+        out.push(dels[k]!, adds[k]!);
+      }
+    }
+    for (let k = pairCount; k < dels.length; k++) out.push(dels[k]!);
+    for (let k = pairCount; k < adds.length; k++) out.push(adds[k]!);
+  }
+  return out;
+}
+
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[\w$]/.test(ch);
+}
+
+export function computeWordMarks(
+  oldText: string,
+  newText: string,
+): { oldMark?: readonly [number, number]; newMark?: readonly [number, number] } | null {
+  if (oldText === newText) return null;
+  const minLen = Math.min(oldText.length, newText.length);
+  let prefix = 0;
+  while (prefix < minLen && oldText[prefix] === newText[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < minLen - prefix && oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]) {
+    suffix++;
+  }
+  while (prefix > 0 && isWordChar(oldText[prefix - 1])) prefix--;
+  while (suffix > 0 && isWordChar(oldText[oldText.length - suffix])) suffix--;
+
+  const oldMid = oldText.length - prefix - suffix;
+  const newMid = newText.length - prefix - suffix;
+  if (Math.max(oldMid, newMid) > 0.7 * Math.max(oldText.length, newText.length)) return null;
+
+  return {
+    oldMark: oldMid > 0 ? [prefix, oldText.length - suffix] : undefined,
+    newMark: newMid > 0 ? [prefix, newText.length - suffix] : undefined,
+  };
+}
+
+function withGap(hunk: ChangeHunk, hideWhitespace: boolean): DiffViewLine[] {
+  const gap = hunk.gapBefore?.expanded ? filterHunkLines(hunk.gapBefore.lines, hideWhitespace) : [];
+  return [...gap, ...filterHunkLines(hunk.lines, hideWhitespace)];
+}
+
+export function buildUnifiedRows(hunk: ChangeHunk, opts: Pick<DiffRenderOptions, 'wordHighlight' | 'hideWhitespace'>): UnifiedDiffRow[] {
+  const lines = withGap(hunk, opts.hideWhitespace);
+  const rows: UnifiedDiffRow[] = lines.map((line, index) => ({
+    key: `${hunk.id}-${index}`,
+    kind: line.type === 'hunk' ? 'context' : line.type,
+    text: line.text,
+    oldNo: line.oldNo,
+    newNo: line.newNo,
+  }));
+  if (!opts.wordHighlight) return rows;
+
+  let i = 0;
+  while (i < rows.length) {
+    if (rows[i]!.kind !== 'del') {
+      i++;
+      continue;
+    }
+    const dels: UnifiedDiffRow[] = [];
+    while (i < rows.length && rows[i]!.kind === 'del') dels.push(rows[i++]!);
+    const adds: UnifiedDiffRow[] = [];
+    while (i < rows.length && rows[i]!.kind === 'add') adds.push(rows[i++]!);
+    const count = Math.min(dels.length, adds.length);
+    for (let k = 0; k < count; k++) {
+      const marks = computeWordMarks(dels[k]!.text, adds[k]!.text);
+      if (marks?.oldMark) dels[k]!.mark = marks.oldMark;
+      if (marks?.newMark) adds[k]!.mark = marks.newMark;
+    }
+  }
+  return rows;
+}
+
+export function buildSplitRows(hunk: ChangeHunk, opts: Pick<DiffRenderOptions, 'wordHighlight' | 'hideWhitespace'>): SplitDiffRow[] {
+  const blocks = pairDiffLines(withGap(hunk, opts.hideWhitespace));
+  const out: SplitDiffRow[] = [];
+  let index = 0;
+  for (const block of blocks) {
+    if (block.kind === 'context') {
+      const line = block.line;
+      const cell: DiffCell = { kind: 'context', text: line.text, oldNo: line.oldNo, newNo: line.newNo };
+      out.push({ key: `${hunk.id}-${index++}`, left: cell, right: cell });
+      continue;
+    }
+    const { dels, adds } = block;
+    const count = Math.max(dels.length, adds.length);
+    for (let k = 0; k < count; k++) {
+      const del = dels[k];
+      const add = adds[k];
+      const marks = opts.wordHighlight && del && add ? computeWordMarks(del.text, add.text) : null;
+      out.push({
+        key: `${hunk.id}-${index++}`,
+        left: del
+          ? { kind: 'del', text: del.text, oldNo: del.oldNo, ...(marks?.oldMark ? { mark: marks.oldMark } : {}) }
+          : null,
+        right: add
+          ? { kind: 'add', text: add.text, newNo: add.newNo, ...(marks?.newMark ? { mark: marks.newMark } : {}) }
+          : null,
+      });
+    }
+  }
+  return out;
+}
+
+export function hunkStats(lines: readonly DiffViewLine[]): { additions: number; deletions: number } {
+  let additions = 0;
+  let deletions = 0;
+  for (const line of lines) {
+    if (line.type === 'add') additions++;
+    else if (line.type === 'del') deletions++;
+  }
+  return { additions, deletions };
+}
+
+export function fileStatsFromDiff(lines: readonly DiffViewLine[]): { additions: number; deletions: number } {
+  return hunkStats(lines);
+}
