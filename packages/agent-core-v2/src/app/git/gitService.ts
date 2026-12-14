@@ -118,21 +118,36 @@ export class GitService implements IGitService {
       const paths = options.pathFilter === undefined ? [] : [...options.pathFilter].toSorted();
       const scope = paths.length > 0 ? paths : options.scopeToCwd === true ? ['.'] : [];
       const failures: string[] = [];
+      let uncommittedStats: ReadonlyMap<string, GitLineStats> | null = null;
       if (hasHead) {
         const numstat = await this.runCommand(
           'git',
-          ['diff-index', '-M', '--numstat', 'HEAD', '--', ...scope],
+          detailed
+            ? ['diff-index', '-M', '--numstat', '-z', 'HEAD', '--', ...scope]
+            : ['diff-index', '-M', '--numstat', 'HEAD', '--', ...scope],
           cwd,
         );
         if (numstat.exitCode === 0) {
-          const stats = parseNumstat(numstat.stdout);
-          result.additions = stats.additions;
-          result.deletions = stats.deletions;
+          if (detailed) {
+            uncommittedStats = parseNumstatZ(numstat.stdout, pathPrefix);
+            for (const stat of uncommittedStats.values()) {
+              result.additions += stat.additions;
+              result.deletions += stat.deletions;
+            }
+          } else {
+            const stats = parseNumstat(numstat.stdout);
+            result.additions = stats.additions;
+            result.deletions = stats.deletions;
+          }
         } else {
           failures.push(commandFailure('git diff --numstat', numstat));
         }
       }
       if (v2Files !== undefined) {
+        for (const file of v2Files) {
+          const net = uncommittedStats?.get(file.path);
+          if (net !== undefined) file.uncommitted_stats = net;
+        }
         const baseTree = hasHead ? 'HEAD' : await this.resolveEmptyTree(cwd);
         const [staged, unstaged] = await Promise.all([
           this.runCommand(

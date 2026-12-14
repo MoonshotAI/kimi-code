@@ -684,6 +684,28 @@ describe('GitService', () => {
       });
     });
 
+    it('reports net uncommitted stats against HEAD separately from staged and unstaged stats', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'one\nTWO\n');
+      git(repo, 'add', 'a.txt');
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+
+      const result = await service.status(repo, { includePullRequest: false, includeFileDetails: true });
+      expect(result.files?.[0]).toMatchObject({
+        path: 'a.txt',
+        staged_stats: { additions: 1, deletions: 1 },
+        unstaged_stats: { additions: 1, deletions: 1 },
+      });
+      expect(result.files?.[0]?.uncommitted_stats).toBeUndefined();
+      expect(result.additions).toBe(0);
+      expect(result.deletions).toBe(0);
+
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
+      const edited = await service.status(repo, { includePullRequest: false, includeFileDetails: true });
+      expect(edited.files?.[0]?.uncommitted_stats).toEqual({ additions: 1, deletions: 0 });
+    });
+
     it('scopes detailed file stats to the selected cwd', async () => {
       mkdirSync(join(repo, 'sub'), { recursive: true });
       writeFileSync(join(repo, 'sub/a.txt'), 'one\n');
