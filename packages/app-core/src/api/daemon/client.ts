@@ -97,6 +97,7 @@ import type {
   SessionGroupsPage,
   SessionsPage,
   BatchSessionResponse,
+  GitChangeScope,
   GitStatusEntry,
   GitStatusQuery,
   GitStatusBatchResult,
