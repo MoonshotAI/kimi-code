@@ -347,6 +347,7 @@ function toGitFileChange(wire: NonNullable<WireGitStatusResult['files']>[number]
     ...(wire.renamed_from !== undefined ? { renamedFrom: wire.renamed_from } : {}),
     ...(wire.staged_stats !== undefined ? { stagedStats: wire.staged_stats } : {}),
     ...(wire.unstaged_stats !== undefined ? { unstagedStats: wire.unstaged_stats } : {}),
+    ...(wire.uncommitted_stats !== undefined ? { uncommittedStats: wire.uncommitted_stats } : {}),
   };
 }
 

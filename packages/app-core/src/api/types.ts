@@ -357,6 +357,7 @@ export interface GitFileChange {
   renamedFrom?: string;
   stagedStats?: GitLineStats;
   unstagedStats?: GitLineStats;
+  uncommittedStats?: GitLineStats;
 }
 
 export interface GitRepoOperation {

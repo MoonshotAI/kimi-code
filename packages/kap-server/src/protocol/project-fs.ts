@@ -60,6 +60,7 @@ export const fsGitFileChangeSchema = z.object({
   renamed_from: z.string().optional(),
   staged_stats: fsGitLineStatsSchema.optional(),
   unstaged_stats: fsGitLineStatsSchema.optional(),
+  uncommitted_stats: fsGitLineStatsSchema.optional(),
 });
 export type FsGitFileChange = z.infer<typeof fsGitFileChangeSchema>;
 

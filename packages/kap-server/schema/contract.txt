@@ -3597,6 +3597,7 @@ POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].index_st
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].path: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].renamed_from: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].staged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].uncommitted_stats: shape ecd0456a optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].unstaged_stats: shape ecd0456a optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].worktree_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[]: object closed
@@ -3639,6 +3640,7 @@ POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[]
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].path: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].renamed_from: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].staged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].uncommitted_stats: shape ecd0456a optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].unstaged_stats: shape ecd0456a optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].worktree_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[]: object closed

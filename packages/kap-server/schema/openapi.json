@@ -6218,6 +6218,9 @@
             "staged_stats": {
               "$ref": "#/components/schemas/PostSessionsResponseFileStagedStats"
             },
+            "uncommitted_stats": {
+              "$ref": "#/components/schemas/PostSessionsResponseFileStagedStats"
+            },
             "unstaged_stats": {
               "$ref": "#/components/schemas/PostSessionsResponseFileStagedStats"
             },
