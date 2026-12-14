@@ -240,7 +240,7 @@ describe('plugins selector dialogs', () => {
     })).toBe('third-party');
   });
 
-  it('labels marketplace plugins hosted on the official TOS bucket by catalog tier', () => {
+  it('labels marketplace plugins hosted on the shared TOS bucket by catalog tier, not URL alone', () => {
     const tosPlugin = (id: string) => ({
       id,
       displayName: id,
@@ -256,10 +256,10 @@ describe('plugins selector dialogs', () => {
       origin: 'marketplace' as const,
       originalSource: `https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/${id}/1.0.0/02abe5`,
     });
-    expect(isOfficialPluginInstall(tosPlugin('kimi-datasource'))).toBe(true);
+    expect(isOfficialPluginSource(tosPlugin('vercel').originalSource)).toBe(false);
+    expect(isOfficialPluginInstall(tosPlugin('kimi-datasource'))).toBe(false);
     expect(pluginTrustLabel(tosPlugin('kimi-datasource'), 'official')).toBe('official');
     expect(pluginTrustLabel(tosPlugin('vercel'), 'curated')).toBe('curated');
-    expect(isOfficialPluginSource('https://example.test/plugins/kimi-datasource/1.0.0/02abe5')).toBe(false);
   });
 
   it('trusts the .ai Kimi plugin hosts with the same path rules', () => {
@@ -970,6 +970,34 @@ describe('plugins selector dialogs', () => {
     panel.setMarketplace(entries, '/tmp/marketplace.json');
     const out = strip(renderRaw(panel));
     expect(out).toContain('Superpowers  enabled  update 4.0.0 → 5.0.0');
+  });
+
+  it('keeps Installed-tab update badges for custom marketplaces without overriding trust labels', () => {
+    const installed = [
+      {
+        ...superpowers,
+        version: '4.0.0',
+        origin: 'marketplace' as const,
+        catalogId: 'superpowers',
+        source: 'zip-url' as const,
+        originalSource: 'https://example.test/s.zip',
+      },
+    ];
+    const entries = [
+      {
+        id: 'superpowers',
+        tier: 'official' as const,
+        displayName: 'Superpowers',
+        version: '5.0.0',
+        platforms: desktopPlatforms,
+        source: 'https://example.test/s.zip',
+      },
+    ];
+    const { panel } = makePanel({ installed, catalogIsDefault: false });
+    panel.setMarketplace(entries, '/tmp/custom-marketplace.json');
+    const out = strip(renderRaw(panel));
+    expect(out).toContain('Superpowers  enabled  update 4.0.0 → 5.0.0');
+    expect(out).toContain('third-party');
   });
 
   it('does not offer marketplace updates for same-id custom installs', () => {

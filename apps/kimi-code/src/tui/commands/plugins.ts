@@ -696,6 +696,7 @@ async function installMarketplaceEntryFromPanel(
       entry,
       panel.expectedMarketplaceVersion(entry),
       marketplaceSource,
+      official,
     ),
     membershipConfirmed,
   );
@@ -862,6 +863,7 @@ async function installPluginFromMarketplace(
   entry: PluginMarketplaceEntry,
   expectedVersion: string | undefined,
   marketplaceSource?: string,
+  official = false,
 ): Promise<void> {
   const session = await resolvePluginApi(host);
   const beforeList = await session.listPlugins();
@@ -877,7 +879,7 @@ async function installPluginFromMarketplace(
     migrateFrom,
     marketplaceSource,
   });
-  showPluginInstallResult(host, beforeList, summary, isMembershipCreditPluginEntry(entry));
+  showPluginInstallResult(host, beforeList, summary, isMembershipCreditPluginEntry(entry), official);
 }
 
 const PLUGIN_RELOAD_HINT = 'Run /new or /reload to apply plugin changes.';
@@ -900,6 +902,7 @@ function showPluginInstallResult(
   beforeList: readonly PluginSummary[],
   summary: PluginSummary,
   consumesMembershipCredits = false,
+  official = false,
 ): void {
   const previous = beforeList.find((entry) => entry.id === summary.id);
   const serverWord = summary.mcpServerCount === 1 ? 'server' : 'servers';
@@ -912,7 +915,7 @@ function showPluginInstallResult(
   host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
   if (
     (consumesMembershipCredits || QUOTA_CONSUMING_PLUGIN_IDS.includes(summary.id)) &&
-    isOfficialPluginInstall(summary)
+    (isOfficialPluginInstall(summary) || (official && summary.source === 'zip-url'))
   ) {
     host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
   }

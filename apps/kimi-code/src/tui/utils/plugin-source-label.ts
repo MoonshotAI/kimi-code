@@ -12,9 +12,6 @@ export type PluginTrustLabel = 'official' | 'curated' | 'third-party' | 'managed
 
 const CODE_CDN_HOSTS = new Set(['code.kimi.com', 'code.kimi.ai']);
 const CONTENT_CDN_HOSTS = new Set(['cdn.kimi.com', 'cdn.kimi.ai']);
-const OFFICIAL_PLUGIN_BUCKET_HOSTS = new Set([
-  'kimi-for-coding-plugins.tos-cn-beijing.volces.com',
-]);
 
 export function formatPluginSourceLabel(plugin: PluginSourceSummary): string {
   if (plugin.managed === true) return 'organization-managed';
@@ -82,8 +79,7 @@ function isOfficialPluginUrl(url: URL): boolean {
       url.pathname.startsWith('/kimi-code/plugins/official/')) ||
     (CONTENT_CDN_HOSTS.has(url.hostname) &&
       (url.pathname.startsWith('/kimi-computer-use/') ||
-        url.pathname.startsWith('/kimi-computer-use-windows/'))) ||
-    (OFFICIAL_PLUGIN_BUCKET_HOSTS.has(url.hostname) && url.pathname.startsWith('/plugins/'))
+        url.pathname.startsWith('/kimi-computer-use-windows/')))
   );
 }
 

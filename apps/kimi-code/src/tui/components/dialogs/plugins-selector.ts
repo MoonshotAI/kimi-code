@@ -754,20 +754,27 @@ export class PluginsPanelComponent extends Container implements Focusable {
     return ` Tab switch · ↑↓ navigate · Space toggle · D remove · M MCP · ${enter} · I details · R reload · Esc cancel`;
   }
 
-  private installedMarketplaceEntry(plugin: PluginSummary): PluginMarketplaceEntry | undefined {
+  private installedDefaultCatalogTier(
+    plugin: PluginSummary,
+  ): 'official' | 'curated' | 'third-party' | undefined {
     if (plugin.managed === true || this.market.status !== 'loaded' || !this.catalogIsDefault) {
       return undefined;
     }
     return this.marketplaceEntries.find(
       (candidate) => this.installedPluginForEntry(candidate)?.id === plugin.id,
-    );
+    )?.tier;
   }
 
   private installedUpdateStatus(
     plugin: PluginSummary,
   ): { entry: PluginMarketplaceEntry; local: string; latest: string } | undefined {
-    const entry = this.installedMarketplaceEntry(plugin);
-    if (entry === undefined || marketplaceEntryIsCloudOnly(entry)) return undefined;
+    if (plugin.managed === true) return undefined;
+    if (this.market.status !== 'loaded') return undefined;
+    const entries = this.marketplaceEntries.filter((entry) => !marketplaceEntryIsCloudOnly(entry));
+    const entry = entries.find(
+      (candidate) => this.installedPluginForEntry(candidate)?.id === plugin.id,
+    );
+    if (entry === undefined) return undefined;
     const status = computeUpdateStatus(entry.version, plugin.version, true);
     return status.kind === 'update' ? { entry, local: status.local, latest: status.latest } : undefined;
   }
@@ -779,7 +786,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
     const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
     const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
     const status = pluginStatus(plugin);
-    const catalogEntry = this.installedMarketplaceEntry(plugin);
+    const catalogTier = this.installedDefaultCatalogTier(plugin);
     const update = this.installedUpdateStatus(plugin);
     let line = prefix + labelStyle(plugin.displayName);
     if (status !== undefined) {
@@ -795,7 +802,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
     const descWidth = Math.max(1, width - 4);
     const out = [line];
     for (const descLine of wrapOverviewDescription(
-      overviewPluginDescription(plugin, catalogEntry?.tier),
+      overviewPluginDescription(plugin, catalogTier),
       descWidth,
     )) {
       out.push(mutedHintLine(`    ${descLine}`, colors));
