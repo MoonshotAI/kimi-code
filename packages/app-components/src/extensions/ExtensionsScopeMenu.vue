@@ -142,7 +142,6 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
         <MenuItem :selected="modelValue === null" @click="choose(null)">
           <span class="ext-scope__row">
             <span>{{ t('extensions.scopeGlobal') }}</span>
-            <Icon v-if="modelValue === null" name="check" size="sm" />
           </span>
         </MenuItem>
         <div
@@ -192,7 +191,6 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
                 <Icon name="folder" size="sm" />
                 <span class="ext-scope__project-name">{{ project.name }}</span>
               </span>
-              <Icon v-if="project.id === modelValue" name="check" size="sm" />
             </span>
           </MenuItem>
           <p v-if="filteredProjects.length === 0" class="ext-scope__empty">
