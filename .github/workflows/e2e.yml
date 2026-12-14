@@ -17,8 +17,8 @@ name: E2E
 # and desktop builds need them too. Those builds run in the Beijing day and
 # evening, well before 04:07, so the nightly run starts up to five macOS jobs
 # at once, while any other run starts at most three and leaves two for them.
-# Desktop and Web each take two macOS jobs, so no macOS job comes near its
-# time limit.
+# The macOS Desktop suite exceeded the 60-minute PR limit in two shards.
+# Run it in three shards and keep Web in two.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -708,8 +708,9 @@ jobs:
       max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
       matrix:
         include:
-          - { surface: desktop, shard: 1, shards: 2 }
-          - { surface: desktop, shard: 2, shards: 2 }
+          - { surface: desktop, shard: 1, shards: 3 }
+          - { surface: desktop, shard: 2, shards: 3 }
+          - { surface: desktop, shard: 3, shards: 3 }
           - { surface: web, shard: 1, shards: 2 }
           - { surface: web, shard: 2, shards: 2 }
           - { surface: tui, shard: 1, shards: 1 }
