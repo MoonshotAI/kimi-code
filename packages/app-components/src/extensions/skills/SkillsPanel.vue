@@ -5,7 +5,7 @@ import { Switch } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
-import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
+import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
 import ExtensionListState from '../ExtensionListState.vue';
@@ -46,7 +46,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const revealInFolder = inject(RevealInFolderKey, undefined);
 const selectedSkill = ref<AppSkillEntry | null>(null);
 
@@ -84,9 +83,6 @@ function menuItems(entry: AppSkillEntry): ExtensionRowMenuItem[] {
     { key: 'details', label: t('extensions.viewDetails') },
   ];
   if (entry.source === 'custom' && entry.path !== undefined) {
-    if (openWithDefaultApp !== undefined) {
-      items.push({ key: 'edit', label: t('extensions.edit') });
-    }
     if (revealInFolder !== undefined) {
       items.push({ key: 'reveal', label: t('conversation.revealInFolder') });
     }
@@ -108,11 +104,6 @@ async function onMenuSelect(entry: AppSkillEntry, key: string): Promise<void> {
     return;
   }
   if (entry.path === undefined) return;
-  if (key === 'edit' && openWithDefaultApp !== undefined) {
-    const ok = await openWithDefaultApp(entry.path);
-    if (!ok) toast({ mode: 'replace', variant: 'danger', title: t('filePreview.openFailed'), duration: 4_000 });
-    return;
-  }
   if (key === 'reveal' && revealInFolder !== undefined) {
     await revealInFolder(entry.path);
     return;

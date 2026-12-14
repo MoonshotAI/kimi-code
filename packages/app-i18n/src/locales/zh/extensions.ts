@@ -64,7 +64,6 @@ export default {
   cuIssueHint: '开启辅助功能与屏幕录制权限后，才能操作 macOS 应用',
   installedBadge: '已安装',
   viewDetails: '查看详情',
-  edit: '编辑',
   checkUpdates: '检查更新',
   updateAvailableToast: '发现新版本 {version}',
   noUpdateAvailableToast: '当前已是最新版本',

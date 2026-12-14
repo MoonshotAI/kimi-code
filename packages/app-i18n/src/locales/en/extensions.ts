@@ -64,7 +64,6 @@ export default {
   cuIssueHint: 'Grant Accessibility and Screen Recording permissions to control macOS apps.',
   installedBadge: 'Installed',
   viewDetails: 'View details',
-  edit: 'Edit',
   checkUpdates: 'Check for updates',
   updateAvailableToast: 'Update {version} available',
   noUpdateAvailableToast: 'Already up to date',
