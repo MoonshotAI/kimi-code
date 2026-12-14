@@ -10,6 +10,7 @@ import {
 	hostOf,
 	invalidateLayout,
 	layoutSymbol,
+	NO_CHILDREN,
 	type PaintContext,
 	type Rect,
 	type SpanStyle,
@@ -251,8 +252,17 @@ function textOf(nodes: readonly InlineNode[]): string {
 	return text;
 }
 
-function spansIn(nodes: readonly InlineNode[]): Span[] {
-	return nodes.filter((node): node is Span => typeof node !== "string");
+function childrenOf(container: TextBlock | Span): readonly Span[] {
+	const node = container[layoutSymbol];
+	if (node.children === NO_CHILDREN) {
+		node.children = container[contentSymbol].nodes.filter((child): child is Span => typeof child !== "string");
+	}
+	return node.children as readonly Span[];
+}
+
+function childrenIfRead(container: TextBlock | Span): Span[] | undefined {
+	const { children } = container[layoutSymbol];
+	return children === NO_CHILDREN ? undefined : (children as Span[]);
 }
 
 function assertCanContain(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
@@ -273,6 +283,7 @@ function appendNodes(container: TextBlock | Span, nodes: readonly InlineNode[]):
 			removeSpan(node);
 			node[layoutSymbol].parent = container;
 			list.push(node);
+			childrenIfRead(container)?.push(node);
 		} else if (node !== "") {
 			const last = list.at(-1);
 			if (typeof last === "string") list[list.length - 1] = last + node;
@@ -288,6 +299,8 @@ function removeSpan(span: Span): void {
 	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
 	const list = parent[contentSymbol].nodes;
 	list.splice(list.indexOf(span), 1);
+	const children = childrenIfRead(parent);
+	children?.splice(children.indexOf(span), 1);
 	span[layoutSymbol].parent = null;
 	relayoutText(parent);
 }
@@ -298,6 +311,8 @@ function clearNodes(container: TextBlock | Span): void {
 		if (typeof node !== "string") node[layoutSymbol].parent = null;
 	}
 	list.length = 0;
+	const children = childrenIfRead(container);
+	if (children) children.length = 0;
 }
 
 function append(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
@@ -486,9 +501,9 @@ export class TextBlock extends Element {
 		appendNodes(this, [text]);
 	}
 
-	/** The spans among the children; strings are text, which is not an element. */
+	/** The spans among the children, in one array that changes as they do; strings are text, which is not an element. */
 	override get children(): readonly Span[] {
-		return spansIn(this[contentSymbol].nodes);
+		return childrenOf(this);
 	}
 
 	/** The text of every string inside, hidden spans included; setting it replaces the children with the text. */
@@ -546,9 +561,9 @@ export class Span extends Element {
 		relayoutText(this);
 	}
 
-	/** The spans among the children; strings are text, which is not an element. */
+	/** The spans among the children, in one array that changes as they do; strings are text, which is not an element. */
 	override get children(): readonly Span[] {
-		return spansIn(this[contentSymbol].nodes);
+		return childrenOf(this);
 	}
 
 	/** The text of every string inside, hidden spans included; setting it replaces the children with the text. */

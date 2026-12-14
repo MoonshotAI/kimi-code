@@ -99,7 +99,7 @@ export const hooksSymbol = Symbol("pi-tui.dom.hooks");
 export const NOT_MEASURED = -0x40000000;
 export const NO_DIRTY_CHILD = 0x3fffffff;
 
-const NO_CHILDREN: readonly Element[] = Object.freeze([]);
+export const NO_CHILDREN: readonly Element[] = Object.freeze([]);
 
 export class LayoutExtras {
 	/** Replaces the flex item style with a legacy stack entry, which components may change while they render. */

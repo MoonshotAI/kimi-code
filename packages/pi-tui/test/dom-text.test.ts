@@ -6,7 +6,7 @@ import { CellAttr, CellBuffer, ColorMode, packColor } from "../src/dom/cell-buff
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { Box, ScrollView, type SpanStyle } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
-import { isTextSelectable, Span, TextBlock } from "../src/dom/text.ts";
+import { isTextSelectable, replaceTextWhileLayingOut, Span, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { wrapTextWithAnsi } from "../src/utils.ts";
 
@@ -468,6 +468,51 @@ describe("TextBlock", () => {
 		assert.strictEqual(second.textContent, "2:[moved]");
 		assert.strictEqual(span.parent, outer);
 		assert.strictEqual(span.isConnected, false);
+	});
+
+	it("keeps one children array for a block's or span's life, which changes as its spans do", () => {
+		for (const container of [new TextBlock("a"), new Span("a")]) {
+			const children = container.children;
+			const [x, y, z] = [new Span("x"), new Span("y"), new Span("z")];
+			container.append(x, "b", y);
+			assert.strictEqual(container.children, children);
+			assert.deepStrictEqual(children, [x, y]);
+			container.append("c", x);
+			assert.deepStrictEqual(children, [y, x]);
+			y.remove();
+			assert.deepStrictEqual(children, [x]);
+			container.replaceChildren(z, "d", y);
+			assert.deepStrictEqual(children, [z, y]);
+			replaceTextWhileLayingOut(container, ["e", x]);
+			assert.deepStrictEqual(children, [x]);
+			container.textContent = "f";
+			assert.deepStrictEqual(children, []);
+			assert.strictEqual(container.children, children);
+		}
+	});
+
+	it("takes a moved span out of the children of the block or span it leaves, and into those of the one it joins", () => {
+		const { document, render } = createDocument(12, 2);
+		const span = new Span("moved");
+		const outer = new Span("[");
+		const first = new TextBlock("1:");
+		const second = new TextBlock("2:");
+		document.root.append(first, second);
+		const [firstChildren, secondChildren, outerChildren] = [first.children, second.children, outer.children];
+
+		first.append(span);
+		assert.deepStrictEqual(firstChildren, [span]);
+		second.append(span, outer, "]");
+		assert.deepStrictEqual(firstChildren, []);
+		assert.deepStrictEqual(secondChildren, [span, outer]);
+		outer.append(span);
+		assert.deepStrictEqual(secondChildren, [outer]);
+		assert.deepStrictEqual(outerChildren, [span]);
+		assert.deepStrictEqual(render(), ["1:", "2:[moved]"]);
+		second.replaceChildren(span);
+		assert.deepStrictEqual(secondChildren, [span]);
+		assert.deepStrictEqual(outerChildren, []);
+		assert.deepStrictEqual(render(), ["1:", "moved"]);
 	});
 
 	it("refuses to put a span in a box, or inside itself, and leaves the tree as it was", () => {
