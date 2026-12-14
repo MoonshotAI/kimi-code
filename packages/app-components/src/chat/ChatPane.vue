@@ -2646,13 +2646,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
 
   .a-msg .msg :deep(.table-node-wrapper.md-table-wide) {
-    --md-table-wide-full: calc(
-      100cqi - var(--space-5) - var(--space-5) - var(--markdown-code-action-size) - var(--markdown-code-action-gap)
-    );
-    --md-table-wide-width: min(var(--md-table-wide-full), var(--p-table-wide-max));
-    width: var(--md-table-wide-width);
-    min-width: min(100%, var(--md-table-wide-width));
-    max-width: var(--md-table-wide-width) !important;
     margin-left: calc(-0.5 * max(0px, (var(--markdown-code-action-size) + var(--markdown-code-action-gap)) - (var(--md-table-wide-full) - var(--md-table-wide-width))));
   }
 
@@ -3051,3 +3044,4 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </style>
 
 <style scoped src="./clamp-toggle.css"></style>
+<style scoped src="./markdown-wide-table.css"></style>
