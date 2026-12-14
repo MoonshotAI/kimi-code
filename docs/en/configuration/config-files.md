@@ -226,7 +226,7 @@ Constraints between the fields:
 - `models`: a string value is shorthand for `description` and may be Chinese or English; an empty string lists the alias with no hint. Entries without `effort` are still written as plain strings on save; only entries with an explicit `effort` are written as `{ description = "...", effort = "..." }` inline tables. Entries are always written in pool order inside the single `[secondary_model.models]` table; hand-written `[secondary_model.models."<alias>"]` sub-tables are rewritten as inline tables in the same order the next time this section is saved.
 - Per-entry `effort`: every pool model must support the effort written on its own entry; a model without an entry `effort` uses its own default effort.
 
-Pool aliases reference the current `[models]` table: if a provider is later deleted or logged out, or its refreshed model list no longer contains an alias, session startup fails with a configuration error naming the broken alias. Fix or remove the entry to recover. The `[secondary_model]` section itself is never rewritten automatically.
+Pool aliases reference the current `[models]` table: if a provider is later deleted or logged out, or its refreshed model list no longer contains an alias, sessions still start and the main agent keeps working, but every spawn that binds the broken alias fails with a configuration error naming it; when the broken alias is `default_model`, that is every spawn that omits `model`. Fix or remove the entry to recover. The `[secondary_model]` section itself is never rewritten automatically.
 
 In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) opens a model selector: the choice is written to `default_model` (when a models table exists and the picked alias is not in it, an entry with an empty description is added), and newly spawned subagents pick up the new default immediately, no session restart needed.
 
@@ -269,7 +269,7 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 "kimi-code/k3" = { description = "Hardest subtasks, pinned to max effort.", effort = "max" }
 ```
 
-An entry's `effort` must be one of the model's `support_efforts` (or `off` for models whose Thinking can be disabled); under `managed:kimi-code`, only the k3 family currently declares `support_efforts`. Configuring an unsupported `effort` fails session startup with an error naming the alias; a spawn that binds such a model fails the same way if the configuration changes mid-session.
+An entry's `effort` must be one of the model's `support_efforts` (or `off` for models whose Thinking can be disabled); under `managed:kimi-code`, only the k3 family currently declares `support_efforts`. A spawn that binds an entry with an unsupported `effort` fails with an error naming the alias; the other pool entries are unaffected.
 
 If you want to package an effort level as a standalone alias shared by both the main agent and subagents, you can still register a "variant" entry for the same underlying model, so the main agent picks the thinking level together with the alias:
 
@@ -304,12 +304,13 @@ Two prerequisites for variants:
 Note the asymmetry between the main agent and pool-bound subagents: for the main agent, a configured global `[thinking].effort` overrides the variant's `default_effort`; for pool-bound subagents, the global `[thinking]` section does not apply, and the effort comes only from the entry's `effort` or the variant's own `default_effort`. Value and fallback rules follow the [`[models]` entry's `default_effort`](#models).
 
 ::: warning Note
-Configuration errors fail loudly instead of falling back silently. Session creation, resume, and fork all fail at startup when:
+Configuration errors fail loudly instead of falling back silently. They do not block creating, resuming, or forking a session; a spawn fails with a configuration error naming the entry when:
 
-- `default_model` is missing, is not a pool key, or a pool key does not resolve to a configured [`[models]`](#models) entry.
-- A pool model does not support the `effort` written on its entry.
+- It omits `model` and `default_model` is missing or is not a pool key.
+- The alias it binds does not resolve to a configured [`[models]`](#models) entry.
+- The model it binds does not support the `effort` written on that entry.
 
-Binding a pool model at spawn time runs the same `effort` check, so an incompatible edit made mid-session fails that spawn rather than forwarding an unsupported effort.
+Every spawn checks the current configuration, so an edit made mid-session applies from the next spawn.
 :::
 
 ## `thinking`

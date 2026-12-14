@@ -226,7 +226,7 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 - `models`：字符串 value 等价于只写 `description`，中英文均可，空字符串表示只列出别名、不给提示。未设置 `effort` 时保存配置仍写成纯字符串，只有显式设置 `effort` 时才写成 `{ description = "...", effort = "..." }` 内联表。条目始终按池中顺序写在 `[secondary_model.models]` 一张表里；手写的 `[secondary_model.models."<alias>"]` 子表会在下次保存这一节时改写为同样顺序的内联表。
 - 条目 `effort`：池中每个模型都必须支持自己条目上写的档位；未写 `effort` 的模型使用自己的默认档位。
 
-池别名引用的是 `[models]` 表的当前内容：如果之后删除供应商、登出账号，或其刷新后的模型列表不再包含某个别名，会话启动时会报出指明失效别名的配置错误，修正或移除对应条目即可恢复。系统不会自动改写 `[secondary_model]` 节。
+池别名引用的是 `[models]` 表的当前内容：如果之后删除供应商、登出账号，或其刷新后的模型列表不再包含某个别名，会话仍可正常启动，main agent 不受影响，但每次绑定到该别名的派生都会报出指明失效别名的配置错误；失效的是 `default_model` 时，所有不传 `model` 的派生都会失败。修正或移除对应条目即可恢复。系统不会自动改写 `[secondary_model]` 节。
 
 在交互式 TUI 中，也可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）打开模型选择器：选择后写入 `default_model`（已有 models 表而所选别名不在其中时，会一并补一条空描述条目），之后派生的 subagent 立即按新默认值绑定，无需重启会话。
 
@@ -269,7 +269,7 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 "kimi-code/k3" = { description = "最难的子任务，固定使用 max 档位。", effort = "max" }
 ```
 
-条目的 `effort` 必须是该模型 `support_efforts` 列表中的值（对于可关闭 Thinking 的模型也可以是 `off`）；`managed:kimi-code` 下目前只有 k3 系列声明了 `support_efforts`。配置了模型不支持的 `effort` 会在会话启动时报错并指明对应别名；会话运行中修改配置导致不兼容时，派生绑定到该模型同样会报错。
+条目的 `effort` 必须是该模型 `support_efforts` 列表中的值（对于可关闭 Thinking 的模型也可以是 `off`）；`managed:kimi-code` 下目前只有 k3 系列声明了 `support_efforts`。派生绑定到 `effort` 不受支持的条目时会报错并指明对应别名，池中其他条目不受影响。
 
 如果希望把某个档位封装成独立别名、供 main agent 和 subagent 共用，也可以为同一底层模型注册一个「变体」条目，让 main agent 选别名时同时选定档位：
 
@@ -303,12 +303,13 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 另外注意 main agent 与 subagent 的不对称：对 main agent，全局 `[thinking].effort` 一旦设置就压过变体的 `default_effort`；对绑定池内别名的 subagent，全局 `[thinking]` 不生效，档位只来自条目 `effort` 或变体自己的 `default_effort`。取值与回落规则同 [`[models]` 条目的 `default_effort`](#models)。
 
 ::: warning 注意
-配置错误一律直接报错，不做静默回退。出现以下情况时，会话的创建、恢复（resume）与 fork 都会在启动时失败：
+配置错误一律直接报错，不做静默回退。这些错误不会阻止会话的创建、恢复（resume）与 fork；出现以下情况时，该次派生会报出指明对应条目的配置错误：
 
-- `default_model` 缺失、不是池中 key，或池中 key 无法解析到已配置的 [`[models]`](#models) 条目。
-- 池中模型不支持其条目上写的 `effort`。
+- 派生未传 `model`，而 `default_model` 缺失或不是池中 key。
+- 派生绑定的别名无法解析到已配置的 [`[models]`](#models) 条目。
+- 派生绑定的模型不支持其条目上写的 `effort`。
 
-派生绑定模型时也会检查条目 `effort`，因此会话运行中改出的不兼容档位会让该次派生报错，而不会把不支持的档位继续传下去。
+每次派生都按当前配置检查，因此会话运行中修改的配置从下一次派生起生效。
 :::
 
 ## `thinking`

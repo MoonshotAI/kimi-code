@@ -445,7 +445,6 @@ export * from '#/project/projectMcp/projectMcpService';
 export * from '#/session/subagent/subagent';
 export * from '#/session/subagent/subagentService';
 export * from '#/session/subagent/spawn';
-export * from '#/session/subagent/subagentModelsValidation';
 export { AGENT_RUN_PROMPT_ORIGIN } from '#/session/subagent/runAgentTurn';
 export * from '#/session/subagent/mirrorAgentRun';
 export * from '#/session/subagent/subagentScopeCache';

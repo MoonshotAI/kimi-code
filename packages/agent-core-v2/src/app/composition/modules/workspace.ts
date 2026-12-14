@@ -31,8 +31,6 @@ import { SessionMetadata } from '#/session/sessionMetadata/sessionMetadataServic
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
-import { ISessionSubagentModelsValidationService } from '#/session/subagent/subagentModelsValidation';
-import { SessionSubagentModelsValidationService } from '#/session/subagent/subagentModelsValidationService';
 import { ISessionSubagentScopeCacheService } from '#/session/subagent/subagentScopeCache';
 import { SessionSubagentScopeCacheService } from '#/session/subagent/subagentScopeCacheService';
 import { SessionSubagentService } from '#/session/subagent/subagentService';
@@ -61,7 +59,6 @@ export function workspaceModule(): CompositionModule {
       add(ISessionSnapshotService, SessionSnapshotService, ScopeActivation.OnScopeCreated, 'sessionSnapshot');
       add(IAgentLifecycleService, AgentLifecycleService, ScopeActivation.OnScopeCreated, 'agentLifecycle');
       add(ISessionSubagentService, SessionSubagentService, ScopeActivation.OnScopeCreated, 'subagent');
-      add(ISessionSubagentModelsValidationService, SessionSubagentModelsValidationService, ScopeActivation.OnScopeCreated, 'subagent');
       add(ISessionSubagentScopeCacheService, SessionSubagentScopeCacheService, ScopeActivation.OnScopeCreated, 'subagent');
       add(ISessionWorkspaceContext, SessionWorkspaceContextService, ScopeActivation.OnScopeCreated, 'workspaceContext');
     },

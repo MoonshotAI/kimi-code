@@ -190,49 +190,6 @@ export function resolvePoolEntryThinking(
 export const SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE =
   '[secondary_model].default_model is required when [secondary_model.models] is configured';
 
-export function assertValidSubagentModelPool(
-  pool: SubagentModelPool,
-  modelCatalog: IProviderCatalogService,
-): void {
-  const aliases = Object.keys(pool.models);
-  if (pool.defaultModel === undefined) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE, {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'defaultModel' },
-    });
-  }
-  if (!Object.hasOwn(pool.models, pool.defaultModel)) {
-    throw new Error2(
-      ErrorCodes.CONFIG_INVALID,
-      `[secondary_model].default_model "${pool.defaultModel}" is not a [secondary_model.models] key. Available models: ${aliases.join(', ')}.`,
-      { details: { model: pool.defaultModel, availableModels: aliases } },
-    );
-  }
-  const resolved = new Map<string, Model>();
-  for (const alias of aliases) {
-    try {
-      resolved.set(alias, modelCatalog.get(alias));
-    } catch (error) {
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `[secondary_model.models] entry "${alias}" could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error, details: { model: alias } },
-      );
-    }
-  }
-  for (const [alias, model] of resolved) {
-    const entryEffort = pool.models[alias]?.effort;
-    if (entryEffort !== undefined) assertModelSupportsEntryEffort(entryEffort, alias, model);
-  }
-}
-
-export function assertValidSubagentModelConfig(
-  config: IConfigService,
-  modelCatalog: IProviderCatalogService,
-): void {
-  const pool = resolveSubagentModelPool(config);
-  if (pool !== undefined) assertValidSubagentModelPool(pool, modelCatalog);
-}
-
 function assertModelSupportsEntryEffort(configured: string, alias: string, model: Model): void {
   const effort = normalizeRequestedThinkingEffort(configured);
   if (effort === undefined) return;
