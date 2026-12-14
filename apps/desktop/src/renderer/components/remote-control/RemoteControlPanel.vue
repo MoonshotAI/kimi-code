@@ -194,7 +194,7 @@ async function requestConfirm(device: RcDevice): Promise<void> {
               {{ enabled ? t('remoteControl.statusOn') : t('remoteControl.title') }}
             </span>
             <span class="rcp-row__desc">
-              {{ opening ? t('remoteControl.enabling') : closing ? t('remoteControl.disabling') : t('remoteControl.enableHint') }}
+              {{ t('remoteControl.enableHint') }}
             </span>
           </span>
           <Switch
@@ -216,7 +216,7 @@ async function requestConfirm(device: RcDevice): Promise<void> {
         <label class="rcp-row">
           <span class="rcp-row__label">
             <span class="rcp-row__title">{{ t('remoteControl.restoreState') }}</span>
-            <span class="rcp-row__desc">{{ restoreStateSaving ? t('remoteControl.saving') : t('remoteControl.restoreStateHint') }}</span>
+            <span class="rcp-row__desc">{{ t('remoteControl.restoreStateHint') }}</span>
           </span>
           <Switch
             :model-value="restoreEnabled"
