@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { nextTick, ref } from 'vue';
-import { openAgentSettings, useAppDialogs } from '../src/composables/useAppDialogs';
+import { openAgentSettings, openLoginDialog, useAppDialogs } from '../src/composables/useAppDialogs';
 import { useWorkspaceFolderPicker } from '../src/composables/useWorkspaceFolderPicker';
 import { useComposerDraft } from '../src/composables/useComposerDraft';
 import { restoreSendDraftAtOrigin } from '../src/lib/draftRestore';
@@ -23,6 +23,9 @@ const client = vi.hoisted(() => ({
   startSessionAndSendPrompt: vi.fn(),
   refreshAllProviders: vi.fn(),
   selectSession: vi.fn(),
+  checkAuth: vi.fn(async () => 'proceed' as const),
+  load: vi.fn(async () => undefined),
+  getOAuthRegion: vi.fn(async () => 'mainland-cn' as const),
 }));
 
 vi.mock('../src/client', () => ({ useKimiWebClient: () => client }));
@@ -30,9 +33,27 @@ vi.mock('../src/composables/useIsMobile', () => ({ useIsMobile: () => ref(false)
 
 beforeEach(() => {
   vi.resetAllMocks();
+  client.checkAuth.mockResolvedValue('proceed');
+  client.load.mockResolvedValue(undefined);
+  client.getOAuthRegion.mockResolvedValue('mainland-cn');
   client.activeSessionId.value = '';
   client.activeWorkspaceId.value = 'workspace:new';
   client.activeWorkspaceTrust.value = undefined;
+});
+
+it('runs a login continuation only when the login dialog succeeds, not when it is dismissed', async () => {
+  const dialogs = useAppDialogs({ restorePendingComposer: () => {} });
+  const cancelled = vi.fn();
+  openLoginDialog({ onSuccess: cancelled });
+  expect(dialogs.showLogin.value).toBe(true);
+  dialogs.showLogin.value = false;
+  await nextTick();
+
+  const completed = vi.fn();
+  openLoginDialog({ onSuccess: completed });
+  await dialogs.handleLoginSuccess();
+  expect(cancelled).not.toHaveBeenCalled();
+  expect(completed).toHaveBeenCalledOnce();
 });
 
 it('cancels a pending workspace submission and preserves its text in the original draft', async () => {
