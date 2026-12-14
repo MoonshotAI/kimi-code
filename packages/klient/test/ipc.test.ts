@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { IMcpManagementService } from '@moonshot-ai/agent-core-v2';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 
 import { defineKlientConformance } from './helpers/conformance.js';
@@ -31,7 +31,7 @@ defineKlientConformance('ipc', async () => {
       await raw.close();
       await host.close();
       app.dispose();
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+      await removeDirectory(homeDir);
     },
   };
 });
@@ -52,7 +52,7 @@ describe('ipc transport specifics', () => {
     await host?.close();
     host = undefined;
     app.dispose();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(homeDir);
   }
 
   it('rejects calls when the socket path does not exist', async () => {

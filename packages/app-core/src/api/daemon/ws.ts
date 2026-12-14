@@ -80,6 +80,7 @@ export class DaemonEventSocket {
   private readonly pendingTaskCommands = new Map<string, PendingTaskCommand>();
   private readonly pendingSubscribes = new Map<string, string>();
   private readonly subscribeRetries = new Map<string, SubscribeRetry>();
+  private debugContext = false;
 
   private msgSeq = 0;
 
@@ -178,6 +179,16 @@ export class DaemonEventSocket {
     agents.add(agentId);
     this.clearSubscribeRetry(sessionId);
     if (this.connected) this.sendSubscribe(sessionId, [...agents]);
+  }
+
+  setDebugContext(enabled: boolean): void {
+    if (this.debugContext === enabled) return;
+    this.debugContext = enabled;
+    if (!this.connected) return;
+    for (const [sessionId, agents] of this.conversationSubscriptions) {
+      this.clearSubscribeRetry(sessionId);
+      this.sendSubscribe(sessionId, [...agents]);
+    }
   }
 
   unsubscribeConversation(sessionId: string, agentIds?: string[]): void {
@@ -551,6 +562,7 @@ export class DaemonEventSocket {
       request_id: requestId,
       session_id: sessionId,
       agent_ids: agentIds,
+      ...(this.debugContext ? { debug_context: true } : {}),
     });
   }
 

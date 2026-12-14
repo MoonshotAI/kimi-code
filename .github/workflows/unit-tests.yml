@@ -1,0 +1,90 @@
+name: Unit tests
+
+# 在指定系统上跑 Vitest 单测：不填 tests 时按 shards 把全量分到几台 runner 上，填了就只跑这些文件。
+# os 是 runner 的标签，label 是它在 artifact 名字里的写法；node 不填时用 .nvmrc 的版本，填了就换成这个版本，用来测新版 Node。
+# desktop-ci 的手动触发和 E2E 的每晚运行都调用它：每晚在 Windows、macOS 上各跑一遍，在 Linux 上用最新的 LTS 版 Node 跑一遍。
+# 每片上传两份结果：Vitest 的 JSON 报告（vitest-<label>-n），方便逐条比对；
+# scripts/vitest-nightly-results.mjs 写的失败用例（e2e-results-unit-<label>-n），E2E 夜跑的飞书通知从 e2e-results-* 里读它。
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      label:
+        type: string
+        required: true
+      node:
+        type: string
+        default: ''
+      tests:
+        type: string
+        default: ''
+      shards:
+        type: string
+        default: '6'
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: shard ${{ matrix.shard }}/${{ strategy.job-total }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.tests == '' && fromJSON('{"1":"[1]","2":"[1,2]","4":"[1,2,3,4]","6":"[1,2,3,4,5,6]","8":"[1,2,3,4,5,6,7,8]"}')[inputs.shards] || '[1]') }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ inputs.node }}
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - name: Build the screenshot helpers the Desktop tests load
+        if: runner.os != 'Linux'
+        run: pnpm --filter kimi-code-app run build:native:screenshot
+      - if: runner.os == 'Windows'
+        run: pnpm --filter kimi-code-app exec electron tests/main/fixtures/screenshot-windows-native.cjs
+      - name: Download the Electron binary before parallel cases start it
+        if: runner.os == 'macOS'
+        run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      # 三个系统都用 pwsh 跑同一段命令。Windows 上不用 Git Bash：它会把 GNU tar 等工具排到 PATH 最前面，和用户的 Windows 环境不一样。
+      # 填了 node 时加两个 Node 开关，抵消新版 Node 两处只影响测试环境的变化：
+      # Node 25 起默认开启 Web Storage，Vitest 4 的 jsdom 环境就不再换上 jsdom 的 localStorage（Vitest 5 才修，见 vitest-dev/vitest#10867）；
+      # Node 26 对 module.register() 报弃用警告 DEP0205，源码模式启动 CLI 时加载的 tsx 和 build/register-raw-text-loader.mjs 都调用它，装好的 CLI 不加载它们。
+      - name: Run tests
+        shell: pwsh
+        env:
+          NODE_OPTIONS: ${{ inputs.node != '' && '--no-experimental-webstorage --disable-warning=DEP0205' || '' }}
+          TESTS: ${{ inputs.tests }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+          RESULT: .tmp/vitest-${{ inputs.label }}-${{ matrix.shard }}.json
+          NIGHTLY_RESULTS_FILE: .tmp/unit-results-${{ inputs.label }}-${{ matrix.shard }}.json
+        run: |
+          node --version
+          $targets = @(if ($env:TESTS) { -split $env:TESTS } else { "--shard=$env:SHARD/$env:SHARDS" })
+          pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json --reporter=./scripts/vitest-nightly-results.mjs "--outputFile.json=$env:RESULT"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: vitest-${{ inputs.label }}-${{ matrix.shard }}
+          path: .tmp/vitest-${{ inputs.label }}-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-unit-${{ inputs.label }}-${{ matrix.shard }}
+          path: .tmp/unit-results-${{ inputs.label }}-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7

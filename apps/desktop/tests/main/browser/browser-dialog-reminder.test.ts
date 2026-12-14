@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import {
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { HOST_BROWSER_DIALOGS_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
 import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
@@ -82,7 +83,7 @@ async function mainAgent(session: ISessionScopeHandle): Promise<IAgentScopeHandl
   if (lifecycle.handleOf('main') === undefined) await lifecycle.create({ agentId: 'main' });
   const agent = lifecycle.handleOf('main')!;
   vi.spyOn(agent.accessor.get(IAgentFullCompactionService) as unknown as { beforeStep(): Promise<void> }, 'beforeStep').mockResolvedValue();
-  await agent.accessor.get(IAgentLoopService).start();
+  await agent.accessor.get(IAgentLoopService).ready();
   return agent;
 }
 
@@ -106,6 +107,14 @@ it('formats tab, dialog, outcome and who answered', () => {
   expect(text).toContain('Tab tab-1 "Checkout" ("https://shop.test/cart"):');
   expect(text).toContain('- alert "Payment failed" from https://shop.test: accepted by the user.');
   expect(text).toContain('- confirm "Leave?" from https://shop.test (dialogId dialog-1) is still waiting for an answer; the user can answer it in the browser panel.');
+});
+
+it('tells the agent where the app saved a download on its own', () => {
+  const text = formatBrowserDialogReminder({
+    ...accepted,
+    handledDialogs: [{ id: 'record-2', tabId: 'tab-1', kind: 'download', origin: 'https://shop.test', message: 'report.csv', outcome: 'saved', answerer: 'auto', openedAt: 1, settledAt: 2, files: ['/agent/report (1).csv'] }],
+  });
+  expect(text).toContain('- download "report.csv" from https://shop.test: saved by the app automatically (files: "/agent/report (1).csv").');
 });
 
 it('injects undelivered dialogs once at the start of a main agent turn, per session, and cleans up on delete and quit', async () => {
@@ -175,6 +184,6 @@ it('injects undelivered dialogs once at the start of a main agent turn, per sess
   } finally {
     registration.dispose();
     if (!closed) await server.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await removeDirectory(home);
   }
 }, 30000);

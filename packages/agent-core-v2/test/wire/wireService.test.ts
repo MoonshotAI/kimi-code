@@ -125,119 +125,199 @@ describe('WireService appendRecord', () => {
     expect((await collect(wire.read())).slice(1)).toEqual(normalizeLegacyTurnSteerRecords(records));
   });
 
-  it('runs records through the dehydrate queue in append order', async () => {
-    const order: string[] = [];
-    wire.appendRecord({ type: 'wire.test.a', time: 1 }, async (record) => {
-      order.push('a');
-      return { ...record, dehydrated: true };
-    });
-    wire.appendRecord({ type: 'wire.test.b', time: 2 }, async (record) => {
-      order.push('b');
-      return record;
-    });
-    await wire.flush();
-
-    expect(order).toEqual(['a', 'b']);
-    expect(await readRecords()).toEqual([
-      { type: 'wire.test.a', time: 1, dehydrated: true },
-      { type: 'wire.test.b', time: 2 },
-    ]);
-  });
-
-  it('queues a plain append behind a pending dehydrate', async () => {
-    const records: WireRecord[] = [];
-    const queued = wireOverLog(recordingWireLog(records), 'queued');
+  it('dehydrates synchronously into the replica while physical writes wait on the blob gate', async () => {
+    const offloaded: unknown[][] = [];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-
-    queued.appendRecord({ type: 'wire.test.gated', time: 1 }, async (record) => {
-      await gate;
-      return record;
-    });
-    queued.appendRecord({ type: 'wire.test.plain', time: 2 });
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(records).toEqual([]);
-
-    release();
-    await queued.flush();
-    expect(records).toEqual([
-      { type: 'wire.test.gated', time: 1 },
-      { type: 'wire.test.plain', time: 2 },
-    ]);
-  });
-
-  it('hands the dehydrator a blob offload transform backed by the blob service', async () => {
-    const offloaded: unknown[][] = [];
     const blob: IAgentBlobService = {
       _serviceBrand: undefined,
-      offloadParts: async (parts) => {
+      dehydrateParts: (parts) => {
         offloaded.push([...parts]);
-        return parts.map((part) => ({ type: 'blob_ref', part })) as unknown as ContentPart[];
+        return {
+          parts: parts.map((part) => ({ type: 'blob_ref', part })) as unknown as ContentPart[],
+          blobs: [{ hash: 'h1', data: new Uint8Array([1]) }],
+        };
       },
+      writeBlobs: () => gate,
       loadParts: async (parts) => parts,
       isBlobRef: () => false,
     };
     const records: WireRecord[] = [];
     const withBlob = wireOverLog(recordingWireLog(records), 'blob', { blob });
+    await withBlob.seal();
+    await withBlob.open();
+    const expected = {
+      type: 'wire.test.blob',
+      parts: [{ type: 'blob_ref', part: { type: 'text', text: 'x' } }],
+      time: 1,
+    };
 
     withBlob.appendRecord(
       { type: 'wire.test.blob', parts: [{ type: 'text', text: 'x' }], time: 1 },
-      async (record, transform) => ({
+      (record, transform) => ({
         ...record,
-        parts: await transform(record['parts'] as readonly unknown[]),
+        parts: transform(record['parts'] as readonly unknown[]),
       }),
     );
-    await withBlob.flush();
+    withBlob.appendRecord({ type: 'wire.test.plain', time: 2 });
 
     expect(offloaded).toEqual([[{ type: 'text', text: 'x' }]]);
-    expect(records).toEqual([
-      {
-        type: 'wire.test.blob',
-        parts: [{ type: 'blob_ref', part: { type: 'text', text: 'x' } }],
-        time: 1,
-      },
+    expect(withBlob.readRestoreChains().journal.slice(1)).toEqual([
+      expected,
+      { type: 'wire.test.plain', time: 2 },
     ]);
+    expect(withBlob.lineCount()).toBe(3);
+    expect(records).toHaveLength(1);
+
+    release();
+    await withBlob.flush();
+    expect(records.slice(1)).toEqual([expected, { type: 'wire.test.plain', time: 2 }]);
   });
 
-  it('reports a synchronous append failure through onUnexpectedError instead of throwing', () => {
-    const expected = new Error('append exploded');
-    const failing = recordingWireLog([]);
-    failing.append = () => {
-      throw expected;
-    };
-    const stub = wireOverLog(failing, 'failing');
-
-    const unexpected: unknown[] = [];
-    setUnexpectedErrorHandler((error) => unexpected.push(error));
-    try {
-      stub.appendRecord({ type: 'wire.test.fail', time: 1 });
-      expect(unexpected).toEqual([expected]);
-    } finally {
-      resetUnexpectedErrorHandler();
-    }
-  });
-
-  it('reports a dehydrate failure and keeps the queue usable for later appends', async () => {
-    const expected = new Error('dehydrate exploded');
+  it('retains concurrent appends in the replica and on disk when a replica rescan fails', async () => {
     const records: WireRecord[] = [];
-    const stub = wireOverLog(recordingWireLog(records), 'dehydrate-fail');
+    const base = recordingWireLog(records);
+    let entered!: () => void;
+    const gateEntered = new Promise<void>((resolve) => { entered = resolve; });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let failRead = false;
+    const gated: IAppendLogStore = {
+      ...base,
+      read: async function* <R>(scope: string, key: string, options?: Parameters<IAppendLogStore['read']>[2]) {
+        if (failRead) {
+          failRead = false;
+          entered();
+          await gate;
+          throw new Error('transient read failure');
+        }
+        yield* base.read<R>(scope, key, options);
+      },
+    };
+    const stub = wireOverLog(gated, 'scan-failure');
+    await stub.seal();
+    await stub.open();
+    stub.appendRecord({ type: 'wire.test.before', time: 1 });
+
+    failRead = true;
+    const reopen = stub.open();
+    await gateEntered;
+    stub.appendRecord({ type: 'wire.test.during', time: 2 });
+    release();
+    await expect(reopen).rejects.toThrow('transient read failure');
+
+    const expectedTypes = ['metadata', 'wire.test.before', 'wire.test.during'];
+    expect(stub.readRestoreChains().journal.map((record) => record.type)).toEqual(expectedTypes);
+    expect(records.map((record) => record.type)).toEqual(expectedTypes);
+
+    await stub.open();
+    expect(stub.readRestoreChains().journal.map((record) => record.type)).toEqual(expectedTypes);
+  });
+
+  it('retains a failed blob write at the head of the write buffer and retries it on flush', async () => {
+    let fail = true;
+    let writes = 0;
+    const blob: IAgentBlobService = {
+      _serviceBrand: undefined,
+      dehydrateParts: (parts) => ({
+        parts: parts.map((part) => ({ type: 'blob_ref', part })) as unknown as ContentPart[],
+        blobs: [{ hash: 'h1', data: new Uint8Array([1, 2, 3]) }],
+      }),
+      writeBlobs: async () => {
+        writes += 1;
+        if (fail) throw new Error('blob disk full');
+      },
+      loadParts: async (parts) => parts,
+      isBlobRef: () => false,
+    };
+    const records: WireRecord[] = [];
+    const stub = wireOverLog(recordingWireLog(records), 'blob-retry', { blob });
+    await stub.seal();
+    await stub.open();
 
     const unexpected: unknown[] = [];
     setUnexpectedErrorHandler((error) => unexpected.push(error));
     try {
-      stub.appendRecord({ type: 'wire.test.bad', time: 1 }, async () => {
-        throw expected;
-      });
-      stub.appendRecord({ type: 'wire.test.good', time: 2 });
-      await stub.flush();
+      stub.appendRecord(
+        { type: 'wire.test.blob', parts: [{ type: 'text', text: 'x' }], time: 1 },
+        (record, transform) => ({
+          ...record,
+          parts: transform(record['parts'] as readonly unknown[]),
+        }),
+      );
+      stub.appendRecord({ type: 'wire.test.after', time: 2 });
+      await expect(stub.flush()).rejects.toThrow('blob disk full');
 
-      expect(unexpected).toEqual([expected]);
-      expect(records).toEqual([{ type: 'wire.test.good', time: 2 }]);
+      expect(records).toHaveLength(1);
+      expect(stub.lineCount()).toBe(3);
+      expect(stub.readRestoreChains().journal.map((record) => record.type)).toEqual([
+        'metadata',
+        'wire.test.blob',
+        'wire.test.after',
+      ]);
+
+      fail = false;
+      await stub.flush();
+      expect(writes).toBeGreaterThanOrEqual(2);
+      expect(records.map((record) => record.type)).toEqual([
+        'metadata',
+        'wire.test.blob',
+        'wire.test.after',
+      ]);
+      expect(unexpected.length).toBeGreaterThanOrEqual(1);
     } finally {
       resetUnexpectedErrorHandler();
     }
+  });
+
+  it('retains failed line writes in the append log and flushes them in replica order on retry', async () => {
+    await wire.seal();
+    await wire.open();
+    const originalAppend = storage.append.bind(storage);
+    let fail = true;
+    storage.append = async (scope, key, data, options) => {
+      if (fail) throw new Error('line disk full');
+      return originalAppend(scope, key, data, options);
+    };
+
+    wire.appendRecord({ type: 'wire.test.a', time: 1 });
+    await expect(wire.flush()).rejects.toThrow('line disk full');
+    expect(wire.lineCount()).toBe(2);
+
+    fail = false;
+    wire.appendRecord({ type: 'wire.test.b', time: 2 });
+    await wire.flush();
+
+    const onDisk = await readRecords();
+    expect(onDisk.map((record) => record.type)).toEqual(['metadata', 'wire.test.a', 'wire.test.b']);
+    expect(wire.readRestoreChains().journal).toEqual(onDisk);
+    expect(wire.nextSeq()).toBe(4);
+  });
+
+  it('latches storage failure instead of retrying when on-disk bytes diverge during append recovery', async () => {
+    await wire.seal();
+    await wire.open();
+    const originalAppend = storage.append.bind(storage);
+    let tamper = true;
+    storage.append = async (scope, key, data, options) => {
+      if (tamper) {
+        tamper = false;
+        await originalAppend(scope, key, new TextEncoder().encode('{"type":"other.writer"}\n'), options);
+        throw new Error('interrupted write');
+      }
+      return originalAppend(scope, key, data, options);
+    };
+
+    wire.appendRecord({ type: 'wire.test.mine', time: 1 });
+    await expect(wire.flush()).rejects.toThrow('interrupted write');
+    await expect(wire.flush()).rejects.toMatchObject({
+      code: StorageErrors.codes.STORAGE_CORRUPTED,
+    });
+    await expect(wire.flush()).rejects.toMatchObject({
+      code: StorageErrors.codes.STORAGE_CORRUPTED,
+    });
   });
 });
 
@@ -266,7 +346,12 @@ describe('WireService readJournal', () => {
     const stub = wireOverLog(stubLog, 'legacy-plan', { telemetry });
 
     expect(await collect(stub.readJournal())).toEqual([
-      { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
+      {
+        type: 'metadata',
+        protocol_version: WIRE_PROTOCOL_VERSION,
+        min_protocol_version: WIRE_MIN_READER_VERSION,
+        created_at: 1,
+      },
       { type: 'wire.test.before', value: 1, time: 2 },
       {
         type: 'plan.revision',
@@ -341,16 +426,14 @@ describe('WireService readJournal', () => {
   });
 
   it('bootstraps the metadata envelope onto an empty journal', async () => {
-    expect(await collect(wire.readJournal())).toEqual([]);
-
-    expect(await readRecords()).toEqual([
-      {
-        type: 'metadata',
-        protocol_version: WIRE_PROTOCOL_VERSION,
-        min_protocol_version: WIRE_MIN_READER_VERSION,
-        created_at: expect.any(Number),
-      },
-    ]);
+    const envelope = {
+      type: 'metadata',
+      protocol_version: WIRE_PROTOCOL_VERSION,
+      min_protocol_version: WIRE_MIN_READER_VERSION,
+      created_at: expect.any(Number),
+    };
+    expect(await collect(wire.readJournal())).toEqual([envelope]);
+    expect(await readRecords()).toEqual([envelope]);
   });
 
   it('heals an envelope-less legacy journal through the v1.4 to v1.5 migration', async () => {
@@ -366,6 +449,12 @@ describe('WireService readJournal', () => {
 
     expect(yielded).toEqual([
       {
+        type: 'metadata',
+        protocol_version: WIRE_PROTOCOL_VERSION,
+        min_protocol_version: WIRE_MIN_READER_VERSION,
+        created_at: expect.any(Number),
+      },
+      {
         type: 'goal.create',
         goalId: 'g1',
         objective: 'legacy',
@@ -373,15 +462,7 @@ describe('WireService readJournal', () => {
         wallClockResumedAt: 7,
       },
     ]);
-    expect(await readRecords()).toEqual([
-      {
-        type: 'metadata',
-        protocol_version: WIRE_PROTOCOL_VERSION,
-        min_protocol_version: WIRE_MIN_READER_VERSION,
-        created_at: expect.any(Number),
-      },
-      ...yielded,
-    ]);
+    expect(await readRecords()).toEqual(yielded);
   });
 
   it('migrates a v1.4 journal and rewrites it at the current protocol version', async () => {
@@ -945,15 +1026,16 @@ describe('WireService corruption repair', () => {
     }
   });
 
-  it('surfaces the discarded record to flush callers when the repair never reaches the rewrite', async () => {
+  it('retains the record in the replica when repair fails and persists it once a later flush heals the journal', async () => {
     const capture: RepairCapture = { warnings: [], events: [] };
     const svc = wireWithCapture(KEY, capture);
     const prefix = `${currentMetadata()}\n`;
     const raw = `${prefix}GARBAGE\n`;
     await seedCorrupt(raw);
     const originalWrite = storage.write.bind(storage);
+    let fail = true;
     storage.write = async (scope, key, data, options) => {
-      if (key === BACKUP_KEY) throw new Error('disk full');
+      if (fail && key === BACKUP_KEY) throw new Error('disk full');
       return originalWrite(scope, key, data, options);
     };
     await collect(svc.readJournal());
@@ -961,33 +1043,27 @@ describe('WireService corruption repair', () => {
     const unexpected: unknown[] = [];
     setUnexpectedErrorHandler((error) => unexpected.push(error));
     try {
-      svc.appendRecord({ type: 'wire.test.doomed', time: 9 });
+      svc.appendRecord({ type: 'wire.test.kept', time: 9 });
       await expect(svc.flush()).rejects.toThrow('Wire journal repair did not complete');
 
       expect(await rawBytes()).toBe(raw);
+      expect(svc.lineCount()).toBe(2);
+      expect(svc.readRestoreChains().journal.at(-1)).toEqual({ type: 'wire.test.kept', time: 9 });
       expect(unexpected).toHaveLength(1);
-      expect(unexpected[0]).toBeInstanceOf(WireError);
-      expect((unexpected[0] as WireError).code).toBe(WireErrors.codes.RECORDS_WRITE_FAILED);
-      expect(capture.events).toEqual([
-        {
-          name: 'wire_repair',
-          payload: {
-            kind: 'corrupted',
-            outcome: 'failed',
-            dropped_count: 1,
-            backup_created: false,
-          },
+      expect(capture.events).toHaveLength(2);
+
+      fail = false;
+      await svc.flush();
+      expect(await rawBytes()).toBe(`${prefix}${JSON.stringify({ type: 'wire.test.kept', time: 9 })}\n`);
+      expect(capture.events.at(-1)).toEqual({
+        name: 'wire_repair',
+        payload: {
+          kind: 'corrupted',
+          outcome: 'repaired',
+          dropped_count: 1,
+          backup_created: true,
         },
-        {
-          name: 'wire_repair',
-          payload: {
-            kind: 'corrupted',
-            outcome: 'failed',
-            dropped_count: 1,
-            backup_created: false,
-          },
-        },
-      ]);
+      });
     } finally {
       resetUnexpectedErrorHandler();
     }
@@ -995,20 +1071,29 @@ describe('WireService corruption repair', () => {
 });
 
 describe('WireService flush', () => {
-  it('drains the dehydrate queue before resolving', async () => {
+  it('waits for pending blob writes in the write buffer before resolving', async () => {
     const records: WireRecord[] = [];
-    const stub = wireOverLog(recordingWireLog(records), 'flush');
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const blob: IAgentBlobService = {
+      _serviceBrand: undefined,
+      dehydrateParts: (parts) => ({ parts, blobs: [{ hash: 'h1', data: new Uint8Array([1]) }] }),
+      writeBlobs: () => gate,
+      loadParts: async (parts) => parts,
+      isBlobRef: () => false,
+    };
+    const stub = wireOverLog(recordingWireLog(records), 'flush', { blob });
+    await stub.seal();
+    await stub.open();
 
-    stub.appendRecord({ type: 'wire.test.gated', time: 1 }, async (record) => {
-      await gate;
+    stub.appendRecord({ type: 'wire.test.gated', time: 1 }, (record, transform) => {
+      transform([]);
       return record;
     });
     await new Promise((resolve) => setImmediate(resolve));
-    expect(records).toEqual([]);
+    expect(records).toHaveLength(1);
 
     let flushed = false;
     const flushPromise = stub.flush().then(() => {
@@ -1020,7 +1105,7 @@ describe('WireService flush', () => {
     release();
     await flushPromise;
     expect(flushed).toBe(true);
-    expect(records).toEqual([{ type: 'wire.test.gated', time: 1 }]);
+    expect(records.slice(1)).toEqual([{ type: 'wire.test.gated', time: 1 }]);
   });
 });
 
@@ -1230,7 +1315,7 @@ describe('WireService tree projection', () => {
     expect(journal.nextSeq()).toBe(12);
   });
 
-  it('retries the branch switch on read interference, then rejects when the switch triple is interleaved', async () => {
+  it('places the branch switch after a record appended during the open scan, then rejects when the switch triple is interleaved', async () => {
     const records: WireRecord[] = [
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
       turnPrompt('first', 'p1', 0),
@@ -1242,18 +1327,16 @@ describe('WireService tree projection', () => {
       },
     ];
     let concurrent: IWireService | undefined;
-    let interferences = 0;
-    let maxInterferences = 1;
+    let reads = 0;
     const log = recordingWireLog(records);
+    const baseRead = log.read.bind(log);
     log.read = function <R>(): AsyncIterable<R> {
-      const snapshot = [...records];
-      const interfere = interferences < maxInterferences;
-      if (interfere) interferences += 1;
+      reads += 1;
+      const interfere = reads === 1;
+      const snapshot = baseRead<R>(SCOPE, KEY);
       return (async function* () {
         try {
-          for (const record of snapshot) {
-            yield record as R;
-          }
+          yield* snapshot;
         } finally {
           if (interfere) {
             concurrent!.appendRecord({ type: 'wire.test.concurrent', time: 9 });
@@ -1268,12 +1351,9 @@ describe('WireService tree projection', () => {
     expect(switched).toMatchObject({ branch: 'b1', base: { branch: 'main', line: 1 }, forkLine: 1 });
     expect(records[4]).toEqual({ type: 'wire.test.concurrent', time: 9 });
     expect(records[5]?.type).toBe('agent.switched');
-
-    interferences = 0;
-    maxInterferences = Number.MAX_SAFE_INTEGER;
-    await expect(concurrent.switchBranch({ turns: 1 })).rejects.toMatchObject({
-      code: WireErrors.codes.RECORDS_WRITE_FAILED,
-    });
+    expect((await collect(concurrent.readJournal())).at(4)).toEqual({ type: 'wire.test.concurrent', time: 9 });
+    concurrent.readRestoreChains();
+    expect(reads).toBe(2);
 
     const tailRecords: WireRecord[] = [
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
@@ -1349,8 +1429,8 @@ describe('WireService tree projection', () => {
   it.each([
     { kind: 'written at once', write: (wire: IWireService) => wire.appendRecord({ type: 'wire.test.concurrent', time: 9 }) },
     {
-      kind: 'still being dehydrated',
-      write: (wire: IWireService) => wire.appendRecord({ type: 'wire.test.concurrent', time: 9 }, async (record) => record),
+      kind: 'synchronously dehydrated',
+      write: (wire: IWireService) => wire.appendRecord({ type: 'wire.test.concurrent', time: 9 }, (record) => record),
     },
   ])('places the undo records after a record $kind in the middle of the undo read', async ({ write }) => {
     const records = oneTurnJournal();
@@ -1422,21 +1502,29 @@ describe('WireService readRestoreChains', () => {
       { type: 'wire.test.three', time: 4 },
     ];
     const stub = wireOverLog(recordingWireLog(seeded), 'restore-chains');
+    await stub.open();
 
-    const chains = await stub.readRestoreChains();
+    const chains = stub.readRestoreChains();
 
     expect(chains.journal).toEqual(seeded);
     expect(chains.restorable).toEqual([seeded[0]!, seeded[1]!, seeded[6]!]);
     for (const record of chains.restorable) {
       expect(chains.journal).toContain(record);
     }
+    expect(stub.readRestoreChains()).toBe(chains);
     expect(await collect(stub.readJournal())).toEqual(chains.journal);
-    expect(await collect(stub.readRestorable())).toEqual(chains.restorable);
     expect(stub.journalRef.branch).toBe('b1');
+
+    stub.appendRecord({ type: 'wire.test.after', time: 5 });
+    const next = stub.readRestoreChains();
+    expect(next).not.toBe(chains);
+    expect(next.journal.at(-1)).toEqual({ type: 'wire.test.after', time: 5 });
+    expect(next.restorable.at(-1)).toEqual({ type: 'wire.test.after', time: 5 });
   });
 
   it('bootstraps the metadata envelope onto an empty journal', async () => {
-    const chains = await wire.readRestoreChains();
+    await wire.open();
+    const chains = wire.readRestoreChains();
 
     const envelope = {
       type: 'metadata',
@@ -1445,13 +1533,16 @@ describe('WireService readRestoreChains', () => {
       created_at: expect.any(Number),
     };
     expect(chains).toEqual({ restorable: [envelope], journal: [envelope] });
-    expect(await collect(wire.readRestorable())).toEqual([envelope]);
     expect(await readRecords()).toEqual([envelope]);
+  });
+
+  it('requires open before synchronous restore chain reads', () => {
+    expect(() => wire.readRestoreChains()).toThrow('requires open() first');
   });
 });
 
 describe('WireService readTaskRestore', () => {
-  it('materializes only task records, reuses the snapshot until a write, and excludes switched-out branches', async () => {
+  it('materializes only task records from a single scan and excludes switched-out branches', async () => {
     const largeText = 'x'.repeat(256 * 1024);
     const seeded: WireRecord[] = [
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
@@ -1502,7 +1593,7 @@ describe('WireService readTaskRestore', () => {
     const first = await stub.readTaskRestore();
     const second = await stub.readTaskRestore();
 
-    expect(second).toBe(first);
+    expect(second).toEqual(first);
     expect(reads).toBe(1);
     expect(first.journal.map((record) => record.type)).toEqual([
       'task.started',
@@ -1512,7 +1603,7 @@ describe('WireService readTaskRestore', () => {
     expect(JSON.stringify(first)).not.toContain(largeText);
 
     stub.appendRecord({ type: 'config.update', agentId: 'main', thinking: 'high' });
-    expect(await stub.readTaskRestore()).toBe(first);
+    expect(await stub.readTaskRestore()).toEqual(first);
     expect(reads).toBe(1);
 
     stub.appendRecord({
@@ -1522,7 +1613,7 @@ describe('WireService readTaskRestore', () => {
     });
     const afterAppend = await stub.readTaskRestore();
 
-    expect(reads).toBe(2);
+    expect(reads).toBe(1);
     expect(afterAppend.journal.map((record) => record.type)).toEqual([
       'task.started',
       'task.waitDelivered',
@@ -1534,7 +1625,7 @@ describe('WireService readTaskRestore', () => {
     ]);
   });
 
-  it('does not publish a task snapshot when an append races the read', async () => {
+  it('keeps a task record appended during the open scan without re-reading the log', async () => {
     const seeded: WireRecord[] = [
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
       { type: 'wire.test.payload', text: 'y'.repeat(64 * 1024) },
@@ -1564,8 +1655,8 @@ describe('WireService readTaskRestore', () => {
     const chains = await stub.readTaskRestore();
     const cached = await stub.readTaskRestore();
 
-    expect(reads).toBe(2);
-    expect(cached).toBe(chains);
+    expect(reads).toBe(1);
+    expect(cached).toEqual(chains);
     expect(chains.restorable).toEqual([
       {
         type: 'task.waitDelivered',
@@ -1573,6 +1664,9 @@ describe('WireService readTaskRestore', () => {
         keys: ['task-race\0completed\0task:task-race:completed'],
       },
     ]);
+    expect(stub.lineCount()).toBe(3);
+    expect(stub.readRestoreChains().journal.at(-1)?.type).toBe('task.waitDelivered');
+    expect(reads).toBe(1);
   });
 });
 

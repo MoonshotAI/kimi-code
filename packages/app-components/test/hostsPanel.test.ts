@@ -347,7 +347,7 @@ describe('HostsPanel status', () => {
 
     await flush();
     expect(toggles().map((toggle) => toggle.getAttribute('aria-checked'))).toEqual(['false', 'false']);
-    expect(host.querySelectorAll('.re-row.disabled')).toHaveLength(2);
+    expect(host.querySelectorAll('.re-row-status--disabled')).toHaveLength(2);
     expect(host.querySelector('.re-row-action')).toBeNull();
   });
 
@@ -373,7 +373,7 @@ describe('HostsPanel status', () => {
     await flush();
     expect(host.querySelector('.re-row-error')).not.toBeNull();
     expect(toggle.getAttribute('aria-checked')).toBe('true');
-    expect(host.querySelector('.re-row.disabled')).toBeNull();
+    expect(host.querySelector('.re-row-status--disabled')).toBeNull();
 
     expect(host.querySelector('.re-row-action')).toBeNull();
     await expandFailure();

@@ -19,6 +19,7 @@ export interface ToolCallSpec {
   readonly argumentChunks?: number;
   readonly invalid?: boolean;
   readonly extras?: Readonly<Record<string, unknown>>;
+  readonly extensions?: Readonly<Record<string, unknown>>;
 }
 
 export type ReplyPart =
@@ -145,6 +146,9 @@ export type RequestState = 'pending' | 'streaming' | 'held' | 'finished' | 'abor
 
 export interface ModelRequest {
   readonly index: number;
+  readonly receivedAt: number;
+  readonly replyStartedAt?: number;
+  readonly settledAt?: number;
   readonly lane: string;
   readonly laneIndex: number;
   readonly protocol: ProtocolName;

@@ -32,19 +32,9 @@ export interface RuntimeEnvironmentController {
   busy: Ref<boolean>;
   refreshState: () => Promise<void>;
   save: (enabled: boolean, rawJson: string) => Promise<RuntimeEnvironmentSaveResult>;
+  switchToProduction: (draftJson?: string) => Promise<RuntimeEnvironmentSaveResult>;
   dismissLoadError: () => void;
 }
-
-export const RUNTIME_ENVIRONMENT_PLACEHOLDER_JSON = JSON.stringify(
-  {
-    KIMI_CODE_HOME: '~/.kimi-code-test',
-    KIMI_CODE_OAUTH_HOST: 'https://auth.example.com',
-    KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1',
-    KIMI_CODE_REMOTE_CONTROL_RELAY_URL: 'https://relay.example.com',
-  },
-  null,
-  2,
-);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -135,6 +125,15 @@ export function createRuntimeEnvironmentController(
     }
   };
 
+  const switchToProduction = async (draftJson?: string): Promise<RuntimeEnvironmentSaveResult> => {
+    const parsedDraft = draftJson !== undefined ? parseDraftOverridesPreview(draftJson) : null;
+    const preserved =
+      parsedDraft !== null && Object.keys(parsedDraft).length > 0
+        ? formatRuntimeEnvironmentOverrides(parsedDraft)
+        : formatRuntimeEnvironmentOverrides(overrides.value);
+    return save(false, preserved);
+  };
+
   if (bridge !== undefined) {
     void refreshState();
   }
@@ -150,6 +149,7 @@ export function createRuntimeEnvironmentController(
     busy,
     refreshState,
     save,
+    switchToProduction,
     dismissLoadError: () => {
       loadError.value = null;
     },

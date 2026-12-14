@@ -80,10 +80,16 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+export const UNNAMED_BUSINESS_WORKSPACE_NAME = 'Not set';
+
 function trimmedNonEmpty(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function formatBusinessWorkspaceName(name: string): string {
+  return trimmedNonEmpty(name) ?? UNNAMED_BUSINESS_WORKSPACE_NAME;
 }
 
 export function activeBusinessWorkspaceName(profile: ManagedAccountProfile): string | undefined {
@@ -131,8 +137,9 @@ export function parseManagedWorkspacesPayload(
     if (isBusiness) {
       if (!isRecord(rawBusiness)) return null;
       const businessId = nonEmptyString(rawBusiness['id']);
-      const name = nonEmptyString(rawBusiness['name']);
-      if (businessId === undefined || name === undefined) return null;
+      const rawName = rawBusiness['name'];
+      if (businessId === undefined || typeof rawName !== 'string') return null;
+      const name = rawName.trim();
       if (seenBusinessIds.has(businessId)) return null;
       seenBusinessIds.add(businessId);
       const status = nonEmptyString(rawBusiness['status']) ?? 'STATUS_ACTIVE';
@@ -184,7 +191,7 @@ export function buildManagedAccountProfile(
   const me = parseManagedUserInfoPayload(mePayload);
   if (me === null) return null;
   const workspaceName = isRecord(mePayload)
-    ? nonEmptyString(mePayload['workspace_name'])
+    ? trimmedNonEmpty(nonEmptyString(mePayload['workspace_name']))
     : undefined;
 
   const normalizedWorkspaces = workspaces.map((entry) =>
@@ -197,7 +204,7 @@ export function buildManagedAccountProfile(
 
   let activeWorkspaceName: string;
   if (currentEntry?.kind === 'business') {
-    activeWorkspaceName = workspaceName ?? currentEntry.name;
+    activeWorkspaceName = workspaceName ?? formatBusinessWorkspaceName(currentEntry.name);
   } else if (currentEntry?.kind === 'personal') {
     activeWorkspaceName = 'Personal workspace';
   } else if (workspaceName !== undefined) {

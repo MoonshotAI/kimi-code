@@ -1,3 +1,4 @@
+import type { WorktreeUnavailableReason } from '../../protocol/rest-worktree';
 import { gitText, runGit } from './command';
 
 export type RemoteBranchSource = 'upstream' | 'same_name';
@@ -20,6 +21,7 @@ export interface RepoBranches {
   readonly headBranch?: string;
   readonly remotes: readonly string[];
   readonly branches: readonly LocalBranch[];
+  readonly unavailableReason?: Extract<WorktreeUnavailableReason, 'empty_repo' | 'git_unavailable' | 'git_check_failed'>;
 }
 
 const HEADS_PREFIX = 'refs/heads/';
@@ -112,7 +114,7 @@ function upstreamRemote(
 
 export async function listLocalBranches(repoRoot: string): Promise<RepoBranches> {
   const [refs, lookup, head] = await Promise.all([
-    gitText(repoRoot, [
+    runGit(repoRoot, [
       'for-each-ref',
       '--sort=-committerdate',
       '--format=%(refname)%00%(committerdate:unix)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)',
@@ -122,20 +124,35 @@ export async function listLocalBranches(repoRoot: string): Promise<RepoBranches>
     headBranch(repoRoot),
   ]);
   const branches: LocalBranch[] = [];
-  for (const line of (refs ?? '').split('\n')) {
-    const [refname, unix, remoteName, remoteRef, trackingRef] = line.split('\0');
-    if (refname === undefined || !refname.startsWith(HEADS_PREFIX)) continue;
-    const name = refname.slice(HEADS_PREFIX.length);
-    const seconds = Number.parseInt(unix ?? '', 10);
-    branches.push({
-      name,
-      committedAt: new Date(Number.isFinite(seconds) ? seconds * 1000 : 0).toISOString(),
-      remote:
-        upstreamRemote(remoteName ?? '', remoteRef ?? '', trackingRef ?? '') ??
-        sameNamedRemote(name, lookup),
-    });
+  if (refs.exitCode === 0) {
+    for (const line of refs.stdout.replace(/\r?\n$/, '').split('\n')) {
+      const [refname, unix, remoteName, remoteRef, trackingRef] = line.split('\0');
+      if (refname === undefined || !refname.startsWith(HEADS_PREFIX)) continue;
+      const name = refname.slice(HEADS_PREFIX.length);
+      const seconds = Number.parseInt(unix ?? '', 10);
+      branches.push({
+        name,
+        committedAt: new Date(Number.isFinite(seconds) ? seconds * 1000 : 0).toISOString(),
+        remote:
+          upstreamRemote(remoteName ?? '', remoteRef ?? '', trackingRef ?? '') ??
+          sameNamedRemote(name, lookup),
+      });
+    }
   }
-  return { headBranch: head, remotes: lookup.remotes, branches };
+  const unavailableReason =
+    refs.spawnError !== undefined
+      ? 'git_unavailable'
+      : refs.exitCode !== 0 || refs.timedOut
+        ? 'git_check_failed'
+        : branches.length === 0
+          ? 'empty_repo'
+          : undefined;
+  return {
+    headBranch: head,
+    remotes: lookup.remotes,
+    branches,
+    ...(unavailableReason === undefined ? {} : { unavailableReason }),
+  };
 }
 
 export async function resolveRemoteRef(

@@ -1640,6 +1640,126 @@ describe('KimiTUI startup', () => {
     expect(driver.state.appState.permissionMode).toBe('auto');
   });
 
+  it('applies --model after picking a session from bare --session', async () => {
+    let model = 'k2';
+    const session = makeSession({
+      id: 'ses-picked',
+      getStatus: vi.fn(async () => ({
+        model,
+        thinkingEffort: 'off',
+        permission: 'manual',
+        planMode: false,
+        contextTokens: 10,
+        maxContextTokens: 100,
+        contextUsage: 0.1,
+      })),
+      setModel: vi.fn(async (alias: string) => {
+        model = alias;
+      }),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [
+        {
+          id: 'ses-picked',
+          title: 'Picked session',
+          workDir: '/tmp/proj-a',
+          updatedAt: Date.now(),
+        },
+      ]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '', model: 'backup' }));
+
+    await (driver as unknown as { initMainTui(): Promise<boolean> }).initMainTui();
+    expect(driver.state.startupState).toBe('picker');
+    await (driver as unknown as { bootstrapFromPicker(): Promise<void> }).bootstrapFromPicker();
+
+    const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    picker.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(session.setModel).toHaveBeenCalledWith('backup');
+    });
+    await vi.waitFor(() => {
+      expect(driver.state.appState.model).toBe('backup');
+    });
+  });
+
+  it('does not show the unavailable model warning when -m overrides the model of a session picked from bare --session', async () => {
+    let warning: string | undefined =
+      'Session model "removed-model" is not configured in config.toml. Use /model to select an available model.';
+    const session = makeSession({
+      id: 'ses-picked',
+      setModel: vi.fn(async () => {
+        warning = undefined;
+      }),
+      getResumeState: vi.fn(() => Object.assign(createResumeState(), { warning })),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [
+        {
+          id: 'ses-picked',
+          title: 'Picked session',
+          workDir: '/tmp/proj-a',
+          updatedAt: Date.now(),
+        },
+      ]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '', model: 'backup' }));
+
+    await (driver as unknown as { initMainTui(): Promise<boolean> }).initMainTui();
+    await (driver as unknown as { bootstrapFromPicker(): Promise<void> }).bootstrapFromPicker();
+
+    const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    picker.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.sessionId).toBe('ses-picked');
+    });
+    expect(session.setModel).toHaveBeenCalledWith('backup');
+    const transcript = driver.state.transcriptContainer
+      .render(120)
+      .join('\n')
+      .replaceAll(/\u001B\[[0-9;]*m/g, '');
+    expect(transcript).not.toContain('is not configured in config.toml');
+  });
+
+  it('shows why -m was rejected after picking a session from bare --session', async () => {
+    const session = makeSession({
+      id: 'ses-picked',
+      setModel: vi.fn(async () => {
+        throw new Error('Model "missing-model" is not configured.');
+      }),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [
+        {
+          id: 'ses-picked',
+          title: 'Picked session',
+          workDir: '/tmp/proj-a',
+          updatedAt: Date.now(),
+        },
+      ]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '', model: 'missing-model' }));
+
+    await (driver as unknown as { initMainTui(): Promise<boolean> }).initMainTui();
+    await (driver as unknown as { bootstrapFromPicker(): Promise<void> }).bootstrapFromPicker();
+
+    const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    picker.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.sessionId).toBe('ses-picked');
+    });
+    await vi.waitFor(() => {
+      const transcript = driver.state.transcriptContainer
+        .render(120)
+        .join('\n')
+        .replaceAll(/\u001B\[[0-9;]*m/g, '');
+      expect(transcript).toContain('Model "missing-model" is not configured.');
+    });
+  });
+
   it('skips setPlanMode after picking a session already in plan mode', async () => {
     const session = makeSession({
       id: 'ses-picked',
@@ -6028,8 +6148,9 @@ describe('KimiTUI work location', () => {
       panel.handleInput(ENTER);
 
       await vi.waitFor(() => {
-        expect(driver.state.appState.workDir).toBe(worktree);
+        expect(transcriptText(driver)).toContain('Now working in worktree fix-login');
       });
+      expect(driver.state.appState.workDir).toBe(worktree);
       expect(harness.createSession).toHaveBeenLastCalledWith(
         expect.objectContaining({ workDir: worktree, environmentId: 'local' }),
       );

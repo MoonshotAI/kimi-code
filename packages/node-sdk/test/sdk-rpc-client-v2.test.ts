@@ -9,7 +9,7 @@ import {
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
 } from '@moonshot-ai/kimi-code-oauth';
-import { createGitRepository, createGitWorktree, fakeMcpServer, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, fakeMcpServer, normalize, removeDirectory, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { createKimiServices, createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -121,7 +121,7 @@ afterEach(async () => {
   await drainSessionIndexMirror();
   await drainQueryStoreDisposals();
   for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(dir);
   }
 });
 
@@ -2903,6 +2903,21 @@ key = "${titleOAuthRef.key}"
         defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('exposes the engine [image] limits on the harness for client-side compression', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-image-limits-'));
+    tempDirs.push(homeDir);
+    await writeFile(join(homeDir, 'config.toml'), '[image]\nmax_edge_px = 1200\nread_byte_budget = 65536\n', 'utf-8');
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await harness.getConfig();
+
+      expect(harness.imageLimits?.maxEdgePx()).toBe(1200);
+      expect(harness.imageLimits?.readByteBudget()).toBe(65536);
     } finally {
       await harness.close();
     }
@@ -5976,9 +5991,9 @@ describe('KimiHarness worktrees', () => {
         has_include_file: false,
         included_files_count: 0,
       });
-      const serialized = JSON.stringify(records);
+      const serialized = JSON.stringify(normalize(records, { paths: { '<repo>': repo } }));
       expect(serialized).not.toContain('secret-wt-name');
-      expect(serialized).not.toContain(repo);
+      expect(serialized).not.toContain('<repo>');
     } finally {
       await harness.close();
     }

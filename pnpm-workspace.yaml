@@ -34,3 +34,4 @@ overrides:
 patchedDependencies:
   chokidar@4.0.3: patches/chokidar@4.0.3.patch
   markstream-vue@2.0.19: patches/markstream-vue@2.0.19.patch
+  playwright-core@1.63.0: patches/playwright-core@1.63.0.patch

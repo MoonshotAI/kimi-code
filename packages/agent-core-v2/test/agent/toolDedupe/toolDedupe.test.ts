@@ -39,7 +39,7 @@ import { stubToolExecutorEvents } from '../toolExecutor/stubs';
 import { executeLegacyTool, type LegacyExecutionResult } from '../toolExecutor/execute';
 import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
 import { registerTestAgentWireServices } from '../../wire/stubs';
-import { createTestAgent, execEnvServices, permissionRulesServices, telemetryServices, useTestkitModel } from '../../harness';
+import { createTestAgent, execEnvServices, openTestAgent, permissionRulesServices, telemetryServices, useTestkitModel } from '../../harness';
 import { createFakeProcessRunner } from '../../tools/fixtures/fake-exec';
 import { stubAgentContext } from '../agentContext/stubs';
 
@@ -899,16 +899,16 @@ describe('AgentToolDedupeService', () => {
       return call('Bash', { command: `printf 'variant-${String(variant)}'`, timeout: 60 }, { id });
     }
 
-    function rejectedBashAgent(
+    async function rejectedBashAgent(
       records: TelemetryRecord[],
       fakeModel: FakeModel,
       maxStepsPerTurn?: number,
-    ): {
+    ): Promise<{
       readonly ctx: ReturnType<typeof createTestAgent>;
       readonly exec: ReturnType<typeof vi.fn>;
-    } {
+    }> {
       const exec = vi.fn<IHostProcessService['spawn']>().mockRejectedValue(new Error('Bash should not execute'));
-      const ctx = createTestAgent(
+      const ctx = await openTestAgent(
         telemetryServices(recordingTelemetry(records)),
         permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: 'Bash' }]),
         execEnvServices({ processRunner: createFakeProcessRunner({ spawn: exec as unknown as IHostProcessService['spawn'] }) }),
@@ -921,7 +921,7 @@ describe('AgentToolDedupeService', () => {
 
     it('allows a reminder-backed final response after 12 repeated calls', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records, model());
+      const { ctx, exec } = await rejectedBashAgent(records, model());
 
       for (let i = 0; i < 12; i += 1) {
         model().script(rejectedBashCallWithId(`call_bad_${String(i)}`));
@@ -949,7 +949,7 @@ describe('AgentToolDedupeService', () => {
 
     it('does not bypass the step cap for the repeat-breaker reminder', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records, model(), 12);
+      const { ctx, exec } = await rejectedBashAgent(records, model(), 12);
 
       for (let i = 0; i < 12; i += 1) {
         model().script(rejectedBashCallWithId(`call_bad_${String(i)}`));
@@ -969,7 +969,7 @@ describe('AgentToolDedupeService', () => {
 
     it('force-stops when another tool call follows the 12th-call reminder', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records, model());
+      const { ctx, exec } = await rejectedBashAgent(records, model());
 
       for (let i = 0; i < 13; i += 1) {
         model().script(rejectedBashCallWithId(`call_bad_${String(i)}`));
@@ -994,7 +994,7 @@ describe('AgentToolDedupeService', () => {
 
     it('does not force-stop when the rejected argument text keeps changing', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records, model());
+      const { ctx, exec } = await rejectedBashAgent(records, model());
 
       for (let i = 0; i < 12; i += 1) {
         model().script(varyingBashCallWithId(`call_mal_${String(i)}`, i));

@@ -2,13 +2,14 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Command } from 'commander';
 import { createModelCatalog, serviceError, type ModelCatalog, type ServiceFailure } from '@moonshot-ai/testkit/services';
 import type { KimiConfig, KimiHarness } from '@moonshot-ai/kimi-code-sdk';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
 } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import {
   handleCatalogAdd,
@@ -197,7 +198,7 @@ async function makeRegistryHarness(initial: KimiConfig) {
 afterEach(async () => {
   for (const harness of registryHarnesses.splice(0)) {
     await harness.close();
-    await rm(harness.homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(harness.homeDir);
   }
   resetModelsDevUpstreamForTest();
   globalThis.fetch = originalFetch;

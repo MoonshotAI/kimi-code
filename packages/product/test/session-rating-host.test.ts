@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -22,6 +22,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionRatingHost } from '#/session-rating/node/index';
@@ -57,7 +58,7 @@ afterEach(async () => {
   await drainSessionIndexMirror();
   await drainQueryStoreDisposals();
   vi.restoreAllMocks();
-  await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await removeDirectory(home);
 });
 
 function startHost(): SessionRatingHost {

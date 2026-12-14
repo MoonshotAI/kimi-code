@@ -1,4 +1,4 @@
-import { TuiAltScreen, type Component, type Focusable } from '@moonshot-ai/pi-tui';
+import { isViewportTUI, type Component, type Focusable } from '@moonshot-ai/pi-tui';
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
 import type { ReverseRpcModalOwner } from '../reverse-rpc/modal-coordinator';
 
@@ -366,7 +366,7 @@ async function handleBuiltInSlashCommand(
       host.showHelpPanel();
       return;
     case 'find': {
-      if (host.state.ui instanceof TuiAltScreen) {
+      if (isViewportTUI(host.state.ui)) {
         const query = args.trim();
         host.state.ui.openSearch(query.length > 0 ? query : undefined);
       }

@@ -23,17 +23,7 @@ We only merge PRs aligned with the roadmap. Drive-by refactors without context a
 
 ## Project Layout
 
-This is a pnpm monorepo. The most relevant entry points are:
-
-- `apps/kimi-code` — CLI / TUI
-- `apps/vscode` — VS Code extension
-- `apps/vis` — session debug visualizer
-- `packages/node-sdk` — public TypeScript SDK (`@moonshot-ai/kimi-code-sdk`)
-- `packages/agent-core-v2` — the agent engine (v2, DI Scope architecture); `packages/agent-core` is v1 and being phased out
-- `packages/klient`, `kap-server`, `protocol`, `transcript`, `oauth`, `telemetry` — internal engine packages
-- `docs/` — VitePress bilingual docs site
-
-For the full project map, see [AGENTS.md](AGENTS.md).
+Run `pnpm -r list --depth -1` to list workspace packages and their directories.
 
 ## Development Setup
 
@@ -80,11 +70,11 @@ This repo uses [changesets](https://github.com/changesets/changesets) to manage 
 - Every PR that affects release artifacts (code, behavior, public API) **must** include a changeset.
 - Docs-only, test-only, or CI-only PRs may skip changesets.
 - Generate one with `pnpm changeset` and follow the prompts (which packages are touched, which bump level).
-- For repo-specific conventions on package selection and bump levels, see `.changeset/README.md`. When working in this repo with coding agents, use the `gen-changesets` skill.
+- For package selection and bump levels, see the [changeset skill](contributing/skills/gen-changesets/SKILL.md). To use a [contributor skill](contributing/skills/) in a chat, give the agent the path to its `SKILL.md`.
 
 ## Pull Requests
 
-Every PR opens with the [PR template](.github/pull_request_template.md). PR titles must follow [Conventional Commits](#commit-convention); CI runs `pnpm lint`, `pnpm typecheck`, and `pnpm test` on every PR. Update user-facing docs in `docs/` when behavior changes — use the `gen-docs` skill when working with coding agents.
+Every PR opens with the [PR template](.github/pull_request_template.md). PR titles must follow [Conventional Commits](#commit-convention); CI runs `pnpm lint`, `pnpm typecheck`, and `pnpm test` on every PR. Update user-facing docs in `docs/` when behavior changes — use the [gen-docs skill](contributing/skills/gen-docs/SKILL.md) when working with coding agents.
 
 ## Code Style
 

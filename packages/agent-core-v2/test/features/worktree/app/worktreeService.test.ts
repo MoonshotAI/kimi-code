@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -722,6 +722,22 @@ describe('WorktreeService', () => {
       expect(branches(repo)).toEqual(['main']);
     });
 
+    it.skipIf(isWindows)('leaves no registration behind when git leaves the half-written worktree locked', async () => {
+      const hook = join(repo, '.git', 'hooks', 'post-checkout');
+      writeFileSync(
+        hook,
+        '#!/bin/sh\nadmin=$(git rev-parse --git-dir)\nprintf initializing > "$admin/locked"\nrm -f "$admin/HEAD"\nexit 1\n',
+      );
+      chmodSync(hook, 0o755);
+
+      const error = await failure(create({ name: 'broken', branch: 'broken-branch' }));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
+      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
     it('honors a cancel that lands after git worktree add finished', async () => {
       const controller = new AbortController();
 
@@ -1201,6 +1217,84 @@ describe('WorktreeService', () => {
       expect(branches(repo)).toContain('locked-branch');
     });
 
+    it.skipIf(isWindows)('finishes a removal when the worktree folder itself is briefly undeletable', async () => {
+      const created = await create({ name: 'held-folder', branch: 'held-folder-branch' });
+      const wt = created.worktree.path;
+      writeFileSync(join(wt, 'notes.md'), 'uncommitted\n');
+      const parent = kimiDir();
+      chmodSync(parent, 0o555);
+      onTestFinished(() => {
+        if (existsSync(parent)) chmodSync(parent, 0o755);
+      });
+
+      const pending = service.remove({ ...removal(wt, { deleteBranch: true, discard: 'all' }), force: true });
+      await expect.poll(() => existsSync(join(wt, '.git'))).toBe(false);
+      chmodSync(parent, 0o755);
+      await pending;
+
+      expect(existsSync(wt)).toBe(false);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
+    it.runIf(isWindows)('removes a worktree that another process briefly uses as its working directory', async () => {
+      const created = await create({ name: 'in-use', branch: 'in-use-branch' });
+      const wt = created.worktree.path;
+      writeFileSync(join(wt, 'notes.md'), 'uncommitted\n');
+      const holder = spawn(
+        process.execPath,
+        [
+          '-e',
+          "const fs = require('node:fs'); const gone = setInterval(() => { if (!fs.existsSync('.git')) { clearInterval(gone); setTimeout(() => process.exit(0), 1000); } }, 10); setTimeout(() => process.exit(1), 30000);",
+        ],
+        { cwd: wt, stdio: 'ignore' },
+      );
+      const exited = new Promise<void>((resolve) => holder.once('exit', () => resolve()));
+      onTestFinished(() => exited);
+      await new Promise((resolve, reject) => {
+        holder.once('spawn', resolve);
+        holder.once('error', reject);
+      });
+
+      await service.remove({ ...removal(wt, { deleteBranch: true, discard: 'all' }), force: true });
+
+      expect(existsSync(wt)).toBe(false);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
+    it('leaves a worktree folder alone when git refuses before deleting anything', async () => {
+      const nested = join(repo, 'nested-worktree');
+      git(repo, 'worktree', 'add', '-q', '--detach', nested, 'HEAD');
+      git(repo, 'worktree', 'lock', nested);
+      rmSync(join(nested, '.git'));
+      writeFileSync(join(nested, 'draft.txt'), 'draft\n');
+      const unregistered = join(root, 'unregistered-git');
+      git(repo, 'worktree', 'add', '-q', '--detach', unregistered, 'HEAD');
+      rmSync(join(unregistered, '.git'));
+      writeFileSync(join(unregistered, 'draft.txt'), 'draft\n');
+
+      const locked = await failure(service.remove(removal(nested, { discard: 'all' })));
+      const prunable = await failure(service.remove({ ...removal(unregistered, { discard: 'all' }), force: true }));
+
+      expect([locked.code, prunable.code]).toEqual(['worktree.git_failed', 'worktree.git_failed']);
+      expect(readFileSync(join(nested, 'draft.txt'), 'utf8')).toBe('draft\n');
+      expect(readFileSync(join(unregistered, 'draft.txt'), 'utf8')).toBe('draft\n');
+    });
+
+    it('keeps the files of a managed worktree whose .git file was gone before removal', async () => {
+      const created = await create({ name: 'lost-git-file' });
+      const wt = created.worktree.path;
+      rmSync(join(wt, '.git'));
+      writeFileSync(join(wt, 'notes.md'), 'uncommitted\n');
+
+      const error = await failure(service.remove(removal(wt)));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(readFileSync(join(wt, 'notes.md'), 'utf8')).toBe('uncommitted\n');
+      expect(readFileSync(join(wt, 'README.md'), 'utf8')).toBe('hello\n');
+    });
+
     it('inspects and removes external linked worktrees of the repository', async () => {
       const userWorktree = join(root, 'user-worktree');
       git(repo, 'worktree', 'add', '-q', '-b', 'user-branch', userWorktree, 'HEAD');
@@ -1354,7 +1448,7 @@ describe('WorktreeService', () => {
 
   describe('sessions in the worktree', () => {
     function indexSession(id: string, cwd: string): string {
-      indexed.push({ id, workspaceId: 'wd_project', cwd, createdAt: 0, updatedAt: 0, archived: false });
+      indexed.push({ id, projectId: 'wd_project', cwd, createdAt: 0, updatedAt: 0, archived: false });
       return sessionDirOf(home, projectPersistenceScope('sessions', 'wd_project'), id);
     }
 
@@ -1368,7 +1462,7 @@ describe('WorktreeService', () => {
       const open = presence.markOpen(indexSession('open-here', join(wt, 'packages')));
       indexSession('closed-here', wt);
       indexSession('in-source', realRepo);
-      indexed.push({ id: 'remote', workspaceId: 'wd_project', cwd: wt, environmentId: 'sandbox', createdAt: 0, updatedAt: 0, archived: false });
+      indexed.push({ id: 'remote', projectId: 'wd_project', cwd: wt, environmentId: 'sandbox', createdAt: 0, updatedAt: 0, archived: false });
       const inspect = { repoRoot: realRepo, path: wt, deleteBranch: false };
 
       expect(await service.inspectRemoval(inspect)).toMatchObject({ openSessionIds: ['open-here'], closedSessionCount: 1 });

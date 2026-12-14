@@ -8,6 +8,7 @@ export default {
   workspaceSection: '工作空间',
   personalWorkspace: '个人空间',
   businessWorkspace: '企业空间',
+  unnamedWorkspace: '未设置',
   moreWorkspaces: '更多工作空间',
   searchWorkspaces: '搜索工作空间',
   noMatchingWorkspaces: '没有找到匹配的工作空间',

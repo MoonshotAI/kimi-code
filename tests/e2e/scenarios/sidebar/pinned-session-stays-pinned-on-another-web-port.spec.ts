@@ -24,6 +24,6 @@ scenario(
     await product.send('What did I ask you before?');
     await product.waitIdle();
     await product.expectReply('You asked me to remember this conversation.');
-    expect(model.requests('main')[1]?.texts('user')).toContain(prompt);
+    expect(model.requests('main')[1]?.texts('user'), '换端口后继续对话仍带着原来的用户消息').toContain(prompt);
   },
 );

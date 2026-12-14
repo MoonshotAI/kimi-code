@@ -581,12 +581,17 @@ describe('EditTool', () => {
     expect(writeText).toHaveBeenCalledWith('/workspace-sneaky/test.txt', 'new');
   });
 
-  it.each([true, false])('preserves UTF-8 BOM presence when editing: %s', async (hasBom) => {
+  it.each([
+    { hasBom: true, lineEndingName: 'LF', lineEnding: '\n' },
+    { hasBom: false, lineEndingName: 'LF', lineEnding: '\n' },
+    { hasBom: true, lineEndingName: 'CRLF', lineEnding: '\r\n' },
+    { hasBom: false, lineEndingName: 'CRLF', lineEnding: '\r\n' },
+  ])('preserves UTF-8 BOM presence when editing: $hasBom with $lineEndingName', async ({ hasBom, lineEnding }) => {
     const dir = await mkdtemp(join(tmpdir(), 'edit-bom-'));
     const file = join(dir, 'sample.txt');
     const bom = hasBom ? Buffer.from([0xef, 0xbb, 0xbf]) : Buffer.alloc(0);
-    const original = Buffer.concat([bom, Buffer.from('a\nb\n')]);
-    const expected = Buffer.concat([bom, Buffer.from('a\nc\n')]);
+    const original = Buffer.concat([bom, Buffer.from(`a${lineEnding}b${lineEnding}`)]);
+    const expected = Buffer.concat([bom, Buffer.from(`a${lineEnding}c${lineEnding}`)]);
     await writeFile(file, original);
     try {
       const service = new FileEditService(new HostFileSystem());

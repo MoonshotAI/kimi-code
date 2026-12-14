@@ -33,7 +33,7 @@ scenario(
 
     await product.send('Check the release gate.');
     await product.waitIdle();
-    expect(model.requests('main')).toHaveLength(0);
+    expect(model.requests('main'), '提示被 hook 拦截时没有请求模型').toHaveLength(0);
 
     await product.undo();
     await product.expectComposer('Check the release gate.');
@@ -42,8 +42,8 @@ scenario(
     await product.expectReply('Gate check passed.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.userTextsSinceReply).toEqual(['Check the release gate.']);
+    expect(requests, '撤销后重发成功，主通道只请求一次').toHaveLength(1);
+    expect(requests[0]?.userTextsSinceReply, '撤销后重发的提示只交给模型一次').toEqual(['Check the release gate.']);
     await workspace.expectFile('blocked-once', '1');
     await workspace.expectFile('app.log', 'ready\n');
   },

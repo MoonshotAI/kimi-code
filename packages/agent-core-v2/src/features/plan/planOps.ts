@@ -6,8 +6,6 @@ import { AgentEvent2 } from '#/app/event/event2';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { defineState } from '#/state/state';
 
-import '#/agent/loop/turnOps';
-
 export interface PlanState {
   readonly active: boolean;
   readonly id?: string;

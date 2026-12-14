@@ -1,12 +1,13 @@
 import { nextTick, ref, watch, type Ref } from 'vue';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
-import { buildSlashItems, filterCommandMatches, stripSkillPrefix, type SlashCommand, type SlashMatchRanges } from '@moonshot-ai/app-core/lib';
+import { buildSlashItems, filterCommandMatches, sortSkillsForMenu, stripSkillPrefix, type SlashCommand, type SlashMatchRanges } from '@moonshot-ai/app-core/lib';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
 
 export interface SlashMenuDeps {
   text: Ref<string>;
   editorRef: Ref<TextFieldLike | null>;
   skills: () => AppSkill[];
+  currentDir?: () => string | undefined;
   emitCommand: (cmd: string) => void;
   beforeExecute?: (cmd: string) => boolean;
   historyPush: (entry: string) => void;
@@ -47,7 +48,7 @@ export function resolveSlashMenuToken(text: string, caret: number, runEnd = text
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
-  const { text, editorRef, skills, emitCommand, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins, inlineSlashEnabled } = deps;
+  const { text, editorRef, skills, currentDir, emitCommand, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins, inlineSlashEnabled } = deps;
 
   const open = ref(false);
   const items = ref<SlashCommand[]>([]);
@@ -152,7 +153,8 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     }
     dismissedStart = null;
     query.value = token.query;
-    const all = buildSlashItems(skills(), { towerEnabled: towerEnabled?.() === true, extraBuiltins: extraBuiltins?.() });
+    const menuSkills = token.query === '' ? sortSkillsForMenu(skills(), (skill) => skill, currentDir?.()) : skills();
+    const all = buildSlashItems(menuSkills, { towerEnabled: towerEnabled?.() === true, extraBuiltins: extraBuiltins?.() });
     const candidates = token.inline ? all.filter((item) => item.isSkill === true) : all;
     const lowerQuery = token.query.toLowerCase();
     if (

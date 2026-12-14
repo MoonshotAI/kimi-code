@@ -21,11 +21,12 @@ import { SearchSessionsDialog } from '@moonshot-ai/app-components';
 import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
+import HistoryNavButtons from './window/HistoryNavButtons.vue';
 import { RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '@moonshot-ai/app-components';
-import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
@@ -67,11 +68,13 @@ withDefaults(
     colWidth?: number;
     collapsed?: boolean;
     dragging?: boolean;
+    moving?: boolean;
   }>(),
   {
     colWidth: 220,
     collapsed: false,
     dragging: false,
+    moving: false,
   },
 );
 
@@ -88,6 +91,7 @@ const emit = defineEmits<{
   openFeedback: [];
   login: [];
   collapse: [];
+  navigate: [direction: 'back' | 'forward'];
 }>();
 
 const client = useKimiWebClient();
@@ -145,6 +149,7 @@ function onSearchSelectWorkspace(workspaceId: string): void {
 const statusTab = ref<'open' | 'done' | 'workspaces'>('open');
 
 const { sidebarTabs } = useSidebarTabs();
+const { sessionMentions } = useSessionMentions();
 watch(sidebarTabs, (on) => {
   if (!on && statusTab.value !== 'open') statusTab.value = 'open';
 });
@@ -325,9 +330,10 @@ function onLogoClick(): void {
     :class="{
       'macos-desktop': isMacosDesktop,
       'custom-titlebar': hasCustomTitleBar,
+      'history-nav': sessionMentions,
       vibrancy,
       collapsed,
-      'no-anim': dragging,
+      moving: moving && !dragging,
     }"
     :style="{ width: collapsed ? '0px' : colWidth + 'px' }"
   >
@@ -383,6 +389,7 @@ function onLogoClick(): void {
                统一的 debug 入口（原 Canary 徽章），
                dev / canary 构建才渲染。 -->
           <DebugMenu />
+          <HistoryNavButtons v-if="isLinuxDesktop && sessionMentions" @navigate="emit('navigate', $event)" />
           <IconButton
             v-if="!isMacosDesktop"
             class="ch-collapse"
@@ -521,9 +528,6 @@ function onLogoClick(): void {
   overflow: hidden;
   min-width: 0;
   height: 100%;
-  transition:
-    var(--side-width-anim),
-    visibility 0.28s;
   --sb-inset: var(--space-2);
   --sb-pad-x: var(--space-4);
   --sb-gutter: 16px;
@@ -542,9 +546,11 @@ function onLogoClick(): void {
 .side.macos-desktop.vibrancy .side-footer {
   background: transparent;
 }
-.side.no-anim,
-.side.no-anim .col {
-  transition: none;
+.side.moving {
+  transition: width var(--motion-layout), visibility var(--motion-layout);
+}
+.side.moving .col {
+  transition: width var(--motion-layout);
 }
 .side.collapsed {
   visibility: hidden;
@@ -562,7 +568,6 @@ function onLogoClick(): void {
   container-type: inline-size;
   container-name: sidebar-col;
   position: relative;
-  transition: var(--side-width-anim);
 }
 
 .ch {
@@ -581,12 +586,18 @@ function onLogoClick(): void {
   padding-left: 80px;
   -webkit-app-region: drag;
 }
+.side.macos-desktop.history-nav .ch {
+  padding-left: 168px;
+}
 .side.macos-desktop .ch-brand {
   display: none;
 }
 .side.macos-desktop .ch-tail {
   flex: 0 1 auto;
   max-width: calc(100% - 36px);
+}
+.side.macos-desktop.history-nav .ch-tail {
+  max-width: 100%;
 }
 .ch-logo {
   height: 22px;

@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { bashPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import {
   call,
   createFakeModel,
@@ -95,7 +95,7 @@ describe('worktree session move & KV prefix cache', () => {
     } finally {
       await model.close();
       for (const dir of tempDirs.splice(0)) {
-        await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+        await removeDirectory(dir);
       }
     }
   });

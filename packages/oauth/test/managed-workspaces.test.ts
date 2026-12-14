@@ -103,6 +103,47 @@ describe('parseManagedWorkspacesPayload', () => {
     });
   });
 
+  it('accepts empty and whitespace-only business names while rejecting non-string names', () => {
+    const parsed = parseManagedWorkspacesPayload({
+      workspaces: [
+        { type: 'personal', current: false, user: { nickname: 'Alice' } },
+        {
+          type: 'business',
+          business: { id: 'biz-empty', name: '', status: 'STATUS_ACTIVE' },
+          current: true,
+        },
+        {
+          type: 'business',
+          business: { id: 'biz-blank', name: '   ', status: 'STATUS_ACTIVE' },
+        },
+        {
+          type: 'business',
+          business: { id: 'biz-named', name: '  Acme Corp  ', status: 'STATUS_ACTIVE' },
+        },
+      ],
+    });
+
+    expect(parsed?.map((entry) => [entry.key, entry.name])).toEqual([
+      ['personal', 'Alice'],
+      ['business:biz-empty', ''],
+      ['business:biz-blank', ''],
+      ['business:biz-named', 'Acme Corp'],
+    ]);
+
+    for (const badName of [undefined, null, 42, {}, []]) {
+      expect(
+        parseManagedWorkspacesPayload({
+          workspaces: [
+            {
+              type: 'business',
+              business: { id: 'biz-bad', name: badName, status: 'STATUS_ACTIVE' },
+            },
+          ],
+        }),
+      ).toBeNull();
+    }
+  });
+
   it('rejects malformed payloads with multiple current entries or duplicate business IDs', () => {
     expect(
       parseManagedWorkspacesPayload({
@@ -205,9 +246,88 @@ describe('buildManagedAccountProfile', () => {
       planLabel: 'Go',
     });
   });
+  it.each(['', '   '])(
+    'falls back to "Not set" in profile display fields for an unnamed active business workspace (%j)',
+    (name) => {
+      const workspaces = parseManagedWorkspacesPayload({
+        workspaces: [
+          { type: 'personal', user: { nickname: 'Alice' } },
+          {
+            type: 'business',
+            business: { id: 'biz-1', name, status: 'STATUS_ACTIVE' },
+            current: true,
+          },
+        ],
+      })!;
+      const profile = buildManagedAccountProfile(
+        {
+          user_id: 'u-1',
+          nickname: 'Alice',
+          user_level_name: 'Premium',
+          workspace_name: '',
+        },
+        workspaces,
+      );
+      expect(profile).toMatchObject({
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Not set',
+        statusWorkspaceLine: 'Alice · Not set',
+      });
+      expect(profile?.workspaceName).toBeUndefined();
+      expect(activeBusinessWorkspaceName(profile!)).toBeUndefined();
+    },
+  );
 });
 
 describe('fetchManagedWorkspaces and fetchManagedAccountProfile', () => {
+  it('fetches workspaces and account profile when a business workspace has an empty name', async () => {
+    const fetchImpl = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const payload = url.endsWith('/workspaces')
+        ? {
+            workspaces: [
+              { type: 'personal', user: { nickname: 'Alice' } },
+              {
+                type: 'business',
+                business: { id: 'biz-1', name: '', status: 'STATUS_ACTIVE' },
+                current: true,
+              },
+            ],
+          }
+        : { user_id: 'u-1', nickname: 'Alice', user_level_name: 'Premium', workspace_name: '' };
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      fetchManagedWorkspaces('https://api.example/workspaces', 'tok', { fetchImpl }),
+    ).resolves.toMatchObject({
+      kind: 'ok',
+      workspaces: [
+        { kind: 'personal', name: 'Alice' },
+        { kind: 'business', businessId: 'biz-1', name: '', current: true },
+      ],
+    });
+
+    await expect(
+      fetchManagedAccountProfile({
+        userInfoUrl: 'https://api.example/me',
+        workspacesUrl: 'https://api.example/workspaces',
+        accessToken: 'tok',
+        fetchImpl,
+      }),
+    ).resolves.toMatchObject({
+      kind: 'ok',
+      profile: {
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Not set',
+        statusWorkspaceLine: 'Alice · Not set',
+      },
+    });
+  });
+
   it('surfaces REASON_BUSINESS_MEMBER_REMOVED with the normative message and errorCode', async () => {
     const fetchImpl = vi.fn(async () =>
       new Response(
