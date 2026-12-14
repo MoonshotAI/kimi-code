@@ -96,6 +96,7 @@ const mocks = vi.hoisted(() => ({
   nativeThemeOn: vi.fn(),
   attachWindowDiagnostics: vi.fn(),
   attachWhiteScreenWatchdog: vi.fn(),
+  appOn: vi.fn(),
   markCleanExit: vi.fn(),
   windows: [] as unknown[],
   focusedWebContents: null as unknown,
@@ -231,7 +232,7 @@ vi.mock('electron', () => {
       getPath: () => '/tmp/kimi-window-test',
       getAppPath: () => '/tmp/kimi-window-test/app',
       getVersion: () => '1.0.1',
-      on: vi.fn(),
+      on: mocks.appOn,
     },
     BaseWindow: FakeBaseWindow,
     BrowserWindow: { fromWebContents: vi.fn(() => null) },
@@ -1038,11 +1039,10 @@ describe('window lifecycle telemetry', () => {
   });
 
   it('still notifies unresponsive listeners after before-quit starts waiting for confirmation', async () => {
-    const { app } = await import('electron');
     const { showMainWindow, isRendererUnresponsive, isMarkedQuitting, onRendererUnresponsive } = await import('../../../src/main/window/main-window');
     showMainWindow();
     const win = lastWindow() as unknown as { webContents: { emit(event: string, ...args: unknown[]): void } };
-    const beforeQuit = vi.mocked(app.on).mock.calls.find(([event]) => event === 'before-quit')?.[1] as (() => void) | undefined;
+    const beforeQuit = mocks.appOn.mock.calls.find(([event]) => event === 'before-quit')?.[1] as (() => void) | undefined;
     expect(beforeQuit).toBeTypeOf('function');
     beforeQuit!();
     expect(isMarkedQuitting()).toBe(true);
