@@ -36,7 +36,7 @@ const props = defineProps<{ status: StatusGlyphStatus }>();
 .status-glyph :deep(.ui-spinner__arc) {
   stroke-width: 1.8;
 }
-.status-glyph.s-run { color: var(--color-text); }
+.status-glyph.s-run { color: var(--color-accent); }
 .status-glyph.s-done { color: var(--color-fill-4); }
 .status-glyph.s-fail { color: var(--color-danger); }
 .status-glyph.s-pending { color: var(--color-fill-4); }

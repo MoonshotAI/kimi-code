@@ -109,11 +109,11 @@ const businessWorkspace: ManagedWorkspace = {
   roles: ['ROLE_MEMBER'],
 };
 
-function mountUserMenu(locale: 'zh' | 'en' = 'zh'): { el: HTMLDivElement } {
+function mountUserMenu(locale: 'zh' | 'en' = 'zh', props: Record<string, unknown> = {}): { el: HTMLDivElement } {
   host = document.createElement('div');
   document.body.append(host);
   app = createApp({
-    render: () => h(UserMenu),
+    render: () => h(UserMenu, props),
   });
   app.use(createKimiI18n({ locale }));
   app.provide(IconResolverKey, (name: string) =>
@@ -168,6 +168,30 @@ afterEach(() => {
   app = undefined;
   host = undefined;
   document.body.innerHTML = '';
+});
+
+describe('UserMenu feedback entry', () => {
+  it.each([
+    ['signed in', 'authenticated'],
+    ['signed out', null],
+  ])('lists Feedback after Settings, Appearance and Language when %s and asks the app to open feedback when chosen', async (_state, providerStatus) => {
+    mockManagedProviderStatus.value = providerStatus;
+    const onOpenFeedback = vi.fn();
+    const { el } = mountUserMenu('en', { onOpenFeedback });
+    await nextTick();
+
+    const menu = await openMenu(el);
+    const labels = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"] .user-menu-item-label')].map((label) => label.textContent?.trim());
+    expect(labels.filter((label) => label === 'Settings' || label === 'Appearance' || label === 'Language' || label === 'Feedback')).toEqual(['Settings', 'Appearance', 'Language', 'Feedback']);
+    const feedback = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.querySelector('.user-menu-item-label')?.textContent?.trim() === 'Feedback');
+    if (!feedback) throw new Error('Expected a Feedback menu item');
+
+    feedback.click();
+    await nextTick();
+
+    expect(onOpenFeedback).toHaveBeenCalledTimes(1);
+    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+  });
 });
 
 describe('UserMenu enterprise workspace behavior', () => {

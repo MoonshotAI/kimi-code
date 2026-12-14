@@ -62,7 +62,7 @@ function setVisibility(state: DocumentVisibilityState): void {
 }
 
 describe('active session unread on turn end', () => {
-  it('clears automatic unread on visibility and preserves manual unread until the session is opened', { timeout: 30_000 }, async () => {
+  it('clears automatic unread on visibility and preserves manual unread until the session is opened', async () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));

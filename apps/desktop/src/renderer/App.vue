@@ -40,7 +40,7 @@ import UpdateDialog from './components/UpdateDialog.vue';
 import PrPreviewModal from './components/PrPreviewModal.vue';
 import { usePrPreview } from './composables/usePrPreview';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
+import { CliSessionImportDialog, ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
@@ -71,7 +71,7 @@ import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrig
 import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
 import { collectTurnAttachmentImages } from '@moonshot-ai/app-core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
-import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from '@moonshot-ai/app-core/lib';
+import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
 import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
@@ -91,6 +91,7 @@ import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue
 import { selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { useFullscreen } from './composables/useFullscreen';
 import { usePanelExpandedEscape } from './composables/usePanelExpandedEscape';
+import { useLayoutMotion } from './composables/useLayoutMotion';
 import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
 import { selectAllTerminalIn } from './composables/terminalInstances';
 import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
@@ -110,7 +111,7 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { useAppDialogs, useContextSwitchFrame, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
+import { useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { useDeviceFs, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
@@ -305,7 +306,6 @@ function terminalBucketKey(sessionId: string, workspaceId: string | null): strin
   return sessionId === '' ? nativeTerminalDraftKey(workspaceId) : sessionId;
 }
 
-const terminalSwitching = ref(false);
 watch(
   () => [client.activeSessionId.value, client.activeWorkspaceId.value] as const,
   ([sessionId, workspaceId]) => {
@@ -314,10 +314,6 @@ watch(
       terminalStore.migrateDraftTo(nativeTerminalDraftKey(promotion.workspaceId), sessionId);
     }
     terminalStore.switchSession(terminalBucketKey(sessionId, workspaceId));
-    terminalSwitching.value = true;
-    void nextTick(() => {
-      terminalSwitching.value = false;
-    });
   },
   { immediate: true },
 );
@@ -630,7 +626,7 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       }
       if (
         !anyOverlayOpen.value &&
-        (mainView.value === 'sessionAdmin' || client.activeSessionId.value)
+        (mainView.value !== 'chat' || client.activeSessionId.value)
       ) {
         handleCreateSession();
       } else {
@@ -701,6 +697,9 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
     case 'captureScreenshot':
       void handleScreenshot();
       break;
+    case 'toggleDebugContext':
+      useDebugContextOverlay().toggleDebugContext();
+      break;
   }
 }
 
@@ -768,6 +767,7 @@ function onShortcutKeydown(e: KeyboardEvent): void {
     }
   }
   if (id === 'toggleTerminal' && !terminalStore.available) return;
+  if (id === 'toggleDebugContext' && !useDebugContextOverlay().debugModeEnabled.value) return;
   if (id === 'captureScreenshot') {
     const bridge = (window as { kimiDesktop?: { captureScreenshot?: unknown } }).kimiDesktop;
     if (typeof bridge?.captureScreenshot !== 'function') return;
@@ -804,8 +804,6 @@ const {
   sidebarOccupiedWidth,
   toggleSidebarCollapse,
 } = useSidebarLayout({ previewOpen: () => panel.panelVisible.value });
-
-const panelContextSwitching = useContextSwitchFrame(() => client.activeSessionId.value ?? client.activeWorkspaceId.value);
 
 const browserPersistenceBridge = getNativeBrowserBridge();
 const panel = usePanelTabs({
@@ -850,7 +848,7 @@ watch([activeSessionId, mainView], async ([sessionId, view]) => {
   if (!sessionId || view !== 'chat') return;
   await nextTick();
   const owner = browserApprovalBrowserIds.value.map(browserId => panel.browserTabOwner(browserId)).find(owner => owner?.sessionId === sessionId);
-  if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) showBrowserTab(panel, sessionId, sessionId, owner.tabId);
+  if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) panel.withoutMotion(() => showBrowserTab(panel, sessionId, sessionId, owner.tabId));
 });
 
 function browserAutomationUiState(sessionId: string): BrowserUiState {
@@ -908,6 +906,9 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
     const turnId = controller === undefined ? execution.turnId! : String(controller.run.turnId);
     if (command.action === 'activate_panel' || command.action === 'switch_tab') {
       showBrowserTab(panel, sessionId, client.activeSessionId.value, command.action === 'switch_tab' ? command.tabId : undefined);
+      await nextTick();
+      await layoutMotion.whenLayoutSettled();
+      panelTabsRef.value?.syncActiveBrowserBounds();
     } else if (command.action === 'create_tab') {
       const tab = panel.addSessionBrowserTab(sessionId, { browserId: createBrowserId() });
       panel.controlBrowserTab(sessionId, tab.id, turnId, controller);
@@ -1361,9 +1362,14 @@ function onOpenMedia(payload: OpenMediaRequest): void {
   mediaLightboxIndex.value = payload.imageIndex;
 }
 
-provide(OpenMarkdownImageKey, ({ src, alt, originImg }) =>
-  onOpenMedia({ media: { kind: 'image', url: src, name: alt }, originImg }),
-);
+provide(OpenMarkdownImageKey, ({ src, alt, originImg, path }) => {
+  const cwd = client.status.value.cwd;
+  const localPath = path !== undefined && cwd ? resolveLocalPath(cwd, path) : path;
+  onOpenMedia({
+    media: { kind: 'image', url: src, name: alt, path: localPath !== undefined && isAbsoluteLocalPath(localPath) ? localPath : undefined },
+    originImg,
+  });
+});
 
 const TERMINAL_HEIGHT_KEY = 'kimi-web.terminal-panel-height';
 const TERMINAL_DEFAULT_HEIGHT = 260;
@@ -1391,6 +1397,19 @@ function onTerminalWindowResize(): void {
 
 const conversationPaneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
 const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
+
+const layoutMotion = useLayoutMotion({
+  mobile: isMobile,
+  sidebarCollapsed,
+  panelVisible: panel.panelVisible,
+  panelExpanded: panel.panelExpanded,
+  panelMotion: panel.panelMotion,
+  terminalContext: terminalStore.currentKey,
+  terminalOpen,
+  sidebarElement: () => sidebarRef.value?.$el as Element | undefined,
+  panelElement: () => panelTabsRef.value?.rootEl,
+  terminalElement: () => terminalPanelEl.value,
+});
 
 function openSessionInfoTab(type: PanelLauncherType): void {
   void panelTabsRef.value?.openLauncherTab(type);
@@ -1490,6 +1509,37 @@ const {
   },
   openQuickModelMenu: (targetSid?: string) => conversationPaneRef.value?.openModelMenu(targetSid),
 });
+
+useCliSessionImportNotice({
+  enabled: computed(() => initialized.value && !showOnboarding.value),
+  onEvent: (event) => {
+    if (event === 'shown') track('cli_session_import_notice_shown', {});
+    else track('cli_session_import_notice_action', { action: event });
+  },
+});
+
+function cliImportCountBucket(n: number): '0' | '1-3' | '4-10' | '11-30' | '31+' {
+  if (n <= 0) return '0';
+  if (n <= 3) return '1-3';
+  if (n <= 10) return '4-10';
+  if (n <= 30) return '11-30';
+  return '31+';
+}
+
+function onCliSessionImportTrack(event: 'opened' | 'completed', payload: CliSessionImportDialogTrack): void {
+  if (event === 'opened') {
+    track('cli_session_import_dialog_opened', {
+      source: 'sidebar_menu',
+      candidate_count_bucket: cliImportCountBucket(payload.candidateCount),
+    });
+    return;
+  }
+  track('cli_session_import_completed', {
+    selected_count_bucket: cliImportCountBucket(payload.selectedCount ?? 0),
+    succeeded_count_bucket: cliImportCountBucket(payload.succeeded ?? 0),
+    failed_count_bucket: cliImportCountBucket(payload.failed ?? 0),
+  });
+}
 
 const offQuitConfirm = useQuitConfirm({
   confirm,
@@ -2518,7 +2568,7 @@ function handleSelectSession(selection: {
     await nextTick();
     if (activeSessionId.value !== selection.sessionId || mainView.value !== 'chat') return;
     const owner = browserApprovalBrowserIds.value.map(browserId => panel.browserTabOwner(browserId)).find(owner => owner?.sessionId === selection.sessionId);
-    if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) showBrowserTab(panel, owner.sessionId, owner.sessionId, owner.tabId);
+    if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) panel.withoutMotion(() => showBrowserTab(panel, owner.sessionId, owner.sessionId, owner.tabId));
   });
 }
 
@@ -2544,9 +2594,10 @@ function openPr(url: string): void {
         fullscreen: isFullscreen,
         'panel-expanded': panel.panelExpanded.value,
         'right-panel-open': panel.panelVisible.value,
-        'panel-context-switching': panelContextSwitching,
+        'layout-moving': layoutMotion.layoutMoving.value,
       }"
       :inert="showOnboarding"
+      @transitionend="layoutMotion.onTransitionEnd"
     >
     <CustomTitleBar
       v-if="hasCustomTitleBar"
@@ -2560,6 +2611,7 @@ function openPr(url: string): void {
         ref="sidebarRef"
         :collapsed="sidebarCollapsed"
         :dragging="sidebarDragging"
+        :moving="layoutMotion.layoutMoving.value"
         :col-width="sideWidth"
         @select="handleSelectSession($event)"
         @create="runShortcutAction('newSession', 'button')"
@@ -2602,6 +2654,8 @@ function openPr(url: string): void {
       v-show="mainView === 'chat'"
       :mobile="isMobile"
       :right-panel-open="panel.panelVisible.value"
+      :conversation-width="panel.conversationWidth.value"
+      :layout-moving="layoutMotion.layoutMoving.value"
       :main-view="mainView"
       :session-id="activeSessionId"
       :supports-reply-feedback="supportsReplyFeedback"
@@ -2649,7 +2703,7 @@ function openPr(url: string): void {
       v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
       ref="panelTabsRef"
       :panel="panel"
-      :sidebar-collapsed="sidebarCollapsed"
+      :layout-moving="layoutMotion.layoutMoving.value"
       :file-preview="filePreview"
       :open-file="openFileTarget"
       :on-open-media="onOpenMedia"
@@ -2736,7 +2790,7 @@ function openPr(url: string): void {
       v-if="terminalEverOpened"
       ref="terminalPanelEl"
       class="terminal-panel"
-      :class="{ open: terminalOpen, 'no-anim': terminalDragging || terminalSwitching }"
+      :class="{ open: terminalOpen, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
       role="region"
       :aria-label="t('terminal.panelAria')"
       :aria-hidden="!terminalOpen"
@@ -2886,6 +2940,7 @@ function openPr(url: string): void {
     <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
     <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
     <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
+    <CliSessionImportDialog :on-track="onCliSessionImportTrack" />
     <WorktreeManageDialogHost />
     <PastedTextDialog />
 
@@ -3084,17 +3139,9 @@ function openPr(url: string): void {
 .app:not(.mobile) :deep(.ptb-hide) {
   display: none;
 }
-.app:not(.mobile) :deep(.chat-header) {
-  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1), padding-right var(--duration-slow) var(--ease-in-out);
-}
-.app:not(.mobile) :deep(.session-admin .sa-head) {
-  transition: padding-right var(--duration-slow) var(--ease-in-out);
-}
-.app:not(.mobile).panel-context-switching :deep(.chat-header) {
-  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.app:not(.mobile).panel-context-switching :deep(.session-admin .sa-head) {
-  transition: none;
+.app.layout-moving:not(.mobile) :deep(.chat-header),
+.app.layout-moving:not(.mobile) :deep(.session-admin .sa-head) {
+  transition: padding-left var(--motion-layout), padding-right var(--motion-layout);
 }
 .app:not(.mobile):not(.right-panel-open) :deep(.chat-header),
 .app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head) {
@@ -3176,14 +3223,13 @@ function openPr(url: string): void {
   background: var(--color-bg);
   border-top: var(--p-hairline) solid transparent;
   overflow: hidden;
-  transition: height var(--duration-slow) var(--ease-in-out);
 }
 .terminal-panel.open {
   height: var(--terminal-h);
   border-top-color: var(--color-line);
 }
-.terminal-panel.no-anim {
-  transition: none;
+.terminal-panel.moving {
+  transition: height var(--motion-layout);
 }
 .terminal-panel > .tp {
   flex: 1;

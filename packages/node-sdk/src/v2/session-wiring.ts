@@ -327,7 +327,7 @@ export function readStatusModelContext(agent: IAgentScopeHandle): {
   try {
     modelSpec = modelAlias === '' ? undefined : profile.resolveModelContext().model;
   } catch (error) {
-    if (agent.id !== MAIN_AGENT_ID || !isMissingConfiguredModelError(error, modelAlias)) {
+    if (!isMissingConfiguredModelError(error, modelAlias)) {
       throw error;
     }
   }

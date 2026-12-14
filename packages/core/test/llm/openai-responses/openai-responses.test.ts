@@ -1,3 +1,4 @@
+import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 import { describe } from 'vitest';
 
 import { openAIResponsesProtocol } from '#/llm/builtin/protocol/openai-responses/index';
@@ -12,7 +13,7 @@ import { openAIResponsesEncodeFixtures } from './fixtures/encode';
 import { openAIResponsesTransportFixtures } from './fixtures/transport';
 
 describe('OpenAI Responses encode fixtures', () => {
-  runEncodeFixtures(openAIResponsesProtocol, openAIResponsesEncodeFixtures);
+  runEncodeFixtures(openAIResponsesProtocol, openAIResponsesEncodeFixtures, (request) => acceptanceProblems('openai-responses', request.params));
 });
 
 describe('OpenAI Responses decode fixtures', () => {

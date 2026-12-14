@@ -17,12 +17,12 @@ scenario(
     await model.hold('confirm-open').reached();
     await product.expectPageDialog('Delete the draft?', 'agent');
     await product.answerPageDialog('Delete the draft?', 'Cancel');
-    await expect.poll(() => site.decisions).toEqual(['Draft kept']);
+    await expect.poll(() => site.decisions, { message: '用户取消删除后，页面只收到一次保留草稿的决定' }).toEqual(['Draft kept']);
     model.hold('confirm-open').release();
     await product.waitIdle();
     const kept = lastBrowserText(model.requests('main').at(-1)!);
-    expect(kept).toContain('operation: tab.get_state');
-    expect(kept).toMatch(/^handledDialogs\[1\]\{[^}]+\}:\r?\n +record-[\w-]+,confirm,"[^"]+",Delete the draft\?,dismissed,user,/m);
+    expect(kept, '用户取消的结果随下一次标签状态交给模型').toContain('operation: tab.get_state');
+    expect(kept, '模型得知删除确认框是由用户取消的且只记录一次').toMatch(/^handledDialogs\[1\]\{[^}]+\}:\r?\n +record-[\w-]+,confirm,"[^"]+",Delete the draft\?,dismissed,user,/m);
     await product.expectReply('You kept the draft.');
 
     model.script(
@@ -34,15 +34,15 @@ scenario(
     );
     await product.send('Sync the desk in the background.');
     await model.hold('sync-started').reached();
-    await expect.poll(() => site.waiting).toBe(1);
+    await expect.poll(() => site.waiting, { message: '前提：回环站点已挂住同步请求，尚未弹出提示框' }).toBe(1);
     site.release();
     await product.expectPageDialog('Sync finished', 'agent');
     await product.answerPageDialog('Sync finished', 'OK');
-    await expect.poll(() => site.decisions).toEqual(['Draft kept', 'Sync acknowledged']);
+    await expect.poll(() => site.decisions, { message: '用户确认同步完成后，页面收到一次确认且未删除草稿' }).toEqual(['Draft kept', 'Sync acknowledged']);
     model.hold('sync-started').release();
     await product.waitIdle();
     const acknowledged = lastBrowserText(model.requests('main').at(-1)!);
-    expect(acknowledged).toMatch(/^handledDialogs\[1\]\{[^}]+\}:\r?\n +record-[\w-]+,alert,"[^"]+",Sync finished,accepted,user,/m);
+    expect(acknowledged, '模型得知同步提示框是由用户确认的且只记录一次').toMatch(/^handledDialogs\[1\]\{[^}]+\}:\r?\n +record-[\w-]+,alert,"[^"]+",Sync finished,accepted,user,/m);
     await product.expectReply('The sync finished and you acknowledged it.');
   },
 );

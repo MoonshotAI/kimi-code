@@ -54,9 +54,11 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
     swarm_mode: optionalService(handle, IAgentSwarmService)?.isActive === true,
     tower_mode: optionalService(handle, IAgentTowerService)?.isActive === true,
   };
+  const compacting = optionalService(handle, IAgentFullCompactionService)?.compacting ?? null;
   return {
     status: running ? 'running' : 'idle',
-    compacting: (optionalService(handle, IAgentFullCompactionService)?.compacting ?? null) !== null,
+    compacting: compacting !== null,
+    ...(compacting === null ? {} : { compacting_started_at: new Date(compacting.startedAt).toISOString() }),
     ...settings,
     profile_revision: profileRevision(handle, JSON.stringify(settings)),
   };

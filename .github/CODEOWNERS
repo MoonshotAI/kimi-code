@@ -1,9 +1,31 @@
-/.github/CODEOWNERS @RealKai42 @wbxl2000 @liruifengv
-/package.json @RealKai42 @wbxl2000 @liruifengv
-/tests/e2e/ @RealKai42 @wbxl2000 @liruifengv
-/scripts/checks/e2e-boundary.* @RealKai42 @wbxl2000 @liruifengv
-/tests/e2e/scenarios/cache/ @RealKai42 @wbxl2000 @liruifengv
-/scripts/checks/e2e-cache-catalog.* @RealKai42 @wbxl2000 @liruifengv
-/scripts/checks/e2e-readme.* @RealKai42 @wbxl2000 @liruifengv
+* @RealKai42 @sailist @liruifengv
+
+/.github/ @RealKai42 @liruifengv @sailist
+/scripts/ @RealKai42 @liruifengv @sailist
+/docs/ @liruifengv @sailist @wbxl2000
+
+/packages/ @sailist @7Sageer @liruifengv
+/packages/agent-core-v2/ @sailist @7Sageer
+/packages/agent-core-v2/src/features/tower/ @tpoisonooo @sailist @7Sageer
+/packages/agent-core-v2/src/remote/ @7Sageer @sailist
+/packages/core/ @sailist @7Sageer
+/packages/kap-server/ @sailist @wbxl2000 @liruifengv
+/packages/klient/ @sailist @7Sageer @wbxl2000
+/packages/node-sdk/ @sailist @7Sageer @liruifengv
+/packages/acp-server/ @sailist @7Sageer
+/packages/account/ @liruifengv @sailist @7Sageer
+/packages/remote-control/ @sailist @7Sageer @liruifengv
+/packages/pi-tui/ @Grapedge @liruifengv
+/packages/app-*/ @liruifengv @wbxl2000 @chengluyu
+/packages/testkit/ @RealKai42 @liruifengv @sailist
 /packages/testkit/src/model/prompt-cache.ts @RealKai42 @wbxl2000 @liruifengv
+
+/apps/kimi-code/ @liruifengv @sailist @Grapedge
+/apps/desktop/ @liruifengv @wbxl2000 @chengluyu
+/apps/vscode/ @wbxl2000 @sailist @Grapedge
+/apps/vis/ @sailist @7Sageer
+
+/tests/ @RealKai42 @liruifengv @sailist
+/tests/e2e/ @RealKai42 @wbxl2000 @liruifengv
 /tests/scenarios/prompt-cache.test.ts @RealKai42 @wbxl2000 @liruifengv
+/scripts/checks/e2e-* @RealKai42 @wbxl2000 @liruifengv

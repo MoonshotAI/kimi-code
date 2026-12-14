@@ -62,7 +62,8 @@ import {
   type InteractionEventMessage,
 } from '../src/protocol/interaction';
 import { sessionEventMessageSchema } from '../src/protocol/ws-control';
-import type { ConversationEvent, ConversationFeed } from '../src/services/conversation/conversationFeed';
+import type { ConversationEvent, ConversationFeed, ConversationPageOptions, FeedEvent } from '../src/services/conversation/conversationFeed';
+import type { ModelContextSnapshot } from '../src/services/conversation/modelContext';
 import type {
   ConversationFeedCreated,
   ConversationService,
@@ -71,6 +72,7 @@ import { mapError } from '../src/transport/errors';
 import {
   type BroadcastDelivery,
   type BroadcastFrame,
+  type BroadcastLogger,
   type BroadcastTarget,
   SessionEventBroadcaster,
 } from '../src/transport/ws/v1/sessionEventBroadcaster';
@@ -574,7 +576,7 @@ function makeCore(
         return {
           get: async (sessionId: string) => ({
             id: sessionId,
-            workspaceId: 'wd_aaa_000000000000',
+            projectId: 'wd_aaa_000000000000',
             cwd: '/repo/a',
             createdAt: 1,
             updatedAt: 2,
@@ -672,9 +674,12 @@ function collectingTarget(): {
 
 class FakeFeed {
   readonly listeners = new Set<(event: ConversationEvent) => void>();
+  readonly debugListeners = new Set<(event: FeedEvent) => void>();
   turns: ConversationTurn[] = [];
+  snapshot: ModelContextSnapshot = {};
   pages = 0;
   limits: number[] = [];
+  pageOptions: (ConversationPageOptions | undefined)[] = [];
   private gate: Promise<void> = Promise.resolve();
 
   holdPages(): () => void {
@@ -690,9 +695,23 @@ class FakeFeed {
     return { dispose: () => this.listeners.delete(listener) };
   }
 
-  async page(_before: number | undefined, limit: number): Promise<{ turns: ConversationTurn[]; has_more: boolean }> {
+  subscribeWithModelContext(listener: (event: FeedEvent) => void): { dispose(): void } {
+    this.debugListeners.add(listener);
+    return { dispose: () => this.debugListeners.delete(listener) };
+  }
+
+  modelContextSnapshot(): ModelContextSnapshot {
+    return this.snapshot;
+  }
+
+  async page(
+    _before: number | undefined,
+    limit: number,
+    options?: ConversationPageOptions,
+  ): Promise<{ turns: ConversationTurn[]; has_more: boolean }> {
     this.pages += 1;
     this.limits.push(limit);
+    this.pageOptions.push(options);
     const turns = this.turns.slice(-limit);
     await this.gate;
     return { turns, has_more: false };
@@ -2240,6 +2259,35 @@ describe('SessionEventBroadcaster', () => {
       expect(feed.listeners.size).toBe(1);
     });
 
+    it('moves a subscription between the chat view and the debug view when debug_context changes', async () => {
+      openMainAgent();
+      const feed = new FakeFeed();
+      feed.turns = [endedTurn('t0', 0)];
+      feed.snapshot = { system_prompt: 'You are helpful.' };
+      conversations.serve('s1', 'main', feed);
+      const { target, frames } = recordingTarget();
+
+      await bc.subscribe('s1', target, ['main']);
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(1));
+      expect(types(frames)).not.toContain('model_context.snapshot');
+
+      await bc.subscribe('s1', target, ['main'], undefined, { debugContext: true });
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(2));
+      expect(feed.pageOptions).toEqual([undefined, { debugContext: true }]);
+      expect(types(frames).slice(-2)).toEqual(['turns', 'model_context.snapshot']);
+      expect(frames.at(-1)).toMatchObject({ session_id: 's1', agent_id: 'main', system_prompt: 'You are helpful.' });
+      expect([feed.listeners.size, feed.debugListeners.size]).toEqual([0, 1]);
+
+      await bc.subscribe('s1', target, ['main'], undefined, { debugContext: true });
+      await settle();
+      expect(pagesOf(frames)).toHaveLength(2);
+
+      await bc.subscribe('s1', target, ['main']);
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(3));
+      expect(types(frames).at(-1)).toBe('turns');
+      expect([feed.listeners.size, feed.debugListeners.size]).toEqual([1, 0]);
+    });
+
     it('follows the replacement feed of a recreated agent and reports one that fails to load', async () => {
       openMainAgent();
       const first = new FakeFeed();
@@ -2274,8 +2322,9 @@ describe('SessionEventBroadcaster', () => {
   describe('agent frames', () => {
     function makeBroadcasterForAgents(
       metaAgents?: Record<string, { type?: string; parentAgentId?: string }>,
+      logger?: BroadcastLogger,
     ): SessionEventBroadcaster {
-      return new SessionEventBroadcaster({ core: makeCore(sessions, eventBus, metaAgents), conversations: conversationService() });
+      return new SessionEventBroadcaster({ core: makeCore(sessions, eventBus, metaAgents), conversations: conversationService(), logger });
     }
 
     function shellTask(taskId: string, status: AgentTaskInfo['status'], detached = true): AgentTaskInfo {
@@ -2603,6 +2652,159 @@ describe('SessionEventBroadcaster', () => {
       const agentFrames = stateFramesOf(view).filter((frame) => frame.type === 'agent');
       expect(agentFrames).toHaveLength(2);
       expect(agentFrames[1]).toMatchObject({ model: 'k3' });
+    });
+
+    it('pushes fallback context state when a subagent or side-chat model is retired by a catalog refresh', async () => {
+      const lc = new FakeLifecycle();
+      lc.addAgent('main');
+      const sub = lc.addAgent('agent-1');
+      const btw = lc.addAgent('btw-1');
+      let retired = false;
+      for (const handle of [sub, btw]) {
+        withAgentState(handle);
+        Object.assign(handle.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+          getModel: () => 'legacy-provider/retired-model',
+          resolveModelContext: () => {
+            if (retired) {
+              throw new Error2(
+                ErrorCodes.CONFIG_INVALID,
+                'Model "legacy-provider/retired-model" is not configured in config.toml.',
+                { details: { model: 'legacy-provider/retired-model' } },
+              );
+            }
+            return { model: { maxContextSize: 65_536 } };
+          },
+        });
+        handle.set(IProviderCatalogService, {
+          getDefaultModelId: () => 'k2',
+          get: () => ({ spec: { maxContextSize: 1000 } }),
+        });
+      }
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main', 'agent-1', 'btw-1']);
+      expect(stateFramesOf(view)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'context', agent_id: 'agent-1', max_context_tokens: 65_536 }),
+          expect.objectContaining({ type: 'context', agent_id: 'btw-1', max_context_tokens: 65_536 }),
+        ]),
+      );
+      const subscribed = stateFramesOf(view).length;
+
+      retired = true;
+      eventBus.emit({
+        type: 'event.model_catalog.changed',
+        payload: {
+          changed: [{ provider_id: 'legacy-provider', provider_name: 'Legacy Provider', added: 0, removed: 1 }],
+          unchanged: [],
+          failed: [],
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(stateFramesOf(view).slice(subscribed)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ type: 'context', agent_id: 'agent-1', max_context_tokens: 1000 }),
+            expect.objectContaining({ type: 'context', agent_id: 'btw-1', max_context_tokens: 1000 }),
+          ]),
+        );
+      });
+    });
+
+    it('logs and skips unexpected agent state read failures instead of throwing from background pushes', async () => {
+      const lc = new FakeLifecycle();
+      const sub = lc.addAgent('agent-1');
+      let failure: Error2 | undefined = new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'broken' },
+      });
+      sub.set(ISessionUsageService, { status: () => undefined });
+      sub.set(ISessionTokenCountingService, { statusSize: () => 10 });
+      Object.assign(sub.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => 'broken',
+        resolveModelContext: () => {
+          if (failure !== undefined) throw failure;
+          return { model: { maxContextSize: 1000 } };
+        },
+      });
+      sessions.set('s1', lc);
+      const logger = { warn: vi.fn() };
+      bc = makeBroadcasterForAgents(undefined, logger);
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['agent-1']);
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(stateFramesOf(view)).toEqual([
+        expect.objectContaining({ type: 'agent', agent_id: 'agent-1', model: 'broken', status: 'idle' }),
+        expect.objectContaining({ type: 'todo', agent_id: 'agent-1', items: [] }),
+      ]);
+
+      sub.bus.emit(agentEvent('agent.status.updated', { contextTokens: 10 }));
+      await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(3));
+      expect(logger.warn).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sessionId: 's1', agentId: 'agent-1', err: failure }),
+        expect.stringContaining('agent state'),
+      );
+
+      failure = undefined;
+      sub.bus.emit(agentEvent('agent.status.updated', { contextTokens: 10 }));
+      await vi.waitFor(() => {
+        expect(stateFramesOf(view)).toContainEqual(
+          expect.objectContaining({ type: 'context', agent_id: 'agent-1', context_tokens: 10, max_context_tokens: 1000 }),
+        );
+      });
+      expect(stateFramesOf(view).map((frame) => frame.type)).toEqual(['agent', 'todo', 'context']);
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+    });
+
+    it('delivers the agent and todo baseline to a subscriber that joins during a context read failure', async () => {
+      const lc = new FakeLifecycle();
+      const sub = lc.addAgent('agent-1');
+      const state = withAgentState(sub);
+      state.setTodos([{ title: 'inspect logs', status: 'pending' }]);
+      let failure: Error2 | undefined;
+      Object.assign(sub.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => 'legacy-provider/retired-model',
+        resolveModelContext: () => {
+          if (failure !== undefined) throw failure;
+          return { model: { maxContextSize: 1000 } };
+        },
+      });
+      sessions.set('s1', lc);
+      const logger = { warn: vi.fn() };
+      bc = makeBroadcasterForAgents(undefined, logger);
+
+      const firstView = collectingTarget();
+      await bc.subscribe('s1', firstView.target, ['agent-1']);
+      expect(stateFramesOf(firstView).map((frame) => frame.type)).toEqual(['agent', 'context', 'todo']);
+
+      failure = new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'legacy-provider/retired-model' },
+      });
+      const lateView = collectingTarget();
+      await bc.subscribe('s1', lateView.target, ['agent-1']);
+      expect(stateFramesOf(lateView)).toEqual([
+        expect.objectContaining({
+          type: 'agent',
+          agent_id: 'agent-1',
+          model: 'legacy-provider/retired-model',
+          status: 'idle',
+        }),
+        expect.objectContaining({
+          type: 'todo',
+          agent_id: 'agent-1',
+          items: [{ title: 'inspect logs', status: 'pending' }],
+        }),
+      ]);
+
+      failure = undefined;
+      state.setContextTokens(0);
+      await vi.waitFor(() => {
+        expect(stateFramesOf(lateView).map((frame) => frame.type)).toEqual(['agent', 'todo', 'context']);
+      });
+      expect(stateFramesOf(lateView)[2]).toMatchObject({ context_tokens: 0, max_context_tokens: 1000 });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
     });
 
     it('pushes todo, goal and permission changes and stays quiet when nothing changed', async () => {

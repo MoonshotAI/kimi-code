@@ -4,7 +4,7 @@ import {
   resetAllShortcutBindings,
   setShortcutBinding,
 } from '../../src/renderer/composables/useShortcuts';
-import { setTraceEnabled } from '@moonshot-ai/app-client/trace';
+import { setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import { formatShortcutText } from '@moonshot-ai/app-core/lib';
 
 function stubPlatform(platform: string): void {
@@ -88,12 +88,12 @@ describe('panelLauncherItems', () => {
 
   it('lists the inspector last only while debug mode is on', () => {
     vi.stubGlobal('kimiDesktop', {});
-    setTraceEnabled(true);
+    setDebugModeEnabled(true);
     try {
       const items = panelLauncherItems(allOpen, t);
       expect(items.at(-1)).toMatchObject({ type: 'inspector', label: 'panel.tabs.inspector', disabled: false, keys: [] });
     } finally {
-      setTraceEnabled(false);
+      setDebugModeEnabled(false);
     }
     expect(panelLauncherItems(allOpen, t).map((item) => item.type)).not.toContain('inspector');
   });

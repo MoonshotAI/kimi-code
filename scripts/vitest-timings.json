@@ -200,7 +200,7 @@
     "kimi-code-app tests/renderer/screenshot-overlay.test.ts": 3900,
     "kimi-code-app tests/renderer/settings-dialog-font-page.test.ts": 8000,
     "kimi-code-app tests/renderer/useNativeTerminal.test.ts": 3700,
-    "kimi-oauth test/oauth-manager-multi-process.test.ts": 2700,
+    "kimi-account test/oauth-manager-multi-process.test.ts": 2700,
     "kimi-sdk test/list-sessions.test.ts": 3600,
     "kimi-sdk test/sdk-rpc-client-v2.test.ts": 73300,
     "kimi-sdk test/session-prompt-events.test.ts": 13900,

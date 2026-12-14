@@ -14,7 +14,7 @@ import {
   kimiCodeFeedbackUrl,
   resolveKimiCodeRuntimeAuth,
   type SubmitFeedbackBody,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { ILogService } from '#/_base/log/log';
 import { IOAuthService } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';

@@ -60,9 +60,10 @@ describe('normalizeKimiToolSchema baseline contracts', () => {
     expect(() => normalizeKimiToolSchema(null as unknown as Schema)).toThrow(SyntaxRequestFormatError);
   });
 
-  it('keeps empty and annotation-only roots without inventing a scalar type', () => {
-    expect(normalizeKimiToolSchema({})).toEqual({});
+  it('types empty and annotation-only roots as object parameters', () => {
+    expect(normalizeKimiToolSchema({})).toEqual({ type: 'object' });
     expect(normalizeKimiToolSchema({ description: 'no arguments' })).toEqual({
+      type: 'object',
       description: 'no arguments',
     });
   });
@@ -191,8 +192,8 @@ describe('normalizeKimiToolSchema mixed enums and union types', () => {
     expect(prop(result, 'numeric')).toEqual({ type: 'number' });
   });
 
-  it('removes parent type beside anyOf at the tool schema root (Notion MCP shape)', () => {
-    const result = normalizeKimiToolSchema({
+  it('keeps the object root type beside anyOf at the tool schema root', () => {
+    const input = {
       type: 'object',
       $schema: 'https://json-schema.org/draft/2020-12/schema',
       description: 'Provide exactly one variant',
@@ -208,15 +209,76 @@ describe('normalizeKimiToolSchema mixed enums and union types', () => {
           required: ['filename', 'source'],
         },
       ],
-    });
-    expect(result['type']).toBeUndefined();
+    };
+    const result = normalizeKimiToolSchema(input);
+    expect(result['type']).toBe('object');
+    expect(result['allOf']).toBeUndefined();
+    expect(result['anyOf']).toHaveLength(2);
+    const original = compile2020(input);
     const validate = compile2020(result);
-    expect(validate({ filename: 'a.txt', content: 'hi' })).toBe(true);
-    expect(validate({ filename: 'a.txt', source: 'https://example.com/a' })).toBe(true);
+    for (const candidate of [{ filename: 'a.txt', content: 'hi' }, { filename: 'a.txt', source: 'https://example.com/a' }, {}]) {
+      expect(validate(candidate)).toBe(original(candidate));
+    }
     expect(validate({})).toBe(false);
   });
 
-  it('filters incompatible union branches and propagates parent type to typeless branches', () => {
+  it('keeps the object root type and root properties when converting root oneOf to anyOf', () => {
+    const withRootProperties = {
+      type: 'object',
+      properties: { x: { type: 'number' }, y: { type: 'number' }, index: { type: 'integer' } },
+      oneOf: [{ required: ['x', 'y'] }, { required: ['index'] }],
+    };
+    const result = normalizeKimiToolSchema(withRootProperties);
+    expect(result['type']).toBe('object');
+    expect(result['oneOf']).toBeUndefined();
+    expect(result['allOf']).toBeUndefined();
+    expect(Object.keys(result['properties'] as Schema).toSorted()).toEqual(['index', 'x', 'y']);
+    expect(result['anyOf']).toHaveLength(2);
+    const original = compile2020(withRootProperties);
+    const validate = compile2020(result);
+    for (const candidate of [{ x: 10, y: 20 }, { index: 3 }, {}, { x: 10 }]) {
+      expect(validate(candidate)).toBe(original(candidate));
+    }
+    expect(validate({})).toBe(false);
+
+    const bareUnion = normalizeKimiToolSchema({
+      type: 'object',
+      oneOf: [
+        { type: 'object', properties: { app: { type: 'string' } }, required: ['app'] },
+        { type: 'object', properties: { pid: { type: 'integer' } }, required: ['pid'] },
+      ],
+    });
+    expect(bareUnion['type']).toBe('object');
+    expect(bareUnion['oneOf']).toBeUndefined();
+    expect(bareUnion['anyOf']).toHaveLength(2);
+  });
+
+  it('types root $ref unions and nullable object roots as object parameters', () => {
+    const viaRef = normalizeKimiToolSchema({
+      $ref: '#/$defs/Args',
+      $defs: {
+        Args: {
+          oneOf: [{ type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }],
+        },
+      },
+    });
+    expect(viaRef['type']).toBe('object');
+    expect(viaRef['$defs']).toBeUndefined();
+    expect(viaRef['anyOf']).toHaveLength(1);
+
+    const nullableRoot = normalizeKimiToolSchema({
+      type: ['object', 'null'],
+      properties: { query: { type: 'string' } },
+      required: ['query'],
+    });
+    expect(nullableRoot).toEqual({
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      required: ['query'],
+    });
+  });
+
+  it('filters incompatible union branches and keeps parent type beside anyOf', () => {
     const result = normalizeKimiToolSchema({
       type: 'object',
       properties: {
@@ -225,11 +287,26 @@ describe('normalizeKimiToolSchema mixed enums and union types', () => {
         multi: { type: ['string', 'null'], oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'null' }] },
       },
     });
-    expect(prop(result, 'text')).toEqual({ anyOf: [{ type: 'string', maxLength: 5 }] });
+    expect(prop(result, 'text')).toEqual({ type: 'string', anyOf: [{ type: 'string', maxLength: 5 }] });
     expect(prop(result, 'ranged')).toEqual({
+      type: 'string',
       anyOf: [{ type: 'string', maxLength: 5 }, { type: 'string', minLength: 2 }],
     });
-    expect(prop(result, 'multi')).toEqual({ oneOf: [{ type: 'string' }, { type: 'null' }] });
+    expect(prop(result, 'multi')).toEqual({ anyOf: [{ type: 'string' }, { type: 'null' }] });
+  });
+
+  it('completes a missing object type when properties sit beside anyOf', () => {
+    const result = normalizeKimiToolSchema({
+      properties: {
+        target: {
+          properties: { app: { type: 'string' } },
+          anyOf: [{ required: ['app'] }],
+        },
+      },
+    });
+    expect(result['type']).toBe('object');
+    expect(prop(result, 'target')['type']).toBe('object');
+    expect(prop(result, 'target')['anyOf']).toEqual([{ type: 'object', required: ['app'] }]);
   });
 });
 
@@ -395,8 +472,8 @@ describe('derefJsonSchema and recursive schemas', () => {
       },
     };
     const result = normalizeKimiToolSchema(input);
-    expect(prop(result, 'count')).toEqual({ anyOf: [{ type: 'integer', minimum: 0 }] });
-    expect(prop(result, 'multi')).toEqual({ oneOf: [{ type: 'integer', maximum: 10 }] });
+    expect(prop(result, 'count')).toEqual({ type: 'integer', anyOf: [{ type: 'integer', minimum: 0 }] });
+    expect(prop(result, 'multi')).toEqual({ type: 'integer', anyOf: [{ type: 'integer', maximum: 10 }] });
     const original = compile2020(input);
     const validate = compile2020(result);
     for (const count of [0, 3, -1, 2.5, 'a', null]) {
@@ -501,7 +578,13 @@ describe('derefJsonSchema and recursive schemas', () => {
       },
     };
     const result = normalizeKimiToolSchema(input);
-    expect(prop(result, 'val')['type']).toBeUndefined();
+    expect(prop(result, 'val')).toEqual({
+      type: 'string',
+      anyOf: [
+        { type: 'string', allOf: [{ type: 'string', minLength: 2 }] },
+        { type: 'string', not: { type: 'string', const: 'forbidden' } },
+      ],
+    });
     const original = compile2020(input);
     const validate = compile2020(result);
     for (const val of ['ok', 'x', 'forbidden', 123, null, {}]) {
@@ -652,6 +735,42 @@ describe('Kimi protocol schema isolation', () => {
     expect(prop(kimiParams, 'mode')['anyOf']).toBeDefined();
     expect(kimiParams['$defs']).toBeUndefined();
     expect(collectRefs(kimiParams)).toEqual([]);
+    expect(parameters).toEqual(snapshot);
+  });
+
+  it('normalizes dynamically loaded root oneOf tools in system messages', () => {
+    const parameters = {
+      type: 'object',
+      properties: { x: { type: 'number' }, y: { type: 'number' }, index: { type: 'integer' } },
+      oneOf: [{ required: ['x', 'y'] }, { required: ['index'] }],
+    };
+    const snapshot = structuredClone(parameters);
+    const mod = testModule<OpenAIOptions>({
+      model: {
+        spec: {
+          provider: 'kimi',
+          name: 'kimi-for-coding',
+          capability: { tool_use: true, dynamically_loaded_tools: true },
+        },
+      },
+      messages: [
+        {
+          role: 'system',
+          content: [],
+          tools: [{ name: 'mcp__demo__click', description: 'click', parameters }],
+        },
+      ],
+    });
+
+    const kimiReq = kimiOpenAIProtocol.encode(mod);
+    const messages = kimiReq.params['messages'] as unknown as Array<Record<string, unknown>>;
+    const dynamic = messages.find((message) => Array.isArray(message['tools']));
+    const dynamicTools = dynamic?.['tools'] as Array<{ function: { parameters: Schema } }> | undefined;
+    const sent = dynamicTools?.[0]?.function.parameters;
+    expect(sent?.['type']).toBe('object');
+    expect(sent?.['oneOf']).toBeUndefined();
+    expect(sent?.['anyOf']).toHaveLength(2);
+    expect(dynamic?.['content']).toBeUndefined();
     expect(parameters).toEqual(snapshot);
   });
 });

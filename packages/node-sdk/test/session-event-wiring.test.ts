@@ -723,7 +723,44 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
   });
 
-  it('keeps rejecting other model configuration errors and removed subagent models', () => {
+  it('falls back to the default model context window when a subagent model was removed from config', () => {
+    const sub = new FakeAgentHandle('agent-1');
+    bindStatusServices(sub, 'legacy-provider/retired-model');
+    sub.set(IAgentLoopService, {
+      getModel: () => 'legacy-provider/retired-model',
+      resolveModelContext: () => {
+        throw new Error2(ErrorCodes.CONFIG_INVALID, 'Model "legacy-provider/retired-model" is not configured in config.toml.', {
+          details: { model: 'legacy-provider/retired-model' },
+        });
+      },
+      snapshot: () => ({}),
+    });
+    sub.set(IProviderCatalogService, {
+      getDefaultModelId: () => 'fallback',
+      get: () => ({ spec: { maxInputSize: 64_000, maxContextSize: 128_000 } }),
+    });
+    const { sink, events } = collectingSink();
+    const wiring = new SessionEventWiring(makeSession([sub]), sink);
+    try {
+      sub.bus.emit({ type: 'agent.status.updated', usage: USAGE });
+    } finally {
+      wiring.dispose();
+    }
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: 'agent.status.updated',
+      sessionId: 's1',
+      agentId: 'agent-1',
+      usage: USAGE,
+      contextTokens: 10,
+      maxContextTokens: 64_000,
+      contextUsage: 10 / 64_000,
+      model: 'legacy-provider/retired-model',
+    });
+  });
+
+  it('keeps rejecting model configuration errors other than a removed model or provider', () => {
     const main = new FakeAgentHandle(MAIN_AGENT_ID);
     bindStatusServices(main, 'broken');
     main.set(IAgentLoopService, {
@@ -736,12 +773,12 @@ describe('SessionEventWiring status snapshot fold', () => {
       snapshot: () => ({}),
     });
     const sub = new FakeAgentHandle('agent-1');
-    bindStatusServices(sub, 'removed');
+    bindStatusServices(sub, 'broken');
     sub.set(IAgentLoopService, {
-      getModel: () => 'removed',
+      getModel: () => 'broken',
       resolveModelContext: () => {
-        throw new Error2(ErrorCodes.CONFIG_INVALID, 'Model "removed" is not configured in config.toml.', {
-          details: { model: 'removed' },
+        throw new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+          details: { model: 'broken' },
         });
       },
       snapshot: () => ({}),
@@ -753,7 +790,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         'provider settings are invalid',
       );
       expect(() => sub.bus.emit({ type: 'agent.status.updated', usage: USAGE })).toThrow(
-        'Model "removed" is not configured in config.toml.',
+        'provider settings are invalid',
       );
     } finally {
       wiring.dispose();

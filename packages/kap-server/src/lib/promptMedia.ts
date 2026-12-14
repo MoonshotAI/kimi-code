@@ -5,8 +5,8 @@ import { basename, extname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 
 import {
+  buildCompressedImageCaption,
   buildDaemonFileUrl,
-  buildImageCompressionCaption,
   buildUnsupportedImageNotice,
   compressBase64ForModel,
   compressImageForModel,
@@ -140,6 +140,7 @@ export interface ResolvePromptMediaOptions {
   readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget | undefined>;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
+  readonly maxImageEdgePx: number;
 }
 
 export interface PromptAttachmentsTarget {
@@ -232,7 +233,7 @@ export async function resolvePromptMediaFiles(
   input: WireContent,
   store: IFileService,
   cacheDir: string,
-  options: ResolvePromptMediaOptions = {},
+  options: ResolvePromptMediaOptions,
 ): Promise<PromptMediaPreparation> {
   const ownedFileIds = new Set<string>();
   let discarded = false;
@@ -311,6 +312,8 @@ export async function resolvePromptMediaFiles(
         }
         const canonicalMime = normalizeImageMime(effectiveMime);
         const compressed = await compressBase64ForModel(part.source.data, canonicalMime, {
+          maxEdge: options.maxImageEdgePx,
+          providerType: options.providerType,
           telemetry: options.telemetry,
           telemetrySource: 'prompt_inline',
         });
@@ -323,21 +326,7 @@ export async function resolvePromptMediaFiles(
           );
           content.push({
             type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: part.source.media_type,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
-              originalPath,
-            }),
+            text: buildCompressedImageCaption(compressed, part.source.media_type, originalPath),
           });
           content.push({
             type: 'image',
@@ -428,27 +417,15 @@ export async function resolvePromptMediaFiles(
         }
         mediaType = normalizeImageMime(mediaType);
         const compressed = await compressImageForModel(data, mediaType, {
+          maxEdge: options.maxImageEdgePx,
+          providerType: options.providerType,
           telemetry: options.telemetry,
           telemetrySource: 'prompt_file',
         });
         if (compressed.changed) {
           content.push({
             type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: mediaType,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
-              originalPath: sourcePath,
-            }),
+            text: buildCompressedImageCaption(compressed, mediaType, sourcePath),
           });
         }
         const saved = await store.save(
@@ -526,6 +503,8 @@ export async function resolvePromptMediaFiles(
         }
         mediaType = normalizeImageMime(mediaType);
         const compressed = await compressImageForModel(data, mediaType, {
+          maxEdge: options.maxImageEdgePx,
+          providerType: options.providerType,
           telemetry: options.telemetry,
           telemetrySource: 'prompt_file',
         });
@@ -534,21 +513,7 @@ export async function resolvePromptMediaFiles(
           const originalPath = await persistOriginalImage(data, mediaType, { dir: originals?.dir, fs: originals?.fs, path: originals?.path });
           content.push({
             type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: mediaType,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
-              originalPath,
-            }),
+            text: buildCompressedImageCaption(compressed, mediaType, originalPath),
           });
         }
         let finalFile = file;

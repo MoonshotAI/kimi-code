@@ -1,34 +1,28 @@
-import { z } from 'zod';
-
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { CoreErrors } from '#/_base/errors/codes';
 import { Error2 } from '#/_base/errors/errors';
 import { FsErrors } from '#/project/projectFs/internal/errors';
 
-export const fsBrowseQuerySchema = z.object({
-  path: z.string().min(1).optional(),
-});
-export type FsBrowseQuery = z.infer<typeof fsBrowseQuerySchema>;
+export interface FsBrowseQuery {
+  path?: string;
+}
 
-export const fsBrowseEntrySchema = z.object({
-  name: z.string().min(1),
-  path: z.string().min(1),
-  is_dir: z.literal(true),
-});
-export type FsBrowseEntry = z.infer<typeof fsBrowseEntrySchema>;
+export interface FsBrowseEntry {
+  name: string;
+  path: string;
+  is_dir: true;
+}
 
-export const fsBrowseResponseSchema = z.object({
-  path: z.string().min(1),
-  parent: z.string().min(1).nullable(),
-  entries: z.array(fsBrowseEntrySchema),
-});
-export type FsBrowseResponse = z.infer<typeof fsBrowseResponseSchema>;
+export interface FsBrowseResponse {
+  path: string;
+  parent: string | null;
+  entries: FsBrowseEntry[];
+}
 
-export const fsHomeResponseSchema = z.object({
-  home: z.string().min(1),
-  recent_roots: z.array(z.string().min(1)),
-});
-export type FsHomeResponse = z.infer<typeof fsHomeResponseSchema>;
+export interface FsHomeResponse {
+  home: string;
+  recent_roots: string[];
+}
 
 export class HostFolderNotAbsoluteError extends Error2 {
   readonly path: string;

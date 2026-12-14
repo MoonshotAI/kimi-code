@@ -163,24 +163,13 @@ export function skillDirectoryName(workspaceDir?: string): string | undefined {
   return name.length === 0 ? workspaceDir : name;
 }
 
-export function hasMultipleSkillWorkspaces(skills: ReadonlyArray<{ workspaceDir?: string }>): boolean {
-  const seen = new Set<string>();
-  for (const skill of skills) {
-    if (skill.workspaceDir === undefined || skill.workspaceDir.length === 0) continue;
-    seen.add(skill.workspaceDir.replace(/[\\/]+$/, ''));
-    if (seen.size > 1) return true;
-  }
-  return false;
-}
-
 export function formatSkillSourceLabel(
   sourceKind: SkillSourceKind | undefined,
   workspaceLabel: string | undefined,
   t: (key: string) => string,
 ): string | undefined {
   if (sourceKind === undefined) return undefined;
-  const label = t(`mention.${sourceKind}`);
-  return workspaceLabel === undefined ? label : `${label} · ${workspaceLabel}`;
+  return sourceKind === 'project' && workspaceLabel !== undefined ? workspaceLabel : t(`mention.${sourceKind}`);
 }
 
 export function skillCommandArgs(cmd: string, skillName: string, restoreText?: string): string | undefined {
@@ -199,18 +188,19 @@ export function buildSlashItems(
     opts?.towerEnabled === true
       ? SLASH_COMMANDS
       : SLASH_COMMANDS.filter((item) => item.name !== '/tower');
-  const multiWorkspace = hasMultipleSkillWorkspaces(skills);
   const skillItems: SlashCommand[] = skills.map((s) => ({
     name: s.source === 'builtin' ? `/${s.name}` : `/${SKILL_COMMAND_PREFIX}${s.name}`,
     desc: s.description,
     isSkill: true,
     skillPath: s.path,
     sourceKind: skillSourceKind(s.source),
-    workspaceLabel: multiWorkspace ? skillDirectoryName(s.workspaceDir) : undefined,
+    workspaceLabel: skillDirectoryName(s.workspaceDir),
     acceptsInput: true,
   }));
   return [...builtins, ...(opts?.extraBuiltins ?? []), ...skillItems];
 }
+
+export { sortSkillsForMenu } from '@moonshot-ai/kimi-code-product/skill-menu';
 
 interface DescPinyin {
   full: string;

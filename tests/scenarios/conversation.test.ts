@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { bashPathOf, deferred, slashPathOf, solidPng, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapItem, KapSession, KapSocket, KapTurn, KapTurnsPage } from '@moonshot-ai/testkit/kap';
-import { agent, bash, batch, call, fakeModelConfig, held, httpError, say, streamError, think, todoList, withUsage } from '@moonshot-ai/testkit/model';
+import { agent, bash, batch, call, fakeModelConfig, held, httpError, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
@@ -466,6 +466,48 @@ describe('conversation over KAP', () => {
     });
   });
 
+  test('moves a running command to the background on request, keeps its tool item at the hand-off and points the completion notice at a file with its whole output', async ({ kap, model }) => {
+    model.script(bash({ command: [printLine('step-one'), 'until [ -e finish.go ]; do sleep 0.05; done', printLine('step-two')].join('; '), description: 'long job' }), say('moved it'), say('it finished'));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+    const callId = model.callId(0, 0);
+    const commandItem = (turns: readonly KapTurn[]) => turns.flatMap((turn) => turn.items).find((item) => item.item_id === callId);
+    const commandOutput = (turns: readonly KapTurn[]) => {
+      const output = commandItem(turns)?.['output'];
+      return typeof output === 'string' ? output : '';
+    };
+
+    await kap.prompt(session.id, 'run the long job');
+    const task = await socket.waitFor((frame) => frame.type === 'task' && frame['kind'] === 'shell' && frame['status'] === 'running' && frame['detached'] === false);
+    const taskId = String(task['task_id']);
+    await socket.waitFor(() => commandOutput(socket.turns(session.id)).includes('step-one'));
+    await expect(socket.command({ type: 'task.background', session_id: session.id, agent_id: 'main', task_id: taskId })).resolves.toMatchObject({
+      code: 0,
+      task: { task_id: taskId, status: 'running', detached: true },
+    });
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+
+    const beforeFinish = socket.mark();
+    await writeFile(join(kap.home.workspace, 'finish.go'), '');
+    await socket.waitFor((frame) => frame.type === 'task' && frame['task_id'] === taskId && frame['outcome'] === 'completed', { after: beforeFinish });
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: beforeFinish });
+
+    expect(model.requests()).toHaveLength(3);
+    const notice = model.request(2).userTextsSinceReply.join('\n');
+    expect(notice).toContain(`source_id="${taskId}"`);
+    expect(notice).toContain('type="task.completed"');
+    const outputFile = /<output-file path="([^"]+)"/.exec(notice)?.[1] ?? '';
+    expect(outputFile).not.toBe('');
+    expect(await readFile(outputFile, 'utf8')).toBe('step-one\nstep-two\n');
+    const handedOff = commandOutput(await kap.turns(session.id));
+    expect(commandItem(await kap.turns(session.id))).toMatchObject({ status: 'ended', outcome: 'completed' });
+    expect(handedOff).toContain('step-one');
+    expect(handedOff).not.toContain('step-two');
+    await kap.restart();
+    expect(commandOutput(await kap.turns(session.id))).toBe(handedOff);
+  });
+
   test('streams background task output to task.watch by byte offset, resumes from since_offset and replays it once the task ended', async ({ kap, model }) => {
     const ready = '  VITE ready\n';
     const local = '  ➜  Local: http://localhost:5173/\n';
@@ -783,7 +825,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wire)).not.toContain('call_partial_never_ran');
   });
 
-  test('persists turn.ended before deferred token counting records and prompt.completed', async ({ kap, model }) => {
+  test('persists turn.ended before prompt.completed without deferred token counting records', async ({ kap, model }) => {
     model.script(withUsage({ input: 64, output: 12 }, say('counted answer')));
     const session = await kap.createSession();
     await kap.prompt(session.id, 'count this turn');
@@ -792,12 +834,11 @@ describe('conversation over KAP', () => {
     const wire = await readMainWireRecords(kap.home, session.id);
     const types = wire.map((record) => String(record['type']));
     const turnEnded = types.indexOf('turn.ended');
-    const tokenRecorded = types.indexOf('token_counting.turn_recorded');
     const promptCompleted = types.indexOf('prompt.completed');
     expect(turnEnded).toBeGreaterThanOrEqual(0);
-    expect(tokenRecorded).toBeGreaterThan(turnEnded);
-    expect(promptCompleted).toBeGreaterThan(tokenRecorded);
-    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'token_counting.turn_recorded', 'prompt.completed']);
+    expect(promptCompleted).toBeGreaterThan(turnEnded);
+    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'prompt.completed']);
+    expect(types.some((type) => type.startsWith('token_counting.'))).toBe(false);
   });
 
   test('replays identical turns after compaction, undo, fork and a server restart', async ({ kap, model }) => {
@@ -1009,6 +1050,46 @@ describe('conversation over KAP', () => {
     const agentTool = turns.flatMap((turn) => turn.items).find((item) => item.type === 'tool_call' && item['name'] === 'Agent');
     expect(agentTool?.['agent_refs']).toEqual([expect.objectContaining({ agent_id: task['child_agent_id'], role: 'child' })]);
     expect(socket.turns(session.id)).toEqual(turns);
+  });
+
+  test('points each background subagent completion notice at a file with that subagent\'s own report and gives each subagent only its own prompt', async ({ kap, model }) => {
+    const lint = { prompt: 'lint the sources', description: 'lint', run_in_background: true };
+    const audit = { prompt: 'audit the files', description: 'audit', run_in_background: true };
+    model.script(batch(agent(lint), agent(audit)), say('both started'), say('lint noted'), say('audit noted'));
+    model.scriptFor(lint.prompt, held('lint-report', say('lint report: clean')));
+    model.scriptFor(audit.prompt, held('audit-report', say('audit report: three files')));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+
+    await kap.prompt(session.id, 'lint and audit in the background');
+    await model.hold('lint-report').reached();
+    await model.hold('audit-report').reached();
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+    const finish = async (hold: string) => {
+      const before = socket.mark();
+      model.hold(hold).release();
+      await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: before });
+    };
+    await finish('lint-report');
+    await finish('audit-report');
+
+    const main = model.requests('main');
+    expect(main).toHaveLength(4);
+    const reportIn = async (request: (typeof main)[number] | undefined) => {
+      const notice = request?.userTextsSinceReply.join('\n') ?? '';
+      expect(notice).toContain('type="task.completed"');
+      const outputFile = /<output-file path="([^"]+)"/.exec(notice)?.[1] ?? '';
+      expect(outputFile).not.toBe('');
+      return (await readFile(outputFile, 'utf8')).trim();
+    };
+    expect(await reportIn(main[2])).toBe('lint report: clean');
+    expect(await reportIn(main[3])).toBe('audit report: three files');
+    for (const { prompt } of [lint, audit]) {
+      const requests = model.requests().filter((request) => request.firstUserText === prompt);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.texts('user').map(withoutReminders).filter((text) => text !== '')).toEqual([prompt]);
+    }
   });
 
   test('resumes a foreground subagent with its prior context after a server restart', async ({ kap, model }) => {

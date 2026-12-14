@@ -791,6 +791,7 @@ export class ProjectFsService implements IProjectFsService {
     const query: SuggestQuery = {
       nameQuery: queryLower,
       pathSegments,
+      rawQuery: req.query.replaceAll('\\', '/'),
       showHidden: req.show_hidden || queryLower.startsWith('.'),
       followGitignore: req.follow_gitignore,
       includeGlobs: req.include_globs,

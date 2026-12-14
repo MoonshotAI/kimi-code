@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -14,6 +14,7 @@ const { appMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
     whenReady: vi.fn(() => Promise.resolve()),
     relaunch: vi.fn(),
     exit: vi.fn(),
+    requestSingleInstanceLock: vi.fn(() => true),
     dock: { setMenu: vi.fn() },
   },
   ipcMainMock: { on: vi.fn() },
@@ -56,7 +57,7 @@ import {
   readPersistedPrPreviewState,
   writePersistedPrPreviewState,
 } from '../../../src/main/release/pr-preview-state';
-import { bootActivePrPreview } from '../../../src/main/release/pr-preview-boot';
+import { bootActivePrPreview, logPrPreviewBootOutcome } from '../../../src/main/release/pr-preview-boot';
 import { exitPrPreview, getPrPreviewState, startPrPreview } from '../../../src/main/release/pr-preview';
 
 const SHA_A = '90c8b741228f670ec739a902b9c2f4d7c094391c';
@@ -278,7 +279,10 @@ describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
       join(fakeDesktop, 'package.json'),
       JSON.stringify({ name: 'kimi-code-app', version: '1.6.0', dependencies: { 'node-pty': '1.1.0' }, devDependencies: { electron: '45.1.0' } }),
     );
-    writeFileSync(join(fakeDesktop, 'out/main.cjs'), 'module.exports = {};');
+    writeFileSync(
+      join(fakeDesktop, 'out/main.cjs'),
+      'module.exports = { load: () => [require("node-pty"), import(`node:fs`), import("electron"), import("./chunk.cjs"), import(\'node:buffer\')] };',
+    );
     writeFileSync(join(fakeDesktop, 'out/preload.cjs'), 'module.exports = {};');
     writeFileSync(join(fakeDesktop, 'desktop-dist/index.html'), '<html></html>');
     writeFileSync(join(fakeDesktop, 'native/clamshell-tool/main.c'), 'int x = 1;\n');
@@ -304,6 +308,28 @@ describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
     await expect(
       stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview', headRepo: 'attacker/kimi-code' }),
     ).rejects.toThrow(/non-first-party/i);
+  });
+
+  it.each([
+    ['a template literal', 'import(`node-pty`)', 'node-pty'],
+    ['double quotes', 'import("node-pty")', 'node-pty'],
+    ['single quotes', "import('node-pty')", 'node-pty'],
+    ['a package subpath', 'import("electron-updater/out/main")', 'electron-updater/out/main'],
+  ])('refuses to stage a bundle that loads a host-provided module with import() written with %s', async (_form, call, specifier) => {
+    const fakeDesktop = join(tempRoot, 'fake-desktop');
+    for (const sub of ['out', 'desktop-dist']) {
+      mkdirSync(join(fakeDesktop, sub), { recursive: true });
+    }
+    writeFileSync(join(fakeDesktop, 'out/main.cjs'), 'module.exports = {};');
+    writeFileSync(join(fakeDesktop, 'out/controller-chunk.cjs'), `async function loadSpawn(){ return (await ${call}).spawn; }`);
+    writeFileSync(join(fakeDesktop, 'out/preload.cjs'), 'module.exports = {};');
+    writeFileSync(join(fakeDesktop, 'desktop-dist/index.html'), '<html></html>');
+
+    const stagedOut = join(tempRoot, 'staged-pkg');
+    await expect(
+      stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview' }),
+    ).rejects.toThrow(`controller-chunk.cjs: ${specifier}`);
+    expect(existsSync(stagedOut)).toBe(false);
   });
 });
 
@@ -336,9 +362,65 @@ describe('bootActivePrPreview', () => {
     expect(getPrPreviewRuntimeContext()?.active.pr).toBe(5970);
     expect(resolvePrPreviewRendererDistRoot()).toBe(join(bundleDir, 'desktop-dist'));
     expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(1);
+
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith('[pr-preview] running PR #5970 (90c8b74) on host 1.6.0-canary.42');
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves the boot counter and the active preview alone when another instance holds the single-instance lock', () => {
+    writeBundleOnDisk(tempRoot);
+    const active = seedActiveState(tempRoot, 1);
+    const loadSpy = vi.fn();
+    const deps = {
+      userDataDir: tempRoot,
+      argv: ['electron'],
+      env: {},
+      hostVersion: '1.6.0-canary.42',
+      isPackaged: true,
+      hostCompat: BASE_COMPAT,
+      installHooks: () => undefined,
+      loadBundleMain: loadSpy,
+    };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      expect(bootActivePrPreview({ ...deps, acquireSingleInstanceLock: () => false })).toBe(false);
+    }
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(readPersistedPrPreviewState(tempRoot)).toMatchObject({ active, bootFailures: 1, lastRollback: null });
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    expect(bootActivePrPreview({ ...deps, acquireSingleInstanceLock: () => true })).toBe(true);
+    expect(loadSpy).toHaveBeenCalledOnce();
+    expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(2);
+  });
+
+  it('boots a screenshot-diagnostics launch without taking the single-instance lock', () => {
+    writeBundleOnDisk(tempRoot);
+    seedActiveState(tempRoot);
+    const acquireLock = vi.fn(() => false);
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron', '--screenshot-diagnostics'],
+        env: {},
+        hostVersion: '1.6.0-canary.42',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        installHooks: () => undefined,
+        loadBundleMain: () => undefined,
+        acquireSingleInstanceLock: acquireLock,
+      }),
+    ).toBe(true);
+    expect(acquireLock).not.toHaveBeenCalled();
   });
 
   it('rolls back on crash-loop threshold, synchronous boot-error, and --no-pr-preview', () => {
+    const logger = { info: vi.fn(), warn: vi.fn() };
     writeBundleOnDisk(tempRoot);
     seedActiveState(tempRoot, 2, 'ReferenceError: boom');
     const loadSpy = vi.fn();
@@ -356,6 +438,10 @@ describe('bootActivePrPreview', () => {
     ).toBe(false);
     expect(loadSpy).not.toHaveBeenCalled();
     expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'crash-loop', detail: 'ReferenceError: boom' });
+    logPrPreviewBootOutcome(logger);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=crash-loop boot_failures=2 detail="ReferenceError: boom"',
+    );
 
     seedActiveState(tempRoot);
     expect(
@@ -373,6 +459,10 @@ describe('bootActivePrPreview', () => {
       }),
     ).toBe(false);
     expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'boot-error', detail: 'SyntaxError in bundle' });
+    logPrPreviewBootOutcome(logger);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=boot-error boot_failures=1 detail="SyntaxError in bundle"',
+    );
 
     seedActiveState(tempRoot);
     expect(
@@ -386,6 +476,11 @@ describe('bootActivePrPreview', () => {
       }),
     ).toBe(false);
     expect(readPersistedPrPreviewState(tempRoot).lastRollback?.reason).toBe('disabled-by-flag');
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=disabled-by-flag boot_failures=0',
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 });
 

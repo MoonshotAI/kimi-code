@@ -36,7 +36,7 @@ agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管�
 - 屏幕共享被拒后控制工具栏上的记录角标和「自动处理」的记录文案：角标计数和自动处理记录的渲染由 `browser-control-dialogs.test.ts` 守着（用下载记录造景）。
 - 控制交还用户时页面打开的文件系统选择器被吞、提示用户重试：要故意让主进程的 CDP 调用失败才能造出来，由 `browser-page-dialogs.test.ts` 守着。
 - 站点设置页（`Site settings`）里列出站点、把定位改回 `Ask`：由本组迁移时新增的 `apps/desktop/tests/renderer/browser-sites-panel.test.ts` 守着；站点菜单里的系统权限提示、删除后显示清空的站点由 `browser-site-info.test.ts` 守着，选择按规范化的站点保存由 `browser-sites.test.ts` 的 `persists permission choices by canonical origin` 守着；新 E2E 只看页面真正拿到的权限和数据。
-- 下载（`apps/desktop/e2e/downloads-and-print.spec.ts` 仍留着）：macOS 上 Electron 不认测试设的 `HOME`，agent 下载会写进开发者真实的下载目录；换目录只能走原生选择框，新 E2E 不给原生对话框注入回答。落盘、上限、归属、残片清理由 `browser-view.test.ts` 守着。打印被拒在上面的场景里。
+- 下载：macOS 上 Electron 不认测试设的 `HOME`，agent 下载会写进开发者真实的下载目录；换目录只能走原生选择框，新 E2E 不给原生对话框注入回答，所以这里没有下载场景，旧用例 `downloads-and-print` 也已删除。落盘、上限、归属、残片清理由 `browser-view.test.ts` 守着，它用替身代替 Electron 和文件系统，真实 Chromium 把下载写到磁盘这一段没有测试。迟到的 agent 下载在下一回合提醒里怎么写，由 `browser-dialog-reminder.test.ts` 守着。打印被拒在上面的场景里，接管后交给原生打印由 `browser-page-dialogs.test.ts` 守着。
 
 ## 红了先看
 

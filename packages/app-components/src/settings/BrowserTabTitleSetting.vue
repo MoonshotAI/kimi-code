@@ -240,7 +240,7 @@ function tokenLabel(id: BrowserTabTitleToken): string {
   width: 16px;
   height: 11px;
   border-radius: 3px;
-  background: #1783ff;
+  background: var(--color-accent);
   overflow: hidden;
 }
 .bt-fav-eyes {
