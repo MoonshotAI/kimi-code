@@ -14,6 +14,12 @@ export interface SelectionRange<P> {
 	readonly end: P;
 }
 
+export interface CellPoint {
+	readonly row: number;
+	readonly col: number;
+	readonly boundary?: boolean;
+}
+
 export interface SelectionModel<P> {
 	pressAt(x: number, y: number, overOverlay: boolean): P | undefined;
 	pointAt(x: number, y: number, anchor: P): P | undefined;
@@ -23,6 +29,7 @@ export interface SelectionModel<P> {
 	lineAt(point: P): SelectionRange<P>;
 	textOf(range: SelectionRange<P>): string | undefined;
 	linkAt(x: number, y: number): string | undefined;
+	isAttached?(point: P): boolean;
 	beforeEffects?(points: readonly P[], layout: LayoutFrame): void;
 	afterEffects?(points: readonly P[], layout: LayoutFrame): ReadonlyMap<P, P>;
 }
@@ -49,6 +56,27 @@ export function wordAround(
 	let last = clicked;
 	while (last < segments.length - 1 && canJoin(segments[last]!, segments[last + 1]!)) last++;
 	return { start: segments[first]!.start, end: segments[last]!.end };
+}
+
+export function selectionColumns(
+	row: number,
+	selection: { readonly start?: CellPoint; readonly end?: CellPoint },
+	lineWidth: number,
+	graphemeAt: (column: number) => { start: number; end: number } | undefined,
+	firstColumn = 0,
+	endColumn = lineWidth,
+): { start: number; end: number } {
+	let start = Math.max(0, firstColumn);
+	let end = Math.min(lineWidth, endColumn);
+	if (row === selection.start?.row) {
+		start = graphemeAt(selection.start.col)?.start ?? Math.min(selection.start.col, lineWidth);
+	}
+	if (row === selection.end?.row) {
+		end = selection.end.boundary
+			? Math.min(selection.end.col, lineWidth)
+			: (graphemeAt(selection.end.col)?.end ?? Math.min(selection.end.col + 1, lineWidth));
+	}
+	return { start: Math.max(firstColumn, start), end: Math.min(endColumn, end) };
 }
 
 export function topPaddingDelta(before: readonly string[], after: readonly string[]): number {
@@ -169,6 +197,12 @@ export class TextSelection<P> {
 		this.lastClick = undefined;
 	}
 
+	dropDetached(): void {
+		const { model, anchor, focus } = this;
+		if (!model.isAttached || !anchor || !focus) return;
+		if (!model.isAttached(anchor) || !model.isAttached(focus)) this.clearRange();
+	}
+
 	beforeEffects(layout: LayoutFrame): void {
 		this.model.beforeEffects?.(this.anchor ? this.points() : [], layout);
 	}
@@ -211,14 +245,18 @@ export class TextSelection<P> {
 		}
 		const range = this.granularity === "word" ? this.model.wordAt(point) : this.model.lineAt(point);
 		if (!range) return;
-		const order = this.model.compare(range.start, initial.start);
-		if (order !== undefined && order < 0) {
+		if (this.isBefore(range.start, initial.start)) {
 			this.anchor = initial.end;
 			this.focus = range.start;
 		} else {
 			this.anchor = initial.start;
-			this.focus = range.end;
+			this.focus = this.isBefore(range.end, initial.end) ? initial.end : range.end;
 		}
+	}
+
+	private isBefore(a: P, b: P): boolean {
+		const order = this.model.compare(a, b);
+		return order !== undefined && order < 0;
 	}
 
 	private countClick(word: SelectionRange<P> | undefined): number {

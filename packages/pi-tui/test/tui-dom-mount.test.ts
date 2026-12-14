@@ -11,6 +11,7 @@ import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { Box, CellCanvas, type PaintContext } from "../src/dom/element.ts";
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
+import { TextBlock } from "../src/dom/text.ts";
 import { getScrollViewBox } from "../src/layout.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
@@ -458,9 +459,9 @@ describe("TuiDomScreen scroll content lines", () => {
 		const unpinned = ["", "alpha", "beta"];
 		const pinned = ["alpha", "beta"];
 		let lines = unpinned;
-		const text = new TextCanvas(...lines);
 		const box = new Box();
-		box.append(text);
+		box.style.paddingTop = 1;
+		box.append(new TextBlock(pinned.join("\n")));
 		const body: DomComponent = { [DOM_ELEMENT]: () => box, render: () => lines, invalidate: () => {} };
 		const header = new Lines();
 		tui.host.setLayoutRoot(
@@ -473,7 +474,7 @@ describe("TuiDomScreen scroll content lines", () => {
 		tui.host.addLayoutEffect(() => {
 			if (lines === requested) return;
 			lines = requested;
-			text.setLines(...requested);
+			box.style.paddingTop = requested === pinned ? 0 : 1;
 			header.setLines(...(requested === pinned ? ["heading"] : []));
 			tui.host.requestRender();
 		});

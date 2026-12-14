@@ -1,9 +1,10 @@
 import { TextSelection } from "./alt-screen-selection.ts";
 import { type ParsedLine, parseAnsiLine } from "./dom/ansi-line.ts";
-import { CellAttr, CellBuffer, ColorMode, CONTINUATION, packColor, SPACE } from "./dom/cell-buffer.ts";
+import { CellBuffer, ColorMode, CONTINUATION, packColor, SPACE } from "./dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "./dom/document.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
+import { type ElementPoint, ElementSelectionModel } from "./dom/selection.ts";
 import {
 	getScrollbarPaint,
 	type LayoutBox,
@@ -19,9 +20,7 @@ import { type Component, CURSOR_MARKER, hideImagesUnderOverlay, SEGMENT_RESET, t
 import {
 	AltScreenTuiBase,
 	type ScreenFrame,
-	type ScreenSelection,
 	type SearchHighlightRange,
-	selectionColumns,
 	type TuiAltScreenOptions,
 } from "./tui-alt-screen.ts";
 
@@ -43,7 +42,6 @@ interface CellStyleChange {
 	readonly bg: number | undefined;
 }
 
-const SELECTED: CellStyleChange = { setAttrs: CellAttr.Inverse, keepAttrs: 0xff, fg: undefined, bg: undefined };
 const PROBE_FG = packColor(ColorMode.Rgb, 0x010203);
 const PROBE_BG = packColor(ColorMode.Rgb, 0x040506);
 const PROBE_BACKGROUND = "\x1b[48;2;4;5;6m";
@@ -93,9 +91,10 @@ class ParsedLines {
  *
  * The component tree the TUI itself holds - the layout root, or its children inside a scrolling viewport - is
  * projected onto elements of the document, which lay it out into the frame TuiAltScreen lays out for the same tree.
- * Everything else works as in TuiAltScreen, on that frame. Each frame paints the rows of the components, then the
- * document's own elements over them, then the scroll bars, search highlights, jump-to-end label, overlays, selection
- * and flash messages over both.
+ * Everything else works as in TuiAltScreen, on that frame, except text selection: it selects the text of the elements,
+ * as a browser selects the text of a page. Each frame paints the rows of the components, then the document's own
+ * elements over them, then the scroll bars, search highlights and selection, and then the jump-to-end label, overlays
+ * and flash messages over all of them.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -110,14 +109,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private readonly scrollbarGlyphs = new ParsedLines((glyph) => parseAnsiLine(PROBE_BACKGROUND + glyph));
 	private searchStyles: { readonly match: CellStyleChange; readonly current: CellStyleChange } | undefined;
 	private imageRows: readonly string[] = [];
-	private lastFrame: { readonly frame: ScreenFrame; readonly scrollbars: readonly ScrollbarPaint[] } | undefined;
-	private lastScreenLines: string[] | undefined;
-	private readonly screenRows = this.createScreenRowModel(() => this.screenLines());
-	protected override readonly textSelection = new TextSelection(this.screenRows);
+	private readonly selectionModel: ElementSelectionModel;
+	protected override readonly textSelection: TextSelection<ElementPoint>;
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
 		super(terminal, undefined, undefined, options);
 		this.document = new TuiDocument({ requestRender: () => this.requestRender() });
+		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
+		this.textSelection = new TextSelection(this.selectionModel);
 	}
 
 	protected override resetRenderState(): void {
@@ -125,8 +124,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.presentedWidth = 0;
 		this.presentedHeight = 0;
 		this.imageRows = [];
-		this.lastFrame = undefined;
-		this.lastScreenLines = undefined;
 	}
 
 	protected override layoutFrame(
@@ -137,20 +134,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	): LayoutFrame {
 		const projected = this.getLayoutRoot() === undefined && this.children.length === 0 ? undefined : root;
 		return this.bridge.layout(this.document, projected, width, height, reusableOutput);
-	}
-
-	protected override screenSelection(layout: LayoutFrame, height: number): ScreenSelection | undefined {
-		const range = this.textSelection.range();
-		return range && this.screenRows.onScreen(range, layout, height);
-	}
-
-	private screenLines(): readonly string[] {
-		if (!this.lastScreenLines && this.lastFrame) {
-			const { frame, scrollbars } = this.lastFrame;
-			const content = frame.content.map((line, row) => withScrollbars(line, row, scrollbars, frame.width));
-			this.lastScreenLines = this.finishScreen(this.composeScreen(frame, content), frame.width, frame.height).lines;
-		}
-		return this.lastScreenLines ?? [];
 	}
 
 	protected override drawFrame(frame: ScreenFrame): void {
@@ -189,9 +172,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		moveRowsUp(buffer, contentOffset);
 		const screenWidths = rowWidths.map((_, row) => rowWidths[row + contentOffset] ?? 0);
 		this.highlightSearchCells(buffer, frame.searchHighlights);
+		const selected = this.textSelection.range();
+		if (selected) this.selectionModel.highlight(selected, buffer, contentOffset);
 		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator, imageRows, screenWidths);
 		for (const overlay of frame.overlays) this.drawPatch(buffer, overlay, imageRows, screenWidths);
-		this.highlightSelectedCells(buffer, frame.selection, imageRows, screenWidths);
 		for (const flash of frame.flashes) this.drawPatch(buffer, flash, imageRows, screenWidths);
 
 		const shiftedDocumentCursor =
@@ -229,8 +213,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.presentedWidth = width;
 		this.presentedHeight = height;
 		this.imageRows = imageRows;
-		this.lastFrame = { frame, scrollbars };
-		this.lastScreenLines = undefined;
 		this.contentRows.endFrame();
 		this.patchLines.endFrame();
 		this.scrollbarGlyphs.endFrame();
@@ -288,29 +270,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				const style = range.current ? this.searchStyles.current : this.searchStyles.match;
 				restyleCells(buffer, row, range.startCol, Math.min(range.endCol, buffer.width), style);
 			}
-		}
-	}
-
-	private highlightSelectedCells(
-		buffer: CellBuffer,
-		selection: ScreenSelection | undefined,
-		imageRows: readonly string[],
-		rowWidths: readonly number[],
-	): void {
-		if (!selection) return;
-		const endRow = Math.min(selection.endRow, selection.end.row + 1, buffer.height);
-		for (let row = Math.max(selection.firstRow, selection.start.row); row < endRow; row++) {
-			if (imageRows[row]) continue;
-			const lineWidth = rowWidths[row]!;
-			const columns = selectionColumns(
-				row,
-				selection,
-				lineWidth,
-				(column) => (column >= 0 && column < lineWidth ? graphemeCells(buffer, row, column) : undefined),
-				selection.firstColumn,
-				selection.endColumn,
-			);
-			restyleCells(buffer, row, columns.start, Math.min(columns.end, buffer.width), SELECTED);
 		}
 	}
 

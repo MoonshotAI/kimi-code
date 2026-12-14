@@ -144,6 +144,10 @@ class LegacyScrollElement extends ScrollView {
 	}
 }
 
+export function scrollViewComponentOf(element: Element): LegacyScrollView | undefined {
+	return element instanceof LegacyScrollElement ? element.state : undefined;
+}
+
 function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 	const children = box[layoutSymbol].children;
 	if (children.length === nodes.length && nodes.every((node, index) => children[index] === node.element)) return;

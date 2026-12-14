@@ -38,7 +38,7 @@ interface ComponentLine {
 }
 
 /** A column with this many children looks its first visible child up instead of walking to it. */
-const MANY_CHILDREN = 32;
+export const MANY_CHILDREN = 32;
 
 export class TuiDocument {
 	/**
@@ -142,7 +142,7 @@ export function forEachVisibleChild<T>(
 	box: Box,
 	rect: Rect,
 	clip: Rect,
-	visit: (child: Element, rect: Rect, clip: Rect, state: T) => void,
+	visit: (child: Element, rect: Rect, clip: Rect, state: T, index: number) => void,
 	state: T,
 ): void {
 	const { children, style } = box[layoutSymbol];
@@ -161,12 +161,12 @@ export function forEachVisibleChild<T>(
 		if (column && childRect.y >= bottom) break;
 		const childScreen = screenRect(content, childRect);
 		const childClip = intersect(visible, childScreen);
-		if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, state);
+		if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, state, index);
 	}
 }
 
 /** The first child of a column that reaches past `top`, or an earlier one whose siblings are not all laid out. */
-function firstVisibleChild(children: readonly Element[], top: number): number {
+export function firstVisibleChild(children: readonly Element[], top: number): number {
 	let low = 0;
 	let high = children.length - 1;
 	while (low < high) {

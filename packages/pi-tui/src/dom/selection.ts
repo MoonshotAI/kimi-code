@@ -1,0 +1,805 @@
+import {
+	type SelectionModel,
+	type SelectionRange,
+	selectionColumns,
+	topPaddingDelta,
+	wordAround,
+} from "../alt-screen-selection.ts";
+import type { ScrollView as ScrollViewComponent } from "../components/scroll-view.ts";
+import { isImageLine } from "../terminal-image.ts";
+import {
+	getGraphemeCellRange,
+	parseOsc8Hyperlink,
+	sliceByColumn,
+	stripTerminalSequences,
+	visibleWidth,
+} from "../utils.ts";
+import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
+import { CellAttr, type CellBuffer } from "./cell-buffer.ts";
+import { firstVisibleChild, forEachVisibleChild, MANY_CHILDREN, type TuiDocument } from "./document.ts";
+import { Box, type Element, EMPTY_RECT, layoutSymbol, type Rect, ScrollView, type UserSelect } from "./element.ts";
+import { contentFrame, intersect, screenRect } from "./layout.ts";
+import { scrollViewComponentOf } from "./legacy-bridge.ts";
+import { type SelectableText, selectableText, TextBlock } from "./text.ts";
+
+export interface TextPoint {
+	readonly kind: "text";
+	readonly scope: Box;
+	readonly leaf: TextBlock;
+	readonly offset: number;
+	readonly boundary: boolean;
+}
+
+export interface RowPoint {
+	readonly kind: "row";
+	readonly scope: Box;
+	readonly leaf: AnsiComponentElement;
+	readonly row: number;
+	readonly col: number;
+	readonly boundary: boolean;
+}
+
+export type ElementPoint = TextPoint | RowPoint;
+
+type Leaf = TextBlock | AnsiComponentElement;
+
+interface Placed {
+	readonly rect: Rect;
+	readonly clip: Rect;
+}
+
+interface RowSegment {
+	readonly left: number;
+	readonly right: number;
+	readonly start: ElementPoint;
+	readonly end: ElementPoint;
+}
+
+interface LineSpan {
+	start: number;
+	end: number;
+	left: number;
+	right: number;
+}
+
+interface VisibleLeaf {
+	readonly element: Element;
+	readonly rect: Rect;
+	readonly clip: Rect;
+	readonly selectable: boolean;
+}
+
+function contains(rect: Rect, x: number, y: number): boolean {
+	return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+function clamp(value: number, min: number, max: number): number {
+	return Math.max(min, Math.min(max, value));
+}
+
+function rowsOf(rect: Rect, top: number, bottom: number): Rect {
+	const y = Math.max(rect.y, top);
+	return { x: rect.x, y, width: rect.width, height: Math.max(0, Math.min(rect.y + rect.height, bottom) - y) };
+}
+
+function selectableBy(value: UserSelect | undefined, inherited: boolean): boolean {
+	return value === undefined ? inherited : value === "text";
+}
+
+function childSelectable(box: Box, selectable: boolean): boolean {
+	return selectableBy(box[layoutSymbol].style.userSelect, selectable);
+}
+
+function selectableWithin(element: Element | null): boolean {
+	for (let at = element; at; at = at.parent) {
+		const value = at[layoutSymbol].style.userSelect;
+		if (value !== undefined) return value === "text";
+	}
+	return true;
+}
+
+function isPlaced(element: Element): boolean {
+	return element[layoutSymbol].rect !== EMPTY_RECT && !element.hidden;
+}
+
+function isLeaf(element: Element): element is Leaf {
+	return element instanceof TextBlock || element instanceof AnsiComponentElement;
+}
+
+function childRect(box: Box, rect: Rect, child: Rect): Rect {
+	const y = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
+	return { x: rect.x + child.x, y: y + child.y, width: child.width, height: child.height };
+}
+
+function placementIn(root: Box, element: Element): Placed | undefined {
+	const chain: Element[] = [];
+	for (let at: Element | null = element; at !== root; at = at.parent) {
+		if (at === null) return undefined;
+		chain.push(at);
+	}
+	let rect = root[layoutSymbol].rect;
+	if (rect === EMPTY_RECT) return undefined;
+	let clip = rect;
+	let parent: Element = root;
+	for (let index = chain.length - 1; index >= 0; index--) {
+		const child = chain[index]!;
+		if (!(parent instanceof Box) || !isPlaced(child)) return undefined;
+		const content = contentFrame(parent, rect, clip);
+		rect = screenRect(content, child[layoutSymbol].rect);
+		clip = intersect(content.clip, rect);
+		parent = child;
+	}
+	return { rect, clip };
+}
+
+function pathTo(scope: Box, leaf: Element): number[] | undefined {
+	const path: number[] = [];
+	for (let child = leaf; child !== scope; ) {
+		const parent = child.parent;
+		if (!parent) return undefined;
+		path.push(parent[layoutSymbol].children.indexOf(child));
+		child = parent;
+	}
+	return path.reverse();
+}
+
+function treeOrder(a: Element, b: Element): number | undefined {
+	if (a === b) return 0;
+	const branches = new Map<Element, Element>();
+	for (let child = a, parent = a.parent; parent; child = parent, parent = parent.parent) branches.set(parent, child);
+	for (let child = b, parent = b.parent; parent; child = parent, parent = parent.parent) {
+		const branch = branches.get(parent);
+		if (branch === undefined) continue;
+		const siblings = parent[layoutSymbol].children;
+		return siblings.indexOf(branch) - siblings.indexOf(child);
+	}
+	return undefined;
+}
+
+function commonAncestor(a: Element, b: Element): Box | undefined {
+	const ancestors = new Set<Element>();
+	for (let at = a.parent; at; at = at.parent) ancestors.add(at);
+	for (let at = b.parent; at; at = at.parent) if (ancestors.has(at)) return at instanceof Box ? at : undefined;
+	return undefined;
+}
+
+function isSelectable(ranges: readonly number[], offset: number): boolean {
+	let low = 0;
+	let high = ranges.length / 2;
+	while (low < high) {
+		const middle = (low + high) >>> 1;
+		if (ranges[2 * middle + 1]! <= offset) low = middle + 1;
+		else high = middle;
+	}
+	return 2 * low < ranges.length && ranges[2 * low]! <= offset;
+}
+
+function nearestSelectable(ranges: readonly number[], offset: number): number | undefined {
+	for (let index = 0; index < ranges.length; index += 2) {
+		if (ranges[index + 1]! > offset) return Math.max(ranges[index]!, offset);
+	}
+	return ranges.at(-1);
+}
+
+function selectedText({ layout, ranges }: SelectableText, from: number, to: number): string {
+	let text = "";
+	for (let index = 0; index < ranges.length && ranges[index]! < to; index += 2) {
+		const start = Math.max(ranges[index]!, from);
+		const end = Math.min(ranges[index + 1]!, to);
+		if (start < end) text += layout.text.slice(start, end);
+	}
+	return text;
+}
+
+function rowCount(text: SelectableText): number {
+	return text.layout.text === "" ? 0 : text.layout.lines.length;
+}
+
+function lineSpan({ layout, ranges }: SelectableText, line: number): LineSpan | undefined {
+	const row = layout.lines[line]!;
+	let column = 0;
+	let span: LineSpan | undefined;
+	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
+		const width = layout.graphemeWidth(index);
+		if (width > 0 && isSelectable(ranges, layout.graphemeStart(index))) {
+			span ??= { start: layout.graphemeStart(index), end: 0, left: column, right: 0 };
+			span.end = layout.graphemeEnd(index);
+			span.right = column + width;
+		}
+		column += width;
+	}
+	if (span || !row.hardBreak) return span;
+	const selectedBreak =
+		row.end < layout.text.length ? isSelectable(ranges, row.end) : ranges.at(-1) === layout.text.length;
+	return selectedBreak ? { start: row.end, end: row.end, left: column, right: column } : undefined;
+}
+
+function logicalLine(text: string, offset: number): { start: number; end: number } {
+	let start = offset;
+	while (start > 0 && text[start - 1] !== "\n" && text[start - 1] !== "\r") start--;
+	let end = offset;
+	while (end < text.length && text[end] !== "\n" && text[end] !== "\r") end++;
+	return { start, end };
+}
+
+function rowColumns(line: string, row: number, start: RowPoint | undefined, end: RowPoint | undefined) {
+	return selectionColumns(row, { start, end }, visibleWidth(line), (column) => getGraphemeCellRange(line, column));
+}
+
+function textBoundary(scope: Box, leaf: TextBlock, offset: number): TextPoint {
+	return { kind: "text", scope, leaf, offset, boundary: true };
+}
+
+function textGrapheme(scope: Box, leaf: TextBlock, offset: number): TextPoint {
+	return { kind: "text", scope, leaf, offset, boundary: false };
+}
+
+function rowBoundary(scope: Box, leaf: AnsiComponentElement, row: number, col: number): RowPoint {
+	return { kind: "row", scope, leaf, row, col, boundary: true };
+}
+
+function rowCell(scope: Box, leaf: AnsiComponentElement, row: number, col: number): RowPoint {
+	return { kind: "row", scope, leaf, row, col, boundary: false };
+}
+
+function endOffset({ layout }: SelectableText, point: TextPoint): number {
+	const { length } = layout.text;
+	if (point.boundary || point.offset >= length) return Math.min(point.offset, length);
+	return layout.graphemeEnd(layout.graphemeIndexAt(point.offset));
+}
+
+function rowWidth(leaf: AnsiComponentElement, row: number): number {
+	return visibleWidth(leaf[renderedSymbol].lines[row] ?? "");
+}
+
+function shownRows(leaf: AnsiComponentElement, rect: Rect): { first: number; count: number } {
+	const { lines, lineOffset } = leaf[renderedSymbol];
+	return { first: lineOffset, count: Math.max(0, Math.min(rect.height, lines.length - lineOffset)) };
+}
+
+function segmentOf(leaf: Leaf, rect: Rect, y: number, selectable: boolean, scope: Box): RowSegment | undefined {
+	if (leaf instanceof TextBlock) {
+		const text = selectableText(leaf, selectable);
+		const line = y - rect.y;
+		const span = line < rowCount(text) ? lineSpan(text, line) : undefined;
+		if (!span) return undefined;
+		return {
+			left: rect.x + span.left,
+			right: rect.x + span.right,
+			start: textBoundary(scope, leaf, span.start),
+			end: textBoundary(scope, leaf, span.end),
+		};
+	}
+	if (!selectableBy(leaf.style.userSelect, selectable)) return undefined;
+	const rows = shownRows(leaf, rect);
+	if (y - rect.y >= rows.count) return undefined;
+	const row = rows.first + y - rect.y;
+	return {
+		left: rect.x,
+		right: rect.x + rect.width,
+		start: rowBoundary(scope, leaf, row, 0),
+		end: rowBoundary(scope, leaf, row, rowWidth(leaf, row)),
+	};
+}
+
+function leafStart({ element, rect, clip, selectable }: VisibleLeaf, scope: Box): ElementPoint | undefined {
+	const first = clip.y - rect.y;
+	const end = first + clip.height;
+	if (element instanceof TextBlock) {
+		const text = selectableText(element, selectable);
+		for (let line = first; line < Math.min(end, rowCount(text)); line++) {
+			const span = lineSpan(text, line);
+			if (span) return textBoundary(scope, element, span.start);
+		}
+		return undefined;
+	}
+	if (!(element instanceof AnsiComponentElement) || !selectableBy(element.style.userSelect, selectable)) {
+		return undefined;
+	}
+	const rows = shownRows(element, rect);
+	return first < Math.min(end, rows.count) ? rowBoundary(scope, element, rows.first + first, 0) : undefined;
+}
+
+function leafEnd({ element, rect, clip, selectable }: VisibleLeaf, scope: Box): ElementPoint | undefined {
+	const first = clip.y - rect.y;
+	const end = first + clip.height;
+	if (element instanceof TextBlock) {
+		const text = selectableText(element, selectable);
+		for (let line = Math.min(end, rowCount(text)) - 1; line >= first; line--) {
+			const span = lineSpan(text, line);
+			if (span) return textBoundary(scope, element, span.end);
+		}
+		return undefined;
+	}
+	if (!(element instanceof AnsiComponentElement) || !selectableBy(element.style.userSelect, selectable)) {
+		return undefined;
+	}
+	const rows = shownRows(element, rect);
+	const last = Math.min(end, rows.count) - 1;
+	if (last < first) return undefined;
+	const row = rows.first + last;
+	return rowBoundary(scope, element, row, rowWidth(element, row));
+}
+
+function someVisibleLeaf(
+	box: Box,
+	rect: Rect,
+	clip: Rect,
+	selectable: boolean,
+	visit: (leaf: VisibleLeaf) => boolean,
+): boolean {
+	if (clip.height === 0) return false;
+	const inner = childSelectable(box, selectable);
+	let found = false;
+	forEachVisibleChild(
+		box,
+		rect,
+		clip,
+		(element, childScreen, childClip) => {
+			if (found) return;
+			found =
+				element instanceof Box
+					? someVisibleLeaf(element, childScreen, childClip, inner, visit)
+					: visit({ element, rect: childScreen, clip: childClip, selectable: inner });
+		},
+		undefined,
+	);
+	return found;
+}
+
+function childAt(box: Box, rect: Rect, clip: Rect, x: number, y: number): (Placed & { element: Element }) | undefined {
+	const { children, style } = box[layoutSymbol];
+	const content = contentFrame(box, rect, clip);
+	if (!contains(content.clip, x, y)) return undefined;
+	const column = style.flexDirection !== "row";
+	const top = y - content.y;
+	const from = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top) : 0;
+	for (let index = from; index < children.length; index++) {
+		const child = children[index]!;
+		if (!isPlaced(child)) continue;
+		const placed = child[layoutSymbol].rect;
+		if (column && placed.y > top) break;
+		const childScreen = screenRect(content, placed);
+		const childClip = intersect(content.clip, childScreen);
+		if (contains(childClip, x, y)) return { element: child, rect: childScreen, clip: childClip };
+	}
+	return undefined;
+}
+
+function hitTest(scope: Box, rect: Rect, clip: Rect, x: number, y: number, selectable: boolean) {
+	let element: Element = scope;
+	let placed: Placed = { rect, clip };
+	let inherited = selectable;
+	let scrollView: Box = scope;
+	for (;;) {
+		if (!(element instanceof Box)) break;
+		if (element instanceof ScrollView) scrollView = element;
+		const child = childAt(element, placed.rect, placed.clip, x, y);
+		if (!child) break;
+		inherited = childSelectable(element, inherited);
+		element = child.element;
+		placed = child;
+	}
+	return { element, rect: placed.rect, selectable: inherited, scrollView };
+}
+
+function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selectable: boolean, scope: Box) {
+	const text = selectableText(block, selectable);
+	const { layout, ranges } = text;
+	const line = y - rect.y;
+	if (line >= rowCount(text)) return undefined;
+	const row = layout.lines[line]!;
+	let left = rect.x;
+	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
+		const width = layout.graphemeWidth(index);
+		if (width > 0 && x < left + width) {
+			const start = layout.graphemeStart(index);
+			if (isSelectable(ranges, start)) return textGrapheme(scope, block, start);
+			const caret = nearestSelectable(ranges, start);
+			return caret === undefined ? undefined : textBoundary(scope, block, caret);
+		}
+		left += width;
+	}
+	return undefined;
+}
+
+function blankRows(box: Box, rect: Rect, top: number, bottom: number): number {
+	if (bottom <= top) return 0;
+	const shown = new Uint8Array(bottom - top);
+	markShownRows(box, rect, top, bottom, shown);
+	return shown.reduce((blank, row) => blank + (row === 0 ? 1 : 0), 0);
+}
+
+function markShownRows(box: Box, rect: Rect, top: number, bottom: number, shown: Uint8Array): void {
+	const { children, style } = box[layoutSymbol];
+	const column = style.flexDirection !== "row";
+	const originY = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
+	const from = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top - originY) : 0;
+	for (let index = from; index < children.length; index++) {
+		const child = children[index]!;
+		if (!isPlaced(child)) continue;
+		const placed = childRect(box, rect, child[layoutSymbol].rect);
+		if (placed.y >= bottom) {
+			if (column) break;
+			continue;
+		}
+		if (placed.y + placed.height <= top) continue;
+		if (child instanceof Box) {
+			markShownRows(child, placed, top, bottom, shown);
+			continue;
+		}
+		const rows = child instanceof TextBlock ? rowCount(selectableText(child, true)) : placed.height;
+		for (let y = Math.max(top, placed.y); y < Math.min(bottom, placed.y + rows); y++) {
+			if (!(child instanceof AnsiComponentElement) || showsContent(child, placed, y)) shown[y - top] = 1;
+		}
+	}
+}
+
+function showsContent(leaf: AnsiComponentElement, rect: Rect, y: number): boolean {
+	const { lines, lineOffset } = leaf[renderedSymbol];
+	const line = lines[lineOffset + y - rect.y];
+	return line !== undefined && (isImageLine(line) || stripTerminalSequences(line).trim() !== "");
+}
+
+function joinSeparators(separators: string, next: string): string {
+	if (next === "\t" || !separators.endsWith("\n")) return separators + next;
+	return next === "\n\n" && !separators.endsWith("\n\n") ? `${separators}\n` : separators;
+}
+
+function treeOrderOf(a: ElementPoint, b: ElementPoint): number | undefined {
+	if (a.leaf !== b.leaf) return treeOrder(a.leaf, b.leaf);
+	const boundaryFirst = Number(!a.boundary) - Number(!b.boundary);
+	if (a.kind === "text" && b.kind === "text") return a.offset - b.offset || boundaryFirst;
+	if (a.kind === "row" && b.kind === "row") return a.row - b.row || a.col - b.col || boundaryFirst;
+	return undefined;
+}
+
+class TextCollector {
+	text = "";
+	private readonly root: Box;
+	private readonly start: ElementPoint;
+	private readonly end: ElementPoint;
+	private readonly startPath: readonly number[];
+	private readonly endPath: readonly number[];
+	private last: { readonly leaf: Element; readonly bottom: number } | undefined;
+	private separators = "";
+
+	constructor(
+		root: Box,
+		start: ElementPoint,
+		end: ElementPoint,
+		startPath: readonly number[],
+		endPath: readonly number[],
+	) {
+		this.root = root;
+		this.start = start;
+		this.end = end;
+		this.startPath = startPath;
+		this.endPath = endPath;
+	}
+
+	visit(box: Box, rect: Rect, depth: number, onStart: boolean, onEnd: boolean, selectable: boolean): void {
+		const children = box[layoutSymbol].children;
+		const inner = childSelectable(box, selectable);
+		const first = onStart ? this.startPath[depth]! : 0;
+		const last = onEnd ? this.endPath[depth]! : children.length - 1;
+		for (let index = first; index <= last; index++) {
+			const child = children[index]!;
+			if (!isPlaced(child)) continue;
+			const screen = childRect(box, rect, child[layoutSymbol].rect);
+			const childOnStart = onStart && index === first;
+			const childOnEnd = onEnd && index === last;
+			if (child instanceof Box) this.visit(child, screen, depth + 1, childOnStart, childOnEnd, inner);
+			else if (child instanceof TextBlock) this.addText(child, screen, childOnStart, childOnEnd, inner);
+			else if (child instanceof AnsiComponentElement && selectableBy(child.style.userSelect, inner)) {
+				this.addRows(child, screen, childOnStart, childOnEnd);
+			}
+		}
+	}
+
+	private addText(block: TextBlock, rect: Rect, onStart: boolean, onEnd: boolean, selectable: boolean): void {
+		const { start, end } = this;
+		const text = selectableText(block, selectable);
+		const length = text.layout.text.length;
+		const from = onStart && start.kind === "text" ? Math.min(start.offset, length) : 0;
+		const to = onEnd && end.kind === "text" ? endOffset(text, end) : length;
+		const piece = selectedText(text, from, to);
+		if (piece !== "" || selectableBy(block[layoutSymbol].style.userSelect, selectable)) this.add(block, rect, piece);
+	}
+
+	private addRows(leaf: AnsiComponentElement, rect: Rect, onStart: boolean, onEnd: boolean): void {
+		const start = onStart && this.start.kind === "row" ? this.start : undefined;
+		const end = onEnd && this.end.kind === "row" ? this.end : undefined;
+		const { lines } = leaf[renderedSymbol];
+		const rows: string[] = [];
+		const last = Math.min(end?.row ?? lines.length - 1, lines.length - 1);
+		for (let row = start?.row ?? 0; row <= last; row++) {
+			const line = lines[row]!;
+			if (isImageLine(line)) continue;
+			const columns = rowColumns(line, row, start, end);
+			rows.push(
+				stripTerminalSequences(sliceByColumn(line, columns.start, Math.max(0, columns.end - columns.start), true)).trimEnd(),
+			);
+		}
+		if (rows.some((row) => row !== "")) this.add(leaf, rect, rows.join("\n"));
+	}
+
+	private add(leaf: Element, rect: Rect, piece: string): void {
+		if (!this.last && piece === "") return;
+		if (this.last) {
+			this.separators = joinSeparators(this.separators, this.separator(this.last.leaf, this.last.bottom, leaf, rect.y));
+		}
+		this.last = { leaf, bottom: rect.y + rect.height };
+		if (piece === "") return;
+		this.text += this.separators + piece;
+		this.separators = "";
+	}
+
+	private separator(previous: Element, bottom: number, next: Element, top: number): string {
+		const ancestor = commonAncestor(previous, next);
+		if (!ancestor) return "\n";
+		if (ancestor[layoutSymbol].style.flexDirection === "row") return "\t";
+		const placed = placementIn(this.root, ancestor);
+		return placed && blankRows(ancestor, placed.rect, bottom, top) > 0 ? "\n\n" : "\n";
+	}
+}
+
+export class ElementSelectionModel implements SelectionModel<ElementPoint> {
+	private readonly document: TuiDocument;
+	private readonly cells: () => CellBuffer | undefined;
+	private readonly linesBeforeEffects = new Map<AnsiComponentElement, readonly string[]>();
+
+	constructor(document: TuiDocument, cells: () => CellBuffer | undefined) {
+		this.document = document;
+		this.cells = cells;
+	}
+
+	pressAt(x: number, y: number, overOverlay: boolean): ElementPoint | undefined {
+		const { root } = this.document;
+		const rect = root[layoutSymbol].rect;
+		if (overOverlay || rect.width === 0 || rect.height === 0) return undefined;
+		const column = clamp(x, rect.x, rect.x + rect.width - 1);
+		const row = clamp(y, rect.y, rect.y + rect.height - 1);
+		return this.pointIn(hitTest(root, rect, rect, column, row, true).scrollView, column, row);
+	}
+
+	pointAt(x: number, y: number, anchor: ElementPoint): ElementPoint | undefined {
+		return this.pointIn(anchor.scope, x, y);
+	}
+
+	scrollViewOf(point: ElementPoint): ScrollViewComponent | undefined {
+		return scrollViewComponentOf(point.scope);
+	}
+
+	compare(a: ElementPoint, b: ElementPoint): number | undefined {
+		return a.scope === b.scope ? treeOrderOf(a, b) : undefined;
+	}
+
+	wordAt(point: ElementPoint): SelectionRange<ElementPoint> | undefined {
+		if (point.boundary) return { start: point, end: point };
+		const { scope } = point;
+		if (point.kind === "row") {
+			const line = stripTerminalSequences(point.leaf[renderedSymbol].lines[point.row] ?? "");
+			const word = wordAround(line, point.col, visibleWidth);
+			return (
+				word && {
+					start: rowBoundary(scope, point.leaf, point.row, word.start),
+					end: rowBoundary(scope, point.leaf, point.row, word.end),
+				}
+			);
+		}
+		const { text } = selectableText(point.leaf, true).layout;
+		const line = logicalLine(text, point.offset);
+		const word = wordAround(text.slice(line.start, line.end), point.offset - line.start, (segment) => segment.length);
+		return (
+			word && {
+				start: textBoundary(scope, point.leaf, line.start + word.start),
+				end: textBoundary(scope, point.leaf, line.start + word.end),
+			}
+		);
+	}
+
+	lineAt(point: ElementPoint): SelectionRange<ElementPoint> {
+		const { scope } = point;
+		if (point.kind === "row") {
+			return {
+				start: rowBoundary(scope, point.leaf, point.row, 0),
+				end: rowBoundary(scope, point.leaf, point.row, rowWidth(point.leaf, point.row)),
+			};
+		}
+		const line = logicalLine(selectableText(point.leaf, true).layout.text, point.offset);
+		return { start: textBoundary(scope, point.leaf, line.start), end: textBoundary(scope, point.leaf, line.end) };
+	}
+
+	textOf({ start, end }: SelectionRange<ElementPoint>): string | undefined {
+		const { scope } = start;
+		const placed = end.scope === scope ? placementIn(this.document.root, scope) : undefined;
+		const startPath = placed && pathTo(scope, start.leaf);
+		const endPath = placed && pathTo(scope, end.leaf);
+		if (!placed || !startPath || !endPath) return undefined;
+		const collector = new TextCollector(this.document.root, start, end, startPath, endPath);
+		collector.visit(scope, placed.rect, 0, true, true, selectableWithin(scope.parent));
+		return collector.text === "" ? undefined : collector.text;
+	}
+
+	linkAt(x: number, y: number): string | undefined {
+		const cells = this.cells();
+		if (!cells) return undefined;
+		const link = cells.links[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)];
+		return link ? parseOsc8Hyperlink(link)?.url : undefined;
+	}
+
+	isAttached(point: ElementPoint): boolean {
+		return point.leaf.isConnected && pathTo(point.scope, point.leaf) !== undefined;
+	}
+
+	beforeEffects(points: readonly ElementPoint[]): void {
+		this.linesBeforeEffects.clear();
+		for (const point of points) {
+			if (point.kind === "row") this.linesBeforeEffects.set(point.leaf, point.leaf[renderedSymbol].lines);
+		}
+	}
+
+	afterEffects(points: readonly ElementPoint[]): Map<ElementPoint, ElementPoint> {
+		const moved = new Map<ElementPoint, ElementPoint>();
+		for (const [leaf, before] of this.linesBeforeEffects) {
+			const delta = topPaddingDelta(before, leaf[renderedSymbol].lines);
+			if (delta === 0) continue;
+			for (const point of points) {
+				if (point.kind === "row" && point.leaf === leaf) moved.set(point, { ...point, row: Math.max(0, point.row + delta) });
+			}
+		}
+		return moved;
+	}
+
+	highlight({ start, end }: SelectionRange<ElementPoint>, buffer: CellBuffer, rowShift: number): void {
+		const { scope } = start;
+		const placed = placementIn(this.document.root, scope);
+		const startPath = placed && pathTo(scope, start.leaf);
+		const endPath = placed && pathTo(scope, end.leaf);
+		if (!placed || !startPath || !endPath) return;
+		const visit = (
+			box: Box,
+			rect: Rect,
+			clip: Rect,
+			depth: number,
+			onStart: boolean,
+			onEnd: boolean,
+			selectable: boolean,
+		): void => {
+			const inner = childSelectable(box, selectable);
+			const first = onStart ? startPath[depth]! : 0;
+			const last = onEnd ? endPath[depth]! : Number.POSITIVE_INFINITY;
+			forEachVisibleChild(
+				box,
+				rect,
+				clip,
+				(child, childScreen, childClip, _state, index) => {
+					if (index < first || index > last) return;
+					const childOnStart = onStart && index === first;
+					const childOnEnd = onEnd && index === last;
+					if (child instanceof Box) {
+						visit(child, childScreen, childClip, depth + 1, childOnStart, childOnEnd, inner);
+					} else if (child instanceof TextBlock) {
+						const text = selectableText(child, inner);
+						const from = childOnStart && start.kind === "text" ? start.offset : 0;
+						const to = childOnEnd && end.kind === "text" ? endOffset(text, end) : Number.POSITIVE_INFINITY;
+						highlightText(text, childScreen, childClip, from, to, buffer, rowShift);
+					} else if (child instanceof AnsiComponentElement && selectableBy(child.style.userSelect, inner)) {
+						const rowStart = childOnStart && start.kind === "row" ? start : undefined;
+						const rowEnd = childOnEnd && end.kind === "row" ? end : undefined;
+						highlightRows(child, childScreen, childClip, rowStart, rowEnd, buffer, rowShift);
+					}
+				},
+				undefined,
+			);
+		};
+		visit(scope, placed.rect, placed.clip, 0, true, true, selectableWithin(scope.parent));
+	}
+
+	private pointIn(scope: Box, x: number, y: number): ElementPoint | undefined {
+		const placed = placementIn(this.document.root, scope);
+		if (!placed || placed.clip.width === 0 || placed.clip.height === 0) return undefined;
+		const { rect, clip } = placed;
+		const column = clamp(x, clip.x, clip.x + clip.width - 1);
+		const row = clamp(y, clip.y, clip.y + clip.height - 1);
+		const selectable = selectableWithin(scope.parent);
+		const hit = hitTest(scope, rect, clip, column, row, selectable);
+		const { element } = hit;
+		if (element instanceof AnsiComponentElement && selectableBy(element.style.userSelect, hit.selectable)) {
+			const rows = shownRows(element, hit.rect);
+			if (row - hit.rect.y < rows.count) {
+				return rowCell(scope, element, rows.first + row - hit.rect.y, column - hit.rect.x);
+			}
+		}
+		if (element instanceof TextBlock) {
+			const point = textPointAt(element, hit.rect, column, row, hit.selectable, scope);
+			if (point) return point;
+		}
+		return this.nearestOnRow(scope, placed, column, row) ?? this.nearestOffRow(scope, placed, row);
+	}
+
+	private nearestOnRow(scope: Box, { rect, clip }: Placed, column: number, row: number): ElementPoint | undefined {
+		const segments: RowSegment[] = [];
+		someVisibleLeaf(scope, rect, rowsOf(clip, row, row + 1), selectableWithin(scope.parent), (leaf) => {
+			const segment = isLeaf(leaf.element) ? segmentOf(leaf.element, leaf.rect, row, leaf.selectable, scope) : undefined;
+			if (segment) segments.push(segment);
+			return false;
+		});
+		if (segments.length === 0) return undefined;
+		segments.sort((a, b) => a.left - b.left);
+		return segments.find((segment) => segment.right > column)?.start ?? segments.at(-1)!.end;
+	}
+
+	private nearestOffRow(scope: Box, { rect, clip }: Placed, row: number): ElementPoint | undefined {
+		const selectable = selectableWithin(scope.parent);
+		let point: ElementPoint | undefined;
+		someVisibleLeaf(scope, rect, rowsOf(clip, row + 1, clip.y + clip.height), selectable, (leaf) => {
+			point = leafStart(leaf, scope);
+			return point !== undefined;
+		});
+		if (point) return point;
+		someVisibleLeaf(scope, rect, rowsOf(clip, clip.y, row), selectable, (leaf) => {
+			point = leafEnd(leaf, scope) ?? point;
+			return false;
+		});
+		return point;
+	}
+}
+
+function invertCells(buffer: CellBuffer, y: number, from: number, to: number, clip: Rect): void {
+	if (y < 0 || y >= buffer.height) return;
+	const start = Math.max(from, clip.x, 0);
+	const end = Math.min(to, clip.x + clip.width, buffer.width);
+	const row = y * buffer.width;
+	for (let x = start; x < end; x++) buffer.attrs[row + x]! |= CellAttr.Inverse;
+}
+
+function highlightText(
+	text: SelectableText,
+	rect: Rect,
+	clip: Rect,
+	from: number,
+	to: number,
+	buffer: CellBuffer,
+	rowShift: number,
+): void {
+	const { layout, ranges } = text;
+	const endLine = Math.min(clip.y + clip.height - rect.y, rowCount(text));
+	for (let line = Math.max(clip.y - rect.y, layout.lineIndexAt(from)); line < endLine; line++) {
+		const row = layout.lines[line]!;
+		if (row.start >= to) break;
+		let x = rect.x;
+		for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
+			const offset = layout.graphemeStart(index);
+			if (offset >= to) break;
+			const width = layout.graphemeWidth(index);
+			if (width > 0 && offset >= from && isSelectable(ranges, offset)) {
+				invertCells(buffer, rect.y + line - rowShift, x, x + width, clip);
+			}
+			x += width;
+		}
+	}
+}
+
+function highlightRows(
+	leaf: AnsiComponentElement,
+	rect: Rect,
+	clip: Rect,
+	start: RowPoint | undefined,
+	end: RowPoint | undefined,
+	buffer: CellBuffer,
+	rowShift: number,
+): void {
+	const { lines } = leaf[renderedSymbol];
+	const rows = shownRows(leaf, rect);
+	const last = Math.min(rows.count, clip.y + clip.height - rect.y);
+	for (let shown = Math.max(0, clip.y - rect.y); shown < last; shown++) {
+		const row = rows.first + shown;
+		if ((start && row < start.row) || (end && row > end.row)) continue;
+		const line = lines[row]!;
+		if (isImageLine(line)) continue;
+		const columns = rowColumns(line, row, start, end);
+		invertCells(buffer, rect.y + shown - rowShift, rect.x + columns.start, rect.x + columns.end, clip);
+	}
+}

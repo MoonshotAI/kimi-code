@@ -3,6 +3,7 @@ import {
 	DOUBLE_CLICK_INTERVAL_MS,
 	type SelectionModel,
 	type SelectionRange,
+	selectionColumns,
 	TextSelection,
 	topPaddingDelta,
 	wordAround,
@@ -192,27 +193,6 @@ const NO_SEARCH_HIGHLIGHTS: ReadonlyMap<number, readonly SearchHighlightRange[]>
 
 function sanitizeSearchQuery(query: string): string {
 	return query.replace(/\r\n|[\r\n\t]/g, " ");
-}
-
-export function selectionColumns(
-	row: number,
-	selection: { readonly start: SelectionPoint; readonly end: SelectionPoint },
-	lineWidth: number,
-	graphemeAt: (column: number) => { start: number; end: number } | undefined,
-	firstColumn = 0,
-	endColumn = lineWidth,
-): { start: number; end: number } {
-	let start = Math.max(0, firstColumn);
-	let end = Math.min(lineWidth, endColumn);
-	if (row === selection.start.row) {
-		start = graphemeAt(selection.start.col)?.start ?? Math.min(selection.start.col, lineWidth);
-	}
-	if (row === selection.end.row) {
-		end = selection.end.boundary
-			? Math.min(selection.end.col, lineWidth)
-			: (graphemeAt(selection.end.col)?.end ?? Math.min(selection.end.col + 1, lineWidth));
-	}
-	return { start: Math.max(firstColumn, start), end: Math.min(endColumn, end) };
 }
 
 interface ScreenSelectionSource {
@@ -1866,6 +1846,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				this.contentChanged = false;
 			},
 		});
+		this.textSelection.dropDetached();
 		this.drawFrame(this.layoutScreenFrame(nextLayout, width, height));
 		this.currentLayout = nextLayout;
 	}

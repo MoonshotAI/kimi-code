@@ -349,6 +349,25 @@ function textBounds(layout: TextLayout, start: number, end: number): Rect | unde
 	return top < 0 ? undefined : { x: left, y: top, width: right - left, height: bottom - top + 1 };
 }
 
+export interface SelectableText {
+	readonly layout: TextLayout;
+	readonly ranges: readonly number[];
+}
+
+export function selectableText(block: TextBlock, selectable: boolean): SelectableText {
+	const layout = layOut(block, Math.max(1, block[layoutSymbol].rect.width));
+	const { runs, renderedText } = block[contentSymbol];
+	const ranges: number[] = [];
+	for (let index = 0; index < runs.length; index++) {
+		const { start, style } = runs[index]!;
+		if (!(style.userSelect === undefined ? selectable : style.userSelect === "text")) continue;
+		const end = runs[index + 1]?.start ?? renderedText.length;
+		if (ranges.at(-1) === start) ranges[ranges.length - 1] = end;
+		else ranges.push(start, end);
+	}
+	return { layout, ranges };
+}
+
 export function isTextSelectable(block: TextBlock, renderedOffset: number): boolean {
 	const content = block[contentSymbol];
 	if (content.stale) flatten(block);
