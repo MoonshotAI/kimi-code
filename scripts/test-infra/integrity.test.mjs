@@ -76,6 +76,10 @@ await test('counts user scenarios, driver checks and self-tests separately, igno
   assert.equal(audit.groups['self-test'].ran, 2);
   assert.equal(audit.groups['driver-test'].ran, 1);
   assert.equal(audit.groups.scenario.ran, 1);
+  cases[0].status = 'failed';
+  const card = scorecard({ record, history: [], catalog });
+  assert.match(scorecardMarkdown(card), /1 条驱动检查失败/);
+  assert.equal(card.execution.groups.scenario.failed, 0);
   catalog.cases[1].projects[0].runs = false;
   assert.match(expectedCases(catalog).problems.join(), /缺少正例或反例/);
 });

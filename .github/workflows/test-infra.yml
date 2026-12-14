@@ -51,11 +51,7 @@ jobs:
         run: node scripts/test-infra/check-catalog.mjs
       - name: Check driver evidence and recording without building the product
         if: fromJSON(inputs.selection).drivers
-        run: >-
-          pnpm --filter @moonshot-ai/e2e exec playwright test
-          --project=tui --project=web --project=acp --reporter=list
-          '(support|surfaces)[/\\](browser|replay|run-record|run-records|acp-evidence|tui-evidence|web-port)\.spec\.ts$'
-          'self-test[/\\]coverage\.spec\.ts$'
+        run: node scripts/test-infra/run-drivers.mjs
       - name: Check real terminal descriptors on POSIX
         if: runner.os != 'Windows' && fromJSON(inputs.selection).drivers && fromJSON(inputs.selection).native
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=tui --reporter=list tui-pty.spec.ts

@@ -91,8 +91,12 @@ export function checkExecution(record, catalog) {
 
 export function executionMarkdown(audit) {
   if (!audit) return [];
+  const failed = audit.groups['self-test'].failed + audit.groups['driver-test'].failed;
+  const health = failed > 0 ? `${failed} 条驱动检查失败，相关用户场景需复核` : audit.complete ? '驱动检查通过' : '无法确认驱动检查齐全';
   const lines = [
     `### 常规 E2E 执行完整性 · ${audit.complete ? '完整' : '证据不足'}`,
+    '',
+    `基建健康 · ${health}`,
     '',
     '| 分类 | 应跑 | 实跑 | 首跑失败 | 累计用例时间（分钟） |',
     '|---|---:|---:|---:|---:|',

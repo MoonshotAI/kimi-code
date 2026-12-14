@@ -180,7 +180,11 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
   const problems = [...readProblems, ...(execution?.problems ?? []), ...(featureMap?.problems ?? []).map(problem => `功能地图：${problem}`)];
   const runCatalog = catalog?.commit === record.run.sha ? catalog : undefined;
   if (featureMap !== undefined && runCatalog === undefined) problems.push('用例目录缺失、无法读取或不属于这次运行的提交，旅程覆盖待核实');
-  const coverage = featureMap === undefined ? undefined : featureCoverage({ map: featureMap, catalog: runCatalog, nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })) });
+  const coverage = featureMap === undefined ? undefined : featureCoverage({
+    map: featureMap,
+    catalog: runCatalog?.reports && !execution?.complete ? undefined : runCatalog,
+    nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })),
+  });
   const known = nights.filter(night => night.missing !== true);
   const green = known.filter(greenNight).length;
   const streak = redStreak(nights);
