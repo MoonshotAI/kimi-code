@@ -1,0 +1,21 @@
+import { resolve } from 'node:path';
+
+import { defineConfig } from 'vitest/config';
+
+import { kimiCodeProjects } from '../../apps/kimi-code/vitest.projects';
+
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { name: 'fixture-contracts', include: ['scripts/test-infra/fixtures.spec.ts'] } },
+      ...kimiCodeProjects.map(project => ({
+        ...project,
+        test: {
+          ...project.test,
+          include: ['test/tui/kimi-tui-startup.test.ts'],
+          setupFiles: [...project.test.setupFiles, resolve(import.meta.dirname, 'listeners.ts')],
+        },
+      })),
+    ],
+  },
+});

@@ -195,6 +195,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     setPlanMode: vi.fn(async () => {}),
     getGoal: vi.fn(async () => ({ goal: null })),
     getCronTasks: vi.fn(async () => ({ tasks: [] })),
+    listMcpServers: vi.fn(async () => []),
     onEvent: vi.fn(() => () => {}),
     getResumeState: vi.fn(() => null),
     listSkills: vi.fn(async () => []),
@@ -329,7 +330,12 @@ function existingDir(name: string): string {
 }
 
 function makeDriver(harness: ReturnType<typeof makeHarness>, input: KimiTUIStartupInput) {
-  const driver = new KimiTUI(harness as never, input) as unknown as StartupDriver;
+  const tui = new KimiTUI(harness as never, input);
+  const start = vi.spyOn(tui, 'start');
+  onTestFinished(async () => {
+    if (start.mock.calls.length > 0) await tui.stop();
+  });
+  const driver = tui as unknown as StartupDriver;
   vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
   vi.spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
   return driver;
