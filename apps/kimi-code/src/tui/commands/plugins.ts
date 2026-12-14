@@ -53,6 +53,7 @@ import {
 } from '#/constant/app';
 import {
   loadPluginMarketplace,
+  readPluginMarketplaceCatalog,
   withMarketplaceLatestVersions,
   type PluginMarketplaceEntry,
 } from '#/utils/plugin-marketplace';
@@ -553,6 +554,7 @@ export const __pluginsCommandInternals = {
   loadMarketplaceCatalog,
   pollCapabilityInstall,
   removePlugin,
+  renderPluginsList,
 };
 
 async function installCapabilityFromPanel(
@@ -893,7 +895,7 @@ async function defaultCatalogTiers(
     return tiers;
   }
   try {
-    const catalog = await loadPluginMarketplace({ workDir: host.state.appState.workDir });
+    const catalog = await readPluginMarketplaceCatalog({ workDir: host.state.appState.workDir });
     for (const plugin of plugins) {
       if (plugin.managed === true || plugin.origin !== 'marketplace') continue;
       const entryId = plugin.catalogId ?? marketplaceEntryIdForInstalledPlugin(plugin.id, true);

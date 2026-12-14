@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -31,6 +32,7 @@ const {
   loadMarketplaceCatalog,
   pollCapabilityInstall,
   removePlugin,
+  renderPluginsList,
 } = __pluginsCommandInternals;
 
 function fakeHost(overrides: {
@@ -453,6 +455,50 @@ describe('plugins command capability surface', () => {
       expect(refreshPluginCommands).toHaveBeenCalledOnce();
       expect(services.requests('plugin-marketplace')).toHaveLength(2);
       expect(() => services.verify()).not.toThrow();
+    } finally {
+      await services.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('reads catalog trust labels in /plugins list without consuming pending availability changes', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'plugins-list-trust-'));
+    const services = await startKimiServices();
+    try {
+      vi.stubEnv('KIMI_CODE_HOME', home);
+      vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
+      services.pluginMarketplace({
+        plugins: [{
+          id: 'demo',
+          displayName: 'Demo',
+          version: '1.0.0',
+          distribution: { category: 'official' },
+          source: 'https://cdn.example.test/demo.zip',
+          clients: ['desktop'],
+        }],
+      });
+      const installed = [{
+        ...installedPlugin('demo'),
+        source: 'zip-url' as const,
+        origin: 'marketplace' as const,
+        catalogId: 'demo',
+        originalSource: 'https://cdn.example.test/demo.zip',
+      }];
+      const { host, reloadPlugins } = fakeHost({ installed });
+
+      await renderPluginsList(host, installed);
+
+      expect(reloadPlugins).not.toHaveBeenCalled();
+      expect(existsSync(join(home, 'plugins', 'availability.json'))).toBe(false);
+
+      const panel = {
+        setInstalled: vi.fn(),
+        setMarketplace: vi.fn(),
+        setMarketplaceCatalogVersions: vi.fn(),
+        setMarketplaceError: vi.fn(),
+      } as never;
+      await loadMarketplaceCatalog(host, panel, undefined);
+      expect(reloadPlugins).toHaveBeenCalledOnce();
     } finally {
       await services.close();
       await rm(home, { recursive: true, force: true });

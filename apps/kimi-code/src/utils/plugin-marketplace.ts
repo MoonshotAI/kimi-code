@@ -52,8 +52,8 @@ export async function withMarketplaceLatestVersions(
   return withLatestVersions(marketplace, timedFetch);
 }
 
-export async function loadPluginMarketplace(
-  options: LoadPluginMarketplaceOptions,
+export async function readPluginMarketplaceCatalog(
+  options: Pick<LoadPluginMarketplaceOptions, 'workDir' | 'source' | 'fetchImpl' | 'getAccessToken'>,
 ): Promise<PluginMarketplace> {
   const configuredSource = options.source ?? process.env[KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV];
   const source = configuredSource ?? kimiCodePluginMarketplaceUrl();
@@ -76,7 +76,13 @@ export async function loadPluginMarketplace(
       return fetchImpl(input, { ...init, headers });
     },
   });
-  const marketplace = parsePluginMarketplace(read.raw, read.location);
+  return parsePluginMarketplace(read.raw, read.location);
+}
+
+export async function loadPluginMarketplace(
+  options: LoadPluginMarketplaceOptions,
+): Promise<PluginMarketplace> {
+  const marketplace = await readPluginMarketplaceCatalog(options);
   const availability = new PluginAvailabilityStore(options.kimiHomeDir ?? resolveKimiHome());
   await availability.refresh();
   const changed = await availability.update(marketplace);
