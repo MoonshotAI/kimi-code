@@ -18,11 +18,16 @@ const emit = defineEmits<{
   failed: [detail: string];
 }>();
 
-const PLACEHOLDER_EXAMPLE = JSON.stringify(
-  { mcpServers: { 'my-server': { command: 'npx', args: ['-y', '@example/mcp-server'] } } },
-  null,
-  2,
-);
+const PLACEHOLDER_EXAMPLE = [
+  '{',
+  '  "mcpServers": {',
+  '    "my-server": {',
+  '      "command": "npx",',
+  '      "args": ["-y", "@example/mcp-server"]',
+  '    }',
+  '  }',
+  '}',
+].join('\n');
 
 const { t } = useI18n();
 const editor = useMcpEntryEditor({
