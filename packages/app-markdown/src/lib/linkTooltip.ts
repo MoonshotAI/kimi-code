@@ -1,6 +1,6 @@
 
 import { effectScope, watch } from 'vue';
-import { anyMenuOpen, ensurePointerTracking, installImeCompositionLatch, isImeKeyEvent, isSyntheticPointerMove, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, ensurePointerTracking, isImeKeyEvent, isSyntheticPointerMove, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
 import { lastPointerPosition } from '@moonshot-ai/app-core/lib';
 import { isPointInTooltipHoverRegion } from '@moonshot-ai/app-composer/transcript';
 import { iconSvg } from '@moonshot-ai/app-ui/icons';
@@ -408,7 +408,6 @@ export function ensureLinkTooltip(tooltipHost?: LinkTooltipHost): void {
   if (started || typeof document === 'undefined') return;
   started = true;
   ensurePointerTracking();
-  installImeCompositionLatch();
 
   if (!document.getElementById(STYLE_ID)) {
     const style = document.createElement('style');
