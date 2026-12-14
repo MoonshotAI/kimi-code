@@ -2,6 +2,8 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 import type {
   FsDiffRequest,
   FsDiffResponse,
+  FsGitRevisionRequest,
+  FsGitRevisionResponse,
   FsGitStatusRequest,
   FsGitStatusResponse,
   FsGitStatusBatchRequest,
@@ -13,11 +15,14 @@ import type {
   FsPullRequestRequest,
   FsPullRequestBatchRequest,
   FsPullRequestBatchResponse,
+  GitChangeScope,
 } from '#/app/git/git';
 
 export type {
   FsDiffRequest,
   FsDiffResponse,
+  FsGitRevisionRequest,
+  FsGitRevisionResponse,
   FsGitStatusRequest,
   FsGitStatusResponse,
   FsGitStatusBatchRequest,
@@ -29,6 +34,7 @@ export type {
   FsPullRequestRequest,
   FsPullRequestBatchRequest,
   FsPullRequestBatchResponse,
+  GitChangeScope,
 };
 
 export type FsKind = 'file' | 'directory' | 'symlink';
