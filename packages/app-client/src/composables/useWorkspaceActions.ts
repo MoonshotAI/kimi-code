@@ -6,6 +6,7 @@ import { toast } from '../client/toast';
 import { track } from '../contracts';
 import { workspacesStore } from '../stores/workspaces';
 import { useWarningActions } from './useWarningActions';
+import { useWorkspaceNavigation, type WorkspaceNavigation } from './useWorkspaceNavigation';
 import { WORKTREE_RESULT_TOAST_MS, askExistingWorktreeProject } from './worktreeProjectPrompt';
 
 const WORKSPACE_NOT_FOUND_CODE = 40410;
@@ -52,11 +53,13 @@ export interface WorkspaceCreateInput {
 export interface UseWorkspaceActionsOptions {
   t: Translator;
   refreshWorkspaceSkills: (workspace: AppWorkspace, previousWorkspace?: AppWorkspace) => void;
+  navigation: WorkspaceNavigation;
 }
 
-export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceActionsOptions) {
+export function useWorkspaceActions({ t, refreshWorkspaceSkills, navigation }: UseWorkspaceActionsOptions) {
   const store = workspacesStore();
   const { pushOperationFailure } = useWarningActions();
+  const { openWorkspaceDraft } = useWorkspaceNavigation(navigation);
 
   async function resolveWorktreeProject(root: string): Promise<AppWorkspace | 'proceed' | 'cancelled'> {
     const rootKey = workspaceRootKey(root);
@@ -80,7 +83,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
     if (choice === 'create') return 'proceed';
     if (choice === 'dismiss') return 'cancelled';
     store.upsertWorkspacePreserveOrder(existing);
-    store.openWorkspaceDraft(existing.id, { entry: 'workspace' });
+    openWorkspaceDraft(existing.id, { entry: 'workspace' });
     toast({
       layout: 'bar',
       mode: 'replace',
@@ -105,7 +108,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
     try {
       const ws = await api.addWorkspace({ root: trimmed, idempotencyKey });
       store.upsertWorkspacePreserveOrder(ws);
-      store.openWorkspaceDraft(ws.id, { entry: 'workspace' });
+      openWorkspaceDraft(ws.id, { entry: 'workspace' });
       store.resetCreateWorkspaceAttempt();
       return true;
     } catch (err) {
@@ -135,7 +138,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
       });
       store.upsertWorkspacePreserveOrder(ws);
       track('workspace_created', { roots_count: 1 + ws.additionalDirs.length });
-      store.openWorkspaceDraft(ws.id, { entry: 'workspace' });
+      openWorkspaceDraft(ws.id, { entry: 'workspace' });
       store.resetCreateWorkspaceAttempt();
       return ws;
     } catch (err) {

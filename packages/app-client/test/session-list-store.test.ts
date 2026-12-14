@@ -13,6 +13,8 @@ import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList
 import { sessionsStore } from '../src/stores/sessions';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
+import { useWorkspaceLifecycle } from '../src/composables/useWorkspaceLifecycle';
+import { createWorkspaceNavigationStub } from '../src/testing/workspaceNavigation';
 
 const { loadFileTreeChildren, observeSessionMoves } = useWorkspaceFiles();
 
@@ -530,7 +532,12 @@ describe('session directories after a project moves', () => {
   const listDirectory = vi.fn();
   const getGitStatus = vi.fn();
   const setWorkspacePrimary = vi.fn();
-  const { setWorkspacePrimary: promoteWorkspacePrimary } = useWorkspaceActions({ t: (key) => key, refreshWorkspaceSkills: vi.fn() });
+  const { setWorkspacePrimary: promoteWorkspacePrimary } = useWorkspaceActions({
+    t: (key) => key,
+    refreshWorkspaceSkills: vi.fn(),
+    navigation: createWorkspaceNavigationStub(),
+  });
+  const { applyWorkspaceEvent } = useWorkspaceLifecycle(createWorkspaceNavigationStub());
   let stopObserving: (() => void) | undefined;
 
   function project(root: string, extra: Partial<AppWorkspace> = {}): AppWorkspace {
@@ -547,7 +554,7 @@ describe('session directories after a project moves', () => {
 
   async function moveProject(root: string): Promise<void> {
     await nextTick();
-    workspacesStore().applyWorkspaceEvent({ type: 'workspaceUpdated', workspace: project(root) });
+    applyWorkspaceEvent({ type: 'workspaceUpdated', workspace: project(root) });
     await nextTick();
   }
 
@@ -631,7 +638,7 @@ describe('session directories after a project moves', () => {
 
   it('moves nothing when only the name or the additional directories of a project change', async () => {
     await nextTick();
-    workspacesStore().applyWorkspaceEvent({ type: 'workspaceUpdated', workspace: project('/m1', { name: 'renamed', additionalDirs: [] }) });
+    applyWorkspaceEvent({ type: 'workspaceUpdated', workspace: project('/m1', { name: 'renamed', additionalDirs: [] }) });
     await nextTick();
 
     expect(directories()).toEqual({ follows: '/m1', worktree: '/m1-wt', subdirectory: '/m1/src', elsewhere: '/m1' });

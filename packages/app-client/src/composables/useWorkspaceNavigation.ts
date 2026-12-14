@@ -1,0 +1,58 @@
+import type { AppWorkspace } from '@moonshot-ai/app-core/api';
+import { sortWorkspacesByRecent, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import { hostsStore } from '../stores/hosts';
+import { sessionsStore } from '../stores/sessions';
+import { workspacesStore } from '../stores/workspaces';
+
+export interface WorkspaceNavigation {
+  selectSession: (sessionId: string, opts?: { skipTrack?: boolean }) => Promise<void>;
+  openDraft: (entry?: 'newChat' | 'workspace') => void;
+  leaveToDraft: () => void;
+}
+
+export function useWorkspaceNavigation(navigation: WorkspaceNavigation) {
+  const store = workspacesStore();
+
+  function openWorkspace(id: string): void {
+    store.selectWorkspace(id);
+    const mostRecent = sessionsStore().sessions.find((s) => store.workspaceIdForSession(s) === id);
+    if (mostRecent === undefined) navigation.openDraft();
+    else void navigation.selectSession(mostRecent.id, { skipTrack: true });
+  }
+
+  function openWorkspaceDraft(workspaceId: string, opts?: { entry?: 'newChat' | 'workspace' }): boolean {
+    if (hostsStore().blocked(store.mergedWorkspaces.find((workspace) => workspace.id === workspaceId)?.hostId)) return false;
+    store.selectWorkspace(workspaceId);
+    navigation.openDraft(opts?.entry);
+    return true;
+  }
+
+  function openNewSessionDraft(): boolean {
+    const wsId = store.activeWorkspaceId;
+    if (wsId && openWorkspaceDraft(wsId, { entry: 'newChat' })) return true;
+    const fallback = store.workspacesView.find((workspace) => !hostsStore().blocked(workspace.hostId));
+    if (fallback) return openWorkspaceDraft(fallback.id, { entry: 'newChat' });
+    if (wsId) return false;
+    navigation.openDraft();
+    return true;
+  }
+
+  function openMostRecentWorkspaceByRoot(root: string, newChat = false): AppWorkspace | undefined {
+    const rootKey = workspaceRootKey(root);
+    const candidates = store.mergedWorkspaces.filter(
+      (workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === rootKey,
+    );
+    const existing = sortWorkspacesByRecent(candidates, store.workspaceRecencyKeys)[0];
+    if (existing === undefined) return undefined;
+    if (newChat) openWorkspaceDraft(existing.id, { entry: 'newChat' });
+    else openWorkspace(existing.id);
+    return existing;
+  }
+
+  return {
+    openWorkspace,
+    openWorkspaceDraft,
+    openNewSessionDraft,
+    openMostRecentWorkspaceByRoot,
+  };
+}
