@@ -802,7 +802,11 @@ describe('McpManagementService', () => {
         },
         { signal: controller.signal },
       );
-      const pid = await vi.waitFor(async () => Number(await readFile(marker, 'utf8')), { timeout: 10_000 });
+      const pid = await vi.waitFor(async () => {
+        const parsed = Number.parseInt(await readFile(marker, 'utf8'), 10);
+        expect(parsed).toBeGreaterThan(0);
+        return parsed;
+      }, { timeout: 10_000 });
       controller.abort();
 
       await expect(probe).rejects.toMatchObject({ name: 'AbortError' });
