@@ -268,7 +268,7 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
               v-if="entry.editable"
               :model-value="entry.enabled"
               :disabled="busy?.[mcpEntryKey(entry)] === true"
-              :aria-label="t('extensions.mcp.enableServer')"
+              :label="t('extensions.mcp.enableServer')"
               @update:model-value="emit('toggle', entry, $event)"
             />
             <ExtensionRowMenu
