@@ -55,6 +55,7 @@ import {
   loadPluginMarketplace,
   readPluginMarketplaceCatalog,
   withMarketplaceLatestVersions,
+  type PluginMarketplace,
   type PluginMarketplaceEntry,
 } from '#/utils/plugin-marketplace';
 import {
@@ -887,6 +888,25 @@ async function removePlugin(host: SlashCommandHost, id: string): Promise<void> {
 
 const DEFAULT_CATALOG_TRUST_LOOKUP_TIMEOUT_MS = 2_000;
 
+async function readOptionalDefaultCatalog(workDir: string): Promise<PluginMarketplace | undefined> {
+  const signal = AbortSignal.timeout(DEFAULT_CATALOG_TRUST_LOOKUP_TIMEOUT_MS);
+  const lookup = readPluginMarketplaceCatalog({
+    workDir,
+    fetchImpl: (input, init) => fetch(input, { ...init, signal }),
+  });
+  lookup.catch(() => {});
+  return Promise.race([
+    lookup,
+    new Promise<undefined>((resolve) => {
+      if (signal.aborted) {
+        resolve(undefined);
+        return;
+      }
+      signal.addEventListener('abort', () => resolve(undefined), { once: true });
+    }),
+  ]);
+}
+
 async function defaultCatalogTiers(
   host: SlashCommandHost,
   plugins: readonly PluginSummary[],
@@ -897,14 +917,8 @@ async function defaultCatalogTiers(
     return tiers;
   }
   try {
-    const catalog = await readPluginMarketplaceCatalog({
-      workDir: host.state.appState.workDir,
-      fetchImpl: (input, init) =>
-        fetch(input, {
-          ...init,
-          signal: AbortSignal.timeout(DEFAULT_CATALOG_TRUST_LOOKUP_TIMEOUT_MS),
-        }),
-    });
+    const catalog = await readOptionalDefaultCatalog(host.state.appState.workDir);
+    if (catalog === undefined) return tiers;
     for (const plugin of plugins) {
       if (plugin.managed === true || plugin.origin !== 'marketplace') continue;
       const entryId = plugin.catalogId ?? marketplaceEntryIdForInstalledPlugin(plugin.id, true);

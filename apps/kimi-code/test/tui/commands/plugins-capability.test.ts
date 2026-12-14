@@ -9,6 +9,7 @@ import {
   type InstallPluginInput,
   type PluginSummary,
 } from '@moonshot-ai/kimi-code-sdk/lite';
+import { KimiOAuthToolkit } from '@moonshot-ai/kimi-code-account';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonshot-ai/pi-tui';
 
@@ -532,6 +533,36 @@ describe('plugins command capability surface', () => {
 
       expect(seenSignal).toBeInstanceOf(AbortSignal);
       expect(seenSignal?.aborted).toBe(true);
+      const rendered = visibleLines(transcriptEntries).join('\n');
+      expect(rendered).toContain('demo');
+      expect(rendered).toContain('[official]');
+    } finally {
+      vi.unstubAllGlobals();
+      await rm(home, { recursive: true, force: true });
+    }
+  }, 4_000);
+
+  it('falls back to local plugin info in /plugins list when token refresh stalls before the catalog lookup', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'plugins-list-auth-timeout-'));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+      getAccessToken: () => new Promise<string>(() => {}),
+    });
+    try {
+      vi.stubEnv('KIMI_CODE_HOME', home);
+      vi.stubEnv('KIMI_CODE_BASE_URL', 'https://code.kimi.com');
+      const installed = [{
+        ...installedPlugin('demo'),
+        source: 'zip-url' as const,
+        origin: 'marketplace' as const,
+        catalogId: 'demo',
+        originalSource: 'https://code.kimi.com/kimi-code/plugins/official/demo.zip',
+      }];
+      const { host, transcriptEntries } = fakeHost({ installed });
+
+      await renderPluginsList(host, installed);
+
       const rendered = visibleLines(transcriptEntries).join('\n');
       expect(rendered).toContain('demo');
       expect(rendered).toContain('[official]');
