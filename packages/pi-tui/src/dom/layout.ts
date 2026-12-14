@@ -55,6 +55,21 @@ export function intersect(a: Rect, b: Rect): Rect {
 	return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
 }
 
+let pass = 0;
+let passUnderWay = false;
+let volatileReads = 0;
+
+function inPass<T>(layout: () => T): T {
+	if (passUnderWay) return layout();
+	passUnderWay = true;
+	pass++;
+	try {
+		return layout();
+	} finally {
+		passUnderWay = false;
+	}
+}
+
 /**
  * Lays out the elements that changed since the last layout, and those that cannot say whether they changed. A
  * ScrollView lays its content out as if it were not scrolled; painting subtracts its scrollTop.
@@ -65,21 +80,23 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 		clearLayout(root);
 		return;
 	}
-	placeElement(root, 0, 0, columns, rows);
+	inPass(() => placeElement(root, 0, 0, columns, rows));
 }
 
 export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {
-	const node = element[layoutSymbol];
-	const placed = node.rect;
-	const ownWidth = columnChildWidth(element, width);
-	const height = naturalHeight(element, ownWidth);
-	placeElement(element, 0, 0, ownWidth, height);
-	try {
-		return use({ x: 0, y: 0, width: ownWidth, height });
-	} finally {
-		if (placed === EMPTY_RECT || (placed.width === ownWidth && placed.height === height)) node.rect = placed;
-		else placeElement(element, placed.x, placed.y, placed.width, placed.height);
-	}
+	return inPass(() => {
+		const node = element[layoutSymbol];
+		const placed = node.rect;
+		const ownWidth = columnChildWidth(element, width);
+		const height = naturalHeight(element, ownWidth);
+		placeElement(element, 0, 0, ownWidth, height);
+		try {
+			return use({ x: 0, y: 0, width: ownWidth, height });
+		} finally {
+			if (placed === EMPTY_RECT || (placed.width === ownWidth && placed.height === height)) node.rect = placed;
+			else placeElement(element, placed.x, placed.y, placed.width, placed.height);
+		}
+	});
 }
 
 /** Where the box puts its children, from the box's own place on screen and the part of it that shows. */
@@ -209,13 +226,25 @@ function planRow(style: BoxStyle, children: readonly Element[], width: number, h
 function naturalHeight(element: Element, width: number): number {
 	const node = element[layoutSymbol];
 	if (node.style.height !== undefined) return node.style.height;
-	if (node.naturalHeightAt === width) return node.naturalHeight;
+	const cachedIn = node.naturalHeightPass;
+	if (node.naturalHeightAt === width && (cachedIn === 0 || cachedIn === pass)) {
+		if (cachedIn !== 0) volatileReads++;
+		return node.naturalHeight;
+	}
+	const reads = volatileReads;
 	const height = measureNaturalHeight(element, width);
-	if (!node.volatile) {
+	if (node.volatile) {
+		volatileReads++;
+	} else {
 		node.naturalHeightAt = width;
 		node.naturalHeight = height;
+		node.naturalHeightPass = volatileReads === reads ? 0 : pass;
 	}
 	return height;
+}
+
+function sizedFromVolatile(node: LayoutNode): boolean {
+	return node.naturalHeightPass === pass || node.intrinsicWidthPass === pass;
 }
 
 function measureNaturalHeight(element: Element, width: number): number {
@@ -237,11 +266,19 @@ function measureNaturalHeight(element: Element, width: number): number {
 function intrinsicWidth(element: Element, width: number): number {
 	const node = element[layoutSymbol];
 	if (node.style.width !== undefined) return node.style.width;
-	if (node.intrinsicWidthAt === width) return node.intrinsicWidth;
+	const cachedIn = node.intrinsicWidthPass;
+	if (node.intrinsicWidthAt === width && (cachedIn === 0 || cachedIn === pass)) {
+		if (cachedIn !== 0) volatileReads++;
+		return node.intrinsicWidth;
+	}
+	const reads = volatileReads;
 	const measured = measureIntrinsicWidth(element, width);
-	if (!node.volatile) {
+	if (node.volatile) {
+		volatileReads++;
+	} else {
 		node.intrinsicWidthAt = width;
 		node.intrinsicWidth = measured;
+		node.intrinsicWidthPass = volatileReads === reads ? 0 : pass;
 	}
 	return measured;
 }
@@ -274,14 +311,15 @@ function clearLayout(element: Element): void {
 
 /**
  * Places the element in its parent and lays out whatever changed inside it. Returns whether it has to be laid out
- * again on the next frame, because it or something inside it cannot say when it changes.
+ * again on the next frame, because its size, its layout or something inside it comes from an element that cannot
+ * say when it changes.
  */
 function placeElement(element: Element, x: number, y: number, width: number, height: number): boolean {
 	const node = element[layoutSymbol];
 	const placed = node.rect;
 	if (!node.dirty && placed !== EMPTY_RECT && placed.width === width && placed.height === height) {
 		if (placed.x !== x || placed.y !== y) node.rect = { x, y, width, height };
-		return false;
+		return sizedFromVolatile(node);
 	}
 	const from = node.firstDirtyChild;
 	node.rect = { x, y, width, height };
@@ -293,10 +331,10 @@ function placeElement(element: Element, x: number, y: number, width: number, hei
 	} else {
 		canvasHooksOf(element)?.beforeLayout?.(node.rect);
 	}
-	if (!node.volatile && node.firstDirtyChild === Number.POSITIVE_INFINITY) return node.dirty;
+	if (!node.volatile && !sizedFromVolatile(node) && node.firstDirtyChild === Number.POSITIVE_INFINITY) {
+		return node.dirty;
+	}
 	node.dirty = true;
-	node.naturalHeightAt = Number.NaN;
-	node.intrinsicWidthAt = Number.NaN;
 	return true;
 }
 

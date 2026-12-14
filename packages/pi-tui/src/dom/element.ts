@@ -98,8 +98,14 @@ export interface LayoutNode {
 	flowWidth: number;
 	naturalHeightAt: number;
 	naturalHeight: number;
+	/**
+	 * The layout pass that measured the cached natural height from a volatile element, and the only pass it holds
+	 * in; 0 when it read none and holds until something inside changes.
+	 */
+	naturalHeightPass: number;
 	intrinsicWidthAt: number;
 	intrinsicWidth: number;
+	intrinsicWidthPass: number;
 }
 
 export interface LayoutHooks {
@@ -238,8 +244,10 @@ export abstract class Element {
 		flowWidth: -1,
 		naturalHeightAt: Number.NaN,
 		naturalHeight: 0,
+		naturalHeightPass: 0,
 		intrinsicWidthAt: Number.NaN,
 		intrinsicWidth: 0,
+		intrinsicWidthPass: 0,
 	};
 	readonly style: FlexItemStyle & SpanStyle = notifyingStyle(this, this[layoutSymbol].style);
 

@@ -9,7 +9,7 @@ import { visibleWidth } from "../src/utils.ts";
 
 /** A canvas that wraps its lines, and says so when they change. */
 class TextCanvas extends CellCanvas {
-	static override readonly reportsLayoutChanges = true;
+	static override readonly reportsLayoutChanges: boolean = true;
 	measurements = 0;
 	paints = 0;
 	lines: readonly string[];
@@ -50,6 +50,10 @@ class TextCanvas extends CellCanvas {
 		}
 		return wrapped;
 	}
+}
+
+class LiveCanvas extends TextCanvas {
+	static override readonly reportsLayoutChanges = false;
 }
 
 function createDocument(columns: number, rows: number) {
@@ -105,12 +109,15 @@ function randomLines(random: Random): string[] {
 }
 
 function randomTree(random: Random, depth: number): Element {
-	if (depth >= 3 || random.chance(0.45)) return new TextCanvas(...randomLines(random));
+	if (depth >= 3 || random.chance(0.45)) {
+		return random.chance(0.3) ? new LiveCanvas(...randomLines(random)) : new TextCanvas(...randomLines(random));
+	}
 	const box = random.chance(0.25) ? new ScrollView() : new Box();
 	if (random.chance(0.3)) box.style.flexDirection = "row";
 	if (random.chance(0.5)) box.style.gap = random.int(0, 2);
 	if (random.chance(0.4)) box.style.paddingTop = random.int(0, 2);
 	if (random.chance(0.4)) box.style.paddingLeft = random.int(0, 2);
+	if (random.chance(0.3)) box.style.paddingRight = random.int(0, 2);
 	if (random.chance(0.4)) box.style.paddingBottom = random.int(0, 2);
 	if (box instanceof ScrollView) {
 		box.style.flexBasis = 0;
@@ -130,7 +137,7 @@ function randomTree(random: Random, depth: number): Element {
 /** Builds the same tree out of fresh elements, which a document then has to lay out from scratch. */
 function copyOf(element: Element): Element {
 	if (element instanceof TextCanvas) {
-		const canvas = new TextCanvas(...element.lines);
+		const canvas = element instanceof LiveCanvas ? new LiveCanvas(...element.lines) : new TextCanvas(...element.lines);
 		Object.assign(canvas.style, element.style);
 		canvas.hidden = element.hidden;
 		return canvas;
@@ -150,8 +157,15 @@ function elementsOf(element: Element, into: Element[] = []): Element[] {
 	return into;
 }
 
+function rectsOf(root: Element) {
+	return elementsOf(root).map((element) => element.getBoundingClientRect());
+}
+
 function mutate(random: Random, root: Element): void {
 	const elements = elementsOf(root);
+	for (const element of elements) {
+		if (element instanceof LiveCanvas && random.chance(0.5)) element.lines = randomLines(random);
+	}
 	const boxes = elements.filter((element): element is Box => element instanceof Box);
 	if (boxes.length === 0) return;
 	const element = random.pick(elements);
@@ -288,6 +302,59 @@ describe("incremental layout", () => {
 		assert.deepStrictEqual(sized.getBoundingClientRect(), { x: 0, y: 0, width: 10, height: 2 });
 	});
 
+	it("measures a box again after a canvas that never reports changes grows in a branch the box has no room to show", () => {
+		const { document, render } = createDocument(4, 6);
+		const live = new LiveCanvas("ab");
+		const squeezed = column(column(live));
+		squeezed.style.paddingLeft = 4;
+		document.root.append(squeezed, new TextCanvas("next"));
+		assert.deepStrictEqual(render(), ["", "", "next", "", "", ""]);
+
+		live.lines = ["abcd"];
+		assert.deepStrictEqual(render(), ["", "", "", "", "next", ""]);
+	});
+
+	it("sizes a row again after a canvas that never reports changes widens in a box with no room for it", () => {
+		const { document, render } = createDocument(3, 1);
+		document.root.style.flexDirection = "row";
+		const live = new LiveCanvas("a");
+		const squeezed = column(live);
+		squeezed.style.paddingLeft = 2;
+		document.root.append(squeezed, new TextCanvas("s"));
+		assert.deepStrictEqual(render(), ["  s"]);
+
+		live.lines = ["aa"];
+		assert.deepStrictEqual(render(), ["  a"]);
+	});
+
+	it("measures a canvas that never reports changes again when the hidden box around it shows", () => {
+		const { document, render } = createDocument(4, 6);
+		const live = new LiveCanvas("ab");
+		const squeezed = column(live);
+		squeezed.style.paddingLeft = 4;
+		const folded = column(squeezed);
+		document.root.append(folded, new TextCanvas("next"));
+		assert.deepStrictEqual(render(), ["", "", "next", "", "", ""]);
+		folded.hidden = true;
+		assert.deepStrictEqual(render(), ["next", "", "", "", "", ""]);
+
+		live.lines = ["abcd"];
+		folded.hidden = false;
+		assert.deepStrictEqual(render(), ["", "", "", "", "next", ""]);
+	});
+
+	it("moves what follows a canvas that never reports changes after it grows scrolled out of view", () => {
+		const { document, render } = createDocument(6, 2);
+		const live = new LiveCanvas("a0");
+		const view = scrollView(live, new TextCanvas("b0", "b1", "b2"));
+		document.root.append(view);
+		view.scrollTop = 2;
+		assert.deepStrictEqual(render(), ["b1", "b2"]);
+
+		live.lines = ["a0", "a1", "a2"];
+		assert.deepStrictEqual(render(), ["a2", "b0"]);
+	});
+
 	it("paints the rows a long column shows after it is scrolled to the middle", () => {
 		const { document, render } = createDocument(80, 50);
 		const canvases = Array.from(
@@ -312,7 +379,7 @@ describe("incremental layout", () => {
 		);
 	});
 
-	it("paints random trees through random changes exactly as a layout from scratch does", () => {
+	it("lays out and paints random trees through random changes exactly as a layout from scratch does", () => {
 		const random = createRandom(0x7b2);
 		for (let tree = 0; tree < 300; tree++) {
 			const columns = random.int(1, 40);
@@ -323,10 +390,13 @@ describe("incremental layout", () => {
 			document.root.append(root);
 			for (let frame = 0; frame < 12; frame++) {
 				if (frame > 0) mutate(random, root);
+				const label = `tree ${tree} frame ${frame} at ${columns}x${rows}`;
 				const incremental = render();
 				const fresh = createDocument(columns, rows);
-				fresh.document.root.append(copyOf(root));
-				assert.deepStrictEqual(incremental, fresh.render(), `tree ${tree} frame ${frame} at ${columns}x${rows}`);
+				const copy = copyOf(root);
+				fresh.document.root.append(copy);
+				assert.deepStrictEqual(incremental, fresh.render(), label);
+				assert.deepStrictEqual(rectsOf(root), rectsOf(copy), label);
 			}
 		}
 	});

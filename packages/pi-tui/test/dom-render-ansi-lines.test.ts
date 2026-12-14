@@ -577,6 +577,17 @@ describe("renderElementToAnsiLines on an element in a document", () => {
 		assert.deepStrictEqual(renderElementToAnsiLines(element, 10), lines);
 		assert.strictEqual(canvas.measurements, 0);
 	});
+
+	it("renders what a canvas that never reports changes shows now, in a branch the document has no room to show", () => {
+		const live = new LinesCanvas("ab");
+		const branch = box({}, live);
+		const { document, paint } = createDocument(4, 4);
+		document.root.append(box({ paddingLeft: 4 }, branch));
+		paint();
+
+		live.lines = ["abcd"];
+		assert.deepStrictEqual(renderElementToAnsiLines(branch, 1), ["a", "b", "c", "d"]);
+	});
 });
 
 function createRandom(seed: number) {
