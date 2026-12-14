@@ -221,6 +221,20 @@ function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode
 	relayoutText(container);
 }
 
+/**
+ * Replaces the children, without asking the document for a frame: for a caller that builds its text while the frame
+ * that shows it is being laid out, which is too late to ask for that frame and too early to need another.
+ */
+export function replaceTextWhileLayingOut(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
+	assertCanContain(container, nodes);
+	clearNodes(container);
+	appendNodes(container, nodes);
+	const block = blockAround(container);
+	if (!block) return;
+	block[contentSymbol].stale = true;
+	invalidateLayout(block);
+}
+
 function setTextContent(container: TextBlock | Span, text: string): void {
 	const list = container[contentSymbol].nodes;
 	if (text === "" ? list.length === 0 : list.length === 1 && list[0] === text) return;
