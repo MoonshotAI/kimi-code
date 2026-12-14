@@ -580,6 +580,24 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("lets go of a selected legacy leaf once it leaves the document while a layout effect is registered", async () => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
+		const screen = new Screen(40, 4);
+		try {
+			screen.tui.host.addLayoutEffect(() => {});
+			const removed = new WeakRef(legacy(["legacy row"]));
+			await screen.show(removed.deref()!, block("next message"));
+			assert.strictEqual(await screen.select([0, 0], [5, 0]), "legacy");
+			removed.deref()!.remove();
+			await screen.tui.draw();
+			await gc({ execution: "async" });
+			assert.strictEqual(removed.deref(), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("selects whole wide characters and emoji at narrow widths", async () => {
 		const screen = new Screen(5, 6);
 		try {

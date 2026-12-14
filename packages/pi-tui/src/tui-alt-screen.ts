@@ -1846,6 +1846,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				this.contentChanged = false;
 			},
 		});
+		this.textSelection.clearEffects();
 		this.textSelection.dropDetached();
 		this.drawFrame(this.layoutScreenFrame(nextLayout, width, height));
 		this.currentLayout = nextLayout;

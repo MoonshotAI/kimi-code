@@ -32,6 +32,8 @@ export interface SelectionModel<P> {
 	isAttached?(point: P): boolean;
 	beforeEffects?(points: readonly P[], layout: LayoutFrame): void;
 	afterEffects?(points: readonly P[], layout: LayoutFrame): ReadonlyMap<P, P>;
+	/** Drops what beforeEffects kept, so a leaf that left the document is not held until the next frame. */
+	clearEffects?(): void;
 }
 
 export function wordAround(
@@ -225,6 +227,10 @@ export class TextSelection<P> {
 		if (this.focus) this.focus = move(this.focus);
 		if (this.initialRange) this.initialRange = moveRange(this.initialRange);
 		if (this.lastClick) this.lastClick = { ...this.lastClick, word: moveRange(this.lastClick.word) };
+	}
+
+	clearEffects(): void {
+		this.model.clearEffects?.();
 	}
 
 	private clearRange(): void {

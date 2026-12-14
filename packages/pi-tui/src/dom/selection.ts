@@ -726,6 +726,10 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		return moved;
 	}
 
+	clearEffects(): void {
+		this.linesBeforeEffects.clear();
+	}
+
 	highlight({ start, end }: SelectionRange<ElementPoint>, buffer: CellBuffer, rowShift: number): void {
 		const { scope } = start;
 		const placed = placementIn(this.document.root, scope);
