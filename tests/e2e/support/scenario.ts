@@ -367,11 +367,11 @@ function promptCheck(verb: 'send' | 'sendWhileInUse' | 'mention' | 'attach' | 'p
 }
 
 function assertToolExpectation(expectation: ToolExpectation): void {
-  if (expectation.name === 'WaitFor') return;
   const asked: { readonly name: string; readonly status: string; readonly output?: unknown } = expectation;
-  if (asked.name !== 'Bash' && (asked.status === 'running' || asked.output !== undefined)) {
+  if (asked.name !== 'Bash' && (asked.output !== undefined || (asked.name !== 'WaitFor' && asked.status === 'running'))) {
     throw new Error(`expectTool() can expect a running tool, or the output of a tool, only for Bash, not for ${asked.name}.`);
   }
+  if (expectation.name === 'WaitFor') return;
   if (asked.status === 'rejected' && asked.output !== undefined) {
     throw new Error('expectTool() cannot expect output of a rejected command: it never ran.');
   }
@@ -625,6 +625,9 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   startGoal: assertObjective,
 };
 
+export function checkActionArguments(verb: Verb, args: readonly unknown[]): void {
+  (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+}
 
 function onlyObserves(verb: Verb): boolean {
   return verb.startsWith('expect') || verb === 'waitIdle' || verb === 'waitForUsageUpdates';
@@ -1021,7 +1024,7 @@ class ScenarioSession {
         await recorder?.mark(title);
         const before = this.requestCount();
         try {
-          (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+          checkActionArguments(verb, args);
           if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
             throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
           }
