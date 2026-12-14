@@ -33,7 +33,6 @@ const props = defineProps<{
   browserId: string;
   active: boolean;
   occluded: boolean;
-  expanded?: boolean;
 }>();
 const hostAbove = computed(() => props.occluded || anyMenuOpen.value);
 const emit = defineEmits<{
@@ -42,7 +41,6 @@ const emit = defineEmits<{
   faviconChange: [favicon: string | undefined];
   loadingChange: [loading: boolean];
   openSettings: [section: BrowserSettingsSection];
-  toggleExpanded: [];
 }>();
 
 const EMPTY_TAB_ITEMS = [
@@ -498,18 +496,6 @@ onUnmounted(() => {
         </IconButton>
       </div>
       <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
-      <Button
-        v-if="expanded"
-        class="pb-restore"
-        variant="secondary"
-        size="xs"
-        icon="collapse"
-        :aria-label="t('panel.collapse')"
-        :title="t('panel.collapse')"
-        @click="emit('toggleExpanded')"
-      >
-        {{ t('panel.collapse') }}
-      </Button>
       <BrowserDownloadButton :browser-id="browserId" :active="active && !occluded" @open-all="emit('openSettings', 'downloads')" />
       <IconButton size="sm" :label="t('browser.openInDefaultBrowser')" :tooltip="t('browser.openInDefaultBrowser')" :disabled="!canOpenInDefaultBrowser" @click="openInDefaultBrowser">
         <Icon name="external-link" />
@@ -680,11 +666,6 @@ onUnmounted(() => {
   min-width: 0;
   box-shadow: none;
 }
-
-.pb-restore {
-  flex: none;
-}
-
 
 .pb-viewport {
   position: relative;
