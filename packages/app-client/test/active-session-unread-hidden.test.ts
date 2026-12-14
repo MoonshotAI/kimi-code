@@ -6,6 +6,7 @@ import type {
   KimiEventConnection,
   KimiEventHandlers,
   KimiWebApi,
+  PromptSubmission,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
@@ -120,6 +121,11 @@ describe('active session unread on turn end', () => {
         total: 1,
       })),
       getSession: vi.fn(async (id: string) => ({ id, archived: false, workspaceId: 'workspace-1' })),
+      updateSession: vi.fn(async () => ({})),
+      submitPrompt: vi.fn(async (_sid: string, input: PromptSubmission) => ({
+        promptId: input.promptId!,
+        userMessageId: input.promptId!,
+      })),
       getSessionGoal: vi.fn(async () => null),
       getSessionWarnings: vi.fn(async () => []),
       getGitStatus: vi.fn(async () => ({
@@ -188,6 +194,73 @@ describe('active session unread on turn end', () => {
 
       await client.selectSession(target.id);
       expect(client.unreadBySession.value[target.id]).not.toBe(true);
+
+      sessionViewsStore().markManualUnread(target.id);
+      expect(client.unreadBySession.value[target.id]).toBe(true);
+
+      handlers!.onConversation?.(target.id, 'main', {
+        type: 'turn.started',
+        turn: turn('background-wakeup-turn', 3, 'running'),
+      });
+      expect(client.unreadBySession.value[target.id]).toBe(true);
+      handlers!.onConversation?.(target.id, 'main', {
+        type: 'turn.ended',
+        turn: {
+          ...turn('background-wakeup-turn', 3, 'completed'),
+          outcome: 'interrupted',
+        },
+      });
+      handlers!.onAgentState?.(target.id, 'main', agentState('idle'));
+      expect(client.unreadBySession.value[target.id]).toBe(true);
+
+      const sent = await client.sendPrompt(client.createPromptEnvelope({ text: 'follow up' }));
+      expect(sent).toBe('ok');
+      expect(client.unreadBySession.value[target.id]).not.toBe(true);
+
+      await client.selectSession(other.id);
+      await client.selectSession(target.id);
+      await vi.waitFor(() => {
+        expect(connection.subscribeConversation).toHaveBeenCalledWith(other.id, 'main');
+      });
+      handlers!.onAgentState?.(other.id, 'main', agentState('running'));
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.started',
+        turn: turn('other-turn-1', 0, 'running'),
+      });
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.ended',
+        turn: turn('other-turn-1', 0, 'completed'),
+      });
+      handlers!.onAgentState?.(other.id, 'main', agentState('idle'));
+      expect(client.unreadBySession.value[other.id]).toBe(true);
+
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.started',
+        turn: turn('other-turn-2', 1, 'running'),
+      });
+      expect(client.unreadBySession.value[other.id]).not.toBe(true);
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.ended',
+        turn: {
+          ...turn('other-turn-2', 1, 'completed'),
+          outcome: 'interrupted',
+        },
+      });
+      handlers!.onAgentState?.(other.id, 'main', agentState('idle'));
+      expect(client.unreadBySession.value[other.id]).not.toBe(true);
+
+      sessionViewsStore().markUnread(other.id);
+      expect(client.unreadBySession.value[other.id]).toBe(true);
+      handlers!.onEvent(
+        {
+          type: 'sessionWorkChanged',
+          sessionId: other.id,
+          busy: true,
+          mainTurnActive: true,
+        },
+        { sessionId: other.id },
+      );
+      expect(client.unreadBySession.value[other.id]).not.toBe(true);
     } finally {
       connection.close();
     }
