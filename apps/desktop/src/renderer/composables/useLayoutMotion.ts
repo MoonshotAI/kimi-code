@@ -14,7 +14,7 @@ export function panelDock(visible: boolean, expanded: boolean): PanelDock {
 function hasRunningTransition(element: Element): boolean {
   if (typeof element.getAnimations !== 'function') return false;
   return element.getAnimations({ subtree: true }).some(
-    (animation) => 'transitionProperty' in animation && (animation.playState === 'running' || animation.pending === true),
+    (animation) => 'transitionProperty' in animation && (animation.playState === 'running' || animation.pending),
   );
 }
 
