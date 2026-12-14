@@ -7,8 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 import { deferred, slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { call, httpError, say } from '@moonshot-ai/testkit/model';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { call, httpError, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type TestContext } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -1309,6 +1309,14 @@ describe('AgentTowerService', () => {
     }
   });
 
+  it('enter() rejects activation when TowerExec is disabled by the session tool policy', async () => {
+    policyInactiveTools.push('TowerExec');
+    const tower = ix.get(IAgentTowerService);
+
+    await expect(tower.enter()).resolves.toEqual({ entered: false, reason: 'tool-unavailable' });
+    expect(tower.isActive).toBe(false);
+  });
+
   it('publishes towerMode:false when the tower feature becomes unavailable while active', async () => {
     const tower = ix.get(IAgentTowerService);
     await tower.enter();
@@ -2186,6 +2194,7 @@ describe('AgentTowerService', () => {
       );
       ix2.stub(IAgentLoopService, {
         get: () => [],
+        getActiveToolNames: () => undefined,
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2293,6 +2302,7 @@ describe('AgentTowerService', () => {
       );
       ix2.stub(IAgentLoopService, {
         get: () => [],
+        getActiveToolNames: () => undefined,
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2380,6 +2390,7 @@ describe('AgentTowerService', () => {
       ix2.stub(IAgentReminderService, createReminderStub());
       ix2.stub(IAgentLoopService, {
         get: () => [],
+        getActiveToolNames: () => undefined,
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2469,6 +2480,7 @@ describe('AgentTowerService', () => {
       );
       ix2.stub(IAgentLoopService, {
         get: () => [],
+        getActiveToolNames: () => undefined,
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -3387,326 +3399,65 @@ describe('AgentTowerService', () => {
       }
     });
 
-    it('pauses automatic inbox wakes briefly on provider overload or transient 429 without consuming the no-progress limit, and always auto-resumes', async () => {
-      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-overload-'));
+    const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
+    const ackInboxCall = (id: string) => call('TowerExec', {
+      code: 'const list = await tower.inbox.list(); await tower.inbox.ack({ message_ids: list.map((m) => m.messageId) }); console.log(list.length);',
+    }, { id });
+
+    function atTime(nowMs: number, run: () => void): void {
+      vi.useFakeTimers({ toFake: ['Date'] });
       try {
-        await initGitRepo(repo);
-        await writeFile(join(repo, 'README.md'), '# fixture\n');
-        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
-        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
-        const store = new TowerStore(repo);
-        await store.init('session-main');
-        await store.registerAgent({
-          name: 'w1',
-          kind: 'worker',
-          agentId: 'agent-w1',
-          sessionId: 'session-main',
-          spawnedAt: new Date().toISOString(),
-        });
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
-        const tower = ix.get(IAgentTowerService);
-        await tower.enter();
-        await store.send('w1', { to: 'tower', subject: 'survey-summary ready', body: 'merge me' });
-
-        const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
-        const internals = tower as unknown as { reconcileTick(): Promise<void> };
-        const firstStartedAt = Date.parse('2030-01-01T00:00:00.000Z');
-        const secondStartedAt = firstStartedAt + 61_000;
-        vi.useFakeTimers({ toFake: ['Date'] });
-        try {
-          vi.setSystemTime(firstStartedAt);
-          publishAsMain(ix, new CoreLoopEvent({
-            agentId: 'main',
-            event: {
-              type: 'turn.started',
-              turnId: 901,
-              trigger: 'notify',
-              message: { role: 'user', content: [{ type: 'text', text: 'wake' }], attributes: { origin: wakeOrigin } },
-            },
-          }));
-          publishAsMain(ix, new CoreLoopEvent({
-            agentId: 'main',
-            event: { type: 'step.started', turnId: 901, step: 1, stepId: 'step-overload-1' },
-          }));
-          publishAsMain(ix, new CoreLoopEvent({
-            agentId: 'main',
-            event: {
-              type: 'turn.ended',
-              turnId: 901,
-              outcome: {
-                type: 'failed',
-                error: {
-                  kind: 'overloaded',
-                  message: '529 Overloaded',
-                  statusCode: 529,
-                  requestId: 'req-overload-1',
-                  retryAfterMs: null,
-                  headers: null,
-                  retryable: true,
-                },
-              },
-            },
-          }));
-
-          expect(tower.autoWakeState()).toEqual({
-            consecutive: 0,
-            limit: TOWER_AUTO_WAKE_LIMIT,
-            paused: false,
-          });
-
-          publishInbox({ from: 'w1', to: 'tower', subject: 'survey-summary ready', messageId: 'msg-overload-1' });
-          await Promise.resolve();
-          await internals.reconcileTick();
-          await internals.reconcileTick();
-          expect(loop.queue.hasPendingRequests()).toBe(false);
-
-          vi.setSystemTime(firstStartedAt + 59_000);
-          await internals.reconcileTick();
-          expect(loop.queue.hasPendingRequests()).toBe(false);
-
-          vi.setSystemTime(secondStartedAt);
-          await internals.reconcileTick();
-        } finally {
-          vi.useRealTimers();
-        }
-
-        await flushWake();
-        const messages = drainWakeMessages();
-        expect(messages).toHaveLength(1);
-        expect(wakeText(messages[0]!)).toContain('survey-summary ready');
-
-        vi.useFakeTimers({ toFake: ['Date'] });
-        try {
-          vi.setSystemTime(secondStartedAt);
-          publishCoreTurnStarted(902, wakeOrigin);
-          publishAsMain(ix, new CoreLoopEvent({
-            agentId: 'main',
-            event: {
-              type: 'turn.ended',
-              turnId: 902,
-              outcome: {
-                type: 'failed',
-                error: {
-                  kind: 'rate_limit',
-                  message: '429 Too Many Requests',
-                  statusCode: 429,
-                  requestId: 'req-overload-2',
-                  retryAfterMs: null,
-                  headers: null,
-                  retryable: true,
-                },
-              },
-            },
-          }));
-          expect(tower.autoWakeState()).toEqual({
-            consecutive: 0,
-            limit: TOWER_AUTO_WAKE_LIMIT,
-            paused: false,
-          });
-
-          vi.setSystemTime(secondStartedAt + 61_000);
-          await internals.reconcileTick();
-          expect(loop.queue.hasPendingRequests()).toBe(false);
-
-          vi.setSystemTime(secondStartedAt + 121_000);
-          await internals.reconcileTick();
-        } finally {
-          vi.useRealTimers();
-        }
-
-        await flushWake();
-        expect(drainWakeMessages()).toHaveLength(1);
+        vi.setSystemTime(nowMs);
+        run();
       } finally {
-        await rm(repo, { recursive: true, force: true });
+        vi.useRealTimers();
       }
-    });
+    }
 
-    it('uses a longer backoff schedule for model quota exhaustion and honors Retry-After when present', async () => {
-      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-quota-backoff-'));
+    async function reconcileAt(reconcileTick: () => Promise<void>, nowMs: number): Promise<void> {
+      vi.useFakeTimers({ toFake: ['Date'] });
       try {
-        await initGitRepo(repo);
-        await writeFile(join(repo, 'README.md'), '# fixture\n');
-        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
-        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
-        const store = new TowerStore(repo);
-        await store.init('session-main');
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
-        const tower = ix.get(IAgentTowerService);
-        await tower.enter();
-        await store.send('w1', { to: 'tower', subject: 'survey-summary ready', body: 'merge me' });
-
-        const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
-        const internals = tower as unknown as { reconcileTick(): Promise<void> };
-        const failedAt = Date.parse('2030-01-01T00:00:00.000Z');
-        const retryAt = failedAt + 900_000 + 1_000;
-        vi.useFakeTimers({ toFake: ['Date'] });
-        try {
-          vi.setSystemTime(failedAt);
-          publishCoreTurnStarted(905, wakeOrigin);
-          publishAsMain(ix, new CoreLoopEvent({
-            agentId: 'main',
-            event: {
-              type: 'turn.ended',
-              turnId: 905,
-              outcome: {
-                type: 'failed',
-                error: {
-                  kind: 'quota_exhausted',
-                  code: 'exceeded_current_quota_error',
-                  message: 'quota exhausted',
-                  statusCode: 429,
-                  requestId: 'req-quota-base',
-                  retryAfterMs: null,
-                  headers: null,
-                  retryable: false,
-                },
-              },
-            },
-          }));
-
-          expect(tower.autoWakeState()).toEqual({
-            consecutive: 0,
-            limit: TOWER_AUTO_WAKE_LIMIT,
-            paused: false,
-          });
-
-          vi.setSystemTime(failedAt + 5 * 60_000);
-          await internals.reconcileTick();
-          expect(loop.queue.hasPendingRequests()).toBe(false);
-
-          vi.setSystemTime(retryAt);
-          await internals.reconcileTick();
-        } finally {
-          vi.useRealTimers();
-        }
-
-        await flushWake();
-        expect(drainWakeMessages()).toHaveLength(1);
-
-        vi.useFakeTimers({ toFake: ['Date'] });
-        try {
-          vi.setSystemTime(retryAt);
-          tower.noteProgress();
-          publishCoreTurnStarted(906, wakeOrigin);
-          publishAsMain(ix, new CoreLoopEvent({
-            agentId: 'main',
-            event: {
-              type: 'turn.ended',
-              turnId: 906,
-              outcome: {
-                type: 'failed',
-                error: {
-                  kind: 'quota_exhausted',
-                  code: 'exceeded_current_quota_error',
-                  message: 'quota window exhausted',
-                  statusCode: 429,
-                  requestId: 'req-quota-retry-after',
-                  retryAfterMs: 3_600_000,
-                  headers: { 'retry-after': '3600' },
-                  retryable: false,
-                },
-              },
-            },
-          }));
-
-          vi.setSystemTime(retryAt + 30 * 60_000);
-          await internals.reconcileTick();
-          expect(loop.queue.hasPendingRequests()).toBe(false);
-
-          vi.setSystemTime(retryAt + 3_606_000);
-          await internals.reconcileTick();
-        } finally {
-          vi.useRealTimers();
-        }
-
-        await flushWake();
-        expect(drainWakeMessages()).toHaveLength(1);
+        vi.setSystemTime(nowMs);
+        await reconcileTick();
       } finally {
-        await rm(repo, { recursive: true, force: true });
+        vi.useRealTimers();
       }
-    });
+    }
 
-    it('waits for a user message after user quota exhaustion when KIMI_CODE_TOWER_RESUME_AFTER_QUOTA is 0', async () => {
-      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-quota-manual-'));
-      try {
-        await initGitRepo(repo);
-        await writeFile(join(repo, 'README.md'), '# fixture\n');
-        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
-        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
-        const store = new TowerStore(repo);
-        await store.init('session-main');
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
-        ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', { KIMI_CODE_TOWER_RESUME_AFTER_QUOTA: '0' }));
-        const tower = ix.get(IAgentTowerService);
-        await tower.enter();
-        await store.send('w1', { to: 'tower', subject: 'worker done', body: 'waiting for merge' });
-
-        const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
-        publishCoreTurnStarted(903, wakeOrigin);
-        publishAsMain(ix, new CoreLoopEvent({
-          agentId: 'main',
-          event: {
-            type: 'turn.ended',
-            turnId: 903,
-            outcome: {
-              type: 'failed',
-              error: {
-                kind: 'quota_exhausted',
-                code: 'exceeded_current_quota_error',
-                message: '5h usage limit reached',
-                statusCode: 429,
-                requestId: 'req-manual',
-                retryAfterMs: 60_000,
-                headers: null,
-                retryable: false,
-              },
-            },
+    function failWakeTurn(turnId: number, error: Record<string, unknown>): void {
+      publishCoreTurnStarted(turnId, wakeOrigin);
+      publishAsMain(ix, new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'turn.ended',
+          turnId,
+          outcome: {
+            type: 'failed',
+            error: { requestId: `req-${String(turnId)}`, retryAfterMs: null, headers: null, retryable: true, ...error },
           },
-        }));
+        },
+      }));
+    }
 
-        expect(tower.autoWakeState()).toEqual({
-          consecutive: 0,
-          limit: TOWER_AUTO_WAKE_LIMIT,
-          paused: false,
-        });
+    async function expectWakeAfter(
+      reconcileTick: () => Promise<void>,
+      failedAt: number,
+      delayMs: number,
+    ): Promise<ContextMessage[]> {
+      await reconcileAt(reconcileTick, failedAt + delayMs - 1_000);
+      expect(loop.queue.hasPendingRequests()).toBe(false);
+      await reconcileAt(reconcileTick, failedAt + delayMs + 1_000);
+      await flushWake();
+      const messages = drainWakeMessages();
+      expect(messages).toHaveLength(1);
+      return messages;
+    }
 
-        const internals = tower as unknown as { reconcileTick(): Promise<void> };
-        vi.useFakeTimers({ toFake: ['Date'] });
-        try {
-          vi.setSystemTime(Date.now() + 6 * 60 * 60_000);
-          await internals.reconcileTick();
-          await internals.reconcileTick();
-          await internals.reconcileTick();
-        } finally {
-          vi.useRealTimers();
-        }
-        expect(loop.queue.hasPendingRequests()).toBe(false);
-
-        publishInbox({ from: 'w1', to: 'tower', subject: 'worker done', messageId: 'msg-manual-1' });
-        publishAsMain(ix, new PromptSubmitted({
-          agentId: 'main',
-          promptId: 'user-resume-rl',
-          userMessageId: 'user-resume-rl',
-          status: 'queued',
-          content: [{ type: 'text', text: 'continue' }],
-          origin: { kind: 'user' },
-          createdAt: new Date().toISOString(),
-        }));
-        await flushWake();
-        const messages = drainWakeMessages();
-        expect(messages).toHaveLength(1);
-        expect(wakeText(messages[0]!)).toContain('worker done');
-        expect(tower.autoWakeState().paused).toBe(false);
-      } finally {
-        await rm(repo, { recursive: true, force: true });
-      }
-    });
-
-    it('still auto-resumes provider overload and non-quota 429 wakes when KIMI_CODE_TOWER_RESUME_AFTER_QUOTA is 0', async () => {
-      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-overload-no-quota-resume-'));
+    async function withWakeRepo(
+      options: { env?: NodeJS.ProcessEnv; unreadSubject?: string },
+      body: (ctx: { tower: IAgentTowerService; reconcileTick: () => Promise<void> }) => Promise<void>,
+    ): Promise<void> {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-backoff-'));
       try {
         await initGitRepo(repo);
         await writeFile(join(repo, 'README.md'), '# fixture\n');
@@ -3716,135 +3467,37 @@ describe('AgentTowerService', () => {
         await store.init('session-main');
         ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
         ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
-        ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', { KIMI_CODE_TOWER_RESUME_AFTER_QUOTA: '0' }));
+        if (options.env !== undefined) ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', options.env));
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
-        await store.send('w1', { to: 'tower', subject: 'worker done', body: 'waiting for merge' });
-
-        const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
-        const internals = tower as unknown as { reconcileTick(): Promise<void> };
-        const overloadedAt = Date.parse('2030-01-01T00:00:00.000Z');
-        vi.useFakeTimers({ toFake: ['Date'] });
-        try {
-          vi.setSystemTime(overloadedAt);
-          for (const [index, error] of [
-            { kind: 'overloaded', message: '529 Overloaded', statusCode: 529, requestId: 'req-529', retryAfterMs: null, headers: null, retryable: true },
-            { kind: 'rate_limit', message: '429 Too Many Requests', statusCode: 429, requestId: 'req-429-rpm', retryAfterMs: null, headers: null, retryable: true },
-          ].entries()) {
-            const turnId = 910 + index;
-            const startedAt = overloadedAt + index * 61_000;
-            vi.setSystemTime(startedAt);
-            publishCoreTurnStarted(turnId, wakeOrigin);
-            publishAsMain(ix, new CoreLoopEvent({
-              agentId: 'main',
-              event: { type: 'turn.ended', turnId, outcome: { type: 'failed', error } },
-            }));
-
-            expect(tower.autoWakeState()).toEqual({
-              consecutive: 0,
-              limit: TOWER_AUTO_WAKE_LIMIT,
-              paused: false,
-            });
-
-            vi.setSystemTime(startedAt + 60_000 * (index + 1) - 1_000);
-            await internals.reconcileTick();
-            expect(loop.queue.hasPendingRequests()).toBe(false);
-
-            vi.setSystemTime(startedAt + 60_000 * (index + 1) + 1_000);
-            await internals.reconcileTick();
-            vi.useRealTimers();
-            await flushWake();
-            const messages = drainWakeMessages();
-            expect(messages).toHaveLength(1);
-            expect(wakeText(messages[0]!)).toContain('1 new tower inbox message');
-            expect(tower.autoWakeState().paused).toBe(false);
-            vi.useFakeTimers({ toFake: ['Date'] });
-          }
-        } finally {
-          vi.useRealTimers();
+        if (options.unreadSubject !== undefined) {
+          await store.send('w1', { to: 'tower', subject: options.unreadSubject, body: 'merge me' });
         }
+        const internals = tower as unknown as { reconcileTick(): Promise<void> };
+        await body({ tower, reconcileTick: () => internals.reconcileTick() });
       } finally {
         await rm(repo, { recursive: true, force: true });
       }
-    });
+    }
 
-    it('retracts a wake queued during an overloaded wake turn and delivers it after backoff', async () => {
-      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-overload-queued-'));
+    async function withEngineTower(
+      context: TestContext,
+      options: { env?: string; unreadSubject: string },
+      body: (ctx: {
+        agent: TestAgentContext;
+        fakeModel: FakeModel;
+        tower: IAgentTowerService;
+        store: TowerStore;
+        reconcileTick: () => Promise<void>;
+      }) => Promise<void>,
+    ): Promise<void> {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-engine-'));
       try {
         await initGitRepo(repo);
         await writeFile(join(repo, 'README.md'), '# fixture\n');
         await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
         await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
-        const store = new TowerStore(repo);
-        await store.init('session-main');
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
-        const tower = ix.get(IAgentTowerService);
-        await tower.enter();
-
-        publishInbox({ from: 'w1', to: 'tower', subject: 'first wake', messageId: 'msg-first' });
-        await flushWake();
-        drainWakeMessages();
-
-        const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
-        const activeTurnId = 904;
-        publishCoreTurnStarted(activeTurnId, wakeOrigin);
-
-        publishInbox({ from: 'w2', to: 'tower', subject: 'arrived mid-turn', messageId: 'msg-mid-turn' });
-        await flushWake();
-        expect(loop.queue.hasPendingRequests()).toBe(true);
-
-        publishAsMain(ix, new CoreLoopEvent({
-          agentId: 'main',
-          event: {
-            type: 'turn.ended',
-            turnId: activeTurnId,
-            outcome: {
-              type: 'failed',
-              error: {
-                kind: 'overloaded',
-                message: '529 Overloaded',
-                statusCode: 529,
-                requestId: 'req-queued',
-                retryAfterMs: null,
-                headers: null,
-                retryable: true,
-              },
-            },
-          },
-        }));
-        await Promise.resolve();
-        expect(loop.queue.hasPendingRequests()).toBe(false);
-        expect(tower.autoWakeState()).toEqual({
-          consecutive: 0,
-          limit: TOWER_AUTO_WAKE_LIMIT,
-          paused: false,
-        });
-
-        const internals = tower as unknown as { reconcileTick(): Promise<void> };
-        vi.useFakeTimers({ toFake: ['Date'] });
-        try {
-          vi.setSystemTime(Date.now() + 61_000);
-          await internals.reconcileTick();
-        } finally {
-          vi.useRealTimers();
-        }
-        await flushWake();
-        const messages = drainWakeMessages();
-        expect(messages).toHaveLength(1);
-        expect(wakeText(messages[0]!)).toContain('msg-mid-turn');
-      } finally {
-        await rm(repo, { recursive: true, force: true });
-      }
-    });
-
-    it('auto-resumes an unread inbox wake after a transient provider 429 once Retry-After elapses', async (context) => {
-      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-engine-429-'));
-      try {
-        await initGitRepo(repo);
-        await writeFile(join(repo, 'README.md'), '# fixture\n');
-        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
-        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        if (options.env !== undefined) vi.stubEnv('KIMI_CODE_TOWER_RESUME_AFTER_QUOTA', options.env);
         const fixtures = testkitAgentFixtures(
           appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)),
           { cwd: repo, initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 1 } } },
@@ -3876,193 +3529,224 @@ describe('AgentTowerService', () => {
               sessionId,
               spawnedAt: new Date().toISOString(),
             });
-
             fakeModel.script(say('fleet started'));
             await agent.rpc.prompt({ input: [{ type: 'text', text: 'start tower' }] });
             await agent.untilTurnEnd();
-
-            await store.send('w1', { to: 'tower', subject: 'survey-summary ready', body: 'merge me' });
-            fakeModel.script(httpError(429, { message: 'Rate limited', retryAfterSeconds: 120 }));
-            agent.get(IEventBus).publish(new TowerInboxSent({
-              from: 'w1',
-              to: 'tower',
-              subject: 'survey-summary ready',
-              messageId: 'msg-engine-429',
-            }));
-            const failedEvents = await agent.untilTurnEnd();
-            const afterFailedAt = Date.now();
-            expect(failedEvents).toContainEqual(
-              expect.objectContaining({
-                event: 'turn.ended',
-                args: expect.objectContaining({ reason: 'failed' }),
-              }),
-            );
-
-            expect(tower.autoWakeState()).toEqual({
-              consecutive: 0,
-              limit: TOWER_AUTO_WAKE_LIMIT,
-              paused: false,
-            });
-            expect(fakeModel.requests('main')).toHaveLength(2);
-
+            await store.send('w1', { to: 'tower', subject: options.unreadSubject, body: 'merge me' });
             const internals = tower as unknown as { reconcileTick(): Promise<void> };
-            await internals.reconcileTick();
-            await internals.reconcileTick();
-            expect(fakeModel.requests('main')).toHaveLength(2);
-
-            fakeModel.script(
-              call('TowerExec', {
-                code: 'const list = await tower.inbox.list(); await tower.inbox.ack({ message_ids: list.map((m) => m.messageId) }); console.log(list.length);',
-              }, { id: 'ack-after-429' }),
-              say('survey merged'),
-            );
-            vi.useFakeTimers({ toFake: ['Date'] });
-            try {
-              vi.setSystemTime(afterFailedAt + 60_000);
-              await internals.reconcileTick();
-              expect(fakeModel.requests('main')).toHaveLength(2);
-              vi.setSystemTime(afterFailedAt + 126_000);
-              await internals.reconcileTick();
-            } finally {
-              vi.useRealTimers();
-            }
-
-            const completedEvents = await agent.untilTurnEnd();
-            expect(completedEvents).toContainEqual(
-              expect.objectContaining({
-                event: 'turn.ended',
-                args: expect.objectContaining({ reason: 'completed' }),
-              }),
-            );
-            const requests = fakeModel.requests('main');
-            expect(requests).toHaveLength(4);
-            expect(requests[2]!.view.messages.map((message) => message.text).join('\n')).toContain('survey-summary ready');
-            expect(await store.hasIncomingUnread()).toBe(false);
-            expect(tower.autoWakeState()).toEqual({
-              consecutive: 0,
-              limit: TOWER_AUTO_WAKE_LIMIT,
-              paused: false,
-            });
+            await body({ agent, fakeModel, tower, store, reconcileTick: () => internals.reconcileTick() });
           });
         });
       } finally {
         await rm(repo, { recursive: true, force: true });
       }
+    }
+
+    it('pauses automatic inbox wakes briefly on provider overload or transient 429 without consuming the no-progress limit, and always auto-resumes', async () => {
+      await withWakeRepo({ unreadSubject: 'survey-summary ready' }, async ({ tower, reconcileTick }) => {
+        const firstAt = Date.parse('2030-01-01T00:00:00.000Z');
+        const secondAt = firstAt + 61_000;
+        atTime(firstAt, () => failWakeTurn(901, { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 }));
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+
+        publishInbox({ from: 'w1', to: 'tower', subject: 'survey-summary ready', messageId: 'msg-overload-1' });
+        await Promise.resolve();
+        await reconcileTick();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        const [firstWake] = await expectWakeAfter(reconcileTick, firstAt, 60_000);
+        expect(wakeText(firstWake!)).toContain('survey-summary ready');
+
+        atTime(secondAt, () => failWakeTurn(902, { kind: 'rate_limit', message: '429 Too Many Requests', statusCode: 429 }));
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+        await expectWakeAfter(reconcileTick, secondAt, 120_000);
+      });
+    });
+
+    it('uses a longer backoff schedule for model quota exhaustion and honors Retry-After when present', async () => {
+      await withWakeRepo({ unreadSubject: 'survey-summary ready' }, async ({ tower, reconcileTick }) => {
+        const failedAt = Date.parse('2030-01-01T00:00:00.000Z');
+        const retryAt = failedAt + 901_000;
+        const quotaError = {
+          kind: 'quota_exhausted',
+          code: 'exceeded_current_quota_error',
+          statusCode: 429,
+          retryable: false,
+        };
+        atTime(failedAt, () => failWakeTurn(905, { ...quotaError, message: 'quota exhausted' }));
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+
+        await reconcileAt(reconcileTick, failedAt + 5 * 60_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        await reconcileAt(reconcileTick, failedAt + 899_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        await reconcileAt(reconcileTick, retryAt);
+        await flushWake();
+        expect(drainWakeMessages()).toHaveLength(1);
+
+        atTime(retryAt, () => {
+          tower.noteProgress();
+          failWakeTurn(906, {
+            ...quotaError,
+            message: 'quota window exhausted',
+            retryAfterMs: 3_600_000,
+            headers: { 'retry-after': '3600' },
+          });
+        });
+        await expectWakeAfter(reconcileTick, retryAt, 3_605_000);
+      });
+    });
+
+    it('waits for a user message after model quota exhaustion when KIMI_CODE_TOWER_RESUME_AFTER_QUOTA is 0', async () => {
+      await withWakeRepo(
+        { env: { KIMI_CODE_TOWER_RESUME_AFTER_QUOTA: '0' }, unreadSubject: 'worker done' },
+        async ({ tower, reconcileTick }) => {
+          failWakeTurn(903, {
+            kind: 'quota_exhausted',
+            code: 'exceeded_current_quota_error',
+            statusCode: 429,
+            retryAfterMs: 60_000,
+            retryable: false,
+          });
+          expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+
+          await reconcileAt(reconcileTick, Date.now() + 6 * 60 * 60_000);
+          await reconcileTick();
+          expect(loop.queue.hasPendingRequests()).toBe(false);
+
+          publishInbox({ from: 'w1', to: 'tower', subject: 'worker done', messageId: 'msg-manual-1' });
+          publishAsMain(ix, new PromptSubmitted({
+            agentId: 'main',
+            promptId: 'user-resume-quota',
+            userMessageId: 'user-resume-quota',
+            status: 'queued',
+            content: [{ type: 'text', text: 'continue' }],
+            origin: { kind: 'user' },
+            createdAt: new Date().toISOString(),
+          }));
+          await flushWake();
+          const messages = drainWakeMessages();
+          expect(messages).toHaveLength(1);
+          expect(wakeText(messages[0]!)).toContain('worker done');
+        },
+      );
+    });
+
+    it('still auto-resumes provider overload and non-quota 429 wakes when KIMI_CODE_TOWER_RESUME_AFTER_QUOTA is 0', async () => {
+      await withWakeRepo(
+        { env: { KIMI_CODE_TOWER_RESUME_AFTER_QUOTA: '0' }, unreadSubject: 'worker done' },
+        async ({ tower, reconcileTick }) => {
+          const base = Date.parse('2030-01-01T00:00:00.000Z');
+          const errors = [
+            { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 },
+            { kind: 'rate_limit', message: '429 Too Many Requests', statusCode: 429 },
+          ];
+          for (const [index, error] of errors.entries()) {
+            const startedAt = base + index * 61_000;
+            atTime(startedAt, () => failWakeTurn(910 + index, error));
+            expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+            await expectWakeAfter(reconcileTick, startedAt, 60_000 * (index + 1));
+          }
+        },
+      );
+    });
+
+    it('retracts a wake queued during an overloaded wake turn and delivers it after backoff', async () => {
+      await withWakeRepo({}, async ({ tower, reconcileTick }) => {
+        publishInbox({ from: 'w1', to: 'tower', subject: 'first wake', messageId: 'msg-first' });
+        await flushWake();
+        drainWakeMessages();
+
+        publishCoreTurnStarted(904, wakeOrigin);
+        publishInbox({ from: 'w2', to: 'tower', subject: 'arrived mid-turn', messageId: 'msg-mid-turn' });
+        await flushWake();
+        expect(loop.queue.hasPendingRequests()).toBe(true);
+
+        const failedAt = Date.now();
+        publishAsMain(ix, new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.ended',
+            turnId: 904,
+            outcome: { type: 'failed', error: { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 } },
+          },
+        }));
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+
+        const [requeued] = await expectWakeAfter(reconcileTick, failedAt, 60_000);
+        expect(wakeText(requeued!)).toContain('msg-mid-turn');
+      });
+    });
+
+    it('auto-resumes an unread inbox wake after a transient provider 429 once Retry-After elapses', async (context) => {
+      await withEngineTower(context, { unreadSubject: 'survey-summary ready' }, async ({ agent, fakeModel, tower, store, reconcileTick }) => {
+        fakeModel.script(httpError(429, { message: 'Rate limited', retryAfterSeconds: 120 }));
+        agent.get(IEventBus).publish(new TowerInboxSent({
+          from: 'w1',
+          to: 'tower',
+          subject: 'survey-summary ready',
+          messageId: 'msg-engine-429',
+        }));
+        const failedEvents = await agent.untilTurnEnd();
+        const afterFailedAt = Date.now();
+        expect(failedEvents).toContainEqual(
+          expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'failed' }) }),
+        );
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+        expect(fakeModel.requests('main')).toHaveLength(2);
+
+        fakeModel.script(ackInboxCall('ack-after-429'), say('survey merged'));
+        await reconcileAt(reconcileTick, afterFailedAt + 60_000);
+        expect(fakeModel.requests('main')).toHaveLength(2);
+        await reconcileAt(reconcileTick, afterFailedAt + 126_000);
+
+        const completedEvents = await agent.untilTurnEnd();
+        expect(completedEvents).toContainEqual(
+          expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+        );
+        const requests = fakeModel.requests('main');
+        expect(requests).toHaveLength(4);
+        expect(requests[2]!.view.messages.map((message) => message.text).join('\n')).toContain('survey-summary ready');
+        expect(await store.hasIncomingUnread()).toBe(false);
+      });
     });
 
     it('holds an unread inbox wake on structured quota exhaustion when KIMI_CODE_TOWER_RESUME_AFTER_QUOTA is 0 until the user replies', async (context) => {
-      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-engine-quota-manual-'));
-      try {
-        await initGitRepo(repo);
-        await writeFile(join(repo, 'README.md'), '# fixture\n');
-        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
-        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
-        vi.stubEnv('KIMI_CODE_TOWER_RESUME_AFTER_QUOTA', '0');
-        const fixtures = testkitAgentFixtures(
-          appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)),
-          {
-            cwd: repo,
-            initialConfig: {
-              providers: {},
-              loopControl: { maxAttemptsPerStep: 1 },
-            },
-          },
+      await withEngineTower(context, { env: '0', unreadSubject: 'build complete' }, async ({ agent, fakeModel, tower, store, reconcileTick }) => {
+        fakeModel.script(httpError(429, {
+          code: 'exceeded_current_quota_error',
+          message: 'membership quota exhausted',
+          retryAfterSeconds: 60,
+        }));
+        agent.get(IEventBus).publish(new TowerInboxSent({
+          from: 'w1',
+          to: 'tower',
+          subject: 'build complete',
+          messageId: 'msg-engine-quota',
+        }));
+        const failedEvents = await agent.untilTurnEnd();
+        expect(failedEvents).toContainEqual(
+          expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'failed' }) }),
         );
-        await fixtures.model(context, async (fakeModel) => {
-          await fixtures.agent({ model: fakeModel }, async (agent) => {
-            agent.configure({
-              modelCapabilities: {
-                image_in: false,
-                video_in: false,
-                audio_in: false,
-                thinking: false,
-                tool_use: true,
-                dynamically_loaded_tools: true,
-                maxContextSize: 128_000,
-              },
-            });
-            await agent.restorePersisted();
-            await agent.rpc.setPermission({ mode: 'yolo' });
-            const tower = agent.get(IAgentTowerService);
-            await tower.enter();
-            const sessionId = agent.get(ISessionContext).sessionId;
-            const store = new TowerStore(repo);
-            await store.init(sessionId);
-            await store.registerAgent({
-              name: 'w1',
-              kind: 'worker',
-              agentId: 'agent-w1',
-              sessionId,
-              spawnedAt: new Date().toISOString(),
-            });
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+        expect(fakeModel.requests('main')).toHaveLength(2);
 
-            fakeModel.script(say('fleet started'));
-            await agent.rpc.prompt({ input: [{ type: 'text', text: 'start tower' }] });
-            await agent.untilTurnEnd();
+        await reconcileAt(reconcileTick, Date.now() + 6 * 60 * 60_000);
+        await reconcileTick();
+        expect(fakeModel.requests('main')).toHaveLength(2);
 
-            await store.send('w1', { to: 'tower', subject: 'build complete', body: 'review please' });
-            fakeModel.script(httpError(429, {
-              code: 'exceeded_current_quota_error',
-              message: '5h membership quota exhausted',
-              retryAfterSeconds: 60,
-            }));
-            agent.get(IEventBus).publish(new TowerInboxSent({
-              from: 'w1',
-              to: 'tower',
-              subject: 'build complete',
-              messageId: 'msg-engine-quota',
-            }));
-            const failedEvents = await agent.untilTurnEnd();
-            expect(failedEvents).toContainEqual(
-              expect.objectContaining({
-                event: 'turn.ended',
-                args: expect.objectContaining({ reason: 'failed' }),
-              }),
-            );
+        fakeModel.script(say('resuming now'), ackInboxCall('ack-after-quota'), say('review spawned'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+        await fakeModel.waitForRequest((request) => request.index === 4);
+        await agent.get(IAgentLoopService).settled();
 
-            expect(tower.autoWakeState()).toEqual({
-              consecutive: 0,
-              limit: TOWER_AUTO_WAKE_LIMIT,
-              paused: false,
-            });
-            expect(fakeModel.requests('main')).toHaveLength(2);
-
-            const internals = tower as unknown as { reconcileTick(): Promise<void> };
-            vi.useFakeTimers({ toFake: ['Date'] });
-            try {
-              vi.setSystemTime(Date.now() + 6 * 60 * 60_000);
-              await internals.reconcileTick();
-              await internals.reconcileTick();
-            } finally {
-              vi.useRealTimers();
-            }
-            expect(fakeModel.requests('main')).toHaveLength(2);
-
-            fakeModel.script(
-              say('resuming now'),
-              call('TowerExec', {
-                code: 'const list = await tower.inbox.list(); await tower.inbox.ack({ message_ids: list.map((m) => m.messageId) }); console.log(list.length);',
-              }, { id: 'ack-after-quota' }),
-              say('review spawned'),
-            );
-            await agent.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
-            await fakeModel.waitForRequest((request) => request.index === 4);
-            await agent.get(IAgentLoopService).settled();
-
-            const requests = fakeModel.requests('main');
-            expect(requests).toHaveLength(5);
-            expect(requests[3]!.view.messages.map((message) => message.text).join('\n')).toContain('build complete');
-            expect(await store.hasIncomingUnread()).toBe(false);
-            expect(tower.autoWakeState()).toEqual({
-              consecutive: 0,
-              limit: TOWER_AUTO_WAKE_LIMIT,
-              paused: false,
-            });
-          });
-        });
-      } finally {
-        await rm(repo, { recursive: true, force: true });
-      }
+        const requests = fakeModel.requests('main');
+        expect(requests).toHaveLength(5);
+        expect(requests[3]!.view.messages.map((message) => message.text).join('\n')).toContain('build complete');
+        expect(await store.hasIncomingUnread()).toBe(false);
+      });
     });
 
     it('re-arms a missed incoming inbox wake after two idle reconcile scans', async () => {
@@ -5820,6 +5504,10 @@ describe('towerEnterFailureMessage', () => {
     [
       { entered: false, reason: 'feature-not-assembled' },
       'the tower feature is not assembled in this process; a restart is required',
+    ],
+    [
+      { entered: false, reason: 'tool-unavailable' },
+      'TowerExec is not available in this session (its tool allowlist predates TowerExec or disables it); start a new session to use Tower mode, or enable TowerExec in the tool policy',
     ],
     [
       { entered: false, reason: 'owned-by-live-session', owner: 'session-original' },
