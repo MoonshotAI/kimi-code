@@ -145,31 +145,34 @@ function confirmReset(): void {
             <div class="plugin-capabilities__text">
               <div class="plugin-capabilities__identity">
                 <strong class="plugin-capabilities__name">{{ server.displayName ?? server.name }}</strong>
-              </div>
-              <span
-                v-if="authVisible(server) && authState(server)?.phase !== 'idle'"
-                class="plugin-capabilities__authorization-status"
-              >
-                <Spinner size="sm" />
-                {{ authState(server)?.phase === 'resetting'
-                  ? t('extensions.resettingAuthorization')
-                  : t('extensions.authorizing') }}
-              </span>
-              <Tooltip v-else-if="authState(server)?.error !== undefined" :text="authState(server)?.error">
-                <p
-                  class="plugin-capabilities__error plugin-capabilities__authorization-error"
-                  role="alert"
-                >
-                  {{ t('extensions.authFailed') }}
-                </p>
-              </Tooltip>
-              <div v-else class="plugin-capabilities__detail">
                 <span
-                  v-if="authState(server)?.status === 'oauth-authorized'"
-                  class="ext-tag"
+                  v-if="authVisible(server) && authState(server)?.phase !== 'idle'"
+                  class="plugin-capabilities__authorization-status"
+                >
+                  <Spinner size="sm" />
+                  {{ authState(server)?.phase === 'resetting'
+                    ? t('extensions.resettingAuthorization')
+                    : t('extensions.authorizing') }}
+                </span>
+                <Tooltip
+                  v-else-if="authVisible(server) && authState(server)?.error !== undefined"
+                  :text="authState(server)?.error"
+                >
+                  <span
+                    class="plugin-capabilities__error plugin-capabilities__authorization-error"
+                    role="alert"
+                  >
+                    {{ t('extensions.authFailed') }}
+                  </span>
+                </Tooltip>
+                <span
+                  v-else-if="authVisible(server) && authState(server)?.status === 'oauth-authorized'"
+                  class="plugin-capabilities__authorized"
                 >
                   {{ t('extensions.authorized') }}
                 </span>
+              </div>
+              <div class="plugin-capabilities__detail">
                 <span v-if="server.description" class="plugin-capabilities__description">{{ server.description }}</span>
               </div>
             </div>
@@ -383,6 +386,7 @@ button.plugin-capabilities__auth-button:not(:disabled):hover {
 
 .plugin-capabilities__authorization-status {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
   color: var(--color-text-faint);
@@ -399,6 +403,14 @@ button.plugin-capabilities__auth-button:not(:disabled):hover {
   font-size: var(--text-xs);
   line-height: 18px;
   overflow-wrap: anywhere;
+}
+
+.plugin-capabilities__authorized {
+  flex: none;
+  color: var(--color-success);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 18px;
 }
 
 .plugin-capabilities__loading,

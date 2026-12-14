@@ -2353,7 +2353,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details')!;
-    expect(details.textContent).toContain('Waiting for authorization…');
+    expect(details.querySelector('.plugin-capabilities__identity .plugin-capabilities__authorization-status')?.textContent).toContain('Waiting for authorization…');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.textContent).not.toContain('The browser did not open the page');
     const authorizationLink = details.querySelector<HTMLButtonElement>(
@@ -2395,8 +2395,8 @@ describe('ExtensionsView', () => {
       phase: 'idle',
     };
     await nextTick();
-    expect(details.querySelector('.plugin-capabilities__identity')?.textContent).not.toContain('Authorized');
-    expect(details.querySelector('.ext-tag')?.textContent).toBe('Authorized');
+    expect(details.querySelector('.plugin-capabilities__identity .plugin-capabilities__authorized')?.textContent).toBe('Authorized');
+    expect(details.querySelector('.plugin-capabilities__detail')).not.toBeNull();
     expect(details.textContent).not.toContain('OAuth completed. MCP connected.');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.querySelectorAll('.plugin-capabilities__actions button')).toHaveLength(1);
@@ -3342,7 +3342,7 @@ describe('ExtensionsView', () => {
     authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
     await settle();
     expect(host.querySelector('.plugin-row__status-line')).toBeNull();
-    expect(host.querySelector('.ext-tag')?.textContent).toBe('已授权');
+    expect(host.querySelector('.plugin-row__authorized')?.textContent).toBe('已授权');
     expect(host.querySelector('.plugin-row__description')?.textContent).toContain('GitHub tools');
     expect(fakes.track).toHaveBeenCalledWith('extensions_auth_result', {
       origin: 'marketplace',
