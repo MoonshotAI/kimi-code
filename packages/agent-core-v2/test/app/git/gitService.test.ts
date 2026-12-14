@@ -661,26 +661,26 @@ describe('GitService', () => {
       const byPath = new Map(result.files!.map((file) => [file.path, file]));
       expect(byPath.get('both.txt')).toEqual({
         path: 'both.txt',
-        indexStatus: 'modified',
-        worktreeStatus: 'modified',
-        stagedStats: { additions: 1, deletions: 1 },
-        unstagedStats: { additions: 1, deletions: 0 },
+        index_status: 'modified',
+        worktree_status: 'modified',
+        staged_stats: { additions: 1, deletions: 1 },
+        unstaged_stats: { additions: 1, deletions: 0 },
       });
       expect(byPath.get('new name.txt')).toMatchObject({
-        indexStatus: 'renamed',
-        worktreeStatus: 'unchanged',
-        renamedFrom: 'old name.txt',
+        index_status: 'renamed',
+        worktree_status: 'unchanged',
+        renamed_from: 'old name.txt',
       });
       expect(byPath.get('staged.txt')).toMatchObject({
-        indexStatus: 'modified',
-        worktreeStatus: 'unchanged',
-        stagedStats: { additions: 1, deletions: 0 },
+        index_status: 'modified',
+        worktree_status: 'unchanged',
+        staged_stats: { additions: 1, deletions: 0 },
       });
       expect(byPath.get('untracked.txt')).toEqual({
         path: 'untracked.txt',
-        indexStatus: 'unchanged',
-        worktreeStatus: 'untracked',
-        unstagedStats: { additions: 2, deletions: 0 },
+        index_status: 'unchanged',
+        worktree_status: 'untracked',
+        unstaged_stats: { additions: 2, deletions: 0 },
       });
     });
 
@@ -701,9 +701,9 @@ describe('GitService', () => {
       expect(result.files).toEqual([
         {
           path: 'a.txt',
-          indexStatus: 'unchanged',
-          worktreeStatus: 'modified',
-          unstagedStats: { additions: 1, deletions: 0 },
+          index_status: 'unchanged',
+          worktree_status: 'modified',
+          unstaged_stats: { additions: 1, deletions: 0 },
         },
       ]);
     });
@@ -743,8 +743,8 @@ describe('GitService', () => {
 
       expect(result.operation).toMatchObject(expectedOperation);
       expect(result.files?.find((file) => file.path === 'a.txt')).toMatchObject({
-        indexStatus: 'conflicted',
-        worktreeStatus: 'conflicted',
+        index_status: 'conflicted',
+        worktree_status: 'conflicted',
       });
       expect(result.entries['a.txt']).toBe('conflicted');
     });
@@ -775,9 +775,9 @@ describe('GitService', () => {
         local: true,
       });
       expect(result.commits![1]).toMatchObject({ subject: 'init', local: false });
-      expect(result.defaultBranch).toBe(`origin/${branch}`);
+      expect(result.default_branch).toBe(`origin/${branch}`);
       expect(result.refs?.map((ref) => ref.name).toSorted()).toEqual([branch, `origin/${branch}`].toSorted());
-      expect(result.refs?.find((ref) => ref.name === branch)).toMatchObject({ kind: 'local', isHead: true, upstream: `origin/${branch}` });
+      expect(result.refs?.find((ref) => ref.name === branch)).toMatchObject({ kind: 'local', is_head: true, upstream: `origin/${branch}` });
     });
 
     it('returns the files and metadata of a normal, root and merge commit', async () => {
@@ -798,11 +798,11 @@ describe('GitService', () => {
       const mergeSha = git(repo, 'rev-parse', 'HEAD');
 
       const root = await service.revisionChanges!(repo, { scope: 'commit', ref: rootSha });
-      expect(root.files).toMatchObject([{ path: 'root.txt', indexStatus: 'added', stagedStats: { additions: 1, deletions: 0 } }]);
+      expect(root.files).toMatchObject([{ path: 'root.txt', index_status: 'added', staged_stats: { additions: 1, deletions: 0 } }]);
       expect(root.commit?.parents).toEqual([]);
 
       const feat = await service.revisionChanges!(repo, { scope: 'commit', ref: featSha });
-      expect(feat.files).toMatchObject([{ path: 'feat.txt', indexStatus: 'added' }]);
+      expect(feat.files).toMatchObject([{ path: 'feat.txt', index_status: 'added' }]);
       expect(feat.commit?.parents).toEqual([rootSha]);
 
       const merge = await service.revisionChanges!(repo, { scope: 'commit', ref: mergeSha });
@@ -820,15 +820,15 @@ describe('GitService', () => {
       writeFileSync(join(repo, 'fresh.txt'), 'new\n');
 
       const result = await service.revisionChanges!(repo, { scope: 'branch', base: 'base-branch' });
-      expect(result.mergeBase).toBe(git(repo, 'rev-parse', 'base-branch'));
+      expect(result.merge_base).toBe(git(repo, 'rev-parse', 'base-branch'));
       expect(result.files).toEqual([
         {
           path: 'shared.txt',
-          indexStatus: 'modified',
-          worktreeStatus: 'unchanged',
-          stagedStats: { additions: 2, deletions: 1 },
+          index_status: 'modified',
+          worktree_status: 'unchanged',
+          staged_stats: { additions: 2, deletions: 1 },
         },
-        { path: 'fresh.txt', indexStatus: 'unchanged', worktreeStatus: 'untracked' },
+        { path: 'fresh.txt', index_status: 'unchanged', worktree_status: 'untracked' },
       ]);
       expect(result.additions).toBe(2);
       expect(result.deletions).toBe(1);

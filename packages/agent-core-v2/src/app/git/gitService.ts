@@ -10,8 +10,8 @@ import {
   type GitFileChange,
   type GitLineStats,
   type GitRepoOperation,
-  type GitRevisionChangesRequest,
-  type GitRevisionChangesResponse,
+  type FsGitRevisionRequest,
+  type FsGitRevisionResponse,
   type GitScopedDiffOptions,
   type GitStatusOptions,
   IGitService,
@@ -85,7 +85,7 @@ export class GitService implements IGitService {
       const entries = Object.create(null) as Record<string, FsGitStatus>;
       for (const file of parsed.files) {
         if (options.pathFilter !== undefined && !options.pathFilter.has(file.path)) continue;
-        entries[file.path] = collapseFileChange(file.indexStatus, file.worktreeStatus);
+        entries[file.path] = collapseFileChange(file.index_status, file.worktree_status);
       }
       result = {
         branch: parsed.branch,
@@ -139,15 +139,15 @@ export class GitService implements IGitService {
           ),
           this.runCommand('git', ['diff-files', '-M', '--numstat', '-z', '--', ...scope], cwd),
         ]);
-        const stagedStats = staged.exitCode === 0 ? parseNumstatZ(staged.stdout, pathPrefix) : null;
-        const unstagedStats = unstaged.exitCode === 0 ? parseNumstatZ(unstaged.stdout, pathPrefix) : null;
-        if (stagedStats === null) failures.push(commandFailure('git diff-index --cached --numstat', staged));
-        if (unstagedStats === null) failures.push(commandFailure('git diff-files --numstat', unstaged));
+        const staged_stats = staged.exitCode === 0 ? parseNumstatZ(staged.stdout, pathPrefix) : null;
+        const unstaged_stats = unstaged.exitCode === 0 ? parseNumstatZ(unstaged.stdout, pathPrefix) : null;
+        if (staged_stats === null) failures.push(commandFailure('git diff-index --cached --numstat', staged));
+        if (unstaged_stats === null) failures.push(commandFailure('git diff-files --numstat', unstaged));
         for (const file of v2Files) {
-          const s = stagedStats?.get(file.path);
-          const u = unstagedStats?.get(file.path);
-          if (s !== undefined) file.stagedStats = s;
-          if (u !== undefined) file.unstagedStats = u;
+          const s = staged_stats?.get(file.path);
+          const u = unstaged_stats?.get(file.path);
+          if (s !== undefined) file.staged_stats = s;
+          if (u !== undefined) file.unstaged_stats = u;
         }
       }
       if (options.includeUntracked === true && records.some((record) => record.startsWith('?? ') || record.startsWith('? '))) {
@@ -157,7 +157,7 @@ export class GitService implements IGitService {
           if (v2Files !== undefined) {
             for (const file of v2Files) {
               const lines = untracked.byFile.get(file.path);
-              if (lines !== undefined) file.unstagedStats = { additions: lines, deletions: 0 };
+              if (lines !== undefined) file.unstaged_stats = { additions: lines, deletions: 0 };
             }
           }
         } else {
@@ -188,7 +188,7 @@ export class GitService implements IGitService {
       extras.push(
         this.readRefs(cwd, result.branch).then(({ refs, defaultBranch }) => {
           result.refs = refs;
-          if (defaultBranch !== undefined) result.defaultBranch = defaultBranch;
+          if (defaultBranch !== undefined) result.default_branch = defaultBranch;
         }),
       );
     }
@@ -304,7 +304,7 @@ export class GitService implements IGitService {
     };
   }
 
-  async revisionChanges(cwd: string, req: GitRevisionChangesRequest): Promise<GitRevisionChangesResponse> {
+  async revisionChanges(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse> {
     await this.ensureInsideWorkTree(cwd);
     const pathPrefix = await this.readPathPrefix(cwd, req.scopeToCwd);
     const paths = req.pathFilter === undefined ? [] : [...req.pathFilter].toSorted();
@@ -347,10 +347,10 @@ export class GitService implements IGitService {
         const path = pathPrefix !== '' && raw.startsWith(pathPrefix) ? raw.slice(pathPrefix.length) : raw;
         if (seen.has(path)) continue;
         if (req.pathFilter !== undefined && !req.pathFilter.has(path)) continue;
-        collected.files.push({ path, indexStatus: 'unchanged', worktreeStatus: 'untracked' });
+        collected.files.push({ path, index_status: 'unchanged', worktree_status: 'untracked' });
       }
     }
-    return { ...collected, mergeBase, base: req.base };
+    return { ...collected, merge_base: mergeBase, base: req.base };
   }
 
   async scopedDiff(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse> {
@@ -719,10 +719,10 @@ function collectRevisionFiles(
     }
     files.push({
       path: entry.path,
-      indexStatus: entry.status,
-      worktreeStatus: 'unchanged',
-      ...(entry.renamedFrom !== undefined ? { renamedFrom: entry.renamedFrom } : {}),
-      ...(fileStats !== undefined ? { stagedStats: fileStats } : {}),
+      index_status: entry.status,
+      worktree_status: 'unchanged',
+      ...(entry.renamed_from !== undefined ? { renamed_from: entry.renamed_from } : {}),
+      ...(fileStats !== undefined ? { staged_stats: fileStats } : {}),
     });
   }
   return { files, additions, deletions };

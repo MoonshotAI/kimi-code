@@ -226,10 +226,10 @@ function statusCode(letter: string): GitFileStatusCode {
   }
 }
 
-export function collapseFileChange(indexStatus: GitFileStatusCode, worktreeStatus: GitFileStatusCode): FsGitStatus {
-  if (indexStatus === 'conflicted' || worktreeStatus === 'conflicted') return 'conflicted';
-  if (worktreeStatus === 'untracked') return 'untracked';
-  const set = new Set([indexStatus, worktreeStatus]);
+export function collapseFileChange(index_status: GitFileStatusCode, worktree_status: GitFileStatusCode): FsGitStatus {
+  if (index_status === 'conflicted' || worktree_status === 'conflicted') return 'conflicted';
+  if (worktree_status === 'untracked') return 'untracked';
+  const set = new Set([index_status, worktree_status]);
   if (set.has('deleted')) return 'deleted';
   if (set.has('modified') || set.has('typechange')) return 'modified';
   if (set.has('renamed') || set.has('copied')) return 'renamed';
@@ -286,8 +286,8 @@ export function parsePorcelainV2(stdout: string, pathPrefix = ''): ParsedPorcela
     if (tag === '?') {
       files.push({
         path: stripPrefix(record.slice(2), pathPrefix),
-        indexStatus: 'unchanged',
-        worktreeStatus: 'untracked',
+        index_status: 'unchanged',
+        worktree_status: 'untracked',
       });
       continue;
     }
@@ -296,19 +296,19 @@ export function parsePorcelainV2(stdout: string, pathPrefix = ''): ParsedPorcela
       if (sep < 0) continue;
       const xy = record.slice(2, 4);
       const path = stripPrefix(record.slice(sep + 1), pathPrefix);
-      let renamedFrom: string | undefined;
+      let renamed_from: string | undefined;
       if (tag === '2') {
         const orig = records[i + 1];
         if (orig !== undefined) {
-          renamedFrom = stripPrefix(orig, pathPrefix);
+          renamed_from = stripPrefix(orig, pathPrefix);
           i++;
         }
       }
       files.push({
         path,
-        indexStatus: statusCode(xy.charAt(0)),
-        worktreeStatus: statusCode(xy.charAt(1)),
-        ...(renamedFrom !== undefined ? { renamedFrom } : {}),
+        index_status: statusCode(xy.charAt(0)),
+        worktree_status: statusCode(xy.charAt(1)),
+        ...(renamed_from !== undefined ? { renamed_from } : {}),
       });
       continue;
     }
@@ -318,8 +318,8 @@ export function parsePorcelainV2(stdout: string, pathPrefix = ''): ParsedPorcela
       hasConflicts = true;
       files.push({
         path: stripPrefix(record.slice(sep + 1), pathPrefix),
-        indexStatus: 'conflicted',
-        worktreeStatus: 'conflicted',
+        index_status: 'conflicted',
+        worktree_status: 'conflicted',
       });
     }
   }
@@ -367,9 +367,9 @@ export function parseNumstatZ(stdout: string, pathPrefix = ''): Map<string, GitL
 export function parseDiffNameStatusZ(
   stdout: string,
   pathPrefix = '',
-): Array<{ path: string; status: GitFileStatusCode; renamedFrom?: string }> {
+): Array<{ path: string; status: GitFileStatusCode; renamed_from?: string }> {
   const records = stdout.split('\0');
-  const out: Array<{ path: string; status: GitFileStatusCode; renamedFrom?: string }> = [];
+  const out: Array<{ path: string; status: GitFileStatusCode; renamed_from?: string }> = [];
   for (let i = 0; i < records.length; i++) {
     const code = records[i]!;
     if (code.length === 0) continue;
@@ -381,7 +381,7 @@ export function parseDiffNameStatusZ(
       out.push({
         path: stripPrefix(newPath, pathPrefix),
         status: statusCode(kind),
-        renamedFrom: stripPrefix(oldPath, pathPrefix),
+        renamed_from: stripPrefix(oldPath, pathPrefix),
       });
       i += 2;
       continue;
@@ -406,7 +406,7 @@ export function parseGitLog(stdout: string, localShas: ReadonlySet<string>): Git
     if (!/^[0-9a-f]{40,64}$/i.test(sha)) continue;
     commits.push({
       sha,
-      shortSha: shortSha || sha.slice(0, 7),
+      short_sha: shortSha || sha.slice(0, 7),
       parents: parents.split(' ').filter((p) => p.length > 0),
       author,
       email,
@@ -438,11 +438,11 @@ export function parseGitRefs(stdout: string, headBranch: string): GitRefSummary[
     }
     refs.push({
       name,
-      fullName,
+      full_name: fullName,
       kind,
       sha,
       ...(upstream !== '' ? { upstream } : {}),
-      ...(kind === 'local' && (headMark === '*' || name === headBranch) ? { isHead: true } : {}),
+      ...(kind === 'local' && (headMark === '*' || name === headBranch) ? { is_head: true } : {}),
     });
   }
   return refs;

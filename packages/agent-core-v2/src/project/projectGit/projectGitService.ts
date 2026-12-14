@@ -5,8 +5,8 @@ import {
   type FsPullRequest,
   type FsPullRequestLookup,
   type FsScopedDiffResponse,
-  type GitRevisionChangesRequest,
-  type GitRevisionChangesResponse,
+  type FsGitRevisionRequest,
+  type FsGitRevisionResponse,
   type GitScopedDiffOptions,
   type GitStatusOptions,
   IGitService,
@@ -48,7 +48,7 @@ export class ProjectGitService implements IProjectGitService {
     return this.git.current!.diff(cwd, relPath, absPath);
   }
 
-  revisionChangesAt(cwd: string, req: GitRevisionChangesRequest): Promise<GitRevisionChangesResponse> {
+  revisionChangesAt(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse> {
     const git = this.git.current!;
     if (git.revisionChanges === undefined) {
       throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git revision queries are unavailable at ${cwd}`, {

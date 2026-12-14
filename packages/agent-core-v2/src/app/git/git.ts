@@ -67,11 +67,11 @@ export interface GitLineStats {
 
 export interface GitFileChange {
   path: string;
-  indexStatus: GitFileStatusCode;
-  worktreeStatus: GitFileStatusCode;
-  renamedFrom?: string;
-  stagedStats?: GitLineStats;
-  unstagedStats?: GitLineStats;
+  index_status: GitFileStatusCode;
+  worktree_status: GitFileStatusCode;
+  renamed_from?: string;
+  staged_stats?: GitLineStats;
+  unstaged_stats?: GitLineStats;
 }
 
 export interface GitRepoOperation {
@@ -83,7 +83,7 @@ export interface GitRepoOperation {
 
 export interface GitCommitSummary {
   sha: string;
-  shortSha: string;
+  short_sha: string;
   parents: string[];
   author: string;
   email: string;
@@ -95,14 +95,14 @@ export interface GitCommitSummary {
 
 export interface GitRefSummary {
   name: string;
-  fullName: string;
+  full_name: string;
   kind: 'local' | 'remote';
   sha: string;
   upstream?: string;
-  isHead?: boolean;
+  is_head?: boolean;
 }
 
-export interface GitRevisionChangesRequest {
+export interface FsGitRevisionRequest {
   scope: 'commit' | 'branch';
   ref?: string;
   base?: string;
@@ -110,12 +110,12 @@ export interface GitRevisionChangesRequest {
   scopeToCwd?: boolean;
 }
 
-export interface GitRevisionChangesResponse {
+export interface FsGitRevisionResponse {
   files: GitFileChange[];
   additions: number;
   deletions: number;
   commit?: GitCommitSummary;
-  mergeBase?: string;
+  merge_base?: string;
   base?: string;
 }
 
@@ -161,7 +161,7 @@ export interface FsGitStatusResponse {
   operation?: GitRepoOperation | null;
   commits?: GitCommitSummary[];
   refs?: GitRefSummary[];
-  defaultBranch?: string;
+  default_branch?: string;
 }
 
 export interface FsBatchError {
@@ -208,7 +208,7 @@ export interface IGitService {
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
   pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
-  revisionChanges?(cwd: string, req: GitRevisionChangesRequest): Promise<GitRevisionChangesResponse>;
+  revisionChanges?(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse>;
   scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse>;
   findWorkTree(cwd: string): Promise<GitWorkTree | null>;
 }
