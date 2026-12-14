@@ -20,6 +20,7 @@ function onConfirm(): void {
     :cancel-label="current.cancelLabel"
     :variant="current.variant"
     :initial-focus="current.initialFocus"
+    :hide-cancel="current.hideCancel"
     :checkbox-label="current.checkbox?.label"
     :checked="current.checkbox?.checked"
     :loading="busy"

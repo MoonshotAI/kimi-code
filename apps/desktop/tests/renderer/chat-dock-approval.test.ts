@@ -80,6 +80,42 @@ afterEach(() => {
 });
 
 describe('ChatDock pending approvals', () => {
+  it('shows the requesting subagent beside its complete command and approves that request', async () => {
+    const command = 'echo audited > audit.txt';
+    const decisions = vi.fn();
+    app = createApp({
+      render: () => h(ChatDock, {
+        dockPanel: null,
+        bashTasks: [],
+        subagentTasks: [],
+        bashRunning: 0,
+        subagentRunning: 0,
+        todoDoneCount: 0,
+        hasDockWork: false,
+        todos: [],
+        pendingApproval: {
+          approvalId: 'audit-approval',
+          agentName: 'Audit files',
+          block: { kind: 'shell', command },
+        },
+        onApproval: decisions,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.provide(panelApiKey, undefined);
+    app.mount(host);
+    await nextTick();
+
+    expect(host.textContent).toContain('Run command?');
+    expect(host.textContent).toContain('sub agent · Audit files');
+    expect(host.textContent).toContain(`$ ${command}`);
+    const approve = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Approve') && !item.textContent.includes('session'))!;
+    approve.click();
+    await nextTick();
+    expect(decisions).toHaveBeenCalledExactlyOnceWith('audit-approval', { decision: 'approved' });
+  });
+
   it('keeps an open feedback form across a reset and re-add, and a resolved approval stays gone', async () => {
     const current = ref<ReturnType<typeof approval> | undefined>(approval('approval-1'));
     const decisions: unknown[][] = [];

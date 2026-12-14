@@ -6,7 +6,6 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { TOWER_FLAG_ID, TOWER_WORKER_PROFILE } from './tower';
 import { ITowerRateLimitService } from './towerRateLimit';
@@ -37,7 +36,7 @@ export class TowerFeature extends Feature {
       assembledFlagServices.delete(flags);
     });
     this.contributeService(LifecycleScope.App, ITowerRateLimitService, TowerRateLimitService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeService(LifecycleScope.Agent, ITowerExecTool, TowerExecTool, {
       activation: ScopeActivation.OnDemand,
@@ -65,5 +64,3 @@ export function isTowerFeatureAssembled(flags: IFlagService): boolean {
 export function _setTowerFeatureAssembledForTests(value: boolean | undefined): void {
   assembledOverrideForTests = value;
 }
-
-registerFeature(TowerFeature);

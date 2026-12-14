@@ -18,6 +18,7 @@ export {
   MOCK_PROVIDER,
   modelProviderOptionServices,
   modelProviderServices,
+  openTestAgent,
   permissionModeServices,
   permissionRulesServices,
   sessionService,

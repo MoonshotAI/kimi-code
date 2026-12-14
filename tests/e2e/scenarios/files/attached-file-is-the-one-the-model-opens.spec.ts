@@ -35,10 +35,10 @@ scenario(
     await product.expectReply('Yes, two steps.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
-    expect(requests[0]?.firstUserText).toContain('What does this checklist ask for?');
-    expect(attachedPath(requests[0]?.firstUserText ?? '')).toBeDefined();
-    expect(requests[1]?.texts('tool').join('\n')).toContain('bump the version, then tag the commit.');
-    expect(attachedPath(requests[2]?.firstUserText ?? '')).toBe(attachedPath(requests[0]?.firstUserText ?? ''));
+    expect(requests, '读取附件并追问各请求一次，重启不重发').toHaveLength(3);
+    expect(requests[0]?.firstUserText, '附件随用户的问题一起发给模型').toContain('What does this checklist ask for?');
+    expect(attachedPath(requests[0]?.firstUserText ?? ''), '模型收到可以打开附件的位置').toBeDefined();
+    expect(requests[1]?.texts('tool').join('\n'), '模型按附件位置读到正确的文件内容').toContain('bump the version, then tag the commit.');
+    expect(attachedPath(requests[2]?.firstUserText ?? ''), '重启后模型收到的附件位置保持不变').toBe(attachedPath(requests[0]?.firstUserText ?? ''));
   },
 );

@@ -2,7 +2,7 @@ import {
   KimiOAuthToolkit,
   type TokenInfo,
   type TokenStorage,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type { ManagedAccountProfileResult } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 

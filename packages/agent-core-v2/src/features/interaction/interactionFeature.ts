@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { IAskUserQuestionTool } from './tools/ask-user-question/ask-user-question';
 import { AskUserQuestionTool } from './tools/ask-user-question/askUserQuestionTool';
@@ -15,5 +14,3 @@ export class InteractionFeature extends Feature {
     });
   }
 }
-
-registerFeature(InteractionFeature);

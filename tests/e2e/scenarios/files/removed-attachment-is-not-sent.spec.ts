@@ -33,20 +33,20 @@ scenario(
     await product.addAttachment('shots/red.png');
     await product.addAttachment('shots/blue.png');
     await product.removeAttachment('shots/red.png');
-    expect(model.requests('main')).toHaveLength(0);
+    expect(model.requests('main'), '前提：增删附件尚未向模型发送消息').toHaveLength(0);
     await product.send('Which colour is this picture?');
     await product.waitIdle();
     await product.expectReply('The picture is blue.');
     const [first] = model.requests('main');
-    expect(first?.userTextsSinceReply.join('\n')).toContain('Which colour is this picture?');
-    expect(picturesIn(model, first)).toEqual(['blue.png']);
+    expect(first?.userTextsSinceReply.join('\n'), '保留的图片随用户的问题一起发给模型').toContain('Which colour is this picture?');
+    expect(picturesIn(model, first), '模型只收到保留的蓝图，没有已移除的红图').toEqual(['blue.png']);
 
     await product.restart();
     await product.send('What colour was the picture?');
     await product.waitIdle();
     await product.expectReply('It was blue.');
     const requests = model.requests('main');
-    expect(requests).toHaveLength(2);
-    expect(picturesIn(model, requests[1])).toEqual(['blue.png']);
+    expect(requests, '附图与追问各请求模型一次，重启不重发').toHaveLength(2);
+    expect(picturesIn(model, requests[1]), '重启后历史仍只有蓝图，不带已移除的红图').toEqual(['blue.png']);
   },
 );

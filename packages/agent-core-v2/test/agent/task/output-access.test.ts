@@ -1,12 +1,15 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'pathe';
+import { dirname, join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IReadTool } from '#/agent/tools/os/read/read';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { LegacyExecutableToolAdapter } from '#/tool/executor/legacy-adapter';
+import { ExternalFileBody } from '#/tool/executor/output-store';
 import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
 import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
 import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
@@ -22,7 +25,7 @@ import {
   taskHistoryRecords,
   type TaskChannel,
 } from './stubs';
-import { agentService, taskServices, createTestAgent, homeDirServices, hostEnvironmentServices } from '../../harness';
+import { agentService, homeDirServices, hostEnvironmentServices, openTestAgent, taskServices } from '../../harness';
 import { hostPathClass } from '../../mcpCore/stubs';
 import { executeTool, type TestExecutableToolContext } from '../../tools/fixtures/execute-tool';
 
@@ -119,7 +122,7 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
       appendText: async () => { throw new Error('remote offline'); },
     });
     const environment = stubPlanEnvironment({ fs: remoteFs, tempDir: '/remote/tmp' });
-    const remoteCtx = createTestAgent([
+    const remoteCtx = await openTestAgent([
       homeDirServices(join(sessionDir, 'remote-home')),
       hostEnvironmentServices(join(sessionDir, 'remote-home'), hostPathClass),
       taskServices(),
@@ -339,4 +342,108 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     expect(await manager.readOutput(taskId, 4)).toBe(`${emoji}cc`);
     await manager.wait(taskId);
   });
+
+  it('readOutput reads a bounded async tail window for a live external-file task', async () => {
+    const emoji = String.fromCodePoint(0x1f600);
+    const payload = `HEAD\n${'x'.repeat(2 * 1024 * 1024)}${'世界'.repeat(1500)}${emoji}cc`;
+    const live = await startExternalFileTask(fixture, payload);
+    const previewSpy = vi.spyOn(ExternalFileBody.prototype, 'preview');
+    const probe = await open(live.logPath, 'r');
+    const proto = Object.getPrototypeOf(probe) as { read: (...args: unknown[]) => Promise<unknown> };
+    await probe.close();
+    const readSpy = vi.spyOn(proto, 'read');
+    try {
+      expect(await manager.readOutput(live.taskId, 2)).toBe('cc');
+      expect(await manager.readOutput(live.taskId, 3)).toBe('cc');
+      expect(await manager.readOutput(live.taskId, 4)).toBe(`${emoji}cc`);
+      expect(await manager.readOutput(live.taskId, 100)).toBe(`${'世界'.repeat(48)}${emoji}cc`);
+      expect(await manager.readOutput(live.taskId, 101)).toBe(`界${'世界'.repeat(48)}${emoji}cc`);
+      expect(previewSpy).not.toHaveBeenCalled();
+      const lengths = readSpy.mock.calls.map((call) => Number(call[2]));
+      expect(lengths.length).toBeGreaterThan(0);
+      expect(Math.max(...lengths)).toBeLessThanOrEqual(101 * 3 + 3);
+    } finally {
+      previewSpy.mockRestore();
+      readSpy.mockRestore();
+      live.release();
+      await manager.wait(live.taskId);
+    }
+  });
+
+  it('readOutput reads persisted output for a foreground task whose handler was released', async () => {
+    const output = 'foreground-only output 世界😀\n';
+    const taskId = await registerProcess(fixture.channel, output, 'foreground');
+    await manager.wait(taskId);
+    fixture.channel.toolExecutor.release(taskId);
+
+    expect(manager.getTask(taskId)).toBeUndefined();
+    expect(await manager.readOutput(taskId, 4)).toBe('界😀\n');
+    expect(await manager.readOutput(taskId)).toBe(output);
+    const tail = await manager.readOutputTail(taskId, 64);
+    expect(Buffer.from(tail.data).toString('utf8')).toBe(output);
+  });
+
+  it('readOutput without a positive tail reads a live external-file task asynchronously', async () => {
+    const payload = 'alpha\nbeta 世界😀\n';
+    const live = await startExternalFileTask(fixture, payload);
+    const previewSpy = vi.spyOn(ExternalFileBody.prototype, 'preview');
+    const probe = await open(live.logPath, 'r');
+    const proto = Object.getPrototypeOf(probe) as { read: (...args: unknown[]) => Promise<unknown> };
+    await probe.close();
+    const readSpy = vi.spyOn(proto, 'read');
+    try {
+      expect(await manager.readOutput(live.taskId)).toBe(payload);
+      expect(await manager.readOutput(live.taskId, 0)).toBe(payload);
+      expect(previewSpy).not.toHaveBeenCalled();
+      expect(readSpy).toHaveBeenCalled();
+    } finally {
+      previewSpy.mockRestore();
+      readSpy.mockRestore();
+      live.release();
+      await manager.wait(live.taskId);
+    }
+  });
 });
+
+async function startExternalFileTask(
+  fixture: TaskServiceFixture,
+  payload: string,
+): Promise<{ readonly taskId: string; readonly logPath: string; readonly release: () => void }> {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let markReady!: (taskId: string) => void;
+  const ready = new Promise<string>((resolve) => { markReady = resolve; });
+  const toolCallId = `external-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const tool = new LegacyExecutableToolAdapter({
+    name: 'ExternalFileTask',
+    description: 'External file task',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    resolveExecution: () => ({
+      approvalRule: 'ExternalFileTask',
+      stopping: () => release(),
+      execute: async (ctx) => {
+        ctx.useOutputFile?.();
+        ctx.set?.({
+          task: { kind: 'question', description: 'external file', questionCount: 1, toolCallId: ctx.toolCallId },
+        });
+        const logPath = fixture.persistence.taskOutputPhysicalPath(ctx.taskId!);
+        mkdirSync(dirname(logPath), { recursive: true });
+        writeFileSync(logPath, payload);
+        ctx.detach?.('detached');
+        markReady(ctx.taskId!);
+        await gate;
+        return { output: '' };
+      },
+    }),
+  });
+  fixture.channel.raw.addExecute(tool);
+  const handler = fixture.channel.raw.execute({
+    type: 'function',
+    id: toolCallId,
+    name: 'ExternalFileTask',
+    arguments: '{}',
+  }, { origin: 'loop', turnId: 0 });
+  fixture.channel.handlers.set(handler.taskId, handler);
+  const taskId = await ready;
+  return { taskId, logPath: fixture.persistence.taskOutputPhysicalPath(taskId), release };
+}

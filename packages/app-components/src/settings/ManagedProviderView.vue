@@ -89,7 +89,7 @@ function formatContext(size: string): string {
         </div>
       </div>
       <div class="mpv-actions">
-        <Button variant="secondary" size="sm" :disabled="refreshing" @click="refreshModels">
+        <Button variant="secondary" :disabled="refreshing" @click="refreshModels">
           <Icon name="refresh" size="sm" />
           {{ t('providers.refreshModels') }}
         </Button>
@@ -107,7 +107,7 @@ function formatContext(size: string): string {
             {{ t('providers.managedLoginTitle') }}
             <span class="mpv-hint">{{ t('providers.managedLoginHint') }}</span>
           </span>
-          <Button variant="primary" size="sm" @click="emit('login')">
+          <Button variant="primary" @click="emit('login')">
             {{ t('providers.loginAction') }}
           </Button>
         </div>

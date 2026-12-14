@@ -1,5 +1,3 @@
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IConfigService } from '#/app/config/config';
 
 import { assertValidSubagentModelConfig } from './configSection';
@@ -18,11 +16,3 @@ export class SessionSubagentModelsValidationService
     assertValidSubagentModelConfig(config, modelCatalog);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionSubagentModelsValidationService,
-  SessionSubagentModelsValidationService,
-  ScopeActivation.OnScopeCreated,
-  'subagent',
-);

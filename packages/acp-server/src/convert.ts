@@ -1,6 +1,6 @@
 import type { ContentBlock, McpServer, ToolCallContent } from '@agentclientprotocol/sdk';
 import {
-  buildImageCompressionCaption,
+  buildCompressedImageCaption,
   compressBase64ForModel,
   type ContentPart,
   type McpServerConfig,
@@ -67,8 +67,8 @@ export async function compressPromptImageParts(
   parts: readonly ContentPart[],
   options: {
     readonly originalsDir?: string | undefined;
-    readonly maxImageEdgePx?: number | undefined;
-  } = {},
+    readonly maxImageEdgePx: number;
+  },
 ): Promise<ContentPart[]> {
   const out: ContentPart[] = [];
   for (const part of parts) {
@@ -86,21 +86,7 @@ export async function compressPromptImageParts(
           );
           out.push({
             type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: result.originalWidth,
-                height: result.originalHeight,
-                byteLength: result.originalByteLength,
-                mimeType: parsed.mimeType,
-              },
-              final: {
-                width: result.width,
-                height: result.height,
-                byteLength: result.finalByteLength,
-                mimeType: result.mimeType,
-              },
-              originalPath,
-            }),
+            text: buildCompressedImageCaption(result, parsed.mimeType, originalPath),
           });
           out.push({
             type: 'image_url',

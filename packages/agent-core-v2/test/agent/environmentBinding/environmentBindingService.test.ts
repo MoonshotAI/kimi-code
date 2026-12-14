@@ -135,10 +135,6 @@ function environment(
   return fakeEnvironment(environmentId, generation, { status, capabilities, host });
 }
 
-interface RestoreHook {
-  (ctx: unknown, next: () => Promise<void>): Promise<void>;
-}
-
 function setup(options: {
   agentId?: string;
   sessionCwd?: string;
@@ -159,20 +155,16 @@ function setup(options: {
     cwd: options.sessionCwd ?? '/workspace',
   });
   const dispatched: EnvironmentSetBinding[] = [];
-  const restoreHooks = new Map<string, RestoreHook>();
+  const restoreTasks = new Map<string, () => void | Promise<void>>();
   const dispatcher = {
     _serviceBrand: undefined,
     dispatch: (event: EnvironmentSetBinding) => {
       dispatched.push(event);
       return Promise.resolve();
     },
-    hooks: {
-      onDidRestore: {
-        register: (id: string, hook: RestoreHook) => {
-          restoreHooks.set(id, hook);
-          return { dispose: () => {} };
-        },
-      },
+    afterRestore: (id: string, task: () => void | Promise<void>) => {
+      restoreTasks.set(id, task);
+      return { dispose: () => {} };
     },
   } as unknown as IEventDispatcher;
   const workDirWrites: string[] = [];
@@ -244,7 +236,7 @@ function setup(options: {
     remote,
     localRegistration,
     dispatched,
-    restoreHooks,
+    restoreTasks,
     workDirWrites,
     publishBus,
     published,
@@ -261,7 +253,7 @@ describe('AgentEnvironmentBindingService', () => {
     const restored = setup({ seedBinding: { environmentId: 'acp:example', cwd } });
     restored.registry.register(environment('acp:example', 'acp-one', 'ready', ['process'], { ...LOCAL_HOST, pathClass: 'win32' }));
     restored.state.set(environmentBindingKey, { environmentId: 'acp:example', cwd });
-    await restored.restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restored.restoreTasks.get('agent-environment-binding')?.();
     expect(restored.binding.current).toEqual({ environmentId: 'acp:example', cwd });
     expect(restored.workDirWrites).toEqual([cwd]);
     restored.agentEnvironment.acquire().dispose();
@@ -317,7 +309,7 @@ describe('AgentEnvironmentBindingService', () => {
   });
 
   it('pushes the effective workDir to the session context for the main agent', async () => {
-    const { binding, workDirWrites, restoreHooks } = setup();
+    const { binding, workDirWrites, restoreTasks } = setup();
 
     binding.bind('remote', '/remote/work');
     expect(workDirWrites).toEqual(['/remote/work']);
@@ -326,7 +318,7 @@ describe('AgentEnvironmentBindingService', () => {
     expect(workDirWrites).toEqual(['/remote/work', '/workspace']);
 
     workDirWrites.length = 0;
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
     expect(workDirWrites).toEqual(['/workspace']);
   });
 
@@ -339,29 +331,29 @@ describe('AgentEnvironmentBindingService', () => {
 
 describe('AgentEnvironmentBindingService environment reminder', () => {
   it('emits no reminder for a local create-seed on a fresh session restore', async () => {
-    const { restoreHooks, reminders } = setup();
+    const { restoreTasks, reminders } = setup();
 
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
 
     expect(reminders).toHaveLength(0);
   });
 
   it('emits the seed binding environment for a remote create-seed on a fresh session restore', async () => {
-    const { restoreHooks, reminders } = setup({
+    const { restoreTasks, reminders } = setup({
       seedBinding: { environmentId: 'remote', cwd: '/remote/work' },
     });
 
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
 
     expect(reminders).toHaveLength(1);
     expect(reminders[0]!.content).toBe(reminderText('remote', REMOTE_HOST, '/remote/work'));
   });
 
   it('emits no reminder when the binding is restored from a replayed op', async () => {
-    const { state, restoreHooks, reminders } = setup();
+    const { state, restoreTasks, reminders } = setup();
     state.set(environmentBindingKey, { environmentId: 'remote', cwd: '/remote/work' });
 
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
 
     expect(reminders).toHaveLength(0);
   });
@@ -647,10 +639,10 @@ describe('AgentEnvironmentService on-demand connect', () => {
   }
 
   it('connects a restored disconnected environment on the first acquireWhenReady and keeps serving the turn', async () => {
-    const { registry, state, restoreHooks, agentEnvironment, publishBus } = setup();
+    const { registry, state, restoreTasks, agentEnvironment, publishBus } = setup();
     const { calls } = connectSwappingEnvironment(registry, 'remote-x');
     state.set(environmentBindingKey, { environmentId: 'remote-x', cwd: '/remote/x' });
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
     publishBus('turn.started', { agentId: 'main' });
 
     expect(calls).toEqual([]);
@@ -667,10 +659,10 @@ describe('AgentEnvironmentService on-demand connect', () => {
   });
 
   it('propagates a failed on-demand connect and retries on the next call', async () => {
-    const { registry, state, restoreHooks, agentEnvironment } = setup();
+    const { registry, state, restoreTasks, agentEnvironment } = setup();
     const { calls } = connectSwappingEnvironment(registry, 'remote-x', { failFirst: true });
     state.set(environmentBindingKey, { environmentId: 'remote-x', cwd: '/remote/x' });
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
 
     await expect(agentEnvironment.acquireWhenReady(['fs'])).rejects.toThrow('connect failed');
 

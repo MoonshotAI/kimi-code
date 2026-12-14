@@ -2,6 +2,7 @@ export { TestkitError, WaitTimeoutError } from '#/errors';
 export { startBrowserSite, type BrowserSite } from '#/fixtures/browser-site';
 export {
   kimiConfigToml,
+  type KimiConfigFileFormat,
   mergeKimiConfig,
   writeKimiConfig,
   type KimiConfig,
@@ -9,7 +10,8 @@ export {
   type ProviderConfig,
   type TomlValue,
 } from '#/fixtures/config';
-export { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs, type KimiCliBuild } from '#/fixtures/cli';
+export { CLI_BUILD_ENV, CLI_ENTRY_ENV, installedKimiCliEntry, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs, type KimiCliBuild } from '#/fixtures/cli';
+export { installKimiCliSession, type KimiCliSession } from '#/fixtures/kimi-cli';
 export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type TestEnvOptions } from '#/fixtures/env';
 export {
   bashPathOf,
@@ -34,7 +36,17 @@ export {
   type GoldenOptions,
   type JsonDifference,
 } from '#/fixtures/golden';
-export { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, removeDirectory, UNUSUAL_PATH_PART, type ProductRecord, type TestHome } from '#/fixtures/home';
+export {
+  createTestHome,
+  osHomeEnv,
+  PRODUCT_RECORD_MAX_BYTES,
+  productRecords,
+  removeDirectory,
+  shortPathOf,
+  UNUSUAL_PATH_PART,
+  type ProductRecord,
+  type TestHome,
+} from '#/fixtures/home';
 export {
   FAKE_MCP_SERVER,
   fakeMcpServer,
@@ -63,6 +75,7 @@ export {
   type FakeMcpHttpServer,
   type FakeMcpHttpServerOptions,
 } from '#/fixtures/mcp-http';
+export { FAKE_MCP_OAUTH_APPROVE, FAKE_MCP_OAUTH_PATHS, type FakeMcpOAuthLog } from '#/fixtures/mcp-oauth';
 export { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 export {
   installNetworkGuard,
@@ -82,7 +95,47 @@ export {
   type ProcessExit,
   type StartTestProcessOptions,
 } from '#/fixtures/process';
+export {
+  childProcessTree,
+  describeProcess,
+  listProcesses,
+  processesLeftBehind,
+  processTree,
+  stopLeftoverProcesses,
+  stopProcesses,
+  trackProcesses,
+  type LeftoverOptions,
+  type ProcessEntry,
+} from '#/fixtures/process-tree';
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
+export {
+  corpusDirectory,
+  corpusProblems,
+  installCorpus,
+  installedCorpusPath,
+  installNewerReleaseSession,
+  installedCorpusText,
+  latestRichCorpus,
+  recipeOf,
+  releasedCorpora,
+  releasedCorpus,
+  NEWER_RELEASE_SESSION_PROBLEM,
+  RELEASED_ANSWER,
+  RELEASED_PACKAGE,
+  RELEASED_PROMPT,
+  RELEASED_WORKSPACE,
+  RICH_CONTINUE_ANSWER,
+  RICH_CONTINUE_PROMPT,
+  RICH_FINAL_ANSWER,
+  RICH_FIRST_PROMPT,
+  sha256,
+  templateOf,
+  type CapturedPaths,
+  type CorpusManifest,
+  type CorpusRecipe,
+  type NewerReleaseSession,
+  type ReleasedCorpus,
+} from '#/fixtures/released-corpus';
 export { repoPath } from '#/fixtures/repo';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';

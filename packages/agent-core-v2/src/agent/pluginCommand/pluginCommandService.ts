@@ -1,7 +1,4 @@
 import { randomUUID } from 'node:crypto';
-
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IEventService } from '#/app/event/event';
 import { ErrorCodes, Error2 } from '#/errors';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -96,11 +93,3 @@ function promptMetadataTextFromPluginCommand(
     args === undefined || args.length === 0 ? command : `${command} ${args}`,
   );
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPluginCommandService,
-  AgentPluginCommandService,
-  ScopeActivation.OnScopeCreated,
-  'pluginCommand',
-);

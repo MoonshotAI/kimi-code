@@ -20,15 +20,15 @@ scenario(
     await product.send(first);
     await product.waitIdle();
     await product.compact();
-    expect(model.requests('compaction')).toHaveLength(1);
+    expect(model.requests('compaction'), '手动压缩只发起一次摘要请求').toHaveLength(1);
     await product.restart();
 
     await product.send(next);
     await product.waitIdle();
     await product.expectReply(nextReply);
     const request = model.requests('main').at(-1);
-    expect(request?.texts('assistant').some((text) => text.includes(firstReply))).toBe(false);
-    expect(request?.texts('user').some((text) => text.includes(summary))).toBe(true);
-    expect(request?.userTextsSinceReply.at(-1)).toBe(next);
+    expect(request?.texts('assistant').some((text) => text.includes(firstReply)), '压缩后重启，模型不再收到压缩前的回复').toBe(false);
+    expect(request?.texts('user').some((text) => text.includes(summary)), '压缩后重启，模型从摘要接着对话').toBe(true);
+    expect(request?.userTextsSinceReply.at(-1), '压缩后重启，新问题原样交给模型').toBe(next);
   },
 );
