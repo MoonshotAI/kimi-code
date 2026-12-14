@@ -4,21 +4,22 @@ import type { ToolInfo } from '#/tool/toolContract';
 
 import { REMOVED_TOWER_TOOL_API, TOWER_EXEC_TOOL_NAME } from './tower';
 
-const EMPTY_PARAMETERS: Record<string, unknown> = { type: 'object', properties: {} };
+export type TowerToolDescription = Tool & { readonly parameters: Record<string, unknown> };
 
 export function isLegacyTowerToolName(name: string): boolean {
   return Object.hasOwn(REMOVED_TOWER_TOOL_API, name);
 }
 
-export function toTowerToolDescription(info: ToolInfo): Tool {
-  const parameters = structuredClone(info.parameters ?? EMPTY_PARAMETERS);
+export function toTowerToolDescription(info: ToolInfo): TowerToolDescription {
+  const parameters = structuredClone(info.parameters ?? {});
   return {
     name: info.name,
     description: info.description,
-    parameters:
-      parameters['type'] === undefined
-        ? { ...parameters, type: 'object', properties: parameters['properties'] ?? {} }
-        : parameters,
+    parameters: {
+      ...parameters,
+      type: parameters['type'] ?? 'object',
+      properties: parameters['properties'] ?? {},
+    },
     ...(info.disclosure === 'deferred' ? { deferred: true as const } : {}),
   };
 }
@@ -26,8 +27,7 @@ export function toTowerToolDescription(info: ToolInfo): Tool {
 export function migrateTowerToolNames(names: readonly string[] | undefined): readonly string[] | undefined {
   if (names === undefined || names.includes(TOWER_EXEC_TOOL_NAME)) return undefined;
   const index = names.findIndex(isLegacyTowerToolName);
-  if (index < 0) return undefined;
-  return [...names.slice(0, index), TOWER_EXEC_TOOL_NAME, ...names.slice(index)];
+  return index < 0 ? undefined : [...names.slice(0, index), TOWER_EXEC_TOOL_NAME, ...names.slice(index)];
 }
 
 export function reconcileTowerBaselineTools(
@@ -35,23 +35,8 @@ export function reconcileTowerBaselineTools(
   towerExec: Tool,
 ): readonly Tool[] | undefined {
   if (settled === undefined) return undefined;
-  const hasLegacy = settled.some((tool) => isLegacyTowerToolName(tool.name));
-  const hasExec = settled.some((tool) => tool.name === TOWER_EXEC_TOOL_NAME);
-  if (!hasLegacy && hasExec) return undefined;
-  if (!hasLegacy) {
-    return [...settled, towerExec].toSorted((a, b) => a.name.localeCompare(b.name));
-  }
-  let inserted = false;
-  const reconciled: Tool[] = [];
-  for (const tool of settled) {
-    if (isLegacyTowerToolName(tool.name)) {
-      if (!inserted && !hasExec) {
-        reconciled.push(towerExec);
-        inserted = true;
-      }
-    } else {
-      reconciled.push(tool);
-    }
-  }
-  return reconciled;
+  const kept = settled.filter((tool) => !isLegacyTowerToolName(tool.name));
+  const hasExec = kept.some((tool) => tool.name === TOWER_EXEC_TOOL_NAME);
+  if (hasExec && kept.length === settled.length) return undefined;
+  return (hasExec ? kept : [...kept, towerExec]).toSorted((a, b) => a.name.localeCompare(b.name));
 }

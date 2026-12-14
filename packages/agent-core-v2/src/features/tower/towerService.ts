@@ -1300,39 +1300,20 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const reconciled = reconcileTowerBaselineTools(this.loop.settledTools(), execDescription);
     if (reconciled !== undefined) {
       this.loop.loop.seedProfile({ ...this.loop.loop.state.profile, tools: [...reconciled] });
-      await this.dispatcher.dispatch(
-        new ToolsSettled({
-          agentId: this.agentCtx.agentId,
-          tools: reconciled.map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.parameters,
-            ...(tool.deferred === true ? { deferred: true as const } : {}),
-          })),
-        }),
-      );
+      await this.dispatcher.dispatch(new ToolsSettled({ agentId: this.agentCtx.agentId, tools: reconciled }));
     }
     const selectState = this.agentState.get(toolSelectKey);
-    if (selectState.initial !== undefined) {
-      const removed = selectState.current.filter((tool) => isLegacyTowerToolName(tool.name));
-      const hasExec = selectState.current.some((tool) => tool.name === TOWER_EXEC_TOOL_NAME);
-      if (removed.length > 0 || !hasExec) {
-        await this.dispatcher.dispatch(
-          new ToolSelectToolsChanged({
-            agentId: this.agentCtx.agentId,
-            added: hasExec
-              ? []
-              : [{
-                  ...execDescription,
-                  parameters: execDescription.parameters ?? { type: 'object', properties: {} },
-                  source: info.source,
-                  origin: 'initial',
-                }],
-            removed,
-          }),
-        );
-      }
-    }
+    if (selectState.initial === undefined) return;
+    const removed = selectState.current.filter((tool) => isLegacyTowerToolName(tool.name));
+    const hasExec = selectState.current.some((tool) => tool.name === TOWER_EXEC_TOOL_NAME);
+    if (removed.length === 0 && hasExec) return;
+    await this.dispatcher.dispatch(
+      new ToolSelectToolsChanged({
+        agentId: this.agentCtx.agentId,
+        added: hasExec ? [] : [{ ...execDescription, source: info.source, origin: 'initial' }],
+        removed,
+      }),
+    );
   }
 
   private restoreTowerTools(): void {

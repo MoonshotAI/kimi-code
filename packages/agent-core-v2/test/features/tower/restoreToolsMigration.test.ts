@@ -45,10 +45,10 @@ describe('reconcileTowerBaselineTools', () => {
     expect(reconcileTowerBaselineTools([tool('Read'), TOWER_EXEC], TOWER_EXEC)).toBeUndefined();
   });
 
-  it('replaces legacy tower tools in place with TowerExec', () => {
+  it('replaces legacy tower tools with TowerExec in sorted baseline order', () => {
     expect(
       reconcileTowerBaselineTools([tool('Read'), tool('TowerInit'), tool('TowerSpawn'), tool('mcp__x')], TOWER_EXEC),
-    ).toEqual([tool('Read'), TOWER_EXEC, tool('mcp__x')]);
+    ).toEqual([tool('mcp__x'), tool('Read'), TOWER_EXEC]);
   });
 
   it('drops legacy tower tools when TowerExec is already present', () => {
