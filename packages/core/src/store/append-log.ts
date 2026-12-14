@@ -62,7 +62,12 @@ export type AppendLogEvent = (
 export interface AppendLogStoreOptions {
   readonly logger?: Pick<LogImpl, 'warn'>;
   readonly createStorageError?: StorageErrorFactory;
-  readonly createCorruptedError?: (scope: string, key: string, lineNumber: number, cause: unknown) => StorageError;
+  readonly createCorruptedError?: (
+    scope: string,
+    key: string,
+    lineNumber: number,
+    cause: unknown,
+  ) => StorageError;
   readonly onUnexpectedError?: (error: unknown) => void;
 }
 
@@ -109,7 +114,9 @@ interface LogState {
   failureWarned: boolean;
   stuckWatch: NodeJS.Timeout | undefined;
   cutoverEpoch: number;
+  committedRewriteEpoch: number;
   readEpoch: number;
+  lastCompletedReadSeq: number;
   appendedBytes: number;
   refCount: number;
   retired: boolean;
@@ -132,7 +139,12 @@ export class AppendLogStore {
   private readonly listeners = new Set<ListenerEntry>();
   private readonly logger: Pick<LogImpl, 'warn'>;
   private readonly createStorageError: StorageErrorFactory;
-  private readonly createCorruptedError: (scope: string, key: string, lineNumber: number, cause: unknown) => StorageError;
+  private readonly createCorruptedError: (
+    scope: string,
+    key: string,
+    lineNumber: number,
+    cause: unknown,
+  ) => StorageError;
   private readonly unexpectedError: (error: unknown) => void;
   private disposed = false;
 
@@ -153,9 +165,16 @@ export class AppendLogStore {
     options: AppendLogStoreOptions = {},
   ) {
     this.logger = options.logger ?? log;
-    this.createStorageError = options.createStorageError ?? ((code, message, errorOptions) => new StorageError(code, message, errorOptions));
-    this.createCorruptedError = options.createCorruptedError ?? ((scope, key, lineNumber, cause) => new AppendLogCorruptedError(scope, key, lineNumber, cause));
-    this.unexpectedError = options.onUnexpectedError ?? ((error) => log.error({ err: error }, 'append log listener failed'));
+    this.createStorageError =
+      options.createStorageError ??
+      ((code, message, errorOptions) => new StorageError(code, message, errorOptions));
+    this.createCorruptedError =
+      options.createCorruptedError ??
+      ((scope, key, lineNumber, cause) =>
+        new AppendLogCorruptedError(scope, key, lineNumber, cause));
+    this.unexpectedError =
+      options.onUnexpectedError ??
+      ((error) => log.error({ err: error }, 'append log listener failed'));
   }
 
   dispose(): void {
@@ -183,11 +202,14 @@ export class AppendLogStore {
     state.pending.push(record);
     if (state.storageFailure !== undefined && !state.failureWarned) {
       state.failureWarned = true;
-      this.logger.warn({
-        scope,
-        key,
-        pending: state.pending.length,
-      }, 'append accepted while a storage failure is latched; the record may never reach disk');
+      this.logger.warn(
+        {
+          scope,
+          key,
+          pending: state.pending.length,
+        },
+        'append accepted while a storage failure is latched; the record may never reach disk',
+      );
     }
     if (options?.onError !== undefined && state.onError === undefined) {
       state.onError = options.onError;
@@ -200,8 +222,8 @@ export class AppendLogStore {
     const state = this.state(scope, key);
     const lengthAtStart = this.diskLength(scope, key);
     const appendedAtStart = state.appendedBytes;
-    const cutoverEpochAtStart = state.cutoverEpoch;
-    const readEpoch = ++state.readEpoch;
+    const committedRewriteEpochAtStart = state.committedRewriteEpoch;
+    const readSeq = ++state.readEpoch;
     try {
       const onTruncate = options?.onTruncate;
       const textDecoder = new TextDecoder();
@@ -250,13 +272,15 @@ export class AppendLogStore {
         }
       }
     } finally {
-      const disk = this.diskLength(scope, key);
       if (
-        disk !== undefined &&
-        state.cutoverEpoch === cutoverEpochAtStart &&
-        readEpoch === state.readEpoch
+        state.committedRewriteEpoch === committedRewriteEpochAtStart &&
+        readSeq >= state.lastCompletedReadSeq
       ) {
-        state.knownLength = (lengthAtStart ?? 0) + (state.appendedBytes - appendedAtStart);
+        const disk = this.diskLength(scope, key);
+        if (disk !== undefined) {
+          state.lastCompletedReadSeq = readSeq;
+          state.knownLength = (lengthAtStart ?? 0) + (state.appendedBytes - appendedAtStart);
+        }
       }
     }
   }
@@ -296,10 +320,13 @@ export class AppendLogStore {
       try {
         state.rewriteInFlight = encoded.length;
         await this.storage.write(scope, key, encoded, { atomic: true });
+        state.committedRewriteEpoch++;
         state.rewriteInFlight = undefined;
         state.storageFailure = undefined;
         state.recovery = undefined;
         state.knownLength = encoded.length;
+        state.readEpoch = 0;
+        state.lastCompletedReadSeq = 0;
         return true;
       } catch (error) {
         state.rewriteInFlight = undefined;
@@ -396,7 +423,9 @@ export class AppendLogStore {
         failureWarned: false,
         stuckWatch: undefined,
         cutoverEpoch: 0,
+        committedRewriteEpoch: 0,
         readEpoch: 0,
+        lastCompletedReadSeq: 0,
         appendedBytes: 0,
         refCount: 0,
         retired: false,
@@ -487,12 +516,15 @@ export class AppendLogStore {
       if (stuckMs < STUCK_FLUSH_WARN_MS) return;
       if (Date.now() - lastWarnAt < STUCK_FLUSH_REPEAT_MS) return;
       lastWarnAt = Date.now();
-      this.logger.warn({
-        scope,
-        key,
-        pending: state.pending.length,
-        stuckMs,
-      }, 'append log flush is stuck; records are accumulating in memory');
+      this.logger.warn(
+        {
+          scope,
+          key,
+          pending: state.pending.length,
+          stuckMs,
+        },
+        'append log flush is stuck; records are accumulating in memory',
+      );
     }, STUCK_FLUSH_CHECK_MS);
     state.stuckWatch.unref();
   }
@@ -567,7 +599,9 @@ export class AppendLogStore {
         recovery?.externallyModifiedAtStart ?? this.externallyModified(scope, key);
       try {
         state.inFlightBytes = encoded.length - offset;
-        await this.storage.append(scope, key, encoded.subarray(offset), { durable: true });
+        await this.storage.append(scope, key, encoded.subarray(offset), {
+          durable: true,
+        });
         state.inFlightBytes = 0;
         state.recovery = undefined;
         wrote = true;
@@ -583,7 +617,12 @@ export class AppendLogStore {
           }
           throw state.storageFailure.error;
         }
-        state.recovery = { batch, encoded, baseLength, externallyModifiedAtStart };
+        state.recovery = {
+          batch,
+          encoded,
+          baseLength,
+          externallyModifiedAtStart,
+        };
         throw error;
       }
       if (state.cutoverEpoch !== cutoverEpoch) return wrote;
@@ -592,7 +631,11 @@ export class AppendLogStore {
     return wrote;
   }
 
-  private async recoveryOffset(scope: string, key: string, recovery: AppendRecovery): Promise<number> {
+  private async recoveryOffset(
+    scope: string,
+    key: string,
+    recovery: AppendRecovery,
+  ): Promise<number> {
     const diskLength = (await this.storage.size(scope, key)) ?? 0;
     const suffixLength = diskLength - recovery.baseLength;
     if (suffixLength < 0 || suffixLength > recovery.encoded.length) {

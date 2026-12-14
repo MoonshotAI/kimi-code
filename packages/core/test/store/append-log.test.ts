@@ -1,12 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { mkdtempSync, rmSync, appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { AppendLogCorruptedError, AppendLogStore, type AppendLogTruncation } from '#/store/append-log';
-import { FileStorageService } from '#/store/backend/node';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  AppendLogCorruptedError,
+  AppendLogStore,
+  type AppendLogTruncation,
+} from '#/store/append-log';
 import { InMemoryStorageService } from '#/store/backend/memory';
+import { FileStorageService } from '#/store/backend/node';
 import type { Storage } from '#/store/storage';
 
 const enc = new TextEncoder();
@@ -123,7 +135,9 @@ describe('AppendLogStore', () => {
     releaseAppend();
     expect(await reportedFailure).toBe(failure);
 
-    await expect(record.flush()).rejects.toMatchObject({ code: 'storage.corrupted' });
+    await expect(record.flush()).rejects.toMatchObject({
+      code: 'storage.corrupted',
+    });
     expect(appendAttempts).toBe(1);
     expect(new TextDecoder().decode(await storage.read(SCOPE, KEY))).toBe('unexpected\n');
   });
@@ -232,7 +246,9 @@ describe('AppendLogStore', () => {
   });
 
   it('recovers no-write and partial disk-full failures without releasing owners', async () => {
-    const failure = Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    const failure = Object.assign(new Error('no space left on device'), {
+      code: 'ENOSPC',
+    });
     let reportFailure!: (error: unknown) => void;
     const reportedFailure = new Promise<unknown>((resolve) => {
       reportFailure = resolve;
@@ -420,9 +436,9 @@ describe('AppendLogStore', () => {
     record.append<Rec>(SCOPE, KEY, { n: 2 });
     await appendStarted;
 
-    const rewriteRejected = expect(
-      record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }]),
-    ).rejects.toBe(failure);
+    const rewriteRejected = expect(record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }])).rejects.toBe(
+      failure,
+    );
     releaseAppend();
     await rewriteRejected;
 
@@ -451,9 +467,9 @@ describe('AppendLogStore', () => {
     record.append<Rec>(SCOPE, KEY, { n: 2 });
     await appendStarted;
 
-    const invalid = expect(
-      record.rewrite<unknown>(SCOPE, KEY, [{ n: 9n }]),
-    ).rejects.toBeInstanceOf(TypeError);
+    const invalid = expect(record.rewrite<unknown>(SCOPE, KEY, [{ n: 9n }])).rejects.toBeInstanceOf(
+      TypeError,
+    );
     releaseAppend();
     await invalid;
     await record.flush();
@@ -492,9 +508,7 @@ describe('AppendLogStore', () => {
     record.append<Rec>(SCOPE, KEY, { n: 2 });
     await appendStarted;
 
-    const failedRewrite = expect(
-      record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }]),
-    ).rejects.toBe(failure);
+    const failedRewrite = expect(record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }])).rejects.toBe(failure);
     releaseAppend();
     await failedRewrite;
     await expect(record.flush()).rejects.toBe(failure);
@@ -541,9 +555,11 @@ describe('AppendLogStore', () => {
 
     const closed = record.close();
     let closeSettled = false;
-    void closed.finally(() => {
-      closeSettled = true;
-    }).catch(() => {});
+    void closed
+      .finally(() => {
+        closeSettled = true;
+      })
+      .catch(() => {});
     await Promise.resolve();
     await Promise.resolve();
     expect(closeSettled).toBe(false);
@@ -663,7 +679,11 @@ describe('AppendLogStore', () => {
       expect(error).toBeInstanceOf(AppendLogCorruptedError);
       const corrupted = error as AppendLogCorruptedError;
       expect(corrupted.code).toBe('storage.corrupted');
-      expect(corrupted.details).toEqual({ scope: SCOPE, key: KEY, lineNumber: 2 });
+      expect(corrupted.details).toEqual({
+        scope: SCOPE,
+        key: KEY,
+        lineNumber: 2,
+      });
       expect(corrupted.cause).toBeInstanceOf(SyntaxError);
       return true;
     });
@@ -683,7 +703,10 @@ describe('AppendLogStore', () => {
 
     expect(out).toEqual([{ n: 1 }]);
     expect(truncations).toHaveLength(1);
-    expect(truncations[0]).toMatchObject({ lineNumber: 2, reason: 'corrupted' });
+    expect(truncations[0]).toMatchObject({
+      lineNumber: 2,
+      reason: 'corrupted',
+    });
     expect(truncations[0]!.cause).toBeInstanceOf(AppendLogCorruptedError);
   });
 
@@ -802,7 +825,9 @@ describe('AppendLogStore', () => {
       expect(out[0]?.data.length).toBe(data.length);
       expect(out[0]?.data === data).toBe(true);
       expect(decodeSpy).toHaveBeenCalledTimes(1);
-      expect(decodeSpy).toHaveBeenCalledWith(expect.any(Uint8Array), { stream: true });
+      expect(decodeSpy).toHaveBeenCalledWith(expect.any(Uint8Array), {
+        stream: true,
+      });
       const decoded: unknown = decodeSpy.mock.results[0]?.value;
       expect(typeof decoded === 'string' ? decoded.length : -1).toBe(line.length);
     } finally {
@@ -826,7 +851,10 @@ describe('AppendLogStore', () => {
 
     expect(out).toEqual([{ n: 1 }]);
     expect(truncations).toHaveLength(1);
-    expect(truncations[0]).toMatchObject({ lineNumber: 5, reason: 'corrupted' });
+    expect(truncations[0]).toMatchObject({
+      lineNumber: 5,
+      reason: 'corrupted',
+    });
   });
 
   it('keeps a parseable torn final line without a trailing newline across chunks', async () => {
@@ -887,7 +915,9 @@ describe('AppendLogStore', () => {
     const bom = new Uint8Array([0xef, 0xbb, 0xbf]);
     const line1 = enc.encode(`${JSON.stringify({ n: 1 })}\n`);
     const line2 = enc.encode(`${JSON.stringify({ n: 2 })}\n`);
-    const all = new Uint8Array(bom.byteLength + line1.byteLength + bom.byteLength + line2.byteLength);
+    const all = new Uint8Array(
+      bom.byteLength + line1.byteLength + bom.byteLength + line2.byteLength,
+    );
     all.set(bom, 0);
     all.set(line1, bom.byteLength);
     all.set(bom, bom.byteLength + line1.byteLength);
@@ -905,7 +935,10 @@ describe('AppendLogStore', () => {
 
     expect(out).toEqual([{ n: 1 }]);
     expect(truncations).toHaveLength(1);
-    expect(truncations[0]).toMatchObject({ lineNumber: 2, reason: 'corrupted' });
+    expect(truncations[0]).toMatchObject({
+      lineNumber: 2,
+      reason: 'corrupted',
+    });
   });
 
   it('decodes four-byte UTF-8 characters split across chunks and empty chunks', async () => {
@@ -927,7 +960,11 @@ describe('AppendLogStore', () => {
   });
 
   it('flushes an incomplete UTF-8 sequence before a newline as a replacement character', async () => {
-    const raw = Buffer.concat([enc.encode('{"s":"'), Buffer.from([0xe4, 0xb8]), enc.encode('"}\n')]);
+    const raw = Buffer.concat([
+      enc.encode('{"s":"'),
+      Buffer.from([0xe4, 0xb8]),
+      enc.encode('"}\n'),
+    ]);
     const log = appendLog(chunkedStorage([raw.subarray(0, 7), raw.subarray(7)]));
 
     const out: Array<{ s: string }> = [];
@@ -1049,6 +1086,87 @@ describe('AppendLogStore session lock integration', () => {
     await readAll();
 
     expect(log.externallyModified(SCOPE, KEY)).toBe(true);
+  });
+
+  it('preserves the own append baseline when a suspended reader closes', async () => {
+    log.append(SCOPE, KEY, { n: 1 });
+    await log.flush();
+    await readAll();
+    const reader = log.read<Rec>(SCOPE, KEY)[Symbol.asyncIterator]();
+    await reader.next();
+    log.append(SCOPE, KEY, { n: 2 });
+    await log.flush();
+    expect(log.externallyModified(SCOPE, KEY)).toBe(false);
+    await reader.return?.();
+    expect(log.externallyModified(SCOPE, KEY)).toBe(false);
+  });
+
+  it('preserves reader baseline when a concurrent rewrite fails before writing', async () => {
+    log.append(SCOPE, KEY, { n: 1 });
+    await log.flush();
+    await readAll();
+
+    const reader = log.read<Rec>(SCOPE, KEY)[Symbol.asyncIterator]();
+    await reader.next();
+
+    const originalWrite = storage.write.bind(storage);
+    storage.write = async () => {
+      throw new Error('failed rewrite');
+    };
+
+    await expect(log.rewrite<Rec>(SCOPE, KEY, [{ n: 10 }])).rejects.toThrow('failed rewrite');
+    storage.write = originalWrite;
+
+    await reader.return?.();
+    expect(log.externallyModified(SCOPE, KEY)).toBe(false);
+  });
+
+  it('does not block baseline update when a newer concurrent reader fails final stat', async () => {
+    const path = join(homeDir, SCOPE, KEY);
+    writeFileSync(path, `${JSON.stringify({ n: 1 })}\n`);
+    await readAll();
+    appendFileSync(path, `${JSON.stringify({ n: 2 })}\n`);
+    expect(log.externallyModified(SCOPE, KEY)).toBe(true);
+
+    const originalReadStream = storage.readStream.bind(storage);
+    const originalSizeSync = storage.sizeSync.bind(storage);
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      markFirstStarted = resolve;
+    });
+    let call = 0;
+    storage.readStream = async function* (scope, key, range) {
+      call += 1;
+      if (call === 1) {
+        markFirstStarted();
+        await firstGate;
+      }
+      yield* originalReadStream(scope, key, range);
+    };
+
+    let failSizeSync = false;
+    storage.sizeSync = (scope, key) => {
+      if (failSizeSync) throw new Error('transient stat failure');
+      return originalSizeSync(scope, key);
+    };
+
+    const firstRead = readAll();
+    await firstStarted;
+
+    const reader2 = log.read<Rec>(SCOPE, KEY)[Symbol.asyncIterator]();
+    await reader2.next();
+    failSizeSync = true;
+    await reader2.return?.();
+    failSizeSync = false;
+    expect(log.externallyModified(SCOPE, KEY)).toBe(true);
+
+    releaseFirst();
+    await firstRead;
+    expect(log.externallyModified(SCOPE, KEY)).toBe(false);
   });
 
   it.each([false, true])(
