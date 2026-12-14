@@ -1262,28 +1262,28 @@ export class ProjectFsService implements IProjectFsService {
     }
 
     const revisionReq = req.revision;
-    const revisionPromise = revisionReq === undefined
-      ? undefined
-      : this.git.revisionChangesAt === undefined
-        ? Promise.reject(new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git revision queries are unavailable at ${cwd}`))
-        : this.git.revisionChangesAt(cwd, {
-            scope: revisionReq.scope,
-            ref: revisionReq.ref,
-            base: revisionReq.base,
-            pathFilter: filter,
-            scopeToCwd: req.root !== undefined,
-          });
-    const status = await this.git.statusAt(cwd, {
+    const statusPromise = this.git.statusAt(cwd, {
       pathFilter: filter,
       scopeToCwd: req.root !== undefined,
-      includePullRequest: revisionReq === undefined && req.include_pull_request !== false,
+      includePullRequest: revisionReq === undefined ? req.include_pull_request !== false : req.include_pull_request === true,
       ...(req.include_untracked === true ? { includeUntracked: true } : {}),
       ...(req.include_file_details === true ? { includeFileDetails: true } : {}),
       ...(req.include_repo_operation === true ? { includeRepoOperation: true } : {}),
       ...(req.commit_limit !== undefined ? { commitLimit: req.commit_limit } : {}),
       ...(req.include_refs === true ? { includeRefs: true } : {}),
     });
-    if (revisionPromise !== undefined) status.revision = await revisionPromise;
+    if (revisionReq === undefined) return statusPromise;
+    const revisionPromise = this.git.revisionChangesAt === undefined
+      ? Promise.reject(new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git revision queries are unavailable at ${cwd}`))
+      : this.git.revisionChangesAt(cwd, {
+          scope: revisionReq.scope,
+          ref: revisionReq.ref,
+          base: revisionReq.base,
+          pathFilter: filter,
+          scopeToCwd: req.root !== undefined,
+        });
+    const [status, revision] = await Promise.all([statusPromise, revisionPromise]);
+    status.revision = revision;
     return status;
   }
 
