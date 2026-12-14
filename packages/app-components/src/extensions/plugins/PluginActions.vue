@@ -332,11 +332,7 @@ async function removePlugin(): Promise<void> {
     >
       <template #head>
         <div class="plugin-actions__credit-identity">
-          <ExtensionIcon
-            :src="row.iconUrl"
-            size="sm"
-            :variant="row.official ? 'tonal' : 'outlined'"
-          />
+          <ExtensionIcon :src="row.iconUrl" size="sm" />
           <span class="plugin-actions__credit-name">{{ row.displayName }}</span>
         </div>
       </template>

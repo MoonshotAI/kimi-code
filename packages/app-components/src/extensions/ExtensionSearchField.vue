@@ -13,7 +13,6 @@ export interface ExtensionSearchSuggestion {
   subtitle: string;
   icon: IconName;
   iconUrl?: string;
-  iconVariant?: 'outlined' | 'tonal';
 }
 
 const props = withDefaults(defineProps<{
@@ -194,7 +193,6 @@ watch(showMenu, async (visible) => {
           <ExtensionIcon
             :src="item.iconUrl"
             :icon="item.icon"
-            :variant="item.iconVariant"
             size="xs"
             class="ext-search__suggestion-icon"
           />

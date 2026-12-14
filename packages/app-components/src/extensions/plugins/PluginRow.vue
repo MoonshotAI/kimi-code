@@ -46,11 +46,7 @@ const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
           :data-plugin-row="row.id"
           @click="emit('details')"
         >
-          <ExtensionIcon
-            :src="row.iconUrl"
-            :size="flat ? 'sm' : 'md'"
-            :variant="row.official ? 'tonal' : 'outlined'"
-          />
+          <ExtensionIcon :src="row.iconUrl" :size="flat ? 'sm' : 'md'" />
           <span class="plugin-row__text">
             <span class="plugin-row__title">
               <span class="plugin-row__name">{{ row.displayName }}</span>

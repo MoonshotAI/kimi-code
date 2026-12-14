@@ -6,12 +6,10 @@ import type { IconName } from '@moonshot-ai/app-ui/icons';
 const props = withDefaults(defineProps<{
   src?: string;
   icon?: IconName;
-  variant?: 'outlined' | 'tonal';
   size?: 'xs' | 'sm' | 'md' | 'lg';
 }>(), {
   src: undefined,
   icon: 'plugin',
-  variant: 'outlined',
   size: 'md',
 });
 
@@ -24,10 +22,7 @@ const hasImage = computed(() => Boolean(props.src) && !failed.value);
 </script>
 
 <template>
-  <span
-    class="plugin-icon"
-    :class="[`plugin-icon--${size}`, `plugin-icon--${variant}`]"
-  >
+  <span class="plugin-icon" :class="`plugin-icon--${size}`">
     <img
       v-if="hasImage"
       class="plugin-icon__image"
@@ -46,20 +41,11 @@ const hasImage = computed(() => Boolean(props.src) && !failed.value);
   justify-content: center;
   flex: none;
   overflow: hidden;
-  border: var(--p-hairline) solid transparent;
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-md);
+  background: transparent;
   color: var(--color-text-muted);
   box-sizing: border-box;
-}
-
-.plugin-icon--outlined {
-  border-color: var(--color-line);
-  background: transparent;
-}
-
-.plugin-icon--tonal {
-  border-color: transparent;
-  background: var(--color-fill-2);
 }
 
 .plugin-icon--xs {
