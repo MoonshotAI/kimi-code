@@ -151,6 +151,7 @@ vi.mock('electron', () => {
     loadURL = vi.fn(async (_url: string) => undefined);
     navigationHistory = { clear: vi.fn() };
     reload = vi.fn();
+    forcefullyCrashRenderer = vi.fn();
     executeJavaScript(): Promise<unknown> {
       return Promise.resolve(1);
     }
@@ -1071,6 +1072,50 @@ describe('window lifecycle telemetry', () => {
     reloadMainWindow();
     expect(win.show).toHaveBeenCalledOnce();
     expect(win.webContents.reload).toHaveBeenCalledOnce();
+  });
+
+  it('replaces a hung renderer process on manual reload without scheduling a duplicate crash recovery reload', async () => {
+    const { showMainWindow, reloadMainWindow, isRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as {
+      webContents: {
+        emit(event: string, ...args: unknown[]): void;
+        reload: ReturnType<typeof vi.fn>;
+        forcefullyCrashRenderer: ReturnType<typeof vi.fn>;
+      };
+    };
+    vi.useFakeTimers();
+    try {
+      reloadMainWindow();
+      expect(win.webContents.forcefullyCrashRenderer).not.toHaveBeenCalled();
+      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+
+      win.webContents.emit('unresponsive');
+      expect(isRendererUnresponsive()).toBe(true);
+      win.webContents.forcefullyCrashRenderer.mockImplementation(() => {
+        win.webContents.emit('render-process-gone', {}, { reason: 'killed', exitCode: 1 });
+      });
+      win.webContents.reload.mockClear();
+
+      reloadMainWindow();
+      expect(win.webContents.forcefullyCrashRenderer).toHaveBeenCalledOnce();
+      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+      expect(win.webContents.forcefullyCrashRenderer.mock.invocationCallOrder[0]).toBeLessThan(
+        win.webContents.reload.mock.invocationCallOrder[0]!,
+      );
+
+      vi.advanceTimersByTime(5_000);
+      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+
+      win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
+      vi.advanceTimersByTime(5_000);
+      expect(win.webContents.reload).toHaveBeenCalledTimes(2);
+      win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
+      vi.advanceTimersByTime(5_000);
+      expect(win.webContents.reload).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
