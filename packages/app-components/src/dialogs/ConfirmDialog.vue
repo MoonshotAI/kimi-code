@@ -17,6 +17,8 @@ const props = withDefaults(defineProps<{
   initialFocus?: 'confirm' | 'cancel';
   checkboxLabel?: string;
   checked?: boolean;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  panelClass?: string;
 }>(), {
   variant: 'danger',
   initialFocus: 'confirm',
@@ -67,6 +69,8 @@ onBeforeUnmount(() => {
   <Dialog
     :open="open"
     :title="title"
+    :size="size"
+    :panel-class="panelClass"
     height="auto"
     :initial-focus="initialFocus === 'cancel' && !hideCancel ? '.confirm-dialog__cancel' : '.confirm-dialog__confirm'"
     :close-on-esc="!loading"
@@ -74,6 +78,11 @@ onBeforeUnmount(() => {
     @update:open="emit('update:open', $event)"
     @close="cancel('dismiss')"
   >
+    <template v-if="$slots.head" #head>
+      <div class="confirm-dialog__head">
+        <slot name="head" />
+      </div>
+    </template>
     <p v-if="message" class="confirm-dialog__message">{{ message }}</p>
     <div v-if="rows && rows.length > 0" class="confirm-dialog__rows">
       <template v-for="(row, index) in rows" :key="row.key ?? index">
@@ -122,6 +131,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.confirm-dialog__head {
+  flex: 1;
+  min-width: 0;
+}
+
 .confirm-dialog__message {
   margin: 0;
   white-space: pre-line;

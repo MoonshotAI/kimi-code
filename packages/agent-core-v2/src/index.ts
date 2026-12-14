@@ -711,6 +711,7 @@ export * from '#/features/todo/tools/todo-list/todo-list';
 export * from '#/features/notify/flag';
 export * from '#/features/notify/notifyUserAvailability';
 export * from '#/features/notify/tools/notify-user/notify-user';
+export * from '#/features/tuiDom/flag';
 export * from '#/tool/toolContract';
 export * from '#/agent/toolExecutor/toolHooks';
 export * from '#/agent/toolExecutor/toolExecutor';

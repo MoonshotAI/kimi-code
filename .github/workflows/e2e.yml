@@ -265,6 +265,7 @@ jobs:
           - { artifact: tui, projects: '--project=tui' }
           - { artifact: tui-kitty, projects: '--project=tui-kitty', variant: kitty }
           - { artifact: tui-regular, projects: '--project=tui-regular', variant: regular }
+          - { artifact: tui-dom, projects: '--project=tui-dom', variant: dom }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6

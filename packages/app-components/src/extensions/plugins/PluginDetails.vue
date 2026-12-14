@@ -5,6 +5,7 @@ import { Badge, Icon, Link, Spinner } from '@moonshot-ai/app-ui';
 import {
   isKimiCuMacCapability,
   isKimiCuPermissionMissing,
+  isMembershipCreditPlugin,
   isWebBridgeExtensionDisconnected,
   pluginUsesInstalledCapabilities,
   readKimiCuPermissions,
@@ -16,6 +17,7 @@ import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import ExtensionIcon from '../ExtensionIcon.vue';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
+import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
 
 const props = withDefaults(defineProps<{
@@ -51,6 +53,7 @@ const breadcrumbSection = computed(() =>
   props.sourceView === 'installed' ? t('extensions.installed') : t('extensions.marketplace'),
 );
 const officialBadge = computed(() => originLabel.value === t('settings.plugins.official'));
+const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 const showWebBridgeBadge = computed(() => isWebBridgeExtensionDisconnected(props.row));
 const showCuWaitingBadge = computed(() =>
   props.cuPermissionWaiting &&
@@ -153,9 +156,15 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
       <div class="plugin-details__identity">
         <div class="plugin-details__name-line">
           <h4 class="plugin-details__name">{{ row.displayName }}</h4>
-          <Badge size="sm" variant="neutral" :class="{ 'plugin-details__badge--official': officialBadge }">
+          <Badge
+            size="sm"
+            variant="neutral"
+            class="plugin-details__origin-badge"
+            :class="{ 'plugin-details__badge--official': officialBadge }"
+          >
             {{ originLabel }}
           </Badge>
+          <PluginMembershipBadge v-if="membershipPlugin" />
           <Badge
             v-if="row.installedPlugin?.managed"
             size="sm"
@@ -336,9 +345,16 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   line-height: 24px;
 }
 
-.plugin-details__badge--official {
-  background: var(--color-text);
-  color: var(--color-surface);
+.plugin-details__origin-badge {
+  height: auto;
+  padding: 1px 4px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 18px;
 }
 
 .plugin-details__status-badge {

@@ -10,15 +10,19 @@ import {
   Switch,
 } from '@moonshot-ai/app-ui';
 import {
+  isMembershipCreditPlugin,
   pluginRowShowsInstall,
+  useCodeMembership,
   usePlugins,
   useMcpAuthorization,
   type PluginRowAction,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
 import { toast } from '@moonshot-ai/app-client/client';
+import { openUpgrade } from '@moonshot-ai/app-core/lib';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
+import ExtensionIcon from '../ExtensionIcon.vue';
 import { trackMarketplaceInstallResult, trackPluginManageAction } from '../extensionsTelemetry';
 import '../extensionsMenu.css';
 
@@ -69,6 +73,74 @@ watch(installing, (isInstalling) => {
   if (isInstalling) close();
 });
 
+const creditConfirmOpen = ref(false);
+const creditProbePending = ref(false);
+const { signedIn, hasCodeMembership, refreshMembership, openLogin } = useCodeMembership();
+
+const creditDialogCopy = computed(() => {
+  if (!signedIn.value) {
+    return {
+      message: t('settings.plugins.creditLoginMessage'),
+      action: t('settings.plugins.creditLoginAction'),
+    };
+  }
+  if (!hasCodeMembership.value) {
+    return {
+      message: t('settings.plugins.creditUpgradeMessage'),
+      action: t('settings.plugins.creditUpgradeAction'),
+    };
+  }
+  return {
+    message: t('settings.plugins.creditInstallConfirmMessage'),
+    action: t('settings.plugins.install'),
+  };
+});
+
+async function requestInstall(): Promise<void> {
+  if (installDisabled.value || installBusy.value || running.value || creditProbePending.value) return;
+  const firstInstall = props.row.installedPlugin === undefined && !props.row.updateAvailable;
+  if (firstInstall && isMembershipCreditPlugin(props.row)) {
+    creditProbePending.value = true;
+    try {
+      await refreshMembership();
+    } finally {
+      creditProbePending.value = false;
+    }
+    creditConfirmOpen.value = true;
+    return;
+  }
+  await install();
+}
+
+async function confirmCreditAction(): Promise<void> {
+  creditConfirmOpen.value = false;
+  if (!signedIn.value) {
+    const rowId = props.row.id;
+    openLogin({
+      onSuccess: () => {
+        void continueInstallAfterLogin(rowId);
+      },
+    });
+    return;
+  }
+  if (!hasCodeMembership.value) {
+    openUpgrade('pricing');
+    return;
+  }
+  if (installBusy.value) return;
+  await install();
+}
+
+async function continueInstallAfterLogin(rowId: string): Promise<void> {
+  await refreshMembership();
+  if (disposed || props.row.id !== rowId || props.row.installedPlugin !== undefined || installDisabled.value) return;
+  if (hasCodeMembership.value) {
+    await install();
+    return;
+  }
+  creditConfirmOpen.value = true;
+}
+
 async function install(): Promise<void> {
   const firstInstall = props.row.installedPlugin === undefined;
   const result = await installRow(props.row, { confirmStopProcesses });
@@ -118,7 +190,12 @@ function finishStopProcessesConfirmation(confirmed: boolean): void {
   resolveStopProcesses = undefined;
 }
 
-onBeforeUnmount(() => finishStopProcessesConfirmation(false));
+let disposed = false;
+
+onBeforeUnmount(() => {
+  disposed = true;
+  finishStopProcessesConfirmation(false);
+});
 
 const removeConfirmOpen = ref(false);
 
@@ -192,7 +269,7 @@ async function removePlugin(): Promise<void> {
       :variant="installVariant ?? (row.installedPlugin ? 'secondary' : 'primary')"
       :loading="installBusy || running"
       :disabled="installDisabled"
-      @click="install"
+      @click="requestInstall"
     >
       {{ installLabel }}
     </Button>
@@ -241,6 +318,26 @@ async function removePlugin(): Promise<void> {
       </Transition>
     </template>
     <ConfirmDialog
+      :open="creditConfirmOpen"
+      :title="row.displayName"
+      :message="creditDialogCopy.message"
+      :confirm-label="creditDialogCopy.action"
+      variant="primary"
+      size="sm"
+      panel-class="plugin-credit-dialog"
+      initial-focus="confirm"
+      @update:open="creditConfirmOpen = $event"
+      @confirm="confirmCreditAction"
+      @cancel="creditConfirmOpen = false"
+    >
+      <template #head>
+        <div class="plugin-actions__credit-identity">
+          <ExtensionIcon :src="row.iconUrl" size="sm" />
+          <span class="plugin-actions__credit-name">{{ row.displayName }}</span>
+        </div>
+      </template>
+    </ConfirmDialog>
+    <ConfirmDialog
       :open="stopProcessesConfirmOpen"
       :title="stopProcessesConfirmCopy.title"
       :message="stopProcessesConfirmCopy.message"
@@ -275,4 +372,58 @@ async function removePlugin(): Promise<void> {
   padding: var(--space-4);
 }
 
+.plugin-actions__credit-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.plugin-actions__credit-identity :deep(.plugin-icon) {
+  border-color: transparent;
+  background: var(--color-fill-2);
+}
+
+.plugin-actions__credit-name {
+  color: var(--color-text);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+</style>
+
+<style>
+.ui-dialog.plugin-credit-dialog {
+  width: min(360px, 100%);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-lg);
+}
+
+.plugin-credit-dialog .ui-dialog__head {
+  align-items: center;
+  gap: 8px;
+  padding: 16px 16px 0;
+}
+
+.plugin-credit-dialog .ui-dialog__close {
+  width: 24px;
+  height: 24px;
+  margin-top: 0;
+}
+
+.plugin-credit-dialog .ui-dialog__body {
+  padding: 12px 16px 0;
+}
+
+.plugin-credit-dialog .confirm-dialog__message {
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text);
+}
+
+.plugin-credit-dialog .ui-dialog__foot {
+  gap: 8px;
+  padding: 16px;
+}
 </style>

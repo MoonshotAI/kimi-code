@@ -28,7 +28,7 @@ watch(() => props.src, () => {
       alt=""
       @error="failed = true"
     >
-    <Icon v-else :name="icon" :size="size === 'lg' ? 'lg' : 'md'" />
+    <Icon v-else :name="icon" :size="size === 'lg' ? 'lg' : size === 'sm' ? 'sm' : 'md'" />
   </span>
 </template>
 
