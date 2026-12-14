@@ -351,7 +351,9 @@ function assertCanContain(box: Box, element: Element): void {
 }
 
 export abstract class Element {
+	/** @internal */
 	declare readonly [hooksSymbol]?: LayoutHooks;
+	/** @internal */
 	readonly [layoutSymbol] = new LayoutNode();
 	readonly style: FlexItemStyle & SpanStyle = notifyingStyle(this, this[layoutSymbol].style);
 
@@ -388,6 +390,7 @@ export abstract class Element {
 		detach(this)?.requestRender();
 	}
 
+	/** @internal */
 	[styleChangedSymbol](key: PropertyKey): void {
 		if (REPAINT_ONLY_STYLES.has(key)) {
 			hostOf(this)?.requestRender();
@@ -423,6 +426,7 @@ export abstract class Element {
 
 export class Box extends Element {
 	declare readonly style: BoxStyle;
+	/** @internal */
 	declare readonly [hooksSymbol]?: BoxHooks;
 
 	append(...elements: Element[]): void {
@@ -457,6 +461,7 @@ export class Box extends Element {
 }
 
 export class ScrollView extends Box {
+	/** @internal */
 	override readonly [hooksSymbol]: ScrollHooks = {
 		contentWidth: (width) => this.contentWidth(width),
 		afterLayout: (contentHeight, viewportHeight) => this.afterLayout(contentHeight, viewportHeight),
@@ -491,6 +496,7 @@ export abstract class CellCanvas extends Element {
 	 */
 	static readonly reportsLayoutChanges: boolean = false;
 
+	/** @internal */
 	override readonly [hooksSymbol]: CanvasHooks = {
 		measureWidth: (width) => this.measureWidth(width),
 		measureHeight: (width) => this.measureHeight(width),

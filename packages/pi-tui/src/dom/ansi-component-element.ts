@@ -46,7 +46,9 @@ const NO_LINES: readonly string[] = [];
 export class AnsiComponentElement extends Element {
 	declare readonly style: FlexItemStyle;
 	readonly component: Component;
+	/** @internal */
 	readonly [renderedSymbol]: RenderedLines = { lines: NO_LINES, lineOffset: 0 };
+	/** @internal */
 	override readonly [hooksSymbol]: CanvasHooks = {
 		measureWidth: (width) => widestLine(this[linesAtSymbol](width)),
 		measureHeight: (width) => this[linesAtSymbol](width).length,
@@ -69,7 +71,10 @@ export class AnsiComponentElement extends Element {
 		ensureExtras(this[layoutSymbol]).polled = true;
 	}
 
-	/** The lines the component renders at `width`, rendered once until the element is polled or measured at another. */
+	/**
+	 * The lines the component renders at `width`, rendered once until the element is polled or measured at another.
+	 * @internal
+	 */
 	[linesAtSymbol](width: number): readonly string[] {
 		if (width !== this.cachedWidth) {
 			this.cachedLines = this.component.render(width);

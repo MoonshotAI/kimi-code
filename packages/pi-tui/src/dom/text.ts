@@ -546,7 +546,9 @@ export function isTextSelectable(block: TextBlock, renderedOffset: number): bool
  */
 export class TextBlock extends Element {
 	declare readonly style: TextBlockStyle;
+	/** @internal */
 	readonly [contentSymbol]: BlockContent = new BlockContent(this);
+	/** @internal */
 	override readonly [hooksSymbol]: CanvasHooks = this[contentSymbol];
 
 	constructor(text = "") {
@@ -576,6 +578,7 @@ export class TextBlock extends Element {
 		replaceChildren(this, nodes);
 	}
 
+	/** @internal */
 	override [styleChangedSymbol](key: PropertyKey): void {
 		this[contentSymbol].stale = true;
 		super[styleChangedSymbol](key);
@@ -585,6 +588,7 @@ export class TextBlock extends Element {
 /** A stretch of text inside a TextBlock. With an href it is a link, as <a href> is. */
 export class Span extends Element {
 	declare readonly style: SpanStyle;
+	/** @internal */
 	readonly [contentSymbol]: SpanContent = { nodes: [], href: undefined, renderedStart: 0, renderedEnd: 0 };
 
 	constructor(text = "") {
@@ -640,6 +644,7 @@ export class Span extends Element {
 		removeSpan(this);
 	}
 
+	/** @internal */
 	override [styleChangedSymbol](): void {
 		repaintText(this);
 	}
