@@ -130,6 +130,7 @@ export class TuiLayoutShell {
       ui.setLayoutRoot(root);
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
+        state.transcriptContainer.syncAfterLayout();
         const stickyChanged = fullscreenView.updateStickyMessage();
         const dockOverflowChanged = consumeDockOverflowChange(state);
         if (stickyChanged || dockOverflowChanged) ui.requestRender();

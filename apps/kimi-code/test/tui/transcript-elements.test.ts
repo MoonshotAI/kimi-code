@@ -94,10 +94,39 @@ function rowOf(vt: VirtualTerminal, text: string): number {
   return screenRows(vt).findIndex((row) => row.includes(text));
 }
 
+function hostTranscript(state: State): void {
+  const view = state.transcriptView!;
+  state.transcriptContainer.setHost({
+    withScrollAnchor: (toggle) => {
+      view.withAnchoredScroll(toggle);
+    },
+    withBottomAnchor: (toggle, removedLines) => {
+      view.withBottomAnchor(toggle, removedLines);
+    },
+    viewportRows: () => view.viewportRows,
+    track: () => {},
+    foldingChanged: () => {},
+  });
+}
+
 async function click(vt: VirtualTerminal, row: number, column = 5): Promise<void> {
   vt.sendInput(`\u001B[<0;${column + 1};${row + 1}M`);
   vt.sendInput(`\u001B[<0;${column + 1};${row + 1}m`);
   await vt.waitForRender();
+}
+
+async function drag(
+  vt: VirtualTerminal,
+  from: readonly [x: number, y: number],
+  to: readonly [x: number, y: number],
+): Promise<string | undefined> {
+  const mocked = vi.mocked(copyTextToClipboard);
+  mocked.mockClear();
+  vt.sendInput(`\u001B[<0;${from[0] + 1};${from[1] + 1}M`);
+  vt.sendInput(`\u001B[<32;${to[0] + 1};${to[1] + 1}M`);
+  vt.sendInput(`\u001B[<0;${to[0] + 1};${to[1] + 1}m`);
+  await vt.waitForRender();
+  return mocked.mock.calls.at(-1)?.[0];
 }
 
 function addUser(state: State, id: string, text: string): UserMessageComponent {
@@ -449,6 +478,288 @@ describe('transcript elements on the DOM host', () => {
       await vt.waitForRender();
       expect(rowOf(vt, '[Copied]')).toBe(row);
     });
+    screen.stop();
+  });
+
+  it('skips collapsed thought groups and copies expanded grouped thoughts cleanly', async () => {
+    const { state, vt, screen } = await mount();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'compact',
+      thinking: 'grouped',
+    });
+    addUser(state, 'u1', 'explain your plan');
+    const prose =
+      'First sentence of the grouped thought is long enough to wrap softly across the terminal width without breaking words.';
+    const thinking = new ThinkingComponent(`${prose}\nSecond hard line.`, true, 'finalized');
+    thinking.finalize({ known: true, ms: 3_000 });
+    state.transcriptContainer.addChild(thinking);
+    addAssistant(state, 'Final answer.');
+    screen.renderNow();
+    await vt.flush();
+
+    const summaryRow = rowOf(vt, 'Thought for 3s');
+    expect(summaryRow).toBeGreaterThan(0);
+
+    const skipped = await drag(
+      vt,
+      [0, rowOf(vt, 'explain your plan')],
+      [WIDTH - 1, rowOf(vt, 'Final answer.')],
+    );
+    expect(skipped).toBe('explain your plan\n\nFinal answer.');
+    expect(screen.hasActiveSelection()).toBe(true);
+
+    const onSummary = await drag(
+      vt,
+      [CHROME_GUTTER + 3, summaryRow],
+      [CHROME_GUTTER + 11, summaryRow],
+    );
+    expect(onSummary).toBeUndefined();
+    expect(screen.hasActiveSelection()).toBe(true);
+    expect(vt.getCell(CHROME_GUTTER + 3, rowOf(vt, 'explain your plan')).inverse).toBe(true);
+
+    await click(vt, summaryRow, CHROME_GUTTER + 4);
+    expect(rowOf(vt, 'Second hard line.')).toBeGreaterThan(rowOf(vt, '● Thought for 3s'));
+
+    const clean = await drag(
+      vt,
+      [0, rowOf(vt, 'explain your plan')],
+      [WIDTH - 1, rowOf(vt, 'Final answer.')],
+    );
+    expect(clean).toBe(`explain your plan\n\n${prose}\nSecond hard line.\n\nFinal answer.`);
+
+    await click(vt, rowOf(vt, 'Second hard line.'), CHROME_GUTTER + 4);
+    expect(rowOf(vt, 'Second hard line.')).toBe(-1);
+    expect(rowOf(vt, 'Thought for 3s')).toBeGreaterThan(0);
+    screen.stop();
+  });
+
+  it('copies expanded thought rows cleanly inside multi-member groups while skipping summary rows and tree guides', async () => {
+    const { state, vt, screen } = await mount();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'compact',
+      thinking: 'grouped',
+    });
+    addUser(state, 'u1', 'check files');
+    const prose =
+      'Grouped member thought wraps across columns beside a solid vertical guide bar without leaking the bar into copies.';
+    const thinking = new ThinkingComponent(`${prose}\nConclusion line.`, true, 'finalized');
+    thinking.finalize({ known: true, ms: 4_000 });
+    const read = new ToolCallComponent(
+      { id: 'call-read', name: 'Read', args: { path: '/work/a.ts' } },
+      { tool_call_id: 'call-read', output: 'export const a = 1;', is_error: false },
+      undefined,
+      '/work',
+    );
+    state.transcriptContainer.addChild(thinking);
+    state.transcriptContainer.addChild(read);
+    addAssistant(state, 'Done.');
+    screen.renderNow();
+    await vt.flush();
+
+    await click(vt, rowOf(vt, 'Thought for 4s, read 1 file'), CHROME_GUTTER + 4);
+    expect(rowOf(vt, '├ Thought for 4s')).toBeGreaterThan(0);
+    expect(rowOf(vt, '└ Read a.ts')).toBeGreaterThan(0);
+
+    await click(vt, rowOf(vt, '├ Thought for 4s'), CHROME_GUTTER + 4);
+    expect(rowOf(vt, 'Conclusion line.')).toBeGreaterThan(rowOf(vt, '├ Thought for 4s'));
+    expect(screenRows(vt)[rowOf(vt, 'Conclusion line.')]).toContain('│   Conclusion line.');
+
+    const copied = await drag(
+      vt,
+      [0, rowOf(vt, 'check files')],
+      [WIDTH - 1, rowOf(vt, 'Done.')],
+    );
+    expect(copied).toBe(`check files\n\n${prose}\nConclusion line.\n\nDone.`);
+    screen.stop();
+  });
+
+  it('folds an expanded group from its title and from Show less, keeps the rows below in place, and ignores its blank row', async () => {
+    const { state, vt, screen } = await mount();
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'compact',
+      thinking: 'grouped',
+    });
+    addBody(state, 'before', 40);
+    addUser(state, 'u1', 'read many files');
+    const thinking = new ThinkingComponent('Plan the reads.', true, 'finalized');
+    thinking.finalize({ known: true, ms: 2_000 });
+    state.transcriptContainer.addChild(thinking);
+    for (let index = 0; index < 30; index++) {
+      state.transcriptContainer.addChild(
+        new ToolCallComponent(
+          { id: `call-${String(index)}`, name: 'Read', args: { path: `/work/f${String(index)}.ts` } },
+          { tool_call_id: `call-${String(index)}`, output: 'x', is_error: false },
+          undefined,
+          '/work',
+        ),
+      );
+    }
+    addAssistant(state, 'All read.');
+    addBody(state, 'after', 4);
+    screen.renderNow();
+    await vt.flush();
+    const title = 'Thought for 2s, read 30 files';
+
+    await click(vt, rowOf(vt, title), CHROME_GUTTER + 4);
+    expect(rowOf(vt, 'Show less')).toBeGreaterThan(0);
+
+    screen.scrollToTop();
+    for (let step = 0; step < 80 && (rowOf(vt, title) < 0 || rowOf(vt, title) > 4); step++) {
+      screen.scrollBy(1);
+      screen.renderNow();
+      await vt.flush();
+    }
+    const titleRow = rowOf(vt, title);
+    expect(titleRow).toBeGreaterThanOrEqual(0);
+    expect(screenRows(vt)[titleRow + 1]!.slice(0, WIDTH - 1).trim()).toBe('');
+    await click(vt, titleRow + 1, CHROME_GUTTER + 4);
+    expect(rowOf(vt, '├ Thought for 2s')).toBe(titleRow + 2);
+
+    await click(vt, titleRow, CHROME_GUTTER + 4);
+    expect(rowOf(vt, '├ Thought for 2s')).toBe(-1);
+    await click(vt, rowOf(vt, title), CHROME_GUTTER + 4);
+    expect(rowOf(vt, 'Show less')).toBeGreaterThan(0);
+
+    screen.scrollToBottom();
+    await vt.waitForRender();
+    screen.scrollBy(-3);
+    await vt.waitForRender();
+    const below = rowOf(vt, 'All read.');
+    expect(below).toBeGreaterThan(rowOf(vt, 'Show less'));
+
+    await click(vt, rowOf(vt, 'Show less'), CHROME_GUTTER + 4);
+    expect(rowOf(vt, 'Show less')).toBe(-1);
+    expect(rowOf(vt, '├ Thought for 2s')).toBe(-1);
+    expect(rowOf(vt, 'All read.')).toBe(below);
+    screen.stop();
+  });
+
+  it('copies ungrouped full-text thoughts cleanly across live, short, expanded and resized states while skipping folded previews', async () => {
+    const { state, vt, screen } = await mount();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'detailed',
+      thinking: 'ungrouped',
+    });
+
+    addUser(state, 'u1', 'start thinking');
+    const shortText =
+      'Short reasoning sentence that easily fits onto two rows at eighty columns yet wraps to four rows once narrowed.';
+    const shortThought = new ThinkingComponent(shortText, true, 'finalized');
+    shortThought.finalize({ known: true, ms: 1_000 });
+    state.transcriptContainer.addChild(shortThought);
+
+    const foldedThought = new ThinkingComponent(
+      'fold line 1\nfold line 2\nfold line 3\nfold line 4\nfold line 5',
+      true,
+      'finalized',
+    );
+    foldedThought.finalize({ known: true, ms: 2_000 });
+    state.transcriptContainer.addChild(foldedThought);
+
+    const liveThought = new ThinkingComponent(
+      'Live streaming thought line one that wraps softly across eighty terminal columns without breaking.\nLive line two.\nLive line three.',
+      true,
+      'live',
+    );
+    state.transcriptContainer.addChild(liveThought);
+    screen.renderNow();
+    await vt.flush();
+
+    expect(rowOf(vt, 'ctrl+o to expand')).toBeGreaterThan(0);
+    expect(rowOf(vt, 'Live streaming thought line one')).toBe(-1);
+
+    const beforeExpand = await drag(
+      vt,
+      [0, rowOf(vt, 'start thinking')],
+      [WIDTH - 1, rowOf(vt, 'Live line three.')],
+    );
+    expect(beforeExpand).toBe(`start thinking\n\n${shortText}`);
+
+    liveThought.setExpanded(true);
+    screen.requestRender();
+    await vt.waitForRender();
+    liveThought.setText(
+      'Live streaming thought line one that wraps softly across eighty terminal columns without breaking.\nLive line two.\nLive line three.\nLive line four.',
+    );
+    screen.requestRender();
+    await vt.waitForRender();
+
+    const withLiveExpanded = await drag(
+      vt,
+      [0, rowOf(vt, 'Short reasoning')],
+      [WIDTH - 1, rowOf(vt, 'Live line four.')],
+    );
+    expect(withLiveExpanded).toBe(
+      `${shortText}\n\n` +
+        'Live streaming thought line one that wraps softly across eighty terminal columns without breaking.\n' +
+        'Live line two.\nLive line three.\nLive line four.',
+    );
+
+    vt.resize(34, HEIGHT);
+    await vt.waitForRender();
+    expect(shortThought.hasHiddenContent()).toBe(true);
+    screen.scrollToTop();
+    await vt.waitForRender();
+    expect(
+      screenRows(vt).filter((row) => row.includes('more lines,')).length,
+    ).toBe(2);
+
+    vt.resize(WIDTH, HEIGHT);
+    await vt.waitForRender();
+    expect(shortThought.hasHiddenContent()).toBe(false);
+    expect(
+      screenRows(vt).filter((row) => row.includes('more lines,')).length,
+    ).toBe(1);
+
+    vt.sendInput('\u0006');
+    await vt.waitForRender();
+    vt.resize(34, HEIGHT);
+    await vt.waitForRender();
+    expect(shortThought.hasHiddenContent()).toBe(true);
+    expect(
+      screenRows(vt).filter((row) => row.includes('more lines,')).length,
+    ).toBe(2);
+    screen.stop();
+  });
+
+  it('stabilizes sticky user pill transitions when an expanded group matches the viewport height', async () => {
+    const { state, vt, screen } = await mount();
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'compact',
+      thinking: 'grouped',
+    });
+    const viewportRows = state.transcriptView!.viewportRows;
+    const detailRows = Math.max(1, viewportRows - 3);
+    addUser(state, 'u1', 'first boundary question');
+    const thinking = new ThinkingComponent(
+      Array.from({ length: detailRows }, (_, index) => `exact row ${String(index + 1)}`).join('\n'),
+      true,
+      'finalized',
+    );
+    thinking.finalize({ known: true, ms: 3_000 });
+    state.transcriptContainer.addChild(thinking);
+    addUser(state, 'u2', 'second boundary question');
+    addBody(state, 'after', 30);
+    state.transcriptContainer.toggleToolOutputExpansion();
+    screen.renderNow();
+    await vt.flush();
+
+    screen.scrollToTop();
+    screen.renderNow();
+    await vt.flush();
+    for (let step = 0; step < viewportRows + 6; step++) {
+      screen.scrollBy(1);
+      screen.renderNow();
+      await vt.flush();
+    }
+    expect(screenRows(vt)[0]).toContain('❯ second boundary question');
     screen.stop();
   });
 });

@@ -15,7 +15,7 @@ import type { ImageAttachment } from '#/tui/utils/image-attachment-store';
 import { findInlineSkillTokens } from '#/tui/utils/inline-skill-tokens';
 import { renderMessageLines } from '#/tui/utils/message-lines';
 import { markOsc133Zone } from '#/tui/utils/osc133';
-import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
+import { WidthRenderCache } from '#/tui/utils/render-cache';
 
 export function firstContentLineIndex(lines: string[]): number {
   let first = 0;
@@ -42,7 +42,7 @@ export class UserMessageComponent implements DomComponent {
   private readonly markerBlock = new TextBlock();
   private readonly body = new TextBlock();
 
-  private renderCache: { width: number; lines: string[] } | undefined;
+  private readonly renderCache = new WidthRenderCache();
 
   constructor(
     text: string,
@@ -71,7 +71,7 @@ export class UserMessageComponent implements DomComponent {
   }
 
   private markRenderDirty(): void {
-    this.renderCache = undefined;
+    this.renderCache.clear();
   }
 
   private styleText(): void {
@@ -135,24 +135,9 @@ export class UserMessageComponent implements DomComponent {
   }
 
   render(width: number): string[] {
-    const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
-
-    if (
-      isRenderCacheEnabled() &&
-      this.renderCache !== undefined &&
-      this.renderCache.width === safeWidth
-    ) {
-      return this.renderCache.lines;
-    }
-
-    const rendered = markOsc133Zone(
-      renderMessageLines(this.element, safeWidth, visibleWidth(this.marker)),
+    return this.renderCache.render(width, (safeWidth) =>
+      markOsc133Zone(renderMessageLines(this.element, safeWidth, visibleWidth(this.marker))),
     );
-    if (isRenderCacheEnabled()) {
-      this.renderCache = { width: safeWidth, lines: rendered };
-    }
-    return rendered;
   }
 }
 

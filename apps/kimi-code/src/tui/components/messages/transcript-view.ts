@@ -12,6 +12,7 @@ export class TranscriptView extends VStack {
   private readonly pill: StickyUserMessageComponent;
   private readonly messages = new StickyUserMessageIndex();
   private paddingTop = 1;
+  private stableViewportRows = 0;
   private contentBox: Box | undefined;
 
   constructor(private readonly transcript: TranscriptContainer) {
@@ -59,7 +60,7 @@ export class TranscriptView extends VStack {
   }
 
   get viewportRows(): number {
-    return this.scrollView.viewportHeight;
+    return this.stableViewportRows || this.scrollView.viewportHeight;
   }
 
   withAnchoredScroll(toggle: () => void): void {
@@ -85,7 +86,9 @@ export class TranscriptView extends VStack {
   updateStickyMessage(): boolean {
     const layout = this.transcript.getElementLayout() ?? this.transcript.getRenderedLayout();
     if (!layout) return false;
-    const height = this.scrollView.viewportHeight + (this.paddingTop === 0 ? 1 : 0);
+    const rawHeight = this.scrollView.viewportHeight;
+    const height = rawHeight === 0 ? 0 : rawHeight + (this.paddingTop === 0 ? 1 : 0);
+    this.stableViewportRows = height;
     const judgment =
       height < 2
         ? null

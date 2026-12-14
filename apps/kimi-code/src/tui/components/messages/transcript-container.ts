@@ -66,6 +66,7 @@ interface ProjectionCache {
   readonly projections: readonly TranscriptProjection[];
   readonly viewChildren: readonly Component[];
   readonly viewSourceIndices: readonly number[];
+  readonly thoughts: readonly ThinkingComponent[];
 }
 
 export class TranscriptContainer implements DomComponent, TranscriptGroupInteraction {
@@ -83,6 +84,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   private sourceVersion = 0;
   private projectionCache: ProjectionCache | undefined;
   private globalExpanded = false;
+  private layoutWidth = 80;
   private timeline: TimelineReader = new TurnTimeline();
   private host: TranscriptGroupingHost | undefined;
 
@@ -193,7 +195,24 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
 
   [DOM_ELEMENT](): Box {
     this.ensureProjection();
+    this.syncExpandedGroups();
     return this.gutter.element();
+  }
+
+  syncAfterLayout(): void {
+    const laidOut = this.getElementLayout() ?? this.getRenderedLayout();
+    const width = Math.max(1, laidOut?.contentWidth ?? this.layoutWidth);
+    if (width !== this.layoutWidth) {
+      this.layoutWidth = width;
+      for (const thought of this.ensureProjection().thoughts) thought.setLayoutWidth(width);
+    }
+    this.syncExpandedGroups();
+  }
+
+  private syncExpandedGroups(): void {
+    for (const group of this.groups.values()) {
+      if (group.isExpanded) group.syncElement(this.layoutWidth);
+    }
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
@@ -320,6 +339,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     const cutoff = this.firstExpandableSourceIndex();
     const viewChildren: Component[] = [];
     const viewSourceIndices: number[] = [];
+    const thoughts: ThinkingComponent[] = [];
     const nextGroups = new Map<Component, TranscriptGroupComponent>();
     const nextRows = new Map<Component, TranscriptRowComponent>();
     for (const [index, projection] of projections.entries()) {
@@ -335,9 +355,11 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
       if (projection.kind === 'single') {
         const { item } = projection;
         if (item.display instanceof ThinkingComponent) {
+          item.display.setLayoutWidth(this.layoutWidth);
           item.display.setFinishedForm(
             this.isOpenedOutsideGroup(item) ? { kind: 'opened', title: itemText(item) } : { kind: 'standalone' },
           );
+          thoughts.push(item.display);
         }
         viewChildren.push(item.display);
         viewSourceIndices.push(item.sourceIndex);
@@ -380,6 +402,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
       projections,
       viewChildren,
       viewSourceIndices,
+      thoughts,
     };
     return this.projectionCache;
   }

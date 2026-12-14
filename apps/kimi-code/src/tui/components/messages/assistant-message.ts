@@ -9,7 +9,7 @@ import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { renderMessageLines } from '#/tui/utils/message-lines';
 import { markOsc133Zone } from '#/tui/utils/osc133';
-import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
+import { WidthRenderCache } from '#/tui/utils/render-cache';
 
 type AssistantMarkdownOptions = {
   transient?: boolean;
@@ -27,7 +27,7 @@ export class AssistantMessageComponent implements DomComponent {
   private readonly marker = new TextBlock();
   private readonly content = new Box();
 
-  private renderCache: { width: number; lines: string[] } | undefined;
+  private readonly renderCache = new WidthRenderCache();
 
   constructor(showBullet: boolean = true) {
     this.showBullet = showBullet;
@@ -41,7 +41,7 @@ export class AssistantMessageComponent implements DomComponent {
   }
 
   private markRenderDirty(): void {
-    this.renderCache = undefined;
+    this.renderCache.clear();
   }
 
   private prefix(): string {
@@ -123,7 +123,7 @@ export class AssistantMessageComponent implements DomComponent {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    if (this.lastText.trim().length === 0) return undefined;
+    if (this.element.isConnected || this.lastText.trim().length === 0) return undefined;
 
     const prefixWidth = visibleWidth(this.prefix());
     const contentWidth = Math.max(1, Math.max(0, event.width) - prefixWidth);
@@ -148,24 +148,8 @@ export class AssistantMessageComponent implements DomComponent {
 
   render(width: number): string[] {
     if (this.lastText.trim().length === 0) return [];
-
-    const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
-
-    if (
-      isRenderCacheEnabled() &&
-      this.renderCache !== undefined &&
-      this.renderCache.width === safeWidth
-    ) {
-      return this.renderCache.lines;
-    }
-
-    const rendered = markOsc133Zone(
-      renderMessageLines(this.element, safeWidth, visibleWidth(this.prefix())),
+    return this.renderCache.render(width, (safeWidth) =>
+      markOsc133Zone(renderMessageLines(this.element, safeWidth, visibleWidth(this.prefix()))),
     );
-    if (isRenderCacheEnabled()) {
-      this.renderCache = { width: safeWidth, lines: rendered };
-    }
-    return rendered;
   }
 }

@@ -15,6 +15,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
+import { renderHeaderContent } from '#/tui/components/messages/truncated-header-line';
+import {
+  ThinkingComponent,
+  type FinishedThinkingForm,
+  type ThinkingRenderMode,
+} from '#/tui/components/messages/thinking';
+import { ToolCallComponent } from '#/tui/components/messages/tool-call';
+import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
+import { TranscriptGroupComponent } from '#/tui/components/messages/transcript-group';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET, USER_MESSAGE_BULLET } from '#/tui/constant/symbols';
@@ -100,6 +109,51 @@ const ASSISTANT_CASES: Record<string, AssistantCase> = {
 
 const MERMAID_CASE: AssistantCase = {
   text: 'Intro.\n\n```mermaid\nflowchart LR\n  A-->B\n  B-->C\n```\n\nOutro.',
+};
+
+interface ThinkingCase {
+  readonly text: string;
+  readonly showMarker?: boolean;
+  readonly mode?: ThinkingRenderMode;
+  readonly expanded?: boolean;
+  readonly finishedForm?: FinishedThinkingForm;
+}
+
+const THINKING_CASES: Record<string, ThinkingCase> = {
+  short: { text: 'working it out' },
+  expanded: {
+    text: 'First step inspects the layout invariants carefully so soft wraps rejoin cleanly.\n\nSecond step checks multi-line thoughts across narrow and wide viewports.\nThird step verifies markers stay out of the clipboard.\nFourth step confirms completion.',
+    expanded: true,
+  },
+  wide: {
+    text: '先核对思考块在窄屏和宽屏下的折行表现，再检查 👨‍👩‍👧‍👦 家庭 emoji 与 🇯🇵 旗帜字符。',
+    expanded: true,
+  },
+  lines: {
+    text: '\n\nfirst thought line\n\n\tindented with a tab\r\nfourth line\nfifth line',
+    expanded: true,
+  },
+  unmarked: {
+    text: 'continued reasoning block without a leading bullet that still wraps cleanly across columns',
+    showMarker: false,
+    expanded: true,
+  },
+  opened: {
+    text: 'expanded outside its group with trailing blank lines removed\nsecond reasoning line\n\n',
+    finishedForm: {
+      kind: 'opened',
+      title: 'Thought for 5s, with a long summary header that truncates cleanly',
+    },
+  },
+  'live short': {
+    text: 'streaming reasoning',
+    mode: 'live',
+  },
+  'live expanded': {
+    text: 'streaming line one that wraps at narrow terminal widths\nstreaming line two\nstreaming line three\nstreaming line four\n\n',
+    mode: 'live',
+    expanded: true,
+  },
 };
 
 function attribute(name: (typeof ATTRIBUTES)[number]): number {
@@ -196,6 +250,138 @@ function assistantMessage(c: AssistantCase): AssistantMessageComponent {
   return message;
 }
 
+function thinkingMessage(testCase: ThinkingCase): ThinkingComponent {
+  const message = new ThinkingComponent(
+    testCase.text,
+    testCase.showMarker ?? true,
+    testCase.mode ?? 'finalized',
+  );
+  if (testCase.expanded === true) message.setExpanded(true);
+  if (testCase.finishedForm !== undefined) message.setFinishedForm(testCase.finishedForm);
+  return message;
+}
+
+function expandedThoughtGroups(width: number): Record<string, TranscriptGroupComponent> {
+  const noopUi = {
+    requestRender: () => {},
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+  };
+
+  const singleContainer = new TranscriptContainer(0, 0, noopUi);
+  singleContainer.setPresentationOptions({
+    fullscreen: true,
+    toolCallDensity: 'compact',
+    thinking: 'grouped',
+  });
+  const singleContentWidth = Math.max(1, width - 2);
+  const singleFullRow = `${'x'.repeat(singleContentWidth)} ${'y'.repeat(singleContentWidth + 5)} tail`;
+  const singleThought = new ThinkingComponent(
+    `Single grouped thought with enough prose to wrap across rows and中文 emoji 👨‍👩‍👧‍👦.\n${singleFullRow}`,
+    true,
+    'finalized',
+  );
+  singleThought.finalize({ known: true, ms: 3_000 });
+  singleContainer.addChild(singleThought);
+  singleContainer.toggleToolOutputExpansion();
+  singleContainer.render(width);
+  const singleGroup = singleContainer.getRenderedLayout()?.children[0]?.component;
+
+  const multiContainer = new TranscriptContainer(0, 0, noopUi);
+  multiContainer.setPresentationOptions({
+    fullscreen: true,
+    toolCallDensity: 'compact',
+    thinking: 'grouped',
+  });
+  const multiContentWidth = Math.max(1, Math.max(1, width - 2) - 2);
+  const multiFullRow = `${'x'.repeat(multiContentWidth)} ${'y'.repeat(multiContentWidth + 5)} tail`;
+  const firstThought = new ThinkingComponent(
+    `Middle-branch grouped thought drawn beside a solid vertical guide bar that wraps cleanly.\n${multiFullRow}`,
+    true,
+    'finalized',
+  );
+  firstThought.finalize({ known: true, ms: 4_000 });
+  const readTool = new ToolCallComponent(
+    { id: 'call-1', name: 'Read', args: { path: '/work/example.ts' } },
+    { tool_call_id: 'call-1', output: 'const x = 1;', is_error: false },
+    undefined,
+    '/work',
+  );
+  const lastThought = new ThinkingComponent(
+    'Last-branch grouped thought indented by four spaces without a vertical bar.',
+    true,
+    'finalized',
+  );
+  lastThought.finalize({ known: true, ms: 2_000 });
+  multiContainer.addChild(firstThought);
+  multiContainer.addChild(readTool);
+  multiContainer.addChild(lastThought);
+  multiContainer.toggleToolOutputExpansion();
+  readTool.setExpanded(false);
+  multiContainer.render(width);
+  const multiGroup = multiContainer.getRenderedLayout()?.children[0]?.component;
+
+  if (!(singleGroup instanceof TranscriptGroupComponent) || !(multiGroup instanceof TranscriptGroupComponent)) {
+    throw new Error('expected TranscriptGroupComponent');
+  }
+  return {
+    'single thought group': singleGroup,
+    'multi member thought group': multiGroup,
+  };
+}
+
+function stringThinkingLines(testCase: ThinkingCase, width: number): string[] {
+  const showMarker = testCase.showMarker ?? true;
+  const mode = testCase.mode ?? 'finalized';
+  const finishedForm = testCase.finishedForm ?? { kind: 'standalone' as const };
+  const contentWidth = Math.max(1, width - MESSAGE_INDENT.length);
+  const rawLines =
+    testCase.text.length > 0
+      ? new Text(currentTheme.italicFg('textDim', testCase.text), 0, 0).render(contentWidth)
+      : [''];
+  const withoutTrailing = (): readonly string[] => {
+    let end = rawLines.length;
+    while (end > 0 && (rawLines[end - 1] ?? '').replaceAll(/\u001B\[[0-9;]*m/g, '').trim() === '') {
+      end--;
+    }
+    return rawLines.slice(0, end);
+  };
+  if (mode === 'live') {
+    const title = currentTheme.fg('textDim', STATUS_BULLET) + currentTheme.fg('textDim', 'Thinking');
+    return [
+      '',
+      truncateToWidth(title, width, '…'),
+      ...withoutTrailing().map((line) => truncateToWidth(MESSAGE_INDENT + line, width, '…')),
+    ];
+  }
+  if (finishedForm.kind === 'opened') {
+    const header = renderHeaderContent(
+      {
+        head: '  ',
+        flex: {
+          text: finishedForm.title,
+          style: (text) => currentTheme.fg('textDim', text),
+          keep: 'head',
+        },
+        tail: '',
+      },
+      width,
+    );
+    return [
+      '',
+      header,
+      ...withoutTrailing().map((line) => truncateToWidth(MESSAGE_INDENT + line, width, '…')),
+    ];
+  }
+  return [
+    '',
+    ...rawLines.map((line, index) => {
+      const prefix = index === 0 && showMarker ? currentTheme.fg('textDim', STATUS_BULLET) : MESSAGE_INDENT;
+      return truncateToWidth(prefix + line, width, '…');
+    }),
+  ];
+}
+
 function stringUserLines(c: UserCase, width: number): string[] {
   const marker = c.bullet ?? USER_MESSAGE_BULLET;
   const prefix = marker.length > 0 ? currentTheme.boldFg('roleUser', marker) : '';
@@ -284,6 +470,17 @@ describe('messages as elements', () => {
       },
       [true, false],
     );
+    await eachSetting(
+      async (setting, width) => {
+        for (const [name, testCase] of Object.entries(THINKING_CASES)) {
+          await check(`thinking ${name} ${setting}`, thinkingMessage(testCase), width);
+        }
+        for (const [name, group] of Object.entries(expandedThoughtGroups(width))) {
+          await check(`group ${name} ${setting}`, group, width);
+        }
+      },
+      [true],
+    );
     expect(found).toEqual([]);
   });
 
@@ -302,6 +499,19 @@ describe('messages as elements', () => {
           }
         }
         known.push(`user full row ${setting}: extra empty row`);
+
+        const thinkingCases: Record<string, ThinkingCase> = {
+          ...THINKING_CASES,
+          'full row': { text: fullRowThenLongWord(width), expanded: true },
+        };
+        for (const [name, testCase] of Object.entries(thinkingCases)) {
+          const expected = await paintLines(stringThinkingLines(testCase, width), width);
+          const actual = await paintLines(thinkingMessage(testCase).render(width), width);
+          for (const departure of departures(expected, actual)) {
+            found.push(`thinking ${name} ${setting}: ${departure}`);
+          }
+        }
+        known.push(`thinking full row ${setting}: extra empty row`);
       },
       [true],
     );
@@ -324,20 +534,25 @@ describe('messages as elements', () => {
   it('take the colors of a new theme once invalidated', async () => {
     const user = userMessage(USER_CASES['steer']!);
     const assistant = assistantMessage(ASSISTANT_CASES['mixed']!);
+    const thinking = thinkingMessage(THINKING_CASES['expanded']!);
     const found: string[] = [];
     await eachSetting(
       async (setting, width) => {
         currentTheme.setPalette(darkColors);
         user.invalidate();
         assistant.invalidate();
+        thinking.invalidate();
         user.render(width);
         assistant.render(width);
+        thinking.render(width);
         currentTheme.setPalette(lightColors);
         user.invalidate();
         assistant.invalidate();
+        thinking.invalidate();
         const pairs = [
           ['user', user.render(width), userMessage(USER_CASES['steer']!).render(width)],
           ['assistant', assistant.render(width), assistantMessage(ASSISTANT_CASES['mixed']!).render(width)],
+          ['thinking', thinking.render(width), thinkingMessage(THINKING_CASES['expanded']!).render(width)],
         ] as const;
         for (const [name, switched, fresh] of pairs) {
           const expected = await paintLines(fresh, width);
@@ -394,6 +609,32 @@ describe('messages as elements', () => {
     message.invalidate();
     message.render(30);
     message.render(30);
+    expect(bridge).toHaveBeenCalledTimes(4);
+  });
+
+  it('render a thinking block again only after it changes', () => {
+    const bridge = vi.mocked(renderElementToAnsiLines);
+    const thinking = new ThinkingComponent('first step', true, 'live');
+    thinking.setExpanded(true);
+    bridge.mockClear();
+
+    const lines = thinking.render(30);
+    expect(thinking.render(30)).toBe(lines);
+    expect(bridge).toHaveBeenCalledTimes(1);
+    thinking.setText('first step');
+    thinking.render(30);
+    expect(bridge).toHaveBeenCalledTimes(1);
+    thinking.setText('first step and second step');
+    thinking.render(30);
+    thinking.render(30);
+    expect(bridge).toHaveBeenCalledTimes(2);
+    thinking.finalize({ known: true, ms: 2_000 });
+    thinking.render(30);
+    thinking.render(30);
+    expect(bridge).toHaveBeenCalledTimes(3);
+    thinking.invalidate();
+    thinking.render(30);
+    thinking.render(30);
     expect(bridge).toHaveBeenCalledTimes(4);
   });
 });

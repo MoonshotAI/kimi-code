@@ -201,7 +201,8 @@ export class GutterContainer extends Container {
     if (hit === undefined) return undefined;
     const children = laidOut?.children ?? this.children;
     const child = children[hit.index]!;
-    const offeredByHost = laidOut !== undefined && adjusted.x >= 0 && adjusted.x < inner;
+    const offeredByHost =
+      laidOut !== undefined && this.wrappers.has(child) && adjusted.x >= 0 && adjusted.x < inner;
     const handled = offeredByHost
       ? undefined
       : dispatchToChild(child, { ...adjusted, y: adjusted.y - hit.top, height: hit.height });
