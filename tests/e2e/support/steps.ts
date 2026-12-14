@@ -179,6 +179,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   quoteTerminalOutput: (line, text) => `用户选中终端里的${quote(line)}，点「Add to chat」，接着输入${quote(text)}发送`,
   expectTodos: (todos) => (todos.length === 0 ? '检查没有待办清单' : `检查待办清单依次是${todos.map(({ title, status }) => `${quote(title)}（${TODO_STATUS_WORDS[status]}）`).join('、')}`),
   addProvider: (provider) => `用户在设置里添加 OpenAI 兼容的自定义服务商${quote(provider.name)}`,
+  editProvider: (name, change) => `用户在设置里${'displayName' in change ? '修改显示名称' : '更换密钥'}，服务商为${quote(name)}`,
   deleteProvider: (name) => `用户在设置里删除服务商${quote(name)}`,
   sendWithoutModel: (text) => `用户发送${quote(text)}，产品先要求选择模型、什么也没发`,
   sendWithoutSignIn: (text) => `用户没登录时发送${quote(text)}，产品先要求登录；用户取消，文字一直留在输入框里`,

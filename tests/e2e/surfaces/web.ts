@@ -32,7 +32,7 @@ interface WebLaunch {
   readonly lastPrompt: string | undefined;
   readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   readonly overLan: boolean;
-  readonly typedToken: boolean;
+  readonly typedToken: SurfaceLaunch['serverToken'];
   readonly withoutProject: boolean;
 }
 
@@ -89,7 +89,7 @@ class WebDriver extends PageDriver {
   private readonly lastPrompt: string | undefined;
   private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly overLan: boolean;
-  private readonly typedToken: boolean;
+  private readonly typedToken: SurfaceLaunch['serverToken'];
   private readonly withoutProject: boolean;
   private open = true;
   private size: WindowSize;
@@ -297,6 +297,14 @@ class WebDriver extends PageDriver {
     const dialog = page.getByRole('dialog', { name: SERVER_TOKEN_DIALOG });
     await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     const token = await tokenOf(this.server);
+    if (this.typedToken === 'corrected') {
+      await dialog.getByPlaceholder('Token').fill('incorrect-token');
+      await Promise.all([
+        page.waitForEvent('domcontentloaded', { timeout: TIMEOUTS.server }),
+        dialog.getByRole('button', { name: 'Connect' }).click(),
+      ]);
+      await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    }
     await dialog.getByPlaceholder('Token').fill(token);
     await dialog.getByRole('button', { name: 'Connect' }).click();
     try {
@@ -427,7 +435,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
     holdSessionSubscribe(context, sessionLoadLagMs);
-    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken === 'typed', withoutProject: withoutProject === true });
+    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
     await driver.ready(overLan ? onLanHost(address) : address);
     return driver;
   } catch (error) {
