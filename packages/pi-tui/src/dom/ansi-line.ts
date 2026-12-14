@@ -129,6 +129,15 @@ export function applyEscapeCode(pen: Pen, code: string): void {
 	}
 }
 
+export function applyEscapeCodes(pen: Pen, text: string): void {
+	let index = text.indexOf("\x1b");
+	while (index !== -1) {
+		const length = ansiCodeLength(text, index);
+		if (length > 0) applyEscapeCode(pen, text.slice(index, index + length));
+		index = text.indexOf("\x1b", index + Math.max(1, length));
+	}
+}
+
 function applySgr(pen: Pen, code: string): void {
 	const params = /\x1b\[([\d;]*)m/.exec(code)?.[1];
 	if (params === undefined) return;
@@ -264,6 +273,12 @@ function resetPen(pen: Pen): string {
 	if (pen.fg !== 0 || pen.bg !== 0 || pen.attrs !== 0) output += "\x1b[0m";
 	if (pen.link !== "") output += closeLink(pen.link);
 	return output;
+}
+
+export function resetAfter(line: string): string {
+	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
+	applyEscapeCodes(pen, line);
+	return resetPen(pen);
 }
 
 /** Close a link with the terminator its open sequence used; some terminals only make BEL-terminated links clickable. */

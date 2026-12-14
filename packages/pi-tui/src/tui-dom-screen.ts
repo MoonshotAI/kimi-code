@@ -1,6 +1,6 @@
 import { TextSelection } from "./alt-screen-selection.ts";
-import { type ParsedLine, parseAnsiLine } from "./dom/ansi-line.ts";
-import { CellBuffer, ColorMode, CONTINUATION, packColor, SPACE } from "./dom/cell-buffer.ts";
+import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
+import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "./dom/document.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
@@ -16,13 +16,14 @@ import {
 } from "./layout.ts";
 import { isImageLine } from "./terminal-image.ts";
 import type { Terminal } from "./terminal.ts";
-import { type Component, CURSOR_MARKER, hideImagesUnderOverlay, SEGMENT_RESET, type ScreenPatch } from "./tui.ts";
+import { type Component, CURSOR_MARKER, hideImagesUnderOverlay, type ScreenPatch } from "./tui.ts";
 import {
 	AltScreenTuiBase,
 	type ScreenFrame,
 	type SearchHighlightRange,
 	type TuiAltScreenOptions,
 } from "./tui-alt-screen.ts";
+import { ansiCodeLength } from "./utils.ts";
 
 export type TuiDomScreenOptions = Pick<
 	TuiAltScreenOptions,
@@ -35,48 +36,57 @@ export type TuiDomScreenOptions = Pick<
 	| "copySelection"
 >;
 
-interface CellStyleChange {
-	readonly setAttrs: number;
-	readonly keepAttrs: number;
-	readonly fg: number | undefined;
-	readonly bg: number | undefined;
-}
+class StyleCodes {
+	private readonly codes: string;
+	private readonly from: Pen = { fg: -1, bg: -1, attrs: -1, link: "" };
+	private readonly to: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
 
-const PROBE_FG = packColor(ColorMode.Rgb, 0x010203);
-const PROBE_BG = packColor(ColorMode.Rgb, 0x040506);
-const PROBE_BACKGROUND = "\x1b[48;2;4;5;6m";
-const PROBE_PEN = `\x1b[1;2;3;4;5;7;8;9;38;2;1;2;3m${PROBE_BACKGROUND}`;
-
-function probeStyleChange(style: (text: string) => string): CellStyleChange {
-	const plain = parseAnsiLine(style("x"));
-	const probed = parseAnsiLine(PROBE_PEN + style("x"));
-	const fg = probed.fg[0] ?? 0;
-	const bg = probed.bg[0] ?? 0;
-	return {
-		setAttrs: plain.attrs[0] ?? 0,
-		keepAttrs: probed.attrs[0] ?? 0,
-		fg: fg === PROBE_FG ? undefined : fg,
-		bg: bg === PROBE_BG ? undefined : bg,
-	};
-}
-
-class ParsedLines {
-	private readonly parse: (line: string) => ParsedLine;
-	private current = new Map<string, ParsedLine>();
-	private last = new Map<string, ParsedLine>();
-	private beforeLast = new Map<string, ParsedLine>();
-
-	constructor(parse: (line: string) => ParsedLine) {
-		this.parse = parse;
+	constructor(codes: string) {
+		this.codes = codes;
 	}
 
-	get(line: string): ParsedLine {
-		let parsed = this.current.get(line);
-		if (!parsed) {
-			parsed = this.last.get(line) ?? this.beforeLast.get(line) ?? this.parse(line);
-			this.current.set(line, parsed);
+	restyle(buffer: CellBuffer, index: number): void {
+		const { from, to } = this;
+		const fg = buffer.fg[index]!;
+		const bg = buffer.bg[index]!;
+		const attrs = buffer.attrs[index]!;
+		const link = buffer.links[index]!;
+		if (fg !== from.fg || bg !== from.bg || attrs !== from.attrs || link !== from.link) {
+			from.fg = to.fg = fg;
+			from.bg = to.bg = bg;
+			from.attrs = to.attrs = attrs;
+			from.link = to.link = link;
+			applyEscapeCodes(to, this.codes);
 		}
-		return parsed;
+		buffer.fg[index] = to.fg;
+		buffer.bg[index] = to.bg;
+		buffer.attrs[index] = to.attrs;
+		buffer.links[index] = to.link;
+	}
+}
+
+interface ScrollbarGlyph {
+	readonly char: string;
+	readonly style: StyleCodes;
+}
+
+class FrameCache<T> {
+	private readonly create: (key: string) => T;
+	private current = new Map<string, T>();
+	private last = new Map<string, T>();
+	private beforeLast = new Map<string, T>();
+
+	constructor(create: (key: string) => T) {
+		this.create = create;
+	}
+
+	get(key: string): T {
+		let value = this.current.get(key);
+		if (value === undefined) {
+			value = this.last.get(key) ?? this.beforeLast.get(key) ?? this.create(key);
+			this.current.set(key, value);
+		}
+		return value;
 	}
 
 	endFrame(): void {
@@ -104,10 +114,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private previousBuffer: CellBuffer | undefined;
 	private presentedWidth = 0;
 	private presentedHeight = 0;
-	private readonly contentRows = new ParsedLines(parseAnsiLine);
-	private readonly patchLines = new ParsedLines(parseWithPaddingCell);
-	private readonly scrollbarGlyphs = new ParsedLines((glyph) => parseAnsiLine(PROBE_BACKGROUND + glyph));
-	private searchStyles: { readonly match: CellStyleChange; readonly current: CellStyleChange } | undefined;
+	private readonly contentRows = new FrameCache(parseAnsiLine);
+	private readonly patchLines = new FrameCache(parseWithPaddingCell);
+	private readonly scrollbarGlyphs = new FrameCache(parseScrollbarGlyph);
+	private searchStyles: { readonly match: StyleCodes; readonly current: StyleCodes } | undefined;
 	private imageRows: readonly string[] = [];
 	private readonly selectionModel: ElementSelectionModel;
 	protected override readonly textSelection: TextSelection<ElementPoint>;
@@ -196,7 +206,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const rawLines = new Map<number, string>();
 		if (images.rewriteRows) {
 			images.lines.forEach((line, row) => {
-				if (isImageLine(line)) rawLines.set(row, line + SEGMENT_RESET);
+				if (isImageLine(line)) rawLines.set(row, line);
 			});
 		}
 		this.terminal.write(
@@ -247,11 +257,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			}
 			const glyph = this.scrollbarGlyphs.get(scrollbarGlyph(paint, row));
 			const cell = base + paint.column;
-			buffer.chars[cell] = glyph.chars[0] ?? SPACE;
-			buffer.fg[cell] = glyph.fg[0] ?? 0;
-			buffer.bg[cell] = glyph.bg[0] === PROBE_BG ? bg : (glyph.bg[0] ?? bg);
-			buffer.attrs[cell] = glyph.attrs[0] ?? 0;
-			buffer.links[cell] = glyph.links[0] ?? "";
+			buffer.chars[cell] = glyph.char;
+			glyph.style.restyle(buffer, cell);
 			rowWidths[row] = Math.max(Math.min(rowWidths[row]!, buffer.width), end);
 		}
 	}
@@ -262,13 +269,15 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	): void {
 		if (highlights.size === 0) return;
 		this.searchStyles ??= {
-			match: probeStyleChange(this.searchMatchStyle),
-			current: probeStyleChange(this.searchCurrentMatchStyle),
+			match: new StyleCodes(leadingCodes(this.searchMatchStyle("x"))),
+			current: new StyleCodes(leadingCodes(this.searchCurrentMatchStyle("x"))),
 		};
 		for (const [row, ranges] of highlights) {
 			for (const range of ranges) {
 				const style = range.current ? this.searchStyles.current : this.searchStyles.match;
-				restyleCells(buffer, row, range.startCol, Math.min(range.endCol, buffer.width), style);
+				const base = row * buffer.width;
+				const end = base + Math.min(range.endCol, buffer.width);
+				for (let index = base + Math.max(0, range.startCol); index < end; index++) style.restyle(buffer, index);
 			}
 		}
 	}
@@ -332,6 +341,16 @@ function parseWithPaddingCell(line: string): ParsedLine {
 	return parseAnsiLine(`${line} `);
 }
 
+function parseScrollbarGlyph(glyph: string): ScrollbarGlyph {
+	return { char: parseAnsiLine(glyph).chars[0] ?? SPACE, style: new StyleCodes(leadingCodes(glyph)) };
+}
+
+function leadingCodes(text: string): string {
+	let end = 0;
+	for (let length = ansiCodeLength(text, 0); length > 0; length = ansiCodeLength(text, end)) end += length;
+	return text.slice(0, end);
+}
+
 function unstyleCutGrapheme(buffer: CellBuffer, cells: ParsedLine, row: number): void {
 	const base = row * buffer.width;
 	let column = buffer.width - 1;
@@ -380,15 +399,6 @@ function graphemeCells(buffer: CellBuffer, row: number, column: number): { start
 	let end = start + 1;
 	while (end < buffer.width && buffer.chars[base + end] === CONTINUATION) end++;
 	return { start, end };
-}
-
-function restyleCells(buffer: CellBuffer, row: number, start: number, end: number, change: CellStyleChange): void {
-	const base = row * buffer.width;
-	for (let index = base + Math.max(0, start); index < base + end; index++) {
-		buffer.attrs[index] = (buffer.attrs[index]! & change.keepAttrs) | change.setAttrs;
-		if (change.fg !== undefined) buffer.fg[index] = change.fg;
-		if (change.bg !== undefined) buffer.bg[index] = change.bg;
-	}
 }
 
 function moveRowsUp(buffer: CellBuffer, rows: number): void {

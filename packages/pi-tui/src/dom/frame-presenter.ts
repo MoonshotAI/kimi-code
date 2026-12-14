@@ -1,4 +1,4 @@
-import { serializeCells, shownWidth } from "./ansi-line.ts";
+import { resetAfter, serializeCells, shownWidth } from "./ansi-line.ts";
 import { CellBuffer } from "./cell-buffer.ts";
 
 const BEGIN_SYNCHRONIZED_OUTPUT = "\x1b[?2026h";
@@ -29,7 +29,7 @@ export class FramePresenter {
 			output += writeRow(next, y);
 			const raw = options.rawLines?.get(y);
 			if (raw === undefined) continue;
-			const line = `\x1b[${y + 1};1H${raw}`;
+			const line = `\x1b[${y + 1};1H${raw}${resetAfter(raw)}`;
 			if (options.rawLinesLast) lastLines += line;
 			else output += line;
 		}
