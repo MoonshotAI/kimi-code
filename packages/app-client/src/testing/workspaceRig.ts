@@ -21,6 +21,7 @@ import { useGoalActions } from '../composables/useGoalActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
 import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
+import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { authStore } from '../stores/auth';
 import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
@@ -28,7 +29,6 @@ import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
-import { workspacesStore } from '../stores/workspaces';
 
 export interface WorkspaceRigDeps {
   sideChat: UseSideChat;
@@ -127,11 +127,12 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
   configureWorkspaceHooks(deps.persistSessionProfile);
   const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
   const { refreshSessionWarnings } = useWarningActions();
+  const { activeWorkspaceId } = useWorkspaceViews();
 
   async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) {
-      const wsId = workspacesStore().activeWorkspaceId;
+      const wsId = activeWorkspaceId.value;
       if (!wsId) return;
       await promptPipeline.startSessionAndSendPrompt(wsId, promptPipeline.createPromptEnvelope({ text }));
       return;

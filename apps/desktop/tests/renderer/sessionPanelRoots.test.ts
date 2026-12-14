@@ -116,7 +116,7 @@ function mountHeader(): void {
 }
 
 function mountEmptyConversation(): void {
-  const { visibleWorkspace } = useWorkspaceViews();
+  const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
   const status = computed(() => ({
     cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
   }) as ConversationStatus);
@@ -138,7 +138,7 @@ function mountEmptyConversation(): void {
     historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
     sessionPlans: ref([]),
     workspacesView: computed(() => workspacesStore().workspacesView),
-    activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
+    activeWorkspaceId,
     draftEntry: ref('workspace'),
     draftEntryNonce: ref(0),
     visibleWorkspace,
@@ -179,6 +179,7 @@ function emptyConversationSeen(): EmptyConversationSeen {
 }
 
 function panelCtx(): PanelAdapterCtx {
+  const { activeWorkspaceId } = useWorkspaceViews();
   return {
     panel: {
       panelTabs: ref([]),
@@ -187,7 +188,7 @@ function panelCtx(): PanelAdapterCtx {
     },
     client: {
       activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-      activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
+      activeWorkspaceId,
       status: computed(() => ({
         cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
       })),

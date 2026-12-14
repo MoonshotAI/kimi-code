@@ -268,12 +268,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     () => new Set(workspacesView.value.filter((w) => !hostsStore().unavailable(w.hostId)).map((w) => w.id)),
   );
 
-  const activeWorkspaceId = computed<string | null>(() => {
-    const id = storedActiveWorkspaceId.value;
-    if (id && visibleWorkspaceIds.value.has(id)) return id;
-    return workspacesView.value.find((w) => !hostsStore().unavailable(w.hostId))?.id ?? null;
-  });
-
   function sessionPanelRoots(session: AppSession): PanelRoots {
     const id = workspaceIdForSession(session);
     return panelRoots({ cwd: sessionWorkingDirectory(session) }, workspaces.value.find((w) => w.id === id));
@@ -486,13 +480,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     setTrustLoading(id, false);
   }
 
-  function migrateActiveWorkspaceAfterRemoval(excludedIds?: ReadonlySet<string>): void {
-    const nextWorkspace =
-      workspacesView.value.find(
-        (w) => !excludedIds?.has(w.id) && !hostsStore().unavailable(w.hostId),
-      )?.id ?? null;
-    storedActiveWorkspaceId.value = nextWorkspace;
-    if (nextWorkspace) saveActiveWorkspace(nextWorkspace);
+  function setStoredActiveWorkspaceId(id: string | null): void {
+    storedActiveWorkspaceId.value = id;
+    if (id) saveActiveWorkspace(id);
     else safeRemove(STORAGE_KEYS.activeWorkspace);
   }
 
@@ -555,22 +545,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     sessionsCursorByWorkspace.value[workspaceId] = cursor;
   }
 
-  function removeWorkspaceMessage(id: string, tr: (key: string, params?: Record<string, unknown>) => string): string {
-    const workspace = mergedWorkspaces.value.find((w) => w.id === id);
-    const name = workspaceById.value.get(id)?.name ?? id;
-    const hostId = workspace?.hostId;
-    if (hostId !== undefined) {
-      const device = hostsStore().hostLabel(hostId, tr);
-      return tr(
-        hostsStore().unavailable(hostId)
-          ? 'workspace.removeWorkspaceConfirmHostOffline'
-          : 'workspace.removeWorkspaceConfirmHost',
-        { name, device },
-      );
-    }
-    return tr(workspace?.kind === 'managed' ? 'workspace.removeWorkspaceConfirmProject' : 'workspace.removeWorkspaceConfirmDir', { name });
-  }
-
   function takeAddWorkspaceCancelled(): boolean {
     const cancelled = addWorkspaceCancelled;
     addWorkspaceCancelled = false;
@@ -612,7 +586,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     workspacesView,
     workspaceById,
     visibleWorkspaceIds,
-    activeWorkspaceId,
     sessionPanelRoots,
     selectWorkspace,
     setWorkspaceSortMode,
@@ -635,7 +608,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     removeWorkspaceEntries,
     clearWorkspaceTrustState,
     removeHostWorkspaceEntries,
-    migrateActiveWorkspaceAfterRemoval,
+    setStoredActiveWorkspaceId,
     applyWorkspaceRename,
     overrideWorkspaceName,
     commitSessionGroupPagination,
@@ -644,7 +617,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     setSessionHasMore,
     setSessionLoadingMore,
     setSessionCursor,
-    removeWorkspaceMessage,
     takeAddWorkspaceCancelled,
     setAddWorkspaceCancelled,
     createAttemptKey,

@@ -4,6 +4,7 @@ import { track } from '../contracts';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore, type WorkspaceLifecycleEvent } from '../stores/workspaces';
 import type { WorkspaceNavigation } from './useWorkspaceNavigation';
+import { useWorkspaceViews } from './useWorkspaceViews';
 
 interface HostSelection {
   sessionAffected: boolean;
@@ -12,6 +13,11 @@ interface HostSelection {
 
 export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
   const store = workspacesStore();
+  const { firstAvailableWorkspaceId } = useWorkspaceViews();
+
+  function migrateActiveWorkspaceAfterRemoval(excludedIds?: ReadonlySet<string>): void {
+    store.setStoredActiveWorkspaceId(firstAvailableWorkspaceId(excludedIds));
+  }
 
   function activeSession() {
     const activeSid = sessionsStore().activeSessionId;
@@ -49,7 +55,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
   }
 
   function applyHostSelectionExit(selection: HostSelection, excludedWorkspaceIds: ReadonlySet<string>): void {
-    if (selection.workspaceAffected) store.migrateActiveWorkspaceAfterRemoval(excludedWorkspaceIds);
+    if (selection.workspaceAffected) migrateActiveWorkspaceAfterRemoval(excludedWorkspaceIds);
     if (selection.sessionAffected || selection.workspaceAffected) navigation.leaveToDraft();
   }
 
@@ -84,7 +90,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
     store.settleRemoval(event.workspaceId);
     store.removeWorkspaceEntries(event.workspaceId);
     if (isStoredActiveWorkspace(event.workspaceId, root)) {
-      store.migrateActiveWorkspaceAfterRemoval();
+      migrateActiveWorkspaceAfterRemoval();
       navigation.leaveToDraft();
     }
   }
@@ -116,7 +122,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
       });
     }
     if (removingActiveWorkspace || activeSessionInRemovedWorkspace) {
-      store.migrateActiveWorkspaceAfterRemoval();
+      migrateActiveWorkspaceAfterRemoval();
       navigation.leaveToDraft();
     }
   }
