@@ -123,6 +123,7 @@ export class CustomEditor extends Editor {
   public connectedAbove = false;
   public borderHighlighted = false;
   public terminalFocused = true;
+  public onTerminalFocusRestored?: () => void;
   public onPasteImage?: () => Promise<boolean>;
 
   private consumingPaste = false;
@@ -350,6 +351,10 @@ export class CustomEditor extends Editor {
   }
 
   override handleInput(data: string): void {
+    if (data.length > 0 && !this.terminalFocused) {
+      this.terminalFocused = true;
+      this.onTerminalFocusRestored?.();
+    }
     const normalized = normalizeCapsLockedCtrl(data);
     if (isKeyRelease(normalized)) {
       return;
