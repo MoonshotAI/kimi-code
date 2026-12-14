@@ -5,7 +5,12 @@ import { join } from 'node:path';
 import type { BrowserChatLayerCommand, BrowserChatLayerEvent, BrowserChatLayerUpdate } from '../../shared/browser-chat-layer';
 import { rendererDevBase } from '../app/protocol';
 import { log } from '../diagnostics/log';
-import { preventMainWindow } from '../screenshot/screenshot-native';
+import {
+  installClickThroughMonitor,
+  preventMainWindow,
+  removeClickThroughMonitor,
+  setClickThroughRegions,
+} from '../screenshot/screenshot-native';
 import { onBrowserOverlayBounds, visibleBrowserOverlayBounds } from './browser-overlay-bounds';
 import { registerAppWebContents } from '../server/server-auth';
 import { IPC } from '../ipc/ipc-channels';
@@ -21,6 +26,7 @@ interface BrowserChatLayerEntry {
   parked: boolean;
   inputMode: 'capture' | 'passthrough' | null;
   shapeKey: string | null;
+  nativeClickThrough: boolean;
   card: Rectangle | null;
   cardInHost: Rectangle | null;
   layout: { width: number; height: number } | null;
@@ -102,6 +108,7 @@ function destroyEntry(): void {
   const current = entry;
   entry = null;
   if (current === null) return;
+  if (current.nativeClickThrough && !current.window.isDestroyed()) removeClickThroughMonitor(current.window);
   if (!current.window.isDestroyed()) current.window.destroy();
   syncCovered();
 }
@@ -137,6 +144,7 @@ function ensureEntry(): BrowserChatLayerEntry | null {
   registerAppWebContents(layerWindow.webContents);
   if (process.platform === 'darwin') layerWindow.setAlwaysOnTop(true, 'floating');
   preventMainWindow(layerWindow);
+  const nativeClickThrough = installClickThroughMonitor(layerWindow);
   const created: BrowserChatLayerEntry = {
     host,
     window: layerWindow,
@@ -147,6 +155,7 @@ function ensureEntry(): BrowserChatLayerEntry | null {
     parked: false,
     inputMode: null,
     shapeKey: null,
+    nativeClickThrough,
     card: null,
     cardInHost: null,
     layout: null,
@@ -264,6 +273,22 @@ function apply(): void {
 
 function syncInput(current: BrowserChatLayerEntry): void {
   const interactive = current.visible && !current.parked && (current.pointerHit || current.menuOpen);
+  if (current.nativeClickThrough) {
+    let rects: Rectangle[] = [];
+    if (current.visible && !current.parked) {
+      if (interactive || current.card === null) {
+        const { width, height } = current.window.getBounds();
+        rects = [{ x: 0, y: 0, width, height }];
+      } else {
+        rects = [current.card];
+      }
+    }
+    const key = JSON.stringify(rects);
+    if (current.shapeKey === key) return;
+    current.shapeKey = key;
+    setClickThroughRegions(current.window, rects);
+    return;
+  }
   if (process.platform === 'linux') {
     let rects: Rectangle[] = [];
     if (current.visible && !current.parked) {
@@ -322,6 +347,7 @@ export function forwardBrowserChatLayerEvent(contents: WebContents, event: Brows
     return;
   }
   if (event.type === 'pointer-hit') {
+    if (current.nativeClickThrough) return;
     const next = event.hit && !current.parked;
     if (current.pointerHit !== next) {
       current.pointerHit = next;

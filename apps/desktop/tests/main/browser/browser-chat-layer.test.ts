@@ -70,7 +70,15 @@ const mocks = vi.hoisted(() => {
     once(event: string, cb: (...args: unknown[]) => void): void { this.on(event, cb); }
   }
 
-  return { FakeLayerWindow, FakeHost, registerAppWebContents: vi.fn(), preventMainWindow: vi.fn() };
+  return {
+    FakeLayerWindow,
+    FakeHost,
+    registerAppWebContents: vi.fn(),
+    preventMainWindow: vi.fn(),
+    installClickThroughMonitor: vi.fn(() => false),
+    setClickThroughRegions: vi.fn(),
+    removeClickThroughMonitor: vi.fn(),
+  };
 });
 
 vi.mock('electron', () => ({
@@ -80,7 +88,12 @@ vi.mock('electron', () => ({
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { error: vi.fn() } }));
 vi.mock('../../../src/main/app/protocol', () => ({ rendererDevBase: () => undefined }));
 vi.mock('../../../src/main/server/server-auth', () => ({ registerAppWebContents: mocks.registerAppWebContents }));
-vi.mock('../../../src/main/screenshot/screenshot-native', () => ({ preventMainWindow: mocks.preventMainWindow }));
+vi.mock('../../../src/main/screenshot/screenshot-native', () => ({
+  preventMainWindow: mocks.preventMainWindow,
+  installClickThroughMonitor: mocks.installClickThroughMonitor,
+  setClickThroughRegions: mocks.setClickThroughRegions,
+  removeClickThroughMonitor: mocks.removeClickThroughMonitor,
+}));
 
 import type { BrowserChatLayerUpdate } from '../../../src/shared/browser-chat-layer';
 import type { MainWindow } from '../../../src/main/window/main-window';
@@ -276,6 +289,35 @@ describe('browser chat layer view', () => {
 
     expect(created.setIgnoreMouseEvents).not.toHaveBeenCalled();
     expect(created.moveTop).not.toHaveBeenCalled();
+  });
+
+  it('drives hit-testing through the native AppKit monitor with exact card bounds so the shadow stays click-through', async () => {
+    mocks.installClickThroughMonitor.mockReturnValue(true);
+    const { layer, host } = await setup();
+    layer.setBrowserChatLayer({ visible: true, bounds: { x: 100, y: 80, width: 800, height: 600 }, view: { ...view, frame: { left: 380, top: 20, width: 400, height: 500 } } });
+    const created = mocks.FakeLayerWindow.instances[0]!;
+    layer.markBrowserChatLayerReady(created.webContents as never);
+
+    expect(mocks.installClickThroughMonitor).toHaveBeenCalledWith(created);
+    expect(created.setIgnoreMouseEvents).not.toHaveBeenCalled();
+    expect(mocks.setClickThroughRegions).toHaveBeenLastCalledWith(created, [{ x: 380, y: 20, width: 400, height: 500 }]);
+
+    mocks.setClickThroughRegions.mockClear();
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'pointer-hit', hit: true });
+    expect(mocks.setClickThroughRegions).not.toHaveBeenCalled();
+
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'menu-open', open: true });
+    expect(mocks.setClickThroughRegions).toHaveBeenLastCalledWith(created, [{ x: 0, y: 0, width: 800, height: 600 }]);
+
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'menu-open', open: false });
+    expect(mocks.setClickThroughRegions).toHaveBeenLastCalledWith(created, [{ x: 380, y: 20, width: 400, height: 500 }]);
+
+    layer.setBrowserChatLayer(update(false));
+    expect(mocks.setClickThroughRegions).toHaveBeenLastCalledWith(created, []);
+
+    host.emit('closed');
+    expect(mocks.removeClickThroughMonitor).toHaveBeenCalledWith(created);
+    mocks.installClickThroughMonitor.mockReturnValue(false);
   });
 
   it('shapes the input region around the card and its shadow on Linux without global cursor polling', async () => {
