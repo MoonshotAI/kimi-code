@@ -41,7 +41,7 @@ import GoalNotice from './GoalNotice.vue';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
-import { createChatFilePathResolver } from './turnFilePathIndex';
+import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
@@ -763,20 +763,62 @@ function queueSnapshot(item: QueuedPromptView): ComposerDocumentSnapshot | undef
   return queueSnapshotCache.get(item) ?? undefined;
 }
 
-const filePathResolverCache = new WeakMap<ChatTurn, { key: string; fn: ReturnType<typeof createChatFilePathResolver>; imageFn: (src: string) => Promise<string> }>();
+interface TurnResolvers {
+  key: string;
+  fn: ReturnType<typeof createChatFilePathResolver>;
+  imageFn: (src: string) => Promise<string>;
+}
 
-function turnResolvers(turn: ChatTurn) {
+const turnResolverSignatures = new WeakMap<ChatTurn, string>();
+const turnResolverCache = new Map<string, TurnResolvers>();
+
+function turnResolverId(turn: ChatTurn): string {
+  return `${turn.sessionId ?? ''}:${turn.id}`;
+}
+
+watch(
+  () => props.turns,
+  (turns) => {
+    const live = new Set(turns.map(turnResolverId));
+    for (const id of turnResolverCache.keys()) {
+      if (!live.has(id)) turnResolverCache.delete(id);
+    }
+  },
+);
+
+function finishedToolCount(turn: ChatTurn): number {
+  let count = 0;
+  for (const block of turn.blocks ?? []) {
+    if (block.kind === 'tool' && block.tool.status !== 'running') count += 1;
+  }
+  for (const tool of turn.tools ?? []) {
+    if (tool.status !== 'running') count += 1;
+  }
+  return count;
+}
+
+function turnResolverSignature(turn: ChatTurn): string {
+  let signature = turnResolverSignatures.get(turn);
+  if (signature === undefined) {
+    signature = `${finishedToolCount(turn)}\0${turnToolFilePaths(turn).join('\0')}`;
+    turnResolverSignatures.set(turn, signature);
+  }
+  return signature;
+}
+
+function turnResolvers(turn: ChatTurn): TurnResolvers {
   const cwd = props.cwd ?? '';
-  const key = `${cwd}:${turn.blocks?.length ?? 0}:${turn.tools?.length ?? 0}`;
-  const hit = filePathResolverCache.get(turn);
-  if (hit && hit.key === key) return hit;
+  const key = `${cwd}\0${turnResolverSignature(turn)}`;
+  const id = turnResolverId(turn);
+  const hit = turnResolverCache.get(id);
+  if (hit?.key === key) return hit;
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
     const resolved = fn(src);
     return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
   };
   const entry = { key, fn, imageFn };
-  filePathResolverCache.set(turn, entry);
+  turnResolverCache.set(id, entry);
   return entry;
 }
 

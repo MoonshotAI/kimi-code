@@ -31,7 +31,7 @@ import type { RecordedEventEntry } from '../../../snapshot/events';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { compactionSummaryPrefix, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
+import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -1041,7 +1041,7 @@ export class Conversation {
   }
 
   private summaryPrefix(): readonly ContextMessage[] {
-    return compactionSummaryPrefix(this.loop().history());
+    return planCompactionCut(this.loop().history()).summaryPrefix;
   }
 
   private observeAutomaticCompaction(): void {
@@ -1066,25 +1066,31 @@ export class Conversation {
 
   private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: string } | undefined {
     const last = prefix.at(-1);
-    if (last === undefined) return undefined;
+    if (last?.role !== 'assistant' && last?.role !== 'tool') return undefined;
     const messages = baseline.view.messages;
-    let index: number;
-    if (last.role === 'assistant') {
-      const text = last.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-      const callIds = new Set(last.toolCalls.map((call) => call.id));
-      index = messages.findLastIndex((message) =>
-        message.role === 'assistant' &&
-        ((callIds.size > 0 && message.calls.some((call) => callIds.has(call.id))) ||
-          (callIds.size === 0 && text.length > 0 && message.text === text)),
-      );
-    } else if (last.role === 'tool') {
-      index = messages.findLastIndex((message) => message.role === 'tool' && message.callId === last.toolCallId);
+    const replies = prefix.filter((message) => message.role === 'assistant');
+    const anchor = replies.at(-1);
+    const sent = messages.filter((message) => message.role === 'assistant')[replies.length - 1];
+    if (anchor === undefined || sent === undefined) return undefined;
+    let position = messages.indexOf(sent) + 1;
+    if (anchor.toolCalls.length === 0) {
+      const text = anchor.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+      if (text === '' || sent.text !== text || sent.calls.length !== 0) return undefined;
     } else {
-      return undefined;
+      const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
+      if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) return undefined;
+      if (last.role === 'tool') {
+        while (ids.size > 0) {
+          const result = messages[position++];
+          if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
+        }
+      }
     }
-    const position = index + 1;
     const omitted = messages[position];
-    if (index < 0 || omitted === undefined) return undefined;
+    if (omitted === undefined) return undefined;
+    if (omitted.role === 'tool' && omitted.callId && anchor.toolCalls.some(call => (call.rawId ?? call.id) === omitted.callId)) {
+      return { position, kept: omitted.callId };
+    }
     for (const part of omitted.parts) {
       if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
         return { position, kept: part.text };

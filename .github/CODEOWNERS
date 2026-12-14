@@ -13,7 +13,7 @@
 /packages/klient/ @sailist @7Sageer @wbxl2000
 /packages/node-sdk/ @sailist @7Sageer @liruifengv
 /packages/acp-server/ @sailist @7Sageer
-/packages/oauth/ @liruifengv @sailist @7Sageer
+/packages/account/ @liruifengv @sailist @7Sageer
 /packages/remote-control/ @sailist @7Sageer @liruifengv
 /packages/pi-tui/ @Grapedge @liruifengv
 /packages/app-*/ @liruifengv @wbxl2000 @chengluyu

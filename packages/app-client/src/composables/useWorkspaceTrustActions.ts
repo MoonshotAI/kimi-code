@@ -10,6 +10,7 @@ import {
   type WorkspaceTrustResult,
 } from '../stores/workspaces';
 import { useWarningActions } from './useWarningActions';
+import { useWorkspaceViews } from './useWorkspaceViews';
 
 function toWorkspaceTrustError(operation: 'read' | 'write', error: unknown): WorkspaceTrustError {
   const result: WorkspaceTrustError = {
@@ -31,10 +32,11 @@ export function useWorkspaceTrustActions(t: Translator) {
   const store = workspacesStore();
   const hosts = hostsStore();
   const { pushOperationFailure } = useWarningActions();
+  const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
 
   function reportTrustError(workspaceId: string, error: WorkspaceTrustError): void {
     store.setTrustError(workspaceId, error);
-    if (store.activeWorkspaceId !== workspaceId || store.hasTrustErrorNotified(workspaceId, error)) return;
+    if (activeWorkspaceId.value !== workspaceId || store.hasTrustErrorNotified(workspaceId, error)) return;
     pushOperationFailure(
       error.operation === 'read' ? 'ensureWorkspaceTrust' : 'trustWorkspace',
       error.originalError,
@@ -51,7 +53,7 @@ export function useWorkspaceTrustActions(t: Translator) {
   function ensureWorkspaceTrust(workspaceId: string, options?: ReadRequestOptions): Promise<WorkspaceTrustResult> {
     if (
       options?.signal?.aborted ||
-      hosts.blocked(store.mergedWorkspaces.find((w) => w.id === workspaceId)?.hostId)
+      hosts.blocked(mergedWorkspaces.value.find((w) => w.id === workspaceId)?.hostId)
     ) {
       return Promise.resolve({ status: 'aborted' });
     }

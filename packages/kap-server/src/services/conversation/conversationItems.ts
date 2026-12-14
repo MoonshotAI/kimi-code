@@ -243,6 +243,9 @@ export function requestDebug(end: StepEndEvent): RequestDebug {
     finish_reason: end.finishReason,
     usage: usageOf(end),
     timing: Object.keys(timing).length === 0 ? undefined : timing,
+    provider: end.provider,
+    model: end.model,
+    request_id: end.requestId,
   };
 }
 

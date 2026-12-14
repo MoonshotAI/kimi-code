@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
+import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   ErrorCodes,

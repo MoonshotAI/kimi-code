@@ -322,14 +322,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "enum": [
-                    "approved",
-                    "rejected",
-                    "cancelled",
-                    "answered",
-                    "dismissed"
-                  ],
-                  "type": "string"
+                  "$ref": "#/components/schemas/InteractionInteractionOutcome"
                 },
                 "request": {
                   "properties": {
@@ -433,14 +426,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "enum": [
-                    "approved",
-                    "rejected",
-                    "cancelled",
-                    "answered",
-                    "dismissed"
-                  ],
-                  "type": "string"
+                  "$ref": "#/components/schemas/InteractionInteractionOutcome"
                 },
                 "request": {
                   "properties": {
@@ -519,21 +505,7 @@
                 "response": {
                   "properties": {
                     "answers": {
-                      "additionalProperties": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "const": true,
-                            "type": "boolean"
-                          }
-                        ]
-                      },
-                      "propertyNames": {
-                        "type": "string"
-                      },
-                      "type": "object"
+                      "$ref": "#/components/schemas/InteractionInteractionResponseAnswers"
                     },
                     "method": {
                       "enum": [
@@ -600,1275 +572,7 @@
               "type": "string"
             },
             "item": {
-              "anyOf": [
-                {
-                  "properties": {
-                    "attachments": {
-                      "items": {
-                        "properties": {
-                          "file_id": {
-                            "type": "string"
-                          },
-                          "kind": {
-                            "enum": [
-                              "image",
-                              "video",
-                              "audio",
-                              "file"
-                            ],
-                            "type": "string"
-                          },
-                          "media_type": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "ordinal": {
-                            "exclusiveMinimum": 0,
-                            "maximum": 9007199254740991,
-                            "type": "integer"
-                          },
-                          "size": {
-                            "maximum": 9007199254740991,
-                            "minimum": 0,
-                            "type": "integer"
-                          },
-                          "url": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "ordinal"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    },
-                    "created_at": {
-                      "type": "string"
-                    },
-                    "debug": {
-                      "properties": {
-                        "finish_reason": {
-                          "type": "string"
-                        },
-                        "timing": {
-                          "properties": {
-                            "client_blocked_ms": {
-                              "type": "number"
-                            },
-                            "client_consume_ms": {
-                              "type": "number"
-                            },
-                            "first_token_ms": {
-                              "type": "number"
-                            },
-                            "request_build_ms": {
-                              "type": "number"
-                            },
-                            "server_decode_ms": {
-                              "type": "number"
-                            },
-                            "server_first_token_ms": {
-                              "type": "number"
-                            },
-                            "stream_ms": {
-                              "type": "number"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "usage": {
-                          "properties": {
-                            "input_cache_creation": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_cache_read": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_other": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "output": {
-                              "minimum": 0,
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "input_other",
-                            "output",
-                            "input_cache_read",
-                            "input_cache_creation"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "item_id": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "metadata": {
-                      "additionalProperties": {},
-                      "propertyNames": {
-                        "type": "string"
-                      },
-                      "type": "object"
-                    },
-                    "origin": {
-                      "oneOf": [
-                        {
-                          "properties": {
-                            "kind": {
-                              "const": "user",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "args": {
-                              "type": "string"
-                            },
-                            "kind": {
-                              "const": "skill",
-                              "type": "string"
-                            },
-                            "name": {
-                              "type": "string"
-                            },
-                            "path": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "name"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "args": {
-                              "type": "string"
-                            },
-                            "command": {
-                              "type": "string"
-                            },
-                            "kind": {
-                              "const": "plugin_command",
-                              "type": "string"
-                            },
-                            "plugin_id": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "plugin_id",
-                            "command"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "coalesced_count": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "job_id": {
-                              "type": "string"
-                            },
-                            "kind": {
-                              "const": "cron",
-                              "type": "string"
-                            },
-                            "recurring": {
-                              "type": "boolean"
-                            },
-                            "schedule": {
-                              "type": "string"
-                            },
-                            "stale": {
-                              "type": "boolean"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "job_id",
-                            "schedule",
-                            "recurring",
-                            "coalesced_count",
-                            "stale"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "hook_event": {
-                              "type": "string"
-                            },
-                            "kind": {
-                              "const": "hook",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "hook_event"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "kind": {
-                              "const": "goal",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "kind": {
-                              "const": "retry",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "kind": {
-                              "const": "system",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind"
-                          ],
-                          "type": "object"
-                        }
-                      ]
-                    },
-                    "outcome": {
-                      "enum": [
-                        "completed",
-                        "interrupted",
-                        "failed"
-                      ],
-                      "type": "string"
-                    },
-                    "placement": {
-                      "enum": [
-                        "opener",
-                        "steer"
-                      ],
-                      "type": "string"
-                    },
-                    "prompt_ids": {
-                      "items": {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "type": "array"
-                    },
-                    "skills": {
-                      "items": {
-                        "properties": {
-                          "args": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "path": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "name"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    },
-                    "status": {
-                      "enum": [
-                        "running",
-                        "ended"
-                      ],
-                      "type": "string"
-                    },
-                    "step_index": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    },
-                    "text": {
-                      "type": "string"
-                    },
-                    "type": {
-                      "const": "user_message",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "item_id",
-                    "status",
-                    "created_at",
-                    "prompt_ids",
-                    "placement",
-                    "origin",
-                    "text",
-                    "attachments",
-                    "skills"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "properties": {
-                    "created_at": {
-                      "type": "string"
-                    },
-                    "debug": {
-                      "properties": {
-                        "finish_reason": {
-                          "type": "string"
-                        },
-                        "timing": {
-                          "properties": {
-                            "client_blocked_ms": {
-                              "type": "number"
-                            },
-                            "client_consume_ms": {
-                              "type": "number"
-                            },
-                            "first_token_ms": {
-                              "type": "number"
-                            },
-                            "request_build_ms": {
-                              "type": "number"
-                            },
-                            "server_decode_ms": {
-                              "type": "number"
-                            },
-                            "server_first_token_ms": {
-                              "type": "number"
-                            },
-                            "stream_ms": {
-                              "type": "number"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "usage": {
-                          "properties": {
-                            "input_cache_creation": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_cache_read": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_other": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "output": {
-                              "minimum": 0,
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "input_other",
-                            "output",
-                            "input_cache_read",
-                            "input_cache_creation"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "item_id": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "outcome": {
-                      "enum": [
-                        "completed",
-                        "interrupted",
-                        "failed"
-                      ],
-                      "type": "string"
-                    },
-                    "status": {
-                      "enum": [
-                        "running",
-                        "ended"
-                      ],
-                      "type": "string"
-                    },
-                    "step_index": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    },
-                    "text": {
-                      "type": "string"
-                    },
-                    "type": {
-                      "const": "assistant_message",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "item_id",
-                    "status",
-                    "created_at",
-                    "text"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "properties": {
-                    "created_at": {
-                      "type": "string"
-                    },
-                    "debug": {
-                      "properties": {
-                        "finish_reason": {
-                          "type": "string"
-                        },
-                        "timing": {
-                          "properties": {
-                            "client_blocked_ms": {
-                              "type": "number"
-                            },
-                            "client_consume_ms": {
-                              "type": "number"
-                            },
-                            "first_token_ms": {
-                              "type": "number"
-                            },
-                            "request_build_ms": {
-                              "type": "number"
-                            },
-                            "server_decode_ms": {
-                              "type": "number"
-                            },
-                            "server_first_token_ms": {
-                              "type": "number"
-                            },
-                            "stream_ms": {
-                              "type": "number"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "usage": {
-                          "properties": {
-                            "input_cache_creation": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_cache_read": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_other": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "output": {
-                              "minimum": 0,
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "input_other",
-                            "output",
-                            "input_cache_read",
-                            "input_cache_creation"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "duration_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "item_id": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "outcome": {
-                      "enum": [
-                        "completed",
-                        "interrupted",
-                        "failed"
-                      ],
-                      "type": "string"
-                    },
-                    "started_at": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "enum": [
-                        "running",
-                        "ended"
-                      ],
-                      "type": "string"
-                    },
-                    "step_index": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    },
-                    "text": {
-                      "type": "string"
-                    },
-                    "type": {
-                      "const": "reasoning",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "item_id",
-                    "status",
-                    "created_at",
-                    "text",
-                    "started_at"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "properties": {
-                    "agent_refs": {
-                      "items": {
-                        "properties": {
-                          "agent_id": {
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "role": {
-                            "enum": [
-                              "child",
-                              "member"
-                            ],
-                            "type": "string"
-                          },
-                          "swarm_index": {
-                            "maximum": 9007199254740991,
-                            "minimum": 0,
-                            "type": "integer"
-                          },
-                          "task_id": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "agent_id",
-                          "role"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    },
-                    "created_at": {
-                      "type": "string"
-                    },
-                    "debug": {
-                      "properties": {
-                        "finish_reason": {
-                          "type": "string"
-                        },
-                        "timing": {
-                          "properties": {
-                            "client_blocked_ms": {
-                              "type": "number"
-                            },
-                            "client_consume_ms": {
-                              "type": "number"
-                            },
-                            "first_token_ms": {
-                              "type": "number"
-                            },
-                            "request_build_ms": {
-                              "type": "number"
-                            },
-                            "server_decode_ms": {
-                              "type": "number"
-                            },
-                            "server_first_token_ms": {
-                              "type": "number"
-                            },
-                            "stream_ms": {
-                              "type": "number"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "usage": {
-                          "properties": {
-                            "input_cache_creation": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_cache_read": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_other": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "output": {
-                              "minimum": 0,
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "input_other",
-                            "output",
-                            "input_cache_read",
-                            "input_cache_creation"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "display": {},
-                    "ended_at": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "fields": {
-                      "additionalProperties": {},
-                      "propertyNames": {
-                        "type": "string"
-                      },
-                      "type": "object"
-                    },
-                    "input": {},
-                    "input_text": {
-                      "type": "string"
-                    },
-                    "interaction_id": {
-                      "type": "string"
-                    },
-                    "item_id": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "media": {
-                      "items": {
-                        "properties": {
-                          "file_id": {
-                            "type": "string"
-                          },
-                          "kind": {
-                            "enum": [
-                              "image",
-                              "video",
-                              "audio"
-                            ],
-                            "type": "string"
-                          },
-                          "media_type": {
-                            "type": "string"
-                          },
-                          "url": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "kind"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "note": {
-                      "type": "string"
-                    },
-                    "outcome": {
-                      "enum": [
-                        "completed",
-                        "interrupted",
-                        "failed"
-                      ],
-                      "type": "string"
-                    },
-                    "output": {
-                      "type": "string"
-                    },
-                    "stage": {
-                      "enum": [
-                        "input",
-                        "awaiting_approval",
-                        "executing"
-                      ],
-                      "type": "string"
-                    },
-                    "started_at": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "enum": [
-                        "running",
-                        "ended"
-                      ],
-                      "type": "string"
-                    },
-                    "step_index": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    },
-                    "task_id": {
-                      "type": "string"
-                    },
-                    "type": {
-                      "const": "tool_call",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "item_id",
-                    "status",
-                    "created_at",
-                    "name",
-                    "started_at"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "properties": {
-                    "agent_id": {
-                      "type": "string"
-                    },
-                    "answer": {
-                      "properties": {
-                        "answers": {
-                          "additionalProperties": {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "const": true,
-                                "type": "boolean"
-                              }
-                            ]
-                          },
-                          "propertyNames": {
-                            "type": "string"
-                          },
-                          "type": "object"
-                        },
-                        "note": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "answers"
-                      ],
-                      "type": "object"
-                    },
-                    "body": {
-                      "type": "string"
-                    },
-                    "created_at": {
-                      "type": "string"
-                    },
-                    "debug": {
-                      "properties": {
-                        "finish_reason": {
-                          "type": "string"
-                        },
-                        "timing": {
-                          "properties": {
-                            "client_blocked_ms": {
-                              "type": "number"
-                            },
-                            "client_consume_ms": {
-                              "type": "number"
-                            },
-                            "first_token_ms": {
-                              "type": "number"
-                            },
-                            "request_build_ms": {
-                              "type": "number"
-                            },
-                            "server_decode_ms": {
-                              "type": "number"
-                            },
-                            "server_first_token_ms": {
-                              "type": "number"
-                            },
-                            "stream_ms": {
-                              "type": "number"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "usage": {
-                          "properties": {
-                            "input_cache_creation": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_cache_read": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_other": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "output": {
-                              "minimum": 0,
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "input_other",
-                            "output",
-                            "input_cache_read",
-                            "input_cache_creation"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "item_id": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "notification_id": {
-                      "type": "string"
-                    },
-                    "notification_type": {
-                      "type": "string"
-                    },
-                    "outcome": {
-                      "enum": [
-                        "completed",
-                        "interrupted",
-                        "failed"
-                      ],
-                      "type": "string"
-                    },
-                    "output": {
-                      "properties": {
-                        "bytes": {
-                          "maximum": 9007199254740991,
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        "file": {
-                          "type": "string"
-                        },
-                        "preview": {
-                          "type": "string"
-                        },
-                        "truncated": {
-                          "type": "boolean"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "severity": {
-                      "enum": [
-                        "info",
-                        "warning",
-                        "error"
-                      ],
-                      "type": "string"
-                    },
-                    "source": {
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "kind": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "id"
-                      ],
-                      "type": "object"
-                    },
-                    "status": {
-                      "enum": [
-                        "running",
-                        "ended"
-                      ],
-                      "type": "string"
-                    },
-                    "step_index": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    },
-                    "task_id": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "type": {
-                      "const": "notification",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "item_id",
-                    "status",
-                    "created_at",
-                    "notification_id",
-                    "title",
-                    "body",
-                    "severity",
-                    "notification_type",
-                    "source"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "properties": {
-                    "compacted_count": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "created_at": {
-                      "type": "string"
-                    },
-                    "debug": {
-                      "properties": {
-                        "finish_reason": {
-                          "type": "string"
-                        },
-                        "timing": {
-                          "properties": {
-                            "client_blocked_ms": {
-                              "type": "number"
-                            },
-                            "client_consume_ms": {
-                              "type": "number"
-                            },
-                            "first_token_ms": {
-                              "type": "number"
-                            },
-                            "request_build_ms": {
-                              "type": "number"
-                            },
-                            "server_decode_ms": {
-                              "type": "number"
-                            },
-                            "server_first_token_ms": {
-                              "type": "number"
-                            },
-                            "stream_ms": {
-                              "type": "number"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "usage": {
-                          "properties": {
-                            "input_cache_creation": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_cache_read": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_other": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "output": {
-                              "minimum": 0,
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "input_other",
-                            "output",
-                            "input_cache_read",
-                            "input_cache_creation"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "error": {
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "provider_error_code": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        },
-                        "retryable": {
-                          "type": "boolean"
-                        },
-                        "status_code": {
-                          "maximum": 9007199254740991,
-                          "minimum": -9007199254740991,
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    "instruction": {
-                      "type": "string"
-                    },
-                    "item_id": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "kind": {
-                      "const": "compaction",
-                      "type": "string"
-                    },
-                    "outcome": {
-                      "enum": [
-                        "completed",
-                        "interrupted",
-                        "failed"
-                      ],
-                      "type": "string"
-                    },
-                    "status": {
-                      "enum": [
-                        "running",
-                        "ended"
-                      ],
-                      "type": "string"
-                    },
-                    "step_index": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    },
-                    "summary": {
-                      "type": "string"
-                    },
-                    "tokens_after": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    "tokens_before": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    "trigger": {
-                      "enum": [
-                        "manual",
-                        "auto"
-                      ],
-                      "type": "string"
-                    },
-                    "type": {
-                      "const": "system",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "item_id",
-                    "status",
-                    "created_at",
-                    "kind",
-                    "trigger"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "properties": {
-                    "created_at": {
-                      "type": "string"
-                    },
-                    "debug": {
-                      "properties": {
-                        "finish_reason": {
-                          "type": "string"
-                        },
-                        "timing": {
-                          "properties": {
-                            "client_blocked_ms": {
-                              "type": "number"
-                            },
-                            "client_consume_ms": {
-                              "type": "number"
-                            },
-                            "first_token_ms": {
-                              "type": "number"
-                            },
-                            "request_build_ms": {
-                              "type": "number"
-                            },
-                            "server_decode_ms": {
-                              "type": "number"
-                            },
-                            "server_first_token_ms": {
-                              "type": "number"
-                            },
-                            "stream_ms": {
-                              "type": "number"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "usage": {
-                          "properties": {
-                            "input_cache_creation": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_cache_read": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_other": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "output": {
-                              "minimum": 0,
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "input_other",
-                            "output",
-                            "input_cache_read",
-                            "input_cache_creation"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "forked_from": {
-                      "properties": {
-                        "agent_id": {
-                          "minLength": 1,
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "agent_id"
-                      ],
-                      "type": "object"
-                    },
-                    "item_id": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "kind": {
-                      "const": "fork_boundary",
-                      "type": "string"
-                    },
-                    "outcome": {
-                      "enum": [
-                        "completed",
-                        "interrupted",
-                        "failed"
-                      ],
-                      "type": "string"
-                    },
-                    "source": {
-                      "enum": [
-                        "btw",
-                        "fork"
-                      ],
-                      "type": "string"
-                    },
-                    "status": {
-                      "enum": [
-                        "running",
-                        "ended"
-                      ],
-                      "type": "string"
-                    },
-                    "step_index": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    },
-                    "type": {
-                      "const": "system",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "item_id",
-                    "status",
-                    "created_at",
-                    "kind",
-                    "source",
-                    "forked_from"
-                  ],
-                  "type": "object"
-                }
-              ]
+              "$ref": "#/components/schemas/TurnsTurnItem"
             },
             "session_id": {
               "minLength": 1,
@@ -2019,99 +723,13 @@
             "set": {
               "properties": {
                 "agent_refs": {
-                  "items": {
-                    "properties": {
-                      "agent_id": {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "role": {
-                        "enum": [
-                          "child",
-                          "member"
-                        ],
-                        "type": "string"
-                      },
-                      "swarm_index": {
-                        "maximum": 9007199254740991,
-                        "minimum": 0,
-                        "type": "integer"
-                      },
-                      "task_id": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "agent_id",
-                      "role"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/ItemUpdatedSetAgentRefs"
                 },
                 "created_at": {
                   "type": "string"
                 },
                 "debug": {
-                  "properties": {
-                    "finish_reason": {
-                      "type": "string"
-                    },
-                    "timing": {
-                      "properties": {
-                        "client_blocked_ms": {
-                          "type": "number"
-                        },
-                        "client_consume_ms": {
-                          "type": "number"
-                        },
-                        "first_token_ms": {
-                          "type": "number"
-                        },
-                        "request_build_ms": {
-                          "type": "number"
-                        },
-                        "server_decode_ms": {
-                          "type": "number"
-                        },
-                        "server_first_token_ms": {
-                          "type": "number"
-                        },
-                        "stream_ms": {
-                          "type": "number"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "usage": {
-                      "properties": {
-                        "input_cache_creation": {
-                          "minimum": 0,
-                          "type": "number"
-                        },
-                        "input_cache_read": {
-                          "minimum": 0,
-                          "type": "number"
-                        },
-                        "input_other": {
-                          "minimum": 0,
-                          "type": "number"
-                        },
-                        "output": {
-                          "minimum": 0,
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "input_other",
-                        "output",
-                        "input_cache_read",
-                        "input_cache_creation"
-                      ],
-                      "type": "object"
-                    }
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/ItemUpdatedSetDebug"
                 },
                 "display": {},
                 "ended_at": {
@@ -2135,32 +753,7 @@
                   "type": "string"
                 },
                 "media": {
-                  "items": {
-                    "properties": {
-                      "file_id": {
-                        "type": "string"
-                      },
-                      "kind": {
-                        "enum": [
-                          "image",
-                          "video",
-                          "audio"
-                        ],
-                        "type": "string"
-                      },
-                      "media_type": {
-                        "type": "string"
-                      },
-                      "url": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/ItemUpdatedSetMedia"
                 },
                 "name": {
                   "type": "string"
@@ -2335,92 +928,7 @@
               "type": "string"
             },
             "task": {
-              "properties": {
-                "child_agent_id": {
-                  "type": "string"
-                },
-                "command": {
-                  "type": "string"
-                },
-                "description": {
-                  "type": "string"
-                },
-                "detached": {
-                  "type": "boolean"
-                },
-                "ended_at": {
-                  "type": "string"
-                },
-                "error": {
-                  "type": "string"
-                },
-                "kind": {
-                  "enum": [
-                    "shell",
-                    "subagent",
-                    "other"
-                  ],
-                  "type": "string"
-                },
-                "model": {
-                  "type": "string"
-                },
-                "outcome": {
-                  "enum": [
-                    "completed",
-                    "failed",
-                    "timed_out",
-                    "killed",
-                    "lost"
-                  ],
-                  "type": "string"
-                },
-                "parent_tool_call_id": {
-                  "type": "string"
-                },
-                "phase": {
-                  "enum": [
-                    "working",
-                    "suspended"
-                  ],
-                  "type": "string"
-                },
-                "result_summary": {
-                  "type": "string"
-                },
-                "started_at": {
-                  "type": "string"
-                },
-                "state_reason": {
-                  "type": "string"
-                },
-                "status": {
-                  "enum": [
-                    "running",
-                    "ended"
-                  ],
-                  "type": "string"
-                },
-                "swarm_index": {
-                  "maximum": 9007199254740991,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "task_id": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "thinking": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "task_id",
-                "kind",
-                "status",
-                "detached"
-              ],
-              "type": "object"
+              "$ref": "#/components/schemas/ResponseTask"
             },
             "type": {
               "const": "response",
@@ -2474,16 +982,7 @@
                       "type": "string"
                     },
                     "client_kind": {
-                      "enum": [
-                        "desktop",
-                        "desktop/rc",
-                        "cli",
-                        "cli/web",
-                        "cli/rc",
-                        "vscode",
-                        "acp"
-                      ],
-                      "type": "string"
+                      "$ref": "#/components/schemas/SessionEventSessionSessionClientKind"
                     },
                     "created_at": {
                       "type": "string"
@@ -2565,16 +1064,7 @@
                       "type": "string"
                     },
                     "visibility": {
-                      "items": {
-                        "enum": [
-                          "desktop",
-                          "cli",
-                          "vscode",
-                          "acp"
-                        ],
-                        "type": "string"
-                      },
-                      "type": "array"
+                      "$ref": "#/components/schemas/SessionEventSessionSessionVisibility"
                     },
                     "workspace_id": {
                       "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -2686,102 +1176,7 @@
                                         "type": "string"
                                       },
                                       "source": {
-                                        "oneOf": [
-                                          {
-                                            "properties": {
-                                              "id": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              "kind": {
-                                                "const": "url",
-                                                "type": "string"
-                                              },
-                                              "url": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "url"
-                                            ],
-                                            "type": "object"
-                                          },
-                                          {
-                                            "properties": {
-                                              "data": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              "kind": {
-                                                "const": "base64",
-                                                "type": "string"
-                                              },
-                                              "media_type": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "media_type",
-                                              "data"
-                                            ],
-                                            "type": "object"
-                                          },
-                                          {
-                                            "properties": {
-                                              "file_id": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              "kind": {
-                                                "const": "file",
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "file_id"
-                                            ],
-                                            "type": "object"
-                                          },
-                                          {
-                                            "properties": {
-                                              "file_id": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              "kind": {
-                                                "const": "session_media",
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "file_id"
-                                            ],
-                                            "type": "object"
-                                          },
-                                          {
-                                            "properties": {
-                                              "kind": {
-                                                "const": "path",
-                                                "type": "string"
-                                              },
-                                              "path": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "path"
-                                            ],
-                                            "type": "object"
-                                          }
-                                        ]
+                                        "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptContentItemImageSource"
                                       },
                                       "type": {
                                         "const": "image",
@@ -2801,102 +1196,7 @@
                                         "type": "string"
                                       },
                                       "source": {
-                                        "oneOf": [
-                                          {
-                                            "properties": {
-                                              "id": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              "kind": {
-                                                "const": "url",
-                                                "type": "string"
-                                              },
-                                              "url": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "url"
-                                            ],
-                                            "type": "object"
-                                          },
-                                          {
-                                            "properties": {
-                                              "data": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              "kind": {
-                                                "const": "base64",
-                                                "type": "string"
-                                              },
-                                              "media_type": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "media_type",
-                                              "data"
-                                            ],
-                                            "type": "object"
-                                          },
-                                          {
-                                            "properties": {
-                                              "file_id": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              "kind": {
-                                                "const": "file",
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "file_id"
-                                            ],
-                                            "type": "object"
-                                          },
-                                          {
-                                            "properties": {
-                                              "file_id": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              "kind": {
-                                                "const": "session_media",
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "file_id"
-                                            ],
-                                            "type": "object"
-                                          },
-                                          {
-                                            "properties": {
-                                              "kind": {
-                                                "const": "path",
-                                                "type": "string"
-                                              },
-                                              "path": {
-                                                "minLength": 1,
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "kind",
-                                              "path"
-                                            ],
-                                            "type": "object"
-                                          }
-                                        ]
+                                        "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptContentItemImageSource"
                                       },
                                       "type": {
                                         "const": "video",
@@ -3003,41 +1303,11 @@
                               "type": "string"
                             },
                             "skill": {
-                              "properties": {
-                                "args": {
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
-                                "path": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "name"
-                              ],
-                              "type": "object"
+                              "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkill"
                             },
                             "skills": {
                               "items": {
-                                "properties": {
-                                  "args": {
-                                    "type": "string"
-                                  },
-                                  "name": {
-                                    "minLength": 1,
-                                    "type": "string"
-                                  },
-                                  "path": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "name"
-                                ],
-                                "type": "object"
+                                "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkill"
                               },
                               "type": "array"
                             }
@@ -3147,14 +1417,7 @@
                                     "type": "string"
                                   },
                                   "kind": {
-                                    "enum": [
-                                      "fetch",
-                                      "prune",
-                                      "create",
-                                      "changes",
-                                      "include"
-                                    ],
-                                    "type": "string"
+                                    "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeSetupStepKind"
                                   },
                                   "output": {
                                     "type": "string"
@@ -3186,14 +1449,7 @@
                               "type": "array"
                             },
                             "stopped_step": {
-                              "enum": [
-                                "fetch",
-                                "prune",
-                                "create",
-                                "changes",
-                                "include"
-                              ],
-                              "type": "string"
+                              "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeSetupStepKind"
                             }
                           },
                           "required": [
@@ -3263,16 +1519,7 @@
                       "type": "array"
                     },
                     "client_kind": {
-                      "enum": [
-                        "desktop",
-                        "desktop/rc",
-                        "cli",
-                        "cli/web",
-                        "cli/rc",
-                        "vscode",
-                        "acp"
-                      ],
-                      "type": "string"
+                      "$ref": "#/components/schemas/SessionEventSessionSessionClientKind"
                     },
                     "created_at": {
                       "type": "string"
@@ -3306,16 +1553,7 @@
                       "type": "integer"
                     },
                     "visibility": {
-                      "items": {
-                        "enum": [
-                          "desktop",
-                          "cli",
-                          "vscode",
-                          "acp"
-                        ],
-                        "type": "string"
-                      },
-                      "type": "array"
+                      "$ref": "#/components/schemas/SessionEventSessionSessionVisibility"
                     }
                   },
                   "required": [
@@ -3466,21 +1704,7 @@
                       "type": "string"
                     },
                     "warnings": {
-                      "items": {
-                        "properties": {
-                          "domain": {
-                            "type": "string"
-                          },
-                          "message": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "message"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
+                      "$ref": "#/components/schemas/SessionEventConfigConfigWarnings"
                     },
                     "yolo": {
                       "type": "boolean"
@@ -3496,21 +1720,7 @@
                   "type": "string"
                 },
                 "warnings": {
-                  "items": {
-                    "properties": {
-                      "domain": {
-                        "type": "string"
-                      },
-                      "message": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "message"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/SessionEventConfigConfigWarnings"
                 }
               },
               "required": [
@@ -3778,14 +1988,7 @@
               "type": "string"
             },
             "outcome": {
-              "enum": [
-                "completed",
-                "failed",
-                "timed_out",
-                "killed",
-                "lost"
-              ],
-              "type": "string"
+              "$ref": "#/components/schemas/TaskOutcome"
             },
             "parent_tool_call_id": {
               "type": "string"
@@ -3902,92 +2105,7 @@
             },
             "tasks": {
               "items": {
-                "properties": {
-                  "child_agent_id": {
-                    "type": "string"
-                  },
-                  "command": {
-                    "type": "string"
-                  },
-                  "description": {
-                    "type": "string"
-                  },
-                  "detached": {
-                    "type": "boolean"
-                  },
-                  "ended_at": {
-                    "type": "string"
-                  },
-                  "error": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "enum": [
-                      "shell",
-                      "subagent",
-                      "other"
-                    ],
-                    "type": "string"
-                  },
-                  "model": {
-                    "type": "string"
-                  },
-                  "outcome": {
-                    "enum": [
-                      "completed",
-                      "failed",
-                      "timed_out",
-                      "killed",
-                      "lost"
-                    ],
-                    "type": "string"
-                  },
-                  "parent_tool_call_id": {
-                    "type": "string"
-                  },
-                  "phase": {
-                    "enum": [
-                      "working",
-                      "suspended"
-                    ],
-                    "type": "string"
-                  },
-                  "result_summary": {
-                    "type": "string"
-                  },
-                  "started_at": {
-                    "type": "string"
-                  },
-                  "state_reason": {
-                    "type": "string"
-                  },
-                  "status": {
-                    "enum": [
-                      "running",
-                      "ended"
-                    ],
-                    "type": "string"
-                  },
-                  "swarm_index": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "task_id": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "thinking": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "task_id",
-                  "kind",
-                  "status",
-                  "detached"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/ResponseTask"
               },
               "type": "array"
             },
@@ -4261,50 +2379,13 @@
                   "type": "number"
                 },
                 "end_reason": {
-                  "enum": [
-                    "user_cancelled",
-                    "aborted",
-                    "max_steps",
-                    "error",
-                    "filtered",
-                    "blocked"
-                  ],
-                  "type": "string"
+                  "$ref": "#/components/schemas/TurnsTurnEndReason"
                 },
                 "ended_at": {
                   "type": "string"
                 },
                 "error": {
-                  "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "provider_error_code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    },
-                    "status_code": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/TurnsTurnError"
                 },
                 "kind": {
                   "enum": [
@@ -4327,55 +2408,7 @@
                   "type": "string"
                 },
                 "retry": {
-                  "properties": {
-                    "attempt": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    },
-                    "delay_ms": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    "error": {
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "status_code": {
-                          "maximum": 9007199254740991,
-                          "minimum": -9007199254740991,
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "name",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    "max_attempts": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    },
-                    "next_attempt": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "attempt",
-                    "next_attempt",
-                    "max_attempts",
-                    "delay_ms",
-                    "error"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/TurnsTurnRetry"
                 },
                 "started_at": {
                   "type": "string"
@@ -4388,66 +2421,7 @@
                   "type": "string"
                 },
                 "steps": {
-                  "items": {
-                    "properties": {
-                      "ended_at": {
-                        "type": "string"
-                      },
-                      "finish_reason": {
-                        "type": "string"
-                      },
-                      "index": {
-                        "exclusiveMinimum": 0,
-                        "maximum": 9007199254740991,
-                        "type": "integer"
-                      },
-                      "outcome": {
-                        "enum": [
-                          "completed",
-                          "interrupted",
-                          "failed"
-                        ],
-                        "type": "string"
-                      },
-                      "started_at": {
-                        "type": "string"
-                      },
-                      "usage": {
-                        "properties": {
-                          "input_cache_creation": {
-                            "minimum": 0,
-                            "type": "number"
-                          },
-                          "input_cache_read": {
-                            "minimum": 0,
-                            "type": "number"
-                          },
-                          "input_other": {
-                            "minimum": 0,
-                            "type": "number"
-                          },
-                          "output": {
-                            "minimum": 0,
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "input_other",
-                          "output",
-                          "input_cache_read",
-                          "input_cache_creation"
-                        ],
-                        "type": "object"
-                      }
-                    },
-                    "required": [
-                      "index",
-                      "outcome",
-                      "started_at"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/TurnsTurnSteps"
                 },
                 "turn_id": {
                   "minLength": 1,
@@ -4459,31 +2433,7 @@
                   "type": "integer"
                 },
                 "usage": {
-                  "properties": {
-                    "input_cache_creation": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    "input_cache_read": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    "input_other": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    "output": {
-                      "minimum": 0,
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "input_other",
-                    "output",
-                    "input_cache_read",
-                    "input_cache_creation"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/TurnsTurnUsage"
                 }
               },
               "required": [
@@ -4529,118 +2479,14 @@
               "type": "string"
             },
             "retry": {
-              "properties": {
-                "attempt": {
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991,
-                  "type": "integer"
-                },
-                "delay_ms": {
-                  "minimum": 0,
-                  "type": "number"
-                },
-                "error": {
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "status_code": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "message"
-                  ],
-                  "type": "object"
-                },
-                "max_attempts": {
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991,
-                  "type": "integer"
-                },
-                "next_attempt": {
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991,
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "attempt",
-                "next_attempt",
-                "max_attempts",
-                "delay_ms",
-                "error"
-              ],
-              "type": "object"
+              "$ref": "#/components/schemas/TurnsTurnRetry"
             },
             "session_id": {
               "minLength": 1,
               "type": "string"
             },
             "step": {
-              "properties": {
-                "ended_at": {
-                  "type": "string"
-                },
-                "finish_reason": {
-                  "type": "string"
-                },
-                "index": {
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991,
-                  "type": "integer"
-                },
-                "outcome": {
-                  "enum": [
-                    "completed",
-                    "interrupted",
-                    "failed"
-                  ],
-                  "type": "string"
-                },
-                "started_at": {
-                  "type": "string"
-                },
-                "usage": {
-                  "properties": {
-                    "input_cache_creation": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    "input_cache_read": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    "input_other": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    "output": {
-                      "minimum": 0,
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "input_other",
-                    "output",
-                    "input_cache_read",
-                    "input_cache_creation"
-                  ],
-                  "type": "object"
-                }
-              },
-              "required": [
-                "index",
-                "outcome",
-                "started_at"
-              ],
-              "type": "object"
+              "$ref": "#/components/schemas/TurnUpdatedStep"
             },
             "turn_id": {
               "minLength": 1,
@@ -4698,1322 +2544,17 @@
                     "type": "number"
                   },
                   "end_reason": {
-                    "enum": [
-                      "user_cancelled",
-                      "aborted",
-                      "max_steps",
-                      "error",
-                      "filtered",
-                      "blocked"
-                    ],
-                    "type": "string"
+                    "$ref": "#/components/schemas/TurnsTurnEndReason"
                   },
                   "ended_at": {
                     "type": "string"
                   },
                   "error": {
-                    "properties": {
-                      "code": {
-                        "type": "string"
-                      },
-                      "message": {
-                        "type": "string"
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "provider_error_code": {
-                        "type": "string"
-                      },
-                      "request_id": {
-                        "type": "string"
-                      },
-                      "retryable": {
-                        "type": "boolean"
-                      },
-                      "status_code": {
-                        "maximum": 9007199254740991,
-                        "minimum": -9007199254740991,
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "code",
-                      "message"
-                    ],
-                    "type": "object"
+                    "$ref": "#/components/schemas/TurnsTurnError"
                   },
                   "items": {
                     "items": {
-                      "anyOf": [
-                        {
-                          "properties": {
-                            "attachments": {
-                              "items": {
-                                "properties": {
-                                  "file_id": {
-                                    "type": "string"
-                                  },
-                                  "kind": {
-                                    "enum": [
-                                      "image",
-                                      "video",
-                                      "audio",
-                                      "file"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "media_type": {
-                                    "type": "string"
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "ordinal": {
-                                    "exclusiveMinimum": 0,
-                                    "maximum": 9007199254740991,
-                                    "type": "integer"
-                                  },
-                                  "size": {
-                                    "maximum": 9007199254740991,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  },
-                                  "url": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "ordinal"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
-                            "created_at": {
-                              "type": "string"
-                            },
-                            "debug": {
-                              "properties": {
-                                "finish_reason": {
-                                  "type": "string"
-                                },
-                                "timing": {
-                                  "properties": {
-                                    "client_blocked_ms": {
-                                      "type": "number"
-                                    },
-                                    "client_consume_ms": {
-                                      "type": "number"
-                                    },
-                                    "first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "request_build_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_decode_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "stream_ms": {
-                                      "type": "number"
-                                    }
-                                  },
-                                  "type": "object"
-                                },
-                                "usage": {
-                                  "properties": {
-                                    "input_cache_creation": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_cache_read": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_other": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "output": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    }
-                                  },
-                                  "required": [
-                                    "input_other",
-                                    "output",
-                                    "input_cache_read",
-                                    "input_cache_creation"
-                                  ],
-                                  "type": "object"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "item_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "metadata": {
-                              "additionalProperties": {},
-                              "propertyNames": {
-                                "type": "string"
-                              },
-                              "type": "object"
-                            },
-                            "origin": {
-                              "oneOf": [
-                                {
-                                  "properties": {
-                                    "kind": {
-                                      "const": "user",
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind"
-                                  ],
-                                  "type": "object"
-                                },
-                                {
-                                  "properties": {
-                                    "args": {
-                                      "type": "string"
-                                    },
-                                    "kind": {
-                                      "const": "skill",
-                                      "type": "string"
-                                    },
-                                    "name": {
-                                      "type": "string"
-                                    },
-                                    "path": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "name"
-                                  ],
-                                  "type": "object"
-                                },
-                                {
-                                  "properties": {
-                                    "args": {
-                                      "type": "string"
-                                    },
-                                    "command": {
-                                      "type": "string"
-                                    },
-                                    "kind": {
-                                      "const": "plugin_command",
-                                      "type": "string"
-                                    },
-                                    "plugin_id": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "plugin_id",
-                                    "command"
-                                  ],
-                                  "type": "object"
-                                },
-                                {
-                                  "properties": {
-                                    "coalesced_count": {
-                                      "maximum": 9007199254740991,
-                                      "minimum": 0,
-                                      "type": "integer"
-                                    },
-                                    "job_id": {
-                                      "type": "string"
-                                    },
-                                    "kind": {
-                                      "const": "cron",
-                                      "type": "string"
-                                    },
-                                    "recurring": {
-                                      "type": "boolean"
-                                    },
-                                    "schedule": {
-                                      "type": "string"
-                                    },
-                                    "stale": {
-                                      "type": "boolean"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "job_id",
-                                    "schedule",
-                                    "recurring",
-                                    "coalesced_count",
-                                    "stale"
-                                  ],
-                                  "type": "object"
-                                },
-                                {
-                                  "properties": {
-                                    "hook_event": {
-                                      "type": "string"
-                                    },
-                                    "kind": {
-                                      "const": "hook",
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "hook_event"
-                                  ],
-                                  "type": "object"
-                                },
-                                {
-                                  "properties": {
-                                    "kind": {
-                                      "const": "goal",
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind"
-                                  ],
-                                  "type": "object"
-                                },
-                                {
-                                  "properties": {
-                                    "kind": {
-                                      "const": "retry",
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind"
-                                  ],
-                                  "type": "object"
-                                },
-                                {
-                                  "properties": {
-                                    "kind": {
-                                      "const": "system",
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind"
-                                  ],
-                                  "type": "object"
-                                }
-                              ]
-                            },
-                            "outcome": {
-                              "enum": [
-                                "completed",
-                                "interrupted",
-                                "failed"
-                              ],
-                              "type": "string"
-                            },
-                            "placement": {
-                              "enum": [
-                                "opener",
-                                "steer"
-                              ],
-                              "type": "string"
-                            },
-                            "prompt_ids": {
-                              "items": {
-                                "minLength": 1,
-                                "type": "string"
-                              },
-                              "type": "array"
-                            },
-                            "skills": {
-                              "items": {
-                                "properties": {
-                                  "args": {
-                                    "type": "string"
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "path": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "name"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
-                            "status": {
-                              "enum": [
-                                "running",
-                                "ended"
-                              ],
-                              "type": "string"
-                            },
-                            "step_index": {
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991,
-                              "type": "integer"
-                            },
-                            "text": {
-                              "type": "string"
-                            },
-                            "type": {
-                              "const": "user_message",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "item_id",
-                            "status",
-                            "created_at",
-                            "prompt_ids",
-                            "placement",
-                            "origin",
-                            "text",
-                            "attachments",
-                            "skills"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "created_at": {
-                              "type": "string"
-                            },
-                            "debug": {
-                              "properties": {
-                                "finish_reason": {
-                                  "type": "string"
-                                },
-                                "timing": {
-                                  "properties": {
-                                    "client_blocked_ms": {
-                                      "type": "number"
-                                    },
-                                    "client_consume_ms": {
-                                      "type": "number"
-                                    },
-                                    "first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "request_build_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_decode_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "stream_ms": {
-                                      "type": "number"
-                                    }
-                                  },
-                                  "type": "object"
-                                },
-                                "usage": {
-                                  "properties": {
-                                    "input_cache_creation": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_cache_read": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_other": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "output": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    }
-                                  },
-                                  "required": [
-                                    "input_other",
-                                    "output",
-                                    "input_cache_read",
-                                    "input_cache_creation"
-                                  ],
-                                  "type": "object"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "item_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "outcome": {
-                              "enum": [
-                                "completed",
-                                "interrupted",
-                                "failed"
-                              ],
-                              "type": "string"
-                            },
-                            "status": {
-                              "enum": [
-                                "running",
-                                "ended"
-                              ],
-                              "type": "string"
-                            },
-                            "step_index": {
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991,
-                              "type": "integer"
-                            },
-                            "text": {
-                              "type": "string"
-                            },
-                            "type": {
-                              "const": "assistant_message",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "item_id",
-                            "status",
-                            "created_at",
-                            "text"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "created_at": {
-                              "type": "string"
-                            },
-                            "debug": {
-                              "properties": {
-                                "finish_reason": {
-                                  "type": "string"
-                                },
-                                "timing": {
-                                  "properties": {
-                                    "client_blocked_ms": {
-                                      "type": "number"
-                                    },
-                                    "client_consume_ms": {
-                                      "type": "number"
-                                    },
-                                    "first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "request_build_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_decode_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "stream_ms": {
-                                      "type": "number"
-                                    }
-                                  },
-                                  "type": "object"
-                                },
-                                "usage": {
-                                  "properties": {
-                                    "input_cache_creation": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_cache_read": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_other": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "output": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    }
-                                  },
-                                  "required": [
-                                    "input_other",
-                                    "output",
-                                    "input_cache_read",
-                                    "input_cache_creation"
-                                  ],
-                                  "type": "object"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "duration_ms": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "item_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "outcome": {
-                              "enum": [
-                                "completed",
-                                "interrupted",
-                                "failed"
-                              ],
-                              "type": "string"
-                            },
-                            "started_at": {
-                              "type": "string"
-                            },
-                            "status": {
-                              "enum": [
-                                "running",
-                                "ended"
-                              ],
-                              "type": "string"
-                            },
-                            "step_index": {
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991,
-                              "type": "integer"
-                            },
-                            "text": {
-                              "type": "string"
-                            },
-                            "type": {
-                              "const": "reasoning",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "item_id",
-                            "status",
-                            "created_at",
-                            "text",
-                            "started_at"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "agent_refs": {
-                              "items": {
-                                "properties": {
-                                  "agent_id": {
-                                    "minLength": 1,
-                                    "type": "string"
-                                  },
-                                  "role": {
-                                    "enum": [
-                                      "child",
-                                      "member"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "swarm_index": {
-                                    "maximum": 9007199254740991,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  },
-                                  "task_id": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "agent_id",
-                                  "role"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
-                            "created_at": {
-                              "type": "string"
-                            },
-                            "debug": {
-                              "properties": {
-                                "finish_reason": {
-                                  "type": "string"
-                                },
-                                "timing": {
-                                  "properties": {
-                                    "client_blocked_ms": {
-                                      "type": "number"
-                                    },
-                                    "client_consume_ms": {
-                                      "type": "number"
-                                    },
-                                    "first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "request_build_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_decode_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "stream_ms": {
-                                      "type": "number"
-                                    }
-                                  },
-                                  "type": "object"
-                                },
-                                "usage": {
-                                  "properties": {
-                                    "input_cache_creation": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_cache_read": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_other": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "output": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    }
-                                  },
-                                  "required": [
-                                    "input_other",
-                                    "output",
-                                    "input_cache_read",
-                                    "input_cache_creation"
-                                  ],
-                                  "type": "object"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "display": {},
-                            "ended_at": {
-                              "type": "string"
-                            },
-                            "error": {
-                              "type": "string"
-                            },
-                            "fields": {
-                              "additionalProperties": {},
-                              "propertyNames": {
-                                "type": "string"
-                              },
-                              "type": "object"
-                            },
-                            "input": {},
-                            "input_text": {
-                              "type": "string"
-                            },
-                            "interaction_id": {
-                              "type": "string"
-                            },
-                            "item_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "media": {
-                              "items": {
-                                "properties": {
-                                  "file_id": {
-                                    "type": "string"
-                                  },
-                                  "kind": {
-                                    "enum": [
-                                      "image",
-                                      "video",
-                                      "audio"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "media_type": {
-                                    "type": "string"
-                                  },
-                                  "url": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "kind"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
-                            "name": {
-                              "type": "string"
-                            },
-                            "note": {
-                              "type": "string"
-                            },
-                            "outcome": {
-                              "enum": [
-                                "completed",
-                                "interrupted",
-                                "failed"
-                              ],
-                              "type": "string"
-                            },
-                            "output": {
-                              "type": "string"
-                            },
-                            "stage": {
-                              "enum": [
-                                "input",
-                                "awaiting_approval",
-                                "executing"
-                              ],
-                              "type": "string"
-                            },
-                            "started_at": {
-                              "type": "string"
-                            },
-                            "status": {
-                              "enum": [
-                                "running",
-                                "ended"
-                              ],
-                              "type": "string"
-                            },
-                            "step_index": {
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991,
-                              "type": "integer"
-                            },
-                            "task_id": {
-                              "type": "string"
-                            },
-                            "type": {
-                              "const": "tool_call",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "item_id",
-                            "status",
-                            "created_at",
-                            "name",
-                            "started_at"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "agent_id": {
-                              "type": "string"
-                            },
-                            "answer": {
-                              "properties": {
-                                "answers": {
-                                  "additionalProperties": {
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "const": true,
-                                        "type": "boolean"
-                                      }
-                                    ]
-                                  },
-                                  "propertyNames": {
-                                    "type": "string"
-                                  },
-                                  "type": "object"
-                                },
-                                "note": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "answers"
-                              ],
-                              "type": "object"
-                            },
-                            "body": {
-                              "type": "string"
-                            },
-                            "created_at": {
-                              "type": "string"
-                            },
-                            "debug": {
-                              "properties": {
-                                "finish_reason": {
-                                  "type": "string"
-                                },
-                                "timing": {
-                                  "properties": {
-                                    "client_blocked_ms": {
-                                      "type": "number"
-                                    },
-                                    "client_consume_ms": {
-                                      "type": "number"
-                                    },
-                                    "first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "request_build_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_decode_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "stream_ms": {
-                                      "type": "number"
-                                    }
-                                  },
-                                  "type": "object"
-                                },
-                                "usage": {
-                                  "properties": {
-                                    "input_cache_creation": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_cache_read": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_other": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "output": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    }
-                                  },
-                                  "required": [
-                                    "input_other",
-                                    "output",
-                                    "input_cache_read",
-                                    "input_cache_creation"
-                                  ],
-                                  "type": "object"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "item_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "notification_id": {
-                              "type": "string"
-                            },
-                            "notification_type": {
-                              "type": "string"
-                            },
-                            "outcome": {
-                              "enum": [
-                                "completed",
-                                "interrupted",
-                                "failed"
-                              ],
-                              "type": "string"
-                            },
-                            "output": {
-                              "properties": {
-                                "bytes": {
-                                  "maximum": 9007199254740991,
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                "file": {
-                                  "type": "string"
-                                },
-                                "preview": {
-                                  "type": "string"
-                                },
-                                "truncated": {
-                                  "type": "boolean"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "severity": {
-                              "enum": [
-                                "info",
-                                "warning",
-                                "error"
-                              ],
-                              "type": "string"
-                            },
-                            "source": {
-                              "properties": {
-                                "id": {
-                                  "type": "string"
-                                },
-                                "kind": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "id"
-                              ],
-                              "type": "object"
-                            },
-                            "status": {
-                              "enum": [
-                                "running",
-                                "ended"
-                              ],
-                              "type": "string"
-                            },
-                            "step_index": {
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991,
-                              "type": "integer"
-                            },
-                            "task_id": {
-                              "type": "string"
-                            },
-                            "title": {
-                              "type": "string"
-                            },
-                            "type": {
-                              "const": "notification",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "item_id",
-                            "status",
-                            "created_at",
-                            "notification_id",
-                            "title",
-                            "body",
-                            "severity",
-                            "notification_type",
-                            "source"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "compacted_count": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "created_at": {
-                              "type": "string"
-                            },
-                            "debug": {
-                              "properties": {
-                                "finish_reason": {
-                                  "type": "string"
-                                },
-                                "timing": {
-                                  "properties": {
-                                    "client_blocked_ms": {
-                                      "type": "number"
-                                    },
-                                    "client_consume_ms": {
-                                      "type": "number"
-                                    },
-                                    "first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "request_build_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_decode_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "stream_ms": {
-                                      "type": "number"
-                                    }
-                                  },
-                                  "type": "object"
-                                },
-                                "usage": {
-                                  "properties": {
-                                    "input_cache_creation": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_cache_read": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_other": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "output": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    }
-                                  },
-                                  "required": [
-                                    "input_other",
-                                    "output",
-                                    "input_cache_read",
-                                    "input_cache_creation"
-                                  ],
-                                  "type": "object"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "error": {
-                              "properties": {
-                                "code": {
-                                  "type": "string"
-                                },
-                                "message": {
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "provider_error_code": {
-                                  "type": "string"
-                                },
-                                "request_id": {
-                                  "type": "string"
-                                },
-                                "retryable": {
-                                  "type": "boolean"
-                                },
-                                "status_code": {
-                                  "maximum": 9007199254740991,
-                                  "minimum": -9007199254740991,
-                                  "type": "integer"
-                                }
-                              },
-                              "required": [
-                                "code",
-                                "message"
-                              ],
-                              "type": "object"
-                            },
-                            "instruction": {
-                              "type": "string"
-                            },
-                            "item_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "kind": {
-                              "const": "compaction",
-                              "type": "string"
-                            },
-                            "outcome": {
-                              "enum": [
-                                "completed",
-                                "interrupted",
-                                "failed"
-                              ],
-                              "type": "string"
-                            },
-                            "status": {
-                              "enum": [
-                                "running",
-                                "ended"
-                              ],
-                              "type": "string"
-                            },
-                            "step_index": {
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991,
-                              "type": "integer"
-                            },
-                            "summary": {
-                              "type": "string"
-                            },
-                            "tokens_after": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "tokens_before": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "trigger": {
-                              "enum": [
-                                "manual",
-                                "auto"
-                              ],
-                              "type": "string"
-                            },
-                            "type": {
-                              "const": "system",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "item_id",
-                            "status",
-                            "created_at",
-                            "kind",
-                            "trigger"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "properties": {
-                            "created_at": {
-                              "type": "string"
-                            },
-                            "debug": {
-                              "properties": {
-                                "finish_reason": {
-                                  "type": "string"
-                                },
-                                "timing": {
-                                  "properties": {
-                                    "client_blocked_ms": {
-                                      "type": "number"
-                                    },
-                                    "client_consume_ms": {
-                                      "type": "number"
-                                    },
-                                    "first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "request_build_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_decode_ms": {
-                                      "type": "number"
-                                    },
-                                    "server_first_token_ms": {
-                                      "type": "number"
-                                    },
-                                    "stream_ms": {
-                                      "type": "number"
-                                    }
-                                  },
-                                  "type": "object"
-                                },
-                                "usage": {
-                                  "properties": {
-                                    "input_cache_creation": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_cache_read": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "input_other": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    },
-                                    "output": {
-                                      "minimum": 0,
-                                      "type": "number"
-                                    }
-                                  },
-                                  "required": [
-                                    "input_other",
-                                    "output",
-                                    "input_cache_read",
-                                    "input_cache_creation"
-                                  ],
-                                  "type": "object"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "forked_from": {
-                              "properties": {
-                                "agent_id": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "agent_id"
-                              ],
-                              "type": "object"
-                            },
-                            "item_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "kind": {
-                              "const": "fork_boundary",
-                              "type": "string"
-                            },
-                            "outcome": {
-                              "enum": [
-                                "completed",
-                                "interrupted",
-                                "failed"
-                              ],
-                              "type": "string"
-                            },
-                            "source": {
-                              "enum": [
-                                "btw",
-                                "fork"
-                              ],
-                              "type": "string"
-                            },
-                            "status": {
-                              "enum": [
-                                "running",
-                                "ended"
-                              ],
-                              "type": "string"
-                            },
-                            "step_index": {
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991,
-                              "type": "integer"
-                            },
-                            "type": {
-                              "const": "system",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "item_id",
-                            "status",
-                            "created_at",
-                            "kind",
-                            "source",
-                            "forked_from"
-                          ],
-                          "type": "object"
-                        }
-                      ]
+                      "$ref": "#/components/schemas/TurnsTurnItem"
                     },
                     "type": "array"
                   },
@@ -6038,55 +2579,7 @@
                     "type": "string"
                   },
                   "retry": {
-                    "properties": {
-                      "attempt": {
-                        "exclusiveMinimum": 0,
-                        "maximum": 9007199254740991,
-                        "type": "integer"
-                      },
-                      "delay_ms": {
-                        "minimum": 0,
-                        "type": "number"
-                      },
-                      "error": {
-                        "properties": {
-                          "message": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "status_code": {
-                            "maximum": 9007199254740991,
-                            "minimum": -9007199254740991,
-                            "type": "integer"
-                          }
-                        },
-                        "required": [
-                          "name",
-                          "message"
-                        ],
-                        "type": "object"
-                      },
-                      "max_attempts": {
-                        "exclusiveMinimum": 0,
-                        "maximum": 9007199254740991,
-                        "type": "integer"
-                      },
-                      "next_attempt": {
-                        "exclusiveMinimum": 0,
-                        "maximum": 9007199254740991,
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "attempt",
-                      "next_attempt",
-                      "max_attempts",
-                      "delay_ms",
-                      "error"
-                    ],
-                    "type": "object"
+                    "$ref": "#/components/schemas/TurnsTurnRetry"
                   },
                   "started_at": {
                     "type": "string"
@@ -6099,66 +2592,7 @@
                     "type": "string"
                   },
                   "steps": {
-                    "items": {
-                      "properties": {
-                        "ended_at": {
-                          "type": "string"
-                        },
-                        "finish_reason": {
-                          "type": "string"
-                        },
-                        "index": {
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991,
-                          "type": "integer"
-                        },
-                        "outcome": {
-                          "enum": [
-                            "completed",
-                            "interrupted",
-                            "failed"
-                          ],
-                          "type": "string"
-                        },
-                        "started_at": {
-                          "type": "string"
-                        },
-                        "usage": {
-                          "properties": {
-                            "input_cache_creation": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_cache_read": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "input_other": {
-                              "minimum": 0,
-                              "type": "number"
-                            },
-                            "output": {
-                              "minimum": 0,
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "input_other",
-                            "output",
-                            "input_cache_read",
-                            "input_cache_creation"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "index",
-                        "outcome",
-                        "started_at"
-                      ],
-                      "type": "object"
-                    },
-                    "type": "array"
+                    "$ref": "#/components/schemas/TurnsTurnSteps"
                   },
                   "turn_id": {
                     "minLength": 1,
@@ -6170,31 +2604,7 @@
                     "type": "integer"
                   },
                   "usage": {
-                    "properties": {
-                      "input_cache_creation": {
-                        "minimum": 0,
-                        "type": "number"
-                      },
-                      "input_cache_read": {
-                        "minimum": 0,
-                        "type": "number"
-                      },
-                      "input_other": {
-                        "minimum": 0,
-                        "type": "number"
-                      },
-                      "output": {
-                        "minimum": 0,
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "input_other",
-                      "output",
-                      "input_cache_read",
-                      "input_cache_creation"
-                    ],
-                    "type": "object"
+                    "$ref": "#/components/schemas/TurnsTurnUsage"
                   }
                 },
                 "required": [
@@ -6345,6 +2755,1329 @@
         },
         "summary": "Stop receiving agents of one session; without agent_ids the whole session is dropped.",
         "title": "Unsubscribe"
+      }
+    },
+    "schemas": {
+      "InteractionInteractionOutcome": {
+        "enum": [
+          "approved",
+          "rejected",
+          "cancelled",
+          "answered",
+          "dismissed"
+        ],
+        "type": "string"
+      },
+      "InteractionInteractionResponseAnswers": {
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "const": true,
+              "type": "boolean"
+            }
+          ]
+        },
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "ItemUpdatedSetAgentRefs": {
+        "items": {
+          "properties": {
+            "agent_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "child",
+                "member"
+              ],
+              "type": "string"
+            },
+            "swarm_index": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "task_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent_id",
+            "role"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "ItemUpdatedSetDebug": {
+        "properties": {
+          "finish_reason": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "timing": {
+            "properties": {
+              "client_blocked_ms": {
+                "type": "number"
+              },
+              "client_consume_ms": {
+                "type": "number"
+              },
+              "first_token_ms": {
+                "type": "number"
+              },
+              "request_build_ms": {
+                "type": "number"
+              },
+              "server_decode_ms": {
+                "type": "number"
+              },
+              "server_first_token_ms": {
+                "type": "number"
+              },
+              "stream_ms": {
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TurnsTurnUsage"
+          }
+        },
+        "type": "object"
+      },
+      "ItemUpdatedSetMedia": {
+        "items": {
+          "properties": {
+            "file_id": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "image",
+                "video",
+                "audio"
+              ],
+              "type": "string"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "ResponseTask": {
+        "properties": {
+          "child_agent_id": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "detached": {
+            "type": "boolean"
+          },
+          "ended_at": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "shell",
+              "subagent",
+              "other"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/TaskOutcome"
+          },
+          "parent_tool_call_id": {
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "working",
+              "suspended"
+            ],
+            "type": "string"
+          },
+          "result_summary": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state_reason": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "ended"
+            ],
+            "type": "string"
+          },
+          "swarm_index": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "task_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "thinking": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "kind",
+          "status",
+          "detached"
+        ],
+        "type": "object"
+      },
+      "SessionEventConfigConfigWarnings": {
+        "items": {
+          "properties": {
+            "domain": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "SessionEventSessionSessionClientKind": {
+        "enum": [
+          "desktop",
+          "desktop/rc",
+          "cli",
+          "cli/web",
+          "cli/rc",
+          "vscode",
+          "acp"
+        ],
+        "type": "string"
+      },
+      "SessionEventSessionSessionVisibility": {
+        "items": {
+          "enum": [
+            "desktop",
+            "cli",
+            "vscode",
+            "acp"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "SessionEventSessionSessionWorktreeHeldPromptContentItemImageSource": {
+        "oneOf": [
+          {
+            "properties": {
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "const": "url",
+                "type": "string"
+              },
+              "url": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "data": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "const": "base64",
+                "type": "string"
+              },
+              "media_type": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "media_type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "file_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "const": "file",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "file_id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "file_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "const": "session_media",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "file_id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "path",
+                "type": "string"
+              },
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "SessionEventSessionSessionWorktreeHeldPromptSkill": {
+        "properties": {
+          "args": {
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "SessionEventSessionSessionWorktreeSetupStepKind": {
+        "enum": [
+          "fetch",
+          "prune",
+          "create",
+          "changes",
+          "include"
+        ],
+        "type": "string"
+      },
+      "TaskOutcome": {
+        "enum": [
+          "completed",
+          "failed",
+          "timed_out",
+          "killed",
+          "lost"
+        ],
+        "type": "string"
+      },
+      "TurnUpdatedStep": {
+        "properties": {
+          "ended_at": {
+            "type": "string"
+          },
+          "finish_reason": {
+            "type": "string"
+          },
+          "index": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "completed",
+              "interrupted",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TurnsTurnUsage"
+          }
+        },
+        "required": [
+          "index",
+          "outcome",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "TurnsTurnEndReason": {
+        "enum": [
+          "user_cancelled",
+          "aborted",
+          "max_steps",
+          "error",
+          "filtered",
+          "blocked"
+        ],
+        "type": "string"
+      },
+      "TurnsTurnError": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider_error_code": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "status_code": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "TurnsTurnItem": {
+        "anyOf": [
+          {
+            "properties": {
+              "attachments": {
+                "items": {
+                  "properties": {
+                    "file_id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "image",
+                        "video",
+                        "audio",
+                        "file"
+                      ],
+                      "type": "string"
+                    },
+                    "media_type": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "ordinal": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "size": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "ordinal"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "debug": {
+                "$ref": "#/components/schemas/ItemUpdatedSetDebug"
+              },
+              "item_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "metadata": {
+                "additionalProperties": {},
+                "propertyNames": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "origin": {
+                "oneOf": [
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "user",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "args": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "skill",
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "args": {
+                        "type": "string"
+                      },
+                      "command": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "plugin_command",
+                        "type": "string"
+                      },
+                      "plugin_id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "plugin_id",
+                      "command"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "coalesced_count": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "job_id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "cron",
+                        "type": "string"
+                      },
+                      "recurring": {
+                        "type": "boolean"
+                      },
+                      "schedule": {
+                        "type": "string"
+                      },
+                      "stale": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "job_id",
+                      "schedule",
+                      "recurring",
+                      "coalesced_count",
+                      "stale"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "hook_event": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "hook",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "hook_event"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "goal",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "retry",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "system",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "outcome": {
+                "enum": [
+                  "completed",
+                  "interrupted",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "placement": {
+                "enum": [
+                  "opener",
+                  "steer"
+                ],
+                "type": "string"
+              },
+              "prompt_ids": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "skills": {
+                "items": {
+                  "properties": {
+                    "args": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "ended"
+                ],
+                "type": "string"
+              },
+              "step_index": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "const": "user_message",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "item_id",
+              "status",
+              "created_at",
+              "prompt_ids",
+              "placement",
+              "origin",
+              "text",
+              "attachments",
+              "skills"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "created_at": {
+                "type": "string"
+              },
+              "debug": {
+                "$ref": "#/components/schemas/ItemUpdatedSetDebug"
+              },
+              "item_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "outcome": {
+                "enum": [
+                  "completed",
+                  "interrupted",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "ended"
+                ],
+                "type": "string"
+              },
+              "step_index": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "const": "assistant_message",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "item_id",
+              "status",
+              "created_at",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "created_at": {
+                "type": "string"
+              },
+              "debug": {
+                "$ref": "#/components/schemas/ItemUpdatedSetDebug"
+              },
+              "duration_ms": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "item_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "outcome": {
+                "enum": [
+                  "completed",
+                  "interrupted",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "ended"
+                ],
+                "type": "string"
+              },
+              "step_index": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "const": "reasoning",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "item_id",
+              "status",
+              "created_at",
+              "text",
+              "started_at"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "agent_refs": {
+                "$ref": "#/components/schemas/ItemUpdatedSetAgentRefs"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "debug": {
+                "$ref": "#/components/schemas/ItemUpdatedSetDebug"
+              },
+              "display": {},
+              "ended_at": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              },
+              "fields": {
+                "additionalProperties": {},
+                "propertyNames": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "input": {},
+              "input_text": {
+                "type": "string"
+              },
+              "interaction_id": {
+                "type": "string"
+              },
+              "item_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "media": {
+                "$ref": "#/components/schemas/ItemUpdatedSetMedia"
+              },
+              "name": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "outcome": {
+                "enum": [
+                  "completed",
+                  "interrupted",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "output": {
+                "type": "string"
+              },
+              "stage": {
+                "enum": [
+                  "input",
+                  "awaiting_approval",
+                  "executing"
+                ],
+                "type": "string"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "ended"
+                ],
+                "type": "string"
+              },
+              "step_index": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "type": {
+                "const": "tool_call",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "item_id",
+              "status",
+              "created_at",
+              "name",
+              "started_at"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "agent_id": {
+                "type": "string"
+              },
+              "answer": {
+                "properties": {
+                  "answers": {
+                    "$ref": "#/components/schemas/InteractionInteractionResponseAnswers"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "answers"
+                ],
+                "type": "object"
+              },
+              "body": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "debug": {
+                "$ref": "#/components/schemas/ItemUpdatedSetDebug"
+              },
+              "item_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "notification_id": {
+                "type": "string"
+              },
+              "notification_type": {
+                "type": "string"
+              },
+              "outcome": {
+                "enum": [
+                  "completed",
+                  "interrupted",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "output": {
+                "properties": {
+                  "bytes": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "preview": {
+                    "type": "string"
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "severity": {
+                "enum": [
+                  "info",
+                  "warning",
+                  "error"
+                ],
+                "type": "string"
+              },
+              "source": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "ended"
+                ],
+                "type": "string"
+              },
+              "step_index": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "type": {
+                "const": "notification",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "item_id",
+              "status",
+              "created_at",
+              "notification_id",
+              "title",
+              "body",
+              "severity",
+              "notification_type",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "compacted_count": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "debug": {
+                "$ref": "#/components/schemas/ItemUpdatedSetDebug"
+              },
+              "error": {
+                "$ref": "#/components/schemas/TurnsTurnError"
+              },
+              "instruction": {
+                "type": "string"
+              },
+              "item_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "const": "compaction",
+                "type": "string"
+              },
+              "outcome": {
+                "enum": [
+                  "completed",
+                  "interrupted",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "ended"
+                ],
+                "type": "string"
+              },
+              "step_index": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "tokens_after": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "tokens_before": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "trigger": {
+                "enum": [
+                  "manual",
+                  "auto"
+                ],
+                "type": "string"
+              },
+              "type": {
+                "const": "system",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "item_id",
+              "status",
+              "created_at",
+              "kind",
+              "trigger"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "created_at": {
+                "type": "string"
+              },
+              "debug": {
+                "$ref": "#/components/schemas/ItemUpdatedSetDebug"
+              },
+              "forked_from": {
+                "properties": {
+                  "agent_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "agent_id"
+                ],
+                "type": "object"
+              },
+              "item_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "const": "fork_boundary",
+                "type": "string"
+              },
+              "outcome": {
+                "enum": [
+                  "completed",
+                  "interrupted",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "btw",
+                  "fork"
+                ],
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "ended"
+                ],
+                "type": "string"
+              },
+              "step_index": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "type": {
+                "const": "system",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "item_id",
+              "status",
+              "created_at",
+              "kind",
+              "source",
+              "forked_from"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TurnsTurnRetry": {
+        "properties": {
+          "attempt": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "delay_ms": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "error": {
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status_code": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "message"
+            ],
+            "type": "object"
+          },
+          "max_attempts": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "next_attempt": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempt",
+          "next_attempt",
+          "max_attempts",
+          "delay_ms",
+          "error"
+        ],
+        "type": "object"
+      },
+      "TurnsTurnSteps": {
+        "items": {
+          "$ref": "#/components/schemas/TurnUpdatedStep"
+        },
+        "type": "array"
+      },
+      "TurnsTurnUsage": {
+        "properties": {
+          "input_cache_creation": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "input_cache_read": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "input_other": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "output": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "input_other",
+          "output",
+          "input_cache_read",
+          "input_cache_creation"
+        ],
+        "type": "object"
       }
     }
   },

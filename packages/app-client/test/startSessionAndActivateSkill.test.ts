@@ -340,8 +340,8 @@ describe('startSessionAndActivateSkill', () => {
   });
 
   it.each([
-    ['another project', () => workspacesStore().openWorkspaceDraft('other')],
-    ['a new chat of the same project', () => workspacesStore().openWorkspaceDraft('workspace', { entry: 'newChat' })],
+    ['another project', (ws: ReturnType<typeof createWorkspaceState>['ws']) => ws.openWorkspaceDraft('other')],
+    ['a new chat of the same project', (ws: ReturnType<typeof createWorkspaceState>['ws']) => ws.openWorkspaceDraft('workspace', { entry: 'newChat' })],
   ])('keeps the draft entry of %s opened while the session was being created', async (_name, openDraft) => {
     window.history.pushState(null, '', '/');
     const entries = window.history.length;
@@ -354,7 +354,7 @@ describe('startSessionAndActivateSkill', () => {
     api.createSession.mockReturnValueOnce(created.promise);
 
     const activating = ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
-    openDraft();
+    openDraft(ws);
     created.resolve(createdSession('session-1'));
     await activating;
 
