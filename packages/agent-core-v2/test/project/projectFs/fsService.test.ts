@@ -651,12 +651,20 @@ describe('WorkspaceFsService.gitStatus', () => {
     };
     process.on('unhandledRejection', onUnhandled);
     try {
+      const nextTurn = (): Promise<void> => new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          channel.port1.close();
+          resolve();
+        };
+        channel.port2.postMessage(null);
+      });
       const pending = fs.gitStatus({ revision: { scope: 'commit', ref: 'missing' } });
       const assertion = expect(pending).rejects.toMatchObject({ code: ErrorCodes.FS_PATH_NOT_FOUND });
-      await new Promise((resolve) => setImmediate(resolve));
+      await nextTurn();
       releaseSlowStatus({ branch: 'main', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null });
       await assertion;
-      await new Promise((resolve) => setImmediate(resolve));
+      await nextTurn();
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);

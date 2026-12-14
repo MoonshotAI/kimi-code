@@ -835,6 +835,7 @@ describe('server-v2 /api/v1 fs routes', () => {
         worktree_status: 'modified',
         staged_stats: { additions: 1, deletions: 0 },
         unstaged_stats: { additions: 1, deletions: 0 },
+        uncommitted_stats: { additions: 2, deletions: 0 },
       },
     ]);
     expect(detailed.data.commits?.[0]).toMatchObject({ sha: headSha, subject: 'feat: second' });
