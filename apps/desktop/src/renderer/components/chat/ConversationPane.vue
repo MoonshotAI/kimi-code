@@ -1371,6 +1371,10 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
 .con.floating .content-wrap {
   padding-bottom: var(--space-4);
 }
+.con.floating :deep(.dock-workbar) {
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+}
 .con.floating :deep(.composer) {
   padding: 0;
 }

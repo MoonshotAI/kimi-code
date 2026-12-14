@@ -41,4 +41,9 @@ describe('floating chat style tokens', () => {
     expect(source).toMatch(/\.con\s*\{[^}]*--transcript-gutter:\s*36px;/);
     expect(source).toMatch(/\.con\.floating\s*\{[^}]*--transcript-gutter:\s*0px;/);
   });
+
+  it('aligns the work pills with the 16px composer input inset instead of the 32px bordered-card inset', () => {
+    const source = read('apps/desktop/src/renderer/components/chat/ConversationPane.vue');
+    expect(source).toMatch(/\.con\.floating\s+:deep\(\.dock-workbar\)\s*\{[^}]*padding-left:\s*var\(--space-4\);[^}]*padding-right:\s*var\(--space-4\);/);
+  });
 });
