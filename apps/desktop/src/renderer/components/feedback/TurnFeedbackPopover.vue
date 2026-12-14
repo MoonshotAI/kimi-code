@@ -36,8 +36,9 @@ const reasonOptions = computed(() => {
 });
 const selected = ref<string[]>([]);
 const detail = ref('');
-const initialContact = feedback?.savedContact?.() ?? '';
+let initialContact = feedback?.savedContact?.(props.target.sessionId) ?? '';
 const contact = ref(initialContact);
+let contactEdited = false;
 const contactInvalid = ref(false);
 const includeSession = ref(false);
 const retry = ref(false);
@@ -109,8 +110,15 @@ function escape(event: KeyboardEvent): void {
 watch(form, measure, { flush: 'post' });
 watch(contactInvalid, measure, { flush: 'post' });
 watch(contact, () => {
+  contactEdited = true;
   if (contactInvalid.value && parseFeedbackContact(contact.value).ok) {
     contactInvalid.value = false;
+  }
+});
+watch(() => feedback?.savedContact?.(props.target.sessionId) ?? '', (saved) => {
+  if (!contactEdited && saved !== initialContact) {
+    initialContact = saved;
+    contact.value = saved;
   }
 });
 

@@ -54,6 +54,7 @@ interface FeedbackAccount {
   turnStates: Map<string, TurnFeedback>;
   thanksTimers: Map<string, ReturnType<typeof setTimeout>>;
   identity?: Promise<string | undefined>;
+  userId: ReturnType<typeof shallowRef<string | undefined>>;
 }
 
 export const FEEDBACK_DESCRIPTION_LIMIT = 2000;
@@ -134,7 +135,7 @@ export function useDesktopFeedback(deps: {
     let account = accounts.get(hostId);
     if (account === undefined) {
       account = {
-        controller: new AbortController(), turnStates: shallowReactive(new Map()), thanksTimers: new Map(),
+        controller: new AbortController(), turnStates: shallowReactive(new Map()), thanksTimers: new Map(), userId: shallowRef(),
       };
       accounts.set(hostId, account);
     }
@@ -152,6 +153,15 @@ export function useDesktopFeedback(deps: {
     accounts.delete(hostId);
   }
 
+  function resolveHostIdentity(hostId: string, account: FeedbackAccount): Promise<string | undefined> {
+    const request = deps.hostUserId(hostId).then(id => {
+      if (accounts.get(hostId) === account && id !== undefined) account.userId.value = id;
+      return id;
+    }, () => undefined);
+    account.identity = request;
+    return request;
+  }
+
   async function ownsExistingRating(account: FeedbackAccount, hostId: string): Promise<boolean> {
     const current = deps.hostUserId(hostId).catch(() => undefined);
     const [initialId, currentId] = await Promise.all([account.identity, current]);
@@ -160,7 +170,10 @@ export function useDesktopFeedback(deps: {
       clearAccountState(hostId);
       return false;
     }
-    if (currentId !== undefined) account.identity = current;
+    if (currentId !== undefined) {
+      account.identity = current;
+      if (accounts.get(hostId) === account) account.userId.value = currentId;
+    }
     return true;
   }
 
@@ -198,9 +211,15 @@ export function useDesktopFeedback(deps: {
     return sessionId === undefined ? undefined : deps.sessionHost(sessionId);
   }
 
-  function savedContact(): string {
-    if (!deps.signedIn()) return '';
-    return loadSavedContact(deps.accountId());
+  function savedContact(sessionId?: string): string {
+    const host = formHost(sessionId);
+    if (host === undefined) {
+      return deps.signedIn() ? loadSavedContact(deps.accountId()) : '';
+    }
+    if (deps.hostAccounts()[host]?.status === 'signedOut') return '';
+    const account = accountFor(host);
+    if (account.identity === undefined) void resolveHostIdentity(host, account);
+    return loadSavedContact(account.userId.value);
   }
 
   function hostKind(sessionId?: string): 'local' | 'ssh' | 'none' {
@@ -372,7 +391,7 @@ export function useDesktopFeedback(deps: {
     }
     const key = turnFeedbackKey(target);
     const account = accountFor(host);
-    if (host !== undefined) account.identity ??= deps.hostUserId(host).catch(() => undefined);
+    if (host !== undefined) account.identity ??= resolveHostIdentity(host, account);
     const { signal } = account.controller;
     const { turnStates, thanksTimers } = account;
     const current = turnStates.get(key);
@@ -458,7 +477,7 @@ export function useDesktopFeedback(deps: {
     const current = turnStates.get(key);
     if (current?.kind !== 'recorded' || current.record.rating !== 'down') return;
     const { record } = current;
-    const submitter = deps.accountId();
+    const submitter = host === undefined ? deps.accountId() : undefined;
     const startedAt = Date.now();
     const base = () => ({
       kind: 'turn_details' as const,
@@ -496,7 +515,7 @@ export function useDesktopFeedback(deps: {
       track('feedback_submit_result', { ...base(), outcome: 'aborted', error_class: 'aborted' });
       return;
     }
-    persistSavedContact(submitter ?? deps.accountId(), details.contact);
+    persistSavedContact(host === undefined ? (submitter ?? deps.accountId()) : account.userId.value, details.contact);
     track('feedback_submit_result', { ...base(), outcome: 'succeeded' });
     const sessionUpload = details.includeSession ? new AbortController() : undefined;
     turnStates.set(key, { kind: 'recorded', record: { ...record, status: 'thanks', sessionUpload } });

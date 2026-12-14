@@ -805,4 +805,52 @@ describe('reply feedback form and close telemetry', () => {
     await waitForReasons('Incorrect or incomplete');
     expect(document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!.value).toBe('');
   });
+
+  it('prefills the SSH host account contact in the dislike popover instead of the local app account', async () => {
+    const store = new Map<string, string>([
+      ['kimi-web.feedback-contact-by-account', JSON.stringify({ 'user-1': 'local@example.com', 'user-ssh': 'remote@example.com' })],
+    ]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+      clear: () => { store.clear(); },
+    });
+    try {
+      let resolveHost!: (id: string) => void;
+      const hostUserId = vi.fn(() => new Promise<string>(resolve => { resolveHost = resolve; }));
+      feedbackScope = effectScope();
+      const feedback = feedbackScope.run(() => useDesktopFeedback({
+        signedIn: () => true,
+        accountId: () => 'user-1',
+        openLogin: vi.fn(),
+        sessionHost: () => 'ssh-host',
+        hostAccounts: () => ({}),
+        hostUserId,
+        openHostLogin: vi.fn(),
+      }))!;
+      app = createApp(defineComponent({
+        setup() {
+          provide(DesktopFeedbackKey, feedback);
+          return () => h(TurnFeedbackActions, { target });
+        },
+      }));
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.mount(container);
+
+      await clickDown();
+      await waitForReasons('Incorrect or incomplete');
+      const contactField = document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!;
+      expect(contactField.value).toBe('');
+
+      resolveHost('user-ssh');
+      await vi.waitFor(() => expect(contactField.value).toBe('remote@example.com'));
+
+      document.body.querySelector<HTMLButtonElement>('.feedback-popover-header button[aria-label="Close"]')!.click();
+      await nextTick();
+      expect(trackedClosed().at(-1)).toMatchObject({ outcome: 'abandoned', close_reason: 'dismissed', has_draft: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

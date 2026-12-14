@@ -775,4 +775,44 @@ describe('feedback form caching by host', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('keys turn feedback contact by the SSH host account instead of the local app account', async () => {
+    const store = new Map<string, string>([
+      ['kimi-web.feedback-contact-by-account', JSON.stringify({ 'user-a': 'alice@example.com', 'user-b': 'bob@example.com' })],
+    ]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+      clear: () => { store.clear(); },
+    });
+    try {
+      const { feedback, userIds } = setup('user-a');
+      userIds['first'] = 'user-b';
+      const remote = target('first');
+
+      await feedback.chooseRating(remote, 'down');
+      await vi.waitFor(() => expect(feedback.savedContact('first')).toBe('bob@example.com'));
+      expect(feedback.savedContact()).toBe('alice@example.com');
+
+      await feedback.submitDetails(remote, {
+        reasons: ['incorrect'], content: '', contact: 'bob-new@example.com', includeSession: false,
+      });
+      expect(JSON.parse(store.get('kimi-web.feedback-contact-by-account')!)).toEqual({
+        'user-a': 'alice@example.com',
+        'user-b': 'bob-new@example.com',
+      });
+
+      const secondRemote = { sessionId: 'first', turnId: 'turn-2', replyId: 'reply-2' };
+      await feedback.chooseRating(secondRemote, 'down');
+      await feedback.submitDetails(secondRemote, {
+        reasons: ['incorrect'], content: '', contact: '', includeSession: false,
+      });
+      expect(JSON.parse(store.get('kimi-web.feedback-contact-by-account')!)).toEqual({
+        'user-a': 'alice@example.com',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
