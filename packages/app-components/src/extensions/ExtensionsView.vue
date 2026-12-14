@@ -428,7 +428,7 @@ function onPluginAdded(): void {
 </script>
 
 <template>
-  <section class="ext-page" :class="{ 'macos-desktop': isMacosDesktop }" @keydown.esc="selectedRow && closeDetails()">
+  <section class="con ext-page" :class="{ 'macos-desktop': isMacosDesktop }" @keydown.esc="selectedRow && closeDetails()">
     <header class="ext-topbar" aria-hidden="true" />
 
     <div v-if="selectedRow" ref="pageRef" class="ext-scroll" :class="{ scrolling }" @scroll="onPageScroll">
