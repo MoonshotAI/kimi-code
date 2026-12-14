@@ -162,28 +162,42 @@ it('warns on blocked page input, replays on repeat clicks, and ignores clicks in
   const surfaceEl = host.querySelector<HTMLElement>('.control-surface')!;
   const toolbar = host.querySelector<HTMLElement>('.control-toolbar')!;
   const isBlocked = () => toolbar.classList.contains('blocked');
-  const classHistory: string[] = [];
-  const observer = new MutationObserver((records) => {
-    for (const record of records) classHistory.push((record.target as HTMLElement).className);
-  });
-  observer.observe(toolbar, { attributes: true, attributeFilter: ['class'] });
+  const shake = {
+    animationName: 'control-blocked-v-test',
+    playState: 'finished' as AnimationPlayState,
+    cancel: vi.fn(() => { shake.playState = 'idle'; }),
+    play: vi.fn(() => { shake.playState = 'running'; }),
+  };
+  const other = { animationName: 'control-appear', cancel: vi.fn(), play: vi.fn() };
+  toolbar.getAnimations = () => (isBlocked() ? [other, shake] : [other]) as unknown as Animation[];
 
   toolbar.querySelector<HTMLElement>('.control-status')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
   await nextTick();
   expect(isBlocked()).toBe(false);
+  expect(shake.cancel).not.toHaveBeenCalled();
 
   surfaceEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
   await nextTick();
   expect(isBlocked()).toBe(true);
-  classHistory.length = 0;
+  shake.cancel.mockClear();
+  shake.play.mockClear();
 
   vi.advanceTimersByTime(600);
+  shake.playState = 'finished';
   surfaceEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
   await nextTick();
-  await nextTick();
   expect(isBlocked()).toBe(true);
-  expect(classHistory.some(name => !name.includes('blocked'))).toBe(true);
-  expect(classHistory.at(-1)).toContain('blocked');
+  expect(shake.cancel).toHaveBeenCalledTimes(1);
+  expect(shake.play).toHaveBeenCalledTimes(1);
+  expect(shake.playState).toBe('running');
+  expect(other.cancel).not.toHaveBeenCalled();
+
+  vi.advanceTimersByTime(150);
+  surfaceEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  await nextTick();
+  expect(shake.cancel).toHaveBeenCalledTimes(2);
+  expect(shake.play).toHaveBeenCalledTimes(2);
+  expect(shake.playState).toBe('running');
 
   vi.advanceTimersByTime(500);
   await nextTick();
@@ -198,7 +212,6 @@ it('warns on blocked page input, replays on repeat clicks, and ignores clicks in
   vi.advanceTimersByTime(1000);
   await nextTick();
   expect(isBlocked()).toBe(false);
-  observer.disconnect();
 });
 
 function cssRuleBody(selector: string): string {

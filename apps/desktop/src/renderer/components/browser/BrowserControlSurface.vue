@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { Button, Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
 import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import { browserControlDuration, type BrowserControlActivity, type BrowserControlActivityKind, type BrowserControlDialogs, type BrowserControlPointer, type BrowserControlSurface, type BrowserControlSurfaceBridge } from '../../../shared/browser-control';
@@ -11,6 +11,7 @@ const surface = ref<BrowserControlSurface | null>(null);
 const pointer = ref<{ x: number; y: number; kind: BrowserControlPointer['kind']; instant: boolean } | null>(null);
 const pressed = ref(false);
 const blocked = ref(false);
+const toolbar = ref<HTMLElement | null>(null);
 let blockedTimer: ReturnType<typeof setTimeout> | undefined;
 const clock = ref(Date.now());
 const viewport = ref({ width: innerWidth, height: innerHeight });
@@ -119,15 +120,22 @@ function onKeydown(event: KeyboardEvent): void {
   warnBlocked(event);
 }
 
+function restartBlockedAnimation(): void {
+  const el = toolbar.value;
+  if (!el || typeof el.getAnimations !== 'function') return;
+  for (const animation of el.getAnimations()) {
+    if ('animationName' in animation && typeof animation.animationName === 'string' && animation.animationName.startsWith('control-blocked')) {
+      animation.cancel();
+      void animation.play();
+    }
+  }
+}
+
 function warnBlocked(event?: Event): void {
   if (event?.target instanceof Element && event.target.closest('.control-toolbar')) return;
+  restartBlockedAnimation();
+  blocked.value = true;
   clearTimeout(blockedTimer);
-  if (blocked.value) {
-    blocked.value = false;
-    void nextTick(() => { blocked.value = true; });
-  } else {
-    blocked.value = true;
-  }
   blockedTimer = setTimeout(() => { blocked.value = false; }, 1000);
 }
 
@@ -230,7 +238,7 @@ onUnmounted(() => { window.removeEventListener('resize', resize); window.removeE
       <span class="control-arrow" v-html="cursorSvg" />
       <span class="control-pointer-label" :style="{ left: `${Math.max(4, Math.min(pointer.x + 16, viewport.width - 128)) - pointer.x}px`, top: pointer.y > viewport.height - 56 ? '-28px' : undefined }">{{ pointerLabel }}</span>
     </div>
-    <div class="control-toolbar" :class="{ blocked }" role="toolbar" :aria-label="statusTitle">
+    <div ref="toolbar" class="control-toolbar" :class="{ blocked }" role="toolbar" :aria-label="statusTitle">
       <div class="control-status"><span class="control-title">{{ statusTitle }}</span><span class="control-elapsed">{{ elapsed }}</span></div>
       <section v-if="popoverOpen && dialogLabels && records.length > 0" class="control-popover" role="dialog" :aria-label="dialogLabels.title">
         <header class="control-popover-head"><span>{{ dialogLabels.title }}</span><span class="control-popover-count">{{ records.length }}</span></header>
