@@ -91,7 +91,14 @@ describe('ConversationToc adaptive layout', () => {
     return nav()!.style.getPropertyValue('--toc-expanded-width');
   }
 
+  async function hoverOpen(el: HTMLElement): Promise<void> {
+    el.dispatchEvent(new MouseEvent('mouseenter', { clientX: 10, clientY: 20 }));
+    await vi.advanceTimersByTimeAsync(180);
+    await nextTick();
+  }
+
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     localStorage.clear();
     FakeResizeObserver.instances = [];
     geometry.clear();
@@ -111,6 +118,7 @@ describe('ConversationToc adaptive layout', () => {
     app?.unmount();
     app = null;
     container.remove();
+    vi.useRealTimers();
     restorePrototypeProperty('getBoundingClientRect', originalRectDescriptor);
     restorePrototypeProperty('offsetParent', originalOffsetParent);
   });
@@ -173,11 +181,33 @@ describe('ConversationToc adaptive layout', () => {
     expect(onSelect).toHaveBeenCalledWith('t2');
   });
 
-  it('opens every title immediately on entering the directory and dismisses on leave or Escape', async () => {
+  it('ignores a quick pass across the rail and opens only after the pointer dwells', async () => {
     await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: 't1' }));
+
+    nav()!.dispatchEvent(new MouseEvent('mouseenter'));
+    rows()[1]!.dispatchEvent(new MouseEvent('mousemove', { clientX: 20, clientY: 12 }));
+    await vi.advanceTimersByTimeAsync(100);
+    await nextTick();
     expect(container.querySelector('.toc-directory')).toBeNull();
+    nav()!.dispatchEvent(new MouseEvent('mouseleave'));
+    await vi.advanceTimersByTimeAsync(300);
+    await nextTick();
+    expect(container.querySelector('.toc-directory')).toBeNull();
+    expect(rows()[1]!.classList.contains('hovered')).toBe(false);
+
+    await hoverOpen(nav()!);
+    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    nav()!.dispatchEvent(new MouseEvent('mouseleave'));
+    await vi.advanceTimersByTimeAsync(100);
     nav()!.dispatchEvent(new MouseEvent('mouseenter'));
     await nextTick();
+    expect(container.querySelector('.toc-directory')).not.toBeNull();
+  });
+
+  it('opens every title after a short hover dwell and dismisses after hover leave or on Escape', async () => {
+    await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: 't1' }));
+    expect(container.querySelector('.toc-directory')).toBeNull();
+    await hoverOpen(nav()!);
     expect([...container.querySelectorAll('.toc-title')].map(el => el.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
     expect(rows()[0]!.getAttribute('aria-expanded')).toBe('true');
     expect(rows()[0]!.getAttribute('aria-controls')).toBe(container.querySelector('.toc-directory')!.id);
@@ -186,6 +216,8 @@ describe('ConversationToc adaptive layout', () => {
     expect(container.querySelector('.toc-directory')).not.toBeNull();
     nav()!.dispatchEvent(new MouseEvent('mouseleave'));
     await nextTick();
+    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(250);
     expect(container.querySelector('.toc-directory')).toBeNull();
     rows()[0]!.focus();
     await nextTick();
@@ -196,10 +228,27 @@ describe('ConversationToc adaptive layout', () => {
     expect(rows()[0]!.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('cancels the delayed close when the pointer moves back into the outline', async () => {
+    await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: 't1' }));
+    await hoverOpen(nav()!);
+    expect(container.querySelector('.toc-directory')).not.toBeNull();
+
+    nav()!.dispatchEvent(new MouseEvent('mouseleave'));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(container.querySelector('.toc-directory')).not.toBeNull();
+
+    nav()!.dispatchEvent(new MouseEvent('mouseenter'));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(container.querySelector('.toc-directory')).not.toBeNull();
+
+    nav()!.dispatchEvent(new MouseEvent('mouseleave'));
+    await vi.advanceTimersByTimeAsync(250);
+    expect(container.querySelector('.toc-directory')).toBeNull();
+  });
+
   it('shows edge fades only where content remains and updates after resizing', async () => {
     await mountToc(() => ({ items: Array.from({ length: 20 }, (_, i) => turn(i + 1)), activeTurnId: null }));
-    nav()!.dispatchEvent(new MouseEvent('mouseenter'));
-    await nextTick();
+    await hoverOpen(nav()!);
     const list = container.querySelector<HTMLElement>('.toc-list')!;
     const directory = container.querySelector<HTMLElement>('.toc-directory')!;
     let contentHeight = 400;
@@ -232,33 +281,38 @@ describe('ConversationToc adaptive layout', () => {
   });
 
   it('smoothly shifts the rail wave within a marker without selecting a turn', async () => {
-    const onSelect = vi.fn();
-    await mountToc(() => ({ items: Array.from({ length: 8 }, (_, i) => turn(i + 1)), activeTurnId: null, onSelect }));
-    const marker = rows()[3]!;
-    marker.getBoundingClientRect = () => ({ top: 24, bottom: 32, height: 8 } as DOMRect);
-    marker.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 28 }));
-    await nextTick();
-    const centered = Number(marker.style.getPropertyValue('--toc-bar-scale'));
-    const neighbor = Number(rows()[4]!.style.getPropertyValue('--toc-bar-scale'));
-    expect(centered).toBe(3.5);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const onSelect = vi.fn();
+      await mountToc(() => ({ items: Array.from({ length: 8 }, (_, i) => turn(i + 1)), activeTurnId: null, onSelect }));
+      const marker = rows()[3]!;
+      marker.getBoundingClientRect = () => ({ top: 24, bottom: 32, height: 8 } as DOMRect);
+      marker.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 28 }));
+      await nextTick();
+      const centered = Number(marker.style.getPropertyValue('--toc-bar-scale'));
+      const neighbor = Number(rows()[4]!.style.getPropertyValue('--toc-bar-scale'));
+      expect(centered).toBe(3.5);
 
-    marker.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 30 }));
-    await nextTick();
-    expect(Number(marker.style.getPropertyValue('--toc-bar-scale'))).toBeLessThan(centered);
-    expect(Number(rows()[4]!.style.getPropertyValue('--toc-bar-scale'))).toBeGreaterThan(neighbor);
-    expect(container.querySelector('.toc-entry.hovered .toc-link')?.getAttribute('aria-label')).toBe('Turn 4');
-    expect(onSelect).not.toHaveBeenCalled();
+      marker.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 30 }));
+      await vi.advanceTimersByTimeAsync(180);
+      await nextTick();
+      expect(Number(marker.style.getPropertyValue('--toc-bar-scale'))).toBeLessThan(centered);
+      expect(Number(rows()[4]!.style.getPropertyValue('--toc-bar-scale'))).toBeGreaterThan(neighbor);
+      expect(container.querySelector('.toc-entry.hovered .toc-link')?.getAttribute('aria-label')).toBe('Turn 4');
+      expect(onSelect).not.toHaveBeenCalled();
 
-    nav()!.dispatchEvent(new MouseEvent('mouseleave'));
-    await nextTick();
-    expect(rows().every(row => Number(row.style.getPropertyValue('--toc-bar-scale')) === 1)).toBe(true);
+      nav()!.dispatchEvent(new MouseEvent('mouseleave'));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(rows().every(row => Number(row.style.getPropertyValue('--toc-bar-scale')) === 1)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps all entries available in long conversations and selects a title', async () => {
     const onSelect = vi.fn();
     await mountToc(() => ({ items: Array.from({ length: 80 }, (_, i) => turn(i + 1)), activeTurnId: 't2', onSelect }));
-    nav()!.dispatchEvent(new MouseEvent('mouseenter'));
-    await nextTick();
+    await hoverOpen(nav()!);
     const links = container.querySelectorAll<HTMLButtonElement>('.toc-link');
     expect(links).toHaveLength(80);
     expect(links[1]!.getAttribute('aria-current')).toBe('location');
@@ -269,8 +323,7 @@ describe('ConversationToc adaptive layout', () => {
 
   it('scrolls the directory from the rail even when the rail itself does not overflow', async () => {
     await mountToc(() => ({ items: Array.from({ length: 20 }, (_, i) => turn(i + 1)), activeTurnId: null }));
-    nav()!.dispatchEvent(new MouseEvent('mouseenter'));
-    await nextTick();
+    await hoverOpen(nav()!);
     const rail = container.querySelector<HTMLElement>('.toc-scroll')!;
     const list = container.querySelector<HTMLElement>('.toc-list')!;
     Object.defineProperty(rail, 'clientHeight', { value: 56 });
@@ -308,7 +361,7 @@ describe('ConversationToc adaptive layout', () => {
       items: Array.from({ length: 1000 }, (_, i) => turn(i + 1)),
       activeTurnId: 't950', windowHistory: true,
     }));
-    nav()!.dispatchEvent(new MouseEvent('mouseenter'));
+    await hoverOpen(nav()!);
     for (let i = 0; i < 6; i++) await nextTick();
     const links = [...container.querySelectorAll<HTMLElement>('.toc-link')];
     expect(links.length).toBeLessThan(100);
@@ -319,8 +372,7 @@ describe('ConversationToc adaptive layout', () => {
   it('follows pointer movement across rail markers and highlights the matching title without selecting', async () => {
     const onSelect = vi.fn();
     await mountToc(() => ({ items: Array.from({ length: 8 }, (_, i) => turn(i + 1)), activeTurnId: 't1', onSelect }));
-    rows()[1]!.dispatchEvent(new MouseEvent('mouseenter', { clientX: 10, clientY: 20 }));
-    await nextTick();
+    await hoverOpen(rows()[1]!);
     expect(container.querySelector('.toc-entry.hovered .toc-link')?.getAttribute('aria-label')).toBe('Turn 2');
     rows()[6]!.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 90 }));
     await nextTick();
@@ -331,8 +383,7 @@ describe('ConversationToc adaptive layout', () => {
 
   it('reveals the hovered title without moving rail markers and ignores stationary pointer entries', async () => {
     await mountToc(() => ({ items: Array.from({ length: 20 }, (_, i) => turn(i + 1)), activeTurnId: null }));
-    nav()!.dispatchEvent(new MouseEvent('mouseenter'));
-    await nextTick();
+    await hoverOpen(nav()!);
     const rail = container.querySelector<HTMLElement>('.toc-scroll')!;
     const list = container.querySelector<HTMLElement>('.toc-list')!;
     Object.defineProperty(rail, 'clientHeight', { value: 56 });
@@ -360,8 +411,7 @@ describe('ConversationToc adaptive layout', () => {
   it('does not move the directory back to the active item while the user scrolls', async () => {
     const active = ref<string | null>(null);
     await mountToc(() => ({ items: Array.from({ length: 20 }, (_, i) => turn(i + 1)), activeTurnId: active.value }));
-    nav()!.dispatchEvent(new MouseEvent('mouseenter'));
-    await nextTick();
+    await hoverOpen(nav()!);
     const list = container.querySelector<HTMLElement>('.toc-list')!;
     list.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }));
     list.scrollTop = 100;
@@ -373,8 +423,7 @@ describe('ConversationToc adaptive layout', () => {
   it('closes the directory when switching sessions', async () => {
     const sessionId = ref('session-a');
     await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: null, sessionId: sessionId.value }));
-    rows()[0]!.dispatchEvent(new MouseEvent('mouseenter'));
-    await nextTick();
+    await hoverOpen(rows()[0]!);
     expect(container.querySelector('.toc-directory')).not.toBeNull();
     sessionId.value = 'session-b';
     await nextTick();
