@@ -1297,6 +1297,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   position: fixed;
   z-index: var(--z-sticky);
   box-sizing: border-box;
+  --transcript-gutter: 0px;
   --bg: var(--color-composer-bg);
   --color-bg: var(--color-composer-bg);
   background: var(--color-composer-bg);
