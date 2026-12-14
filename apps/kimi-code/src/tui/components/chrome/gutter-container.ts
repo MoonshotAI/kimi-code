@@ -11,6 +11,7 @@ import {
   DOM_ELEMENT,
   type DomComponent,
   type Element,
+  type UserSelect,
 } from '@moonshot-ai/pi-tui/dom';
 
 import { prefixPreservingOsc133Zone } from '#/tui/utils/osc133';
@@ -247,6 +248,22 @@ export class GutterContainer extends Container {
       return cache.prefixed.map((lines) => lines.length);
     }
     return this.children.map((child) => child.render(innerWidth).length);
+  }
+}
+
+export class UserSelectGutter extends GutterContainer implements DomComponent {
+  constructor(
+    leftPad: number,
+    rightPad: number,
+    private readonly userSelect: UserSelect | 'contain',
+  ) {
+    super(leftPad, rightPad);
+  }
+
+  [DOM_ELEMENT](): Box {
+    const box = this.element();
+    box.style.userSelect = this.userSelect;
+    return box;
   }
 }
 

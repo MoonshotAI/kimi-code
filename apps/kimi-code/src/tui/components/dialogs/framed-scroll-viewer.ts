@@ -58,6 +58,7 @@ export class ScrollFrameBox extends Box {
       borderColor: options.borderColor,
       title: options.title,
       ...(paddingLeft > 0 ? { padding: { left: paddingLeft } } : {}),
+      userSelect: 'contain',
     });
     this.leftInset = 1 + paddingLeft;
     this.onPointerEnter = options.onPointerEnter;

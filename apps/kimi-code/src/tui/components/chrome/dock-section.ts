@@ -24,6 +24,7 @@ export interface OverflowScrollViewOptions {
   readonly follow?: 'none' | 'end';
   readonly onScroll?: (scrollTop: number) => void;
   readonly onLayout?: () => void;
+  readonly userSelect?: 'contain';
 }
 
 export class OverflowScrollView extends ScrollView {
@@ -37,6 +38,7 @@ export class OverflowScrollView extends ScrollView {
       overscroll: 'contain',
       scrollbar: 'always',
       onScroll: options.onScroll,
+      userSelect: options.userSelect,
     });
     this.onLayout = options.onLayout;
   }
@@ -138,6 +140,7 @@ export abstract class DockSection extends VStack {
     }
     this.bodyScroll = new OverflowScrollView(padded(view('body')), {
       follow: layout.follow,
+      userSelect: 'contain',
       onScroll: () => {
         this.onBodyScrolled();
       },

@@ -12,7 +12,7 @@ import { TranscriptView } from '#/tui/components/messages/transcript-view';
 
 import { DockSection } from './components/chrome/dock-section';
 import { FooterComponent } from './components/chrome/footer';
-import { GutterContainer } from './components/chrome/gutter-container';
+import { GutterContainer, UserSelectGutter } from './components/chrome/gutter-container';
 import type { MoonLoader, SpinnerStyle } from './components/chrome/moon-loader';
 import { NotifyPanelComponent } from './components/chrome/notify-panel';
 import { BtwPanelComponent } from './components/panes/btw-panel';
@@ -68,7 +68,7 @@ export class TuiLayoutShell {
   private disposeLayoutEffect: (() => void) | undefined;
 
   constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
-    this.footerWrap = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+    this.footerWrap = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
     this.footerWrap.addChild(footer);
     this.dockSlots = dockSlots;
   }
@@ -253,7 +253,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   const notifyPanel = new NotifyPanelComponent();
   const btwPanelContainer = new DockSlotContainer();
   const surveyContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-  const editorContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const editorContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
   const editor = new CustomEditor(ui, {
     disablePasteBurst: initialAppState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
   });

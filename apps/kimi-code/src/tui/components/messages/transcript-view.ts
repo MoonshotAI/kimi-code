@@ -1,7 +1,7 @@
 import { ScrollView, VStack, type Component, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 
-import { GutterContainer } from '#/tui/components/chrome/gutter-container';
+import { UserSelectGutter } from '#/tui/components/chrome/gutter-container';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
@@ -47,11 +47,12 @@ export class TranscriptView extends VStack {
       primary: true,
       overscroll: 'chain',
       scrollbar: 'auto',
+      userSelect: 'contain',
     });
     this.pill = new StickyUserMessageComponent((y) => {
       this.scrollView.scrollTo(y);
     });
-    const pillContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+    const pillContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
     pillContainer.addChild(this.pill);
     this.addChild(pillContainer, { shrink: 0, minSize: 0 });
     this.addChild(this.scrollView, { basis: 0, grow: 1, shrink: 1, minSize: 0 });

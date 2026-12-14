@@ -78,6 +78,7 @@ class BtwFrameBox extends Box {
       borderStyle: 'rounded',
       borderColor: paintBorder,
       padding: { left: 1 },
+      userSelect: 'contain',
     });
   }
 

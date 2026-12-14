@@ -1,0 +1,289 @@
+import { Text, TuiAltScreen, TuiDomScreen, type Terminal } from '@moonshot-ai/pi-tui';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
+import { describe, expect, it, vi } from 'vitest';
+
+import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
+import { UserMessageComponent } from '#/tui/components/messages/user-message';
+import { createTUIState } from '#/tui/kimi-tui';
+import { mountFooter } from '#/tui/tui-state';
+import type { AppState } from '#/tui/types';
+import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
+import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
+
+vi.mock('#/utils/clipboard/clipboard-text', () => ({
+  copyTextToClipboard: vi.fn(async () => 'native'),
+}));
+
+const WIDTH = 80;
+const HEIGHT = 16;
+
+type State = ReturnType<typeof createTUIState>;
+type Cell = readonly [x: number, y: number];
+
+function appState(): AppState {
+  return {
+    model: 'test-model',
+    workDir: '/tmp/kimi-test',
+    additionalDirs: [],
+    sessionId: 'sess-1',
+    permissionMode: 'manual',
+    planMode: false,
+    inputMode: 'prompt',
+    swarmMode: false,
+    towerMode: false,
+    thinkingEffort: 'off',
+    contextUsage: 0,
+    contextTokens: 0,
+    maxContextTokens: 0,
+    isCompacting: false,
+    isReplaying: false,
+    streamingPhase: 'idle',
+    streamingStartTime: 0,
+    stepRetry: null,
+    theme: 'dark',
+    version: '0.0.0-test',
+    editorCommand: null,
+    notifications: { enabled: true, condition: 'unfocused' },
+    upgrade: { autoInstall: true },
+    transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
+    availableModels: {},
+    availableProviders: {},
+    sessionTitle: null,
+    mcpServersSummary: null,
+    tuiMode: 'fullscreen',
+  };
+}
+
+function addUser(state: State, id: string, text: string): void {
+  const message = new UserMessageComponent(text);
+  markTranscriptComponent(message, { id, kind: 'user', content: text, renderMode: 'plain' });
+  state.transcriptContainer.addChild(message);
+}
+
+function addAssistant(state: State, text: string): void {
+  const message = new AssistantMessageComponent();
+  message.updateContent(text);
+  state.transcriptContainer.addChild(message);
+}
+
+async function mount(tuiDom: boolean): Promise<{ state: State; vt: VirtualTerminal }> {
+  const state = createTUIState({
+    initialAppState: appState(),
+    startup: { continueLast: false, yolo: false, auto: false, plan: false },
+    tuiDom,
+  });
+  const vt = new VirtualTerminal(WIDTH, HEIGHT);
+  (state.ui as { terminal: Terminal }).terminal = vt;
+  mountFooter(state);
+  state.editorContainer.addChild(state.editor);
+  state.ui.start();
+  await vt.waitForRender();
+  addUser(state, 'u1', 'earlier question 1');
+  addAssistant(state, 'earlier answer 1');
+  addUser(state, 'u2', 'earlier question 2');
+  addAssistant(state, 'earlier answer 2');
+  addUser(state, 'u3', 'the question');
+  const answer = Array.from({ length: 40 }, (_, i) => `answer line ${String(i)}`);
+  addAssistant(state, answer.join('\n\n'));
+  const host = state.ui as TuiAltScreen;
+  host.renderNow();
+  await vt.flush();
+  host.scrollToTop();
+  host.scrollBy(36);
+  host.renderNow();
+  await vt.flush();
+  host.renderNow();
+  await vt.flush();
+  return { state, vt };
+}
+
+async function mountDom(): Promise<{ state: State; vt: VirtualTerminal; host: TuiDomScreen }> {
+  const { state, vt } = await mount(true);
+  if (!(state.ui instanceof TuiDomScreen)) throw new Error('expected the DOM host');
+  return { state, vt, host: state.ui };
+}
+
+function stripAnsi(text: string): string {
+  return text.replaceAll(/\u001B\[[0-9;?]*[a-zA-Z]|\u001B\][^\u0007]*\u0007/g, '');
+}
+
+function screenRows(vt: VirtualTerminal): string[] {
+  return vt.getViewport().map((row) => stripAnsi(row).trimEnd());
+}
+
+function rowOf(vt: VirtualTerminal, text: string): number {
+  return screenRows(vt).findIndex((row) => row.includes(text));
+}
+
+function highlighted(vt: VirtualTerminal, row: number): string {
+  let text = '';
+  for (let x = 0; x < WIDTH; x++) {
+    const cell = vt.getCell(x, row);
+    if (cell.inverse) text += cell.chars;
+  }
+  return text.replace(/ Copied! $/, '').trimEnd();
+}
+
+function highlightedRows(vt: VirtualTerminal): string[] {
+  const rows = Array.from({ length: HEIGHT }, (_, row) => highlighted(vt, row));
+  const first = rows.findIndex((row) => row !== '');
+  const last = rows.findLastIndex((row) => row !== '');
+  return first < 0 ? [] : rows.slice(first, last + 1);
+}
+
+function mouse(button: number, [x, y]: Cell, end = 'M'): string {
+  return `\u001B[<${String(button)};${String(x + 1)};${String(y + 1)}${end}`;
+}
+
+async function select(vt: VirtualTerminal, from: Cell, to: Cell): Promise<string | undefined> {
+  vi.mocked(copyTextToClipboard).mockClear();
+  vt.sendInput(mouse(0, from));
+  vt.sendInput(mouse(32, to));
+  vt.sendInput(mouse(0, to, 'm'));
+  await vt.waitForRender();
+  return vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
+}
+
+describe('selection boundaries on the DOM host', () => {
+  it('copies a drag that stays in the transcript as the rows show it', async () => {
+    const { state, vt } = await mountDom();
+    try {
+      const top = rowOf(vt, 'answer line 13');
+      expect(screenRows(vt)[0]).toContain('❯ the question');
+      const expected = 'answer line 13\n\nanswer line 14\n\nanswer';
+      expect(await select(vt, [3, top], [8, top + 4])).toBe(expected);
+      expect(highlightedRows(vt)).toEqual(expected.split('\n'));
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('keeps a drag from the pinned question in the question', async () => {
+    const { state, vt } = await mountDom();
+    try {
+      expect(await select(vt, [5, 0], [9, 2])).toBe('e que');
+      expect(highlightedRows(vt)).toEqual(['e que']);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('stops a drag that leaves the transcript at its top row, then scrolls to take more rows', async () => {
+    const { state, vt, host } = await mountDom();
+    try {
+      const anchor = rowOf(vt, 'answer line 14');
+      expect(await select(vt, [5, anchor], [5, 0])).toBe('answer line 13\n\nans');
+      expect(highlightedRows(vt)).toEqual(['answer line 13', '', 'ans']);
+
+      const top = host.viewportTop;
+      vt.sendInput(mouse(0, [5, anchor]));
+      vt.sendInput(mouse(32, [5, 0]));
+      for (let frame = 0; frame < 50 && host.viewportTop > top - 2; frame++) {
+        await vt.waitForRender();
+      }
+      vi.mocked(copyTextToClipboard).mockClear();
+      vt.sendInput(mouse(0, [5, 0], 'm'));
+      await vt.waitForRender();
+      const copied = vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
+      expect(host.viewportTop).toBeLessThanOrEqual(top - 2);
+      expect(copied).toMatch(/^answer line 1[0-2]\n/);
+      expect(copied).not.toContain('question');
+      expect(highlightedRows(vt).join('\n')).toBe(copied);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('stops a drag that leaves the transcript at its bottom row, over the editor or the footer', async () => {
+    const { state, vt, host } = await mountDom();
+    try {
+      const anchor = rowOf(vt, 'answer line 14');
+      const editor = rowOf(vt, '│ >');
+      const expected = 'swer line 14\n\nanswer line 15\n\nanswer line 16\n\nans';
+      expect(await select(vt, [5, anchor], [5, editor])).toBe(expected);
+      expect(highlightedRows(vt)).toEqual(expected.split('\n'));
+      expect(await select(vt, [5, anchor], [5, HEIGHT - 1])).toBe(expected);
+
+      const top = host.viewportTop;
+      vt.sendInput(mouse(0, [5, anchor]));
+      vt.sendInput(mouse(32, [5, editor]));
+      for (let frame = 0; frame < 50 && host.viewportTop < top + 2; frame++) {
+        await vt.waitForRender();
+      }
+      vi.mocked(copyTextToClipboard).mockClear();
+      vt.sendInput(mouse(0, [5, editor], 'm'));
+      await vt.waitForRender();
+      const copied = vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
+      expect(host.viewportTop).toBeGreaterThanOrEqual(top + 2);
+      expect(copied).toMatch(/^swer line 14\n/);
+      expect(highlightedRows(vt).join('\n')).toBe(copied);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('keeps a drag from the editor in the editor', async () => {
+    const { state, vt } = await mountDom();
+    try {
+      state.editor.setText('first draft line');
+      state.ui.requestRender();
+      await vt.waitForRender();
+      const row = rowOf(vt, 'first draft line');
+      const column = screenRows(vt)[row]!.indexOf('draft');
+      const copied = await select(vt, [column + 2, row], [5, 2]);
+      expect(copied).toMatch(/^─+╮\n│ > first dra$/);
+      expect(copied).not.toContain('answer');
+      expect(highlightedRows(vt).join('\n')).toBe(copied);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('ends a drag from outside at the edge of the transcript or the editor, never in them', async () => {
+    const { state, vt } = await mountDom();
+    try {
+      state.activityContainer.addChild(new Text('status line text', 0, 0));
+      state.ui.requestRender();
+      await vt.waitForRender();
+      const status = rowOf(vt, 'status line text');
+      const column = screenRows(vt)[status]!.indexOf('status');
+      expect(await select(vt, [column + 3, status], [5, status - 3])).toBe(' stat');
+      expect(highlightedRows(vt)).toEqual([' stat']);
+      expect(await select(vt, [column + 3, status], [5, rowOf(vt, '│ >')])).toBe('tus line text');
+      expect(highlightedRows(vt)).toEqual(['tus line text']);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('starts nothing from a press on the footer and keeps the selection', async () => {
+    const { state, vt } = await mountDom();
+    try {
+      const top = rowOf(vt, 'answer line 13');
+      expect(await select(vt, [3, top], [8, top])).toBe('answer');
+      const footer = rowOf(vt, '/tmp/kimi-test');
+      expect(await select(vt, [3, footer], [8, top])).toBeUndefined();
+      expect(highlightedRows(vt)).toEqual(['answer']);
+    } finally {
+      state.ui.stop();
+    }
+  });
+});
+
+describe('selection on the legacy host', () => {
+  it.skipIf(TuiAltScreen.prototype instanceof TuiDomScreen)(
+    'still copies the screen rows a drag from the pinned question covers',
+    async () => {
+      const { state, vt } = await mount(false);
+      try {
+        const rows = screenRows(vt);
+        expect(rows[0]).toContain('❯ the question');
+        expect(await select(vt, [5, 0], [9, 2])).toBe(
+          [rows[0]!.slice(5), rows[1]!, rows[2]!.slice(0, 10).trimEnd()].join('\n'),
+        );
+      } finally {
+        state.ui.stop();
+      }
+    },
+  );
+});
