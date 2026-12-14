@@ -70,12 +70,17 @@ const emit = defineEmits<{
         :dimmed="installed && row.installedPlugin !== undefined && !row.installedPlugin.enabled"
         :status-text="attentionFor?.(row)?.text"
         :status-tone="attentionFor?.(row)?.tone"
+        :status-loading="attentionFor?.(row)?.loading"
+        :authorized="attentionFor?.(row)?.authorized"
         :action-label="attentionFor?.(row)?.actionLabel"
-        :action-tone="attentionFor?.(row)?.tone"
+        :action-tone="attentionFor?.(row)?.actionTone"
         :action-busy="attentionFor?.(row)?.busy"
+        :authorization-url="attentionFor?.(row)?.authorizationUrl"
+        :show-cancel="attentionFor?.(row)?.cancel !== undefined"
         @details="emit('details', row)"
         @installed="emit('installed', row)"
-        @action="attentionFor?.(row)?.run()"
+        @action="attentionFor?.(row)?.run?.()"
+        @cancel-action="attentionFor?.(row)?.cancel?.()"
       />
     </div>
     <slot v-else name="empty" />

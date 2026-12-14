@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Icon } from '@moonshot-ai/app-ui';
+import { Badge, Button, Spinner } from '@moonshot-ai/app-ui';
 import { isMembershipCreditPlugin, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import ExtensionIcon from '../ExtensionIcon.vue';
 import PluginActions from './PluginActions.vue';
@@ -12,10 +12,14 @@ import '../extensionsRow.css';
 const props = defineProps<{
   row: PluginViewModel;
   statusText?: string;
-  statusTone?: 'warning' | 'danger';
+  statusTone?: 'warning' | 'danger' | 'muted';
+  statusLoading?: boolean;
+  authorized?: boolean;
   actionLabel?: string;
-  actionTone?: 'warning' | 'danger';
+  actionTone?: 'warning';
   actionBusy?: boolean;
+  authorizationUrl?: string;
+  showCancel?: boolean;
   flat?: boolean;
   grid?: boolean;
   dimmed?: boolean;
@@ -24,6 +28,7 @@ const emit = defineEmits<{
   details: [];
   installed: [row: PluginViewModel];
   action: [];
+  cancelAction: [];
 }>();
 const { t } = useI18n();
 
@@ -34,6 +39,10 @@ const description = computed(() =>
   props.row.shortDescription && props.row.shortDescription !== '-' ? props.row.shortDescription : '',
 );
 const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
+
+function openAuthorizationUrl(): void {
+  if (props.authorizationUrl !== undefined) window.open(props.authorizationUrl, '_blank', 'noopener,noreferrer');
+}
 </script>
 
 <template>
@@ -66,21 +75,38 @@ const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
               class="plugin-row__status-line"
               :class="`plugin-row__status-line--${statusTone ?? 'warning'}`"
             >
-              <Icon name="alert-triangle" size="sm" />
+              <Spinner v-if="statusLoading" size="sm" />
               <span class="plugin-row__ellipsis">{{ statusText }}</span>
             </span>
             <span
-              v-else-if="description"
+              v-else-if="description || authorized"
               class="plugin-row__description"
             >
-              {{ description }}
+              <span v-if="authorized" class="plugin-row__auth-badge">{{ t('settings.plugins.authorized') }}</span>
+              <span v-if="description" class="plugin-row__ellipsis">{{ description }}</span>
             </span>
           </span>
         </button>
-        <div v-if="actionLabel || $slots.actions" class="plugin-row__trailing" @click.stop>
+        <div v-if="actionLabel || authorizationUrl || showCancel || $slots.actions" class="plugin-row__trailing" @click.stop>
           <slot name="actions" />
           <Button
-            v-if="actionLabel"
+            v-if="authorizationUrl"
+            size="xs"
+            variant="secondary"
+            @click="openAuthorizationUrl"
+          >
+            {{ t('settings.plugins.openAuthorizationLink') }}
+          </Button>
+          <Button
+            v-if="showCancel"
+            size="xs"
+            variant="secondary"
+            @click="emit('cancelAction')"
+          >
+            {{ t('settings.plugins.cancelAuthorization') }}
+          </Button>
+          <Button
+            v-else-if="actionLabel"
             size="xs"
             variant="secondary"
             :class="{ 'plugin-row__action--warning': actionTone === 'warning' }"
@@ -167,12 +193,24 @@ const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 }
 
 .plugin-row__description {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   overflow: hidden;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   line-height: 18px;
-  text-overflow: ellipsis;
+}
+
+.plugin-row__auth-badge {
+  flex: none;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
   white-space: nowrap;
 }
 
@@ -201,6 +239,14 @@ const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 
 .plugin-row__status-line--danger {
   color: var(--color-danger);
+}
+
+.plugin-row__status-line--muted {
+  color: var(--color-text-faint);
+}
+
+.plugin-row__status-line :deep(.ui-spinner) {
+  color: var(--color-text-quaternary);
 }
 
 .plugin-row__trailing {

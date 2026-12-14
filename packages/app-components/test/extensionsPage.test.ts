@@ -2724,7 +2724,8 @@ describe('ExtensionsView', () => {
     await mountPanel();
     clickButton('Installed');
     await settle();
-    expect(host.querySelector('.plugin-row__status-line')?.textContent).toContain('Setup needed');
+    expect(host.querySelector('.plugin-row__status-line')).toBeNull();
+    expect(host.querySelector('.plugin-row__trailing button')?.textContent).toBe('Set up');
     clickButton('Kimi Browser Extension');
     await settle();
 
@@ -3236,27 +3237,37 @@ describe('ExtensionsView', () => {
       },
       capabilityRequired: true,
       displayName: 'GitHub',
+      shortDescription: 'GitHub tools',
     }));
     await mountPanel('zh');
     authorization.states['plugin-github:github'] = { status: 'oauth-required', phase: 'idle' };
     vi.mocked(authorization.authorizePlugin).mockImplementation(async () => {
-      authorization.states['plugin-github:github'] = { status: 'oauth-required', phase: 'waiting' };
+      authorization.states['plugin-github:github'] = {
+        status: 'oauth-required',
+        phase: 'waiting',
+        authorizationUrl: 'https://auth.example.test/github',
+      };
     });
     clickButton('已安装');
     await settle();
 
-    const statusLine = host.querySelector<HTMLElement>('.plugin-row__status-line')!;
-    expect(statusLine.textContent).toBe('需要授权 GitHub 账号');
-    expect(statusLine.textContent).not.toContain('待配置');
+    expect(host.querySelector('.plugin-row__status-line')).toBeNull();
+    expect(host.querySelector('.plugin-row__description')?.textContent).toBe('GitHub tools');
+    expect(host.querySelector('.plugin-row__trailing button')?.textContent).toBe('授权');
 
     host.querySelector<HTMLButtonElement>('.plugin-row__trailing button')!.click();
     await settle();
     expect(authorization.authorizePlugin).toHaveBeenCalledWith('github');
     expect(host.querySelector('.plugin-row__status-line')?.textContent).toBe('等待授权…');
+    const waitingButtons = [...host.querySelectorAll<HTMLButtonElement>('.plugin-row__trailing button')]
+      .map((button) => button.textContent?.trim());
+    expect(waitingButtons).toEqual(['打开授权链接', '取消授权']);
 
     authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
     await settle();
-    expect(host.querySelector('.plugin-row__status-line')?.textContent).toBe('待配置：需要在系统设置里开启权限');
+    expect(host.querySelector('.plugin-row__status-line')).toBeNull();
+    expect(host.querySelector('.plugin-row__auth-badge')?.textContent).toBe('已授权');
+    expect(host.querySelector('.plugin-row__description')?.textContent).toContain('GitHub tools');
     expect(fakes.track).toHaveBeenCalledWith('extensions_auth_result', {
       origin: 'marketplace',
       plugin_name: 'GitHub',

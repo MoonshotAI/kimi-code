@@ -9,11 +9,16 @@ import {
 import { trackExtensionsAuthResult } from '../extensionsTelemetry';
 
 export interface PluginRowAttention {
-  text: string;
-  tone: 'warning' | 'danger';
-  actionLabel: string;
-  busy: boolean;
-  run: () => void;
+  text?: string;
+  tone?: 'warning' | 'danger' | 'muted';
+  loading?: boolean;
+  actionLabel?: string;
+  actionTone?: 'warning';
+  busy?: boolean;
+  authorizationUrl?: string;
+  authorized?: boolean;
+  run?: () => void;
+  cancel?: () => void;
 }
 
 export function usePluginRowStates(
@@ -25,20 +30,23 @@ export function usePluginRowStates(
   },
 ) {
   const { t } = useI18n();
-  const { states, refresh, authorizePlugin } = useMcpAuthorization();
+  const { states, refresh, authorizePlugin, cancel } = useMcpAuthorization();
   const pendingAuthRow = ref<PluginViewModel | null>(null);
+  const authorizedRowIds = ref<ReadonlySet<string>>(new Set());
 
   function runtimePrefix(row: PluginViewModel): string | undefined {
     const id = row.installedPlugin?.id;
     return id === undefined ? undefined : `plugin-${id}:`;
   }
 
-  function authStatesFor(row: PluginViewModel) {
+  function authEntriesFor(row: PluginViewModel) {
     const prefix = runtimePrefix(row);
     if (prefix === undefined) return [];
-    return Object.entries(states)
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([, value]) => value);
+    return Object.entries(states).filter(([key]) => key.startsWith(prefix));
+  }
+
+  function authStatesFor(row: PluginViewModel) {
+    return authEntriesFor(row).map(([, value]) => value);
   }
 
   async function refreshAuthorizations(): Promise<void> {
@@ -69,6 +77,7 @@ export function usePluginRowStates(
     const current = authStatesFor(row);
     if (current.some((item) => item.status === 'oauth-authorized' && item.phase === 'idle' && !item.error)) {
       trackExtensionsAuthResult(row, 'success');
+      authorizedRowIds.value = new Set([...authorizedRowIds.value, row.id]);
       pendingAuthRow.value = null;
       return;
     }
@@ -98,36 +107,50 @@ export function usePluginRowStates(
   function attentionFor(row: PluginViewModel): PluginRowAttention | undefined {
     const plugin = row.installedPlugin;
     if (plugin === undefined || !plugin.enabled || plugin.managed) return undefined;
-    const auth = authStatesFor(row);
-    if (auth.some((item) => item.phase === 'waiting' || item.phase === 'starting')) {
-      return { text: t('extensions.authorizing'), tone: 'warning', actionLabel: t('extensions.authorize'), busy: true, run: () => {} };
+    const entries = authEntriesFor(row);
+    const auth = entries.map(([, value]) => value);
+    const pending = entries.find(([, item]) => item.phase === 'waiting' || item.phase === 'starting');
+    if (pending !== undefined) {
+      const [runtimeName, item] = pending;
+      return {
+        text: t('extensions.authorizing'),
+        tone: 'muted',
+        loading: true,
+        busy: true,
+        authorizationUrl: item.authorizationUrl,
+        cancel: () => void cancel(runtimeName),
+      };
     }
     if (auth.some((item) => item.error !== undefined)) {
-      return { text: t('extensions.authFailed'), tone: 'danger', actionLabel: t('extensions.retryAuth'), busy: false, run: () => startAuthorization(row) };
-    }
-    if (auth.some((item) => item.status === 'oauth-required' || item.status === 'oauth-expired')) {
       return {
-        text: t('extensions.needsAuth', { name: row.displayName }),
-        tone: 'warning',
-        actionLabel: t('extensions.authorize'),
-        busy: false,
+        text: t('extensions.authFailed'),
+        tone: 'danger',
+        actionLabel: t('extensions.retryAuth'),
+        actionTone: 'warning',
         run: () => startAuthorization(row),
       };
     }
+    if (auth.some((item) => item.status === 'oauth-required' || item.status === 'oauth-expired')) {
+      return {
+        actionLabel: t('extensions.authorize'),
+        actionTone: 'warning',
+        run: () => startAuthorization(row),
+      };
+    }
+    if (authorizedRowIds.value.has(row.id)) {
+      return { authorized: true };
+    }
     if (isWebBridgeExtensionDisconnected(row)) {
       return {
-        text: t('extensions.webBridgeNeedsConfig'),
-        tone: 'warning',
         actionLabel: t('extensions.configure'),
-        busy: false,
+        actionTone: 'warning',
         run: () => guides.openWebBridgeGuide('list'),
       };
     }
     if (isKimiCuPermissionMissing(row)) {
       return {
-        text: t('extensions.cuNeedsConfig'),
-        tone: 'warning',
         actionLabel: t('extensions.configure'),
+        actionTone: 'warning',
         busy: guides.cuPermissionWaiting.value,
         run: () => void guides.requestCuPermissionsFromList(),
       };
