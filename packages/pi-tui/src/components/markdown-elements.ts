@@ -12,7 +12,7 @@ import {
 	layoutSymbol,
 	type PaintContext,
 } from "../dom/element.ts";
-import { canvasHooksOf } from "../dom/layout.ts";
+import { intrinsicWidth, naturalHeight } from "../dom/layout.ts";
 import { replaceTextWhileLayingOut, Span, TextBlock } from "../dom/text.ts";
 import { visibleWidth } from "../utils.ts";
 
@@ -83,15 +83,6 @@ export function setChildren(box: Box, children: readonly Element[]): void {
 	}
 }
 
-function heightAt(element: Element, width: number): number {
-	const { style } = element[layoutSymbol];
-	if (style.height !== undefined) return style.height;
-	const canvas = canvasHooksOf(element);
-	if (canvas) return canvas.measureHeight(Math.max(1, width));
-	if (element instanceof Box) return element[hooksSymbol]?.naturalHeight?.(width) ?? 0;
-	return 0;
-}
-
 /** Paints a line of ANSI text, made for the width it is laid out at, on each of its rows. Nothing in it is text. */
 export class AnsiRule extends CellCanvas {
 	static override readonly reportsLayoutChanges = true;
@@ -129,7 +120,8 @@ export class AnsiRule extends CellCanvas {
  */
 export class WidthSwitch extends Box {
 	override readonly [hooksSymbol]: BoxHooks = {
-		naturalHeight: (width) => heightAt(this.choose(width), width),
+		naturalHeight: (width) => naturalHeight(this.choose(width), width),
+		intrinsicWidth: (width) => intrinsicWidth(this.choose(width), width),
 		beforeLayout: (rect) => {
 			const chosen = this.choose(rect.width);
 			for (const [element] of this.choices) element[layoutSymbol].hidden = element !== chosen;
@@ -163,6 +155,7 @@ function bar(text: string, lineStyle: (line: string) => string): AnsiRule {
 export class MarkdownTable extends Box {
 	override readonly [hooksSymbol]: BoxHooks = {
 		naturalHeight: (width) => this.heightAt(width),
+		intrinsicWidth: (width) => this.widthAt(width),
 		beforeLayout: (rect) => {
 			const widths = this.columnWidths(rect.width) ?? [];
 			for (const row of this.cells) {
@@ -217,9 +210,15 @@ export class MarkdownTable extends Box {
 		// The borders around the table, the one under the header, and one between each pair of rows under it.
 		let height = 3 + Math.max(0, this.cells.length - 2);
 		for (const row of this.cells) {
-			height += row.reduce((tallest, cell, index) => Math.max(tallest, heightAt(cell, widths[index]!)), 1);
+			height += row.reduce((tallest, cell, index) => Math.max(tallest, naturalHeight(cell, widths[index]!)), 1);
 		}
 		return height;
+	}
+
+	private widthAt(width: number): number {
+		const widths = this.columnWidths(width);
+		// "│ " before the first cell, " │ " between two, and " │" after the last.
+		return widths ? widths.reduce((sum, cellWidth) => sum + cellWidth, 3 * widths.length + 1) : 0;
 	}
 }
 

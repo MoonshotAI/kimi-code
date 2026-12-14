@@ -376,6 +376,31 @@ describe("incremental layout", () => {
 		assert.deepStrictEqual(render(), ["wide A", "wide B", "next"]);
 	});
 
+	it("measures the width of a WidthSwitch by the choice it makes at that width, whichever choice it showed last", () => {
+		const { document, render } = createDocument(20, 1);
+		const row = new Box();
+		row.style.flexDirection = "row";
+		row.append(new WidthSwitch([[new TextCanvas("123456789"), 9], [new TextCanvas("123"), 0]]), new TextCanvas("x"));
+		document.root.append(row);
+		assert.deepStrictEqual(render(), ["123456789x"]);
+		row.style.width = 8;
+		assert.deepStrictEqual(render(), ["123x"]);
+		row.style.width = 20;
+		assert.deepStrictEqual(render(), ["123456789x"]);
+	});
+
+	it("measures a canvas that never reports changes again when a WidthSwitch measured its width", () => {
+		const { document, render } = createDocument(20, 1);
+		const live = new LiveCanvas("123");
+		const row = new Box();
+		row.style.flexDirection = "row";
+		row.append(new WidthSwitch([[live, 0]]), new TextCanvas("x"));
+		document.root.append(row);
+		assert.deepStrictEqual(render(), ["123x"]);
+		live.lines = ["12"];
+		assert.deepStrictEqual(render(), ["12x"]);
+	});
+
 	it("moves what follows a canvas that never reports changes after it grows scrolled out of view", () => {
 		const { document, render } = createDocument(6, 2);
 		const live = new LiveCanvas("a0");

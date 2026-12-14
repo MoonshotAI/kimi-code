@@ -7,7 +7,7 @@ import { DOM_ELEMENT } from "../src/dom/ansi-component-element.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellAttr, CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
-import { CellCanvas, type Element, layoutSymbol } from "../src/dom/element.ts";
+import { Box, CellCanvas, type Element, layoutSymbol } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { isTextSelectable, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
@@ -448,6 +448,30 @@ describe("Markdown elements", () => {
 			assert.deepStrictEqual(tui.cell(x, 0), { ...tui.cell(x, 0), chars: " ", bgMode: 3, bg: 0x1a1a1a });
 		}
 		tui.stop();
+	});
+
+	it("measures a table as wide as it is drawn at that width, leaving room for what follows it in a row", () => {
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		const document = new TuiDocument({ requestRender: () => {} });
+		const row = new Box();
+		row.style.flexDirection = "row";
+		const after = new TextBlock();
+		after.append("x");
+		const markdown = new Markdown("| aaaa bbbb cccc | dddd |\n|---|---|\n| 1 | 2 |", 0, 0, defaultMarkdownTheme);
+		row.append(markdown[DOM_ELEMENT](), after);
+		document.root.append(row);
+		layoutDocument(document, 20, 7);
+		const buffer = new CellBuffer(20, 7);
+		paintDocument(document, buffer);
+		assert.deepStrictEqual(paintedText(buffer).split("\n"), [
+			"┌──────────┬──────┐x",
+			"│ aaaa     │ dddd │",
+			"│ bbbb     │      │",
+			"│ cccc     │      │",
+			"├──────────┼──────┤",
+			"│ 1        │ 2    │",
+			"└──────────┴──────┘",
+		]);
 	});
 
 	it("keeps the row of an empty code block whose lines have no margin", () => {

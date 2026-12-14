@@ -229,7 +229,7 @@ function planRow(style: BoxStyle, children: readonly Element[], width: number, h
 	return { widths, naturalHeights, height: height ?? tallest };
 }
 
-function naturalHeight(element: Element, width: number): number {
+export function naturalHeight(element: Element, width: number): number {
 	const node = element[layoutSymbol];
 	if (node.style.height !== undefined) return node.style.height;
 	if (node.naturalHeightAt === width) return node.naturalHeight;
@@ -257,7 +257,7 @@ function measureNaturalHeight(element: Element, width: number): number {
 	return flowColumn(node, start, childWidth, insets.top).bottom + insets.bottom;
 }
 
-function intrinsicWidth(element: Element, width: number): number {
+export function intrinsicWidth(element: Element, width: number): number {
 	const node = element[layoutSymbol];
 	if (node.style.width !== undefined) return node.style.width;
 	const cached = node.extras;
