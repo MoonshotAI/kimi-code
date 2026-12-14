@@ -55,6 +55,11 @@ const hasImage = computed(() => Boolean(props.src) && !failed.value);
   box-sizing: border-box;
 }
 
+.plugin-icon--image {
+  border-color: var(--color-line);
+  background: var(--color-fill-1);
+}
+
 .plugin-icon--outlined {
   border-color: var(--color-line);
   background: transparent;
