@@ -3,7 +3,7 @@
     "packages/app-client/src/client/useKimiWebClient.ts": 335
   },
   "facade-lines": {
-    "packages/app-client/src/client/useKimiWebClient.ts": 4137
+    "packages/app-client/src/client/useKimiWebClient.ts": 3911
   },
   "store-cross-import": {
     "packages/app-client/src/stores/auth.ts": 1,

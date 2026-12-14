@@ -20,14 +20,11 @@ import { useGoalActions } from '../composables/useGoalActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
 import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
-import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { authStore } from '../stores/auth';
-import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
-import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
 
 export interface WorkspaceRigDeps {
@@ -121,24 +118,7 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
   configureWorkspaceHooks(deps.persistSessionProfile);
   const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
   const { refreshSessionWarnings } = useWarningActions();
-  const { activeWorkspaceId } = useWorkspaceViews();
   const { ensureFlatSessions, loadMoreFlatSessions } = useFlatSessions();
-
-  async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) {
-      const wsId = activeWorkspaceId.value;
-      if (!wsId) return;
-      await promptPipeline.startSessionAndSendPrompt(wsId, promptPipeline.createPromptEnvelope({ text }));
-      return;
-    }
-    const busy = deps.activity.value !== 'idle' || promptStore().inFlightBySession[sid] === true;
-    if (busy && (modeStore().towerModeBySession?.[sid] ?? false)) {
-      await promptPipeline.steerPrompt(promptPipeline.createPromptEnvelope({ text }));
-      return;
-    }
-    await promptPipeline.sendPrompt(promptPipeline.createPromptEnvelope({ text }), editText);
-  }
 
   return {
     initialized: workspaceBoot.initialized,
@@ -193,7 +173,7 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
     refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
-    ...workspaceModeActions(sendTowerPrompt),
+    ...workspaceModeActions(promptPipeline.sendTowerPrompt),
     createGoalObjective,
     createGoal,
     controlGoal,
