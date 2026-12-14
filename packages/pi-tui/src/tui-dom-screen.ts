@@ -1,3 +1,4 @@
+import { TextSelection } from "./alt-screen-selection.ts";
 import { type ParsedLine, parseAnsiLine } from "./dom/ansi-line.ts";
 import { CellAttr, CellBuffer, ColorMode, CONTINUATION, packColor, SPACE } from "./dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "./dom/document.ts";
@@ -111,6 +112,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private imageRows: readonly string[] = [];
 	private lastFrame: { readonly frame: ScreenFrame; readonly scrollbars: readonly ScrollbarPaint[] } | undefined;
 	private lastScreenLines: string[] | undefined;
+	private readonly screenRows = this.createScreenRowModel(() => this.screenLines());
+	protected override readonly textSelection = new TextSelection(this.screenRows);
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
 		super(terminal, undefined, undefined, options);
@@ -136,7 +139,12 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return this.bridge.layout(this.document, projected, width, height, reusableOutput);
 	}
 
-	protected override screenLines(): readonly string[] {
+	protected override screenSelection(layout: LayoutFrame, height: number): ScreenSelection | undefined {
+		const range = this.textSelection.range();
+		return range && this.screenRows.onScreen(range, layout, height);
+	}
+
+	private screenLines(): readonly string[] {
 		if (!this.lastScreenLines && this.lastFrame) {
 			const { frame, scrollbars } = this.lastFrame;
 			const content = frame.content.map((line, row) => withScrollbars(line, row, scrollbars, frame.width));
