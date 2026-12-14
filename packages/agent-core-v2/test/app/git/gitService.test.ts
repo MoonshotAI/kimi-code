@@ -900,6 +900,149 @@ describe('GitService', () => {
       expect(bin.binary).toBe(true);
     });
 
+    it('expands untracked directories into individual files in detailed status and scoped diff', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      commitAll('init');
+      mkdirSync(join(repo, 'fresh/deep'), { recursive: true });
+      writeFileSync(join(repo, 'fresh/deep/new.txt'), 'hello\nworld\n');
+
+      const status = await service.status(repo, { includePullRequest: false, includeFileDetails: true, includeUntracked: true });
+      expect(status.files).toEqual([
+        {
+          path: 'fresh/deep/new.txt',
+          index_status: 'unchanged',
+          worktree_status: 'untracked',
+          unstaged_stats: { additions: 2, deletions: 0 },
+        },
+      ]);
+
+      const diff = await service.scopedDiff!(repo, {
+        scope: 'uncommitted',
+        relPath: 'fresh/deep/new.txt',
+        absPath: join(repo, 'fresh/deep/new.txt'),
+      });
+      expect(diff.diff).toContain('+hello');
+      expect(diff.diff).toContain('+world');
+    });
+
+    it('ignores touched-only files in branch changes while keeping mode changes and pure renames', async () => {
+      writeFileSync(join(repo, 'touched.txt'), 'same\n');
+      writeFileSync(join(repo, 'ren.txt'), 'a\nb\nc\nd\ne\n');
+      commitAll('init');
+      git(repo, 'branch', 'base-ref');
+      git(repo, 'mv', 'ren.txt', 'renamed.txt');
+      utimesSync(join(repo, 'touched.txt'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+
+      const result = await service.revisionChanges!(repo, { scope: 'branch', base: 'base-ref' });
+      expect(result.files).toEqual([
+        {
+          path: 'renamed.txt',
+          index_status: 'renamed',
+          worktree_status: 'unchanged',
+          renamed_from: 'ren.txt',
+          staged_stats: { additions: 0, deletions: 0 },
+        },
+      ]);
+    });
+
+    it('normalizes untracked paths in branch changes when run from a subdirectory', async () => {
+      mkdirSync(join(repo, 'sub'), { recursive: true });
+      writeFileSync(join(repo, 'sub/tracked.txt'), 'one\n');
+      commitAll('init');
+      git(repo, 'branch', 'base-ref');
+      writeFileSync(join(repo, 'sub/tracked.txt'), 'one\ntwo\n');
+      mkdirSync(join(repo, 'sub/nested'), { recursive: true });
+      writeFileSync(join(repo, 'sub/nested/new.txt'), 'new\n');
+
+      const fromSubdir = await service.revisionChanges!(join(repo, 'sub'), { scope: 'branch', base: 'base-ref' });
+      expect(fromSubdir.files.map((file) => file.path)).toEqual(['sub/tracked.txt', 'sub/nested/new.txt']);
+
+      const scoped = await service.revisionChanges!(join(repo, 'sub'), { scope: 'branch', base: 'base-ref', scopeToCwd: true });
+      expect(scoped.files.map((file) => file.path)).toEqual(['tracked.txt', 'nested/new.txt']);
+    });
+
+    it('keeps rename detection in scoped diffs by including the source path', async () => {
+      writeFileSync(join(repo, 'old.txt'), 'a\nb\nc\nd\ne\n');
+      commitAll('init');
+      git(repo, 'mv', 'old.txt', 'new.txt');
+
+      const staged = await service.scopedDiff!(repo, {
+        scope: 'staged',
+        relPath: 'new.txt',
+        absPath: join(repo, 'new.txt'),
+      });
+      expect(staged.diff).toContain('rename from old.txt');
+      expect(staged.diff).toContain('rename to new.txt');
+      expect(staged.diff).not.toContain('new file mode');
+
+      commitAll('rename commit');
+      const sha = git(repo, 'rev-parse', 'HEAD');
+      const committed = await service.scopedDiff!(repo, {
+        scope: 'commit',
+        ref: sha,
+        relPath: 'new.txt',
+        absPath: join(repo, 'new.txt'),
+        originalPath: 'old.txt',
+      });
+      expect(committed.diff).toContain('rename from old.txt');
+      expect(committed.diff).not.toContain('new file mode');
+    });
+
+    it('diffs a recreated untracked file against its merge-base contents in branch scope', async () => {
+      writeFileSync(join(repo, 'gone.txt'), 'old content\nline2\n');
+      commitAll('init');
+      git(repo, 'branch', 'base-ref');
+      git(repo, 'rm', '-q', 'gone.txt');
+      commitAll('delete gone.txt');
+      writeFileSync(join(repo, 'gone.txt'), 'recreated\n');
+
+      const revision = await service.revisionChanges!(repo, { scope: 'branch', base: 'base-ref' });
+      expect(revision.files).toMatchObject([{ path: 'gone.txt', index_status: 'modified' }]);
+
+      const diff = await service.scopedDiff!(repo, {
+        scope: 'branch',
+        base: 'base-ref',
+        relPath: 'gone.txt',
+        absPath: join(repo, 'gone.txt'),
+      });
+      expect(diff.diff).toContain(`diff --git a/gone.txt b/gone.txt`);
+      expect(diff.diff).toContain('-old content');
+      expect(diff.diff).toContain('+recreated');
+    });
+
+    it('reads staged stats and diffs before the first commit in a sha256 repository', async () => {
+      const sha256Repo = mkdtempSync(join(tmpdir(), 'git-service-sha256-'));
+      try {
+        const probe = execFileSync('git', ['init', '-q', '--object-format=sha256', sha256Repo], { stdio: 'pipe' });
+        expect(probe).toBeDefined();
+        git(sha256Repo, 'config', 'user.email', 'test@example.com');
+        git(sha256Repo, 'config', 'user.name', 'Test');
+        git(sha256Repo, 'config', 'commit.gpgsign', 'false');
+        writeFileSync(join(sha256Repo, 'a.txt'), 'first\n');
+
+        const status = await service.status(sha256Repo, { includePullRequest: false, includeFileDetails: true });
+        expect(status.files?.[0]).toMatchObject({ path: 'a.txt', worktree_status: 'untracked' });
+
+        git(sha256Repo, 'add', 'a.txt');
+        const stagedStatus = await service.status(sha256Repo, { includePullRequest: false, includeFileDetails: true });
+        expect(stagedStatus.stats_error).toBeUndefined();
+        expect(stagedStatus.files?.[0]).toMatchObject({
+          path: 'a.txt',
+          index_status: 'added',
+          staged_stats: { additions: 1, deletions: 0 },
+        });
+
+        const diff = await service.scopedDiff!(sha256Repo, {
+          scope: 'staged',
+          relPath: 'a.txt',
+          absPath: join(sha256Repo, 'a.txt'),
+        });
+        expect(diff.diff).toContain('+first');
+      } finally {
+        rmSync(sha256Repo, { recursive: true, force: true });
+      }
+    });
+
     it('treats a leading-dash ref as a revision name rather than a git option', async () => {
       writeFileSync(join(repo, 'a.txt'), 'one\n');
       commitAll('init');

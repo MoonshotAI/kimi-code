@@ -126,6 +126,7 @@ export interface GitScopedDiffOptions {
   ref?: string;
   base?: string;
   contextLines?: number;
+  originalPath?: string;
 }
 
 export interface FsScopedDiffResponse extends FsDiffResponse {

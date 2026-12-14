@@ -38,7 +38,7 @@ import {
 import { findGitWorkTree, type GitWorkTree } from './workTree';
 
 const DIFF_MAX_BYTES = 1_048_576;
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const SHA1_EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const LOG_FORMAT = '%H%x00%h%x00%P%x00%an%x00%ae%x00%aI%x00%s%x00%b%x1e';
 const REF_FORMAT = '%(refname)%00%(objectname)%00%(upstream:short)%00%(symref)%00%(HEAD)';
 const MAX_COMMIT_LIMIT = 200;
@@ -58,6 +58,7 @@ export class GitService implements IGitService {
     { branch: string; value: FsPullRequestLookup; fetchedAt: number }
   >();
   private readonly mergeBaseCache = new Map<string, string>();
+  private readonly emptyTreeCache = new Map<string, string>();
 
   constructor(
     @IEnvironmentService private readonly resolver: EnvironmentResolver,
@@ -71,6 +72,7 @@ export class GitService implements IGitService {
     const detailed = options.includeFileDetails === true;
     const pathPrefix = await this.readPathPrefix(cwd, options.scopeToCwd);
     const statusArgs = ['status', detailed ? '--porcelain=v2' : '--porcelain=v1', '--branch', '-z'];
+    if (detailed) statusArgs.push('--untracked-files=all');
     if (options.scopeToCwd === true) statusArgs.push('--', '.');
     const porc = await this.runCommand('git', statusArgs, cwd);
     if (porc.exitCode !== 0) {
@@ -131,10 +133,11 @@ export class GitService implements IGitService {
         }
       }
       if (v2Files !== undefined) {
+        const baseTree = hasHead ? 'HEAD' : await this.resolveEmptyTree(cwd);
         const [staged, unstaged] = await Promise.all([
           this.runCommand(
             'git',
-            ['diff-index', '--cached', '-M', '--numstat', '-z', hasHead ? 'HEAD' : EMPTY_TREE, '--', ...scope],
+            ['diff-index', '--cached', '-M', '--numstat', '-z', baseTree, '--', ...scope],
             cwd,
           ),
           this.runCommand('git', ['diff-files', '-M', '--numstat', '-z', '--', ...scope], cwd),
@@ -334,20 +337,29 @@ export class GitService implements IGitService {
     const [names, stats, untracked] = await Promise.all([
       this.runCommand('git', ['diff-index', '--no-color', '-M', '--name-status', '-z', mergeBase, '--', ...scope], cwd),
       this.runCommand('git', ['diff-index', '--no-color', '-M', '--numstat', '-z', mergeBase, '--', ...scope], cwd),
-      this.runCommand('git', ['ls-files', '--others', '--exclude-standard', '-z', '--', ...(scope.length > 0 ? scope : [':/'])], cwd),
+      this.runCommand('git', ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ...(scope.length > 0 ? scope : [':/'])], cwd),
     ]);
     if (names.exitCode !== 0) {
       throw this.gitUnavailable(cwd, names.stderr.trim() || `git diff-index exit ${names.exitCode}`);
     }
     const collected = collectRevisionFiles(names.stdout, stats, pathPrefix, req.pathFilter);
-    const seen = new Set(collected.files.map((file) => file.path));
+    const byPath = new Map(collected.files.map((file) => [file.path, file]));
     if (untracked.exitCode === 0) {
       for (const raw of untracked.stdout.split('\0')) {
         if (raw.length === 0) continue;
         const path = pathPrefix !== '' && raw.startsWith(pathPrefix) ? raw.slice(pathPrefix.length) : raw;
-        if (seen.has(path)) continue;
         if (req.pathFilter !== undefined && !req.pathFilter.has(path)) continue;
-        collected.files.push({ path, index_status: 'unchanged', worktree_status: 'untracked' });
+        const existing = byPath.get(path);
+        if (existing !== undefined) {
+          if (existing.index_status === 'deleted') {
+            existing.index_status = 'modified';
+            delete existing.staged_stats;
+          }
+          continue;
+        }
+        const created: GitFileChange = { path, index_status: 'unchanged', worktree_status: 'untracked' };
+        collected.files.push(created);
+        byPath.set(path, created);
       }
     }
     return { ...collected, merge_base: mergeBase, base: req.base };
@@ -364,18 +376,60 @@ export class GitService implements IGitService {
 
     let untracked = false;
     let statusEmpty = true;
+    let originalPath = options.originalPath;
     if (worktreeScope) {
-      const statusRes = await this.runCommand('git', ['status', '--porcelain=v1', '--', options.relPath], cwd);
+      const statusRes = await this.runCommand(
+        'git',
+        ['status', '--porcelain=v2', '--untracked-files=all', '-z', '--', options.relPath],
+        cwd,
+      );
       if (statusRes.exitCode !== 0) {
         throw this.gitUnavailable(cwd, statusRes.stderr.trim() || `git status exit ${statusRes.exitCode}`);
       }
-      untracked = statusRes.stdout.startsWith('??');
-      statusEmpty = statusRes.stdout.length === 0;
+      const parsed = parsePorcelainV2(statusRes.stdout);
+      const file = parsed.files.find((entry) => entry.path === options.relPath) ?? parsed.files[0];
+      untracked = file?.worktree_status === 'untracked';
+      statusEmpty = parsed.files.length === 0;
+      originalPath ??= file?.renamed_from;
+      if (originalPath === undefined && file?.index_status === 'added') {
+        originalPath = await this.resolveIndexRenameSource(cwd, options.relPath);
+      }
     }
+    if (originalPath === undefined && options.scope === 'staged') {
+      originalPath = await this.resolveIndexRenameSource(cwd, options.relPath);
+    }
+    const diffPaths = originalPath !== undefined && originalPath !== options.relPath
+      ? [options.relPath, originalPath]
+      : [options.relPath];
 
     let args: string[];
     let allowExitOne = false;
-    if (untracked) {
+    let stdin: string | undefined;
+    let stdinHeader = false;
+    if (options.scope === 'branch') {
+      if (options.base === undefined || options.base.trim() === '') {
+        throw new Error2(ErrorCodes.VALIDATION_FAILED, 'base ref is required');
+      }
+      const mergeBase = await this.resolveMergeBase(cwd, options.base);
+      if (untracked) {
+        const spec = `${mergeBase}:${options.relPath}`;
+        const probe = await this.runCommand('git', ['cat-file', '-e', spec], cwd);
+        if (probe.exitCode === 0) {
+          const blob = await this.runCommand('git', ['show', spec], cwd);
+          if (blob.exitCode !== 0) {
+            throw this.gitUnavailable(cwd, blob.stderr.trim() || `git show exit ${blob.exitCode}`);
+          }
+          args = ['diff', '--no-color', '--no-index', contextFlag, '--', '-', options.relPath];
+          stdin = blob.stdout;
+          stdinHeader = true;
+        } else {
+          args = ['diff', '--no-color', '--no-index', contextFlag, '--', '/dev/null', options.relPath];
+        }
+        allowExitOne = true;
+      } else {
+        args = ['diff-index', '--no-color', '-M', '-p', contextFlag, mergeBase, '--', ...diffPaths];
+      }
+    } else if (untracked) {
       args = ['diff', '--no-color', '--no-index', contextFlag, '--', '/dev/null', options.relPath];
       allowExitOne = true;
     } else if (options.scope === 'commit') {
@@ -384,33 +438,28 @@ export class GitService implements IGitService {
       }
       const sha = await this.resolveCommit(cwd, options.ref);
       const [commit] = await this.readCommits(cwd, 1, undefined, sha);
-      args = commitRangeArgs(commit?.parents[0], sha, '-p', contextFlag, [options.relPath]);
-    } else if (options.scope === 'branch') {
-      if (options.base === undefined || options.base.trim() === '') {
-        throw new Error2(ErrorCodes.VALIDATION_FAILED, 'base ref is required');
-      }
-      const mergeBase = await this.resolveMergeBase(cwd, options.base);
-      args = ['diff-index', '--no-color', '-M', '-p', contextFlag, mergeBase, '--', options.relPath];
+      args = commitRangeArgs(commit?.parents[0], sha, '-p', contextFlag, diffPaths);
     } else if (options.scope === 'staged') {
       const head = await this.runCommand('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], cwd);
-      args = ['diff-index', '--cached', '--no-color', '-M', '-p', contextFlag, head.exitCode === 0 ? 'HEAD' : EMPTY_TREE, '--', options.relPath];
+      const baseTree = head.exitCode === 0 ? 'HEAD' : await this.resolveEmptyTree(cwd);
+      args = ['diff-index', '--cached', '--no-color', '-M', '-p', contextFlag, baseTree, '--', ...diffPaths];
     } else if (options.scope === 'unstaged') {
-      args = ['diff-files', '--no-color', '-M', '-p', contextFlag, '--', options.relPath];
+      args = ['diff-files', '--no-color', '-M', '-p', contextFlag, '--', ...diffPaths];
     } else {
       const head = await this.runCommand('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], cwd);
       if (head.exitCode !== 0) {
         args = ['diff', '--no-color', '--no-index', contextFlag, '--', '/dev/null', options.relPath];
         allowExitOne = true;
       } else {
-        args = ['diff-index', '--no-color', '-M', '-p', contextFlag, 'HEAD', '--', options.relPath];
+        args = ['diff-index', '--no-color', '-M', '-p', contextFlag, 'HEAD', '--', ...diffPaths];
       }
     }
 
-    const res = await this.runCommand('git', args, cwd);
+    const res = await this.runCommand('git', args, cwd, stdin === undefined ? {} : { stdin });
     if (res.exitCode !== 0 && !(allowExitOne && res.exitCode === 1)) {
       throw this.gitUnavailable(cwd, res.stderr.trim() || `git diff exit ${res.exitCode}`);
     }
-    if (worktreeScope && !untracked && res.stdout.length === 0 && statusEmpty) {
+    if (worktreeScope && !untracked && res.stdout.length === 0 && statusEmpty && originalPath === undefined) {
       const exists = await this.fs.lstat(options.absPath).then(
         () => true,
         () => false,
@@ -421,8 +470,13 @@ export class GitService implements IGitService {
         });
       }
     }
-    const truncated = res.stdout.length > DIFF_MAX_BYTES;
-    const diff = truncated ? res.stdout.slice(0, DIFF_MAX_BYTES) : res.stdout;
+    const output = stdinHeader
+      ? res.stdout
+          .replace(`diff --git a/- b/${options.relPath}`, `diff --git a/${options.relPath} b/${options.relPath}`)
+          .replace(/^--- a\/-$/m, `--- a/${options.relPath}`)
+      : res.stdout;
+    const truncated = output.length > DIFF_MAX_BYTES;
+    const diff = truncated ? output.slice(0, DIFF_MAX_BYTES) : output;
     const binary = diff.includes('\nBinary files ') || diff.includes('\nGIT binary patch\n');
     return {
       path: options.relPath,
@@ -430,6 +484,27 @@ export class GitService implements IGitService {
       truncated,
       ...(binary ? { binary: true } : {}),
     };
+  }
+
+  private async resolveIndexRenameSource(cwd: string, relPath: string): Promise<string | undefined> {
+    const renames = await this.runCommand(
+      'git',
+      ['diff-index', '--cached', '-M', '--diff-filter=R', '--name-status', '-z', 'HEAD'],
+      cwd,
+    );
+    if (renames.exitCode !== 0) return undefined;
+    return parseDiffNameStatusZ(renames.stdout).find((entry) => entry.path === relPath)?.renamed_from;
+  }
+
+  private async resolveEmptyTree(cwd: string): Promise<string> {
+    const cached = this.emptyTreeCache.get(cwd);
+    if (cached !== undefined) return cached;
+    const res = await this.runCommand('git', ['hash-object', '-t', 'tree', '--stdin'], cwd, { stdin: '' });
+    const oid = res.stdout.trim();
+    const tree = res.exitCode === 0 && /^[0-9a-f]{40,64}$/i.test(oid) ? oid : SHA1_EMPTY_TREE;
+    if (this.emptyTreeCache.size >= 64) this.emptyTreeCache.clear();
+    this.emptyTreeCache.set(cwd, tree);
+    return tree;
   }
 
   private async ensureInsideWorkTree(cwd: string): Promise<void> {
@@ -630,6 +705,7 @@ export class GitService implements IGitService {
       return { exitCode: -1, stdout: '', stderr: '', unavailable: true };
     }
     const { proc } = spawned;
+    if (options.stdin !== undefined) proc.stdin.end(options.stdin);
 
     const work = Promise.all([
       collect(proc.stdout),
@@ -705,14 +781,16 @@ function collectRevisionFiles(
   pathPrefix: string,
   pathFilter: ReadonlySet<string> | undefined,
 ): { files: GitFileChange[]; additions: number; deletions: number } {
+  const statsOk = stats.exitCode === 0;
   const statMap: ReadonlyMap<string, GitLineStats> =
-    stats.exitCode === 0 ? parseNumstatZ(stats.stdout, pathPrefix) : new Map<string, GitLineStats>();
+    statsOk ? parseNumstatZ(stats.stdout, pathPrefix) : new Map<string, GitLineStats>();
   let additions = 0;
   let deletions = 0;
   const files: GitFileChange[] = [];
   for (const entry of parseDiffNameStatusZ(namesOut, pathPrefix)) {
     if (pathFilter !== undefined && !pathFilter.has(entry.path)) continue;
     const fileStats = statMap.get(entry.path);
+    if (statsOk && fileStats === undefined && entry.status !== 'conflicted') continue;
     if (fileStats !== undefined) {
       additions += fileStats.additions;
       deletions += fileStats.deletions;
@@ -753,6 +831,7 @@ function classifyPullRequestLookup(result: RunResult): FsPullRequestLookup {
 interface RunOptions {
   readonly timeoutMs?: number;
   readonly env?: Record<string, string>;
+  readonly stdin?: string;
 }
 
 function localProgramPath(cmd: string, cwd: string): string | undefined {
