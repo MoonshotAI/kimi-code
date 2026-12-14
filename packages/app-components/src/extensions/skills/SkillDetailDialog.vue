@@ -10,7 +10,6 @@ const props = defineProps<{
   open: boolean;
   skill: AppSkillEntry | null;
   projectName?: string;
-  pluginDisabled?: boolean;
 }>();
 
 const emit = defineEmits<{ close: [] }>();
@@ -32,8 +31,7 @@ const scopeText = computed(() => {
 });
 
 const statusText = computed(() => {
-  if (props.skill === null) return '';
-  if (props.pluginDisabled === true || !props.skill.enabled) return t('extensions.skills.disabled');
+  if (props.skill === null || !props.skill.enabled) return t('extensions.skills.disabled');
   return t('extensions.skills.enabled');
 });
 

@@ -190,7 +190,6 @@ function makeSkills(): ReturnType<typeof useSkills> {
     error: ref(null),
     busy: reactive({}),
     rowErrors: reactive({}),
-    pluginDisabled: () => false,
     isPluginInstalled: () => undefined,
     refresh: vi.fn(async () => {}),
     setEnabled: vi.fn(async () => true),

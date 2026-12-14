@@ -1,8 +1,8 @@
-import { computed, toValue, type MaybeRefOrGetter } from 'vue';
+import { computed, type MaybeRefOrGetter } from 'vue';
 import type { AppSkillEntriesQuery, AppSkillEntry, AppPluginSummary } from '@moonshot-ai/app-core/api';
 import { getClientApi } from '../client/api';
 import { extensionListErrorMessage, useExtensionList } from './useExtensionList';
-import { usePlugins } from './usePlugins';
+import { useEnabledPluginEntries, usePlugins } from './usePlugins';
 
 function sameSkill(a: AppSkillEntry, b: AppSkillEntry): boolean {
   if (a.source === 'plugin') return b.source === 'plugin' && a.plugin?.id === b.plugin?.id && a.name === b.name;
@@ -15,73 +15,35 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   const list = useExtensionList<AppSkillEntry>();
   const { entries, busy, rowErrors } = list;
 
+  const visibleEntries = useEnabledPluginEntries(entries);
+
   const groups = computed(() => {
     const managedPluginIds = new Set(
       pluginsState.installed.filter((plugin) => plugin.managed === true).map((plugin) => plugin.id),
     );
     return {
-      custom: entries.value.filter((entry) => entry.source === 'custom'),
-      managed: entries.value.filter(
+      custom: visibleEntries.value.filter((entry) => entry.source === 'custom'),
+      managed: visibleEntries.value.filter(
         (entry) => entry.source === 'plugin' && entry.plugin !== undefined && managedPluginIds.has(entry.plugin.id),
       ),
-      plugin: entries.value.filter(
+      plugin: visibleEntries.value.filter(
         (entry) => entry.source === 'plugin' && (entry.plugin === undefined || !managedPluginIds.has(entry.plugin.id)),
       ),
-      builtin: entries.value.filter((entry) => entry.source === 'builtin'),
+      builtin: visibleEntries.value.filter((entry) => entry.source === 'builtin'),
     };
   });
 
-  function pluginDisabled(entry: AppSkillEntry): boolean {
-    if (entry.source !== 'plugin' || entry.plugin === undefined) return false;
-    const plugin = pluginsState.installed.find((item) => item.id === entry.plugin?.id);
-    return plugin !== undefined && !plugin.enabled;
-  }
-
-  async function loadDisabledPluginSkills(): Promise<AppSkillEntry[]> {
-    const disabled = pluginsState.installed.filter((plugin) => !plugin.enabled && plugin.skillCount > 0);
-    if (disabled.length === 0) return [];
-    const api = getClientApi();
-    const locale = toValue(options?.locale);
-    const infos = await Promise.all(
-      disabled.map(async (plugin) => ({
-        plugin,
-        info: await api.getPluginInfo(plugin.id, locale).catch(() => undefined),
-      })),
-    );
-    const rows: AppSkillEntry[] = [];
-    for (const { plugin, info } of infos) {
-      if (info === undefined) continue;
-      for (const skill of info.skills) {
-        rows.push({
-          name: skill.name,
-          description: skill.description ?? '',
-          source: 'plugin',
-          scope: 'global',
-          plugin: { id: plugin.id, name: plugin.displayName },
-          enabled: false,
-          toggleable: false,
-        });
-      }
-    }
-    return rows.toSorted((a, b) => a.name.localeCompare(b.name));
-  }
-
   async function refresh(projectId: string | null): Promise<void> {
-    const customQuery: AppSkillEntriesQuery = projectId === null
-      ? { sources: ['custom'], scopes: ['global'] }
-      : { sources: ['custom'], scopes: ['project'], projectId };
     await list.runRefresh(async () => {
       const api = getClientApi();
-      const [custom, fixed, disabledPluginEntries] = await Promise.all([
+      const customQuery: AppSkillEntriesQuery = projectId === null
+        ? { sources: ['custom'], scopes: ['global'] }
+        : { sources: ['custom'], scopes: ['project'], projectId };
+      const [custom, fixed] = await Promise.all([
         api.listSkillEntries(customQuery),
         api.listSkillEntries({ sources: ['plugin', 'builtin'] }),
-        loadDisabledPluginSkills(),
       ]);
-      const merged: AppSkillEntry[] = [...custom];
-      for (const entry of [...fixed, ...disabledPluginEntries]) {
-        if (!merged.some((existing) => sameSkill(existing, entry))) merged.push(entry);
-      }
-      return merged;
+      return [...custom, ...fixed.filter((entry) => !custom.some((existing) => sameSkill(existing, entry)))];
     });
   }
 
@@ -110,8 +72,8 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
 
   return {
     ...list,
+    entries: visibleEntries,
     groups,
-    pluginDisabled,
     isPluginInstalled,
     refresh,
     setEnabled,

@@ -432,16 +432,12 @@ describe('ExtensionsView skills tab', () => {
     expect(builtinDialog.textContent).not.toContain('文件路径');
   });
 
-  it('marks skills of a disabled plugin as unavailable', async () => {
+  it('hides skills of a disabled plugin from the list', async () => {
     installedPlugins = [pluginSummary('acme', 'Acme Tools', false, 1)];
-    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) =>
-      query?.sources?.includes('custom') ? [] : [],
-    );
     await mountView();
     await openSkillsTab();
 
-    const row = rowByTitle('acme-skill');
-    expect(row.classList.contains('ext-item--dimmed')).toBe(true);
-    expect(row.textContent).toContain('插件已停用，技能不可用');
+    expect(host.textContent).not.toContain('acme-helper');
+    expect(host.textContent).not.toContain('插件已停用');
   });
 });

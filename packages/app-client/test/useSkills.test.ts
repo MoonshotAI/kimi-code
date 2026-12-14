@@ -101,25 +101,19 @@ describe('useSkills', () => {
     expect(skills.groups.value.builtin).toHaveLength(1);
   });
 
-  it('lists skills of disabled plugins as unavailable and drops the copy once re-enabled', async () => {
+  it('hides skills of disabled plugins without probing their manifests', async () => {
     const plugins = usePlugins();
-    plugins.state.installed = [pluginSummary('off-plugin', false, 1)];
-    apiMock.getPluginInfo.mockResolvedValue({
-      skills: [{ name: 'paused-skill', description: 'From disabled plugin' }],
-      mcpServers: [],
-    });
+    plugins.state.installed = [pluginSummary('acme', false, 1)];
 
     const skills = useSkills();
     await skills.refresh(null);
 
-    expect(apiMock.getPluginInfo).toHaveBeenCalledWith('off-plugin', undefined);
-    const paused = skills.groups.value.plugin.find((item) => item.name === 'paused-skill');
-    expect(paused).toMatchObject({ enabled: false, toggleable: false, plugin: { id: 'off-plugin', name: 'Plugin off-plugin' } });
-    expect(skills.pluginDisabled(paused!)).toBe(true);
+    expect(apiMock.getPluginInfo).not.toHaveBeenCalled();
+    expect(skills.groups.value.plugin).toEqual([]);
+    expect(skills.entries.value.some((item) => item.plugin?.id === 'acme')).toBe(false);
 
-    plugins.state.installed = [pluginSummary('off-plugin', true, 1)];
-    await skills.refresh(null);
-    expect(skills.groups.value.plugin.some((item) => item.plugin?.id === 'off-plugin')).toBe(false);
+    plugins.state.installed = [pluginSummary('acme', true, 1)];
+    expect(skills.groups.value.plugin.map((item) => item.name)).toEqual(['plugin-skill']);
   });
 
   it('toggles a custom skill by path and updates the entry in place', async () => {

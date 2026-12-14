@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Switch } from '@moonshot-ai/app-ui';
 import type { AppMcpEntry, AppMcpEntryTransport } from '@moonshot-ai/app-core/api';
-import { customMcpAuthStateKey, mcpEntryKey, mcpTargetOf, useMcpAuthorization, usePlugins, type McpAuthorizationViewState } from '@moonshot-ai/app-client/composables';
+import { customMcpAuthStateKey, mcpEntryKey, mcpTargetOf, useMcpAuthorization, type McpAuthorizationViewState } from '@moonshot-ai/app-client/composables';
 import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
 import ExtensionListState from '../ExtensionListState.vue';
@@ -42,9 +42,8 @@ const emit = defineEmits<{
   retry: [];
 }>();
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const { states, authorize, cancel } = useMcpAuthorization();
-const { state: pluginsState } = usePlugins({ locale });
 
 const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
 const searching = computed(() => normalizedQuery.value !== '');
@@ -73,12 +72,6 @@ function transportLabel(transport: AppMcpEntryTransport): string {
   return t('extensions.mcp.transportHttp');
 }
 
-function isPluginDisabled(entry: AppMcpEntry): boolean {
-  if (entry.source !== 'plugin' || entry.plugin === undefined) return false;
-  const plugin = pluginsState.installed.find((item) => item.id === entry.plugin?.id);
-  return plugin !== undefined && !plugin.enabled;
-}
-
 function authStateKeyOf(entry: AppMcpEntry): string {
   return entry.source === 'custom' ? customMcpAuthStateKey(entry) : entry.name;
 }
@@ -98,9 +91,6 @@ interface RowStatus {
 }
 
 function statusFor(entry: AppMcpEntry): RowStatus | undefined {
-  if (isPluginDisabled(entry)) {
-    return { text: t('extensions.mcp.pluginDisabled'), tone: 'muted' };
-  }
   const auth = authState(entry);
   if (auth === undefined) return undefined;
   if (entry.source === 'plugin') {
@@ -239,7 +229,7 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
           :status-text="statusFor(entry)?.text ?? ''"
           :status-tone="statusFor(entry)?.tone ?? 'warning'"
           :status-loading="statusFor(entry)?.loading ?? false"
-          :dimmed="!entry.enabled || isPluginDisabled(entry)"
+          :dimmed="!entry.enabled"
           :clickable="entry.source === 'custom' && entry.editable"
           @select="onRowSelect(entry)"
         >

@@ -1,7 +1,7 @@
 import { getClientApi } from '../client/api';
 import { authStore } from '../stores/auth';
 import { openLoginDialog } from './useAppDialogs';
-import { computed, reactive, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue';
+import { computed, reactive, toValue, type ComputedRef, type MaybeRefOrGetter, type Ref } from 'vue';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
 import { isCodeMembershipPlan, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type {
@@ -94,6 +94,18 @@ export function __resetPluginsForTests(): void {
   pendingForceRefresh = false;
   installedReadGeneration += 1;
   capabilityReadGenerations.clear();
+}
+
+export function useEnabledPluginEntries<T extends { source: string; plugin?: { id: string } }>(
+  entries: Ref<readonly T[]>,
+): ComputedRef<T[]> {
+  return computed(() => {
+    const disabledIds = new Set(state.installed.filter((plugin) => !plugin.enabled).map((plugin) => plugin.id));
+    if (disabledIds.size === 0) return [...entries.value];
+    return entries.value.filter(
+      (entry) => entry.source !== 'plugin' || entry.plugin === undefined || !disabledIds.has(entry.plugin.id),
+    );
+  });
 }
 
 function onSettleOnce(id: string): { promise: Promise<void>; dispose: () => void } {

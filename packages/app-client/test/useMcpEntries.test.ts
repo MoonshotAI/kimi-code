@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { __resetPluginsForTests, usePlugins } from '../src/composables/usePlugins';
 import { DaemonApiError, type AppMcpEntriesQuery, type AppMcpEntry } from '@moonshot-ai/app-core/api';
 import { initClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
@@ -31,6 +32,8 @@ function entry(overrides: Partial<AppMcpEntry>): AppMcpEntry {
 beforeEach(() => {
   vi.clearAllMocks();
   __resetMcpAuthorizationForTests();
+  __resetPluginsForTests();
+  usePlugins().state.installed = [];
   apiMock.getMcpAuthStatuses.mockResolvedValue([]);
   apiMock.inspectMcpAuthStatuses.mockResolvedValue([]);
   apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
@@ -55,6 +58,30 @@ describe('useMcpEntries', () => {
     expect(mcp.groups.value.custom.map((item) => item.name)).toEqual(['pg']);
     expect(mcp.groups.value.plugin.map((item) => item.name)).toEqual(['plugin-acme:tools']);
     expect(mcp.groups.value.managed.map((item) => item.name)).toEqual(['plugin-org:wiki', 'org-policy']);
+  });
+
+  it('hides MCP entries from disabled plugins', async () => {
+    const plugins = usePlugins();
+    plugins.state.installed = [{
+      id: 'acme',
+      displayName: 'Acme',
+      enabled: false,
+      state: 'ok',
+      skillCount: 0,
+      mcpServerCount: 1,
+      enabledMcpServerCount: 0,
+      hookCount: 0,
+      commandCount: 0,
+      hasErrors: false,
+      source: 'local-path',
+      origin: 'marketplace',
+      installedAt: '2026-01-01T00:00:00Z',
+    }];
+    const mcp = useMcpEntries();
+    await mcp.refresh(null);
+
+    expect(mcp.groups.value.plugin).toEqual([]);
+    expect(mcp.entries.value.some((item) => item.plugin?.id === 'acme')).toBe(false);
   });
 
   it('narrows custom entries to one project and probes OAuth with the project cwd', async () => {

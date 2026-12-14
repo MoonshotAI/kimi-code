@@ -28,7 +28,6 @@ const props = withDefaults(defineProps<{
   busy?: Record<string, boolean>;
   customTitle?: string;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
-  pluginDisabled?: (entry: AppSkillEntry) => boolean;
   canManagePlugin?: (entry: AppSkillEntry) => boolean;
 }>(), {
   search: '',
@@ -37,7 +36,6 @@ const props = withDefaults(defineProps<{
   error: null,
   busy: undefined,
   projectNameOf: undefined,
-  pluginDisabled: undefined,
   canManagePlugin: undefined,
 });
 
@@ -70,11 +68,7 @@ function rowKey(entry: AppSkillEntry): string {
 }
 
 function isDimmed(entry: AppSkillEntry): boolean {
-  return !entry.enabled || props.pluginDisabled?.(entry) === true;
-}
-
-function statusText(entry: AppSkillEntry): string {
-  return props.pluginDisabled?.(entry) === true ? t('extensions.skills.pluginDisabled') : '';
+  return !entry.enabled;
 }
 
 function projectLabel(entry: AppSkillEntry): string {
@@ -145,8 +139,6 @@ defineExpose({ openDetails, rowKey });
           icon="skill"
           :title="entry.name"
           :description="entry.description"
-          :status-text="statusText(entry)"
-          status-tone="muted"
           :dimmed="isDimmed(entry)"
           @select="selectedSkill = entry"
         >
@@ -179,7 +171,6 @@ defineExpose({ openDetails, rowKey });
     :open="selectedSkill !== null"
     :skill="selectedSkill"
     :project-name="selectedSkill?.scope === 'project' ? projectNameOf?.(selectedSkill.projectId) : undefined"
-    :plugin-disabled="selectedSkill ? pluginDisabled?.(selectedSkill) : false"
     @close="selectedSkill = null"
   />
 </template>

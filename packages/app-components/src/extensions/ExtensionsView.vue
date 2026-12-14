@@ -669,7 +669,6 @@ function onPluginAdded(): void {
             :busy="skills.busy"
             :custom-title="skillsProjectName"
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
-            :plugin-disabled="skills.pluginDisabled"
             :can-manage-plugin="(entry) => entry.plugin !== undefined && skills.isPluginInstalled(entry.plugin.id) !== undefined"
             @toggle="onSkillToggle"
             @manage-plugin="openPluginById"

@@ -10,6 +10,7 @@ import {
 import { getClientApi } from '../client/api';
 import { extensionListErrorMessage, useExtensionList } from './useExtensionList';
 import { customMcpAuthStateKey, useMcpAuthorization } from './useMcpAuthorization';
+import { useEnabledPluginEntries } from './usePlugins';
 
 export const MCP_SERVER_CONFLICT_CODE = 40944;
 
@@ -45,12 +46,13 @@ export function useMcpEntries() {
   const authorization = useMcpAuthorization();
   const list = useExtensionList<AppMcpEntry>();
   const { entries, loaded, busy, rowErrors } = list;
+  const visibleEntries = useEnabledPluginEntries(entries);
   let loadedProjectId: string | null | undefined;
 
   const groups = computed(() => ({
-    custom: entries.value.filter((entry) => entry.source === 'custom'),
-    managed: entries.value.filter((entry) => entry.source !== 'custom' && entry.managed),
-    plugin: entries.value.filter((entry) => entry.source === 'plugin' && !entry.managed),
+    custom: visibleEntries.value.filter((entry) => entry.source === 'custom'),
+    managed: visibleEntries.value.filter((entry) => entry.source !== 'custom' && entry.managed),
+    plugin: visibleEntries.value.filter((entry) => entry.source === 'plugin' && !entry.managed),
   }));
 
   function refreshAuthorization(items: readonly AppMcpEntry[]): void {
@@ -119,6 +121,7 @@ export function useMcpEntries() {
 
   return {
     ...list,
+    entries: visibleEntries,
     groups,
     refresh,
     setEnabled,
