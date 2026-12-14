@@ -1425,7 +1425,7 @@ function liveSessionHandle(options: {
           noteActiveRequest: () => {},
           noteSubagentDispatch: () => ({}),
           noteModel: () => {},
-          stepRequest: () => undefined,
+          modelStep: () => undefined,
           finishModelSteps: () => undefined,
         } satisfies ISessionRequestAttributionService,
       ],

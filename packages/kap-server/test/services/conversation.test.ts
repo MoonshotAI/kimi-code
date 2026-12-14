@@ -269,7 +269,6 @@ describe('conversation fold', () => {
         finishReason: 'end_turn',
         provider: 'kimi',
         model: 'kimi-k3',
-        modelAlias: 'kimi-code/k3',
         requestId: 'req_example_1',
       }),
     ];
@@ -278,7 +277,6 @@ describe('conversation fold', () => {
       finish_reason: 'end_turn',
       provider: 'kimi',
       model: 'kimi-k3',
-      model_alias: 'kimi-code/k3',
       request_id: 'req_example_1',
     });
   });

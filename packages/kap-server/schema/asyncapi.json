@@ -657,9 +657,6 @@
                         "model": {
                           "type": "string"
                         },
-                        "model_alias": {
-                          "type": "string"
-                        },
                         "provider": {
                           "type": "string"
                         },
@@ -969,9 +966,6 @@
                         "model": {
                           "type": "string"
                         },
-                        "model_alias": {
-                          "type": "string"
-                        },
                         "provider": {
                           "type": "string"
                         },
@@ -1086,9 +1080,6 @@
                           "type": "string"
                         },
                         "model": {
-                          "type": "string"
-                        },
-                        "model_alias": {
                           "type": "string"
                         },
                         "provider": {
@@ -1245,9 +1236,6 @@
                           "type": "string"
                         },
                         "model": {
-                          "type": "string"
-                        },
-                        "model_alias": {
                           "type": "string"
                         },
                         "provider": {
@@ -1470,9 +1458,6 @@
                         "model": {
                           "type": "string"
                         },
-                        "model_alias": {
-                          "type": "string"
-                        },
                         "provider": {
                           "type": "string"
                         },
@@ -1650,9 +1635,6 @@
                         "model": {
                           "type": "string"
                         },
-                        "model_alias": {
-                          "type": "string"
-                        },
                         "provider": {
                           "type": "string"
                         },
@@ -1822,9 +1804,6 @@
                           "type": "string"
                         },
                         "model": {
-                          "type": "string"
-                        },
-                        "model_alias": {
                           "type": "string"
                         },
                         "provider": {
@@ -2142,9 +2121,6 @@
                       "type": "string"
                     },
                     "model": {
-                      "type": "string"
-                    },
-                    "model_alias": {
                       "type": "string"
                     },
                     "provider": {
@@ -4898,9 +4874,6 @@
                                 "model": {
                                   "type": "string"
                                 },
-                                "model_alias": {
-                                  "type": "string"
-                                },
                                 "provider": {
                                   "type": "string"
                                 },
@@ -5210,9 +5183,6 @@
                                 "model": {
                                   "type": "string"
                                 },
-                                "model_alias": {
-                                  "type": "string"
-                                },
                                 "provider": {
                                   "type": "string"
                                 },
@@ -5327,9 +5297,6 @@
                                   "type": "string"
                                 },
                                 "model": {
-                                  "type": "string"
-                                },
-                                "model_alias": {
                                   "type": "string"
                                 },
                                 "provider": {
@@ -5486,9 +5453,6 @@
                                   "type": "string"
                                 },
                                 "model": {
-                                  "type": "string"
-                                },
-                                "model_alias": {
                                   "type": "string"
                                 },
                                 "provider": {
@@ -5711,9 +5675,6 @@
                                 "model": {
                                   "type": "string"
                                 },
-                                "model_alias": {
-                                  "type": "string"
-                                },
                                 "provider": {
                                   "type": "string"
                                 },
@@ -5891,9 +5852,6 @@
                                 "model": {
                                   "type": "string"
                                 },
-                                "model_alias": {
-                                  "type": "string"
-                                },
                                 "provider": {
                                   "type": "string"
                                 },
@@ -6063,9 +6021,6 @@
                                   "type": "string"
                                 },
                                 "model": {
-                                  "type": "string"
-                                },
-                                "model_alias": {
                                   "type": "string"
                                 },
                                 "provider": {

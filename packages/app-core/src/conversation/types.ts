@@ -60,7 +60,6 @@ export interface ConversationRequestDebug {
   readonly timing?: ConversationRequestTiming;
   readonly provider?: string;
   readonly model?: string;
-  readonly model_alias?: string;
   readonly request_id?: string;
 }
 

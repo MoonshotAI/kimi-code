@@ -93,7 +93,6 @@
                 "debug": {
                   "finish_reason": "end_turn",
                   "model": "testkit-model",
-                  "model_alias": "testkit",
                   "provider": "openai",
                   "timing": {
                     "client_blocked_ms": 0,
@@ -208,7 +207,6 @@
                 "debug": {
                   "finish_reason": "end_turn",
                   "model": "testkit-model",
-                  "model_alias": "testkit",
                   "provider": "openai",
                   "timing": {
                     "client_blocked_ms": 0,
@@ -423,7 +421,6 @@
                 "debug": {
                   "finish_reason": "end_turn",
                   "model": "testkit-model",
-                  "model_alias": "testkit",
                   "provider": "openai",
                   "timing": {
                     "client_blocked_ms": 0,
@@ -538,7 +535,6 @@
                 "debug": {
                   "finish_reason": "end_turn",
                   "model": "testkit-model",
-                  "model_alias": "testkit",
                   "provider": "openai",
                   "timing": {
                     "client_blocked_ms": 0,

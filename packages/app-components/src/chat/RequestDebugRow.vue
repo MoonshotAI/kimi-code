@@ -23,13 +23,13 @@ const summary = computed(() => {
 });
 
 const identity = computed(() => {
-  const { model_alias: modelAlias, model, request_id: requestId } = props.debug;
-  return [modelAlias ?? model, requestId].filter((part): part is string => part !== undefined).join(' · ');
+  const { model, request_id: requestId } = props.debug;
+  return [model, requestId].filter((part): part is string => part !== undefined).join(' · ');
 });
 
 const detail = computed(() => {
-  const { usage, timing, provider, model, model_alias: modelAlias, request_id: requestId } = props.debug;
-  const fields = { provider, model, model_alias: modelAlias, request_id: requestId };
+  const { usage, timing, provider, model, request_id: requestId } = props.debug;
+  const fields = { provider, model, request_id: requestId };
   return [
     ...Object.entries(fields).flatMap(([name, value]) => (value === undefined ? [] : [`${name} ${value}`])),
     ...Object.entries(timing ?? {}).map(([name, ms]) => `${name} ${ms}`),

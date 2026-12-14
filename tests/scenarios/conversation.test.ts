@@ -82,8 +82,8 @@ describe('conversation over KAP', () => {
     const items = (await kap.turns(session.id))[0]?.items ?? [];
     const debugged = items.filter((item) => item['debug'] !== undefined).map((item) => [item.type, item['debug']]);
     expect(debugged).toEqual([
-      ['tool_call', expect.objectContaining({ provider: 'openai', model: 'testkit-model', model_alias: 'testkit' })],
-      ['assistant_message', expect.objectContaining({ provider: 'openai', model: 'testkit-model', model_alias: 'testkit' })],
+      ['tool_call', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
+      ['assistant_message', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
     ]);
   });
 

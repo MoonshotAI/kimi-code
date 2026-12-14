@@ -3543,9 +3543,6 @@
           "model": {
             "type": "string"
           },
-          "model_alias": {
-            "type": "string"
-          },
           "provider": {
             "type": "string"
           },
