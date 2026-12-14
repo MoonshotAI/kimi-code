@@ -54,6 +54,10 @@ const contentSymbol = Symbol("pi-tui.dom.content");
 
 const NO_RUNS: readonly StyleRun[] = Object.freeze([]);
 
+class FrameId {}
+
+const NO_FRAME = new FrameId();
+
 class BlockContent implements CanvasHooks {
 	readonly block: TextBlock;
 	nodes: InlineNode[] = [];
@@ -63,9 +67,9 @@ class BlockContent implements CanvasHooks {
 	fill = 0;
 	hasThaiLaoAm = false;
 	layout: TextLayout | undefined = undefined;
-	laidOutEpoch = 0;
-	previousLaidOutEpoch = 0;
-	paintedEpoch = 0;
+	laidOutIn = NO_FRAME;
+	previouslyLaidOutIn = NO_FRAME;
+	paintedIn = NO_FRAME;
 
 	constructor(block: TextBlock) {
 		this.block = block;
@@ -82,7 +86,7 @@ class BlockContent implements CanvasHooks {
 
 	paint(context: PaintContext): void {
 		paintText(this, layOut(this, context.width), context);
-		this.paintedEpoch = epoch;
+		scope?.painted(this);
 	}
 }
 
@@ -151,27 +155,109 @@ function flatten(content: BlockContent): void {
 	content.stale = false;
 }
 
-class TextSweep {
-	lastEndEpoch = 0;
-	previousEndEpoch = 0;
-	laidOut: BlockContent[] = [];
-	kept: BlockContent[] = [];
+interface TextScope {
+	laidOut(content: BlockContent, built: boolean): void;
+	painted(content: BlockContent): void;
 }
 
-let epoch = 1;
-const frameSweep = new TextSweep();
-const linesSweep = new TextSweep();
-let activeSweep = frameSweep;
+/**
+ * Releases at the end of each frame of a document the text layouts that frame no longer needs: the first layout of a
+ * long document, and each one at a new width, measures every text block, while a frame shows only a few. A block
+ * keeps its layout when the frame painted it, since the next frame most likely paints it again, or when this frame and
+ * the one before both laid it out. The second rule is for a block that changes on every frame while off screen, as a
+ * reply that is still streaming does while the reader is scrolled up: keeping its layout lets each appended piece
+ * update the layout instead of laying out the whole text again. Every other block the frame laid out is released, and
+ * so is a block the frame before kept that this frame did not lay out: it no longer shows and no longer changes.
+ */
+export class TextSweep implements TextScope {
+	private frame = new FrameId();
+	private previousFrame = new FrameId();
+	private laidOutBlocks: BlockContent[] = [];
+	private kept: BlockContent[] = [];
+
+	laidOut(content: BlockContent): void {
+		if (content.laidOutIn === this.frame) return;
+		content.previouslyLaidOutIn = content.laidOutIn;
+		content.laidOutIn = this.frame;
+		this.laidOutBlocks.push(content);
+	}
+
+	painted(content: BlockContent): void {
+		content.paintedIn = this.frame;
+	}
+
+	endFrame(): void {
+		const { frame, previousFrame } = this;
+		for (const content of this.kept) {
+			if (content.laidOutIn !== frame) release(content);
+		}
+		const kept: BlockContent[] = [];
+		for (const content of this.laidOutBlocks) {
+			if (content.paintedIn === frame || content.previouslyLaidOutIn === previousFrame) kept.push(content);
+			else release(content);
+		}
+		this.kept = kept;
+		this.laidOutBlocks = [];
+		this.previousFrame = frame;
+		this.frame = new FrameId();
+	}
+}
+
+/**
+ * Releases the layouts that a render to lines or a read of a span's bounds built once it returns, since a frame of a
+ * document might never lay those blocks out again to release them. Layouts built before it stay.
+ */
+class TemporaryText implements TextScope {
+	private readonly built: BlockContent[] = [];
+
+	laidOut(content: BlockContent, built: boolean): void {
+		if (built) this.built.push(content);
+	}
+
+	painted(): void {}
+
+	release(): void {
+		for (const content of this.built) release(content);
+	}
+}
+
+export const textSweepSymbol = Symbol("pi-tui.dom.textSweep");
+
+/**
+ * Code that reads text layouts runs in inDocumentFrame or withTemporaryText: a layout built with no scope stays until
+ * a frame lays its block out, which an off-screen block that does not change might never get.
+ */
+let scope: TextScope | undefined;
+
+export function inDocumentFrame<T>(sweep: TextSweep, use: () => T): T {
+	const outer = scope;
+	scope = sweep;
+	try {
+		return use();
+	} finally {
+		scope = outer;
+	}
+}
+
+export function withTemporaryText<T>(use: () => T): T {
+	if (scope instanceof TemporaryText) return use();
+	const outer = scope;
+	const temporary = new TemporaryText();
+	scope = temporary;
+	try {
+		return use();
+	} finally {
+		scope = outer;
+		temporary.release();
+	}
+}
 
 function layOut(content: BlockContent, width: number): TextLayout {
+	const built = content.layout === undefined;
 	if (content.stale) flatten(content);
 	if (content.layout) content.layout.update(content.renderedText, width);
 	else content.layout = new TextLayout(content.renderedText, width);
-	if (content.laidOutEpoch !== epoch) {
-		content.previousLaidOutEpoch = content.laidOutEpoch;
-		content.laidOutEpoch = epoch;
-		activeSweep.laidOut.push(content);
-	}
+	scope?.laidOut(content, built);
 	return content.layout;
 }
 
@@ -180,39 +266,6 @@ function release(content: BlockContent): void {
 	content.renderedText = "";
 	content.runs = NO_RUNS;
 	content.stale = true;
-}
-
-function sweepText(sweep: TextSweep): void {
-	const kept: BlockContent[] = [];
-	for (const content of sweep.kept) {
-		const laidOutSinceLastSweep = content.laidOutEpoch > sweep.lastEndEpoch;
-		if (!laidOutSinceLastSweep) release(content);
-	}
-	for (const content of sweep.laidOut) {
-		const paintedSinceLastSweep = content.paintedEpoch > sweep.lastEndEpoch;
-		const laidOutBeforeLastSweepToo = content.previousLaidOutEpoch > sweep.previousEndEpoch;
-		if (paintedSinceLastSweep || laidOutBeforeLastSweepToo) kept.push(content);
-		else release(content);
-	}
-	sweep.kept = kept;
-	sweep.laidOut = [];
-	sweep.previousEndEpoch = sweep.lastEndEpoch;
-	sweep.lastEndEpoch = epoch++;
-}
-
-export function sweepFrameText(): void {
-	sweepText(frameSweep);
-}
-
-export function renderingToLines<T>(render: () => T): T {
-	if (activeSweep === linesSweep) return render();
-	activeSweep = linesSweep;
-	try {
-		return render();
-	} finally {
-		activeSweep = frameSweep;
-		sweepText(linesSweep);
-	}
 }
 
 function runIndexAt(runs: readonly StyleRun[], offset: number): number {
@@ -601,9 +654,12 @@ export class Span extends Element {
 		if (!(block instanceof TextBlock)) return empty;
 		const blockRect = block.getBoundingClientRect();
 		if (blockRect.width === 0) return empty;
-		const layout = layOut(block[contentSymbol], blockRect.width);
-		const { renderedStart, renderedEnd } = this[contentSymbol];
-		const bounds = textBounds(layout, renderedStart, renderedEnd);
+		const content = block[contentSymbol];
+		const bounds = withTemporaryText(() => {
+			const layout = layOut(content, blockRect.width);
+			const { renderedStart, renderedEnd } = this[contentSymbol];
+			return textBounds(layout, renderedStart, renderedEnd);
+		});
 		if (!bounds) return empty;
 		return { ...bounds, x: blockRect.x + bounds.x, y: blockRect.y + bounds.y };
 	}

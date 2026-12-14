@@ -1,5 +1,7 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { type Color, colorToRgb, indexedColor, oklchColor, rgbColor } from "../src/colors.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellAttr, CellBuffer, ColorMode, packColor } from "../src/dom/cell-buffer.ts";
@@ -674,6 +676,55 @@ describe("TextBlock", () => {
 			change();
 			assert.ok(host.renderRequests > before, name);
 		}
+	});
+
+	it("lets go of a document and its host once nothing else holds them, whether it was painted or only laid out", async () => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
+		const dropped = [true, false].flatMap((painted) => {
+			const host = { requestRender: () => {} };
+			const document = new TuiDocument(host);
+			document.root.append(new TextBlock("dropped"));
+			layoutDocument(document, 10, 2);
+			if (painted) paintDocument(document, new CellBuffer(10, 2));
+			return [new WeakRef(document.root), new WeakRef(host)];
+		});
+		// A WeakRef keeps its target alive until the current job ends; async GC runs after it.
+		await gc({ execution: "async" });
+		assert.deepStrictEqual(
+			dropped.map((ref) => ref.deref()),
+			dropped.map(() => undefined),
+		);
+	});
+
+	it("lets go of the text layouts of blocks that a frame measures, or that an earlier frame showed, when it does not show them", async () => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
+		const held = async (): Promise<number> => {
+			// With other processes loading the machine, one collection sometimes keeps part of the garbage.
+			await gc({ execution: "async" });
+			await gc({ execution: "async" });
+			const { heapUsed, arrayBuffers } = process.memoryUsage();
+			return heapUsed + arrayBuffers;
+		};
+		const { document, paint } = createDocument(10, 2);
+		const view = new ScrollView();
+		Object.assign(view.style, { flexBasis: 0, flexGrow: 1 });
+		const blocks = Array.from({ length: 40 }, () => new TextBlock("x ".repeat(16384)));
+		view.append(...blocks);
+		document.root.append(view);
+		const start = await held();
+		layoutDocument(document, 10, 2);
+		const measured = (await held()) - start;
+		paint();
+		const shown = (await held()) - start;
+		for (const block of blocks) {
+			view.scrollTop += block.getBoundingClientRect().height;
+			paint();
+		}
+		const scrolled = (await held()) - start;
+		assert.ok(shown < measured / 4, `${shown} of ${measured} bytes held after the first frame`);
+		assert.ok(scrolled < measured / 4, `${scrolled} of ${measured} bytes held after showing each block in turn`);
 	});
 
 	it("tells which graphemes can be selected from the closest userSelect, inherited from the boxes around it", () => {

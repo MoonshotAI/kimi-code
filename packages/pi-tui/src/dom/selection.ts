@@ -20,7 +20,7 @@ import { firstVisibleChild, forEachVisibleChild, MANY_CHILDREN, type TuiDocument
 import { Box, type Element, EMPTY_RECT, layoutSymbol, type Rect, ScrollView, type UserSelect } from "./element.ts";
 import { contentFrame, intersect, screenRect } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
-import { type SelectableText, selectableText, TextBlock } from "./text.ts";
+import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
 
 export interface TextPoint {
 	readonly kind: "text";
@@ -560,11 +560,11 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		if (overOverlay || rect.width === 0 || rect.height === 0) return undefined;
 		const column = clamp(x, rect.x, rect.x + rect.width - 1);
 		const row = clamp(y, rect.y, rect.y + rect.height - 1);
-		return this.pointIn(hitTest(root, rect, rect, column, row, true).scrollView, column, row);
+		return this.inFrame(() => this.pointIn(hitTest(root, rect, rect, column, row, true).scrollView, column, row));
 	}
 
 	pointAt(x: number, y: number, anchor: ElementPoint): ElementPoint | undefined {
-		return this.pointIn(anchor.scope, x, y);
+		return this.inFrame(() => this.pointIn(anchor.scope, x, y));
 	}
 
 	scrollViewOf(point: ElementPoint): ScrollViewComponent | undefined {
@@ -588,7 +588,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 				}
 			);
 		}
-		const { text } = selectableText(point.leaf, true).layout;
+		const { text } = this.inFrame(() => selectableText(point.leaf, true)).layout;
 		const line = logicalLine(text, point.offset);
 		const word = wordAround(text.slice(line.start, line.end), point.offset - line.start, (segment) => segment.length);
 		return (
@@ -607,7 +607,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 				end: rowBoundary(scope, point.leaf, point.row, rowWidth(point.leaf, point.row)),
 			};
 		}
-		const line = logicalLine(selectableText(point.leaf, true).layout.text, point.offset);
+		const line = logicalLine(this.inFrame(() => selectableText(point.leaf, true)).layout.text, point.offset);
 		return { start: textBoundary(scope, point.leaf, line.start), end: textBoundary(scope, point.leaf, line.end) };
 	}
 
@@ -618,7 +618,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const endPath = placed && pathTo(scope, end.leaf);
 		if (!placed || !startPath || !endPath) return undefined;
 		const collector = new TextCollector(this.document.root, start, end, startPath, endPath);
-		collector.visit(scope, placed.rect, 0, true, true, selectableWithin(scope.parent));
+		this.inFrame(() => collector.visit(scope, placed.rect, 0, true, true, selectableWithin(scope.parent)));
 		return collector.text === "" ? undefined : collector.text;
 	}
 
@@ -694,7 +694,11 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 				undefined,
 			);
 		};
-		visit(scope, placed.rect, placed.clip, 0, true, true, selectableWithin(scope.parent));
+		this.inFrame(() => visit(scope, placed.rect, placed.clip, 0, true, true, selectableWithin(scope.parent)));
+	}
+
+	private inFrame<T>(read: () => T): T {
+		return inDocumentFrame(this.document[textSweepSymbol], read);
 	}
 
 	private pointIn(scope: Box, x: number, y: number): ElementPoint | undefined {

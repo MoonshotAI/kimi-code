@@ -15,7 +15,7 @@ import {
 	type ScrollView,
 } from "./element.ts";
 import { canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
-import { renderingToLines, sweepFrameText } from "./text.ts";
+import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 
 export interface DocumentHost {
 	requestRender(): void;
@@ -49,6 +49,8 @@ export class TuiDocument {
 	readonly root: Box;
 	/** The ScrollView that scrolls the whole page. Set by the host. */
 	scrollingElement: ScrollView | null = null;
+	/** @internal */
+	readonly [textSweepSymbol] = new TextSweep();
 
 	constructor(host: DocumentHost) {
 		this.root = createDocumentRoot(host);
@@ -57,9 +59,11 @@ export class TuiDocument {
 
 export function paintDocument(document: TuiDocument, buffer: CellBuffer): CursorPosition | null {
 	const frame: Frame = { buffer, cursor: null };
-	const { rect } = document.root[layoutSymbol];
-	paintElement(document.root, rect, rect, frame);
-	sweepFrameText();
+	const { root } = document;
+	const sweep = document[textSweepSymbol];
+	const { rect } = root[layoutSymbol];
+	inDocumentFrame(sweep, () => paintElement(root, rect, rect, frame));
+	sweep.endFrame();
 	return frame.cursor;
 }
 
@@ -72,7 +76,7 @@ export function paintDocument(document: TuiDocument, buffer: CellBuffer): Cursor
 export function renderElementToAnsiLines(element: Element, width: number): string[] {
 	if (element.hidden) return [];
 	const columns = Math.max(1, width);
-	return renderingToLines(() =>
+	return withTemporaryText(() =>
 		withStandaloneLayout(element, columns, (rect) => {
 			const buffer = new CellBuffer(columns, rect.height);
 			const clip = intersect(rect, { x: 0, y: 0, width: columns, height: rect.height });

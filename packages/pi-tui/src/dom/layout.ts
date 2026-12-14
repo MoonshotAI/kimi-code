@@ -19,6 +19,7 @@ import {
 	type Rect,
 	ScrollView,
 } from "./element.ts";
+import { inDocumentFrame, textSweepSymbol } from "./text.ts";
 
 export function canvasHooksOf(element: Element): CanvasHooks | undefined {
 	const hooks = element[hooksSymbol];
@@ -91,10 +92,12 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 		clearLayout(root);
 		return;
 	}
-	inPass(() => {
-		if (pollLeaves) poll(root);
-		placeElement(root, 0, 0, columns, rows);
-	});
+	inDocumentFrame(document[textSweepSymbol], () =>
+		inPass(() => {
+			if (pollLeaves) poll(root);
+			placeElement(root, 0, 0, columns, rows);
+		}),
+	);
 }
 
 export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {

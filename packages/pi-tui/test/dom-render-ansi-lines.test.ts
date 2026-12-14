@@ -1,5 +1,7 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { indexedColor, oklchColor, rgbColor } from "../src/colors.ts";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
@@ -344,6 +346,19 @@ describe("renderElementToAnsiLines", () => {
 			`abcdef${SEGMENT_RESET}more`,
 			"abcdef",
 		]);
+	});
+
+	it("lets go of the element once nothing else holds it", async () => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
+		const rendered = ((): WeakRef<Box> => {
+			const element = box({}, block("rendered"));
+			assert.deepStrictEqual(renderElementToAnsiLines(element, 10), ["rendered"]);
+			return new WeakRef(element);
+		})();
+		// A WeakRef keeps its target alive until the current job ends; async GC runs after it.
+		await gc({ execution: "async" });
+		assert.strictEqual(rendered.deref(), undefined);
 	});
 
 	it("lays the element out one column wide when the width is less than one", () => {
