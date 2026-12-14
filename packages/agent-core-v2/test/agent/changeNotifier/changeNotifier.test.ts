@@ -1022,7 +1022,9 @@ describe('skills_change reminder', () => {
     await h.beginStep();
     expect(h.reminders).toHaveLength(2);
     expect(h.reminders[1]?.variant).toBe('skills_change');
-    expect(h.reminders[1]?.content).toContain('The available skills changed since the last listing:');
+    expect(h.reminders[1]?.content).toContain(
+      'The following skills were added, updated, or removed (all other skills remain unchanged):',
+    );
     expect(h.reminders[1]?.content).toContain('Removed:\n- skill-b');
     expect(h.reminders[1]?.content).not.toContain('skill-a');
   });
@@ -1050,7 +1052,10 @@ describe('skills_change reminder', () => {
     h.skillListing.value = '';
     await h.beginStep();
     expect(h.reminders).toHaveLength(3);
-    expect(h.reminders[2]?.content).toContain('No skills are currently available.');
+    expect(h.reminders[2]?.content).toContain(
+      'The following skills were removed; no skills are currently available:',
+    );
+    expect(h.reminders[2]?.content).not.toContain('All other skills remain unchanged.');
   });
 
   it('stays silent when only skill roots change after a reminder snapshot exists', async () => {

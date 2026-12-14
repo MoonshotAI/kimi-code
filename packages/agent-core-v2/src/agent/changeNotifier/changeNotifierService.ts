@@ -631,15 +631,14 @@ function skillsChangeDeltaText(
     if (!Object.hasOwn(current, name)) removed.push(name);
   }
   if (added.length + updated.length + removed.length === 0) return undefined;
-  const sections = ['The available skills changed since the last listing:'];
+  const sections = [
+    Object.keys(current).length === 0
+      ? 'The following skills were removed; no skills are currently available:'
+      : 'The following skills were added, updated, or removed (all other skills remain unchanged):',
+  ];
   if (added.length > 0) sections.push(`Added:\n${added.join('\n')}`);
   if (updated.length > 0) sections.push(`Updated:\n${updated.join('\n')}`);
   if (removed.length > 0) sections.push(`Removed:\n${removed.map((name) => `- ${name}`).join('\n')}`);
-  sections.push(
-    Object.keys(current).length === 0
-      ? 'No skills are currently available.'
-      : 'All other skills remain unchanged.',
-  );
   return sections.join('\n\n');
 }
 
