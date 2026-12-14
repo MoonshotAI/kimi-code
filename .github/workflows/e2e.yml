@@ -75,7 +75,7 @@ name: E2E
 # other unit tests.
 # The code-coverage jobs run every night and on manual runs with the notify
 # input, on Linux only. They run the TUI, ACP and Web scenarios from source,
-# Web in four parts, with every product process the scenarios start writing
+# TUI in two parts and Web in four, with every product process writing
 # V8 coverage, and each keyboard, terminal and editor variant on a tenth of
 # the scenarios: the code only a variant runs is the same in every scenario.
 # A product process writes about 30 MB of raw coverage, so each job runs its
@@ -920,7 +920,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: TUI, id: tui, projects: '--project=tui', first: 1, last: 16, of: 16, variants: 'tui-kitty tui-regular' }
+          - { name: TUI 1/2, id: tui-1, projects: '--project=tui', first: 1, last: 8, of: 16, variants: 'tui-kitty' }
+          - { name: TUI 2/2, id: tui-2, projects: '--project=tui', first: 9, last: 16, of: 16, variants: 'tui-regular' }
           - { name: ACP, id: acp, projects: '--project=acp', first: 1, last: 16, of: 16, variants: 'acp-bare' }
           - { name: Web 1/4, id: web-1, projects: '--project=web --project=web-insecure', first: 1, last: 4, of: 16, browser: true }
           - { name: Web 2/4, id: web-2, projects: '--project=web --project=web-insecure', first: 5, last: 8, of: 16, browser: true }
@@ -1000,7 +1001,7 @@ jobs:
       - name: Sort each product file by whether E2E and the unit tests called a function in it
         run: >-
           node scripts/e2e-code-coverage.mjs report
-          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui,acp,web-1,web-2,web-3,web-4
+          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui-1,tui-2,acp,web-1,web-2,web-3,web-4
           --unit-summary "$RUNNER_TEMP/unit-coverage/coverage-summary.json"
           --metrics-out "$RUNNER_TEMP/nightly-metrics/metrics.json"
           --list-out "$RUNNER_TEMP/e2e-code-coverage-report/classes.tsv"
