@@ -5,10 +5,12 @@ import type {
   TuiMouseEvent,
   TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT, type Box, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 
 import {
   GutterContainer,
   type GutterLayout,
+  type GutterRows,
 } from '#/tui/components/chrome/gutter-container';
 import {
   DEFAULT_TRANSCRIPT_CONFIG,
@@ -66,7 +68,7 @@ interface ProjectionCache {
   readonly viewSourceIndices: readonly number[];
 }
 
-export class TranscriptContainer implements Component, TranscriptGroupInteraction {
+export class TranscriptContainer implements DomComponent, TranscriptGroupInteraction {
   private readonly sourceChildren: Component[] = [];
   private readonly gutter: GutterContainer;
   private readonly inspector = new TranscriptItemInspector();
@@ -189,6 +191,11 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
     return this.gutter.render(width);
   }
 
+  [DOM_ELEMENT](): Box {
+    this.ensureProjection();
+    return this.gutter.element();
+  }
+
   handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
     this.ensureProjection();
     return this.gutter.handleMouse(event);
@@ -197,6 +204,10 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
   getRenderedLayout(): GutterLayout | undefined {
     this.ensureProjection();
     return this.gutter.getRenderedLayout();
+  }
+
+  getElementLayout(): GutterRows | undefined {
+    return this.gutter.getElementLayout();
   }
 
   toggleGroup(anchor: Component, fromBottom?: { readonly removedLines: number }): void {

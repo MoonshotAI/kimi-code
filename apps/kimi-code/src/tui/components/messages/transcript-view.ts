@@ -1,4 +1,5 @@
 import { ScrollView, VStack, type Component, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 
 import { GutterContainer } from '#/tui/components/chrome/gutter-container';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
@@ -11,6 +12,7 @@ export class TranscriptView extends VStack {
   private readonly pill: StickyUserMessageComponent;
   private readonly messages = new StickyUserMessageIndex();
   private paddingTop = 1;
+  private contentBox: Box | undefined;
 
   constructor(private readonly transcript: TranscriptContainer) {
     super();
@@ -38,7 +40,8 @@ export class TranscriptView extends VStack {
           height: event.height - this.paddingTop,
         });
       },
-    } satisfies Component & { children: Component[] };
+      [DOM_ELEMENT]: () => this.contentElement(),
+    } satisfies DomComponent & { children: Component[] };
     this.scrollView = new ScrollView(content, {
       follow: 'end',
       primary: true,
@@ -79,7 +82,7 @@ export class TranscriptView extends VStack {
   }
 
   updateStickyMessage(): boolean {
-    const layout = this.transcript.getRenderedLayout();
+    const layout = this.transcript.getElementLayout() ?? this.transcript.getRenderedLayout();
     if (!layout) return false;
     const height = this.scrollView.viewportHeight + (this.paddingTop === 0 ? 1 : 0);
     const judgment =
@@ -91,6 +94,19 @@ export class TranscriptView extends VStack {
             this.scrollView.isFollowingEnd,
           );
     this.paddingTop = judgment === null ? 1 : 0;
+    if (this.contentBox !== undefined) this.contentBox.style.paddingTop = this.paddingTop;
     return this.pill.setJudgment(judgment);
+  }
+
+  private contentElement(): Box {
+    const transcript = this.transcript[DOM_ELEMENT]();
+    let box = this.contentBox;
+    if (box === undefined) {
+      box = new Box();
+      box.style.paddingTop = this.paddingTop;
+      this.contentBox = box;
+    }
+    if (transcript.parent !== box) box.append(transcript);
+    return box;
   }
 }
