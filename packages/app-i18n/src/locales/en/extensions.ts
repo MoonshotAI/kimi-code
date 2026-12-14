@@ -108,7 +108,10 @@ export default {
     enableSkill: 'Enable skill',
     updateFailed: 'Failed to update skill',
     deleteConfirmTitle: 'Delete skill',
-    deleteConfirmMessage: 'Deleting "{name}" permanently deletes the files in its skill folder. This cannot be undone.\n{path}',
+    deleteConfirmMessage: 'Delete "{name}" from {scope} and remove {dir}. This cannot be undone.',
+    deleteScopeGlobal: 'global skills',
+    deleteScopeProject: 'project "{name}"',
+    deleteScopeProjectUnknown: 'this project',
   },
   mcp: {
     customServers: 'Custom servers',

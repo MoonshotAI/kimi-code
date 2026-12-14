@@ -463,7 +463,7 @@ describe('ExtensionsView skills tab', () => {
 
     const confirm = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(confirm.textContent).toContain('删除技能');
-    expect(confirm.textContent).toContain('global-notes');
+    expect(confirm.textContent).toContain('将从全局删除「global-notes」，并移除 ~/.kimi-code/skills/global-notes，无法恢复。');
 
     [...confirm.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();

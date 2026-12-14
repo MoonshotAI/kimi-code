@@ -108,7 +108,10 @@ export default {
     enableSkill: '启用技能',
     updateFailed: '技能状态更新失败',
     deleteConfirmTitle: '删除技能',
-    deleteConfirmMessage: '删除「{name}」将永久删除该技能目录中的文件，无法恢复。\n{path}',
+    deleteConfirmMessage: '将从{scope}删除「{name}」，并移除 {dir}，无法恢复。',
+    deleteScopeGlobal: '全局',
+    deleteScopeProject: '项目「{name}」',
+    deleteScopeProjectUnknown: '项目',
   },
   mcp: {
     customServers: '自定义服务器',

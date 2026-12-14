@@ -6,7 +6,9 @@ import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
 import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
+import { workspacesStore } from '@moonshot-ai/app-client/stores';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
+import { shortenHomePath } from '../../worktree/sessionDirectoryDisplay';
 import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
 import ExtensionListState from '../ExtensionListState.vue';
@@ -64,6 +66,23 @@ const {
     }
   },
 );
+
+const deleteMessage = computed(() => {
+  const entry = deleteTarget.value;
+  if (entry === undefined) return '';
+  const projectName = entry.scope === 'project' ? props.projectNameOf?.(entry.projectId) : undefined;
+  const scope = entry.scope === 'project'
+    ? projectName !== undefined
+      ? t('extensions.skills.deleteScopeProject', { name: projectName })
+      : t('extensions.skills.deleteScopeProjectUnknown')
+    : t('extensions.skills.deleteScopeGlobal');
+  const dir = entry.path?.replace(/[\\/]?SKILL\.md$/i, '') ?? '';
+  return t('extensions.skills.deleteConfirmMessage', {
+    scope,
+    name: entry.name,
+    dir: shortenHomePath(dir, workspacesStore().fsHome),
+  });
+});
 
 const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
 const searching = computed(() => normalizedQuery.value !== '');
@@ -197,7 +216,7 @@ defineExpose({ openDetails, rowKey });
   <ConfirmDialog
     :open="deleteTarget !== undefined"
     :title="t('extensions.skills.deleteConfirmTitle')"
-    :message="deleteTarget === undefined ? '' : t('extensions.skills.deleteConfirmMessage', { name: deleteTarget.name, path: deleteTarget.path ?? '' })"
+    :message="deleteMessage"
     :confirm-label="t('extensions.delete')"
     :loading="deleteBusy"
     variant="danger"
