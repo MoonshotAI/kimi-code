@@ -69,11 +69,13 @@ withDefaults(
     colWidth?: number;
     collapsed?: boolean;
     dragging?: boolean;
+    moving?: boolean;
   }>(),
   {
     colWidth: 220,
     collapsed: false,
     dragging: false,
+    moving: false,
   },
 );
 
@@ -335,7 +337,7 @@ function onLogoClick(): void {
       'history-nav': sessionMentions,
       vibrancy,
       collapsed,
-      'no-anim': dragging,
+      moving: moving && !dragging,
     }"
     :style="{ width: collapsed ? '0px' : colWidth + 'px' }"
   >
@@ -530,9 +532,6 @@ function onLogoClick(): void {
   overflow: hidden;
   min-width: 0;
   height: 100%;
-  transition:
-    var(--side-width-anim),
-    visibility 0.28s;
   --sb-inset: var(--space-2);
   --sb-pad-x: var(--space-4);
   --sb-gutter: 16px;
@@ -551,9 +550,11 @@ function onLogoClick(): void {
 .side.macos-desktop.vibrancy .side-footer {
   background: transparent;
 }
-.side.no-anim,
-.side.no-anim .col {
-  transition: none;
+.side.moving {
+  transition: width var(--motion-layout), visibility var(--motion-layout);
+}
+.side.moving .col {
+  transition: width var(--motion-layout);
 }
 .side.collapsed {
   visibility: hidden;
@@ -571,7 +572,6 @@ function onLogoClick(): void {
   container-type: inline-size;
   container-name: sidebar-col;
   position: relative;
-  transition: var(--side-width-anim);
 }
 
 .ch {
@@ -599,6 +599,9 @@ function onLogoClick(): void {
 .side.macos-desktop .ch-tail {
   flex: 0 1 auto;
   max-width: calc(100% - 36px);
+}
+.side.macos-desktop.history-nav .ch-tail {
+  max-width: 100%;
 }
 .ch-logo {
   height: 22px;

@@ -10,7 +10,6 @@ import {
 } from '#/agent/task/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 import { stubAgentWire } from '../../wire/stubs';
@@ -18,6 +17,7 @@ import {
   agentService,
   createTestAgent,
   homeDirServices,
+  openTestAgent,
   taskServices,
   useTestkitModel,
   type TestAgentContext,
@@ -56,12 +56,11 @@ describe('AgentTaskService Wire history', () => {
 
   beforeEach(async () => {
     sessionDir = await mkdtemp(join(tmpdir(), 'kimi-task-wire-history-'));
-    ctx = createTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
+    ctx = await openTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
   });
 
   afterEach(async () => {
     await ctx.dispose();
-    await drainSessionIndexMirror();
     await rm(sessionDir, { recursive: true, force: true });
   });
 

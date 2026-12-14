@@ -19,6 +19,7 @@ import {
   type ConversationTurn,
   type ConversationTurnHeader,
   type ConversationView,
+  type ModelContextItem,
   type NotificationItem,
   type PlanReviewDisplay,
   type ReasoningItem,
@@ -219,6 +220,18 @@ describe('conversation reducer', () => {
     expect(view.hasMore).toBe(false);
     expect(prependOlderPage(EMPTY_CONVERSATION, { turns: [turn(0, [])], has_more: true }).hasMore).toBe(true);
   });
+
+  it('keeps the model context snapshot of the view across latest and older pages', () => {
+    const view = applyConversationFrame(EMPTY_CONVERSATION, { type: 'model_context.snapshot', system_prompt: 'You are helpful.' });
+    const merged = prependOlderPage(
+      mergeLatestPage(view, { turns: [turn(1, [])], has_more: true }),
+      { turns: [turn(0, [])], has_more: false },
+    );
+
+    expect(merged.modelContext).toEqual({ system_prompt: 'You are helpful.' });
+    expect(merged.turns.map((value) => value.turn_id)).toEqual(['t0', 't1']);
+    expect(merged.hasMore).toBe(false);
+  });
 });
 
 describe('conversation turn state', () => {
@@ -295,6 +308,25 @@ describe('conversationToTurns', () => {
       fileId: 'f_1',
       sessionId: 'session-1',
     });
+  });
+
+  it('leaves no result text when a ReadMediaFile result only wraps its image', () => {
+    const media = { kind: 'image' as const, file_id: 'f_1', media_type: 'image/png' };
+    const [read, other] = toolsOf(project([
+      turn(0, [
+        opener('p0', 'Look at the screenshot'),
+        tool('read-1', {
+          name: 'ReadMediaFile',
+          input: { path: '/tmp/shot.png' },
+          output: '<image path="/tmp/shot.png"></image>',
+          media: [media],
+        }),
+        tool('mcp-1', { name: 'mcp__screenshots__take', output: 'Size: 99 bytes', media: [media] }),
+      ]),
+    ]));
+
+    expect(read?.resultText).toBe('');
+    expect(other?.resultText).toBe('Size: 99 bytes');
   });
 
   it.each([
@@ -733,6 +765,23 @@ describe('conversationToTurns', () => {
     expect(reply).toMatchObject({ daemonTurnId: 1, forkTurnIndex: 2, daemonTurnState: 'running', sourceTurnId: 't1' });
   });
 
+  it('reads turn continuation from the last turn of each assistant reply', () => {
+    const turns = project([
+      turn(0, [opener('p0', 'first'), answer('a0', 'partial')], { continuation: 'turn' }),
+      turn(1, [opener('p1', 'redirect'), answer('a1', 'done')], { continuation: 'none' }),
+      turn(2, [opener('p2', 'wait for task'), answer('a2', 'waiting')], { continuation: 'background' }),
+      turn(3, [opener('p3', 'legacy'), answer('a3', 'legacy reply')]),
+      turn(4, [opener('p4', 'spanning'), tool('c0')], { continuation: 'turn' }),
+      turn(5, [answer('a5', 'after notification')], { continuation: 'none' }),
+    ]);
+
+    expect(turns[1]).toMatchObject({ daemonTurnId: 1, daemonTurnContinuation: 'turn' });
+    expect(turns[3]).toMatchObject({ daemonTurnId: 2, daemonTurnContinuation: 'none' });
+    expect(turns[5]).toMatchObject({ daemonTurnId: 3, daemonTurnContinuation: 'background' });
+    expect(turns[7]?.daemonTurnContinuation).toBeUndefined();
+    expect(turns[9]).toMatchObject({ daemonTurnId: 5, forkTurnIndex: 6, daemonTurnContinuation: 'none' });
+  });
+
   it('associates feedback with the body-producing turn when a later turn has only activity', () => {
     const [, reply] = project([
       turn(0, [opener('p0', 'go'), answer('a0', 'the answer')]),
@@ -754,6 +803,17 @@ describe('conversationToTurns', () => {
       ['text', [{ finish_reason: 'length' }, { finish_reason: 'end_turn', timing: { first_token_ms: 300 } }]],
       ['tool', undefined],
     ]);
+  });
+
+  it('carries the note the model received after a tool result onto the projected tool', () => {
+    const [noted, plain] = toolsOf(project([turn(0, [
+      opener('p0', 'list'),
+      tool('c0', { note: '<system-reminder>Output truncated to 100 lines.</system-reminder>' }),
+      tool('c1'),
+    ])]));
+
+    expect(noted?.note).toBe('<system-reminder>Output truncated to 100 lines.</system-reminder>');
+    expect(plain?.note).toBeUndefined();
   });
 
   it('renders a pending prompt bubble from the submitted parts', () => {
@@ -989,5 +1049,96 @@ describe('conversationToTurns', () => {
         { kind: 'thinking', thinking: 'thinking again', streaming: true, startedAt: '2026-01-01T00:00:45.000Z', durationMs: undefined },
       ]);
     });
+  });
+});
+
+describe('model context in the debug projection', () => {
+  const context = (
+    id: string,
+    source: ModelContextItem['source'],
+    text: string,
+    extra: Partial<ModelContextItem> = {},
+  ): ModelContextItem => ({ type: 'model_context', item_id: id, status: 'ended', created_at: AT, source, text, ...extra });
+  const debugProject = (turns: ConversationTurn[], debugContext = true): ChatTurn[] =>
+    conversationToTurns(turns, { sessionId: 'session-1', debugContext });
+  const cueIds = (cues: readonly { readonly id: string }[] | undefined): string[] => (cues ?? []).map((cue) => cue.id);
+  const contextBlocks = (chat: ChatTurn | undefined): string[] =>
+    (chat?.blocks ?? []).flatMap((block) => (block.kind === 'context' ? [block.cue.id] : []));
+
+  it('places model context before and after the user message it surrounds and inside the reply', () => {
+    const tools = [{ name: 'Lookup', description: 'Look up a value.', parameters: {} }];
+    const turns = debugProject([
+      turn(0, [
+        context('ctx_0', 'reminder', 'session start', { name: 'session_start' }),
+        opener('p0', 'hello'),
+        context('ctx_1', 'skill', 'skill body', { name: 'review', path: '/home/example/skills/review' }),
+        answer('a0', 'loading'),
+        context('ctx_2', 'tool_schema', '<tools_added>Lookup</tools_added>', { tools }),
+        answer('a1', 'done'),
+      ]),
+      turn(1, [context('ctx_3', 'reminder', 'next turn'), opener('p1', 'again'), answer('a2', 'ok')]),
+    ]);
+
+    expect(turns.map((chat) => chat.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    const [user0, reply0, user1, reply1] = turns;
+    expect(cueIds(user0?.contextBefore)).toEqual(['ctx_0']);
+    expect(user0?.contextAfter).toEqual([
+      { id: 'ctx_1', kind: 'skill', name: 'review', path: '/home/example/skills/review', text: 'skill body' },
+    ]);
+    expect(reply0?.blocks?.map((block) => block.kind)).toEqual(['text', 'context', 'text']);
+    expect(reply0?.blocks?.[1]).toMatchObject({ kind: 'context', cue: { id: 'ctx_2', kind: 'tool_schema', tools } });
+    expect(cueIds(user1?.contextBefore)).toEqual(['ctx_3']);
+    expect(user1?.contextAfter).toBeUndefined();
+    expect(contextBlocks(reply1)).toEqual([]);
+  });
+
+  it('shows the text behind slash skills, hooks and hidden openers as cues only in debug mode', () => {
+    const turns = [
+      turn(0, [
+        opener('k0', 'User activated the skill review', { origin: { kind: 'skill', name: 'review', path: '/home/example/skills/review', args: '--deep' } }),
+        answer('a0', 'reviewed'),
+      ]),
+      turn(1, [opener('h1', 'hook output', { prompt_ids: [], origin: { kind: 'hook', hook_event: 'SessionStart' } }), answer('a1', 'after hook')]),
+      turn(2, [
+        opener('r2', '', { prompt_ids: [], origin: { kind: 'retry' } }),
+        context('ctx_0', 'trigger', 'retry the previous request', { name: 'retry' }),
+        answer('a2', 'after retry'),
+      ]),
+    ];
+
+    const debug = debugProject(turns);
+    expect(debug.map((chat) => chat.role)).toEqual(['user', 'assistant', 'assistant', 'assistant']);
+    expect(debug[0]).toMatchObject({
+      text: '--deep',
+      contextAfter: [{ id: 'k0:context', kind: 'skill', name: 'review', text: 'User activated the skill review' }],
+    });
+    expect(contextBlocks(debug[2])).toEqual(['h1:context']);
+    expect(debug[2]?.blocks?.[0]).toMatchObject({ cue: { kind: 'hook', name: 'SessionStart', text: 'hook output' } });
+    expect(contextBlocks(debug[3])).toEqual(['ctx_0']);
+
+    const plain = debugProject(turns, false);
+    expect(plain.map((chat) => [chat.role, chat.text])).toEqual([
+      ['user', '--deep'],
+      ['assistant', 'reviewed'],
+      ['assistant', 'after hook'],
+      ['assistant', 'after retry'],
+    ]);
+    expect(plain.flatMap((chat) => [...cueIds(chat.contextBefore), ...cueIds(chat.contextAfter), ...contextBlocks(chat)])).toEqual([]);
+  });
+
+  it('keeps reusing the projection of untouched segments whose turns open with model context', () => {
+    const projector = createConversationProjector();
+    const options = { sessionId: 's', debugContext: true };
+    const earlier = turn(0, [context('ctx_0', 'reminder', 'first'), opener('p0', 'one'), answer('a0', 'first')]);
+    const later = (text: string): ConversationTurn =>
+      turn(1, [context('ctx_1', 'reminder', 'second'), opener('p1', 'two'), answer('a1', text, 'running')], running);
+
+    const before = projector([earlier, later('x')], options);
+    const after = projector([earlier, later('xy')], options);
+
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+    expect(after[3]).not.toBe(before[3]);
+    expect(projector([earlier, later('xy')], { ...options, debugContext: false })[0]).not.toBe(after[0]);
   });
 });

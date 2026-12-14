@@ -154,7 +154,10 @@ describe('CreateEnvironmentPicker', () => {
     expect(trackMock).toHaveBeenCalledWith('worktree_entry_selected', {
       source: 'new_session_picker',
       available: true,
+      availability: 'available',
     });
+    const selectedPayload = trackMock.mock.calls.find(([event]) => event === 'worktree_entry_selected')?.[1];
+    expect(selectedPayload).not.toHaveProperty('unavailable_reason');
   });
 
   it('disables Worktree with the reason for a project that is not a Git repository and falls back to Local', async () => {
@@ -172,8 +175,158 @@ describe('CreateEnvironmentPicker', () => {
     expect(trackMock).toHaveBeenCalledWith('worktree_entry_selected', {
       source: 'new_session_picker',
       available: false,
+      availability: 'not_git_repo',
+      unavailable_reason: 'not_git_repo',
     });
     expect(JSON.stringify(trackMock.mock.calls)).not.toContain('/repo/');
+  });
+
+  it('tracks selector open once per expansion without refiring on close, hover, or loading flips', async () => {
+    const branches = Promise.withResolvers<WorkspaceGitBranches>();
+    api.getWorkspaceGitBranches.mockReturnValueOnce(branches.promise);
+    await mountOpen();
+
+    const openedCalls = () => trackMock.mock.calls.filter(([event]) => event === 'worktree_entry_selector_opened');
+    expect(openedCalls()).toEqual([
+      [
+        'worktree_entry_selector_opened',
+        {
+          current_environment: 'local',
+          worktree_available: false,
+          availability: 'loading',
+          unavailable_reason: 'loading',
+          has_cached_check: false,
+        },
+      ],
+    ]);
+
+    option('worktree').dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    option('local').dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    branches.resolve(repo);
+    await settle();
+    expect(option('worktree').disabled).toBe(false);
+    expect(openedCalls()).toHaveLength(1);
+
+    press(menu()!, 'Escape');
+    await vi.waitFor(() => expect(menu()).toBeNull());
+    expect(openedCalls()).toHaveLength(1);
+
+    chip().click();
+    await settle();
+    expect(openedCalls()).toHaveLength(2);
+    expect(openedCalls()[1]).toEqual([
+      'worktree_entry_selector_opened',
+      {
+        current_environment: 'local',
+        worktree_available: true,
+        availability: 'available',
+        has_cached_check: true,
+      },
+    ]);
+
+    pointerDown(document.body);
+    await vi.waitFor(() => expect(menu()).toBeNull());
+    expect(openedCalls()).toHaveLength(2);
+
+    chip().click();
+    await settle();
+    expect(openedCalls()).toHaveLength(3);
+  });
+
+  it('reports the picker availability and unavailable reason for disabled and ready selections without leaking paths', async () => {
+    const cases = [
+      {
+        name: 'notRepo',
+        workspaceId: 'ws1',
+        setup: () => api.getWorkspaceGitBranches.mockResolvedValue(notRepo),
+        settleBranches: true,
+        availability: 'not_git_repo',
+        unavailable_reason: 'not_git_repo',
+      },
+      {
+        name: 'remoteHost',
+        workspaceId: 'remote',
+        setup: () => {},
+        settleBranches: true,
+        availability: 'remote_host',
+        unavailable_reason: 'remote_host',
+      },
+      {
+        name: 'pending',
+        workspaceId: 'ws1',
+        setup: () => api.getWorkspaceGitBranches.mockReturnValue(new Promise<WorkspaceGitBranches>(() => {})),
+        settleBranches: false,
+        availability: 'loading',
+        unavailable_reason: 'loading',
+      },
+      {
+        name: 'reject',
+        workspaceId: 'ws1',
+        setup: () => api.getWorkspaceGitBranches.mockRejectedValue(new Error('/repo/ws1 request failed')),
+        settleBranches: true,
+        availability: 'check_failed',
+        unavailable_reason: 'request_failed',
+      },
+      {
+        name: 'noSourceBranch',
+        workspaceId: 'ws1',
+        setup: () => api.getWorkspaceGitBranches.mockResolvedValue({ isRepo: true, dirty: false, remotes: [], branches: [] }),
+        settleBranches: true,
+        availability: 'check_failed',
+        unavailable_reason: 'repo_check_failed',
+      },
+      {
+        name: 'backendSubdirectory',
+        workspaceId: 'ws1',
+        setup: () =>
+          api.getWorkspaceGitBranches.mockResolvedValue({
+            ...notRepo,
+            worktreeUnavailableReason: 'repo_subdirectory',
+          }),
+        settleBranches: true,
+        availability: 'not_git_repo',
+        unavailable_reason: 'repo_subdirectory',
+      },
+      {
+        name: 'backendEmptyRepo',
+        workspaceId: 'ws1',
+        setup: () =>
+          api.getWorkspaceGitBranches.mockResolvedValue({
+            isRepo: true,
+            dirty: false,
+            remotes: [],
+            branches: [],
+            worktreeUnavailableReason: 'empty_repo',
+          }),
+        settleBranches: true,
+        availability: 'check_failed',
+        unavailable_reason: 'empty_repo',
+      },
+    ] as const;
+
+    for (const item of cases) {
+      cleanup();
+      environment().reset();
+      trackMock.mockClear();
+      item.setup();
+      mount(CreateEnvironmentPicker, { workspaceId: item.workspaceId });
+      await nextTick();
+      chip().click();
+      if (item.settleBranches) await settle();
+      else await nextTick();
+
+      option('worktree').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      expect(trackMock, item.name).toHaveBeenCalledWith('worktree_entry_selected', {
+        source: 'new_session_picker',
+        available: false,
+        availability: item.availability,
+        unavailable_reason: item.unavailable_reason,
+      });
+      expect(JSON.stringify(trackMock.mock.calls), item.name).not.toContain('/repo/');
+      expect(JSON.stringify(trackMock.mock.calls), item.name).not.toContain('feature/login');
+      expect(JSON.stringify(trackMock.mock.calls), item.name).not.toContain('local-only');
+      expect(JSON.stringify(trackMock.mock.calls), item.name).not.toContain('ws1');
+    }
   });
 
   it('rechecks on open and enables a repository that became available', async () => {

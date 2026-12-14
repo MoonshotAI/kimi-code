@@ -722,6 +722,22 @@ describe('WorktreeService', () => {
       expect(branches(repo)).toEqual(['main']);
     });
 
+    it.skipIf(isWindows)('leaves no registration behind when git leaves the half-written worktree locked', async () => {
+      const hook = join(repo, '.git', 'hooks', 'post-checkout');
+      writeFileSync(
+        hook,
+        '#!/bin/sh\nadmin=$(git rev-parse --git-dir)\nprintf initializing > "$admin/locked"\nrm -f "$admin/HEAD"\nexit 1\n',
+      );
+      chmodSync(hook, 0o755);
+
+      const error = await failure(create({ name: 'broken', branch: 'broken-branch' }));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
+      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
     it('honors a cancel that lands after git worktree add finished', async () => {
       const controller = new AbortController();
 
@@ -1432,7 +1448,7 @@ describe('WorktreeService', () => {
 
   describe('sessions in the worktree', () => {
     function indexSession(id: string, cwd: string): string {
-      indexed.push({ id, workspaceId: 'wd_project', cwd, createdAt: 0, updatedAt: 0, archived: false });
+      indexed.push({ id, projectId: 'wd_project', cwd, createdAt: 0, updatedAt: 0, archived: false });
       return sessionDirOf(home, projectPersistenceScope('sessions', 'wd_project'), id);
     }
 
@@ -1446,7 +1462,7 @@ describe('WorktreeService', () => {
       const open = presence.markOpen(indexSession('open-here', join(wt, 'packages')));
       indexSession('closed-here', wt);
       indexSession('in-source', realRepo);
-      indexed.push({ id: 'remote', workspaceId: 'wd_project', cwd: wt, environmentId: 'sandbox', createdAt: 0, updatedAt: 0, archived: false });
+      indexed.push({ id: 'remote', projectId: 'wd_project', cwd: wt, environmentId: 'sandbox', createdAt: 0, updatedAt: 0, archived: false });
       const inspect = { repoRoot: realRepo, path: wt, deleteBranch: false };
 
       expect(await service.inspectRemoval(inspect)).toMatchObject({ openSessionIds: ['open-here'], closedSessionCount: 1 });

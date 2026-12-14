@@ -304,6 +304,9 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
   private userActivatableSkill(input: PromptSkillActivation): SkillDefinition {
     const skill = this.catalog.catalog.getSkill(input.name, input.path);
     if (skill === undefined) {
+      if (this.catalog.catalog.isDisabled(input.name, input.path)) {
+        throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" is disabled`);
+      }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
     }
     if (!isUserActivatableSkillType(skill.metadata.type)) {

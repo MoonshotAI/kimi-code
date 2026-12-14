@@ -87,6 +87,7 @@ import {
 } from '../../../src/main/browser/browser-overlay';
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 import {
+  asBrowserOverlayActivateRequest,
   asBrowserOverlayMenuRequest,
   asBrowserOverlayDialogRequest,
   isBrowserOverlayConfig,
@@ -1236,6 +1237,21 @@ describe('browser overlay model menu', () => {
     expect(asBrowserOverlayMenuRequest({ ...request, items: [] })).toBeNull();
     expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, extra: 1 } })).toBeNull();
     expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, recentModels: [model, model, model, model] } })).toBeNull();
+  });
+
+  it('accepts custom model menu options and select-option actions, and rejects malformed options', () => {
+    const options = [
+      { id: 'follow', label: '跟随主模型', description: '由主会话决定', selected: true, placement: 'top' },
+      { id: 'manage', label: '管理模型', value: '3', disabled: false, placement: 'actions' },
+    ];
+    expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, options } })).toMatchObject({ modelMenu: { options } });
+    expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, options: [{ id: 'x', label: 'X', placement: 'bottom' }] } })).toBeNull();
+    expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, options: [{ id: 'x', label: 'X' }] } })).toBeNull();
+    expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, options: [{ id: 'x', label: 'X', placement: 'top', icon: 'check' }] } })).toBeNull();
+
+    expect(asBrowserOverlayActivateRequest({ requestId: 1, itemId: 'model-menu', modelAction: { type: 'select-option', optionId: 'follow' } }))
+      .toMatchObject({ modelAction: { type: 'select-option', optionId: 'follow' } });
+    expect(asBrowserOverlayActivateRequest({ requestId: 1, itemId: 'model-menu', modelAction: { type: 'select-option', optionId: '' } })).toBeNull();
   });
 
   it('reserves horizontal flyout space around the 240px menu and clamps height to min(480, anchor.y - 16)', () => {

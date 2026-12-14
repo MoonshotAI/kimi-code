@@ -31,7 +31,7 @@ export default {
   mediaType: 'Choose an image or a video',
   emptyMedia: 'Empty files can’t be attached',
   includeSession: 'Submit this conversation',
-  includeDiagnostics: 'Submit diagnostic logs',
+  includeDiagnostics: 'Submit diagnostics (logs and crash reports)',
   submitFailed: 'Couldn’t submit feedback, please try again',
   accessDenied: 'The feedback service denied access',
   submittedId: 'Feedback submitted · ID {id}',

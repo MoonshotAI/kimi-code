@@ -17,7 +17,7 @@ import {
 import { setRemoteControlPreviousEnabled } from './ui-state';
 import type { TrayLocale } from '../shell/tray';
 import { addMainWindowCloseInterceptor, isQuitConfirmSkipped, onMainWindowGone, sendToRenderer } from '../window/window-registry';
-import { isRendererReady, showMainWindow } from '../window/main-window';
+import { isRendererReady, isRendererUnresponsive, onRendererUnresponsive, showMainWindow } from '../window/main-window';
 
 const BUSY_SESSIONS_QUERY_TIMEOUT_MS = 1_500;
 
@@ -264,16 +264,27 @@ function enqueueQuitConfirm<T>(task: () => Promise<T>): Promise<T> {
 function confirmQuitInApp(win: BaseWindow, prompt: QuitConfirmPrompt): Promise<QuitConfirmAnswer | null> {
   return new Promise<QuitConfirmAnswer | null>((resolve) => {
     const requestId = ++quitConfirmRequestSeq;
+    const fallbackToNative = (reason: string): void => {
+      offUnresponsive();
+      sendToRenderer(IPC.quitConfirmCancel, requestId);
+      log.warn(`[kimi-desktop] quit confirmation: ${reason}, falling back to native dialog`);
+      void confirmQuitNative(win, prompt).then(resolve);
+    };
     pendingQuitConfirmResolve = (choice, continueSessions) => {
       if (choice === 'unavailable') {
-        sendToRenderer(IPC.quitConfirmCancel, requestId);
-        log.warn('[kimi-desktop] quit confirmation: renderer unavailable, falling back to native dialog');
-        void confirmQuitNative(win, prompt).then(resolve);
+        fallbackToNative('renderer unavailable');
         return;
       }
+      offUnresponsive();
       resolve({ quit: choice === 'quit', continueSessionIds: sessionsToContinue(prompt, continueSessions) });
     };
     pendingQuitConfirmRequestId = requestId;
+    const offUnresponsive = onRendererUnresponsive(() => {
+      if (pendingQuitConfirmRequestId !== requestId) return;
+      pendingQuitConfirmResolve = null;
+      pendingQuitConfirmRequestId = null;
+      fallbackToNative('renderer unresponsive');
+    });
     showMainWindow();
     const details: QuitConfirmDetails = { purpose: prompt.purpose, sessionTitles: prompt.sessionTitles };
     sendToRenderer(IPC.quitConfirm, requestId, prompt.reasons, details);
@@ -326,11 +337,19 @@ async function confirmQuitNative(
 ): Promise<QuitConfirmAnswer | null> {
   const options = quitConfirmDialogOptions(effectiveQuitConfirmLocale(), prompt);
   try {
-    const { response, checkboxChecked } =
-      win !== null && !win.isDestroyed() && win.isVisible()
-        ? await dialog.showMessageBox(win, options)
-        : await dialog.showMessageBox(options);
-    return { quit: response === 1, continueSessionIds: sessionsToContinue(prompt, checkboxChecked) };
+    if (win === null || win.isDestroyed() || !win.isVisible() || isRendererUnresponsive()) {
+      const { response, checkboxChecked } = await dialog.showMessageBox(options);
+      return { quit: response === 1, continueSessionIds: sessionsToContinue(prompt, checkboxChecked) };
+    }
+    const wasAlwaysOnTop = win.isAlwaysOnTop();
+    if (!wasAlwaysOnTop) win.setAlwaysOnTop(true);
+    showMainWindow();
+    try {
+      const { response, checkboxChecked } = await dialog.showMessageBox(win, options);
+      return { quit: response === 1, continueSessionIds: sessionsToContinue(prompt, checkboxChecked) };
+    } finally {
+      if (!wasAlwaysOnTop && !win.isDestroyed()) win.setAlwaysOnTop(false);
+    }
   } catch (error) {
     log.warn(`[kimi-desktop] quit confirmation skipped: dialog failed (${error instanceof Error ? error.message : String(error)})`);
     return null;
@@ -350,7 +369,7 @@ async function runQuitConfirmation(
     if (prompt.reasons.length === 0) return null;
     const answer = await enqueueQuitConfirm(() => {
       trackQuitConfirmation('shown');
-      return win !== null && !win.isDestroyed() && isRendererReady()
+      return win !== null && !win.isDestroyed() && isRendererReady() && !isRendererUnresponsive()
         ? confirmQuitInApp(win, prompt)
         : confirmQuitNative(win, prompt);
     });

@@ -1,7 +1,4 @@
 import { homedir } from 'node:os';
-
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
@@ -257,11 +254,3 @@ export class CapabilityService extends Disposable implements ICapabilityService 
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ICapabilityService,
-  CapabilityService,
-  ScopeActivation.OnScopeCreated,
-  'capability',
-);

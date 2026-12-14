@@ -3,8 +3,6 @@ import { createHash } from 'node:crypto';
 import { normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IConfigService } from '#/app/config/config';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -116,8 +114,7 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     super();
     this.states.contributeState(changeNotifierSnapshotKey);
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('changeNotifier', async (_ctx, next) => {
-        await next();
+      this.dispatcher.afterRestore('changeNotifier', () => {
         this.armRestoredChangesCheck();
       }),
     );
@@ -719,11 +716,3 @@ function projectDirsChangeText(
   );
   return lines.join('\n');
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentChangeNotifierService,
-  AgentChangeNotifierService,
-  ScopeActivation.OnScopeCreated,
-  'changeNotifier',
-);

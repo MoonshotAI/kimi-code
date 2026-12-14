@@ -1,16 +1,16 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { Error2, ErrorCodes, IEnvironmentService, ISessionManager, IProjectInstanceManager, ProjectFsService, getLiveSessionById } from '@moonshot-ai/agent-core-v2';
+import { Error2, ErrorCodes, IEnvironmentService, ISessionContext, ISessionManager, IProjectInstanceManager, ProjectFsService, getLiveSessionById } from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import type { EnvironmentCapability } from '@moonshot-ai/agent-core-v2/environment/environment';
-import { createGitRepository, createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { sendMappedError } from '../src/routes/fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -325,21 +325,20 @@ describe('server-v2 /api/v1 fs routes', () => {
       },
     });
     try {
-      const created = await fetch(`${base}/api/v1/sessions`, {
-        method: 'POST',
-        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
-        body: JSON.stringify({ metadata: { cwd: work as string }, environment_id: 'remote-session', environment_cwd: remote }),
-      } as never);
-      const session = (await created.json()) as Envelope<{ id: string }>;
-      expect(session.code).toBe(0);
-      const body = await postFs<{ content: string }>(session.data.id, 'read', { path: 'selected.txt' });
+      const handle = await (server as RunningServer).core.accessor.get(ISessionManager).create({
+        workDir: work as string,
+        environmentId: 'remote-session',
+        environmentCwd: remote,
+      });
+      const sessionId = handle.accessor.get(ISessionContext).sessionId;
+      const body = await postFs<{ content: string }>(sessionId, 'read', { path: 'selected.txt' });
       expect(body.code).toBe(0);
       expect(body.data.content).toBe('remote');
-      const download = await fetch(`${base}/api/v1/sessions/${session.data.id}/fs/selected.txt:download`, {
+      const download = await fetch(`${base}/api/v1/sessions/${sessionId}/fs/selected.txt:download`, {
         headers: authHeaders(server as RunningServer),
       } as never);
       expect(await download.text()).toBe('remote');
-      const opened = await postFs<null>(session.data.id, 'reveal', { path: 'selected.txt' });
+      const opened = await postFs<null>(sessionId, 'reveal', { path: 'selected.txt' });
       expect(opened.code).not.toBe(0);
     } finally {
       await provider.dispose();
@@ -842,7 +841,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       const pinned = (await (await fetch(`${base}/api/v1/sessions`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ workspace_id: workspaceId, environment_id: 'local', environment_cwd: worktree }),
+        body: JSON.stringify({ workspace_id: workspaceId, workspace_root: worktree }),
       } as never)).json()) as Envelope<{ id: string }>;
       expect(pinned.code).toBe(0);
       const id = pinned.data.id;
@@ -900,23 +899,35 @@ describe('server-v2 /api/v1 fs routes', () => {
       const workspaceId = first.data.workspace_id;
       expect((await post(`/workspaces/${workspaceId}`, { additional_dirs: [shared] }, 'PATCH')).code).toBe(0);
       expect((await post(`/workspaces/${workspaceId}/trust`, {})).code).toBe(0);
-      const rulesOf = async (body: Record<string, unknown>) => {
-        const created = await post<{ id: string }>('/sessions', { workspace_id: workspaceId, ...body });
-        expect(created.code).toBe(0);
-        const rules = getLiveSessionById((server as RunningServer).core.accessor, created.data.id)!
+      const rulesOf = async (id: string) => {
+        const rules = getLiveSessionById((server as RunningServer).core.accessor, id)!
           .accessor.get(IProjectPermissionRulesService);
         await rules.ready;
         return rules;
       };
+      const createInWorkspace = async (body: Record<string, unknown>) => {
+        const created = await post<{ id: string }>('/sessions', { workspace_id: workspaceId, ...body });
+        expect(created.code).toBe(0);
+        return created.data.id;
+      };
+      const createPinned = async (pinnedDir: string) => {
+        const handle = await (server as RunningServer).core.accessor.get(ISessionManager).create({
+          workspaceId,
+          workDir: main,
+          environmentId: 'local',
+          environmentCwd: pinnedDir,
+        });
+        return handle.accessor.get(ISessionContext).sessionId;
+      };
 
-      expect((await rulesOf({})).rules.map((rule) => rule.pattern)).toEqual(['Bash(main)']);
+      expect((await rulesOf(await createInWorkspace({}))).rules.map((rule) => rule.pattern)).toEqual(['Bash(main)']);
       expect(
-        (await rulesOf({ environment_id: 'local', environment_cwd: worktree })).rules.map((rule) => rule.pattern),
+        (await rulesOf(await createInWorkspace({ workspace_root: worktree }))).rules.map((rule) => rule.pattern),
       ).toEqual(['Bash(worktree)']);
       expect(
-        (await rulesOf({ environment_id: 'local', environment_cwd: other })).rules.map((rule) => rule.pattern),
+        (await rulesOf(await createPinned(other))).rules.map((rule) => rule.pattern),
       ).toEqual(['Bash(other)']);
-      const sharedRules = await rulesOf({ environment_id: 'local', environment_cwd: shared });
+      const sharedRules = await rulesOf(await createPinned(shared));
       expect(sharedRules.rules.map((rule) => rule.pattern)).toEqual(['Bash(other)']);
 
       await sharedRules.appendRules([{ decision: 'allow', scope: 'project', pattern: 'Read' }]);
@@ -927,7 +938,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       const worktreeProject = await post<{ id: string }>('/workspaces', { root: worktree });
       expect((await post(`/workspaces/${worktreeProject.data.id}/trust`, {})).code).toBe(0);
       expect(
-        (await rulesOf({ workspace_id: worktreeProject.data.id, environment_id: 'local', environment_cwd: main })).rules
+        (await rulesOf(await createInWorkspace({ workspace_id: worktreeProject.data.id, workspace_root: main }))).rules
           .map((rule) => rule.pattern),
       ).toEqual(['Bash(main)']);
     } finally {
@@ -996,6 +1007,47 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(read.data.content).toBe('through-link');
     } finally {
       await rm(link, { force: true });
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('serves a workspace whose root is spelled with 8.3 short names and keeps escapes closed', async () => {
+    const root = shortPathOf(work!);
+    const outside = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-outside-'));
+    try {
+      await writeFile(join(work!, 'a.txt'), 'hello');
+      await writeFile(join(outside, 'secret.txt'), 'top-secret');
+      await symlink(outside, join(work!, 'docs'), 'junction');
+      const id = await createWorkspaceSession(root, []);
+
+      const relative = await postFs<{ content: string }>(id, 'read', { path: 'a.txt' });
+      expect(relative.code).toBe(0);
+      expect(relative.data.content).toBe('hello');
+      const absolute = await postFs<{ content: string }>(id, 'read', { path: join(root, 'a.txt') });
+      expect(absolute.code).toBe(0);
+      expect(absolute.data.content).toBe('hello');
+      const made = await postFs<FsEntryWire>(id, 'mkdir', { path: 'made' });
+      expect(made.code).toBe(0);
+      expect(made.data.kind).toBe('directory');
+      expect((await stat(join(work!, 'made'))).isDirectory()).toBe(true);
+      const listed = await postFs<{ items: FsEntryWire[] }>(id, 'list', {});
+      expect(listed.code).toBe(0);
+      expect(listed.data.items.map((item) => item.name).toSorted()).toEqual(['a.txt', 'docs', 'made']);
+      const download = await fetch(`${base}/api/v1/sessions/${id}/fs/a.txt:download`, {
+        headers: authHeaders(server as RunningServer),
+      } as never);
+      expect(download.status).toBe(200);
+      expect(await download.text()).toBe('hello');
+
+      expect((await postFs<null>(id, 'read', { path: join(outside, 'secret.txt') })).code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect((await postFs<null>(id, 'read', { path: 'docs/secret.txt' })).code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect((await postFs<null>(id, 'mkdir', { path: 'docs/not-created' })).code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      const escapedDownload = await fetch(`${base}/api/v1/sessions/${id}/fs/docs/secret.txt:download`, {
+        headers: authHeaders(server as RunningServer),
+      } as never);
+      expect(((await escapedDownload.json()) as Envelope<null>).code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect(await readdir(outside)).toEqual(['secret.txt']);
+    } finally {
+      await removeDirectory(outside);
     }
   });
 
@@ -1533,6 +1585,44 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(item.score).toBeLessThanOrEqual(1);
       expect(Array.isArray(item.match_positions)).toBe(true);
     }
+  });
+
+  it('workspace fs:suggest matches mixed-case queries and ranks exact-case matches first within the same tier', async () => {
+    for (const name of [
+      'addUser.ts',
+      'AddUserService.java',
+      'UserController.java',
+      'UserAccount.ts',
+      'userAccountHelper.ts',
+    ]) {
+      await writeFile(join(work!, name), '');
+    }
+
+    const add = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
+      workspace: work,
+      query: 'Add',
+    });
+    expect(add.code).toBe(0);
+    const addPaths = add.data.items.map((item) => item.path);
+    expect(addPaths).toContain('addUser.ts');
+    expect(addPaths).toContain('AddUserService.java');
+    expect(addPaths.indexOf('AddUserService.java')).toBeLessThan(addPaths.indexOf('addUser.ts'));
+
+    const upper = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
+      workspace: work,
+      query: 'User',
+    });
+    const upperPaths = upper.data.items.map((item) => item.path);
+    expect(upperPaths).toContain('UserAccount.ts');
+    expect(upperPaths).toContain('userAccountHelper.ts');
+    expect(upperPaths.indexOf('UserAccount.ts')).toBeLessThan(upperPaths.indexOf('userAccountHelper.ts'));
+
+    const lower = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
+      workspace: work,
+      query: 'user',
+    });
+    const lowerPaths = lower.data.items.map((item) => item.path);
+    expect(lowerPaths.indexOf('userAccountHelper.ts')).toBeLessThan(lowerPaths.indexOf('UserAccount.ts'));
   });
 
   it('workspace fs:suggest returns an empty list when a path-form query has no match', async () => {

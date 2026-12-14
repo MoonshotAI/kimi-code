@@ -21,6 +21,7 @@ export {
   type StartKapOptions,
 } from '#/kap/harness';
 export { verifyKapInvariants, type VerifyKapInvariantsOptions } from '#/kap/invariants';
+export * from '#/kap/long-session';
 export { KapProcess, type KapStopMode, type StartKapProcessOptions } from '#/kap/process';
 export {
   dropFrames,

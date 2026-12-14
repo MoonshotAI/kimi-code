@@ -304,7 +304,7 @@ onUnmounted(hideHover);
         <span class="wsb-foot-label">{{ t('worktreeCreate.branch.useRemote') }}</span>
         <Switch
           :model-value="view.useRemote"
-          :size="isMobile ? 'lg' : 'md'"
+          :size="isMobile ? 'lg' : 'sm'"
           :label="t('worktreeCreate.branch.useRemote')"
           @update:model-value="setUseRemote"
         />

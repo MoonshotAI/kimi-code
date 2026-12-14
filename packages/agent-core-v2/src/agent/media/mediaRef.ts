@@ -76,16 +76,24 @@ export function mediaKindOfPart(part: ContentPart): 'image' | 'video' | 'audio' 
 
 const KIMI_FILE_SCHEME = 'kimi-file://';
 
+export type MediaDeliveryBudget = 'read';
+
 export interface DaemonFileRef {
   readonly fileId: string;
+  readonly budget?: MediaDeliveryBudget;
 }
 
 export function isDaemonFileUrl(url: string): boolean {
   return url.startsWith(KIMI_FILE_SCHEME);
 }
 
-export function buildDaemonFileUrl(fileId: string): string {
-  return `${KIMI_FILE_SCHEME}${fileId}`;
+export function buildDaemonFileUrl(
+  fileId: string,
+  options?: { readonly budget?: MediaDeliveryBudget },
+): string {
+  return options?.budget === undefined
+    ? `${KIMI_FILE_SCHEME}${fileId}`
+    : `${KIMI_FILE_SCHEME}${fileId}?budget=${options.budget}`;
 }
 
 export function parseDaemonFileUrl(url: string): DaemonFileRef | undefined {
@@ -93,7 +101,10 @@ export function parseDaemonFileUrl(url: string): DaemonFileRef | undefined {
   const rest = url.slice(KIMI_FILE_SCHEME.length);
   const queryAt = rest.indexOf('?');
   const fileId = queryAt === -1 ? rest : rest.slice(0, queryAt);
-  return fileId.length > 0 ? { fileId } : undefined;
+  if (fileId.length === 0) return undefined;
+  if (queryAt === -1) return { fileId };
+  const budget = new URLSearchParams(rest.slice(queryAt + 1)).get('budget');
+  return budget === 'read' ? { fileId, budget } : { fileId };
 }
 
 export function daemonFileRefFromPart(

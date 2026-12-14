@@ -1,27 +1,21 @@
-import { z } from 'zod';
-
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
-export const managedProviderStatusSchema = z.enum([
-  'authenticated',
-  'expired',
-  'revoked',
-  'unauthenticated',
-]);
-export type ManagedProviderStatus = z.infer<typeof managedProviderStatusSchema>;
+export type ManagedProviderStatus =
+  | 'authenticated'
+  | 'expired'
+  | 'revoked'
+  | 'unauthenticated';
 
-export const managedProviderSummarySchema = z.object({
-  name: z.string().min(1),
-  status: managedProviderStatusSchema,
-});
-export type ManagedProviderSummary = z.infer<typeof managedProviderSummarySchema>;
+export interface ManagedProviderSummary {
+  name: string;
+  status: ManagedProviderStatus;
+}
 
-export const authSummarySchema = z.object({
-  models_ready: z.boolean(),
-  providers_count: z.number().int().nonnegative(),
-  managed_provider: managedProviderSummarySchema.nullable(),
-});
-export type AuthSummary = z.infer<typeof authSummarySchema>;
+export interface AuthSummary {
+  models_ready: boolean;
+  providers_count: number;
+  managed_provider: ManagedProviderSummary | null;
+}
 
 export interface IAuthLegacyService {
   readonly _serviceBrand: undefined;

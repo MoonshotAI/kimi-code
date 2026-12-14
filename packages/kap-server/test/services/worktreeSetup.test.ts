@@ -318,6 +318,30 @@ describe('worktree setup engine', () => {
     await writeFile(join(root, 'untracked.txt'), 'x\n');
     gitOutput(root, 'checkout', '-q', '--detach');
     expect((await listLocalBranches(root)).headBranch).toBeUndefined();
+    expect((await listLocalBranches(root)).unavailableReason).toBeUndefined();
     expect(await isDirty(root)).toBe(true);
+  });
+
+  it('classifies empty repositories and git failures with enum reasons only', async () => {
+    const empty = join(scratch, 'empty-secret-repo');
+    await mkdir(empty, { recursive: true });
+    gitOutput(empty, 'init', '-q', '-b', 'main');
+    expect(await listLocalBranches(empty)).toEqual({
+      headBranch: 'main',
+      remotes: [],
+      branches: [],
+      unavailableReason: 'empty_repo',
+    });
+
+    const corrupt = await createRepo('corrupt-secret-repo');
+    await writeFile(
+      join(corrupt, '.git', 'refs', 'heads', 'secret-topic'),
+      '1111111111111111111111111111111111111111\n',
+    );
+    const failed = await listLocalBranches(corrupt);
+    expect(failed.branches).toEqual([]);
+    expect(failed.unavailableReason).toBe('git_check_failed');
+    expect(JSON.stringify(failed)).not.toContain('secret-topic');
+    expect(JSON.stringify(failed)).not.toContain(scratch);
   });
 });

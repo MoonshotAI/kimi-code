@@ -19,12 +19,12 @@ scenario(
     await product.expectReply('The docs have two pages about it.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
-    expect(requests[0]?.tools).toContain('mcp__docs__search');
-    expect(requests.map((request) => request.tools)).toEqual(requests.map(() => requests[0]?.tools));
-    expect(requests[2]?.texts('tool').join('\n')).toContain('found 2 pages');
+    expect(requests, '前提：断线重连并搜索共三次主通道请求').toHaveLength(3);
+    expect(requests[0]?.tools, '断线前，模型已能使用 MCP 搜索工具').toContain('mcp__docs__search');
+    expect(requests.map((request) => request.tools), 'MCP 服务断线重连不改工具列表').toEqual(requests.map(() => requests[0]?.tools));
+    expect(requests[2]?.texts('tool').join('\n'), '重连后，模型收到 MCP 搜索找到两页的结果').toContain('found 2 pages');
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.map((entry) => entry.baseline)).toEqual([undefined, main[0]?.request, main[1]?.request]);
-    expect(main.every((entry) => entry.break === undefined)).toBe(true);
+    expect(main.map((entry) => entry.baseline), 'MCP 重连后，主通道逐次接续缓存前缀').toEqual([undefined, main[0]?.request, main[1]?.request]);
+    expect(main.every((entry) => entry.break === undefined), 'MCP 服务断线重连没有打断提示词缓存').toBe(true);
   },
 );

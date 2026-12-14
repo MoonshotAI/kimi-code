@@ -1,4 +1,5 @@
 import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
@@ -6,20 +7,22 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFil
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import type { Readable } from 'node:stream';
+import { PassThrough, type Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { crc32, inflateSync } from 'node:zlib';
 
+import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createVitest, type TestProject } from 'vitest/node';
 
-import { WaitTimeoutError } from '#/errors';
+import { TestkitError, WaitTimeoutError } from '#/errors';
 import { startBrowserSite } from '#/fixtures/browser-site';
-import { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
+import { CLI_BUILD_ENV, CLI_ENTRY_ENV, installedKimiCliEntry, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { expectGolden, jsonDifferences, REFRESH_ENV, stableJson } from '#/fixtures/golden';
 import { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES } from '#/fixtures/env';
@@ -32,20 +35,33 @@ import {
   runGit,
   startHangingGitRemote,
 } from '#/fixtures/git';
-import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, removeDirectory, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
+import {
+  createTestHome,
+  osHomeEnv,
+  PRODUCT_RECORD_MAX_BYTES,
+  productRecords,
+  removeDirectory,
+  shortPathOf,
+  UNUSUAL_PATH_PART,
+  type TestHome,
+} from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
+import { FAKE_MCP_OAUTH_APPROVE } from '#/fixtures/mcp-oauth';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
+import { childProcessTree, listProcesses, processesLeftBehind, processTree, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { systemBrowserEnv } from '#/fixtures/system-browser';
+import { TIMEOUTS } from '#/fixtures/timeouts';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
+import { warmModuleGraph } from '#/vitest/global-setup';
 import { useKimiServices } from '#/vitest/index';
 import { holdTimeout, nextTimeout } from '#/vitest/timers';
 
@@ -415,6 +431,36 @@ describe('child process environment', () => {
       restore();
     }
   });
+
+  it('runs an installed CLI package from outside the repository when its entry is given', async () => {
+    const installed = await mkdtemp(join(tmpdir(), 'testkit-installed-cli-'));
+    onTestFinished(() => rm(installed, { recursive: true, force: true }));
+    const entry = join(installed, 'main.mjs');
+    await writeFile(entry, '');
+    expect(installedKimiCliEntry({})).toBeUndefined();
+    expect(installedKimiCliEntry({ [CLI_ENTRY_ENV]: '' })).toBeUndefined();
+    expect(installedKimiCliEntry({ [CLI_ENTRY_ENV]: entry, [CLI_BUILD_ENV]: '' })).toBe(entry);
+    const restore = isolateProcessEnv({ set: { [CLI_ENTRY_ENV]: entry } });
+    try {
+      expect(kimiCliCommand()).toEqual({ entry, env: { NODE_PATH: '' } });
+      expect(kimiCliCommand('source')).toMatchObject({ entry: repoPath('apps', 'kimi-code', 'src', 'main.ts') });
+      expect(kimiCliCommand('dist')).toEqual({ entry: repoPath('apps', 'kimi-code', 'dist', 'main.mjs') });
+    } finally {
+      restore();
+    }
+  });
+
+  it('refuses an installed CLI entry that would test something else than the installed package', async () => {
+    const installed = await mkdtemp(join(tmpdir(), 'testkit-installed-cli-'));
+    onTestFinished(() => rm(installed, { recursive: true, force: true }));
+    const entry = join(installed, 'main.mjs');
+    await writeFile(entry, '');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: entry, [CLI_BUILD_ENV]: 'dist' })).toThrow(`Set ${CLI_ENTRY_ENV} or ${CLI_BUILD_ENV}, not both`);
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: 'dist/main.mjs' })).toThrow('must be an absolute path');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: join(installed, 'missing.mjs') })).toThrow('which does not exist');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: repoPath('apps', 'kimi-code', 'package.json') })).toThrow('points inside the repository');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: repoPath() })).toThrow('points inside the repository');
+  });
 });
 
 describe('killProcessTree', () => {
@@ -447,6 +493,95 @@ describe('killProcessTree', () => {
   }, 15_000);
 });
 
+function groupedEntry(pid: number, parent: number, group: number, started: string): ProcessEntry {
+  return { pid, parent, group, started, command: `process ${pid}` };
+}
+
+describe('process tree', () => {
+  it('lists this test process under its parent', async () => {
+    const self = (await listProcesses()).find((entry) => entry.pid === process.pid);
+    expect(self).toMatchObject({ parent: process.ppid });
+    expect(self?.command).not.toBe('');
+  });
+
+  it('takes the tree of a process only when this test process started it, and says so when it did not', async () => {
+    await expect(childProcessTree(process.ppid)).rejects.toThrow(`Process ${process.ppid} is not a child of this test process`);
+    expect(await childProcessTree(undefined)).toEqual([]);
+  });
+
+  it('follows children from a root and leaves out unrelated processes and self-parented entries', () => {
+    const entry = (pid: number, parent: number, started: string): ProcessEntry => ({ pid, parent, started, command: `process ${pid}` });
+    const table = [entry(0, 0, '0'), entry(10, 1, '100'), entry(11, 10, '110'), entry(12, 11, '120'), entry(20, 1, '105'), entry(21, 20, '106')];
+    expect(processTree(10, table).map((found) => found.pid)).toEqual([10, 11, 12]);
+    expect(processTree(30, table)).toEqual([]);
+  });
+
+  it('keeps following a process found in an earlier listing after the process that started it exits', () => {
+    const self = groupedEntry(process.pid, process.ppid, 1, '1');
+    const shell = groupedEntry(600, 500, 600, '20');
+    const background = groupedEntry(601, 600, 601, '30');
+    const follow = trackProcesses([groupedEntry(500, process.pid, 500, '10'), shell]);
+    expect(follow([self, shell, background]).map((found) => found.pid)).toEqual([600, 601]);
+    expect(follow([self, { ...background, parent: 1 }]).map((found) => found.pid)).toEqual([601]);
+  });
+
+  it('counts a process group only while a process it already knew is in it, and never the group of this test process', () => {
+    const self = groupedEntry(process.pid, process.ppid, 1, '1');
+    const shell = groupedEntry(600, 500, 600, '20');
+    const joined = groupedEntry(602, 1, 600, '40');
+    expect(trackProcesses([shell])([self, shell, joined]).map((found) => found.pid)).toEqual([600, 602]);
+    expect(trackProcesses([shell])([self, groupedEntry(600, 1, 600, '90'), groupedEntry(603, 600, 600, '95')])).toEqual([]);
+    const started = groupedEntry(701, process.pid, 1, '6');
+    expect(trackProcesses([started])([self, groupedEntry(700, process.ppid, 1, '5'), started]).map((found) => found.pid)).toEqual([701]);
+  });
+
+  it('passes over a process that exits while it is being stopped, and lists the ones it could not stop', async () => {
+    const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60_000)'], { stdio: 'ignore' });
+    try {
+      const tree = await childProcessTree(sleeper.pid);
+      const kill = vi.spyOn(process, 'kill');
+      try {
+        kill.mockImplementation(() => {
+          throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+        });
+        await expect(stopProcesses(tree)).resolves.toBeUndefined();
+        kill.mockImplementation(() => {
+          throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+        });
+        await expect(stopProcesses(tree)).rejects.toThrow(`Could not stop 1 process(es):\n- pid ${sleeper.pid} (parent ${process.pid}`);
+      } finally {
+        kill.mockRestore();
+      }
+    } finally {
+      sleeper.kill('SIGKILL');
+    }
+  });
+
+  it('reports a process that outlived the process that started it, until it is stopped', async () => {
+    const leftoverCode = "process.stdout.write(String(process.pid) + '\\n'); setInterval(() => {}, 60_000)";
+    const parentCode = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(leftoverCode)}], { stdio: ['ignore', 1, 2], detached: process.platform === 'win32' }); setInterval(() => {}, 60_000)`;
+    const parent = spawn(process.execPath, ['-e', parentCode], { detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'inherit'] });
+    let leftoverPid: number | undefined;
+    try {
+      const [data] = await once(parent.stdout.setEncoding('utf8'), 'data', { signal: AbortSignal.timeout(5_000) });
+      leftoverPid = Number(String(data).trim());
+      const tree = await childProcessTree(parent.pid);
+      expect(tree.map((found) => found.pid)).toEqual([parent.pid, leftoverPid]);
+      const exited = once(parent, 'exit', { signal: AbortSignal.timeout(5_000) });
+      process.kill(parent.pid!, 'SIGKILL');
+      await exited;
+      const left = await processesLeftBehind(tree, { timeoutMs: 1_000 });
+      expect(left.map((found) => found.pid)).toEqual([leftoverPid]);
+      await stopProcesses(left);
+      expect(await processesLeftBehind(tree, { timeoutMs: TIMEOUTS.wait })).toEqual([]);
+      leftoverPid = undefined;
+    } finally {
+      if (leftoverPid !== undefined && leftoverPid > 1) killProcessTree(leftoverPid);
+      if (parent.pid !== undefined && parent.exitCode === null && parent.signalCode === null) killProcessTree(parent.pid);
+    }
+  }, 30_000);
+});
+
 describe('nodeShellCommand', () => {
   it('runs the source unchanged through the platform shell, escapes and shell metacharacters included', () => {
     const source = 'process.stdout.write(JSON.stringify(["a\\nb", "say \\"hi\\"", "50% & $HOME > `x` | %PATH%"]))';
@@ -474,13 +609,15 @@ describe('powerShellBrowserStandIn', () => {
 });
 
 describe('testEnv', () => {
-  it('drops KIMI_ variables, vendor keys and proxies, then applies the test defaults', () => {
+  it('drops KIMI_ variables, vendor keys, GitHub tokens and proxies, then applies the test defaults', () => {
     const env = testEnv({
       base: {
         PATH: '/usr/bin',
         KIMI_CODE_EXPERIMENTAL_FLAG: '1',
         KIMI_MODEL_NAME: 'real',
         OPENAI_API_KEY: 'sk-real',
+        GH_TOKEN: 'YOUR_GITHUB_TOKEN',
+        GITHUB_TOKEN: 'YOUR_GITHUB_TOKEN',
         HTTPS_PROXY: 'http://proxy.example.test',
       },
     });
@@ -646,6 +783,20 @@ describe('useIsolatedTestProcess', () => {
     expect(realpathSync.native(temp)).toBe(temp);
   });
 
+  it.runIf(process.platform === 'win32')('spells a folder named with spaces, %TEMP% and non-ASCII characters in 8.3 form that opens the same folder', async () => {
+    const folder = await mkdtemp(join(tmpdir(), `long folder %TEMP%${UNUSUAL_PATH_PART}-`));
+    await writeFile(join(folder, 'probe.txt'), 'same folder');
+    const shortPath = shortPathOf(folder);
+    expect(basename(shortPath)).toMatch(/~\d/);
+    expect(shortPath.includes(UNUSUAL_PATH_PART)).toBe(false);
+    expect(realpathSync.native(shortPath)).toBe(folder);
+    expect(await readFile(join(shortPath, 'probe.txt'), 'utf8')).toBe('same folder');
+  });
+
+  it.runIf(process.platform !== 'win32')('refuses to give an 8.3 short name off Windows', () => {
+    expect(() => shortPathOf(tmpdir())).toThrow(TestkitError);
+  });
+
   it('names every test home with a space and a non-ASCII character, also outside the preset temp folder', async () => {
     expect(UNUSUAL_PATH_PART).toContain(' ');
     expect(UNUSUAL_PATH_PART).toMatch(/[^\x00-\x7f]/);
@@ -667,6 +818,21 @@ describe('useIsolatedTestProcess', () => {
     } finally {
       await rm(systemTemp, { recursive: true, force: true });
     }
+  });
+
+  it('fails a test that passes only on a retry and keeps a first-attempt pass green', async () => {
+    const { code, report, stderr } = await runFixtureFile('retry-guard.test.ts');
+    expect(code, stderr).toBe(1);
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      {
+        status: 'failed',
+        failureMessages: [
+          expect.stringContaining('expected 1 to be 2'),
+          expect.stringContaining('"fails on the first attempt and passes on the retry" failed and then passed on retry, so it is flaky'),
+        ],
+      },
+      { status: 'passed' },
+    ]);
   });
 
   it('keeps a Unix socket in a folder made in the temp folder under the 104-byte macOS path limit', async () => {
@@ -726,6 +892,64 @@ describe('useIsolatedTestProcess stubs', () => {
       expect(process.env['HOME']).toBe(isolatedHome);
       expect('testkitStubProbe' in globalThis).toBe(false);
       expect(globalThis.fetch).toBe(nativeFetch);
+    });
+  });
+});
+
+describe('warmModuleGraph', () => {
+  const virtualData = {
+    name: 'warm-module-graph-virtual-data',
+    resolveId: (id: string) => (id === 'virtual:warm-data' ? '\0virtual:warm-data' : undefined),
+    load: (id: string) => (id === '\0virtual:warm-data' ? 'export default 3;\n' : undefined),
+  };
+
+  async function vitestProject(files: Record<string, string>): Promise<TestProject> {
+    const root = realpathSync.native(await mkdtemp(join(tmpdir(), 'warm-module-graph-')));
+    for (const [name, source] of Object.entries(files)) await writeFile(join(root, name), source);
+    const output = new PassThrough().resume();
+    const vitest = await createVitest('test', { root, config: false, watch: false }, { logLevel: 'silent', plugins: [virtualData] }, { stdout: output, stderr: output });
+    onTestFinished(() => vitest.close());
+    const [project] = vitest.projects;
+    if (project === undefined) throw new Error('Vitest created no project for the test root.');
+    return project;
+  }
+
+  function transformedModules(project: TestProject, environment: string): string[] {
+    const modules = [...(project.vite.environments[environment]?.moduleGraph.idToModuleMap.values() ?? [])];
+    return modules.filter((module) => module.transformResult !== null).map((module) => basename(module.id ?? '')).toSorted();
+  }
+
+  it('transforms every module the entries reach, statically or dynamically, without running any of them', async () => {
+    const project = await vitestProject({
+      'entry.ts': "import { shared } from './shared';\nimport data from 'virtual:warm-data';\nexport const load = () => import('./lazy');\nexport const total = shared + data;\n",
+      'shared.ts': "(globalThis as Record<string, unknown>)['warmModuleGraphRan'] = true;\nexport const shared = 1;\n",
+      'lazy.ts': 'export const lazy = 2;\n',
+      'unused.ts': 'export const unused = 4;\n',
+    });
+
+    await warmModuleGraph(project, ['/entry.ts']);
+
+    expect(transformedModules(project, 'ssr')).toEqual(['\0virtual:warm-data', 'entry.ts', 'lazy.ts', 'shared.ts']);
+    expect(transformedModules(project, 'client')).toEqual(['\0virtual:warm-data', 'entry.ts', 'lazy.ts', 'shared.ts']);
+    expect('warmModuleGraphRan' in globalThis).toBe(false);
+  });
+
+  it('skips a reached module that does not transform, but fails with Vite\'s own error for an entry that does not', async () => {
+    const project = await vitestProject({
+      'entry.ts': "import { broken } from './broken';\nexport const value = broken;\n",
+      'broken.ts': 'export const broken = ;\n',
+    });
+
+    await warmModuleGraph(project, ['/entry.ts']);
+
+    expect(transformedModules(project, 'ssr')).toEqual(['entry.ts']);
+    await expect(warmModuleGraph(project, ['/broken.ts'])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Vite could not transform \/broken\.ts in the (ssr|client) environment of project /),
+      cause: expect.objectContaining({ message: expect.stringContaining('broken.ts') }),
+    });
+    await expect(warmModuleGraph(project, ['/missing.ts'])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Vite could not transform \/missing\.ts in the (ssr|client) environment of project /),
+      cause: expect.objectContaining({ message: expect.stringContaining('missing.ts') }),
     });
   });
 });
@@ -1598,7 +1822,144 @@ describe('fake MCP server', () => {
       await server.close();
     }
   });
+
+  it('asks for OAuth the way a real MCP server does and serves its tools only with the token issued after the user approves', async () => {
+    const server = await startFakeMcpHttpServer({ name: 'tracker', tools: [{ name: 'ping', reply: 'pong' }], oauth: true });
+    try {
+      const refused = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' });
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get('www-authenticate')).toBe(`Bearer error="invalid_token", resource_metadata="${server.origin}/.well-known/oauth-protected-resource/mcp"`);
+
+      const client = memoryOAuthClient('http://127.0.0.1:9/callback');
+      expect(await auth(client.provider, { serverUrl: server.url })).toBe('REDIRECT');
+      const page = await fetch(client.authorizationUrl());
+      const html = await page.text();
+      expect(html).toContain('<title>Authorize tracker</title>');
+      expect(html).toContain(`<button type="submit">${FAKE_MCP_OAUTH_APPROVE}</button>`);
+      const approval = await fetch(new URL(/action="([^"]+)"/.exec(html)![1]!, server.origin), { method: 'POST', body: new URLSearchParams({ request: /name="request" value="([^"]+)"/.exec(html)![1]! }), redirect: 'manual' });
+      expect(approval.status).toBe(302);
+      const callback = new URL(approval.headers.get('location')!);
+      expect(`${callback.origin}${callback.pathname}`).toBe('http://127.0.0.1:9/callback');
+      expect(callback.searchParams.get('state')).toBe(client.provider.state?.());
+      const code = callback.searchParams.get('code')!;
+
+      const wrongVerifier = await fetch(`${server.origin}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: 'not-the-verifier', client_id: client.clientId(), redirect_uri: 'http://127.0.0.1:9/callback' }) });
+      expect(wrongVerifier.status).toBe(400);
+      expect(await auth(client.provider, { serverUrl: server.url, authorizationCode: code })).toBe('AUTHORIZED');
+      await expect(auth(client.provider, { serverUrl: server.url, authorizationCode: code })).rejects.toThrow(/already used/);
+      expect(server.oauth).toMatchObject({ registrations: 1, approvals: 1 });
+      expect(server.oauth?.issuedTokens).toEqual([client.accessToken()]);
+
+      await expect(connectHttp(server.url, 'made-up-token')).rejects.toMatchObject({ code: 401 });
+      const connected = await connectHttp(server.url, client.accessToken());
+      try {
+        expect(await connected.callTool({ name: 'ping', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'pong' }] });
+      } finally {
+        await connected.close();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses an authorization request from an unregistered client or for an unregistered redirect URI', async () => {
+    const server = await startFakeMcpHttpServer({ tools: [], oauth: true });
+    try {
+      const unknown = await fetch(`${server.origin}/oauth/authorize?response_type=code&client_id=nobody&redirect_uri=http%3A%2F%2F127.0.0.1%3A9%2Fcallback&code_challenge=x&code_challenge_method=S256`);
+      expect(unknown.status).toBe(400);
+      expect(await unknown.text()).toContain('unknown client_id');
+      const registered = (await (await fetch(`${server.origin}/oauth/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:9/callback'] }) })).json()) as { client_id: string };
+      const elsewhere = await fetch(`${server.origin}/oauth/authorize?response_type=code&client_id=${registered.client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8%2Fcallback&code_challenge=x&code_challenge_method=S256`);
+      expect(elsewhere.status).toBe(400);
+      expect(await elsewhere.text()).toContain('was not registered');
+      await expect(startFakeMcpHttpServer({ tools: [], oauth: true, bearerToken: 'fixed' })).rejects.toThrow(/either a fixed bearerToken or oauth/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses requests that leave out the resource indicator or carry a malformed PKCE verifier, as the MCP authorization spec requires', async () => {
+    const server = await startFakeMcpHttpServer({ tools: [], oauth: true });
+    const redirectUri = 'http://127.0.0.1:9/callback';
+    try {
+      const { client_id: clientId } = (await (await fetch(`${server.origin}/oauth/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: [redirectUri] }) })).json()) as { client_id: string };
+      const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
+      const authorize = (query: Record<string, string>) =>
+        fetch(`${server.origin}/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirectUri, code_challenge_method: 'S256', ...query }).toString()}`);
+      const codeFor = async (challenge: string) => {
+        const html = await (await authorize({ code_challenge: challenge, resource: server.url })).text();
+        const approval = await fetch(`${server.origin}/oauth/approve`, { method: 'POST', body: new URLSearchParams({ request: /name="request" value="([^"]+)"/.exec(html)![1]! }), redirect: 'manual' });
+        return new URL(approval.headers.get('location')!).searchParams.get('code')!;
+      };
+      const exchange = (form: Record<string, string>) => fetch(`${server.origin}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, redirect_uri: redirectUri, ...form }) });
+      const verifier = 'a'.repeat(43);
+
+      const withoutResource = await authorize({ code_challenge: challengeOf(verifier) });
+      expect(withoutResource.status).toBe(400);
+      expect(await withoutResource.text()).toContain('resource');
+      const otherResource = await authorize({ code_challenge: challengeOf(verifier), resource: `${server.origin}/other` });
+      expect(otherResource.status).toBe(400);
+      const malformedChallenge = await authorize({ code_challenge: 'x', resource: server.url });
+      expect(malformedChallenge.status).toBe(400);
+      expect(await malformedChallenge.text()).toContain('code_challenge');
+
+      const missingVerifier = await exchange({ code: await codeFor(challengeOf('')), resource: server.url });
+      expect(missingVerifier.status).toBe(400);
+      const shortVerifier = await exchange({ code: await codeFor(challengeOf('abc')), code_verifier: 'abc', resource: server.url });
+      expect(shortVerifier.status).toBe(400);
+      expect(await shortVerifier.json()).toMatchObject({ error: 'invalid_grant' });
+      const tokenWithoutResource = await exchange({ code: await codeFor(challengeOf(verifier)), code_verifier: verifier });
+      expect(tokenWithoutResource.status).toBe(400);
+      expect(await exchange({ code: await codeFor(challengeOf(verifier)), code_verifier: verifier, resource: server.url })).toMatchObject({ status: 200 });
+      expect(server.oauth?.issuedTokens).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
 });
+
+interface MemoryOAuthClient {
+  readonly provider: OAuthClientProvider;
+  authorizationUrl(): URL;
+  clientId(): string;
+  accessToken(): string;
+}
+
+function memoryOAuthClient(redirectUrl: string): MemoryOAuthClient {
+  let client: Awaited<ReturnType<OAuthClientProvider['clientInformation']>>;
+  let tokens: Awaited<ReturnType<OAuthClientProvider['tokens']>>;
+  let verifier = '';
+  let authorizationUrl: URL | undefined;
+  const state = 'state-from-the-client';
+  return {
+    provider: {
+      redirectUrl,
+      clientMetadata: { redirect_uris: [redirectUrl], token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], response_types: ['code'], client_name: 'Testkit' },
+      state: () => state,
+      clientInformation: () => client,
+      saveClientInformation: (information) => {
+        client = information;
+      },
+      tokens: () => tokens,
+      saveTokens: (saved) => {
+        tokens = saved;
+      },
+      redirectToAuthorization: (url) => {
+        authorizationUrl = url;
+      },
+      saveCodeVerifier: (saved) => {
+        verifier = saved;
+      },
+      codeVerifier: () => verifier,
+    },
+    authorizationUrl: () => {
+      if (authorizationUrl === undefined) throw new Error('The client was never sent to the authorization page.');
+      return authorizationUrl;
+    },
+    clientId: () => client?.client_id ?? '',
+    accessToken: () => tokens?.access_token ?? '',
+  };
+}
 
 function stdioParams(entry: McpServerEntry): { command: string; args: string[] } {
   return { command: entry.command, args: [...entry.args] };
