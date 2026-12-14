@@ -167,7 +167,7 @@ watch(showMenu, async (visible) => {
       @mousedown.prevent
       @click="clear"
     >
-      <Icon name="close" size="sm" />
+      <span class="ext-search__clear-badge"><Icon name="close" size="sm" /></span>
     </button>
 
     <Transition name="ui-menu-pop">
@@ -259,26 +259,44 @@ watch(showMenu, async (visible) => {
   color: var(--color-text-faint);
 }
 
+.ext-search:has(.ext-search__clear) {
+  padding-right: 3px;
+}
+
 .ext-search__clear {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: none;
-  border-radius: 50%;
-  background: var(--color-fill-3);
-  color: var(--color-text-muted);
+  border-radius: var(--radius-md);
+  background: transparent;
   cursor: pointer;
 }
 
 .ext-search__clear:hover {
-  color: var(--color-text);
+  background: var(--color-hover);
 }
 
-.ext-search__clear :deep(svg) {
+.ext-search__clear-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-text-quaternary);
+  color: var(--color-bg);
+}
+
+.ext-search__clear:hover .ext-search__clear-badge {
+  background: var(--color-text-faint);
+}
+
+.ext-search__clear-badge :deep(svg) {
   width: 10px;
   height: 10px;
 }
