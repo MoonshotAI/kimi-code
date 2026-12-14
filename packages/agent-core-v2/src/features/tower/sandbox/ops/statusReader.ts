@@ -418,22 +418,12 @@ function summaryConcurrency(snapshot: TowerStatusConcurrency): string {
 
 function summaryAutoWakes(autoWakes: TowerAutoWakeState | undefined): string[] {
   if (autoWakes?.paused !== true) return [];
-  if (autoWakes.pauseReason === 'quota_exhausted') {
-    if (autoWakes.resumeAt === undefined) {
-      return [
-        'Auto-wake: paused after model quota exhaustion (insufficient balance or plan usage limit) — automatic resume is disabled (tower.resume_after_quota = false); any user message resumes immediately',
-      ];
-    }
+  if (autoWakes.resumeAt === undefined) {
     return [
-      `Auto-wake: paused after model quota exhaustion (insufficient balance or plan usage limit) — retries automatically around ${autoWakes.resumeAt}; any user message resumes immediately`,
-    ];
-  }
-  if (autoWakes.pauseReason === 'overloaded') {
-    return [
-      `Auto-wake: paused after provider overload or transient error — retries automatically${autoWakes.resumeAt === undefined ? ' shortly' : ` around ${autoWakes.resumeAt}`}; any user message resumes immediately`,
+      'Auto-wake: paused — automatic resume is disabled (KIMI_CODE_TOWER_RESUME_AFTER_QUOTA=0); any user message resumes immediately',
     ];
   }
   return [
-    `Auto-wake: cooling down after ${String(autoWakes.limit)} wake turns without progress — retries automatically${autoWakes.resumeAt === undefined ? ' after cooldown' : ` around ${autoWakes.resumeAt}`}; acknowledging or advancing missions resumes immediately, and any user message resets immediately`,
+    `Auto-wake: paused — retries automatically around ${autoWakes.resumeAt}; acknowledging or advancing missions or any user message resumes immediately`,
   ];
 }

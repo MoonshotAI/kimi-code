@@ -7,6 +7,8 @@ import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { userCancellationReason } from '#/_base/utils/abort';
+import { parseBooleanEnv } from '#/_base/utils/env';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { lastUserMessage, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
@@ -44,7 +46,6 @@ import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import { SubagentStarted } from '#/session/subagent/mirrorAgentRun';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
-import { TOWER_SECTION, type TowerConfig } from './configSection';
 import { TowerModeInjection } from './injection/towerModeInjection';
 import {
   BROADCAST_NAME,
@@ -112,6 +113,7 @@ export const TOWER_INBOX_WAKE_VARIANT = 'tower_inbox';
 
 export const TOWER_AUTO_WAKE_LIMIT = 8;
 export const TOWER_AUTO_WAKE_COOLDOWN_MS = 5 * 60_000;
+export const TOWER_RESUME_AFTER_QUOTA_ENV = 'KIMI_CODE_TOWER_RESUME_AFTER_QUOTA';
 
 const WAKE_SUBJECT_PREVIEW_MAX = 120;
 const WAKE_BATCH_LIMIT = 6;
@@ -148,7 +150,8 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @ISessionManager private readonly sessions: ISessionManager,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IFeatureManager featureManager: IFeatureManager,
-    @IConfigService private readonly config: IConfigService | undefined,
+    @IConfigService config: IConfigService,
+    @IBootstrapService private readonly bootstrap: IBootstrapService | undefined,
     @IAgentReminderService reminder: IAgentReminderService,
     @IAgentLoopService context: IAgentLoopService,
     @IEventBus eventBus: IEventBus,
@@ -815,20 +818,18 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
 
   autoWakeState(): TowerAutoWakeState {
     if (this.isProviderWakePaused() && this.wakePause !== undefined) {
-      const pause = this.wakePause;
+      const until = this.wakePause.until;
       return {
         consecutive: this.consecutiveAutoWakes,
         limit: TOWER_AUTO_WAKE_LIMIT,
         paused: true,
-        pauseReason: pause.reason,
-        ...(pause.until === undefined ? {} : { resumeAt: new Date(pause.until).toISOString() }),
+        ...(until === undefined ? {} : { resumeAt: new Date(until).toISOString() }),
       };
     }
     return {
       consecutive: this.consecutiveAutoWakes,
       limit: TOWER_AUTO_WAKE_LIMIT,
       paused: this.autoWakePaused,
-      ...(this.autoWakePaused ? { pauseReason: 'no_progress' as const } : {}),
       ...(this.autoWakePaused && this.autoWakePausedAt !== undefined
         ? { resumeAt: new Date(this.autoWakePausedAt + TOWER_AUTO_WAKE_COOLDOWN_MS).toISOString() }
         : {}),
@@ -867,11 +868,12 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const now = Date.now();
     if (failure.kind === 'quota_exhausted') {
       this.quotaWakeFailures += 1;
-      const autoResume = this.config?.get<TowerConfig>(TOWER_SECTION)?.resumeAfterQuota ?? true;
+      const autoResume =
+        parseBooleanEnv(this.bootstrap?.getEnv(TOWER_RESUME_AFTER_QUOTA_ENV)) ?? true;
       if (!autoResume) {
         this.wakePause = { reason: 'quota_exhausted' };
         this.log.warn(
-          'tower: pausing automatic inbox wakes after model quota exhaustion; automatic resume is disabled (tower.resume_after_quota = false), send a message to resume',
+          `tower: pausing automatic inbox wakes after model quota exhaustion; automatic resume is disabled (${TOWER_RESUME_AFTER_QUOTA_ENV}=0), send a message to resume`,
         );
       } else {
         const backoffMs = towerQuotaBackoffMs(this.quotaWakeFailures, failure.retryAfterMs);

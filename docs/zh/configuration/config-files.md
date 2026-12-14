@@ -381,16 +381,6 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 
 `timeout_ms` 可被环境变量 `KIMI_CODE_SWARM_TIMEOUT_MS` 覆盖，优先级高于配置文件。
 
-## `tower`
-
-`tower` 控制实验性 [Tower 多 Agent 协作](../guides/tower.md) 主控在模型额度耗尽后的恢复方式，与供应商服务过载或临时故障分开处理。
-
-| 字段 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `resume_after_quota` | `boolean` | `true` | Tower 主控因用户额度耗尽（账户余额不足、套餐的 5 小时或每周限额用尽）失败后，是否按较长退避间隔自动恢复信箱唤醒；设为 `false` 时暂停自动唤醒，直到你发送新消息。供应商服务过载或临时故障（如 529 过载、非配额 429 限流、5xx）始终按短退避自动重试，不受此开关影响 |
-
-`resume_after_quota` 可被环境变量 `KIMI_CODE_TOWER_RESUME_AFTER_QUOTA` 覆盖，优先级高于配置文件。
-
 ## `mcp`
 
 | 字段 | 类型 | 默认值 | 说明 |

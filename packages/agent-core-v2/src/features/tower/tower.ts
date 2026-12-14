@@ -79,13 +79,10 @@ export function towerEnterFailureMessage(failure: TowerEnterFailure): string {
   }
 }
 
-export type TowerAutoWakePauseReason = 'no_progress' | 'overloaded' | 'quota_exhausted';
-
 export interface TowerAutoWakeState {
   readonly consecutive: number;
   readonly limit: number;
   readonly paused: boolean;
-  readonly pauseReason?: TowerAutoWakePauseReason;
   readonly resumeAt?: string;
 }
 

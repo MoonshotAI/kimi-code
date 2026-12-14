@@ -105,11 +105,6 @@ import {
   type SwarmConfig,
 } from '#/features/swarm/configSection';
 import {
-  TOWER_RESUME_AFTER_QUOTA_ENV,
-  TOWER_SECTION,
-  type TowerConfig,
-} from '#/features/tower/configSection';
-import {
   SERVICES_SECTION,
   WEB_FETCH_API_KEY_ENV,
   WEB_FETCH_BASE_URL_ENV,
@@ -2342,56 +2337,6 @@ describe('swarm config section', () => {
     });
 
     disposables.dispose();
-  });
-});
-
-describe('tower config section', () => {
-  async function createConfig(env: Record<string, string>, toml?: string) {
-    const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
-    const storage = new InMemoryStorageService();
-    if (toml !== undefined) {
-      await storage.write('', 'config.toml', new TextEncoder().encode(toml));
-    }
-    ix.stub(ILogService, stubLog());
-    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
-    ix.stub(IFileSystemStorageService, storage);
-    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
-    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
-    ix.set(IConfigService, new SyncDescriptor(ConfigService));
-    const config = ix.get(IConfigService);
-    await config.ready;
-    return { config, disposables, storage };
-  }
-
-  it('defaults resume_after_quota to true, lets the env var win, and strips it on set()', async () => {
-    const env: Record<string, string> = {};
-    const { config, disposables } = await createConfig(env);
-    expect(config.get<TowerConfig>(TOWER_SECTION)).toEqual({ resumeAfterQuota: true });
-
-    env[TOWER_RESUME_AFTER_QUOTA_ENV] = 'false';
-    expect(config.get<TowerConfig>(TOWER_SECTION)).toEqual({ resumeAfterQuota: false });
-
-    await config.set(TOWER_SECTION, { resumeAfterQuota: false });
-    expect(config.inspect<TowerConfig>(TOWER_SECTION).userValue).toBeUndefined();
-
-    delete env[TOWER_RESUME_AFTER_QUOTA_ENV];
-    expect(config.get<TowerConfig>(TOWER_SECTION)).toEqual({ resumeAfterQuota: true });
-
-    disposables.dispose();
-  });
-
-  it('reads resume_after_quota from config.toml and warns on an invalid type', async () => {
-    const valid = await createConfig({}, '[tower]\nresume_after_quota = false\n');
-    expect(valid.config.get<TowerConfig>(TOWER_SECTION)).toEqual({ resumeAfterQuota: false });
-    expect(valid.config.diagnostics()).toEqual([]);
-    valid.disposables.dispose();
-
-    const invalid = await createConfig({}, '[tower]\nresume_after_quota = "never"\n');
-    expect(invalid.config.diagnostics()).toContainEqual(
-      expect.objectContaining({ domain: TOWER_SECTION, severity: 'warning' }),
-    );
-    invalid.disposables.dispose();
   });
 });
 

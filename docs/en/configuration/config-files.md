@@ -382,16 +382,6 @@ In print mode (`kimi -p "<prompt>"`), Kimi Code stays alive after the main agent
 
 `timeout_ms` can be overridden by the `KIMI_CODE_SWARM_TIMEOUT_MS` environment variable, which takes higher priority than `config.toml`.
 
-## `tower`
-
-`tower` controls how the experimental [Tower multi-agent collaboration](../guides/tower.md) coordinator recovers after model quota exhaustion, separately from provider overload or transient failures.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `resume_after_quota` | `boolean` | `true` | Whether the Tower coordinator automatically resumes inbox wakes on a longer backoff schedule after user quota exhaustion (insufficient account balance or an exhausted plan usage limit such as a 5-hour or weekly quota); set to `false` to pause automatic wakes until you send a message. Provider overload and transient failures (such as 529 overload, non-quota HTTP 429 rate limits, or 5xx errors) always retry automatically on a short backoff regardless of this setting |
-
-`resume_after_quota` can be overridden by the `KIMI_CODE_TOWER_RESUME_AFTER_QUOTA` environment variable, which takes higher priority than `config.toml`.
-
 ## `mcp`
 
 | Field | Type | Default | Description |

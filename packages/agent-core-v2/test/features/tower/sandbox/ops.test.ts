@@ -941,27 +941,17 @@ describe('tower status', () => {
     });
   });
 
-  it('distinguishes provider overload, quota exhaustion, and no-progress cooldown in the status summary', async () => {
+  it('renders paused auto-wakes with a scheduled resume time or manual-resume hint in the status summary', async () => {
     await initViaTool();
 
-    towerAutoWakes = { consecutive: 8, limit: 8, paused: true, pauseReason: 'no_progress', resumeAt: '2026-12-14T12:00:00.000Z' };
+    towerAutoWakes = { consecutive: 8, limit: 8, paused: true, resumeAt: '2026-12-14T12:00:00.000Z' };
     expect(await readStatusSummary()).toContain(
-      'Auto-wake: cooling down after 8 wake turns without progress — retries automatically around 2026-12-14T12:00:00.000Z',
+      'Auto-wake: paused — retries automatically around 2026-12-14T12:00:00.000Z; acknowledging or advancing missions or any user message resumes immediately',
     );
 
-    towerAutoWakes = { consecutive: 0, limit: 8, paused: true, pauseReason: 'overloaded', resumeAt: '2026-12-14T12:05:00.000Z' };
+    towerAutoWakes = { consecutive: 0, limit: 8, paused: true };
     expect(await readStatusSummary()).toContain(
-      'Auto-wake: paused after provider overload or transient error — retries automatically around 2026-12-14T12:05:00.000Z; any user message resumes immediately',
-    );
-
-    towerAutoWakes = { consecutive: 0, limit: 8, paused: true, pauseReason: 'quota_exhausted', resumeAt: '2026-12-14T13:00:00.000Z' };
-    expect(await readStatusSummary()).toContain(
-      'Auto-wake: paused after model quota exhaustion (insufficient balance or plan usage limit) — retries automatically around 2026-12-14T13:00:00.000Z; any user message resumes immediately',
-    );
-
-    towerAutoWakes = { consecutive: 0, limit: 8, paused: true, pauseReason: 'quota_exhausted' };
-    expect(await readStatusSummary()).toContain(
-      'Auto-wake: paused after model quota exhaustion (insufficient balance or plan usage limit) — automatic resume is disabled (tower.resume_after_quota = false); any user message resumes immediately',
+      'Auto-wake: paused — automatic resume is disabled (KIMI_CODE_TOWER_RESUME_AFTER_QUOTA=0); any user message resumes immediately',
     );
   });
 
