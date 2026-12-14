@@ -55,7 +55,7 @@ interface EscapeCode {
 	readonly code: string;
 }
 
-export function parseAnsiLine(line: string): ParsedLine {
+export function parseAnsiLine(line: string, stopColumn = Number.POSITIVE_INFINITY): ParsedLine {
 	const { text, codes } = separateEscapeCodes(normalizeTerminalOutput(line));
 	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
 	const chars: string[] = [];
@@ -75,6 +75,9 @@ export function parseAnsiLine(line: string): ParsedLine {
 
 	let offset = 0;
 	for (const grapheme of graphemesOf(text)) {
+		// Checks where a grapheme starts rather than where it ends, so a wide one that starts in the last column stays
+		// whole: TuiDomScreen tells a grapheme cut at the screen edge by the continuation cell past that column.
+		if (chars.length >= stopColumn) break;
 		applyCodesUpTo(offset);
 		offset += grapheme.length;
 		const width = graphemeWidth(grapheme);
@@ -88,7 +91,7 @@ export function parseAnsiLine(line: string): ParsedLine {
 			links.push(pen.link);
 		}
 	}
-	applyCodesUpTo(Number.POSITIVE_INFINITY);
+	applyCodesUpTo(offset);
 
 	return {
 		width: chars.length,

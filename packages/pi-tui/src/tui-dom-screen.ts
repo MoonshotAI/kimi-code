@@ -114,7 +114,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private previousBuffer: CellBuffer | undefined;
 	private presentedWidth = 0;
 	private presentedHeight = 0;
-	private readonly contentRows = new FrameCache(parseAnsiLine);
+	private contentRows = new FrameCache(parseAnsiLine);
 	private readonly patchLines = new FrameCache(parseWithPaddingCell);
 	private readonly scrollbarGlyphs = new FrameCache(parseScrollbarGlyph);
 	private searchStyles: { readonly match: StyleCodes; readonly current: StyleCodes } | undefined;
@@ -150,9 +150,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const { width, height, contentOffset } = frame;
 		const fullRedraw = width !== this.presentedWidth || height !== this.presentedHeight;
 		if (fullRedraw) this.fullRedrawCount += 1;
+		if (width !== this.presentedWidth) this.contentRows = new FrameCache((line) => parseAnsiLine(line, width));
 		const buffer = this.nextBuffer(width, height);
 		const content = withoutImagesUnderOverlays(frame);
-		const rowWidths = new Array<number>(height).fill(0);
 		const imageRows = new Array<string>(height).fill("");
 		const scrollbars = collectScrollbars(frame.layout.root, height, []);
 
@@ -168,10 +168,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			if (cells.chars[width] === CONTINUATION && !scrollbarCovers(scrollbars, row, width - 1)) {
 				unstyleCutGrapheme(buffer, cells, row);
 			}
-			rowWidths[row] = cells.width;
 		}
 		const documentCursor = paintDocument(this.document, buffer);
-		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content, rowWidths);
+		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content);
 		if (frame.overlays.some((overlay) => overlay.lines.some(isImageLine))) {
 			const rows = frame.content.map((line, row) => withScrollbars(line, row, scrollbars, width));
 			this.composeScreen(frame, rows).forEach((line, row) => {
@@ -180,13 +179,12 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		}
 
 		moveRowsUp(buffer, contentOffset);
-		const screenWidths = rowWidths.map((_, row) => rowWidths[row + contentOffset] ?? 0);
 		this.highlightSearchCells(buffer, frame.searchHighlights);
 		const selected = this.textSelection.range();
 		if (selected) this.selectionModel.highlight(selected, buffer, contentOffset);
-		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator, imageRows, screenWidths);
-		for (const overlay of frame.overlays) this.drawPatch(buffer, overlay, imageRows, screenWidths);
-		for (const flash of frame.flashes) this.drawPatch(buffer, flash, imageRows, screenWidths);
+		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator, imageRows);
+		for (const overlay of frame.overlays) this.drawPatch(buffer, overlay, imageRows);
+		for (const flash of frame.flashes) this.drawPatch(buffer, flash, imageRows);
 
 		const shiftedDocumentCursor =
 			documentCursor && documentCursor.row >= contentOffset
@@ -237,12 +235,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return buffer;
 	}
 
-	private paintScrollbar(
-		buffer: CellBuffer,
-		paint: ScrollbarPaint,
-		content: readonly string[],
-		rowWidths: number[],
-	): void {
+	private paintScrollbar(buffer: CellBuffer, paint: ScrollbarPaint, content: readonly string[]): void {
 		for (let row = paint.firstRow; row < paint.endRow; row++) {
 			if (isImageLine(content[row] ?? "")) continue;
 			const { start, end } = graphemeCells(buffer, row, paint.column);
@@ -259,7 +252,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			const cell = base + paint.column;
 			buffer.chars[cell] = glyph.char;
 			glyph.style.restyle(buffer, cell);
-			rowWidths[row] = Math.max(Math.min(rowWidths[row]!, buffer.width), end);
 		}
 	}
 
@@ -282,17 +274,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		}
 	}
 
-	private drawPatch(
-		buffer: CellBuffer,
-		patch: ScreenPatch,
-		imageRows: readonly string[],
-		rowWidths: number[],
-	): void {
+	private drawPatch(buffer: CellBuffer, patch: ScreenPatch, imageRows: readonly string[]): void {
 		patch.lines.forEach((line, index) => {
 			const row = patch.row + index;
 			if (row < 0 || row >= buffer.height || imageRows[row]) return;
 			this.drawPatchLine(buffer, line, patch.col, row, patch.width);
-			rowWidths[row] = buffer.width;
 		});
 	}
 
