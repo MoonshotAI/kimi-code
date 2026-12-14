@@ -27,12 +27,12 @@ describe('migrateTowerToolNames', () => {
     [
       'released-2.9.x allowlist with 12 legacy tower tools',
       ['Read', 'TowerInit', 'TowerPlan', 'TowerSpawn', 'TowerMerge', 'TowerStatus', 'mcp__*'],
-      ['Read', 'TowerExec', 'mcp__*'],
+      ['Read', 'TowerExec', 'TowerInit', 'TowerPlan', 'TowerSpawn', 'TowerMerge', 'TowerStatus', 'mcp__*'],
     ],
     [
       'released-2.6.x allowlist with early tower tools',
       ['Read', 'TowerInit', 'TowerStatus', 'TowerTeardown', 'mcp__*'],
-      ['Read', 'TowerExec', 'mcp__*'],
+      ['Read', 'TowerExec', 'TowerInit', 'TowerStatus', 'TowerTeardown', 'mcp__*'],
     ],
   ])('%s', (_label, input, expected) => {
     expect(migrateTowerToolNames(input)).toEqual(expected);

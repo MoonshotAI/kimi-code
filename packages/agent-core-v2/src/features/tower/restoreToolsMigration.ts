@@ -25,18 +25,9 @@ export function toTowerToolDescription(info: ToolInfo): Tool {
 
 export function migrateTowerToolNames(names: readonly string[] | undefined): readonly string[] | undefined {
   if (names === undefined || names.includes(TOWER_EXEC_TOOL_NAME)) return undefined;
-  if (!names.some(isLegacyTowerToolName)) return undefined;
-  let inserted = false;
-  const migrated: string[] = [];
-  for (const name of names) {
-    if (!isLegacyTowerToolName(name)) {
-      migrated.push(name);
-    } else if (!inserted) {
-      migrated.push(TOWER_EXEC_TOOL_NAME);
-      inserted = true;
-    }
-  }
-  return migrated;
+  const index = names.findIndex(isLegacyTowerToolName);
+  if (index < 0) return undefined;
+  return [...names.slice(0, index), TOWER_EXEC_TOOL_NAME, ...names.slice(index)];
 }
 
 export function reconcileTowerBaselineTools(

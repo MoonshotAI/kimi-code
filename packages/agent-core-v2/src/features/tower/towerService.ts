@@ -155,7 +155,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
-    @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
+    @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService | undefined,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService | undefined,
     @IAgentToolActivationService private readonly toolActivation: IAgentToolActivationService | undefined,
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
@@ -401,9 +401,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           }
           if ((args as { readonly run_in_background?: unknown }).run_in_background === true) return undefined;
           const backgroundAvailable =
-            this.toolPolicy.isToolActive('TaskList') &&
-            this.toolPolicy.isToolActive('TaskOutput') &&
-            this.toolPolicy.isToolActive('TaskStop');
+            Boolean(this.toolPolicy?.isToolActive('TaskList')) &&
+            Boolean(this.toolPolicy?.isToolActive('TaskOutput')) &&
+            Boolean(this.toolPolicy?.isToolActive('TaskStop'));
           if (!backgroundAvailable) return undefined;
           return rejectToolCall(
             context,
@@ -519,7 +519,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     if (this.agentCtx.agentId !== 'main') return { entered: false, reason: 'not-main-agent' };
     if (!this.flags.enabled(TOWER_FLAG_ID)) return { entered: false, reason: 'experiment-off' };
     if (!isTowerFeatureAssembled(this.flags)) return { entered: false, reason: 'feature-not-assembled' };
-    if (!this.toolPolicy.isToolActive(TOWER_EXEC_TOOL_NAME)) return { entered: false, reason: 'tool-unavailable' };
+    if (this.toolPolicy?.isToolActive(TOWER_EXEC_TOOL_NAME) === false) return { entered: false, reason: 'tool-unavailable' };
     const owner = await this.resolveTowerOwner();
     if (owner !== undefined && owner !== this.sessionCtx.sessionId) {
       const ownerHandle = this.sessions.get(owner);
@@ -1283,7 +1283,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     if (this.agentCtx.agentId !== 'main' || !this.canUseTowerExec()) return;
     this.migrateRestoredActiveTools();
     await this.toolActivation?.activate();
-    const info = this.toolPolicy.isToolActive(TOWER_EXEC_TOOL_NAME)
+    const info = (this.toolPolicy?.isToolActive(TOWER_EXEC_TOOL_NAME) ?? true)
       ? this.toolRegistry?.list().find((entry) => entry.name === TOWER_EXEC_TOOL_NAME)
       : undefined;
     if (info === undefined) {
@@ -1336,9 +1336,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   }
 
   private restoreTowerTools(): void {
-    if (!this.flags.enabled(TOWER_FLAG_ID)) return;
-    if (!this.isActive) return;
-    if (this.agentCtx.agentId !== 'main') return;
+    if (!this.isEffectivelyActive()) return;
     this.startReconcileWatch();
     this.lastPublished = true;
     void this.dispatcher.dispatch(new AgentStatusUpdated({ agentId: this.agentCtx.agentId, towerMode: true }));
@@ -1346,13 +1344,17 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
 
   private lastPublished: boolean | undefined;
 
+  private isEffectivelyActive(): boolean {
+    return this.isActive && (this.toolPolicy?.isToolActive(TOWER_EXEC_TOOL_NAME) ?? true);
+  }
+
   private reconcileTowerProjection(): void {
     if (this.agentCtx.agentId !== 'main') return;
     if (!this.agentState.get(towerKey)) {
       this.lastPublished = false;
       return;
     }
-    const effective = this.isActive;
+    const effective = this.isEffectivelyActive();
     if (!effective) this.dropInboxWake();
     if (this.lastPublished === effective) return;
     this.lastPublished = effective;
