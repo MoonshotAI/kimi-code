@@ -4,4 +4,4 @@
 'kimi-code-app': minor
 ---
 
-Separate Tower inbox wake backoff for provider overload (1–15m auto-retry) and quota exhaustion (15m–2h auto-retry), plus `KIMI_CODE_TOWER_RESUME_AFTER_QUOTA=0` to disable automatic quota-exhaustion retries. Migrate pre-`TowerExec` session tool allowlists on restore and reject Tower activation when `TowerExec` is unavailable.
+Separate provider-overload and quota-exhaustion Tower wake backoff, `KIMI_CODE_TOWER_RESUME_AFTER_QUOTA` opt-out, and legacy session `TowerExec` allowlist migration on restore.
