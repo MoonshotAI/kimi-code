@@ -26,6 +26,7 @@ import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import {
   STATE_FILE,
   TOWER_GIT_CONCURRENCY,
+  TowerProtocolError,
   TowerStore,
   type TowerState,
 } from '#/features/tower/protocol/index';
@@ -163,6 +164,7 @@ beforeEach(async () => {
         isBranchLeased: () => false,
         withBranchLease: <T>(_branch: string, execute: () => Promise<T>) => execute(),
         autoWakeState: () => ({ consecutive: 0, limit: 8, paused: false }),
+        noteProgress: () => {},
       });
       reg.defineInstance(ISessionManager, {
         get: (id: string) => (liveSessionIds.includes(id) ? {} : undefined),
@@ -238,6 +240,20 @@ function statusToolExecutor(): IAgentToolExecutorService {
       }),
     })),
   } as unknown as IAgentToolExecutorService;
+}
+
+function backgroundProcessHandler(taskId: string, command: string, status = 'running') {
+  return {
+    snapshot: () => ({
+      taskId,
+      detached: true,
+      status,
+      timing: { execute: { startedAt: 0, endedAt: null }, total: { startedAt: 0, endedAt: null } },
+      fields: {
+        task: { kind: 'process', description: command, command, pid: 4242, exitCode: null },
+      },
+    }),
+  };
 }
 
 function readStatus() {
@@ -584,7 +600,7 @@ describe('TowerTeardownOp', () => {
 
     expect(result.isError).toBeFalsy();
     expect(result.output).toContain(
-      `kept .tower/worktrees/${mission.worktree} (live agent: w1)`,
+      `kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w1)`,
     );
     expect(
       (await stat(join(repo, '.tower/worktrees', mission.worktree))).isDirectory(),
@@ -592,7 +608,7 @@ describe('TowerTeardownOp', () => {
 
     liveAgentTaskIds.length = 0;
     const settled = await run(ix.createInstance(TowerTeardownOp), {});
-    expect(settled.output).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(settled.output).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
   });
 
   it('dry run reports the decisions and changes nothing', async () => {
@@ -609,7 +625,7 @@ describe('TowerTeardownOp', () => {
 
     expect(result.isError).toBeFalsy();
     expect(result.output).toContain('tower teardown (dry run');
-    expect(result.output).toContain(`would remove .tower/worktrees/${mission.worktree}`);
+    expect(result.output).toContain(`would remove ${join('.tower', 'worktrees', mission.worktree)}`);
     expect(
       (await stat(join(repo, '.tower/worktrees', mission.worktree))).isDirectory(),
     ).toBe(true);
@@ -628,7 +644,7 @@ describe('TowerTeardownOp', () => {
     const result = await run(ix.createInstance(TowerTeardownOp), { exclude: [mission.worktree] });
 
     expect(result.isError).toBeFalsy();
-    expect(result.output).toContain(`kept .tower/worktrees/${mission.worktree} (excluded)`);
+    expect(result.output).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)} (excluded)`);
     expect(
       (await stat(join(repo, '.tower/worktrees', mission.worktree))).isDirectory(),
     ).toBe(true);
@@ -1361,7 +1377,7 @@ describe('tower status', () => {
       expect(refused.output).toContain('mid-turn');
     }
     const kept = await run(ix.createInstance(TowerTeardownOp), { force: true });
-    expect(kept.output).toContain(`kept .tower/worktrees/${mission.worktree} (live agent: w1)`);
+    expect(kept.output).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w1)`);
 
     for (const status of ['success', 'failed', 'aborted'] as const) {
       liveAgentTaskStatuses.set('agent-w1', status);
@@ -1379,7 +1395,7 @@ describe('tower status', () => {
     expect(merged.output).toContain(`merged ${mission.branch}`);
 
     const tornDown = await run(ix.createInstance(TowerTeardownOp), {});
-    expect(tornDown.output).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(tornDown.output).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
   });
 
   it('computes independent mission gates with bounded parallelism and stable mission order', async () => {
@@ -1688,6 +1704,20 @@ describe('TowerCompleteOp', () => {
     return { store, mission: mission! };
   }
 
+  it('allows a worker to complete while a dev server runs in the background', async () => {
+    await setupCompletable();
+    ix.stub(IAgentToolExecutorService, {
+      handlers: () => [backgroundProcessHandler('task-dev', 'npm run dev')],
+    } as unknown as IAgentToolExecutorService);
+
+    const result = await run(ix.createInstance(TowerCompleteOp), {
+      report: 'implemented the engine; dev server left running on port 3000',
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toContain('mission M1 persisted as completed');
+  });
+
   it('completes a build mission and stores one review-request with mission metadata', async () => {
     const { store } = await setupCompletable();
 
@@ -1967,6 +1997,76 @@ describe('TowerReviewOp', () => {
     expect(result.output).not.toContain('resume w1');
   });
 
+  it('refuses a clean review while the reviewer still has background tasks running', async () => {
+    const store = await setupReviewableBranch();
+    let testStatus = 'running';
+    ix.stub(IAgentToolExecutorService, {
+      handlers: () => [
+        backgroundProcessHandler('task-test-04', 'pytest -k test_04', testStatus),
+        { snapshot: () => ({ status: 'running', fields: {} }) },
+      ],
+    } as unknown as IAgentToolExecutorService);
+
+    const refused = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'test_04 still running in background',
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain('cannot submit a clean review');
+    expect(refused.output).toContain('1 background task(s) are still running');
+    expect(refused.output).toContain('task-test-04: pytest -k test_04');
+    expect(await store.latestReview('feat/build-engine')).toBeUndefined();
+
+    const earlyHold = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'p1-1items',
+      merge: 'hold',
+      findings: 'missing guard',
+      decision: 'reporting defect without waiting',
+    });
+    expect(earlyHold.isError).toBeFalsy();
+
+    testStatus = 'success';
+    const accepted = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'test_04 exited 0',
+    });
+    expect(accepted.isError).toBeFalsy();
+    expect(accepted.output).toContain('next: feat/build-engine is merge-ready');
+  });
+
+  it('checks an explicit reviewed_tip against the target tip at submission', async () => {
+    const store = await setupReviewableBranch();
+    const tip = await git(repo, 'rev-parse', 'feat/build-engine');
+    const base = {
+      target: 'feat/build-engine',
+      status: 'clean' as const,
+      merge: 'merge' as const,
+      findings: 'none',
+      decision: 'ok',
+    };
+
+    const stale = await run(ix.createInstance(TowerReviewOp), {
+      ...base,
+      reviewed_tip: '0'.repeat(40),
+    });
+    expect(stale.isError).toBe(true);
+    expect(stale.output).toContain('advanced since this review started');
+
+    const accepted = await run(ix.createInstance(TowerReviewOp), {
+      ...base,
+      reviewed_tip: tip,
+    });
+    expect(accepted.isError).toBeFalsy();
+    expect((await store.latestReview('feat/build-engine'))?.reviewedCommit).toBe(tip);
+  });
+
   it('distinguishes advisory artifact review from tower-recorded human acceptance', async () => {
     const store = await setupArtifactMission();
     await store.registerAgent({
@@ -1989,6 +2089,7 @@ describe('TowerReviewOp', () => {
     expect(advisory.output).toContain('still waiting for mission-matching artifact acceptance');
     expect(advisory.output).not.toContain('is merge-ready —');
 
+    liveAgentTaskIds.push('agent-w-busy');
     currentAgentId = 'main';
     const accepted = await run(ix.createInstance(TowerReviewOp), {
       target: 'feat/artifact-engine',
@@ -2207,6 +2308,28 @@ describe('TowerMergeOp', () => {
     });
     return store;
   }
+
+  it('refuses a merge fast while another merge holds the base checkout lease', async () => {
+    const store = await setupMergeableBranch();
+    ix.stub(IAgentTowerService, {
+      get isActive() {
+        return true;
+      },
+      withBranchLease: async <T>(branch: string, execute: () => Promise<T>) => {
+        if (branch === 'main') {
+          throw new TowerProtocolError(
+            'branch "main" is leased by another tower merge/rebase — not waiting; retry after that operation finishes',
+          );
+        }
+        return execute();
+      },
+    } as unknown as IAgentTowerService);
+
+    const result = await run(ix.createInstance(TowerMergeOp), { branch: 'feat/build-engine' });
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('branch "main" is leased by another tower merge/rebase');
+    expect((await store.load()).missions[0]?.status).toBe('completed');
+  });
 
   it('points at TowerTeardown when the merge closes the last open mission', async () => {
     await setupMergeableBranch();

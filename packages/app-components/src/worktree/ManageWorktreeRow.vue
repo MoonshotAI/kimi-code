@@ -77,9 +77,9 @@ function onSelect(): void {
       <div v-if="failure !== null" class="manage-row__failure">
         <Icon name="alert-triangle" size="sm" />
         <span>{{ failure }}</span>
-        <button v-if="row.output" type="button" class="manage-row__link" :aria-expanded="outputOpen" @click="emit('toggleOutput')">
-          <Link>{{ outputOpen ? t('worktreeManage.hideOutput') : t('worktreeManage.viewOutput') }}</Link>
-        </button>
+        <Link v-if="row.output" class="manage-row__link" :aria-expanded="outputOpen" @click="emit('toggleOutput')">
+          {{ outputOpen ? t('worktreeManage.hideOutput') : t('worktreeManage.viewOutput') }}
+        </Link>
       </div>
       <WorktreeOutput v-if="failure !== null && outputOpen && row.output" class="manage-row__output" :text="row.output" />
     </div>

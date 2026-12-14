@@ -23,9 +23,9 @@ import { ISessionSubagentService } from '#/session/subagent/subagent';
 import type { AgentRunHandle } from '#/session/subagent/subagent';
 import type { WireRecord } from '#/wire/record';
 import {
-  createTestAgent,
-  execEnvServices,
   InMemoryWireRecordPersistence,
+  execEnvServices,
+  openTestAgent,
   sessionService,
   taskServices,
   type TestAgentContext,
@@ -45,10 +45,9 @@ import {
 } from './stubs';
 
 const trackedAgents = new Map<TestAgentContext, FakeModel>();
-
-function trackedAgent(...inputs: readonly TestAgentInput[]): TestAgentContext {
+async function trackedAgent(...inputs: readonly TestAgentInput[]): Promise<TestAgentContext> {
   const model = createFakeModel();
-  const ctx = createTestAgent(...inputs, { model });
+  const ctx = await openTestAgent(...inputs, { model });
   trackedAgents.set(ctx, model);
   return ctx;
 }
@@ -116,15 +115,15 @@ function controllableProcess() {
   };
 }
 
-function processContext(proc: IHostProcess): TestAgentContext {
+async function processContext(proc: IHostProcess): Promise<TestAgentContext> {
   return trackedAgent(execEnvServices({ processRunner: { spawn: async () => proc } }));
 }
 
-function agentContext(
+async function agentContext(
   completion: Promise<{ readonly result: string }>,
   partialOutput = '',
-): TestAgentContext {
-  const ctx = trackedAgent();
+): Promise<TestAgentContext> {
+  const ctx = await trackedAgent();
   vi.spyOn(ctx.get(ISessionSubagentService), 'run').mockImplementation(async (agent) => ({
     agentId: agent.agentId,
     turn: {} as AgentRunHandle['turn'],
@@ -252,7 +251,7 @@ describe('AgentTaskService — event emission', () => {
 
   it('emits process task changes and persists only detached tasks', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
+    const ctx = await processContext(sh.proc);
     const changes = liveTaskChanges(ctx);
     const { handler } = await startBashTaskInLoop(ctx, modelOf(ctx), { command: 'echo', description: 'process', run_in_background: false });
     await vi.waitFor(() => expect(changes).toHaveLength(1));
@@ -286,7 +285,7 @@ describe('AgentTaskService — event emission', () => {
     expect(records.filter((record) => record.type === 'task.terminated' && recordInfo(record, 'taskId') === handler.taskId)).toHaveLength(1);
 
     const backgroundSh = controllableProcess();
-    const backgroundCtx = processContext(backgroundSh.proc);
+    const backgroundCtx = await processContext(backgroundSh.proc);
     const backgroundChanges = liveTaskChanges(backgroundCtx);
     const background = await startBashTaskInLoop(backgroundCtx, modelOf(backgroundCtx), { command: 'echo', description: 'background', run_in_background: true });
     await vi.waitFor(() => expect(backgroundChanges).toHaveLength(1));
@@ -301,7 +300,7 @@ describe('AgentTaskService — event emission', () => {
 
   it('emits agent task changes and persists only detached tasks', async () => {
     const completion = deferred<{ result: string }>();
-    const ctx = agentContext(completion.promise);
+    const ctx = await agentContext(completion.promise);
     const changes = liveTaskChanges(ctx);
     const { handler } = await startAgentTaskInLoop(ctx, modelOf(ctx), {
       description: 'agent work',
@@ -336,7 +335,7 @@ describe('AgentTaskService — event emission', () => {
     expect(records.filter((record) => record.type === 'task.terminated' && recordInfo(record, 'taskId') === handler.taskId)).toHaveLength(1);
 
     const backgroundCompletion = deferred<{ result: string }>();
-    const backgroundCtx = agentContext(backgroundCompletion.promise);
+    const backgroundCtx = await agentContext(backgroundCompletion.promise);
     const backgroundChanges = liveTaskChanges(backgroundCtx);
     const background = await startAgent(backgroundCtx, 'background agent');
     await vi.waitFor(() => expect(backgroundChanges).toHaveLength(1));
@@ -351,7 +350,7 @@ describe('AgentTaskService — event emission', () => {
 
   it('tracks natural exit telemetry with one terminal record', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
+    const ctx = await processContext(sh.proc);
     const { handler } = await startBashTaskInLoop(ctx, modelOf(ctx), { command: 'echo', description: 'process', run_in_background: true });
     modelOf(ctx).script(say('done'));
     sh.write('done\n');
@@ -365,13 +364,13 @@ describe('AgentTaskService — event emission', () => {
 
   it('tracks failed and timed-out terminal statuses', async () => {
     const failedProcess = controllableProcess();
-    const failedCtx = processContext(failedProcess.proc);
+    const failedCtx = await processContext(failedProcess.proc);
     const { handler: failed } = await startBashTaskInLoop(failedCtx, modelOf(failedCtx), { command: 'false', description: 'failed', run_in_background: true });
     modelOf(failedCtx).script(say('failure acknowledged'));
     failedProcess.finish(1);
     await failed.wait();
     await drain(failedCtx, failed.taskId);
-    const timedCtx = trackedAgent();
+    const timedCtx = await trackedAgent();
     const timedStart = startControlled(timedCtx, { timeoutMs: 0 });
     modelOf(timedCtx).script(say('timeout acknowledged'));
     const timed = await timedStart;
@@ -382,7 +381,7 @@ describe('AgentTaskService — event emission', () => {
   });
 
   it('stops a task with one terminal record', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     modelOf(ctx).script(say('stop acknowledged'));
     await ctx.get(IAgentTaskService).stop(task.handler.taskId, 'stop now');
@@ -392,7 +391,7 @@ describe('AgentTaskService — event emission', () => {
   });
 
   it('marks restored running history lost without dispatching task.terminated', async () => {
-    const ctx = trackedAgent(taskServices());
+    const ctx = await trackedAgent(taskServices());
     const running = agentInfo({ status: 'running', endedAt: null });
     await restoreTaskHistory(ctx, [running]);
     await drain(ctx, running.taskId);
@@ -409,7 +408,7 @@ describe('AgentTaskService — notification delivery', () => {
 
   it('delivers completed agent task notifications through an auto-launched turn', async () => {
     const completion = deferred<{ result: string }>();
-    const ctx = agentContext(completion.promise);
+    const ctx = await agentContext(completion.promise);
     const { handler } = await startAgent(ctx, 'inspect repository');
     modelOf(ctx).script(say('notification ack'));
     completion.resolve({ result: 'final agent output' });
@@ -420,7 +419,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('inlines the answer in completed question task notifications', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const questions = controlQuestions(ctx);
     try {
       const { handler } = await startQuestionTaskInLoop(ctx, modelOf(ctx), QUESTION_INPUT);
@@ -436,7 +435,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('reports a dismissed question task without an output file', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const questions = controlQuestions(ctx);
     try {
       const { handler } = await startQuestionTaskInLoop(ctx, modelOf(ctx), QUESTION_INPUT);
@@ -453,14 +452,14 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('keeps the generic wording for question output that is not an answer payload', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     await completeControlled(ctx, task, 'not an answer payload');
     expect(JSON.stringify(taskNotifications(ctx, task.handler.taskId))).toContain('not an answer payload');
   });
 
   it('reports a failed question task with its reason and no answer block', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const completion = deferred<never>();
     const task = await startControlled(ctx, { completion: completion.promise });
     completion.reject(new Error('question failed'));
@@ -474,7 +473,7 @@ describe('AgentTaskService — notification delivery', () => {
 
   it('enqueues completed process task notifications into the turn flow', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
+    const ctx = await processContext(sh.proc);
     const { handler } = await startBashTaskInLoop(ctx, modelOf(ctx), { command: 'echo', description: 'process', run_in_background: true });
     modelOf(ctx).script(say('notification ack'));
     sh.write('process output\n');
@@ -487,7 +486,7 @@ describe('AgentTaskService — notification delivery', () => {
 
   it('enqueues stopped process task notifications into the turn flow', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
+    const ctx = await processContext(sh.proc);
     const { handler } = await startBashTaskInLoop(ctx, modelOf(ctx), { command: 'sleep', description: 'process', run_in_background: true });
     modelOf(ctx).script(say('notification ack'));
     await ctx.get(IAgentTaskService).stop(handler.taskId, 'stop now');
@@ -496,7 +495,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool does not suppress the real terminal notification', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     modelOf(ctx).script(say('notification ack'));
     const result = await executeTool(ctx.get(ITaskStopTool), {
@@ -511,7 +510,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool persists stop reason across reload', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     await executeTool(ctx.get(ITaskStopTool), {
       turnId: 0,
@@ -525,7 +524,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool returns only stop status while partial output remains readable', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     task.write('partial agent output');
     const result = await executeTool(ctx.get(ITaskStopTool), {
@@ -540,7 +539,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool reports no text when a stopped agent task wrote none', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     await executeTool(ctx.get(ITaskStopTool), {
       turnId: 0,
@@ -553,7 +552,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool keeps the full result when the agent completes before the stop lands', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx, { completion: Promise.resolve('complete result') });
     await task.handler.wait();
     const info = await ctx.get(IAgentTaskService).stop(task.handler.taskId);
@@ -563,7 +562,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('keeps a stopped agent task partial output readable after reload', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     task.write('persisted partial output');
     await ctx.get(IAgentTaskService).stop(task.handler.taskId);
@@ -575,7 +574,7 @@ describe('AgentTaskService — notification delivery', () => {
   it('starts an occupied loop when no recovery work is pending and rejects new prompts', async () => {
     const info = { ...agentInfo(), terminalNotificationSuppressed: true };
     const records = taskHistoryRecords([info]);
-    const ctx = trackedAgent(
+    const ctx = await trackedAgent(
       taskServices(),
       sessionService(ISessionRunGate, {
         _serviceBrand: undefined,
@@ -589,9 +588,10 @@ describe('AgentTaskService — notification delivery', () => {
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
+    await ctx.wire.open();
     const loop = ctx.get(IAgentLoopService);
     const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
-    await loop.start();
+    await loop.ready();
     expect(createCompletion).not.toHaveBeenCalled();
     expect(modelOf(ctx).requests()).toEqual([]);
     expect(taskNotifications(ctx, info.taskId)).toEqual([]);
@@ -606,7 +606,7 @@ describe('AgentTaskService — notification delivery', () => {
   it('starts an occupied loop read-only when a running background task is restored as lost', async () => {
     const info = agentInfo({ status: 'running', endedAt: null });
     const records = taskHistoryRecords([info]);
-    const ctx = trackedAgent(
+    const ctx = await trackedAgent(
       taskServices(),
       sessionService(ISessionRunGate, {
         _serviceBrand: undefined,
@@ -620,9 +620,10 @@ describe('AgentTaskService — notification delivery', () => {
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
+    await ctx.wire.open();
     const loop = ctx.get(IAgentLoopService);
     const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
-    await loop.start();
+    await loop.ready();
     await loop.settled();
     expect(createCompletion).not.toHaveBeenCalled();
     expect(modelOf(ctx).requests()).toEqual([]);
@@ -637,7 +638,7 @@ describe('AgentTaskService — notification delivery', () => {
   it('starts an occupied loop read-only after a prompt-only crash and replays notifications once when reloaded with the lock', async () => {
     const info = agentInfo();
     const notificationId = `task:${info.taskId}:${info.status}`;
-    const crashCtx = trackedAgent(taskServices());
+    const crashCtx = await trackedAgent(taskServices());
     await restoreTaskHistory(crashCtx, [info], 'main', [{
       type: 'turn.prompt',
       agentId: 'main',
@@ -654,13 +655,13 @@ describe('AgentTaskService — notification delivery', () => {
     expect(taskNotifications(crashCtx, info.taskId)).toHaveLength(1);
     expect(JSON.stringify(taskNotifications(crashCtx, info.taskId))).toContain('<notification');
 
-    const seeded = trackedAgent(taskServices());
+    const seeded = await trackedAgent(taskServices());
     await seeded.restorePersisted();
     const records = [
       ...await seeded.persistedWireRecords(),
       ...taskHistoryRecords([info]),
     ];
-    const readOnlyCtx = trackedAgent(
+    const readOnlyCtx = await trackedAgent(
       taskServices(),
       sessionService(ISessionRunGate, {
         _serviceBrand: undefined,
@@ -674,6 +675,7 @@ describe('AgentTaskService — notification delivery', () => {
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
+    await readOnlyCtx.wire.open();
     const readOnlyLoop = readOnlyCtx.get(IAgentLoopService);
     const readOnlyCreateCompletion = vi.spyOn(readOnlyCtx.get(IAgentTaskOutputService), 'createCompletion');
 
@@ -690,7 +692,7 @@ describe('AgentTaskService — notification delivery', () => {
     expect((await readOnlyCtx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
 
     const release = vi.fn();
-    const reloadedCtx = trackedAgent(
+    const reloadedCtx = await trackedAgent(
       taskServices(),
       sessionService(ISessionRunGate, {
         _serviceBrand: undefined,
@@ -700,12 +702,13 @@ describe('AgentTaskService — notification delivery', () => {
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
+    await reloadedCtx.wire.open();
     const reloadedLoop = reloadedCtx.get(IAgentLoopService);
     const createCompletion = vi.spyOn(reloadedCtx.get(IAgentTaskOutputService), 'createCompletion');
-
     await reloadedCtx.restorePersisted();
+
     await reloadedLoop.settled();
-    await reloadedLoop.start();
+    await reloadedLoop.ready();
     await reloadedLoop.settled();
 
     expect(createCompletion).toHaveBeenCalledTimes(1);
@@ -728,7 +731,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('replays restored terminal process task notifications when undelivered', async () => {
-    const ctx = trackedAgent(taskServices());
+    const ctx = await trackedAgent(taskServices());
     const outputPath = join(
       ctx.get(ISessionContext).sessionDir,
       'agents',
@@ -750,7 +753,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('references persisted output without inlining a restored process output tail', async () => {
-    const ctx = trackedAgent(taskServices());
+    const ctx = await trackedAgent(taskServices());
     await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'secret full output');
     await restoreTaskHistory(ctx, [processInfo()]);
     await ctx.get(IAgentLoopService).settled();
@@ -761,7 +764,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('does not replay restored notifications already present in history', async () => {
-    const ctx = trackedAgent(taskServices());
+    const ctx = await trackedAgent(taskServices());
     const info = processInfo();
     const preceding = [{
       type: 'context.append_message',
@@ -780,7 +783,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('does not re-deliver a terminal task notification removed by undo when output is unavailable', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     await completeControlled(ctx, task);
     await ctx.get(IAgentConversationUndoService).undo(1);
@@ -790,7 +793,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('preserves a queued notification when undo rejects an active turn', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const loop = ctx.get(IAgentLoopService);
     const task = await startControlled(ctx);
     let markStarted!: () => void;
@@ -836,7 +839,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('does not double-notify newly lost restored agent tasks', async () => {
-    const ctx = trackedAgent(taskServices());
+    const ctx = await trackedAgent(taskServices());
     const running = agentInfo({ status: 'running', endedAt: null });
     await restoreTaskHistory(ctx, [running]);
     await drain(ctx, running.taskId);
@@ -847,7 +850,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('does not repeat a restored lost-task notification already present in history', async () => {
-    const ctx = trackedAgent(taskServices());
+    const ctx = await trackedAgent(taskServices());
     const info = agentInfo({ status: 'lost' });
     const preceding = [{
       type: 'context.append_message',
@@ -867,7 +870,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('does not duplicate a delivered legacy lost-task notification', async () => {
-    const ctx = trackedAgent(taskServices());
+    const ctx = await trackedAgent(taskServices());
     const info = agentInfo({ status: 'lost' });
     const preceding = [{
       type: 'context.append_message',
@@ -885,7 +888,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('restores a lost notification without synthesizing task termination', async () => {
-    const ctx = trackedAgent(taskServices());
+    const ctx = await trackedAgent(taskServices());
     const running = agentInfo({ status: 'running', endedAt: null });
     await restoreTaskHistory(ctx, [running]);
     await drain(ctx, running.taskId);
@@ -894,7 +897,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('emits an observable append when an agent task notification is delivered', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     const appended: unknown[] = [];
     ctx.get(IEventBus).subscribe(ContextAppendMessage, (event) => {
       if (event.message.origin?.kind === 'task') appended.push(event);
@@ -906,7 +909,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('does not let an append subscriber failure interrupt notification delivery', async () => {
-    const ctx = trackedAgent();
+    const ctx = await trackedAgent();
     ctx.get(IEventBus).subscribe(ContextAppendMessage, () => {
       throw new Error('append subscriber failed');
     });
@@ -917,7 +920,7 @@ describe('AgentTaskService — notification delivery', () => {
 
   it('emits observable appends for process task notifications', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
+    const ctx = await processContext(sh.proc);
     const appended: unknown[] = [];
     ctx.get(IEventBus).subscribe(ContextAppendMessage, (event) => {
       if (event.message.origin?.kind === 'task') appended.push(event);

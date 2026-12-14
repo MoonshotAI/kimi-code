@@ -43,7 +43,7 @@ function records(cli: TestProcess): Record<string, unknown>[] {
   return stdout.slice(0, -1).split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-test('kimi -p chains saved exchanges with -S and -c and rejects a concurrent writer without calling the model', { timeout: 90_000 }, async ({ model, testHome }) => {
+test('kimi -p chains saved exchanges with -S and -c and rejects a concurrent writer without calling the model', { timeout: TIMEOUTS.server * 4 }, async ({ model, testHome }) => {
   model.script(say('First answer'), held('answer', say('Second answer')), say('Third answer'));
   await model.listen();
   await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));

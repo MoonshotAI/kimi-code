@@ -40,7 +40,7 @@ describe('server-v2 worktree inventory', () => {
   }
 
   async function listedAt(path: string): Promise<WorktreeWire | undefined> {
-    return (await listWorktrees()).items.find((item) => item.path === path);
+    return (await listWorktrees()).items.find((item) => item.path === slashPathOf(path));
   }
 
   function deleteSession(id: string, body?: { remove_worktree?: boolean; delete_branch?: boolean }) {
@@ -63,19 +63,19 @@ describe('server-v2 worktree inventory', () => {
     await post(`/sessions/${fork.data.id}:archive`);
 
     const listed = await listWorktrees('?refresh=sizes');
-    const mine = listed.items.filter((item) => item.repo_root === root);
+    const mine = listed.items.filter((item) => item.repo_root === slashPathOf(root));
 
     expect(mine.map((item) => [item.path, item.origin])).toEqual(
       [
-        [external, 'external'],
-        [path, 'product'],
+        [slashPathOf(external), 'external'],
+        [slashPathOf(path), 'product'],
       ].toSorted(([a], [b]) => a!.localeCompare(b!)),
     );
-    expect(listed.items.some((item) => item.path === root)).toBe(false);
-    const product = mine.find((item) => item.path === path)!;
+    expect(listed.items.some((item) => item.path === slashPathOf(root))).toBe(false);
+    const product = mine.find((item) => item.path === slashPathOf(path))!;
     expect(product).toMatchObject({
       name: session.worktree!.branch!.slice('kimi/'.length),
-      repo_root: root,
+      repo_root: slashPathOf(root),
       workspace_id: workspaceId,
       workspace_name: 'inventory',
       branch: session.worktree!.branch,
@@ -85,7 +85,7 @@ describe('server-v2 worktree inventory', () => {
       { id: session.id, title: '', archived: false, busy: false },
       { id: fork.data.id, title: 'forked', archived: true, busy: false },
     ]);
-    expect(mine.find((item) => item.path === external)).toMatchObject({
+    expect(mine.find((item) => item.path === slashPathOf(external))).toMatchObject({
       name: 'inventory-external',
       branch: 'manual',
       workspace_id: workspaceId,
@@ -126,8 +126,8 @@ describe('server-v2 worktree inventory', () => {
       await authedFetch(fixture.server, base, '/api/v1/worktrees', { headers: desktopHeaders })
     ).json()) as Envelope<{ items: WorktreeWire[] }>;
     expect(listed.code).toBe(0);
-    expect(listed.data.items.some((item) => item.repo_root === cliRoot)).toBe(false);
-    expect(listed.data.items.find((item) => item.path === path)?.sessions.map((s) => s.id)).toEqual([
+    expect(listed.data.items.some((item) => item.repo_root === slashPathOf(cliRoot))).toBe(false);
+    expect(listed.data.items.find((item) => item.path === slashPathOf(path))?.sessions.map((s) => s.id)).toEqual([
       visible.id,
     ]);
 
@@ -142,10 +142,78 @@ describe('server-v2 worktree inventory', () => {
     expect(inspected.data.items[0]?.sessions.map((s) => s.id)).toEqual([visible.id]);
 
     const all = await listWorktrees();
-    expect(all.items.some((item) => item.repo_root === cliRoot)).toBe(true);
-    expect(all.items.find((item) => item.path === path)?.sessions.map((s) => s.id).toSorted()).toEqual(
+    expect(all.items.some((item) => item.repo_root === slashPathOf(cliRoot))).toBe(true);
+    expect(all.items.find((item) => item.path === slashPathOf(path))?.sessions.map((s) => s.id).toSorted()).toEqual(
       [visible.id, hidden.id].toSorted(),
     );
+  });
+
+  it('attributes worktrees to the project of their sessions and sessionless ones to the directory', async () => {
+    const root = await createRepo('attribution');
+    const projects = fixture.server.core.accessor.get(IProjectService);
+    const managed = await projects.create({ root, name: 'Managed Project', clientKind: 'desktop' });
+    const implicit = await projects.resolveImplicit(root, 'desktop');
+
+    const managedSession = await settledWorktree(managed.id);
+    const managedPath = managedSession.worktree!.path!;
+
+    const implicitPath = join(fixture.scratch, 'attribution-implicit');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'implicit-wt', implicitPath);
+    const implicitSession = await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: implicit.id,
+      workDir: implicitPath,
+      clientKind: 'desktop',
+    });
+
+    const sharedPath = join(fixture.scratch, 'attribution-shared');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'shared-wt', sharedPath);
+    await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: implicit.id,
+      workDir: sharedPath,
+      clientKind: 'desktop',
+    });
+    const archivedManaged = await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: managed.id,
+      workDir: sharedPath,
+      clientKind: 'desktop',
+    });
+    await post(`/sessions/${archivedManaged.id}:archive`);
+
+    const externalPath = join(fixture.scratch, 'attribution-external');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'external-wt', externalPath);
+
+    const managedOnlyRoot = await createRepo('attribution-managed-only');
+    const managedOnly = await projects.create({ root: managedOnlyRoot, name: 'Only Managed', clientKind: 'desktop' });
+    const managedOnlyExternal = join(fixture.scratch, 'attribution-managed-only-external');
+    gitOutput(managedOnlyRoot, 'worktree', 'add', '-q', '-b', 'external-wt', managedOnlyExternal);
+
+    const listed = await listWorktrees();
+    const byPath = new Map(listed.items.map((item) => [item.path, item]));
+
+    expect(byPath.get(slashPathOf(managedPath))).toMatchObject({
+      workspace_id: managed.id,
+      workspace_name: 'Managed Project',
+    });
+    expect(byPath.get(slashPathOf(implicitPath))).toMatchObject({
+      workspace_id: implicit.id,
+      workspace_name: implicit.name,
+      sessions: [{ id: implicitSession.id, title: '', archived: false, busy: false }],
+    });
+    expect(byPath.get(slashPathOf(sharedPath))).toMatchObject({
+      workspace_id: managed.id,
+      workspace_name: 'Managed Project',
+    });
+    expect(byPath.get(slashPathOf(externalPath))).toMatchObject({
+      workspace_id: implicit.id,
+      workspace_name: implicit.name,
+      sessions: [],
+    });
+    expect(byPath.get(slashPathOf(managedOnlyExternal))).toMatchObject({
+      repo_root: slashPathOf(managedOnlyRoot),
+      workspace_id: managedOnly.id,
+      workspace_name: 'Only Managed',
+      sessions: [],
+    });
   });
 
   it('reports what removing a worktree would lose', async () => {

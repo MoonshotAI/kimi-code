@@ -7,6 +7,7 @@ type AssertAssignable<T extends U, U> = T;
 type WorktreeRendererEventsInDesktop = AssertAssignable<
   | RendererEventPayloads['worktree_remove_finished']
   | RendererEventPayloads['worktree_entry_selected']
+  | RendererEventPayloads['worktree_entry_selector_opened']
   | RendererEventPayloads['worktree_manage_viewed']
   | RendererEventPayloads['worktree_artifact_opened'],
   DesktopEventPayloads[keyof DesktopEventPayloads]
@@ -93,6 +94,108 @@ describe('worktree renderer telemetry schema', () => {
         properties: { target: 'https://github.com/example/repo/pull/1', source: 'session_row', outcome: 'ok' },
       }).success,
     ).toBe(false);
+  });
+
+  it('accepts every worktree_entry_selector_opened availability and unavailable reason enum', () => {
+    for (const availability of ['available', 'loading', 'not_git_repo', 'remote_host', 'check_failed']) {
+      expect(
+        rendererTrackEventSchema.safeParse({
+          event: 'worktree_entry_selector_opened',
+          properties: {
+            current_environment: availability === 'available' ? 'worktree' : 'local',
+            worktree_available: availability === 'available',
+            availability,
+            has_cached_check: true,
+          },
+        }).success,
+      ).toBe(true);
+    }
+    for (const unavailable_reason of [
+      'loading',
+      'remote_host',
+      'not_git_repo',
+      'repo_subdirectory',
+      'invalid_git_metadata',
+      'empty_repo',
+      'git_unavailable',
+      'git_check_failed',
+      'repo_check_failed',
+      'request_failed',
+    ]) {
+      expect(
+        rendererTrackEventSchema.safeParse({
+          event: 'worktree_entry_selector_opened',
+          properties: {
+            current_environment: 'local',
+            worktree_available: false,
+            availability: 'check_failed',
+            unavailable_reason,
+            has_cached_check: false,
+          },
+        }).success,
+      ).toBe(true);
+      expect(
+        rendererTrackEventSchema.safeParse({
+          event: 'worktree_entry_selected',
+          properties: { source: 'new_session_picker', available: false, availability: 'check_failed', unavailable_reason },
+        }).success,
+      ).toBe(true);
+    }
+  });
+
+  it('rejects invalid picker enums and strips extra path or branch fields', () => {
+    for (const properties of [
+      { current_environment: 'remote', worktree_available: false, availability: 'loading' },
+      { current_environment: 'local', worktree_available: false, availability: 'repo_subdirectory' },
+      { current_environment: 'local', worktree_available: false },
+    ]) {
+      expect(
+        rendererTrackEventSchema.safeParse({ event: 'worktree_entry_selector_opened', properties }).success,
+      ).toBe(false);
+    }
+
+    const opened = rendererTrackEventSchema.safeParse({
+      event: 'worktree_entry_selector_opened',
+      properties: {
+        current_environment: 'local',
+        worktree_available: false,
+        availability: 'not_git_repo',
+        unavailable_reason: 'not_git_repo',
+        has_cached_check: true,
+        path: '/repo/secret',
+        branch: 'feat-secret',
+        workspaceId: 'wd_secret',
+      },
+    });
+    expect(opened.success).toBe(true);
+    if (!opened.success || opened.data.event !== 'worktree_entry_selector_opened') return;
+    expect(opened.data.properties).toEqual({
+      current_environment: 'local',
+      worktree_available: false,
+      availability: 'not_git_repo',
+      unavailable_reason: 'not_git_repo',
+      has_cached_check: true,
+    });
+
+    const selected = rendererTrackEventSchema.safeParse({
+      event: 'worktree_entry_selected',
+      properties: {
+        source: 'new_session_picker',
+        available: false,
+        availability: 'check_failed',
+        unavailable_reason: 'empty_repo',
+        path: '/repo/secret',
+        branch: 'feat-secret',
+      },
+    });
+    expect(selected.success).toBe(true);
+    if (!selected.success || selected.data.event !== 'worktree_entry_selected') return;
+    expect(selected.data.properties).toEqual({
+      source: 'new_session_picker',
+      available: false,
+      availability: 'check_failed',
+      unavailable_reason: 'empty_repo',
+    });
   });
 
   it('clamps renderer cancellation counts and drops path or branch-like extra fields', () => {

@@ -41,14 +41,14 @@ scenario(
     await product.expectReply('Nothing is running any more.');
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['aborted', 'finished', 'finished', 'finished']);
+    expect(requests.map((request) => request.state), '写到一半的请求被产品取消，其余模型请求正常结束').toEqual(['aborted', 'finished', 'finished', 'finished']);
     const interruptions = (index: number) => requests[index]?.texts('user').flatMap(remindersIn).filter((reminder) => reminder.startsWith(INTERRUPTED));
-    expect(interruptions(1)).toHaveLength(1);
-    expect(interruptions(2)).toHaveLength(2);
-    expect(requests[2]?.texts('tool').join('\n')).toMatch(/(^|\n)ready(\n|$)/);
+    expect(interruptions(1), '停掉模型输出后，下一轮收到一次回合中断提醒').toHaveLength(1);
+    expect(interruptions(2), '再停掉命令后，历史里保留两次回合中断提醒').toHaveLength(2);
+    expect(requests[2]?.texts('tool').join('\n'), '停掉命令后，模型仍收到命令已打印的 ready').toMatch(/(^|\n)ready(\n|$)/);
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.map((entry) => entry.baseline)).toEqual([undefined, ...main.slice(0, -1).map((entry) => entry.request)]);
-    expect(main.every((entry) => entry.break === undefined)).toBe(true);
+    expect(main.map((entry) => entry.baseline), '两次停止及重启后，主通道逐次接续缓存前缀').toEqual([undefined, ...main.slice(0, -1).map((entry) => entry.request)]);
+    expect(main.every((entry) => entry.break === undefined), '停止模型、停止命令及重启都没有打断提示词缓存').toBe(true);
     await workspace.expectFile('b.txt', 'old\n');
   },
 );

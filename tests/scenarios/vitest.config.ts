@@ -7,7 +7,7 @@ export default defineConfig({
   test: {
     name: 'scenarios',
     include: ['**/*.test.ts'],
-    exclude: ['node_modules/**'],
+    exclude: ['node_modules/**', 'nightly/**'],
     setupFiles: ['./support/setup.ts'],
     testTimeout: 30_000,
     hookTimeout: 30_000,

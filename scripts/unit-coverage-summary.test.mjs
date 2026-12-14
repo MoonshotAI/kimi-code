@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { coverageMarkdown, coverageReport, neverExecutedList, packageOf, testCounts } from './unit-coverage-summary.mjs';
+
+const ROOT = join('/', 'repo');
+
+function lines(total, covered) {
+  return { lines: { total, covered, skipped: 0, pct: total === 0 ? 100 : (covered / total) * 100 } };
+}
+
+const SUMMARY = {
+  total: lines(160, 70),
+  [join(ROOT, 'packages/core/src/loop.ts')]: lines(100, 60),
+  [join(ROOT, 'packages/core/src/unused.ts')]: lines(20, 0),
+  [join(ROOT, 'packages/core/src/types.ts')]: lines(0, 0),
+  [join(ROOT, 'apps/vis/web/src/App.tsx')]: lines(30, 10),
+  [join(ROOT, 'apps/desktop/src/renderer/Panel.vue')]: lines(10, 0),
+};
+
+await test('groups files by workspace package, keeping the two vis apps apart', () => {
+  assert.equal(packageOf('packages/agent-core-v2/src/a.ts'), 'packages/agent-core-v2');
+  assert.equal(packageOf('apps/desktop/src/renderer/Panel.vue'), 'apps/desktop');
+  assert.equal(packageOf('apps/vis/server/src/a.ts'), 'apps/vis/server');
+  assert.equal(packageOf('scripts/a.ts'), 'other');
+});
+
+await test('reports line coverage overall and per package, and counts the files where no line ran, leaving out files with nothing to run', () => {
+  const report = coverageReport({ summary: SUMMARY, root: ROOT, tests: { ran: 900, failed: 2 }, commit: 'abc' });
+  assert.deepEqual(
+    report.never.map(entry => entry.file),
+    ['apps/desktop/src/renderer/Panel.vue', 'packages/core/src/unused.ts'],
+  );
+  assert.equal(report.document.source, 'unit-coverage');
+  assert.equal(report.document.commit, 'abc');
+  const value = (name, labels = {}) => report.document.metrics.find(item => item.name === name && JSON.stringify(item.labels) === JSON.stringify(labels))?.value;
+  assert.equal(value('unit.coverage.lines'), 70 / 160);
+  assert.equal(value('unit.coverage.files'), 4);
+  assert.equal(value('unit.coverage.never_executed_files'), 2);
+  assert.equal(value('unit.coverage.tests_failed'), 2);
+  assert.equal(value('unit.coverage.lines', { package: 'packages/core' }), 60 / 120);
+  assert.equal(value('unit.coverage.never_executed_files', { package: 'apps/desktop' }), 1);
+  assert.equal(value('unit.coverage.never_executed_files', { package: 'apps/vis/web' }), 0);
+  assert.equal(neverExecutedList(report.never), 'apps/desktop/src/renderer/Panel.vue\t10\npackages/core/src/unused.ts\t20\n');
+  const markdown = coverageMarkdown(report, { ran: 900, failed: 2 });
+  assert.match(markdown, /全部：43\.8%（70\/160 行）；一行都没执行过的文件 2 个/);
+  assert.match(markdown, /\| `packages\/core` \| 50\.0% \| 2 \| 1 \|/);
+  assert.match(markdown, /跑了 900 条测试，2 条没通过/);
+});
+
+await test('reads the test counts from a Vitest JSON report, and none from anything else', () => {
+  assert.deepEqual(testCounts({ numTotalTests: 10, numPassedTests: 7, numFailedTests: 1, numPendingTests: 2 }), { ran: 8, failed: 1 });
+  assert.equal(testCounts({}), undefined);
+});

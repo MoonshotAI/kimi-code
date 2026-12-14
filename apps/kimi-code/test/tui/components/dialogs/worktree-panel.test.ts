@@ -112,6 +112,7 @@ function promptText(input: WorktreeRemoval): string {
 
 beforeEach(() => {
   vi.stubEnv('HOME', '/home/me');
+  vi.stubEnv('USERPROFILE', '/home/me');
 });
 
 afterEach(() => {

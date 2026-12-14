@@ -98,7 +98,7 @@ describe('skill source labels', () => {
     ]);
   });
 
-  it('appends the workspace folder to project labels in zh when disambiguation is needed', async () => {
+  it('shows only the workspace folder for project skills in zh', async () => {
     app = createApp({
       render: () => h(SlashMenu, {
         items: [
@@ -115,8 +115,8 @@ describe('skill source labels', () => {
     await nextTick();
 
     expect([...document.querySelectorAll('.slash-dir')].map((element) => element.textContent)).toEqual([
-      '项目 · frontend',
-      '项目 · backend',
+      'frontend',
+      'backend',
       '全局',
       '内置',
     ]);
@@ -147,7 +147,7 @@ describe('skill source labels', () => {
     ]);
   });
 
-  it('renders multi-workspace mention labels computed from the full skill list in en', async () => {
+  it('renders only the workspace folder for project mention labels in en', async () => {
     app = createApp({
       render: () => h(MentionMenu, {
         items: [
@@ -163,8 +163,8 @@ describe('skill source labels', () => {
     await nextTick();
 
     expect([...document.querySelectorAll('.mention-dir')].map((element) => element.textContent)).toEqual([
-      'Project · frontend',
-      'Project · backend',
+      'frontend',
+      'backend',
     ]);
   });
 

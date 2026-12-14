@@ -4,6 +4,7 @@ import {
   createMessageAccumulator,
   isVacuousContentPart,
   type AssistantMessage,
+  type SettledAssistantMessage,
   type ToolCall,
 } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
@@ -22,7 +23,8 @@ import {
   type LlmDeltaEvent,
   type LlmTiming,
 } from '#/llm/response';
-import { emptyUsage, mergeUsagePatch, type TokenUsage } from '#/llm/usage';
+import { mergeUsagePatch, type TokenUsage } from '#/llm/usage';
+import { completeTokenUsage } from '#/llm/usage-completion';
 
 export function usableOutputOf(message: AssistantMessage): AssistantMessage | null {
   const drained = message.content.filter((part) => !isVacuousContentPart(part));
@@ -199,11 +201,15 @@ export async function runAttempt(
     timing,
   });
 
-  const assistantMessage = (message: AssistantMessage, source: 'llm' | 'salvaged'): AssistantMessage =>
+  const assistantMessage = (
+    message: AssistantMessage,
+    source: 'llm' | 'salvaged',
+    settledUsage?: TokenUsage,
+  ): AssistantMessage =>
     createAssistantMessage(message.content, message.toolCalls, {
       source,
       model: { provider: request.model.spec.provider, model: request.model.spec.name },
-      usage: source === 'llm' ? usage : (usage ?? emptyUsage()),
+      usage: settledUsage ?? completeTokenUsage(request, message, usage),
       headers,
       finish,
       messageId,
@@ -291,5 +297,7 @@ export async function runAttempt(
       },
     }, message);
   }
-  return { type: 'done', message: assistantMessage(message, 'llm'), ...extras() };
+  const completedUsage = completeTokenUsage(request, message, usage);
+  const doneMessage = assistantMessage(message, 'llm', completedUsage) as SettledAssistantMessage;
+  return { type: 'done', message: doneMessage, ...extras(), usage: completedUsage };
 }

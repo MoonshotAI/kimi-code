@@ -18,7 +18,7 @@ import { STATE_FILE, TowerProtocolError, TowerStore } from '#/features/tower/pro
 import type { TowerState } from '#/features/tower/protocol/index';
 import { IAgentTowerService } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
-import { type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import {
   LegacyExecutableToolAdapter,
   ToolExecutor as HandlerToolExecutor,
@@ -94,6 +94,7 @@ describe('TowerSpawnOp', () => {
   let createdSetMode: Mock<(mode: PermissionMode) => void>;
   let createdThinkingEffort: string;
   let createdLoopStub: unknown;
+  let liveRunningAgentIds: string[];
 
   async function git(cwd: string, ...args: string[]): Promise<void> {
     await execFileAsync('git', args, { cwd });
@@ -124,6 +125,7 @@ describe('TowerSpawnOp', () => {
     modelMeta = {};
     createdSetMode = vi.fn();
     createdThinkingEffort = 'off';
+    liveRunningAgentIds = [];
     createdLoopStub = {
       getEffectiveThinkingLevel: () => createdThinkingEffort,
       snapshot: () => ({ state: 'idle', queue: [] }),
@@ -144,16 +146,24 @@ describe('TowerSpawnOp', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.set(IEventBus, new SyncDescriptor(EventBusService));
+    const leasedBranches = new Set<string>();
     ix.stub(IAgentTowerService, {
       get isActive() {
         return towerActive;
       },
       enter: () => Promise.resolve({ entered: true as const }),
       exit: () => {},
-      isBranchLeased: () => branchLeaseError !== undefined,
-      withBranchLease: async <T>(_branch: string, execute: () => Promise<T>) => {
-        if (branchLeaseError !== undefined) throw new TowerProtocolError(branchLeaseError);
-        return execute();
+      isBranchLeased: (branch: string) => branchLeaseError !== undefined || leasedBranches.has(branch),
+      withBranchLease: async <T>(branch: string, execute: () => Promise<T>) => {
+        if (branchLeaseError !== undefined || leasedBranches.has(branch)) {
+          throw new TowerProtocolError(branchLeaseError ?? `branch ${branch} is leased`);
+        }
+        leasedBranches.add(branch);
+        try {
+          return await execute();
+        } finally {
+          leasedBranches.delete(branch);
+        }
       },
     } as unknown as IAgentTowerService);
     ix.stub(ITowerRateLimitService, {
@@ -203,6 +213,19 @@ describe('TowerSpawnOp', () => {
       remove: removeAgent,
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionSubagentService, { run: runAgent } as unknown as ISessionSubagentService);
+    ix.stub(IAgentToolExecutorService, {
+      _serviceBrand: undefined,
+      handlers: () =>
+        liveRunningAgentIds.map((agentId) => ({
+          snapshot: () => ({
+            taskId: `task-${agentId}`,
+            detached: true,
+            status: 'running',
+            timing: { execute: { startedAt: 0, endedAt: null }, total: { startedAt: 0, endedAt: null } },
+            fields: { task: { kind: 'agent', agentId, description: agentId } },
+          }),
+        })),
+    } as unknown as IAgentToolExecutorService);
     ix.stub(IAgentLoopService, {
       data: () => ({ profileName: 'agent', modelAlias: callerModelAlias, thinkingLevel: 'off' }),
     } as unknown as IAgentLoopService);
@@ -446,6 +469,68 @@ describe('TowerSpawnOp', () => {
     expect(result.isError).toBeUndefined();
   });
 
+  it('releases the branch lease after worktree setup so a running worker does not hold it', async () => {
+    const tower = ix.get(IAgentTowerService);
+    let leasedDuringWorktreeAdd: boolean | undefined;
+    let leasedDuringTurn: boolean | undefined;
+    let concurrentReviewerBranchAvailable = false;
+    const addWorktree = TowerStore.prototype.addWorktree;
+    const addSpy = vi.spyOn(TowerStore.prototype, 'addWorktree').mockImplementation(function (this: TowerStore, ...args) {
+      leasedDuringWorktreeAdd = tower.isBranchLeased('feat/build-gemm');
+      return addWorktree.apply(this, args);
+    });
+    runAgent.mockImplementationOnce(async (agent: AgentContext) => {
+      leasedDuringTurn = tower.isBranchLeased('feat/build-gemm');
+      await tower.withBranchLease('feat/build-gemm', async () => {
+        concurrentReviewerBranchAvailable = true;
+      });
+      return {
+        agentId: agent.agentId,
+        turn: undefined,
+        completion: completion.promise,
+      } as unknown as AgentRunHandle;
+    });
+    try {
+      const result = await execute(WORKER_ARGS);
+      expect(result.isError).toBeUndefined();
+      expect(leasedDuringWorktreeAdd).toBe(true);
+      expect(leasedDuringTurn).toBe(false);
+      expect(concurrentReviewerBranchAvailable).toBe(true);
+    } finally {
+      addSpy.mockRestore();
+    }
+  });
+
+  it('refuses a second worker while another live worker runs on the same mission, then allows reassignment after it dies', async () => {
+    await store.registerSpawnedAgent(
+      {
+        name: 'w-first',
+        kind: 'worker',
+        agentId: 'agent-7',
+        sessionId: 'session-spawn-test',
+        missionId: 'M1',
+        worktree: 'wt-1',
+        branch: 'feat/build-gemm',
+        spawnedAt: new Date().toISOString(),
+      },
+      { id: 'M1', owner: 'w-first' },
+    );
+    liveRunningAgentIds.push('agent-7');
+
+    const refused = await execute({ name: 'w-second', kind: 'worker', mission_id: 'M1' });
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain('already has live worker "w-first"');
+    expect(refused.output).toContain('same worktree');
+    expect(createAgent).not.toHaveBeenCalled();
+    expect(runAgent).not.toHaveBeenCalled();
+    expect((await store.load()).missions[0]?.owner).toBe('w-first');
+
+    await store.markAgentDied('agent-7', 'failed', 'worker crashed');
+    liveRunningAgentIds = [];
+    const reassigned = await execute({ name: 'w-second', kind: 'worker', mission_id: 'M1' });
+    expect(reassigned.isError, JSON.stringify(reassigned)).toBeUndefined();
+  });
+
   it('persists the reviewer roster entry before its first turn so an immediate tower.review succeeds', async () => {
     await git(repo, 'checkout', '-b', 'feat/build-gemm');
     await writeFile(join(repo, 'gemm.ts'), 'export const gemm = 1;\n');
@@ -474,6 +559,56 @@ describe('TowerSpawnOp', () => {
 
     const result = await execute(argsFor('reviewer'));
     expect(result.isError, JSON.stringify(result)).toBeUndefined();
+  });
+
+  it('refuses to stamp a moved target tip when the reviewer audited its spawn tip', async () => {
+    await git(repo, 'checkout', '-b', 'feat/build-gemm');
+    await writeFile(join(repo, 'gemm.ts'), 'export const gemm = 1;\n');
+    await git(repo, 'add', 'gemm.ts');
+    await git(repo, 'commit', '-m', 'gemm v1');
+    const spawnTip = (await execFileAsync('git', ['rev-parse', 'feat/build-gemm'], { cwd: repo })).stdout.trim();
+    await git(repo, 'checkout', 'main');
+
+    runAgent.mockImplementationOnce(async (agent: AgentContext) => {
+      const entry = store.resolveAgent(await store.load(), agent.agentId);
+      expect(entry?.reviewTargetTip).toBe(spawnTip);
+
+      await git(repo, 'checkout', 'feat/build-gemm');
+      await git(repo, 'commit', '--allow-empty', '-m', 'advanced during review');
+      const movedTip = (await execFileAsync('git', ['rev-parse', 'feat/build-gemm'], { cwd: repo })).stdout.trim();
+      await git(repo, 'checkout', 'main');
+
+      const baseInput = {
+        target: 'feat/build-gemm',
+        status: 'clean',
+        merge: 'merge',
+        findings: 'none',
+        decision: 'audited spawn tip',
+      };
+      await expect(store.submitReview('reviewer-a', baseInput)).rejects.toThrow(
+        /advanced since this review started/,
+      );
+      await expect(
+        store.submitReview('reviewer-a', { ...baseInput, reviewedTip: spawnTip }),
+      ).rejects.toThrow(/advanced since this review started/);
+      expect(await store.reviewsFor('feat/build-gemm')).toHaveLength(0);
+
+      const submitted = await store.submitReview('reviewer-a', {
+        ...baseInput,
+        reviewedTip: movedTip,
+        decision: 'also audited the delta up to the moved tip',
+      });
+      expect(submitted.review.reviewedCommit).toBe(movedTip);
+      return {
+        agentId: agent.agentId,
+        turn: undefined,
+        completion: completion.promise,
+      } as unknown as AgentRunHandle;
+    });
+
+    const result = await execute(argsFor('reviewer'));
+    expect(result.isError, JSON.stringify(result)).toBeUndefined();
+    expect(result.output).toContain(`review_tip: ${spawnTip}`);
   });
 
   it('marks the roster entry died when activity logging fails after registration', async () => {

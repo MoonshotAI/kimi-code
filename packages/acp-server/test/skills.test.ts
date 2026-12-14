@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -104,7 +104,7 @@ describe('acp-server skills / available commands', () => {
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });

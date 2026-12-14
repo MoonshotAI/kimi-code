@@ -36,6 +36,10 @@ function toolOutputDelta(socket: KapSocket, toolCallId: string, text: string) {
     frame.type === 'item.delta' && frame['item_id'] === toolCallId && String(frame['delta']).includes(text);
 }
 
+async function releaseGate(workDir: string, line: string): Promise<void> {
+  await execFileAsync('sh', ['-c', `echo ${line} > gate.pipe`], { cwd: workDir });
+}
+
 function modelToolText(body: unknown, toolCallId: string): string {
   const messages = (body as { messages?: ReadonlyArray<{ role: string; tool_call_id?: string; content?: unknown }> }).messages ?? [];
   const content = messages.find((message) => message.role === 'tool' && message.tool_call_id === toolCallId)?.content;
@@ -116,7 +120,7 @@ describe('same-message tool ordering over KAP', () => {
       await socket.waitFor((frame) => frame.type === 'item.ended' && (frame['item'] as { item_id?: string })?.item_id === 'call_ro_fast');
       expect(executionEndIndex(socket, 'call_ro_wait')).toBe(-1);
 
-      await writeFile(join(workDir, 'gate.pipe'), 'released\n');
+      await releaseGate(workDir, 'released');
       expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
       expect(modelToolText(model.request(1).body, 'call_ro_wait')).toContain('released');
       expect(modelToolText(model.request(1).body, 'call_ro_fast')).toMatch(/v\d+\./);
@@ -134,7 +138,7 @@ describe('same-message tool ordering over KAP', () => {
       model.script(
         reply(
           bash({
-            command: 'node -e "const fs=require(\'node:fs\');fs.writeFileSync(\'a.txt\',\'a=1\\n\');process.stdout.write(\'a-written\\n\');fs.readFileSync(\'gate.pipe\',\'utf8\')"',
+            command: "printf 'a=1\\n' > a.txt && printf 'a-written\\n' && cat gate.pipe > /dev/null",
           }, { id: 'call_exclusive' }),
           write({ path: 'd.txt', content: 'd-content\n' }, { id: 'call_write_d' }),
           read({ path: 'b.txt' }, { id: 'call_read_b' }),
@@ -154,7 +158,7 @@ describe('same-message tool ordering over KAP', () => {
         expect(executionEndIndex(socket, id), `${id} must not end behind the exclusive barrier`).toBe(-1);
       }
 
-      await writeFile(join(workDir, 'gate.pipe'), 'release\n');
+      await releaseGate(workDir, 'release');
       expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
       await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: turnStart });
 

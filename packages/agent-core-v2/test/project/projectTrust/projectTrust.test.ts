@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
@@ -658,8 +659,8 @@ describe('WorkspaceTrustService', () => {
 
       expect(result.instructionSources.skills).toContain('trust-secondary');
       expect(result.instructionSources.paths).toContain(`${realSkillRoot}/`);
-      expect(result.additionalDirs).toContain(realSkillRoot);
-      expect(result.additionalDirSources).toContain(realSkillRoot);
+      expect(result.additionalDirs).toContain(slashPathOf(realSkillRoot));
+      expect(result.additionalDirSources).toContain(slashPathOf(realSkillRoot));
     } finally {
       await rm(secondary, { recursive: true, force: true });
     }

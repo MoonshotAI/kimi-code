@@ -1,5 +1,7 @@
 import { call, type CallOptions } from '#/model/steps';
-import type { ReplyStep } from '#/model/types';
+import type { ReplyStep, StepFactory } from '#/model/types';
+
+const PLAN_FILE = /^Plan file: (.+)$/gm;
 
 export interface BashArgs {
   readonly command: string;
@@ -122,6 +124,16 @@ export function read(args: string | ReadArgs, options?: CallOptions): ReplyStep 
 
 export function write(args: WriteArgs, options?: CallOptions): ReplyStep {
   return call('Write', { ...args }, options);
+}
+
+export function writePlan(content: string, options?: CallOptions): StepFactory {
+  return (request) => {
+    const path = request.texts('user').flatMap((text) => [...text.matchAll(PLAN_FILE)].map((match) => (match[1] ?? '').trim())).at(-1);
+    if (path === undefined) {
+      throw new Error('writePlan() found no "Plan file: <path>" line in the user messages of this request; turn plan mode on before the model writes its plan.');
+    }
+    return write({ path, content }, options);
+  };
 }
 
 export function edit(args: EditArgs, options?: CallOptions): ReplyStep {

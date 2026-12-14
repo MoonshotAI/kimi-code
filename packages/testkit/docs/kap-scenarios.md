@@ -83,10 +83,22 @@ REST 响应和 WebSocket 帧可能以任意顺序到达：服务端把订阅帧�
 
 `waitIdle` 会核对会话活动、prompt 队列和待答交互。如果仍有待答交互，默认会抛出带有交互类型和 ID 的错误。若一个用例可能连续触发多次审批，可调用 `kap.waitIdle(session.id, { onInteraction })`，在回调中逐个核对并答复。回合空闲后，还可以从 `last_turn_outcome` 区分成功、失败和中断。[批准与拒绝的完整用例](../../../tests/scenarios/conversation.test.ts#L55)
 
+## 构造长会话
+
+`runTurns(kap, model, { sessionId, from, to, turn? })` 在 `startKap` 或 `KapProcess` 的会话上一轮接一轮地跑回合，轮次从 `from` 到 `to`，两端都算。默认每轮让模型读一遍工作区里的 `LONG_SESSION_NOTES`（先用 `longSessionNotes()` 写入），再说出下一轮的编号；传 `turn` 可以换成别的提示词和步骤。每轮返回 `requestMs`（发起回合到假模型收到第一个完整请求）、`turnMs`（发起回合到会话空闲）和这一轮的主通道请求数。一轮的请求数和脚本步数对不上，或者有请求没有正常结束，报错会带上轮次。[三轮的场景测试](../../../tests/scenarios/long-session.test.ts)
+
+```ts
+await writeFile(join(kap.home.workspace, LONG_SESSION_NOTES), longSessionNotes());
+const { id } = await kap.createSession();
+const timings = await runTurns(kap, model, { sessionId: id, from: 1, to: 120 });
+```
+
+会话够长时引擎会自动压缩，请求随之变小；要比较不同长度的会话，先用 `fakeModelConfig(model, { maxContextSize: 8_000_000 })` 把上下文窗口调大。报告耗时时一并写明轮数和会话大小（主 agent 的 `wire.jsonl` 行数和字节数），不同规模的耗时不直接比较。墙钟比值的告警只在夜跑里执行，见[性能套件](../../../tests/scenarios/perf/README.md)。
+
 ## 重启、清理与失败诊断
 
 - **测试重启时**，`await kap.restart()` 会关闭当前 WebSocket 和服务，再用同一份 home 和 token 启动。重启后重新读取 `kap.turns(session.id)` 可以检验历史是否恢复。要继续观察实时事件，重新 `connect()` 并订阅。用例使用进程级 `HOME`，同一 worker 内的 KAP 场景应顺序运行。[重启后继续会话](../../../tests/scenarios/conversation.test.ts#L203)
-- **需要全新进程时**，例如验证冷启动、崩溃恢复或旧版本数据，用 `await KapProcess.start({ home: testHome })` 以 `kimi web --port 0 --json` 启动 CLI 子进程。它从标准输出的就绪行读取地址和 token，只接受回环地址。返回的对象和 `kap` 一样提供 `prompt`、`waitIdle`、`turns`、`connect` 等会话操作。`close()` 通过认证的 `/api/v1/shutdown` 正常退出，要求退出码为 0；`crash()` 强杀整个进程树。两者都会检查子进程有没有访问回环以外的地址。进程内的 `kap.restart()` 复用同一个 Node 进程，模块级状态会保留，验证冷启动时用子进程。`await server.restart()` 正常退出后、`restart('crash')` 强杀后，用同一数据目录和同一端口起新进程，同一个对象继续使用；已打开的客户端按原地址重连。`--json` 模式的 token 只在单个进程内有效，重启后 `server.token` 会换成新值。见[重启后自动重连](../../app-core/test/reconnect/server-restart.test.ts)。[冷恢复与发布版数据](../../../tests/scenarios/cold-recovery.test.ts) · [子进程驱动](../src/kap/process.ts)
+- **需要全新进程时**，例如验证冷启动、崩溃恢复或旧版本数据，用 `await KapProcess.start({ home: testHome })` 以 `kimi web --port 0 --json` 启动 CLI 子进程。它从标准输出的就绪行读取地址和 token，只接受回环地址。返回的对象和 `kap` 一样提供 `prompt`、`waitIdle`、`turns`、`connect` 等会话操作。`close()` 通过认证的 `/api/v1/shutdown` 正常退出，要求退出码为 0，并且关闭前它进程树里的进程（MCP server、后台命令等）随它一起退出：留下的会被列进报错并结束掉；关闭超时被强杀时，报错同样列出强杀后还活着的进程（见 [fixtures](fixtures.md) 的「查留下的进程」）。`crash()` 强杀整个进程树，不查留下的进程。两者都会检查子进程有没有访问回环以外的地址。进程内的 `kap.restart()` 复用同一个 Node 进程，模块级状态会保留，验证冷启动时用子进程。`await server.restart()` 正常退出后、`restart('crash')` 强杀后，用同一数据目录和同一端口起新进程，同一个对象继续使用；已打开的客户端按原地址重连。`--json` 模式的 token 只在单个进程内有效，重启后 `server.token` 会换成新值。见[重启后自动重连](../../app-core/test/reconnect/server-restart.test.ts)。[冷恢复与发布版数据](../../../tests/scenarios/cold-recovery.test.ts) · [子进程驱动](../src/kap/process.ts)
 - **使用场景夹具时**，夹具在停止服务前验证脚本，因此能报告仍未放行的命名挂起点。随后关闭连接与服务、还原 `HOME`、删除自建的临时 home，并由模型夹具关闭模型。如果直接调用 `startKap()`，要自行验证并关闭传入的模型。调用方提供的 home 也由调用方清理。[驱动的资源管理](../src/kap/harness.ts) · [Vitest 夹具](../src/vitest/index.ts)
 - **打开 `verifyInvariants` 时**，用例通过后夹具再调用 `verifyKapInvariants(kap)`，按客户端能看到的协议状态检查每个会话，之后再验证一次模型，会话落定期间发出的请求也会被检查。检查的会话包括用 `kap.createSession()`、`kap.fork()` 创建的，和任一 WebSocket 上出现过的。`tests/scenarios` 的每个场景都打开了这项检查。出现下面任一情况，用例失败，错误里逐条列出：
   - 到截止时间，会话还没回到空闲：`activity` 不是 `idle`、还有待回答的交互，或提示队列不空。截止时间是整次检查共用的 `TIMEOUTS.wait`，可用 `timeoutMs` 改。后台命令也算，场景结束前要等它结束，或用 `kap.cancel(id, { includeBackground: true })` 停掉。

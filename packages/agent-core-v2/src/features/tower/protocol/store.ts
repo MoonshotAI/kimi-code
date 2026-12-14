@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   appendFile,
@@ -7,13 +7,13 @@ import {
   open,
   readFile,
   readdir,
-  realpath,
-  rename,
   rm,
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join, posix, relative, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
+
+import { replaceFile } from '@moonshot-ai/core/utils/fs';
 
 import picomatch from 'picomatch';
 
@@ -171,6 +171,7 @@ export interface TowerFindingInput {
 
 export interface TowerReviewInput {
   readonly target: string;
+  readonly reviewedTip?: string;
   readonly status: string;
   readonly merge: string;
   readonly findings: string;
@@ -458,22 +459,23 @@ export class TowerStore {
   }
 
   private async reapStaleStateLock(lockPath: string): Promise<boolean> {
-    if ((await this.readDeadStateLockHolder(lockPath)) === undefined) return false;
-    const guard = await this.acquireStateLockReaper(lockPath);
-    if (guard === undefined) return false;
+    const content = await this.readDeadStateLockHolder(lockPath);
+    if (content === undefined) return false;
+    const claimPath = `${lockPath}.reap`;
+    const claimToken = randomUUID();
     try {
-      const content = await this.readDeadStateLockHolder(lockPath);
-      if (content === undefined) return false;
-      if ((await this.readDeadStateLockHolder(lockPath)) !== content) return false;
-      try {
-        await rm(lockPath);
-        return true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-        throw error;
+      if (!(await createExclusively(claimPath, stateLockContent(claimToken)))) {
+        await this.reapStaleStateLock(claimPath);
+        return false;
       }
+      if ((await this.readDeadStateLockHolder(lockPath)) !== content) return false;
+      await rm(lockPath);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
     } finally {
-      await this.releaseStateLockReaper(guard);
+      await this.releaseStateLock(claimPath, claimToken);
     }
   }
 
@@ -489,80 +491,6 @@ export class TowerStore {
       return undefined;
     }
     return content;
-  }
-
-  private async stateLockReaperRef(lockPath: string): Promise<string> {
-    let canonical: string;
-    try {
-      canonical = join(await realpath(dirname(lockPath)), basename(lockPath));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      canonical = resolve(
-        await realpath(this.repoRoot),
-        relative(this.repoRoot, lockPath),
-      );
-    }
-    const suffix = createHash('sha256').update(canonical).digest('hex');
-    return `refs/tower/state-lock-reaper-${suffix}`;
-  }
-
-  private async readStateLockReaper(ref: string): Promise<string | undefined> {
-    try {
-      return await git(this.repoRoot, ['rev-parse', '--verify', '--quiet', ref]);
-    } catch (error) {
-      if (error instanceof GitError && error.exitCode === 1) return undefined;
-      throw error;
-    }
-  }
-
-  private async acquireStateLockReaper(
-    lockPath: string,
-  ): Promise<{ readonly ref: string; readonly token: string } | undefined> {
-    const ref = await this.stateLockReaperRef(lockPath);
-    const current = await this.readStateLockReaper(ref);
-    if (current !== undefined) {
-      const holder = await git(this.repoRoot, ['cat-file', '-p', current]);
-      const pid = Number(/^pid=(\d+)\b/.exec(holder)?.[1]);
-      if (!Number.isSafeInteger(pid) || pid <= 0 || !(await this.stateLockHolderIsDead(pid))) {
-        return undefined;
-      }
-    }
-    const token = await git(this.repoRoot, ['hash-object', '-w', '--stdin'], {
-      input: `pid=${String(process.pid)} since=${new Date().toISOString()} token=${randomUUID()}`,
-    });
-    try {
-      await git(this.repoRoot, [
-        'update-ref',
-        ref,
-        token,
-        current ?? '',
-      ]);
-      return { ref, token };
-    } catch (error) {
-      if (error instanceof GitError) {
-        const after = await this.readStateLockReaper(ref);
-        if (after === token) return { ref, token };
-        if (after !== current || /reference already exists|but expected/.test(error.stderr)) {
-          return undefined;
-        }
-      }
-      throw error;
-    }
-  }
-
-  private async releaseStateLockReaper(guard: {
-    readonly ref: string;
-    readonly token: string;
-  }): Promise<void> {
-    try {
-      await git(this.repoRoot, ['update-ref', '-d', guard.ref, guard.token]);
-    } catch (error) {
-      if (error instanceof GitError) {
-        const current = await this.readStateLockReaper(guard.ref);
-        if (current === undefined || current !== guard.token) return;
-      }
-      throw error;
-    }
   }
 
   private async stateLockHolderIsDead(pid: number): Promise<boolean> {
@@ -590,10 +518,7 @@ export class TowerStore {
     try {
       const handle = await open(lockPath, 'wx');
       try {
-        await handle.writeFile(
-          `pid=${String(process.pid)} since=${new Date().toISOString()} token=${token}`,
-          'utf8',
-        );
+        await handle.writeFile(stateLockContent(token), 'utf8');
         return true;
       } catch (error) {
         await rm(lockPath, { force: true });
@@ -968,7 +893,7 @@ export class TowerStore {
     const tmp = `${file}.tmp-${String(process.pid)}-${randomUUID()}`;
     try {
       await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
-      await rename(tmp, file);
+      await replaceFile(tmp, file);
     } catch (error) {
       await rm(tmp, { force: true });
       throw error;
@@ -2190,6 +2115,12 @@ export class TowerStore {
     const callerEntry = this.assertReviewSubmission(callerName, input, state);
     const existing = options.existing;
     const reviewedCommit = options.reviewedCommit;
+    const claimedTip = input.reviewedTip ?? callerEntry?.reviewTargetTip;
+    if (callerEntry !== undefined && claimedTip !== undefined && claimedTip !== reviewedCommit) {
+      throw new TowerProtocolError(
+        `review target "${input.target}" advanced since this review started or was audited (expected ${claimedTip.slice(0, 7)}, current ${reviewedCommit.slice(0, 7)}) — refusing to stamp ${reviewedCommit.slice(0, 7)} with a verdict on ${claimedTip.slice(0, 7)}: inspect the new diff up to "${reviewedCommit}" and retry tower.review with reviewed_tip="${reviewedCommit}" only if that tip passes, otherwise report to the tower via tower.send so it can spawn a fresh reviewer on the current tip`,
+      );
+    }
     const reviewMissionId =
       callerEntry === undefined
         ? resolveMissionByBranch(state, input.target)?.id
@@ -2968,6 +2899,19 @@ export class TowerStore {
           `worker runtime for ${workers.map((worker) => worker.name).join(', ')} cannot be observed authoritatively — unknown is not idle; retry tower.rebase from the main tower agent`,
         );
       }
+      const busyReviewers = state.roster.agents.filter(
+        (agent) =>
+          agent.kind === 'reviewer' &&
+          agent.diedAt === undefined &&
+          (agent.reviewMissionId === mission.id ||
+            (agent.reviewMissionId === undefined && agent.reviewTarget === mission.branch)) &&
+          activeAgentIds?.has(agent.agentId) === true,
+      );
+      if (busyReviewers.length > 0) {
+        throw new TowerProtocolError(
+          `reviewer(s) ${busyReviewers.map((reviewer) => reviewer.name).join(', ')} are mid-review on "${mission.branch}" — wait for their review to be submitted before rebasing so their verdict stays bound to the tip they audited`,
+        );
+      }
       if (!(await branchExists(this.repoRoot, mission.branch))) {
         throw new TowerProtocolError(
           `mission ${id} has no branch "${mission.branch}" yet — spawn a worker to create it before rebasing`,
@@ -3392,34 +3336,42 @@ export class TowerStore {
     const ext = dot === -1 ? '' : rel.slice(dot);
     for (let attempt = 0; attempt < 100; attempt++) {
       const candidate = attempt === 0 ? rel : `${stem}-${attempt + 1}${ext}`;
-      const temporary = `${candidate}.tmp-${String(process.pid)}-${randomUUID()}`;
-      try {
-        const handle = await open(this.abs(temporary), 'wx');
-        try {
-          await handle.writeFile(content, 'utf8');
-        } finally {
-          await handle.close();
-        }
-        await link(this.abs(temporary), this.abs(candidate));
-        await rm(this.abs(temporary), { force: true });
-        return candidate;
-      } catch (error) {
-        await rm(this.abs(temporary), { force: true });
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'EEXIST') continue;
-        if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') {
-          try {
-            await writeFile(this.abs(candidate), content, { encoding: 'utf8', flag: 'wx' });
-            return candidate;
-          } catch (fallbackError) {
-            if ((fallbackError as NodeJS.ErrnoException).code === 'EEXIST') continue;
-            throw fallbackError;
-          }
-        }
-        throw error;
-      }
+      if (await createExclusively(this.abs(candidate), content)) return candidate;
     }
     throw new TowerProtocolError(`could not create a unique file for ${rel}`);
+  }
+}
+
+function stateLockContent(token: string): string {
+  return `pid=${String(process.pid)} since=${new Date().toISOString()} token=${token}`;
+}
+
+async function createExclusively(path: string, content: string): Promise<boolean> {
+  const temporary = `${path}.tmp-${String(process.pid)}-${randomUUID()}`;
+  try {
+    const handle = await open(temporary, 'wx');
+    try {
+      await handle.writeFile(content, 'utf8');
+    } finally {
+      await handle.close();
+    }
+    await link(temporary, path);
+    await rm(temporary, { force: true });
+    return true;
+  } catch (error) {
+    await rm(temporary, { force: true });
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST') return false;
+    if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') {
+      try {
+        await writeFile(path, content, { encoding: 'utf8', flag: 'wx' });
+        return true;
+      } catch (fallbackError) {
+        if ((fallbackError as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw fallbackError;
+      }
+    }
+    throw error;
   }
 }
 

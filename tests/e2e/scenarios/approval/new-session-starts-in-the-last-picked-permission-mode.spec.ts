@@ -33,7 +33,7 @@ scenario(
 
     await workspace.expectFile('a.txt', 'two\n');
     await workspace.expectFile('b.txt', 'two\n');
-    expect(model.requests('main')).toHaveLength(4);
-    expect(model.requests('main')[2]?.texts('user').some((text) => text.includes('Change a.txt.'))).toBe(false);
+    expect(model.requests('main'), '新旧会话各完成一次编辑并回传结果').toHaveLength(4);
+    expect(model.requests('main')[2]?.texts('user').some((text) => text.includes('Change a.txt.')), '沿用权限模式的新会话不带旧会话消息').toBe(false);
   },
 );

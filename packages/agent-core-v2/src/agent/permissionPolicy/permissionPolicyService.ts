@@ -1,5 +1,5 @@
-import { IInstantiationService } from "#/_base/di/instantiation";
-import { Service } from "#/_base/di/service";
+import { IInstantiationService } from '#/_base/di/instantiation';
+import { Service } from '#/_base/di/service';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { AutoModeApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/auto-mode-approve';
@@ -22,8 +22,6 @@ import {
   type PermissionPolicyEvaluation,
 } from './permissionPolicy';
 import type { PermissionPolicy } from "./types";
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 
 export class AgentPermissionPolicyService
   extends Service
@@ -69,11 +67,3 @@ export class AgentPermissionPolicyService
     return undefined;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPermissionPolicyService,
-  AgentPermissionPolicyService,
-  ScopeActivation.OnScopeCreated,
-  'permissionPolicy',
-);

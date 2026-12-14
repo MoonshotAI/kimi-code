@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useIsMobile, usePanelSlide, useWarningActions } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useIsMobile, useWarningActions } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
-import { Icon, Kbd } from '@moonshot-ai/app-ui';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
@@ -21,7 +20,7 @@ import type {
   TermTabPayload,
   TurnDiffTabPayload,
 } from '@moonshot-ai/app-client/panel';
-import { isTraceEnabled } from '@moonshot-ai/app-client/trace';
+import { isDebugModeEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
 import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '@moonshot-ai/app-client/panel';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { panelComponents } from './panelComponents';
@@ -36,7 +35,7 @@ import type { BrowserSettingsSection } from '../../../shared/browser-data';
 
 const props = defineProps<{
   panel: ReturnType<typeof usePanelTabs>;
-  sidebarCollapsed: boolean;
+  layoutMoving?: boolean;
   filePreview: ReturnType<typeof useFilePreview>;
   openFile?: (target: FilePreviewRequest) => void;
   onOpenMedia: (payload: OpenMediaRequest) => void;
@@ -57,19 +56,10 @@ const isMobile = useIsMobile();
 const client = useKimiWebClient();
 const rootEl = ref<HTMLElement | null>(null);
 const shellEl = ref<HTMLElement | null>(null);
-const slideEnabled = computed(() => !isMobile.value && !props.panel.panelExpanded.value && !props.panel.panelDragging.value);
-const { contentVisible, sliding, onTransitionEnd } = usePanelSlide({
-  visible: props.panel.panelVisible,
-  enabled: slideEnabled,
-  element: rootEl,
-  onGeometryChange: syncActiveBrowserBounds,
-  context: () => client.activeSessionId.value ?? client.activeWorkspaceId.value,
-});
-const { sliding: sidebarSliding } = usePanelSlide({
-  visible: computed(() => !props.sidebarCollapsed),
-  enabled: slideEnabled,
-  element: rootEl,
-  onGeometryChange: syncActiveBrowserBounds,
+const contentVisible = ref(props.panel.panelVisible.value);
+watch([props.panel.panelVisible, () => props.layoutMoving === true], ([visible, moving]) => {
+  if (visible) contentVisible.value = true;
+  else if (!moving) contentVisible.value = false;
 });
 const terminalStore = useNativeTerminal();
 const desktopBridge = hasDesktopBridge();
@@ -325,9 +315,17 @@ watch(
 );
 
 watch(
-  () => isTraceEnabled() ? null : props.panel.panelTabs.value.find((tab) => tab.type === 'inspector')?.id,
+  () => isDebugModeEnabled() ? null : props.panel.panelTabs.value.find((tab) => tab.type === 'inspector')?.id,
   (id) => {
     if (id !== null && id !== undefined) props.panel.closeTab(id);
+  },
+  { immediate: true },
+);
+
+watch(
+  () => isDebugModeEnabled() && props.panel.panelTabs.value.some((tab) => tab.type === 'inspector'),
+  (inspectorOpen) => {
+    setTraceEnabled(inspectorOpen);
   },
   { immediate: true },
 );
@@ -420,7 +418,7 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 }
 
 const pfcHostEl = ref<HTMLElement | null>(null);
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, rootEl, pfcHostEl });
+defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl });
 const pfcHostH = ref(0);
 let pfcHostRO: ResizeObserver | null = null;
 watch(pfcHostEl, (el, prev) => {
@@ -439,6 +437,20 @@ function syncActiveBrowserBounds(): void {
   const activeId = props.panel.activeTabId.value;
   if (activeId !== null) browserPanelRefs.get(activeId)?.syncBoundsNow();
 }
+watch(() => props.layoutMoving === true, (moving, _wasMoving, onCleanup) => {
+  if (!moving) {
+    void nextTick(syncActiveBrowserBounds);
+    return;
+  }
+  let frame = 0;
+  const follow = (): void => {
+    syncActiveBrowserBounds();
+    frame = requestAnimationFrame(follow);
+  };
+  follow();
+  onCleanup(() => cancelAnimationFrame(frame));
+});
+watch([props.panel.panelVisible, props.panel.panelExpanded], () => void nextTick(syncActiveBrowserBounds));
 function setPreviewWidth(width: number): void {
   rootEl.value?.style.setProperty('--preview-w', `${width}px`);
   shellEl.value?.style.setProperty('--preview-w', `${width}px`);
@@ -461,8 +473,7 @@ watch(
   <aside
     ref="rootEl"
     class="global-preview"
-    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value, sliding, 'sidebar-sliding': sidebarSliding }"
-    @transitionend="onTransitionEnd"
+    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value, moving: layoutMoving && !panel.panelDragging.value }"
     role="complementary"
     :aria-label="t('layout.detailPanelAria')"
     :aria-hidden="!panel.panelVisible.value"
@@ -569,18 +580,6 @@ watch(
           @open="onAddTab"
         />
       </div>
-      <button
-        v-if="!isMobile && panel.panelExpanded.value && panel.activeTab.value?.type !== 'browser'"
-        type="button"
-        class="pt-restore"
-        :aria-label="t('panel.collapse')"
-        :title="t('panel.collapse')"
-        @click="panel.toggleExpanded()"
-      >
-        <Icon name="collapse" size="sm" />
-        <span>{{ t('panel.collapse') }}</span>
-        <Kbd :keys="['escape']" />
-      </button>
       <div ref="pfcHostEl" class="pfc-host" />
     </div>
   </aside>
@@ -604,12 +603,9 @@ watch(
   overflow: hidden;
   position: relative;
 }
-.global-preview.sliding {
-  transition: width var(--duration-slow) var(--ease-in-out);
-}
-.global-preview.sidebar-sliding,
-.global-preview.sidebar-sliding .pt-shell {
-  transition: var(--side-width-anim);
+.global-preview.moving:not(.mobile),
+.global-preview.moving:not(.mobile) .pt-shell {
+  transition: width var(--motion-layout);
 }
 .global-preview.open {
   width: var(--preview-w);
@@ -667,44 +663,6 @@ watch(
 .pt-body {
   flex: 1;
   min-height: 0;
-}
-.pt-restore {
-  position: absolute;
-  top: calc(var(--panel-head-h, 48px) * 2 + var(--space-4));
-  right: var(--space-4);
-  z-index: var(--z-sticky);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  height: 28px;
-  padding: 0 var(--space-2) 0 var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-  -webkit-app-region: no-drag;
-  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.pt-restore:hover {
-  background: var(--color-surface-raised);
-  color: var(--color-text);
-}
-.pt-restore:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-.pt-restore :deep(svg) {
-  width: var(--p-ic-md);
-  height: var(--p-ic-md);
-  flex: none;
 }
 .pfc-host {
   position: absolute;

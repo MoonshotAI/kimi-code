@@ -15,6 +15,22 @@ import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
 import { workspacesStore } from '../src/stores/workspaces';
+import type { WorkspaceLoadTrace } from '../src/composables/useWorkspaceLoader';
+
+const workspaceLoader = vi.hoisted(() => ({
+  loadWorkspaces: vi.fn<(trace?: WorkspaceLoadTrace) => Promise<void>>(),
+}));
+
+vi.mock('../src/composables/useWorkspaceLoader', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/composables/useWorkspaceLoader')>();
+  return {
+    ...actual,
+    useWorkspaceLoader: () => {
+      const { listUnseenWorkspaces, observeUnseenWorkspaces } = actual.useWorkspaceLoader();
+      return { loadWorkspaces: workspaceLoader.loadWorkspaces, listUnseenWorkspaces, observeUnseenWorkspaces };
+    },
+  };
+});
 
 const bootLogs = vi.hoisted(() => ({
   info: vi.fn(),
@@ -110,9 +126,8 @@ function setup() {
   const deps = {
     modelProvider: { loadModels: vi.fn(async () => {}), loadProviders: vi.fn(async () => {}) },
     bindSessionRoute: vi.fn(),
-    writeSessionUrl: vi.fn(),
+    leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
     unpinSessions: vi.fn(),
-    setActiveSessionId: vi.fn((id: string | undefined) => sessionsStore().setActiveSessionId(id)),
     sessionSelection: { selectSession, fetchSessionIntoList, backfillPinnedSession },
     resumeObservationReads: vi.fn(),
   };
@@ -140,7 +155,7 @@ beforeEach(() => {
   vi.spyOn(authStore(), 'checkAuth').mockResolvedValue('ok' as never);
   vi.spyOn(configStore(), 'refreshServerMeta').mockResolvedValue(undefined);
   vi.spyOn(configStore(), 'loadConfig').mockResolvedValue('committed');
-  vi.spyOn(workspacesStore(), 'loadWorkspaces').mockImplementation(async (trace) => {
+  workspaceLoader.loadWorkspaces.mockReset().mockImplementation(async (trace) => {
     if (trace === undefined) return;
     await Promise.all([
       trace('list', () => Promise.resolve([])),
@@ -473,7 +488,7 @@ describe('workspace boot cancellation', () => {
       const firstPage = deferred<SessionGroupsPage>();
       const workspaces = deferred<void>();
       api.listSessionGroups.mockReturnValueOnce(firstPage.promise);
-      vi.mocked(workspacesStore().loadWorkspaces).mockImplementationOnce((trace) => {
+      workspaceLoader.loadWorkspaces.mockImplementationOnce((trace) => {
         if (trace === undefined) return workspaces.promise;
         return trace('list', () => workspaces.promise);
       });
@@ -577,7 +592,9 @@ describe('workspace boot cancellation', () => {
         requestId: 'req-workspaces',
       }));
       api.getFsHome.mockReturnValueOnce(home.promise);
-      vi.mocked(workspacesStore().loadWorkspaces).mockRestore();
+      const actualLoader = await vi.importActual<typeof import('../src/composables/useWorkspaceLoader')>('../src/composables/useWorkspaceLoader');
+      const { loadWorkspaces: actualLoadWorkspaces } = actualLoader.useWorkspaceLoader();
+      workspaceLoader.loadWorkspaces.mockImplementation(actualLoadWorkspaces);
       const { boot } = setup();
       const pending = boot.load();
       await vi.advanceTimersByTimeAsync(0);

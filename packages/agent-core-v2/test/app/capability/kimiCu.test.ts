@@ -932,7 +932,7 @@ describe('kimi-cu entry', () => {
     await entry.requestPermissions?.();
 
     expect(host.calls).toEqual([
-      `${applicationsDir}/KimiCU.app/Contents/MacOS/kimi-cu request-permissions --ax --screen`,
+      `${path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu')} request-permissions --ax --screen`,
     ]);
     expect(plugins.installs).toEqual([]);
     expect(plugins.resolvedInstalls).toEqual([]);

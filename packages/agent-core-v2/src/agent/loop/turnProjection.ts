@@ -35,7 +35,12 @@ import {
 import { apiRequestId, type LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
-import { emptyUsage, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import {
+  emptyUsage,
+  mergeUsagePatch,
+  toPublicUsage,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/usage';
 import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
@@ -381,8 +386,8 @@ export class AgentTurnProjection {
       case 'tool.ended': {
         const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
         const snapshot = handler?.snapshot();
-        const prepared = snapshot?.prepared;
-        const result = prepared?.kind === 'execute' || prepared?.kind === 'synthetic' ? prepared.result : undefined;
+        const settled = snapshot?.result === undefined ? undefined : snapshot.prepared;
+        const result = settled?.kind === 'execute' || settled?.kind === 'synthetic' ? settled.result : undefined;
         const stop = result as { stopTurn?: boolean; stopTurnReason?: string } | undefined;
         const toolMessage = event.outcome.message;
         return {
@@ -391,7 +396,7 @@ export class AgentTurnProjection {
             output: result?.output ?? toolMessage.content,
             isError: event.outcome.type === 'succeeded' ? result?.isError : true,
             note: result?.note,
-            durationMs: event.detached ? undefined : prepared?.durationMs,
+            durationMs: toolMessage.attributes?.durationMs,
             stopTurn: stop?.stopTurn,
             stopTurnReason: stop?.stopTurnReason,
           },
@@ -497,12 +502,15 @@ export class AgentTurnProjection {
         const errorRequestId = outcome.type === 'failed' ? apiRequestId(outcome.error) : undefined;
         this.activeRequestId = outcome.requestId ?? errorRequestId ?? this.activeRequestId;
         const step = this.active?.current;
-        if (step !== undefined && outcome.type === 'done') step.timing = outcome.timing;
+        if (step !== undefined && outcome.type === 'done') {
+          step.timing = outcome.timing;
+          step.usage = toPublicUsage(outcome.usage);
+        }
         return;
       }
       case 'llm.delta.usage': {
         const step = this.active?.current;
-        if (step !== undefined) step.usage = mergeUsagePatch(step.usage, event.usage);
+        if (step !== undefined) step.usage = toPublicUsage(mergeUsagePatch(step.usage, event.usage));
         return;
       }
       case 'llm.delta.finish': {

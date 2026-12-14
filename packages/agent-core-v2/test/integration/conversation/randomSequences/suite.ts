@@ -3,7 +3,7 @@ import { relative } from 'node:path';
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { loadCommand, saveCommand, sequenceSetup, type SavedCommand, type SequenceState } from './grammar';
+import { loadCommand, saveCommand, sequenceSetup, ToolResultCommand, type SavedCommand, type SequenceState } from './grammar';
 import { nightlyProblems, REPLAYS, writeNightlyOutcome, type NightlyFailure, type NightlyOutcome, type Replays } from './nightlyReport';
 import { checkSeed, replaySequence, runSeed, type FailedSequence, type SeedCheck, type SequenceConfig, type SequenceProvider, type SequenceSetup } from './runner';
 
@@ -34,6 +34,11 @@ interface Exploration {
   readonly notes: string[];
 }
 
+interface FoundAt {
+  readonly seed: number;
+  readonly foundAfterSeconds: number;
+}
+
 class ReplayFailure extends Error {}
 
 export function describeRandomSequences(providers: Providers, first: number, last: number): void {
@@ -61,6 +66,12 @@ function describeFixedSeeds(providers: Providers, first: number, last: number): 
     },
     SEED_TIMEOUT_MS,
   );
+  for (const provider of providers) {
+    itReplays(`dependent tool calls and invalid arguments on ${provider}`, {
+      config: { provider, images: false, thinking: true, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [saveCommand(new ToolResultCommand('read after write', first)), saveCommand(new ToolResultCommand('invalid arguments', first))],
+    });
+  }
 }
 
 function nightlyFirstSeed(run: string, first: number): number {
@@ -99,28 +110,31 @@ function describeNightly(providers: Providers, suite: string, firstSeed: number)
 }
 
 async function explore(setup: NightlySetup, exploration: Exploration): Promise<Pick<NightlyOutcome, 'sequences' | 'failure' | 'errors'>> {
-  const deadline = Date.now() + exploration.minutes * MINUTE_MS;
+  const started = Date.now();
+  const deadline = started + exploration.minutes * MINUTE_MS;
   for (let seed = exploration.firstSeed; ; seed += 1) {
     const found = await checkSeed(seed, setup, { endOnFailure: true, plugins: [fc.timeout(SEED_TIMEOUT_MS)] });
     exploration.notes.push(...found.notes);
     const sequences = seed - exploration.firstSeed + 1;
     if (found.details.failed) {
       if (found.failure === undefined) return { sequences, errors: [`seed ${String(seed)} failed without a sequence to report: ${String(found.details.errorInstance)}`] };
-      return { sequences, failure: await shrinkAndReplay(setup, seed, found, found.failure, exploration), errors: [] };
+      const foundAfterSeconds = Math.round((Date.now() - started) / 1000);
+      return { sequences, failure: await shrinkAndReplay(setup, { seed, foundAfterSeconds }, found, found.failure, exploration), errors: [] };
     }
     if (Date.now() >= deadline) return { sequences, errors: [] };
   }
 }
 
-async function shrinkAndReplay(setup: NightlySetup, seed: number, found: SeedCheck<SequenceState>, first: FailedSequence<SequenceState>, exploration: Exploration): Promise<NightlyFailure> {
-  if (first.timedOut) return nightlyFailure(seed, found.details.counterexamplePath ?? '0', first, 0, undefined, exploration.testFile);
+async function shrinkAndReplay(setup: NightlySetup, at: FoundAt, found: SeedCheck<SequenceState>, first: FailedSequence<SequenceState>, exploration: Exploration): Promise<NightlyFailure> {
+  const { seed } = at;
+  if (first.timedOut) return nightlyFailure(at, found.details.counterexamplePath ?? '0', first, 0, undefined, exploration.testFile);
   const shrunk = await checkSeed(seed, setup, { plugins: [fc.interruptAfterTimeLimit((exploration.minutes / 2) * MINUTE_MS), fc.timeout(SEED_TIMEOUT_MS)] });
   exploration.notes.push(...shrunk.notes);
   if (shrunk.failure === undefined) exploration.notes.push(`seed ${String(seed)} did not fail again when it ran a second time to shrink, so the sequence below is the one that failed first`);
   const sequence = shrunk.failure ?? first;
   const path = shrunk.failure === undefined ? (found.details.counterexamplePath ?? '0') : (shrunk.details.counterexamplePath ?? '0');
   const replays = sequence.timedOut ? undefined : await replay(setup, sequence);
-  return nightlyFailure(seed, path, sequence, shrunk.failure === undefined ? 0 : shrunk.details.numShrinks, replays, exploration.testFile);
+  return nightlyFailure(at, path, sequence, shrunk.failure === undefined ? 0 : shrunk.details.numShrinks, replays, exploration.testFile);
 }
 
 async function replay(setup: NightlySetup, sequence: FailedSequence<SequenceState>): Promise<Replays> {
@@ -142,10 +156,11 @@ async function replay(setup: NightlySetup, sequence: FailedSequence<SequenceStat
   return { failed, passed, unfinished };
 }
 
-function nightlyFailure(seed: number, path: string, sequence: FailedSequence<SequenceState>, shrinks: number, replays: Replays | undefined, testFile: string): NightlyFailure {
+function nightlyFailure({ seed, foundAfterSeconds }: FoundAt, path: string, sequence: FailedSequence<SequenceState>, shrinks: number, replays: Replays | undefined, testFile: string): NightlyFailure {
   const saved: SavedSequence = { config: sequence.config, commands: sequence.commands.map(saveCommand) };
   const failure: NightlyFailure = {
     seed,
+    foundAfterSeconds,
     path,
     provider: sequence.config.provider,
     status: sequence.timedOut ? 'timedOut' : 'failed',

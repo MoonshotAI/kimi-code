@@ -71,4 +71,62 @@ describe('ConfirmDialogHost', () => {
       document.body.innerHTML = '';
     }
   });
+
+  it('leaves a confirm open when Enter comes from the message input that opened it, and confirms on Enter elsewhere', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const composer = document.createElement('div');
+    composer.setAttribute('contenteditable', 'true');
+    document.body.append(composer);
+    const app = createApp({ render: () => h(ConfirmDialogHost) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    const { confirm, isConfirmOpen, settle } = useConfirmDialog();
+    try {
+      const answer = confirm({ title: 'Choose a workspace first', confirmLabel: 'New project', variant: 'primary' });
+      await nextTick();
+
+      composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await nextTick();
+      expect(isConfirmOpen.value).toBe(true);
+
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await expect(answer).resolves.toBe(true);
+    } finally {
+      settle(false);
+      app.unmount();
+      host.remove();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('hides the cancel button for single-button notices and reports the close reason', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const app = createApp({ render: () => h(ConfirmDialogHost) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    const { confirmWithReason, settle } = useConfirmDialog();
+    try {
+      const answer = confirmWithReason({
+        title: 'Kimi Code CLI 新建的会话默认不在桌面端显示',
+        message: '说明正文',
+        confirmLabel: '我知道了',
+        variant: 'primary',
+        hideCancel: true,
+      });
+      await nextTick();
+      expect(document.querySelector('.confirm-dialog__cancel')).toBeNull();
+      const confirmButton = document.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
+      expect(confirmButton.textContent?.trim()).toBe('我知道了');
+
+      confirmButton.click();
+      await expect(answer).resolves.toEqual({ confirmed: true, reason: 'confirm' });
+    } finally {
+      settle(false);
+      app.unmount();
+      host.remove();
+      document.body.innerHTML = '';
+    }
+  });
 });

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { UNDO_LIMIT_STATUS_TURN_ID } from '#/tui/constant/kimi-tui';
 import {
@@ -17,6 +17,10 @@ import { decodeOsc7577, type DecodedProgramResume } from '../../helpers/osc7577'
 
 const originalPlatform = process.platform;
 let tempDirs: string[] = [];
+
+beforeEach(() => {
+  mockPlatform('linux');
+});
 
 afterEach(() => {
   for (const dir of tempDirs) {

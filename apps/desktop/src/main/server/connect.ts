@@ -19,6 +19,7 @@ import { diagnosticRoots, log, logStartup, redactUrlForLog } from '../diagnostic
 import { trackDesktopEvent } from '../diagnostics/track';
 import { restoreRemoteControlOnStartup } from './remote-control-restore';
 import { continueSessionsAfterRestart } from './session-continue';
+import { resolvePrPreviewRendererDistRoot } from '../release/pr-preview-runtime';
 import { IPC } from '../ipc/ipc-channels';
 import type { StartupConnectResultEvent } from '../diagnostics/telemetry-events';
 
@@ -37,6 +38,8 @@ type ConnectFailurePhase = NonNullable<StartupConnectResultEvent['failure_phase'
 let connectQueue: Promise<void> = Promise.resolve();
 
 export function rendererDistRoot(): string {
+  const previewDist = resolvePrPreviewRendererDistRoot();
+  if (previewDist !== null) return previewDist;
   return app.isPackaged
     ? join(process.resourcesPath, 'desktop-dist')
     : join(app.getAppPath(), 'desktop-dist');
@@ -215,7 +218,6 @@ async function connectOnce(win: MainWindow): Promise<void> {
             webAssetsDir:
               devBase === undefined || assetsReady ? rendererDistRoot() : undefined,
             extraCorsOrigins: devBase === undefined ? [] : [new URL(devBase).origin],
-            debugEndpoints: !app.isPackaged,
           });
           logStartup('server-ready', `took=${Date.now() - serverStartedAt}ms`);
           serverHandle = handle;

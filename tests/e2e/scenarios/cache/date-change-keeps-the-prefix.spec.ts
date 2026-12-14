@@ -26,12 +26,12 @@ scenario(
     await product.expectReply('Still the same new day.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
-    expect(requests[0]?.remindersSinceReply.join('\n')).toContain(localDate(FIRST_DAY));
-    expect(requests[1]?.remindersSinceReply.join('\n')).toContain(localDate(NEXT_DAY));
-    expect(requests.map((request) => request.view.system)).toEqual(requests.map(() => requests[0]?.view.system));
+    expect(requests, '前提：跨日及重启前后共三次主通道请求').toHaveLength(3);
+    expect(requests[0]?.remindersSinceReply.join('\n'), '首轮提醒告诉模型当天的本地日期').toContain(localDate(FIRST_DAY));
+    expect(requests[1]?.remindersSinceReply.join('\n'), '跨日后提醒告诉模型新的本地日期').toContain(localDate(NEXT_DAY));
+    expect(requests.map((request) => request.view.system), '跨日及重启都不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.map((entry) => entry.baseline)).toEqual([undefined, main[0]?.request, main[1]?.request]);
-    expect(main.every((entry) => entry.break === undefined)).toBe(true);
+    expect(main.map((entry) => entry.baseline), '跨日及重启后，主通道逐次接续缓存前缀').toEqual([undefined, main[0]?.request, main[1]?.request]);
+    expect(main.every((entry) => entry.break === undefined), '跨日及重启都没有打断提示词缓存').toBe(true);
   },
 );

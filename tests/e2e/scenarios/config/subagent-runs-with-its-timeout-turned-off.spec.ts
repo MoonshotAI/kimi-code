@@ -14,9 +14,9 @@ scenario(
     await product.expectReply('The subagent counted 42 files.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(2);
+    expect(requests, '关闭子 agent 超时后父 agent 收到一次结果').toHaveLength(2);
     const result = requests[1]?.texts('tool').join('\n') ?? '';
-    expect(result).toContain('42 files');
-    expect(result).not.toContain('timed out');
+    expect(result, '关闭超时后父 agent 收到子 agent 的结果').toContain('42 files');
+    expect(result, '超时设为零不会让子 agent 报超时').not.toContain('timed out');
   },
 );

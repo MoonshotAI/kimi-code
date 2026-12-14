@@ -387,13 +387,13 @@ function sign(line: DiffViewLine): string {
   background: var(--color-diff-add-bg);
 }
 .row-add .hl-sign {
-  color: var(--color-success);
+  color: var(--color-diff-add-fg);
 }
 .row-del {
   background: var(--color-diff-del-bg);
 }
 .row-del .hl-sign {
-  color: var(--color-danger);
+  color: var(--color-diff-del-fg);
 }
 .row-hunk {
   background: var(--color-surface-sunken);
@@ -402,9 +402,9 @@ function sign(line: DiffViewLine): string {
   color: var(--color-text-muted);
 }
 .hl-code.gutter .row-add {
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--color-success) 55%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--color-diff-add-fg) 55%, transparent);
 }
 .hl-code.gutter .row-del {
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--color-danger) 55%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--color-diff-del-fg) 55%, transparent);
 }
 </style>

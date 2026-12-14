@@ -24,9 +24,9 @@ import {
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
-  taskServices,
-  createTestAgent,
   homeDirServices,
+  openTestAgent,
+  taskServices,
   useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
@@ -94,8 +94,8 @@ describe('task notification → main agent (real Agent instance)', () => {
     let loop: IAgentLoopService;
     const model = useTestkitModel({ checkCalls: false });
 
-    beforeEach(() => {
-      ctx = createTestAgent({ model: model() });
+    beforeEach(async () => {
+      ctx = await openTestAgent({ model: model() });
       background = ctx.get(IAgentTaskService);
       loop = ctx.get(IAgentLoopService);
       loop.update({ activeToolNames: [] });
@@ -274,8 +274,8 @@ describe('task notification → main agent (real Agent instance)', () => {
     }
 
     it('stops child tasks without notifying the child after the parent is killed', async () => {
-      const main = createTestAgent(taskServices(), { model: mainModel() });
-      const child = createTestAgent({ model: childModel() });
+      const main = await openTestAgent(taskServices(), { model: mainModel() });
+      const child = await openTestAgent({ model: childModel() });
       try {
         const childTask = await startControlledTaskInLoop(child, childModel(), { description: 'child detached work' });
         const childTaskId = childTask.handler.taskId;
@@ -373,7 +373,7 @@ describe('task notification → main agent (real Agent instance)', () => {
         },
       ];
 
-      ctx = createTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
+      ctx = await openTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
       background = ctx.get(IAgentTaskService);
       loop = ctx.get(IAgentLoopService);
       loop.update({ activeToolNames: [] });

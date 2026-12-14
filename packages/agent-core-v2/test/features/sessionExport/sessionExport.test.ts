@@ -60,6 +60,71 @@ const fsOpenHook = vi.hoisted(() => ({
   afterOpen: undefined as ((path: string, handle: FileHandle) => Promise<void>) | undefined,
 }));
 
+const timerHook = vi.hoisted(() => ({
+  onSchedule: undefined as ((ms: number) => void) | undefined,
+}));
+
+vi.mock('node:timers/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:timers/promises')>()),
+  setTimeout: (ms: number, value?: unknown, options?: { signal?: AbortSignal }) =>
+    new Promise((resolvePromise, reject) => {
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolvePromise(value);
+      }, ms);
+      signal?.addEventListener('abort', abort, { once: true });
+      timerHook.onSchedule?.(ms);
+    }),
+}));
+
+async function runWithFakeRetryTimers<T>(fn: () => Promise<T>): Promise<T> {
+  let wakeScheduled: (() => void) | undefined;
+  let pendingSchedules = 0;
+  timerHook.onSchedule = () => {
+    pendingSchedules += 1;
+    wakeScheduled?.();
+    wakeScheduled = undefined;
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let settled = false;
+  const task = fn().finally(() => {
+    settled = true;
+    wakeScheduled?.();
+    wakeScheduled = undefined;
+  });
+  const outcome = task.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  try {
+    while (!settled) {
+      if (pendingSchedules > 0) {
+        pendingSchedules = 0;
+        await vi.runAllTimersAsync();
+      } else {
+        await new Promise<void>((resolveWait) => {
+          wakeScheduled = resolveWait;
+        });
+      }
+    }
+    const final = await outcome;
+    if (!final.ok) throw final.error;
+    return final.value;
+  } finally {
+    timerHook.onSchedule = undefined;
+    vi.useRealTimers();
+  }
+}
+
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -170,23 +235,28 @@ describe('sessionExport', () => {
     await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf-8');
     const summary = { id: 'ses_repeated_export', sessionDir };
 
-    const first = await exportSessionDirectory({
-      request: { sessionId: 'ses_repeated_export', version: '1.0.0-test' },
-      summary,
-    });
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 1100 - (Date.now() % 1000)));
-    const second = await exportSessionDirectory({
-      request: { sessionId: 'ses_repeated_export', version: '1.0.0-test' },
-      summary,
-    });
-
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-02T03:04:05.000Z'));
+    let first: Awaited<ReturnType<typeof exportSessionDirectory>> | undefined;
+    let second: Awaited<ReturnType<typeof exportSessionDirectory>> | undefined;
     try {
+      first = await exportSessionDirectory({
+        request: { sessionId: 'ses_repeated_export', version: '1.0.0-test' },
+        summary,
+      });
+      vi.setSystemTime(new Date('2026-01-02T03:04:06.000Z'));
+      second = await exportSessionDirectory({
+        request: { sessionId: 'ses_repeated_export', version: '1.0.0-test' },
+        summary,
+      });
+
       expect(second.zipPath).not.toBe(first.zipPath);
       await expect(stat(first.zipPath)).resolves.toMatchObject({ size: expect.any(Number) });
       await expect(stat(second.zipPath)).resolves.toMatchObject({ size: expect.any(Number) });
     } finally {
-      await rm(first.zipPath, { force: true });
-      await rm(second.zipPath, { force: true });
+      vi.useRealTimers();
+      if (first) await rm(first.zipPath, { force: true });
+      if (second) await rm(second.zipPath, { force: true });
     }
   });
 
@@ -607,14 +677,13 @@ describe('sessionExport', () => {
       throw Object.assign(new Error('transient lock'), { code, path });
     };
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const pending = exportSessionDirectory({
-        request: { sessionId: 'ses_transient_lock', outputPath, version: '1.0.0-test' },
-        summary: { id: 'ses_transient_lock', sessionDir },
-      });
-      await vi.runAllTimersAsync();
-      const result = await pending;
+      const result = await runWithFakeRetryTimers(() =>
+        exportSessionDirectory({
+          request: { sessionId: 'ses_transient_lock', outputPath, version: '1.0.0-test' },
+          summary: { id: 'ses_transient_lock', sessionDir },
+        }),
+      );
 
       expect(result.entries).toEqual(['manifest.json', 'agents/main/wire.jsonl', 'media/image.png', 'state.json']);
       expect(result.lockRetries).toBe(2);
@@ -622,7 +691,6 @@ describe('sessionExport', () => {
       await expect(readZipEntry(outputPath, 'media/image.png')).resolves.toEqual(Buffer.from('png-bytes'));
     } finally {
       fsOpenHook.afterOpen = undefined;
-      vi.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -650,14 +718,13 @@ describe('sessionExport', () => {
       throw Object.assign(new Error('persistently locked'), { code: 'EACCES', path });
     };
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const pending = exportSessionDirectory({
-        request: { sessionId: 'ses_locked_extras', outputPath, version: '1.0.0-test' },
-        summary: { id: 'ses_locked_extras', sessionDir },
-      });
-      await vi.runAllTimersAsync();
-      const result = await pending;
+      const result = await runWithFakeRetryTimers(() =>
+        exportSessionDirectory({
+          request: { sessionId: 'ses_locked_extras', outputPath, version: '1.0.0-test' },
+          summary: { id: 'ses_locked_extras', sessionDir },
+        }),
+      );
 
       expect(result.entries).toEqual(['manifest.json', 'agents/main/wire.jsonl', 'state.json']);
       expect(result.skippedFiles).toBe(3);
@@ -672,7 +739,6 @@ describe('sessionExport', () => {
       );
     } finally {
       fsOpenHook.afterOpen = undefined;
-      vi.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -708,16 +774,15 @@ describe('sessionExport', () => {
       throw Object.assign(new Error('media locked'), { code: 'EBUSY', path });
     };
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const pending = exportSessionDirectory({
-        request: { sessionId: 'ses_locked_media_with_logs', outputPath, includeGlobalLog: true, version: '1.0.0-test' },
-        summary: { id: 'ses_locked_media_with_logs', sessionDir },
-        globalLogPath,
-        desktopLogPath,
-      });
-      await vi.runAllTimersAsync();
-      const result = await pending;
+      const result = await runWithFakeRetryTimers(() =>
+        exportSessionDirectory({
+          request: { sessionId: 'ses_locked_media_with_logs', outputPath, includeGlobalLog: true, version: '1.0.0-test' },
+          summary: { id: 'ses_locked_media_with_logs', sessionDir },
+          globalLogPath,
+          desktopLogPath,
+        }),
+      );
 
       expect(result.entries).toEqual([
         'manifest.json',
@@ -744,7 +809,6 @@ describe('sessionExport', () => {
       }
     } finally {
       fsOpenHook.afterOpen = undefined;
-      vi.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -778,15 +842,14 @@ describe('sessionExport', () => {
       }
     };
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const pending = exportSessionDirectory({
-        request: { sessionId: 'ses_retry_locked_global', outputPath, includeGlobalLog: true, version: '1.0.0-test' },
-        summary: { id: 'ses_retry_locked_global', sessionDir },
-        globalLogPath,
-      });
-      await vi.runAllTimersAsync();
-      const result = await pending;
+      const result = await runWithFakeRetryTimers(() =>
+        exportSessionDirectory({
+          request: { sessionId: 'ses_retry_locked_global', outputPath, includeGlobalLog: true, version: '1.0.0-test' },
+          summary: { id: 'ses_retry_locked_global', sessionDir },
+          globalLogPath,
+        }),
+      );
 
       expect(scratchLockFailures).toBe(1);
       expect(globalLockFailures).toBe(4);
@@ -802,7 +865,6 @@ describe('sessionExport', () => {
       await expect(readZipEntry(outputPath, 'logs/kimi-code.log')).resolves.toEqual(Buffer.from('session log\n'));
     } finally {
       fsOpenHook.afterOpen = undefined;
-      vi.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -826,19 +888,18 @@ describe('sessionExport', () => {
       throw Object.assign(new Error('core locked'), { code, path });
     };
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const pending = exportSessionDirectory({
-        request: { sessionId: 'ses_locked_core', outputPath, version: '1.0.0-test' },
-        summary: { id: 'ses_locked_core', sessionDir },
-      });
-      const rejection = expect(pending).rejects.toMatchObject({ code });
-      await vi.runAllTimersAsync();
-      await rejection;
+      await expect(
+        runWithFakeRetryTimers(() =>
+          exportSessionDirectory({
+            request: { sessionId: 'ses_locked_core', outputPath, version: '1.0.0-test' },
+            summary: { id: 'ses_locked_core', sessionDir },
+          }),
+        ),
+      ).rejects.toMatchObject({ code });
       await expect(stat(outputPath)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       fsOpenHook.afterOpen = undefined;
-      vi.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -855,7 +916,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_failed_stats',
-        workspaceId: 'ws_demo',
+        projectId: 'ws_demo',
         title: 'Locked session',
         createdAt: 1,
         updatedAt: 1,
@@ -876,19 +937,18 @@ describe('sessionExport', () => {
     };
 
     const stats: Array<{ skippedFiles?: number; lockRetries?: number }> = [];
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const pending = ix.get(ISessionExportService).export(
-        { sessionId: 'ses_failed_stats', outputPath, version: '1.0.0-test' },
-        { onStats: (next) => { stats.push(next); } },
-      );
-      const rejection = expect(pending).rejects.toMatchObject({ code: 'EBUSY' });
-      await vi.runAllTimersAsync();
-      await rejection;
+      await expect(
+        runWithFakeRetryTimers(() =>
+          ix.get(ISessionExportService).export(
+            { sessionId: 'ses_failed_stats', outputPath, version: '1.0.0-test' },
+            { onStats: (next) => { stats.push(next); } },
+          ),
+        ),
+      ).rejects.toMatchObject({ code: 'EBUSY' });
       expect(stats.at(-1)).toEqual({ skippedFiles: 1, lockRetries: 6 });
     } finally {
       fsOpenHook.afterOpen = undefined;
-      vi.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -1091,7 +1151,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_live',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Live',
         createdAt: 1,
         updatedAt: 2,
@@ -1150,7 +1210,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_live',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Stale title',
         createdAt: 1,
         updatedAt: 1,
@@ -1201,7 +1261,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_flush_failure',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Stale title',
         createdAt: 1,
         updatedAt: 1,
@@ -1250,7 +1310,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_presence',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Presence test',
         createdAt: 1,
         updatedAt: 1,
@@ -1303,6 +1363,7 @@ function registerSessionExportServices(
     prepare: async () => ({ state: 'uninitialized' as const, degradedCount: 0 }),
     status: () => ({ state: 'uninitialized' as const, degradedCount: 0 }),
     listRecent: async () => ({ items: options.summary === undefined ? [] : [options.summary] }),
+    listByDirectory: async () => ({ groups: [], total: 0 }),
     get: async () => options.summary,
     count: async () => (options.summary === undefined || options.summary.archived ? 0 : 1),
     remove: async () => {},
@@ -1427,7 +1488,6 @@ function stubAgentLifecycle(agents: readonly IAgentScopeHandle[]): IAgentLifecyc
       agents.some((agent) => agent.id === agentId) ? stubAgentContext(agentId, 1) : undefined,
     list: () => agents.map((agent) => stubAgentContext(agent.id, 1)),
     remove: async () => {},
-    broadcastPermissionMode: () => {},
     handleOf: (agentId: string) => agents.find((agent) => agent.id === agentId),
     adopt: (handle: IAgentScopeHandle) => stubAgentContext(handle.id, 1),
   };

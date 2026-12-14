@@ -7,7 +7,7 @@ import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast'
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useConfirmDialog, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import { runningSendModeOptions, useActivityRunFolding, useConfirmDialog, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
 import {
   commitLevel,
@@ -15,6 +15,7 @@ import {
   effortLabel,
   hasDesktopBridge,
   isRcLocation,
+  managedWorkspaceDisplayName,
   modelThinkingAvailability,
   segmentsFor,
 } from '@moonshot-ai/app-core/lib';
@@ -39,6 +40,8 @@ function onRunningSendModeChange(mode: RunningSendMode): void {
   setRunningSendMode(mode);
   track('settings_changed', { key: 'running-send-mode', value: mode, source_panel: 'mobile_settings' });
 }
+
+const runningSendOptions = computed(() => runningSendModeOptions(t));
 
 const client = useKimiWebClient();
 const effortSwitchConfirmPending = computed(() => effortSwitchStore().pending);
@@ -230,7 +233,7 @@ const filteredMobileWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   if (!showMobileWorkspaceSearch.value) return all;
   const query = mobileWorkspaceQuery.value.trim().toLowerCase();
   if (!query) return all;
-  return all.filter((item) => item.name.toLowerCase().includes(query));
+  return all.filter((item) => managedWorkspaceDisplayName(item, t).toLowerCase().includes(query));
 });
 
 function mobileWorkspaceInitial(label: string): string {
@@ -256,7 +259,7 @@ async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
     toast({
       variant: 'success',
       position: 'bottom-right',
-      title: t('account.switchSuccessToast', { name: item.name }),
+      title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(item, t) }),
     });
     if (res.warning) {
       client.notify({ severity: 'warning', title: res.warning });
@@ -493,10 +496,7 @@ function toggleAutoSessionTitle(): void {
         </span>
         <SegmentedControl
           :model-value="runningSendMode"
-          :options="[
-            { value: 'steer', label: t('settings.runningSendSteer') },
-            { value: 'queue', label: t('settings.runningSendQueue') },
-          ]"
+          :options="runningSendOptions"
           :aria-label="t('settings.runningSendMode')"
           @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
         />
@@ -573,11 +573,11 @@ function toggleAutoSessionTitle(): void {
               aria-hidden="true"
             >
               <template v-if="ws.kind !== 'personal' || !managedUserInfo?.avatar">
-                {{ mobileWorkspaceInitial(ws.name) }}
+                {{ mobileWorkspaceInitial(managedWorkspaceDisplayName(ws, t)) }}
               </template>
             </Avatar>
             <span class="srow-main">
-              <span class="srow-label">{{ ws.name }}</span>
+              <span class="srow-label">{{ managedWorkspaceDisplayName(ws, t) }}</span>
               <span class="srow-sub">{{ mobileWorkspaceSublabel(ws) }}</span>
             </span>
             <Spinner v-if="client.switchingWorkspaceKey.value === ws.key" size="sm" />
@@ -599,7 +599,7 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-main">
             <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
           </span>
-          <Button variant="ghost" size="sm" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
+          <Button variant="secondary" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
             {{ t('account.retryWorkspaces') }}
           </Button>
         </div>
@@ -840,7 +840,7 @@ function toggleAutoSessionTitle(): void {
 }
 .mobile-ws-search {
   width: 100%;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-bg);
   color: var(--color-text);
