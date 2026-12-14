@@ -221,3 +221,11 @@ await test('instrumented failures remain visible even when the ordinary checks a
   assert.match(scorecardMarkdown(card), /unit\.coverage\.tests_failed/);
   assert.equal(card.nights[0].green, true);
 });
+
+await test('the scorecard groups matching fixture warnings without changing the unit verdict', () => {
+  const unit = { suite: 'unit', files: [], errors: [], failures: [], missingServices: { 'wire → logService': 3 } };
+  const record = night(6, 6, ['win32', 'linux'].map(platform => ({ ...unit, platform })), green);
+  const card = scorecard({ record, history: [] });
+  assert.match(scorecardMarkdown(card), /wire → logService \| 6/);
+  assert.equal(card.nights[0].green, true);
+});

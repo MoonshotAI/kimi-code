@@ -155,6 +155,18 @@ function unitMetrics(record) {
   ]);
 }
 
+function missingServices(record) {
+  const totals = new Map();
+  for (const result of record.results) {
+    if (resultPart(result) !== 'unit') continue;
+    for (const [pair, count] of Object.entries(result.missingServices ?? {})) {
+      if (!/^[\w.-]+ → [\w.-]+$/.test(pair) || !Number.isSafeInteger(count) || count <= 0) continue;
+      totals.set(pair, (totals.get(pair) ?? 0) + count);
+    }
+  }
+  return [...totals].toSorted((a, b) => b[1] - a[1]);
+}
+
 function percent(value) {
   if (value < 1 && (value * 100).toFixed(1) === '100.0') return '<100%';
   return `${(value * 100).toFixed(1).replace(/\.0$/, '')}%`;
@@ -187,6 +199,7 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
     catalog: runCatalog?.reports && !execution?.complete ? undefined : runCatalog,
     nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })),
   });
+  const unregistered = missingServices(record);
   const known = nights.filter(night => night.missing !== true);
   const green = known.filter(greenNight).length;
   const streak = redStreak(nights);
@@ -235,6 +248,7 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
       coverageFailures: metrics.find(item => item.name === 'unit.coverage.tests_failed')?.value,
     }),
     ...(execution && { execution }),
+    ...(unregistered.length && { missingServices: unregistered }),
     problems,
     metrics,
     ...(coverage === undefined ? {} : { featureCoverage: coverage }),
@@ -268,6 +282,12 @@ export function scorecardMarkdown(card) {
     card.headline,
     '',
     ...executionMarkdown(card.execution),
+    ...(card.missingServices?.length ? [
+      '### 常规单测的未注册依赖', '',
+      '按消费者和依赖汇总各系统的日志行，保留原日志。可选依赖也会触发，次数不计为用例失败。', '',
+      '| 消费者 → 依赖 | 行数 |', '|---|---:|',
+      ...card.missingServices.map(([pair, count]) => `| ${pair} | ${count} |`), '',
+    ] : []),
     `前几晚：${card.nights.map(night => `${night.createdAt.slice(0, 10)} ${NIGHT_STATES[String(night.green)]}`).join('，')}`,
     '',
     '| 指标 | 维度 | 值 |',

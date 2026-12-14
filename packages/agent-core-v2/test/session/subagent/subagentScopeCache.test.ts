@@ -12,6 +12,9 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Emitter, Event } from '#/_base/event';
 import { Ledger } from '#/_base/lifecycle/ledger';
+import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { ILogService } from '#/_base/log/log';
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
@@ -526,6 +529,8 @@ describe('SessionSubagentScopeCacheService', () => {
         },
       },
     );
+    ix.set(IKosongConfigService, { _serviceBrand: undefined, ready: Promise.resolve() });
+    ix.set(ISessionLockService, new InMemorySessionLockService());
     ix.set(IAgentLifecycleService, new SyncDescriptor(AgentLifecycleService));
   });
 

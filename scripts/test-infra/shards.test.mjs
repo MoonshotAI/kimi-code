@@ -45,3 +45,18 @@ await test('a missing timing cannot drop a file and a single slow night cannot d
   assert.deepEqual(data.followMs, { desktop: 10, web: 10 });
   assert.throws(() => timings([night(1, 100), night(1, 120)]), /Repeated/);
 });
+
+await test('only the five-slot macOS schedule leaves room for a following job', () => {
+  const costs = {
+    groups: ['darwin/web', 'linux/web'], followMs: { web: 6 },
+    files: { a: [6, 6], b: [5, 5], c: [4, 4], d: [3, 3], e: [2, 2] },
+  };
+  const assign = (platform, mode, names = Object.keys(costs.files)) => shardFiles(platform, 'web', names, 2, mode, costs);
+  const ordinary = assign('darwin', 'balanced');
+  assert.deepEqual(ordinary, [['a', 'd', 'e'], ['b', 'c']]);
+  assert.deepEqual(assign('linux', 'nightly'), ordinary);
+  assert.deepEqual(assign('darwin', 'nightly'), [['a', 'b', 'e'], ['c', 'd']]);
+  assert.deepEqual(assign('darwin', 'nightly', ['new', 'other']), [['new'], ['other']]);
+  costs.files.a[0] = -1;
+  assert.throws(() => assign('darwin', 'nightly'), /Invalid timing/);
+});
