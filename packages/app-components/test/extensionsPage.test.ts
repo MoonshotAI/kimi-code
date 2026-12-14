@@ -346,6 +346,13 @@ describe('ExtensionsView', () => {
     expect(detailsToggle?.disabled).toBe(true);
   });
 
+  it('marks its root as a main column so the app grid keeps it in column 3 when the sidebar collapses', async () => {
+    await mountPanel();
+    const root = host.firstElementChild!;
+    expect(root.classList.contains('ext-page')).toBe(true);
+    expect(root.classList.contains('con')).toBe(true);
+  });
+
   it('keeps the sticky header and list inside one shared scroll container', async () => {
     await mountPanel();
     const body = host.querySelector<HTMLElement>('.ext-body')!;
