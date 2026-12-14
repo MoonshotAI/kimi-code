@@ -486,7 +486,7 @@ max_chars = 100000
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `max_edge_px` | `integer` | `2000` | 图片最长边上限（像素）。超过时按比例缩小到该值以内；调大可保留更多细节，代价是更大的请求体积 |
-| `read_byte_budget` | `integer` | `512000`（500 KB） | 图片以内嵌方式（base64 编码放进请求体）发给模型时的单图字节预算，超出时在发送前压缩。以文件上传方式发给模型（例如 Kimi 模型）的图片不占请求体，不受此限制，只受 `max_edge_px` 约束；使用 `region` 或 `full_resolution` 读取的图片按原图发送，两者都不受限制 |
+| `read_byte_budget` | `integer` | `512000`（500 KB） | 图片以内嵌方式（base64 编码放进请求体）发给模型时的单图字节预算，超出时在发送前压缩。以文件上传方式发给模型（例如 Kimi 模型）的图片不占请求体，不受此限制，只受 `max_edge_px` 约束；使用 `full_resolution` 读取的图片跳过默认适配，内嵌发送时超出供应商单图字节硬上限会被省略并提示裁剪，文件上传发送时按原图上传 |
 
 `max_edge_px` 可被环境变量 `KIMI_IMAGE_MAX_EDGE_PX` 覆盖，`read_byte_budget` 可被 `KIMI_IMAGE_READ_BYTE_BUDGET` 覆盖，优先级均高于配置文件。
 

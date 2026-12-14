@@ -7,7 +7,7 @@ import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ExecutableToolResult } from '#/tool/toolContract';
 import { textExtensionForMime } from '#/_base/utils/fileMeta';
 
-import { compressImageContentParts, gateImageFormatParts } from '#/agent/media/image-compress';
+import { gateImageFormatParts } from '#/agent/media/image-compress';
 import { sniffMediaFromMagic } from '#/agent/media/file-type';
 import {
   buildUnsupportedImageNotice,
@@ -21,11 +21,10 @@ import { buildDaemonFileUrl, mediaExtensionForMime } from '#/agent/media/mediaRe
 import type { MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
 
 export interface McpOutputOptions {
+  readonly attachmentStore: ISessionMediaStore;
   readonly signal?: AbortSignal;
-  readonly attachmentStore?: ISessionMediaStore;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
-  readonly maxImageEdgePx?: number;
 }
 
 export const MCP_MAX_BINARY_PART_BYTES = 10 * 1024 * 1024;
@@ -124,7 +123,7 @@ export function convertMCPContentBlock(block: MCPContentBlock, providerType?: st
 export async function mcpResultToExecutableOutput(
   result: MCPToolResult,
   qualifiedToolName: string,
-  options: McpOutputOptions = {},
+  options: McpOutputOptions,
 ): Promise<ExecutableToolResult> {
   options.signal?.throwIfAborted();
   const converted: ContentPart[] = [];
@@ -148,7 +147,7 @@ export async function mcpResultToExecutableOutput(
     options.signal?.throwIfAborted();
     const part = convertMCPContentBlock(block, options.providerType);
     const gated = gateImageFormatParts([part], options.providerType);
-    if (part.type === 'image_url' && options.attachmentStore !== undefined) {
+    if (part.type === 'image_url') {
       const reference = await preserveInlineMedia(part.imageUrl.url);
       const image = gated[0];
       if (image?.type === 'image_url') preservedUrls.set(image.imageUrl.url, reference);
@@ -201,24 +200,13 @@ export async function mcpResultToExecutableOutput(
     }
   }
 
-  const compressed =
-    options.attachmentStore !== undefined
-      ? { parts: wrapped, captions: [] as readonly string[] }
-      : await compressImageContentParts(wrapped, {
-          maxEdge: options.maxImageEdgePx,
-          signal: options.signal,
-          telemetry: options.telemetry,
-          telemetrySource: 'mcp_tool_result',
-          providerType: options.providerType,
-          annotate: {},
-        });
-  const capped = await applyBinaryPartCap(compressed.parts, preserveInlineMedia);
+  const capped = await applyBinaryPartCap(wrapped, preserveInlineMedia);
   const parts: ContentPart[] = [];
   for (const part of capped.parts) {
     parts.push(await referenceInlineImage(part, options, preservedUrls));
   }
   const notices = await attachmentDetails(
-    [...compressed.captions, ...attachmentNotices, ...capped.notices], options,
+    [...attachmentNotices, ...capped.notices], options,
   );
   if (notices.content.length > 0) parts.push({ type: 'text', text: notices.content });
   const output = collapseSingleText(parts);
@@ -235,7 +223,7 @@ async function referenceInlineImage(
   options: McpOutputOptions,
   preservedUrls: ReadonlyMap<string, string | undefined>,
 ): Promise<ContentPart> {
-  if (part.type !== 'image_url' || options.attachmentStore === undefined) return part;
+  if (part.type !== 'image_url') return part;
   const url = part.imageUrl.url;
   const image = parseImageDataUrl(url);
   if (image === null || sniffMediaFromMagic(decodeBase64Prefix(image.base64))?.kind !== 'image') return part;
@@ -261,7 +249,6 @@ async function attachmentDetails(
   const content = [...new Set(notices)].join('\n');
   if (content.length <= MCP_MAX_INLINE_NOTICES_CHARS) return { content, suffix: content };
   try {
-    if (options.attachmentStore === undefined) throw new Error('Session attachment storage is unavailable');
     const saved = await saveAttachment(Buffer.from(content, 'utf8'), 'text/plain', options.attachmentStore, options.signal);
     const pointer = [
       ...(saved.path === undefined ? [] : [`MCP attachment details saved at: ${JSON.stringify(saved.path)}`]),
@@ -284,7 +271,6 @@ async function preserveAttachment(
 ): Promise<{ readonly notice: string; readonly reference?: string }> {
   options.signal?.throwIfAborted();
   try {
-    if (options.attachmentStore === undefined) throw new Error('Session attachment storage is unavailable');
     const bytes = decodeAttachment(base64);
     const saved = await saveAttachment(bytes, mimeType, options.attachmentStore, options.signal);
     return { notice: attachmentNotice(saved, mimeType, bytes.length), reference: saved.reference };

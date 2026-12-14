@@ -5,17 +5,48 @@ import { Jimp } from 'jimp';
 import { describe, expect, test } from 'vitest';
 
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
-import { convertMCPContentBlock, mcpResultToExecutableOutput } from '#/agent/mcp/output';
+import { convertMCPContentBlock, mcpResultToExecutableOutput, type McpOutputOptions } from '#/agent/mcp/output';
 import { createMcpTool } from '#/agent/mcp/tools/mcp';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { StdioMcpClient } from '#/mcpCore/client-stdio';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { MCPClient, MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
-import type { ToolExecution } from '#/tool/toolContract';
+import type { ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 import { sniffImageDimensions } from '#/agent/media/file-type';
+import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
+import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
+import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
+import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { hostPathClass, structuredContentStdioServer } from '../../mcpCore/stubs';
+
+function testMediaStore(): ISessionMediaStore {
+  const storage = new InMemoryStorageService();
+  return new SessionMediaStoreService(
+    makeSessionContext({
+      sessionId: 'session',
+      workspaceId: 'workspace',
+      cwd: '/workspace',
+      sessionDir: '/session',
+      sessionScope: 'session',
+    }),
+    storage,
+    new JsonAtomicDocumentStore(storage),
+  );
+}
+
+function runMcpOutput(
+  result: MCPToolResult,
+  qualifiedToolName: string,
+  options: Partial<McpOutputOptions> = {},
+): Promise<ExecutableToolResult> {
+  return mcpResultToExecutableOutput(result, qualifiedToolName, {
+    attachmentStore: testMediaStore(),
+    ...options,
+  });
+}
 
 function modelText(result: Awaited<ReturnType<typeof mcpResultToExecutableOutput>>): string {
   return renderToolResultForModel(result).map((part) => part.type === 'text' ? part.text : '').join('\n');
@@ -314,7 +345,7 @@ describe('mcpResultToExecutableOutput', () => {
   }
 
   test('collapses a single text part into a plain string', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([{ type: 'text', text: 'hello' }]),
       'mcp__s__t',
     );
@@ -324,18 +355,18 @@ describe('mcpResultToExecutableOutput', () => {
   test('delivers an inline image the bound provider accepts instead of a notice', async () => {
     const heic = Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]);
     const block = { type: 'image', data: heic.toString('base64'), mimeType: 'image/heic' };
-    const accepted = await mcpResultToExecutableOutput(result([block]), 'mcp__s__t', {
+    const accepted = await runMcpOutput(result([block]), 'mcp__s__t', {
       providerType: 'kimi',
     });
     const parts = accepted.output as ContentPart[];
     expect(parts.some((part) => part.type === 'image_url')).toBe(true);
 
-    const refused = await mcpResultToExecutableOutput(result([block]), 'mcp__s__t');
+    const refused = await runMcpOutput(result([block]), 'mcp__s__t');
     expect(JSON.stringify(refused.output)).toContain('unsupported image format image/heic');
   });
 
   test('propagates isError=true on the success-shape return', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([{ type: 'text', text: 'oops' }], true),
       'mcp__s__t',
     );
@@ -343,7 +374,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('omits structuredContent when a text block already carries its serialization', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       {
         content: [{ type: 'text', text: '{"foo":1}' }],
         isError: false,
@@ -361,7 +392,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('omits structuredContent for dual-emit servers even when the serialized text is reformatted', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       {
         content: [{ type: 'text', text: '{\n  "total": 1,\n  "rows": [ { "id": 1 } ]\n}' }],
         isError: false,
@@ -374,7 +405,7 @@ describe('mcpResultToExecutableOutput', () => {
 
   test('preserves both values when parsing the text would round a number', async () => {
     const text = '{"id":9007199254740993}';
-    const out = await mcpResultToExecutableOutput({
+    const out = await runMcpOutput({
       content: [{ type: 'text', text }],
       isError: false,
       structuredContent: { id: 9007199254740992 },
@@ -392,7 +423,7 @@ describe('mcpResultToExecutableOutput', () => {
     { difference: 'null', text: '{"value":"none"}', structuredContent: { value: null } },
     { difference: 'non-JSON wrapper', text: '```json\n{"id":1}\n```', structuredContent: { id: 1 } },
   ])('keeps text and structured data with a $difference difference', async ({ text, structuredContent }) => {
-    const out = await mcpResultToExecutableOutput({
+    const out = await runMcpOutput({
       content: [{ type: 'text', text }],
       isError: false,
       structuredContent,
@@ -408,7 +439,7 @@ describe('mcpResultToExecutableOutput', () => {
       { type: 'text', text: '{"rows":[1]}' },
       { type: 'text', text: 'More rows are available.' },
     ];
-    const out = await mcpResultToExecutableOutput({
+    const out = await runMcpOutput({
       content,
       isError: false,
       structuredContent: { rows: [1] },
@@ -418,7 +449,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('keeps structured error details and the tool error status', async () => {
-    const out = await mcpResultToExecutableOutput({
+    const out = await runMcpOutput({
       content: [{ type: 'text', text: 'Request failed.' }],
       isError: true,
       structuredContent: { code: 'EXAMPLE_ERROR', retryable: false },
@@ -431,7 +462,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('does not let a dropped-content notice hide structured data', async () => {
-    const out = await mcpResultToExecutableOutput({
+    const out = await runMcpOutput({
       content: [{ type: 'example-unsupported' }],
       isError: false,
       structuredContent: { id: 'EXAMPLE_RECORD' },
@@ -447,7 +478,7 @@ describe('mcpResultToExecutableOutput', () => {
       'Description: none\n' +
       'Timeline: 1920x1080 @ 30fps | durationInFrames=0\n' +
       'Assets: total=0';
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       {
         content: [{ type: 'text', text }],
         isError: false,
@@ -468,7 +499,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('preserves structured records alongside a prose summary', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       {
         content: [{ type: 'text', text: 'list_projects returned 6 item(s).' }],
         isError: false,
@@ -499,7 +530,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('falls back to structuredContent when content carries no usable text', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       {
         content: [{ type: 'text', text: '   ' }],
         isError: false,
@@ -514,7 +545,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('keeps media and its structured data together', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       {
         content: [{ type: 'image', data: 'AAA', mimeType: 'image/png' }],
         isError: false,
@@ -530,7 +561,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('escapes literal closing tags without changing structured values', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       {
         content: [{ type: 'text', text: 'ok' }],
         isError: false,
@@ -549,7 +580,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('drops protocol-reserved _meta keys and keeps vendor namespaces', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       {
         content: [{ type: 'text', text: 'ok' }],
         isError: false,
@@ -573,7 +604,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('omits the structured block when every _meta key is protocol-reserved', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       {
         content: [{ type: 'text', text: 'ok' }],
         isError: false,
@@ -585,12 +616,12 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('returns an empty output array when the content array is empty', async () => {
-    const out = await mcpResultToExecutableOutput(result([]), 'mcp__s__t');
+    const out = await runMcpOutput(result([]), 'mcp__s__t');
     expect(out).toEqual({ output: [] });
   });
 
   test('keeps unconvertible blocks as drop notices alongside the rest', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([
         { type: 'text', text: 'kept' },
         { type: 'fancy_new_type', text: 'dropped' },
@@ -607,34 +638,38 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('wraps media-only output in mcp_tool_result tags using the qualified name', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([{ type: 'image', data: 'AAA', mimeType: 'image/png' }]),
       'mcp__github__create_pr',
     );
     expect(out.isError).toBeUndefined();
-    expect(out.output).toEqual([
+    const parts = out.output as ContentPart[];
+    expect(parts.slice(0, 3)).toEqual([
       { type: 'text', text: '<mcp_tool_result name="mcp__github__create_pr">' },
       { type: 'image_url', imageUrl: media('data:image/png;base64,AAA') },
       { type: 'text', text: '</mcp_tool_result>' },
     ]);
+    expect(parts[3]?.type === 'text' && parts[3].text.includes('Attachment reference:')).toBe(true);
   });
 
   test('does NOT wrap when a non-empty text part accompanies the media', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([
         { type: 'text', text: 'caption' },
         { type: 'image', data: 'AAA', mimeType: 'image/png' },
       ]),
       'mcp__s__t',
     );
-    expect(out.output).toEqual([
+    const parts = out.output as ContentPart[];
+    expect(parts.slice(0, 2)).toEqual([
       { type: 'text', text: 'caption' },
       { type: 'image_url', imageUrl: media('data:image/png;base64,AAA') },
     ]);
+    expect(parts[2]?.type === 'text' && parts[2].text.includes('Attachment reference:')).toBe(true);
   });
 
   test('an empty-text companion still triggers the wrap', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([
         { type: 'text', text: '' },
         { type: 'image', data: 'AAA', mimeType: 'image/png' },
@@ -643,11 +678,11 @@ describe('mcpResultToExecutableOutput', () => {
     );
     const parts = out.output as ContentPart[];
     expect(parts[0]).toEqual({ type: 'text', text: '<mcp_tool_result name="mcp__s__t">' });
-    expect(parts.at(-1)).toEqual({ type: 'text', text: '</mcp_tool_result>' });
+    expect(parts[3]).toEqual({ type: 'text', text: '</mcp_tool_result>' });
   });
 
   test('passes oversized text through untouched for the truncation pipeline to shape', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([{ type: 'text', text: 'x'.repeat(100_001) }]),
       'mcp__s__t',
     );
@@ -657,7 +692,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('hoists binary drop notices into the spill suffix', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([
         { type: 'text', text: 'x'.repeat(100_001) },
         { type: 'image', data: 'y'.repeat(14 * 1024 * 1024), mimeType: 'image/png' },
@@ -674,7 +709,7 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('attaches binary drop notices via spill.suffix even without text truncation', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([{ type: 'image', data: 'y'.repeat(14 * 1024 * 1024), mimeType: 'image/png' }]),
       'mcp__s__t',
     );
@@ -684,7 +719,7 @@ describe('mcpResultToExecutableOutput', () => {
 
   test('drops oversized binary parts in favor of a per-part notice without touching the text budget', async () => {
     const huge = 'x'.repeat(14 * 1024 * 1024);
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([{ type: 'image', data: huge, mimeType: 'image/png' }]),
       'mcp__s__big',
     );
@@ -701,59 +736,47 @@ describe('mcpResultToExecutableOutput', () => {
   });
 
   test('binary part within the per-part cap survives intact alongside oversized text', async () => {
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([
         { type: 'text', text: 'A'.repeat(100_000) },
         { type: 'image', data: 'B'.repeat(500_000), mimeType: 'image/png' },
       ]),
       'mcp__s__t',
     );
-    expect(out.output).toEqual([
-      { type: 'text', text: 'A'.repeat(100_000) },
+    const parts = out.output as ContentPart[];
+    expect(parts[0]).toEqual({ type: 'text', text: 'A'.repeat(100_000) });
+    expect(parts[1]).toEqual(
       { type: 'image_url', imageUrl: media('data:image/png;base64,' + 'B'.repeat(500_000)) },
-    ]);
+    );
     expect(out.truncated).toBeUndefined();
   });
 
-  test('downsamples an oversized real image instead of leaving it full-size', async () => {
-    const big = Buffer.from(
+  test('stores an oversized real image lossless as a session reference without tool-time compression', async () => {
+    const store = testMediaStore();
+    const bigBytes = Buffer.from(
       await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
-    ).toString('base64');
+    );
+    const records: TelemetryRecord[] = [];
 
-    const out = await mcpResultToExecutableOutput(
-      result([{ type: 'image', data: big, mimeType: 'image/png' }]),
+    const out = await runMcpOutput(
+      result([{ type: 'image', data: bigBytes.toString('base64'), mimeType: 'image/png' }]),
       'mcp__s__shot',
+      { attachmentStore: store, telemetry: recordingTelemetry(records) },
     );
 
     const parts = out.output as ContentPart[];
     const imagePart = parts.find((p) => p.type === 'image_url');
-    expect(imagePart).toBeDefined();
-    const match = /^data:(image\/[a-z]+);base64,(.+)$/.exec(
-      imagePart?.type === 'image_url' ? mediaUrlOf(imagePart) : '',
-    );
-    expect(match).not.toBeNull();
-    const dims = sniffImageDimensions(Buffer.from(match![2]!, 'base64'));
-    expect(Math.max(dims!.width, dims!.height)).toBeLessThanOrEqual(3000);
-    const joined = parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+    expect(imagePart?.type).toBe('image_url');
+    const reference = imagePart?.type === 'image_url' ? mediaUrlOf(imagePart) : '';
+    expect(reference).toMatch(/^kimi-file:\/\/f_mcp_[0-9a-f]+$/);
+    const stored = await store.get(reference);
+    expect(sniffImageDimensions(Buffer.from(stored!.bytes))).toEqual({ width: 3600, height: 1800 });
+    expect(Buffer.from(stored!.bytes).equals(bigBytes)).toBe(true);
+    const joined = modelText(out);
+    expect(joined).not.toContain('Image compressed');
     expect(joined).not.toContain('image_url dropped');
-  });
-
-  test('annotates a downsampled image with a caption when no session store is available', async () => {
-    const bigBytes = Buffer.from(
-      await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
-    );
-
-    const out = await mcpResultToExecutableOutput(
-      result([{ type: 'image', data: bigBytes.toString('base64'), mimeType: 'image/png' }]),
-      'mcp__s__shot',
-    );
-
-    const parts = out.output as ContentPart[];
-    const caption = modelText(out);
-    expect(caption).toContain('Image compressed');
-    expect(caption).toContain('3600x1800');
-    expect(caption).toContain('The uncompressed original was not preserved.');
-    expect(parts.some((p) => p.type === 'image_url')).toBe(true);
+    expect(joined).toContain(`Attachment reference: "${reference}"`);
+    expect(records.filter((record) => record.event === 'image_compress')).toEqual([]);
   });
 
   test('adds no caption for an image that passes through unchanged', async () => {
@@ -761,7 +784,7 @@ describe('mcpResultToExecutableOutput', () => {
       await new Jimp({ width: 32, height: 32, color: 0x3366ccff }).getBuffer('image/png'),
     ).toString('base64');
 
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([{ type: 'image', data: small, mimeType: 'image/png' }]),
       'mcp__s__shot',
     );
@@ -769,43 +792,12 @@ describe('mcpResultToExecutableOutput', () => {
     expect(modelText(out)).not.toContain('Image compressed');
   });
 
-  test('reports MCP image compression telemetry with the MCP tool-result source', async () => {
-    const records: TelemetryRecord[] = [];
+  test('keeps the attachment notice and the full text alongside a lossless session image', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
     ).toString('base64');
 
-    await mcpResultToExecutableOutput(
-      result([{ type: 'image', data: big, mimeType: 'image/png' }]),
-      'mcp__s__shot',
-      { telemetry: recordingTelemetry(records) },
-    );
-
-    const events = records.filter((record) => record.event === 'image_compress');
-    expect(events).toHaveLength(1);
-    const properties = events[0]!.properties;
-    expect(properties).toEqual(
-      expect.objectContaining({
-        source: 'mcp_tool_result',
-        outcome: 'compressed',
-        input_mime: 'image/png',
-        output_mime: 'image/png',
-        original_width: 3600,
-        original_height: 1800,
-        exif_transposed: false,
-      }),
-    );
-    expect(properties?.['final_width']).toBeLessThanOrEqual(3000);
-    expect(properties?.['final_height']).toBeLessThanOrEqual(3000);
-    expect(properties?.['duration_ms']).toEqual(expect.any(Number));
-  });
-
-  test('keeps the caption and the full text alongside the compressed image', async () => {
-    const big = Buffer.from(
-      await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
-    ).toString('base64');
-
-    const out = await mcpResultToExecutableOutput(
+    const out = await runMcpOutput(
       result([
         { type: 'text', text: 'x'.repeat(100_001) },
         { type: 'image', data: big, mimeType: 'image/png' },
@@ -815,33 +807,13 @@ describe('mcpResultToExecutableOutput', () => {
 
     const parts = out.output as ContentPart[];
     expect(out.truncated).toBeUndefined();
-    expect(parts.some((p) => p.type === 'image_url')).toBe(true);
     const toolText = parts[0];
     if (toolText?.type !== 'text') throw new Error('expected the tool text part first');
     expect(toolText.text).toBe('x'.repeat(100_001));
-    expect(modelText(out)).toMatch(/<\/system>$/);
-    expect(modelText(out)).toContain('Image compressed');
-  });
-
-  test('does not slice the caption for large text output', async () => {
-    const big = Buffer.from(
-      await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
-    ).toString('base64');
-
-    const out = await mcpResultToExecutableOutput(
-      result([
-        { type: 'text', text: 'y'.repeat(99_900) },
-        { type: 'image', data: big, mimeType: 'image/png' },
-      ]),
-      'mcp__s__shot',
-    );
-
-    expect(out.truncated).toBeUndefined();
-    expect(modelText(out)).toMatch(/<system>Image compressed/);
-    expect(modelText(out)).toMatch(/<\/system>$/);
-    const parts = out.output as ContentPart[];
-    const joined = parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
-    expect(joined).not.toContain('Output truncated');
+    const imagePart = parts.find((p) => p.type === 'image_url');
+    expect(imagePart?.type === 'image_url' && imagePart.imageUrl.url.startsWith('kimi-file://')).toBe(true);
+    expect(modelText(out)).toContain('Attachment reference: "kimi-file://');
+    expect(modelText(out)).not.toContain('Output truncated');
   });
 });
 
@@ -859,7 +831,7 @@ describe('createMcpTool', () => {
       },
       async ping() {},
     };
-    const tool = createMcpTool('mcp__example__audio', { name: 'audio', description: 'Example audio', parameters: {} }, client);
+    const tool = createMcpTool('mcp__example__audio', { name: 'audio', description: 'Example audio', parameters: {} }, client, { attachmentStore: testMediaStore() });
     const execution = await tool.resolveExecution({});
     if (execution.isError === true) throw new Error('expected tool execution');
     await expect(execution.execute({ turnId: 1, toolCallId: 'audio', signal: controller.signal })).rejects.toBe(reason);
@@ -880,6 +852,7 @@ describe('createMcpTool', () => {
       'mcp__server__tool',
       { name: 'tool', description: 'Tool', parameters: {} },
       client,
+      { attachmentStore: testMediaStore() },
     );
     const resolved = tool.resolveExecution({});
     const execution = isPromiseLike(resolved) ? await resolved : resolved;
@@ -914,7 +887,7 @@ describe('createMcpTool', () => {
       'mcp__server__tool',
       { name: 'tool', description: 'Tool', parameters: {} },
       client,
-      { providerType: () => providerType },
+      { attachmentStore: testMediaStore(), providerType: () => providerType },
     );
     const run = async () => {
       const resolved = tool.resolveExecution({});
@@ -970,7 +943,7 @@ describe('mcpResultToExecutableOutput over a real stdio server', () => {
     );
     try {
       await client.connect();
-      return await mcpResultToExecutableOutput(await client.callTool(name, {}), 'mcp__mock__t');
+      return await runMcpOutput(await client.callTool(name, {}), 'mcp__mock__t');
     } finally {
       await client.close();
     }

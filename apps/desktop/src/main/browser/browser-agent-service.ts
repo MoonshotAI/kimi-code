@@ -198,7 +198,6 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
             attachmentStore: this.attachmentStore,
             telemetry: this.telemetry,
             providerType: this.loop.getModelProviderType(),
-            maxImageEdgePx: imageMaxEdgePx,
           });
         },
       }),

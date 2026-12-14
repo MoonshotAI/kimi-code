@@ -13,7 +13,6 @@ import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app
 import { IAgentStateService } from '#/agent/state/agentState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -69,7 +68,6 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
-    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
   ) {
     super();
     this.states.contributeState(mcpDiscoveryKey);
@@ -369,7 +367,6 @@ export class AgentMcpService extends Service implements IAgentMcpService {
             attachmentStore: this.attachmentStore,
             telemetry: this.telemetry,
             providerType: () => this.loop.getModelProviderType(),
-            maxImageEdgePx: () => this.imageLimits.maxEdgePx(),
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
             isRemoved: () =>
               this.mcpHandle.connectionManager.get(serverName)?.status === 'removed',

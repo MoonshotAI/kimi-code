@@ -579,12 +579,16 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const deliverOriginal = ref.budget === 'original';
     const inlineFit: ImageFitSpec | undefined =
       deliverOriginal ? undefined : { maxEdge, byteBudget: this.imageLimits.readByteBudget() };
+    const inlineCeiling = Math.max(
+      providerImagePolicy(model.providerType).inlineByteBudget,
+      this.imageLimits.readByteBudget(),
+    );
     const memoKey = `${inlineKey}${fitKeySuffix(inlineFit)}`;
-    const inline = { memoKey, fit: inlineFit };
+    const inline = { memoKey, fit: inlineFit, byteLimit: inlineCeiling };
     const uploadFit: ImageFitSpec | undefined = deliverOriginal ? undefined : { maxEdge };
     const uploadKey = `${inlineKey}${fitKeySuffix(uploadFit)}`;
     if (uploader === undefined) {
-      const memoed = this.memoedImage(memoKey, model.providerType, support);
+      const memoed = this.memoedImage(memoKey, inlineCeiling, model.providerType, support);
       if (memoed !== undefined) return memoed;
       return this.resolveImageUncached(ref, label, model, request, inline, undefined, support, signal);
     }
@@ -593,7 +597,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       cacheKey: `${uploadKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`,
     };
     if (await this.isUploadInlineOnly(coords)) {
-      const memoed = this.memoedImage(memoKey, model.providerType, support);
+      const memoed = this.memoedImage(memoKey, inlineCeiling, model.providerType, support);
       if (memoed !== undefined) return memoed;
       return this.resolveImageUncached(ref, label, model, request, inline, undefined, support, signal);
     }
@@ -625,7 +629,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     label: MediaLabel,
     model: RequestModel,
     request: LlmRequest,
-    inline: { readonly memoKey: string; readonly fit: ImageFitSpec | undefined },
+    inline: { readonly memoKey: string; readonly fit: ImageFitSpec | undefined; readonly byteLimit: number },
     upload:
       | {
           readonly uploader: ImageUploader;
@@ -701,12 +705,10 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const bytes = fitted?.bytes ?? source.bytes;
     const inlineMime = fitted?.mimeType ?? mimeType;
     const byteLimit =
-      inline.fit?.byteBudget === undefined || !isRecodableImage(source.bytes, mimeType)
-        ? undefined
-        : (fitted === undefined
-            ? providerImagePolicy(model.providerType).inlineByteBudget
-            : inline.fit.byteBudget);
-    if (byteLimit !== undefined && bytes.length > byteLimit) {
+      fitted === undefined || inline.fit?.byteBudget === undefined
+        ? inline.byteLimit
+        : inline.fit.byteBudget;
+    if (bytes.length > byteLimit) {
       this.telemetry.track2('media_resolve_fallback', {
         kind: 'image',
         reason: 'over_budget',
@@ -716,7 +718,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         part: overBudgetImageNotice(
           bytes.length,
           byteLimit,
-          inline.fit!.maxEdge,
+          inline.fit?.maxEdge,
           buildDaemonFileUrl(ref.fileId),
         ),
       };
@@ -927,11 +929,13 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
 
   private memoedImage(
     cacheKey: string,
+    byteLimit: number,
     providerType: string | undefined,
     support: MediaKindSupport,
   ): ResolvedMedia | undefined {
     const entry = this.imageMemo.get(cacheKey);
     if (entry === undefined) return undefined;
+    if (entry.bytes > byteLimit) return undefined;
     if (!isModelAcceptedImageMime(entry.mimeType, providerType)) return undefined;
     if (!mediaAcceptsSource(support, entry.resolved.part)) return undefined;
     this.imageMemo.delete(cacheKey);
@@ -1311,16 +1315,19 @@ function fittedUploadFilename(filename: string, originalMime: string, finalMime:
 function overBudgetImageNotice(
   finalBytes: number,
   byteBudget: number,
-  maxEdge: number,
+  maxEdge: number | undefined,
   originalRef: string,
 ): ContentPart {
+  const limit = maxEdge === undefined
+    ? `${String(byteBudget)} bytes`
+    : `${String(byteBudget)} bytes and ${String(maxEdge)}px on the longest edge`;
   return {
     type: 'text',
     text:
       `[Image omitted: ${String(finalBytes)} bytes is over the inline delivery limit ` +
-      `(limit ${String(byteBudget)} bytes and ${String(maxEdge)}px on the longest edge). ` +
+      `(limit ${limit}). ` +
       `The uncompressed original is saved at "${originalRef}"; ` +
-      'use Bash or an image-processing tool to crop or create a smaller copy within both limits, then read that copy.]',
+      `use Bash or an image-processing tool to crop or create a smaller copy within ${maxEdge === undefined ? 'this limit' : 'both limits'}, then read that copy.]`,
   };
 }
 
