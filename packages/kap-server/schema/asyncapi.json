@@ -654,6 +654,15 @@
                         "finish_reason": {
                           "type": "string"
                         },
+                        "model": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
                         "timing": {
                           "properties": {
                             "client_blocked_ms": {
@@ -954,6 +963,15 @@
                         "finish_reason": {
                           "type": "string"
                         },
+                        "model": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
                         "timing": {
                           "properties": {
                             "client_blocked_ms": {
@@ -1059,6 +1077,15 @@
                     "debug": {
                       "properties": {
                         "finish_reason": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "request_id": {
                           "type": "string"
                         },
                         "timing": {
@@ -1206,6 +1233,15 @@
                     "debug": {
                       "properties": {
                         "finish_reason": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "request_id": {
                           "type": "string"
                         },
                         "timing": {
@@ -1419,6 +1455,15 @@
                         "finish_reason": {
                           "type": "string"
                         },
+                        "model": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
                         "timing": {
                           "properties": {
                             "client_blocked_ms": {
@@ -1587,6 +1632,15 @@
                         "finish_reason": {
                           "type": "string"
                         },
+                        "model": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
                         "timing": {
                           "properties": {
                             "client_blocked_ms": {
@@ -1747,6 +1801,15 @@
                     "debug": {
                       "properties": {
                         "finish_reason": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "request_id": {
                           "type": "string"
                         },
                         "timing": {
@@ -2055,6 +2118,15 @@
                 "debug": {
                   "properties": {
                     "finish_reason": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "request_id": {
                       "type": "string"
                     },
                     "timing": {
@@ -4802,6 +4874,15 @@
                                 "finish_reason": {
                                   "type": "string"
                                 },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "type": "string"
+                                },
+                                "request_id": {
+                                  "type": "string"
+                                },
                                 "timing": {
                                   "properties": {
                                     "client_blocked_ms": {
@@ -5102,6 +5183,15 @@
                                 "finish_reason": {
                                   "type": "string"
                                 },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "type": "string"
+                                },
+                                "request_id": {
+                                  "type": "string"
+                                },
                                 "timing": {
                                   "properties": {
                                     "client_blocked_ms": {
@@ -5207,6 +5297,15 @@
                             "debug": {
                               "properties": {
                                 "finish_reason": {
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "type": "string"
+                                },
+                                "request_id": {
                                   "type": "string"
                                 },
                                 "timing": {
@@ -5354,6 +5453,15 @@
                             "debug": {
                               "properties": {
                                 "finish_reason": {
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "type": "string"
+                                },
+                                "request_id": {
                                   "type": "string"
                                 },
                                 "timing": {
@@ -5567,6 +5675,15 @@
                                 "finish_reason": {
                                   "type": "string"
                                 },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "type": "string"
+                                },
+                                "request_id": {
+                                  "type": "string"
+                                },
                                 "timing": {
                                   "properties": {
                                     "client_blocked_ms": {
@@ -5735,6 +5852,15 @@
                                 "finish_reason": {
                                   "type": "string"
                                 },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "type": "string"
+                                },
+                                "request_id": {
+                                  "type": "string"
+                                },
                                 "timing": {
                                   "properties": {
                                     "client_blocked_ms": {
@@ -5895,6 +6021,15 @@
                             "debug": {
                               "properties": {
                                 "finish_reason": {
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "type": "string"
+                                },
+                                "request_id": {
                                   "type": "string"
                                 },
                                 "timing": {

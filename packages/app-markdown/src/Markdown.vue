@@ -199,6 +199,7 @@ const allowBatchRender = computed(() => !props.streaming && !historyState);
 
 const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
 const pendingImages = new Set<string>();
+const staleImages = new Set<string>();
 const blobImageUrls = new Map<string, string>();
 provide(MarkdownImageUrlsKey, (src) => blobImageUrls.get(src));
 
@@ -222,17 +223,20 @@ function queueImageResolution(): void {
   const epoch = imageResolutionEpoch;
   for (const { src } of images.value) {
     if (!src || !isLocalImageSrc(src)) continue;
-    if (resolvedImages.has(src) || pendingImages.has(src)) continue;
+    if (resolvedImages.has(src) && !staleImages.has(src)) continue;
+    if (pendingImages.has(src)) continue;
     pendingImages.add(src);
     resolveImage(src)
       .then((url) => {
         if (epoch !== imageResolutionEpoch) return;
         const resolved = url !== src ? url : '';
+        staleImages.delete(src);
         resolvedImages.set(src, resolved);
         if (resolved && imageKey) imageCache?.set(imageKey, props.text, resolvedImages);
       })
       .catch(() => {
         if (epoch !== imageResolutionEpoch) return;
+        staleImages.delete(src);
         resolvedImages.set(src, '');
       })
       .finally(() => {
@@ -245,9 +249,8 @@ let imageResolutionEpoch = 0;
 
 watch(resolveImageFn, () => {
   imageResolutionEpoch += 1;
-  resolvedImages.clear();
+  for (const src of resolvedImages.keys()) staleImages.add(src);
   pendingImages.clear();
-  blobImageUrls.clear();
   queueImageResolution();
 })
 
@@ -261,7 +264,7 @@ function rewriteImageSrcs(text: string): string {
     if (resolved === undefined) return pendingImageSrc(index);
     if (resolved === '') return null;
     if (resolved.startsWith('blob:')) {
-      const token = `https://example.invalid/blob/${index}`;
+      const token = `https://example.invalid/blob/${index}/${encodeURIComponent(resolved)}`;
       blobImageUrls.set(token, resolved);
       return token;
     }

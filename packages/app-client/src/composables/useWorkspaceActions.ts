@@ -6,6 +6,8 @@ import { toast } from '../client/toast';
 import { track } from '../contracts';
 import { workspacesStore } from '../stores/workspaces';
 import { useWarningActions } from './useWarningActions';
+import { useWorkspaceNavigation, type WorkspaceNavigation } from './useWorkspaceNavigation';
+import { useWorkspaceViews } from './useWorkspaceViews';
 import { WORKTREE_RESULT_TOAST_MS, askExistingWorktreeProject } from './worktreeProjectPrompt';
 
 const WORKSPACE_NOT_FOUND_CODE = 40410;
@@ -52,15 +54,18 @@ export interface WorkspaceCreateInput {
 export interface UseWorkspaceActionsOptions {
   t: Translator;
   refreshWorkspaceSkills: (workspace: AppWorkspace, previousWorkspace?: AppWorkspace) => void;
+  navigation: WorkspaceNavigation;
 }
 
-export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceActionsOptions) {
+export function useWorkspaceActions({ t, refreshWorkspaceSkills, navigation }: UseWorkspaceActionsOptions) {
   const store = workspacesStore();
   const { pushOperationFailure } = useWarningActions();
+  const { openWorkspaceDraft } = useWorkspaceNavigation(navigation);
+  const { mergedWorkspaces, workspaceById } = useWorkspaceViews();
 
   async function resolveWorktreeProject(root: string): Promise<AppWorkspace | 'proceed' | 'cancelled'> {
     const rootKey = workspaceRootKey(root);
-    if (store.mergedWorkspaces.some((workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === rootKey)) {
+    if (mergedWorkspaces.value.some((workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === rootKey)) {
       return 'proceed';
     }
     let lookup: WorktreeLookup | null;
@@ -71,7 +76,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
     }
     const existing = lookup?.workspace;
     if (lookup === null || existing === undefined || workspaceRootKey(existing.root) === rootKey) return 'proceed';
-    const project = store.workspaceById.get(existing.id)?.name ?? existing.name;
+    const project = workspaceById.value.get(existing.id)?.name ?? existing.name;
     const choice = await askExistingWorktreeProject({
       project,
       sessionCount: lookup.sessionCount,
@@ -80,11 +85,11 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
     if (choice === 'create') return 'proceed';
     if (choice === 'dismiss') return 'cancelled';
     store.upsertWorkspacePreserveOrder(existing);
-    store.openWorkspaceDraft(existing.id, { entry: 'workspace' });
+    openWorkspaceDraft(existing.id, { entry: 'workspace' });
     toast({
       layout: 'bar',
       mode: 'replace',
-      title: t('worktreeManage.switchedToProject', { project: store.workspaceById.get(existing.id)?.name ?? project }),
+      title: t('worktreeManage.switchedToProject', { project: workspaceById.value.get(existing.id)?.name ?? project }),
       duration: WORKTREE_RESULT_TOAST_MS,
     });
     return existing;
@@ -105,7 +110,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
     try {
       const ws = await api.addWorkspace({ root: trimmed, idempotencyKey });
       store.upsertWorkspacePreserveOrder(ws);
-      store.openWorkspaceDraft(ws.id, { entry: 'workspace' });
+      openWorkspaceDraft(ws.id, { entry: 'workspace' });
       store.resetCreateWorkspaceAttempt();
       return true;
     } catch (err) {
@@ -135,7 +140,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
       });
       store.upsertWorkspacePreserveOrder(ws);
       track('workspace_created', { roots_count: 1 + ws.additionalDirs.length });
-      store.openWorkspaceDraft(ws.id, { entry: 'workspace' });
+      openWorkspaceDraft(ws.id, { entry: 'workspace' });
       store.resetCreateWorkspaceAttempt();
       return ws;
     } catch (err) {
