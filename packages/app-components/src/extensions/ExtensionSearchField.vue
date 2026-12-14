@@ -141,7 +141,7 @@ watch(showMenu, async (visible) => {
 
 <template>
   <div ref="rootRef" class="ext-search">
-    <Icon name="search" size="sm" class="ext-search__icon" />
+    <Icon name="search" size="md" class="ext-search__icon" />
     <input
       ref="inputRef"
       class="ext-search__input"
@@ -229,7 +229,7 @@ watch(showMenu, async (visible) => {
 }
 
 .ext-search:focus-within {
-  border-color: var(--color-line);
+  border-color: var(--color-accent);
 }
 
 .ext-search__icon {
