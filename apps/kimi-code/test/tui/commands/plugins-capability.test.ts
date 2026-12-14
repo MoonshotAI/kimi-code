@@ -505,6 +505,42 @@ describe('plugins command capability surface', () => {
     }
   });
 
+  it('falls back to local plugin info in /plugins list when the optional catalog lookup stalls', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'plugins-list-timeout-'));
+    let seenSignal: AbortSignal | null | undefined;
+    vi.stubGlobal('fetch', (_input: unknown, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('The operation timed out.', 'TimeoutError')),
+        );
+      });
+    });
+    try {
+      vi.stubEnv('KIMI_CODE_HOME', home);
+      vi.stubEnv('KIMI_CODE_BASE_URL', 'https://code.kimi.com');
+      const installed = [{
+        ...installedPlugin('demo'),
+        source: 'zip-url' as const,
+        origin: 'marketplace' as const,
+        catalogId: 'demo',
+        originalSource: 'https://code.kimi.com/kimi-code/plugins/official/demo.zip',
+      }];
+      const { host, transcriptEntries } = fakeHost({ installed });
+
+      await renderPluginsList(host, installed);
+
+      expect(seenSignal).toBeInstanceOf(AbortSignal);
+      expect(seenSignal?.aborted).toBe(true);
+      const rendered = visibleLines(transcriptEntries).join('\n');
+      expect(rendered).toContain('demo');
+      expect(rendered).toContain('[official]');
+    } finally {
+      vi.unstubAllGlobals();
+      await rm(home, { recursive: true, force: true });
+    }
+  }, 4_000);
+
   it('installs ordinary marketplace entries by id, expected version and digest', async () => {
     const { host, installCapability, installPlugin } = fakeHost({});
     await installMarketplaceEntryFromPanel(

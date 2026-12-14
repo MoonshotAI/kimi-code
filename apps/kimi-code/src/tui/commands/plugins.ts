@@ -885,6 +885,8 @@ async function removePlugin(host: SlashCommandHost, id: string): Promise<void> {
   host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
 }
 
+const DEFAULT_CATALOG_TRUST_LOOKUP_TIMEOUT_MS = 2_000;
+
 async function defaultCatalogTiers(
   host: SlashCommandHost,
   plugins: readonly PluginSummary[],
@@ -895,7 +897,14 @@ async function defaultCatalogTiers(
     return tiers;
   }
   try {
-    const catalog = await readPluginMarketplaceCatalog({ workDir: host.state.appState.workDir });
+    const catalog = await readPluginMarketplaceCatalog({
+      workDir: host.state.appState.workDir,
+      fetchImpl: (input, init) =>
+        fetch(input, {
+          ...init,
+          signal: AbortSignal.timeout(DEFAULT_CATALOG_TRUST_LOOKUP_TIMEOUT_MS),
+        }),
+    });
     for (const plugin of plugins) {
       if (plugin.managed === true || plugin.origin !== 'marketplace') continue;
       const entryId = plugin.catalogId ?? marketplaceEntryIdForInstalledPlugin(plugin.id, true);
