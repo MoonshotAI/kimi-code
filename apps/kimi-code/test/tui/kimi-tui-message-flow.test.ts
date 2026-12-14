@@ -14098,7 +14098,7 @@ capabilities = ["image_in", "video_in"]
   });
 
   it('installs default marketplace entries after confirming membership credits', async () => {
-    const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-oauth');
+    const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-account');
     const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });

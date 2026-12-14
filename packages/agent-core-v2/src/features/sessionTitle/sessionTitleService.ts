@@ -5,7 +5,7 @@ import {
   kimiCodeToolsUrl,
   parseKimiCodeCustomHeaders,
   resolveKimiCodeRuntimeAuth,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import type { SessionTitleGenerationFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
