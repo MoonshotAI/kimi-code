@@ -839,7 +839,7 @@ export function toAppPluginMarketplaceEntry(
             weight: wire.distribution.weight,
             userLevel: wire.distribution.user_level,
           },
-    billing: typeof wire.billing === 'string' ? wire.billing : undefined,
+    billing: wire.billing,
   };
 }
 

@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { KIMI_REGION_PROFILES, OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_REGION_PROFILES, OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-account';
 
 const mockLogin = vi.fn();
 const mockGetAccountProfile = vi.fn();

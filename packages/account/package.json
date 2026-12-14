@@ -1,15 +1,15 @@
 {
-  "name": "@moonshot-ai/kimi-code-oauth",
+  "name": "@moonshot-ai/kimi-code-account",
   "version": "0.6.1",
   "private": true,
   "description": "Kimi OAuth toolkit for managed Kimi Code authentication",
   "license": "MIT",
   "author": "Moonshot AI",
-  "homepage": "https://github.com/MoonshotAI/kimi-code/tree/main/packages/oauth#readme",
+  "homepage": "https://github.com/MoonshotAI/kimi-code/tree/main/packages/account#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/MoonshotAI/kimi-code.git",
-    "directory": "packages/oauth"
+    "directory": "packages/account"
   },
   "bugs": {
     "url": "https://github.com/MoonshotAI/kimi-code/issues"

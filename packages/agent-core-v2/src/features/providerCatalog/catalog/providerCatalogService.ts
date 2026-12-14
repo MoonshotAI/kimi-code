@@ -1,11 +1,11 @@
 import {
   isBusinessMembershipRevokedCode,
   parseKimiCodeCustomHeaders,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
-} from '@moonshot-ai/kimi-code-oauth/provider-credential';
+} from '@moonshot-ai/kimi-code-account/provider-credential';
 
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import {

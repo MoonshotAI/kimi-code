@@ -17,8 +17,8 @@ import {
   declaredProviderCredential,
   nonEmptyString,
   reconcileProviderCredentialUpdate,
-} from "@moonshot-ai/kimi-code-oauth/provider-credential";
-import type { FetchProviderModelsResult } from "@moonshot-ai/kimi-code-product/provider-models";
+} from '@moonshot-ai/kimi-code-account/provider-credential';
+import type { FetchProviderModelsResult } from '@moonshot-ai/kimi-code-product/provider-models';
 import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,

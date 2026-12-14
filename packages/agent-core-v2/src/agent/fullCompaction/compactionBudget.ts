@@ -4,7 +4,7 @@ export const COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO = 0.02;
 
 export function compactionRequestUsedTokens(input: {
   readonly anchorUsage: TokenUsage | undefined;
-  readonly extendedToolResultTokens: number;
+  readonly toolStubTokens: number;
   readonly instructionTokens: number;
   readonly estimatedRequestTokens: number;
   readonly maxTokens: number;
@@ -15,7 +15,7 @@ export function compactionRequestUsedTokens(input: {
   if (input.droppedCount === 0 && input.anchorUsage !== undefined) {
     const measuredTotal = grandTotal(input.anchorUsage);
     if (Number.isFinite(measuredTotal) && measuredTotal > 0) {
-      return measuredTotal + input.extendedToolResultTokens + input.instructionTokens + margin;
+      return measuredTotal + input.toolStubTokens + input.instructionTokens + margin;
     }
   }
   if (!Number.isFinite(input.estimatedRequestTokens)) return undefined;

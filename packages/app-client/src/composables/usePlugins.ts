@@ -1,7 +1,9 @@
 import { getClientApi } from '../client/api';
-import { computed, reactive, toValue, type MaybeRefOrGetter } from 'vue';
+import { authStore } from '../stores/auth';
+import { openLoginDialog } from './useAppDialogs';
+import { computed, reactive, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { isCodeMembershipPlan, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
@@ -433,6 +435,64 @@ export function pluginRowShowsInstall(row: PluginViewModel): boolean {
       (row.updateAvailable && (capability.id === 'kimi-webbridge' || capability.state === 'ready'));
   }
   return row.installedPlugin === undefined || row.updateAvailable;
+}
+
+const MEMBERSHIP_PLUGIN_IDS_PENDING_CATALOG_BILLING: ReadonlySet<string> = new Set([
+  'kimi-datasource',
+  'code-image-generation',
+  'image_generation',
+]);
+
+const MEMBERSHIP_BILLING_TYPES: ReadonlySet<string> = new Set([
+  'membership',
+  'member',
+  'subscription',
+  'credit',
+  'credits',
+  'metered',
+  'pay_per_use',
+  'paid',
+]);
+
+function readBillingType(billing: unknown): string {
+  if (typeof billing === 'string') return billing.trim().toLowerCase();
+  if (typeof billing !== 'object' || billing === null || !('type' in billing)) return '';
+  const type = billing.type;
+  return typeof type === 'string' ? type.trim().toLowerCase() : '';
+}
+
+export function isMembershipCreditPlugin(row: PluginViewModel): boolean {
+  const billingType = readBillingType(row.catalogEntry?.billing);
+  if (billingType === 'free') return false;
+  if (MEMBERSHIP_BILLING_TYPES.has(billingType)) return true;
+  if (row.catalogEntry !== undefined && !row.official) return false;
+  const pluginId = row.catalogEntry?.id ?? row.installedPlugin?.catalogId;
+  return pluginId !== undefined && MEMBERSHIP_PLUGIN_IDS_PENDING_CATALOG_BILLING.has(pluginId);
+}
+
+export function useCodeMembership(): {
+  signedIn: ComputedRef<boolean>;
+  hasCodeMembership: ComputedRef<boolean>;
+  refreshMembership: () => Promise<void>;
+  openLogin: (options?: { onSuccess?: () => void }) => void;
+} {
+  const auth = authStore();
+  const hasCodeMembership = computed(() => {
+    if (!auth.signedIn) return false;
+    const info = auth.managedUserInfo;
+    if (info !== null) return isCodeMembershipPlan(info.userLevel, info.goodsVersion);
+    return auth.managedMembership !== 'free';
+  });
+  return {
+    signedIn: computed(() => auth.signedIn),
+    hasCodeMembership,
+    refreshMembership: async () => {
+      if (auth.signedIn && auth.managedMembership !== 'member') {
+        await auth.probeMembership();
+      }
+    },
+    openLogin: openLoginDialog,
+  };
 }
 
 function capabilityStepOk(row: PluginViewModel, stepId: string): boolean {
