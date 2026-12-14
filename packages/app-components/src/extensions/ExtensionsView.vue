@@ -548,7 +548,16 @@ function onPluginAdded(): void {
               @select="onSearchSelect"
               @clear="clearSearch"
             />
-            <ExtensionAddMenu show-mcp @select="onAddSelect" />
+            <ExtensionAddMenu
+              :mode="topTab === 'marketplace'
+                ? 'menu'
+                : installedTab === 'plugins'
+                  ? 'plugin'
+                  : installedTab === 'mcp'
+                    ? 'mcp'
+                    : 'hidden'"
+              @select="onAddSelect"
+            />
           </div>
 
           <div v-if="topTab === 'installed'" class="ext-subbar">

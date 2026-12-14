@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import './extensionsMenu.css';
 
-withDefaults(defineProps<{ showMcp?: boolean }>(), { showMcp: false });
+const props = withDefaults(defineProps<{ mode?: 'menu' | 'plugin' | 'mcp' | 'hidden' }>(), { mode: 'menu' });
 const emit = defineEmits<{ select: [kind: 'plugin' | 'mcp'] }>();
 
 const { t } = useI18n();
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(menuRef);
+
+watch(() => props.mode, close);
 
 function choose(kind: 'plugin' | 'mcp'): void {
   close();
@@ -32,8 +34,9 @@ function onMenuKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div class="ext-add" @keydown="onMenuKeydown">
+  <div v-if="mode !== 'hidden'" class="ext-add" @keydown="onMenuKeydown">
     <Button
+      v-if="mode === 'menu'"
       variant="primary"
       icon="plus"
       trailing-icon="chevron-down"
@@ -44,7 +47,16 @@ function onMenuKeydown(event: KeyboardEvent): void {
     >
       {{ t('extensions.add') }}
     </Button>
-    <Transition name="ui-menu-pop">
+    <Button
+      v-else
+      variant="primary"
+      icon="plus"
+      class="ext-add-btn"
+      @click="choose(mode)"
+    >
+      {{ mode === 'plugin' ? t('extensions.addPlugin') : t('extensions.addMcp') }}
+    </Button>
+    <Transition v-if="mode === 'menu'" name="ui-menu-pop">
       <Menu
         v-if="open"
         ref="menuRef"
@@ -56,7 +68,7 @@ function onMenuKeydown(event: KeyboardEvent): void {
           <Icon name="plugin" size="sm" />
           {{ t('extensions.addPlugin') }}
         </MenuItem>
-        <MenuItem v-if="showMcp" @click="choose('mcp')">
+        <MenuItem @click="choose('mcp')">
           <Icon name="mcp" size="sm" />
           {{ t('extensions.addMcp') }}
         </MenuItem>

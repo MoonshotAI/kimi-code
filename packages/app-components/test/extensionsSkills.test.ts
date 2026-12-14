@@ -189,7 +189,7 @@ describe('ExtensionsView skills tab', () => {
     await mountView();
     await openSkillsTab();
 
-    expect(host.querySelector('.ext-add-btn')?.textContent?.trim()).toBe('添加');
+    expect(host.querySelector('.ext-add-btn')).toBeNull();
     expect(host.textContent).not.toContain('添加技能');
     expect(group('custom')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
     expect(group('plugin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');

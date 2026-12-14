@@ -179,9 +179,6 @@ function dialogButton(label: string): HTMLButtonElement {
 async function openAddMcpDialog(): Promise<void> {
   host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
   await settle();
-  [...host.querySelectorAll<HTMLButtonElement>('.ext-add .ui-menu-item')]
-    .find((item) => item.textContent?.includes('添加 MCP'))!.click();
-  await settle();
 }
 
 async function typeJson(value: string): Promise<void> {
@@ -286,7 +283,7 @@ describe('ExtensionsView MCP tab', () => {
     await mountView();
     await openMcpTab();
 
-    expect(host.querySelector('.ext-add-btn')?.textContent?.trim()).toBe('添加');
+    expect(host.querySelector('.ext-add-btn')?.textContent?.trim()).toBe('添加 MCP');
     expect(group('custom')?.querySelector('.ext-group-title__count')?.textContent).toBe('2');
     expect(group('plugin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
     expect(group('managed')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
