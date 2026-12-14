@@ -665,6 +665,7 @@ describe('GitService', () => {
         worktree_status: 'modified',
         staged_stats: { additions: 1, deletions: 1 },
         unstaged_stats: { additions: 1, deletions: 0 },
+        uncommitted_stats: { additions: 2, deletions: 1 },
       });
       expect(byPath.get('new name.txt')).toMatchObject({
         index_status: 'renamed',
@@ -726,6 +727,7 @@ describe('GitService', () => {
           index_status: 'unchanged',
           worktree_status: 'modified',
           unstaged_stats: { additions: 1, deletions: 0 },
+          uncommitted_stats: { additions: 1, deletions: 0 },
         },
       ]);
     });
