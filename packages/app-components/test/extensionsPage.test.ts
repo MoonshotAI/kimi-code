@@ -414,6 +414,7 @@ describe('ExtensionsView', () => {
         catalogEntry: entry('vercel', 'Vercel'),
         displayName: 'Vercel',
         shortDescription: 'Deploy applications',
+        iconUrl: 'https://cdn.example.test/vercel.png',
       }),
       row('cloudbase', {
         catalogEntry: entry('cloudbase', 'CloudBase'),
@@ -437,6 +438,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(3);
     expect(host.querySelector('.ext-search__suggestion-title')?.textContent).toBe('Vercel');
     expect(host.querySelector('.ext-search__match')?.textContent).toBe('Ver');
+    expect(host.querySelector<HTMLImageElement>('.ext-search__suggestion .plugin-icon__image')?.getAttribute('src')).toBe('https://cdn.example.test/vercel.png');
     expect(host.querySelector('.ext-search__menu')?.textContent).toContain('View all results');
 
     host.querySelector<HTMLButtonElement>('.ext-search__suggestion')!.click();

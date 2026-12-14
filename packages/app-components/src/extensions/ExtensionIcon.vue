@@ -6,7 +6,7 @@ import type { IconName } from '@moonshot-ai/app-ui/icons';
 const props = withDefaults(defineProps<{
   src?: string;
   icon?: IconName;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
 }>(), {
   src: undefined,
   icon: 'plugin',
@@ -44,6 +44,12 @@ watch(() => props.src, () => {
   background: var(--color-fill-1);
   color: var(--color-text-muted);
   box-sizing: border-box;
+}
+
+.plugin-icon--xs {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
 }
 
 .plugin-icon--sm {

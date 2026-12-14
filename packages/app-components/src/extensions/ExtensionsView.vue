@@ -135,6 +135,14 @@ const searchPlaceholder = computed(() => {
   return t('extensions.searchPlaceholderPlugins');
 });
 
+const pluginIconById = computed(() => {
+  const map = new Map<string, string>();
+  for (const row of [...marketplaceRows.value, ...installedRows.value]) {
+    if (row.iconUrl && !map.has(row.id)) map.set(row.id, row.iconUrl);
+  }
+  return map;
+});
+
 const searchSuggestions = computed<ExtensionSearchSuggestion[]>(() => {
   const query = activeDraft.value.trim().toLocaleLowerCase();
   if (query === '') return [];
@@ -151,6 +159,7 @@ const searchSuggestions = computed<ExtensionSearchSuggestion[]>(() => {
             ? t('extensions.skills.fromPlugin', { name: entry.plugin?.name ?? '' })
             : t('settings.plugins.custom'),
         icon: 'skill',
+        iconUrl: entry.plugin ? pluginIconById.value.get(entry.plugin.id) : undefined,
       }));
   }
   if (topTab.value === 'installed' && installedTab.value === 'mcp') {
@@ -166,6 +175,7 @@ const searchSuggestions = computed<ExtensionSearchSuggestion[]>(() => {
             ? t('extensions.mcp.managedByOrg')
             : t('settings.plugins.custom'),
         icon: 'mcp',
+        iconUrl: entry.plugin ? pluginIconById.value.get(entry.plugin.id) : undefined,
       }));
   }
   const source = topTab.value === 'marketplace' ? marketplaceRows.value : installedRows.value;
@@ -177,6 +187,7 @@ const searchSuggestions = computed<ExtensionSearchSuggestion[]>(() => {
       title: row.displayName,
       subtitle: pluginSuggestionSubtitle(row),
       icon: 'plugin',
+      iconUrl: row.iconUrl,
     }));
 });
 

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import ExtensionIcon from './ExtensionIcon.vue';
 import './extensionsMenu.css';
 
 export interface ExtensionSearchSuggestion {
@@ -11,6 +12,7 @@ export interface ExtensionSearchSuggestion {
   title: string;
   subtitle: string;
   icon: IconName;
+  iconUrl?: string;
 }
 
 const props = withDefaults(defineProps<{
@@ -188,7 +190,7 @@ watch(showMenu, async (visible) => {
           @mouseenter="activeIndex = index"
           @click="chooseSuggestion(item.key)"
         >
-          <Icon :name="item.icon" size="md" class="ext-search__suggestion-icon" />
+          <ExtensionIcon :src="item.iconUrl" :icon="item.icon" size="xs" class="ext-search__suggestion-icon" />
           <span class="ext-search__suggestion-text">
             <span class="ext-search__suggestion-title">
               <template v-for="(part, i) in highlightParts(item.title)" :key="i">
@@ -201,11 +203,12 @@ watch(showMenu, async (visible) => {
         </button>
         <MenuItem separator />
         <MenuItem
+          class="ext-search__all"
           :active="activeIndex === suggestions.length"
           @mouseenter="activeIndex = suggestions.length"
           @click="submitAll"
         >
-          <Icon name="search" size="sm" />
+          <span class="ext-search__all-icon"><Icon name="search" size="sm" /></span>
           {{ t('extensions.viewAllResults') }}
         </MenuItem>
       </Menu>
@@ -288,11 +291,10 @@ watch(showMenu, async (visible) => {
 
 .ext-search__suggestion {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 8px;
   width: 100%;
-  height: 50px;
-  padding: 6px 10px;
+  padding: 6px 8px;
   border: none;
   border-radius: var(--radius-menu-item);
   background: transparent;
@@ -310,13 +312,25 @@ watch(showMenu, async (visible) => {
 
 .ext-search__suggestion-icon {
   flex: none;
-  color: var(--color-text-muted);
+}
+
+.ext-search__all {
+  gap: 8px;
+  padding-inline: 8px;
+}
+
+.ext-search__all-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
 }
 
 .ext-search__suggestion-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
 }
 
