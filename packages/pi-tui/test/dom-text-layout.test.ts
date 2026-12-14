@@ -356,6 +356,16 @@ describe("TextLayout updates", () => {
 		}
 	});
 
+	it("lays out text streamed through a prepend mark and a split surrogate pair the same as the whole text", () => {
+		const text = "123456\u0600\ud83d\ude00";
+		const layout = new TextLayout(text.slice(0, -2), 5);
+		layout.update(text.slice(0, -1), 5);
+		layout.update(text, 5);
+		const whole = new TextLayout(text, 5);
+		assert.deepStrictEqual(snapshot(layout), snapshot(whole));
+		assert.strictEqual(layout.maxHardLineWidth, whole.maxHardLineWidth);
+	});
+
 	it("reports the widest logical line, after appends as after laying out the whole text", () => {
 		const next = random(17);
 		for (let iteration = 0; iteration < 1000; iteration++) {

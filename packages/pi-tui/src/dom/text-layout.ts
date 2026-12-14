@@ -385,8 +385,12 @@ export class TextLayout {
 	private wrapHardLine(state: WrapState, from: number, end: number, width: number): void {
 		let checkpointAt = end === this.count ? this.mergeStart() : -1;
 		let widthBefore = width;
-		if (checkpointAt < from) checkpointAt = -1;
-		else for (let index = checkpointAt; index < end; index++) widthBefore -= this.graphemeWidth(index);
+		if (checkpointAt < from) {
+			checkpointAt = -1;
+			this.checkpoint = undefined;
+		} else {
+			for (let index = checkpointAt; index < end; index++) widthBefore -= this.graphemeWidth(index);
+		}
 		this.wrap(state, from, end, checkpointAt, widthBefore);
 		this.finishHardLine(state, end);
 	}
