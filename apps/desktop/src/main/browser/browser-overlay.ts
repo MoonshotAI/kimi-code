@@ -187,7 +187,7 @@ function flushConfig(entry: BrowserOverlayEntry): void {
     if (browserConfined) current.boundary = browserAnnotationViewBounds(browserCaptureBindingId(current.annotation.capture));
     const size = hostContentSize(entry.host, current.viewport);
     if (browserConfined && current.anchor !== undefined) entry.view.setBounds(current.boundary ?? { x: 0, y: 0, width: size[0], height: size[1] });
-    else if (!entry.visible || !browserConfined) entry.view.setBounds(current.anchor === undefined && current.boundary ? current.boundary : { x: 0, y: 0, width: current.anchor === undefined ? size[0] : Math.min(PROVISIONAL_HEIGHT, size[0]), height: current.anchor === undefined ? size[1] : Math.min(PROVISIONAL_HEIGHT, size[1]) });
+    else if (!entry.visible || !current.annotation) entry.view.setBounds(current.anchor === undefined && current.boundary ? current.boundary : { x: 0, y: 0, width: current.anchor === undefined ? size[0] : Math.min(PROVISIONAL_HEIGHT, size[0]), height: current.anchor === undefined ? size[1] : Math.min(PROVISIONAL_HEIGHT, size[1]) });
 
 
 
@@ -715,7 +715,7 @@ export function destroyBrowserOverlay(): void {
 export function refreshBrowserAnnotationOverlay(): void {
   const entry = liveEntry();
   const current = entry?.current;
-  if (!entry || current?.kind !== 'dialog' || !current.annotation) return;
+  if (!entry || !current || !isBrowserViewportAnnotation(current)) return;
   const boundary = browserAnnotationViewBounds(browserCaptureBindingId(current.annotation.capture));
   if (JSON.stringify(boundary) !== JSON.stringify(current.boundary)) flushConfig(entry);
 }

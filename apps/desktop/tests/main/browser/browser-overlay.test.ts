@@ -90,6 +90,7 @@ import {
   markBrowserOverlayReady,
   openBrowserOverlayMenu,
   openBrowserOverlayDialog,
+  refreshBrowserAnnotationOverlay,
   submitBrowserOverlayForm,
   observeBrowserOverlayOutsidePointer,
   showBrowserOverlayRendered,
@@ -969,6 +970,11 @@ describe('browser overlay lifecycle', () => {
     showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 416, height: 440 });
     expect(view.bounds).toEqual({ x: 68, y: 204, width: 440, height: 464 });
     expect(view.webContents.focus).not.toHaveBeenCalled();
+
+    refreshBrowserAnnotationOverlay();
+    host.emit('resize');
+    openBrowserOverlayDialog({ ...request!, loading: true });
+    expect(view.bounds).toEqual({ x: 68, y: 204, width: 440, height: 464 });
   });
 
   it('keeps newly picked page annotations confined to the browser viewport', () => {
