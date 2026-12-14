@@ -2,7 +2,7 @@ import { Marked, type Token, Tokenizer, type TokenizerExtension, type Tokens, ty
 import markedCjkFriendly from "marked-cjk-friendly";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../dom/ansi-component-element.ts";
 import { charStyleFromAnsi } from "../dom/ansi-style.ts";
-import { Box, type Element, invalidateLayout, layoutSymbol } from "../dom/element.ts";
+import { Box, type Element, ensureExtras, invalidateLayout, layoutSymbol } from "../dom/element.ts";
 import { TextBlock } from "../dom/text.ts";
 import { renderLatex } from "../latex.ts";
 import { getCapabilities, hyperlink, isImageLine } from "../terminal-image.ts";
@@ -834,11 +834,13 @@ export class Markdown implements DomComponent {
 	 * A column of items, each a row of its marker and a column of its blocks. A nested list sits in its item, under
 	 * the marker, so each level is indented by LIST_INDENT from the one around it, as render() indents it.
 	 */
-	private listElement(token: Tokens.List, depth: number, context: ElementContext): Box {
+	private listElement(token: Tokens.List, depth: number, context: ElementContext, copyIndent = ""): Box {
 		const list = new Box();
 		if (depth > 0) list.style.paddingLeft = LIST_INDENT.length;
 		for (const [index, item] of token.items.entries()) {
 			const bullet = this.theme.listBullet(this.listMarker(token, index));
+			const normalizedBullet = this.listBulletText(token, index, false);
+			const normalizedMarker = normalizedBullet + (item.task ? `[${item.checked ? "x" : " "}] ` : "");
 			const markerWidth = visibleWidth(bullet);
 			const marker = new TextBlock();
 			marker.append(...inlineNodesOf([context.lineStyle(bullet)]));
@@ -849,8 +851,10 @@ export class Markdown implements DomComponent {
 			let started = false;
 			let content: Box | undefined;
 			for (const itemToken of item.tokens) {
+				if (itemToken.type === "checkbox") continue;
 				if (itemToken.type === "list") {
-					itemBox.append(this.listElement(itemToken as Tokens.List, depth + 1, context));
+					const childIndent = started ? copyIndent + " ".repeat(normalizedBullet.length) : copyIndent;
+					itemBox.append(this.listElement(itemToken as Tokens.List, depth + 1, context, childIndent));
 					started = true;
 					content = undefined;
 					continue;
@@ -862,6 +866,7 @@ export class Markdown implements DomComponent {
 						itemBox.append(content);
 					} else {
 						// The marker starts the item only when the item starts with text rather than a nested list.
+						ensureExtras(content[layoutSymbol]).copyPrefix = copyIndent + normalizedMarker;
 						const row = new Box();
 						row.style.flexDirection = "row";
 						content.style.flexGrow = 1;
@@ -1430,18 +1435,21 @@ export class Markdown implements DomComponent {
 		return match ? `${match[1]} ` : undefined;
 	}
 
+	private listBulletText(token: Tokens.List, index: number, preserveSourceMarker: boolean): string {
+		const item = token.items[index]!;
+		const startNumber = typeof token.start === "number" ? token.start : 1;
+		if (token.ordered) {
+			return preserveSourceMarker
+				? (this.getOrderedListMarker(item) ?? `${startNumber + index}. `)
+				: `${startNumber + index}. `;
+		}
+		return preserveSourceMarker ? (this.getUnorderedListMarker(item) ?? "- ") : "- ";
+	}
+
 	/** The bullet or number of a list item, with its task box. */
 	private listMarker(token: Tokens.List, index: number): string {
 		const item = token.items[index]!;
-		// Use the list's start property (defaults to 1 for ordered lists)
-		const startNumber = typeof token.start === "number" ? token.start : 1;
-		const bullet = token.ordered
-			? this.options.preserveOrderedListMarkers
-				? (this.getOrderedListMarker(item) ?? `${startNumber + index}. `)
-				: `${startNumber + index}. `
-			: this.options.preserveOrderedListMarkers
-				? (this.getUnorderedListMarker(item) ?? "- ")
-				: "- ";
+		const bullet = this.listBulletText(token, index, Boolean(this.options.preserveOrderedListMarkers));
 		const taskMarker = item.task ? `[${item.checked ? "x" : " "}] ` : "";
 		return bullet + taskMarker;
 	}

@@ -3,14 +3,16 @@ import { after, before, describe, it } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { ScrollView as LegacyScrollView, type ScrollViewOptions } from "../src/components/scroll-view.ts";
+import { Markdown } from "../src/components/markdown.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
-import { Box, type BoxStyle, type Element, type UserSelect } from "../src/dom/element.ts";
+import { Box, type BoxStyle, type Element, ensureExtras, layoutSymbol, type UserSelect } from "../src/dom/element.ts";
 import { setLegacyUserSelect } from "../src/dom/legacy-bridge.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component } from "../src/tui.ts";
 import { visibleWidth } from "../src/utils.ts";
+import { defaultMarkdownTheme } from "./test-themes.ts";
 import { TestTui } from "./test-tui.ts";
 
 type Cell = readonly [x: number, y: number];
@@ -251,31 +253,52 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
-	it("copies nested and task lists one item per line, without their markers", async () => {
-		const screen = new Screen(40, 7);
+	it("copies Markdown lists across items with normalized prefixes and indentation, while keeping single-item selections plain", async () => {
+		const screen = new Screen(40, 10);
 		try {
-			const nested = list(["1. ", block("嵌套编号第一条")], ["2. ", block("嵌套编号第二条")]);
-			const done = box({ flexDirection: "row" }, decoration("[x] "), grow(block("已完成的子任务")));
-			assert.deepStrictEqual(
-				await screen.show(
-					assistantMessage(
-						list(["• ", block("第一项很长所以在四十列宽度下发生了软折行")], ["• ", done, box({ paddingLeft: 2 }, nested)]),
-					),
-				),
+			const markdown = new Markdown(
 				[
+					"* 第一项很长所以在四十列宽度下发生了软折行",
+					"+ [x] 已完成的子任务",
+					"  1. 嵌套编号第一条",
+					"  2. 嵌套编号第二条",
+					"  - [ ] 待办子任务",
 					"",
-					" ● • 第一项很长所以在四十列宽度下发生了",
-					"     软折行",
-					"   • [x] 已完成的子任务",
-					"       1. 嵌套编号第一条",
-					"       2. 嵌套编号第二条",
-					"",
-				],
+					"3. 第三步执行 `pnpm test`",
+					"4. 第四步检查结果",
+				].join("\n"),
+				0,
+				0,
+				{
+					...defaultMarkdownTheme,
+					listBullet: (bullet) => bullet.replace(/^- /, "• "),
+				},
 			);
+			assert.deepStrictEqual(await screen.show(assistantMessage(markdown[DOM_ELEMENT]())), [
+				"",
+				" ● • 第一项很长所以在四十列宽度下发生了",
+				"     软折行",
+				"   • [x] 已完成的子任务",
+				"       1. 嵌套编号第一条",
+				"       2. 嵌套编号第二条",
+				"       • [ ] 待办子任务",
+				"",
+				"   3. 第三步执行 pnpm test",
+				"   4. 第四步检查结果",
+			]);
 
 			assert.strictEqual(
-				await screen.select([0, 0], [39, 6]),
-				"第一项很长所以在四十列宽度下发生了软折行\n已完成的子任务\n嵌套编号第一条\n嵌套编号第二条",
+				await screen.select([0, 0], [39, 9]),
+				[
+					"- 第一项很长所以在四十列宽度下发生了软折行",
+					"- [x] 已完成的子任务",
+					"  1. 嵌套编号第一条",
+					"  2. 嵌套编号第二条",
+					"  - [ ] 待办子任务",
+					"",
+					"3. 第三步执行 pnpm test",
+					"4. 第四步检查结果",
+				].join("\n"),
 			);
 			assert.deepStrictEqual(screen.highlighted(), [
 				"",
@@ -284,8 +307,125 @@ describe("TuiDomScreen text selection", () => {
 				"已完成的子任务",
 				"嵌套编号第一条",
 				"嵌套编号第二条",
+				"待办子任务",
+				"",
+				"第三步执行 pnpm test",
+				"第四步检查结果",
+			]);
+
+			assert.strictEqual(await screen.select([17, 8], [25, 8]), "pnpm test");
+			assert.strictEqual(await screen.click([19, 8], 2), "pnpm");
+			assert.strictEqual(await screen.click([24, 8], 3), "第三步执行 pnpm test");
+			assert.strictEqual(await screen.select([6, 8], [4, 9]), "第三步执行 pnpm test");
+			assert.strictEqual(await screen.select([9, 6], [0, 7]), "待办子任务");
+
+			assert.strictEqual(
+				await screen.select([5, 2], [39, 3]),
+				"软折行\n- [x] 已完成的子任务",
+			);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("preserves prefixes on tight task lists, aligns nested indentation under ordered parents, and skips prefixes within one item", async () => {
+		const screen = new Screen(40, 18);
+		try {
+			const tasks = new Markdown(["- [x] Tight task one", "- [ ] Tight task two"].join("\n"), 0, 0, defaultMarkdownTheme);
+			const ordered = new Markdown(
+				[
+					"9. Step nine",
+					"   - Nested under nine",
+					"10. Step ten",
+					"    - [x] Nested under ten",
+					"",
+					"- > Quoted first",
+					"  >",
+					"  > Quoted second",
+					"- Final item",
+				].join("\n"),
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
+			const containFooter = new Box();
+			containFooter.style.userSelect = "contain";
+			containFooter.append(new TextBlock("Contained footer"));
+
+			const spacer = new Box();
+			spacer.style.height = 1;
+			const root = new Box();
+			root.append(tasks[DOM_ELEMENT](), spacer, ordered[DOM_ELEMENT](), containFooter);
+			assert.deepStrictEqual((await screen.show(root)).slice(0, 13), [
+				"- [x] Tight task one",
+				"- [ ] Tight task two",
+				"",
+				"9. Step nine",
+				"    - Nested under nine",
+				"10. Step ten",
+				"    - [x] Nested under ten",
+				"",
+				"- │ Quoted first",
+				"  │",
+				"  │ Quoted second",
+				"- Final item",
+				"Contained footer",
+			]);
+
+			assert.strictEqual(await screen.select([0, 0], [39, 1]), "- [x] Tight task one\n- [ ] Tight task two");
+			assert.strictEqual(
+				await screen.select([0, 3], [39, 6]),
+				["9. Step nine", "   - Nested under nine", "10. Step ten", "    - [x] Nested under ten"].join("\n"),
+			);
+			assert.strictEqual(await screen.select([4, 8], [39, 10]), "Quoted first\n\nQuoted second");
+			assert.strictEqual(await screen.select([4, 10], [39, 11]), "Quoted second\n- Final item");
+			assert.strictEqual(await screen.select([16, 8], [39, 11]), "Quoted second\n- Final item");
+			assert.strictEqual(await screen.select([2, 11], [10, 12]), "Final item");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("puts a box's copy prefix only before text from that box", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			const quoted = new Box();
+			ensureExtras(quoted[layoutSymbol]).copyPrefix = "> ";
+			quoted.append(block("Quoted"));
+			const blank = new Box();
+			ensureExtras(blank[layoutSymbol]).copyPrefix = "> ";
+			blank.append(block(unselectable("•")));
+			assert.deepStrictEqual(await screen.show(block("Before"), quoted, blank, block("After")), [
+				"Before",
+				"Quoted",
+				"•",
+				"After",
+			]);
+			assert.strictEqual(await screen.select([0, 0], [19, 3]), "Before\n> Quoted\nAfter");
+			assert.strictEqual(await screen.select([0, 1], [19, 3]), "> Quoted\nAfter");
+			assert.strictEqual(await screen.select([0, 1], [19, 1]), "Quoted");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps the marker of a list item whose first block holds another list", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const markdown = new Markdown(
+				["9. > - quoted one", "   > - quoted two", "10. next"].join("\n"),
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
+			assert.deepStrictEqual(await screen.show(markdown[DOM_ELEMENT]()), [
+				"9. │ - quoted one",
+				"   │ - quoted two",
+				"10. next",
 				"",
 			]);
+			assert.strictEqual(await screen.select([0, 0], [39, 2]), "9. - quoted one\n- quoted two\n10. next");
+			assert.strictEqual(await screen.select([0, 0], [39, 1]), "- quoted one\n- quoted two");
 		} finally {
 			screen.stop();
 		}

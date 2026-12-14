@@ -762,4 +762,48 @@ describe('transcript elements on the DOM host', () => {
     expect(screenRows(vt)[0]).toContain('❯ second boundary question');
     screen.stop();
   });
+
+  it('preserves normalized Markdown list prefixes across multi-item drags while omitting prefixes inside a single item', async () => {
+    const { state, vt, screen } = await mount();
+    addUser(state, 'u1', 'list steps');
+    addAssistant(
+      state,
+      [
+        '- Run `pnpm build` first',
+        '- [x] Checked nested list:',
+        '  1. First nested step',
+        '  2. Second nested step',
+        '- [ ] Ship changes',
+      ].join('\n'),
+    );
+    screen.renderNow();
+    await vt.flush();
+
+    const firstItemRow = rowOf(vt, 'Run pnpm build first');
+    const cmdStart = screenRows(vt)[firstItemRow]!.indexOf('pnpm build');
+    const singleItemCopy = await drag(
+      vt,
+      [cmdStart, firstItemRow],
+      [cmdStart + 'pnpm build'.length - 1, firstItemRow],
+    );
+    expect(singleItemCopy).toBe('pnpm build');
+
+    const fullCopy = await drag(
+      vt,
+      [0, rowOf(vt, 'list steps')],
+      [WIDTH - 1, rowOf(vt, 'Ship changes')],
+    );
+    expect(fullCopy).toBe(
+      [
+        'list steps',
+        '',
+        '- Run pnpm build first',
+        '- [x] Checked nested list:',
+        '  1. First nested step',
+        '  2. Second nested step',
+        '- [ ] Ship changes',
+      ].join('\n'),
+    );
+    screen.stop();
+  });
 });

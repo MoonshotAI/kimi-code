@@ -523,6 +523,41 @@ function boundsOf(start: ElementPoint, end: ElementPoint): Bounds | undefined {
 	return { startPath, endPath, startCutDepth, endCutDepth };
 }
 
+function hasSelectableLeaf(element: Element, selectable: boolean): boolean {
+	if (!isPlaced(element)) return false;
+	if (element instanceof Box) {
+		const inner = childSelectable(element, selectable);
+		return element[layoutSymbol].children.some((child) => hasSelectableLeaf(child, inner));
+	}
+	if (element instanceof TextBlock) {
+		return selectableText(element, selectable).ranges.length > 0;
+	}
+	if (element instanceof AnsiComponentElement) {
+		return (
+			selectableBy(element[layoutSymbol].style.userSelect, selectable) &&
+			element[renderedSymbol].lines.some((line) => !isImageLine(line) && stripTerminalSequences(line).trim() !== "")
+		);
+	}
+	return false;
+}
+
+function hasSelectableBefore(children: readonly Element[], first: number, selectable: boolean): boolean {
+	for (let index = 0; index < first; index++) {
+		if (hasSelectableLeaf(children[index]!, selectable)) return true;
+	}
+	return false;
+}
+
+function isInside(element: Element, box: Box): boolean {
+	for (let at = element.parent; at; at = at.parent) if (at === box) return true;
+	return false;
+}
+
+interface CopyPrefix {
+	readonly text: string;
+	readonly box: Box;
+}
+
 class TextCollector {
 	text = "";
 	private readonly root: Box;
@@ -531,6 +566,10 @@ class TextCollector {
 	private readonly bounds: Bounds;
 	private last: { readonly leaf: Element; readonly bottom: number } | undefined;
 	private separators = "";
+	/** Prefixes of boxes the selection takes from their start, outermost first, until their first text takes them. */
+	private pendingPrefixes: CopyPrefix[] = [];
+	/** Prefixes of the first text, outermost first. Each goes in only once text from outside its box follows. */
+	private heldPrefixes: CopyPrefix[] = [];
 
 	constructor(root: Box, start: ElementPoint, end: ElementPoint, bounds: Bounds) {
 		this.root = root;
@@ -545,6 +584,11 @@ class TextCollector {
 		const inner = childSelectable(box, selectable);
 		const first = onStart ? startPath[depth]! : 0;
 		const last = onEnd ? endPath[depth]! : children.length - 1;
+		const prefix = box[layoutSymbol].extras?.copyPrefix;
+		if (prefix !== undefined) this.pendingPrefixes.push({ text: prefix, box });
+		if (this.pendingPrefixes.length > 0 && first > 0 && hasSelectableBefore(children, first, inner)) {
+			this.pendingPrefixes = [];
+		}
 		for (let index = first; index <= last; index++) {
 			const child = children[index]!;
 			if (!isPlaced(child)) continue;
@@ -557,6 +601,7 @@ class TextCollector {
 				this.addRows(child, screen, childOnStart, childOnEnd);
 			}
 		}
+		if (this.pendingPrefixes.at(-1)?.box === box) this.pendingPrefixes.pop();
 	}
 
 	private addText(block: TextBlock, rect: Rect, onStart: boolean, onEnd: boolean, selectable: boolean): void {
@@ -566,7 +611,14 @@ class TextCollector {
 		const from = onStart && start.kind === "text" ? Math.min(start.offset, length) : 0;
 		const to = onEnd && end.kind === "text" ? endOffset(text, end) : length;
 		const piece = selectedText(text, from, to);
-		if (piece !== "" || selectableBy(block[layoutSymbol].style.userSelect, selectable)) this.add(block, rect, piece);
+		if (piece === "" && !selectableBy(block[layoutSymbol].style.userSelect, selectable)) return;
+		const startsAfterText = text.ranges.length > 0 && from > text.ranges[0]!;
+		if (piece === "") {
+			if (startsAfterText) this.pendingPrefixes = [];
+			this.add(block, rect, "");
+			return;
+		}
+		this.add(block, rect, piece, this.takePrefixes(!startsAfterText));
 	}
 
 	private addRows(leaf: AnsiComponentElement, rect: Rect, onStart: boolean, onEnd: boolean): void {
@@ -583,17 +635,33 @@ class TextCollector {
 				stripTerminalSequences(sliceByColumn(line, columns.start, Math.max(0, columns.end - columns.start), true)).trimEnd(),
 			);
 		}
-		if (rows.some((row) => row !== "")) this.add(leaf, rect, rows.join("\n"));
+		const startsInside = start !== undefined && (start.row > 0 || start.col > 0);
+		if (rows.some((row) => row !== "")) this.add(leaf, rect, rows.join("\n"), this.takePrefixes(!startsInside));
+		else if (startsInside) this.pendingPrefixes = [];
 	}
 
-	private add(leaf: Element, rect: Rect, piece: string): void {
+	private takePrefixes(fromStart: boolean): CopyPrefix[] {
+		const prefixes = fromStart ? this.pendingPrefixes : [];
+		this.pendingPrefixes = [];
+		return prefixes;
+	}
+
+	private add(leaf: Element, rect: Rect, piece: string, prefixes: CopyPrefix[] = []): void {
 		if (!this.last && piece === "") return;
 		if (this.last) {
 			this.separators = joinSeparators(this.separators, this.separator(this.last.leaf, this.last.bottom, leaf, rect.y));
 		}
 		this.last = { leaf, bottom: rect.y + rect.height };
 		if (piece === "") return;
-		this.text += this.separators + piece;
+		if (this.text === "") {
+			this.heldPrefixes = prefixes;
+			this.text = this.separators + piece;
+		} else {
+			const held = this.heldPrefixes;
+			// The boxes nest, so text inside the innermost one is inside them all.
+			while (held.length > 0 && !isInside(leaf, held.at(-1)!.box)) this.text = held.pop()!.text + this.text;
+			this.text += this.separators + prefixes.map((prefix) => prefix.text).join("") + piece;
+		}
 		this.separators = "";
 	}
 

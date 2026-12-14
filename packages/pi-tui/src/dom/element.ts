@@ -133,6 +133,11 @@ export class LayoutExtras {
 	containsPolled = false;
 	intrinsicWidthAt = NOT_MEASURED;
 	intrinsicWidth = 0;
+	/**
+	 * Text that a copy puts before the box's text, when the selection takes that text from its start and also takes
+	 * text from outside the box.
+	 */
+	copyPrefix: string | undefined = undefined;
 }
 
 const HIDDEN = 1;
