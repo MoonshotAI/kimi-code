@@ -486,7 +486,7 @@ function onPluginAdded(): void {
         </header>
       </div>
       <div class="ext-scroll" :class="{ scrolling }" @scroll="onPageScroll">
-        <div class="ext-container ext-container--list">
+        <div class="ext-container ext-container--list ext-container--details">
           <PluginDetails
             :row="selectedRow"
             :source-view="topTab"
@@ -781,14 +781,18 @@ function onPluginAdded(): void {
 
 .ext-details__fixed {
   flex: none;
-  padding-bottom: 16px;
+  padding-bottom: 0;
+}
+
+.ext-container--details {
+  padding-top: 24px;
 }
 
 .plugin-details__header {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 26px;
+  min-height: 32px;
 }
 
 .plugin-details__back,

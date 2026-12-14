@@ -260,7 +260,7 @@ function confirmReset(): void {
 }
 
 .plugin-capabilities__group {
-  gap: 6px;
+  gap: 20px;
 }
 
 .plugin-capabilities__group-title,

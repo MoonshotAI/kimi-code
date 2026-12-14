@@ -263,7 +263,7 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-4);
-  margin-bottom: 32px;
+  margin-bottom: 40px;
 }
 
 .plugin-details__hero > :deep(.plugin-actions) {
@@ -359,10 +359,11 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 }
 
 .plugin-details__section {
-  gap: 12px;
+  gap: 16px;
 }
 
 .plugin-details__section-title {
+  margin-bottom: 16px;
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
