@@ -31,12 +31,7 @@ export default {
   subagentBadge: 'sub agent · {name}',
   danger: 'Danger: {detail}',
   reviewFailed: "Auto Review couldn't finish",
-  reviewDenied: "Auto Review didn't approve · {risk} risk",
-  reviewRisk: {
-    low: 'low',
-    medium: 'medium',
-    high: 'high',
-  },
+  reviewDenied: "Auto Review didn't approve",
   searchQueryLabel: 'query',
   searchScope: 'scope: {scope}',
   feedbackPlaceholder: 'Explain why you are rejecting…',

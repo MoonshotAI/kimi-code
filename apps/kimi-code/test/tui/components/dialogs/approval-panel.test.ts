@@ -126,7 +126,7 @@ describe('ApprovalPanelComponent', () => {
   it.each([
     {
       detail: { outcome: 'denied', risk: 'medium', reason: 'Creating remote resources was not explicitly authorized.' },
-      title: "Auto Review didn't approve · medium risk",
+      title: "Auto Review didn't approve",
     },
     {
       detail: { outcome: 'failed', reason: 'Review timed out.' },

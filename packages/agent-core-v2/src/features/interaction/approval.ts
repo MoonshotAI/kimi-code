@@ -11,7 +11,7 @@ export interface ApprovalReviewDetail {
 export function formatApprovalReviewTitle(review: ApprovalReviewDetail): string {
   return review.outcome === 'failed'
     ? "Auto Review couldn't finish"
-    : `Auto Review didn't approve · ${review.risk ?? 'medium'} risk`;
+    : "Auto Review didn't approve";
 }
 
 export interface ApprovalRequest {

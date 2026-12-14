@@ -354,8 +354,7 @@ onActivated(() => {
 });
 function reviewTitle(review: NonNullable<ApprovalBlock['review']>): string {
   if (review.outcome === 'failed') return t('approval.reviewFailed');
-  const risk = t(`approval.reviewRisk.${review.risk ?? 'medium'}`);
-  return t('approval.reviewDenied', { risk });
+  return t('approval.reviewDenied');
 }
 
 onUpdated(updateScrollSeams);
