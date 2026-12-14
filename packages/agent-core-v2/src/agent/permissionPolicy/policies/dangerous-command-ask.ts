@@ -1,17 +1,17 @@
-import {
+import type {
   IBashParserService,
-  type BashParseResult,
-  type BashSyntaxNode,
-  normalizeBashCommandName,
+  BashParseResult,
+  BashSyntaxNode,
 } from '#/app/bashParser/bashParser';
-import { IConfigService } from '#/app/config/config';
+import { normalizeBashCommandName } from '#/app/bashParser/bashParser';
+import type { IConfigService } from '#/app/config/config';
 import { isDangerousCommandGuardEnabled } from '#/agent/permissionRules/configSection';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type {
   PermissionMode,
-  PermissionPolicy,
-  PermissionPolicyResult,
+  PermissionPolicyAskObligation,
 } from '#/agent/permissionPolicy/types';
+import { makeAskObligation } from './obligation';
 
 const PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
@@ -114,36 +114,41 @@ function isSafeTempRmOperand(operand: string): boolean {
   return RM_SAFE_TEMP_ROOTS.some((root) => operand === root || operand.startsWith(`${root}/`));
 }
 
-type DangerousVerdict =
+export type DangerousVerdict =
   | { readonly kind: 'dangerous'; readonly command: string }
   | { readonly kind: 'unanalyzable' };
 
-export class DangerousCommandAskPermissionPolicyService implements PermissionPolicy {
-  readonly name = 'dangerous-command-ask';
+const DANGEROUS_COMMAND_POLICY_NAME = 'dangerous-command-ask';
 
-  constructor(
-    @IBashParserService private readonly bashParser: IBashParserService,
-    @IConfigService private readonly config: IConfigService,
-  ) {}
+export function analyzeDangerousCommand(
+  context: ResolvedToolExecutionHookContext,
+  bashParser: IBashParserService,
+  config: IConfigService,
+): DangerousVerdict | undefined {
+  if (!isDangerousCommandGuardEnabled(config)) return undefined;
+  if (context.toolCall.name !== 'Bash') return undefined;
+  const command = bashCommandText(context.args);
+  return command === undefined
+    ? { kind: 'unanalyzable' }
+    : analyzeSource(command, 0, (source) => bashParser.parse(source, PARSE_OPTIONS));
+}
 
-  evaluate(context: ResolvedToolExecutionHookContext, mode: PermissionMode): PermissionPolicyResult | undefined {
-    if (!isDangerousCommandGuardEnabled(this.config)) return undefined;
-    if (mode === 'auto') return undefined;
-    if (context.toolCall.name !== 'Bash') return undefined;
-    const command = bashCommandText(context.args);
-    const verdict =
-      command === undefined
-        ? ({ kind: 'unanalyzable' } as const)
-        : analyzeSource(command, 0, (source) =>
-            this.bashParser.parse(source, PARSE_OPTIONS),
-          );
-    if (verdict === undefined) return undefined;
-    if (verdict.kind === 'dangerous') {
-      return { kind: 'ask', reason: { dangerous_command: verdict.command } };
-    }
-    if (mode === 'yolo') return undefined;
-    return { kind: 'ask', reason: { unanalyzable_command: true } };
+export function commandGuardObligation(
+  verdict: DangerousVerdict | undefined,
+  mode: PermissionMode,
+): PermissionPolicyAskObligation | undefined {
+  if (verdict === undefined || mode === 'auto') return undefined;
+  if (verdict.kind === 'dangerous') {
+    return makeAskObligation(DANGEROUS_COMMAND_POLICY_NAME, 'guard', {
+      kind: 'ask',
+      reason: { dangerous_command: verdict.command },
+    });
   }
+  if (mode === 'yolo') return undefined;
+  return makeAskObligation(DANGEROUS_COMMAND_POLICY_NAME, 'guard', {
+    kind: 'ask',
+    reason: { unanalyzable_command: true },
+  });
 }
 
 function bashCommandText(args: unknown): string | undefined {

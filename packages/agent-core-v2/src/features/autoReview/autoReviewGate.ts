@@ -4,9 +4,13 @@ import type {
   IAgentPermissionPolicyService,
   PermissionPolicyEvaluation,
 } from '#/agent/permissionPolicy/permissionPolicy';
+import { inferAskAuthority } from '#/agent/permissionPolicy/policies/obligation';
 import type {
+  AskAuthority,
+  AskPermissionPolicyResult,
   PermissionDecisionReason,
   PermissionMode,
+  PermissionPolicyAskObligation,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
@@ -18,8 +22,6 @@ import type { AutoReviewOutcome, IAutoReviewService } from './review';
 
 const AUTO_REVIEW_ORIGIN = 'auto-review';
 
-type AskPolicyResult = Extract<PermissionPolicyResult, { readonly kind: 'ask' }>;
-
 export function createAutoReviewReviewer(
   flags: IFlagService,
   modes: IAgentPermissionModeService,
@@ -30,41 +32,50 @@ export function createAutoReviewReviewer(
     if (
       !flags.enabled(AUTO_REVIEW_FLAG_ID) ||
       modes.mode === 'manual' ||
-      evaluation.policyName === 'user-configured-ask' ||
-      (evaluation.policyName === 'managed-rule' && evaluation.result.kind === 'ask') ||
       (context.toolCall.name !== 'Bash' && !isMcpToolName(context.toolCall.name))
     ) {
       return undefined;
     }
-    const askEval = evaluation.result.kind === 'ask'
-      ? evaluation
-      : evaluation.result.kind === 'approve'
-        ? await policies.evaluate(context, { mode: 'manual' })
-        : undefined;
-    if (askEval?.result.kind !== 'ask') return undefined;
-    const review = await reviewService.review(context, askEval.policyName);
-    const mode = flags.enabled(AUTO_REVIEW_FLAG_ID) ? modes.mode : 'manual';
-    if (review.decision === 'failed' && review.kind === 'unavailable' && mode !== 'manual') {
+    const obligation = await resolveAskObligation(context, evaluation, policies);
+    if (obligation === undefined || !canDelegateAskObligation(obligation.authority, modes.mode)) {
       return undefined;
     }
-    return resolveAutoReview(context, evaluation, askEval.result, review, mode);
+    const review = await reviewService.review(context, obligation.policyName);
+    const mode = flags.enabled(AUTO_REVIEW_FLAG_ID) ? modes.mode : 'manual';
+    if (
+      review.decision === 'failed' &&
+      review.kind === 'unavailable' &&
+      canDelegateAskObligation(obligation.authority, mode)
+    ) {
+      return undefined;
+    }
+    return resolveAutoReview(
+      context,
+      evaluation,
+      obligation.result,
+      review,
+      mode,
+      obligation.authority,
+    );
   };
 }
 
 export function resolveAutoReview(
   context: ResolvedToolExecutionHookContext,
   evaluation: PermissionPolicyEvaluation,
-  baseAsk: AskPolicyResult,
+  baseAsk: AskPermissionPolicyResult,
   review: AutoReviewOutcome,
   mode: PermissionMode,
+  authority: AskAuthority = 'fallback',
 ): PermissionPolicyEvaluation {
-  if (review.decision === 'allow' && mode !== 'manual') {
+  if (review.decision === 'allow' && canDelegateAskObligation(authority, mode)) {
     return {
       policyName: AUTO_REVIEW_ORIGIN,
       result: {
         kind: 'approve',
         reason: { ...baseAsk.reason, review_risk: review.risk },
-        executionMetadata: evaluation.result.kind === 'approve' ? evaluation.result.executionMetadata : undefined,
+        executionMetadata:
+          evaluation.result.kind === 'approve' ? evaluation.result.executionMetadata : undefined,
       },
     };
   }
@@ -72,6 +83,37 @@ export function resolveAutoReview(
     return { policyName: AUTO_REVIEW_ORIGIN, result: denial(context, review, baseAsk.reason) };
   }
   return { policyName: AUTO_REVIEW_ORIGIN, result: fallbackAsk(context, review, baseAsk) };
+}
+
+function canDelegateAskObligation(authority: AskAuthority, mode: PermissionMode): boolean {
+  if (mode === 'manual' || authority === 'managed') return false;
+  if (mode === 'yolo' && authority === 'user') return false;
+  return true;
+}
+
+async function resolveAskObligation(
+  context: ResolvedToolExecutionHookContext,
+  evaluation: PermissionPolicyEvaluation,
+  policies: IAgentPermissionPolicyService,
+): Promise<PermissionPolicyAskObligation | undefined> {
+  if (evaluation.result.kind === 'ask') {
+    return {
+      policyName: evaluation.policyName,
+      authority: evaluation.askAuthority ?? inferAskAuthority(evaluation.policyName),
+      result: evaluation.result,
+    };
+  }
+  if (evaluation.result.kind !== 'approve') return undefined;
+  if (evaluation.resolveAskObligation !== undefined) {
+    return evaluation.resolveAskObligation();
+  }
+  const manual = await policies.evaluate(context, { mode: 'manual' });
+  if (manual?.result.kind !== 'ask') return undefined;
+  return {
+    policyName: manual.policyName,
+    authority: manual.askAuthority ?? inferAskAuthority(manual.policyName),
+    result: manual.result,
+  };
 }
 
 function denial(
@@ -100,8 +142,8 @@ function denial(
 function fallbackAsk(
   context: ResolvedToolExecutionHookContext,
   review: AutoReviewOutcome,
-  baseAsk: AskPolicyResult,
-): AskPolicyResult {
+  baseAsk: AskPermissionPolicyResult,
+): AskPermissionPolicyResult {
   if (review.decision === 'allow') {
     return {
       ...baseAsk,

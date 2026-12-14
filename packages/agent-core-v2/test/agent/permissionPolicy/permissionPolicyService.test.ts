@@ -31,7 +31,6 @@ import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { AgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicyService';
 import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
-import { SensitiveFileAccessAskPermissionPolicyService } from '#/agent/permissionPolicy/policies/sensitive-file-access-ask';
 import { createAutoReviewReviewer } from '#/features/autoReview/autoReviewGate';
 import type { IAutoReviewService } from '#/features/autoReview/review';
 import {
@@ -661,7 +660,7 @@ describe('AgentPermissionPolicyService chain', () => {
     });
   });
 
-  it('keeps dangerous command detection for manual re-evaluation on non-interactive hosts', async () => {
+  it('keeps dangerous command detection for manual re-evaluation and auto review on non-interactive hosts', async () => {
     hostArgs = { ...hostArgs, nonInteractive: true };
     mode = 'auto';
     rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' });
@@ -677,22 +676,45 @@ describe('AgentPermissionPolicyService chain', () => {
     });
 
     mode = 'yolo';
-    await expect(evaluate(input)).resolves.toMatchObject({
+    const yoloEval = await evaluate(input);
+    expect(yoloEval).toMatchObject({
       policyName: 'user-configured-allow',
       result: { kind: 'approve' },
     });
-    autoReviewEnabled = true;
-    await expect(evaluate(input)).resolves.toMatchObject({
+    await expect(yoloEval?.resolveAskObligation?.()).resolves.toMatchObject({
       policyName: 'dangerous-command-ask',
+      authority: 'guard',
       result: { kind: 'ask' },
     });
+
+    autoReviewEnabled = true;
+    const review = vi.fn<IAutoReviewService['review']>(async () => ({
+      decision: 'failed',
+      kind: 'unavailable',
+      reason: 'Review timed out.',
+    }));
+    const gate = ix.get(IAgentPermissionGate);
+    disposables.add(gate.registerReviewer(
+      createAutoReviewReviewer(
+        ix.get(IFlagService),
+        ix.get(IAgentPermissionModeService),
+        ix.get(IAgentPermissionPolicyService),
+        { review },
+      ),
+    ));
+
+    await executorEvents.fireBeforeExecute(policyContext(input));
+    expect(review).toHaveBeenCalledWith(expect.anything(), 'dangerous-command-ask');
+    expect(requestToolApproval).not.toHaveBeenCalled();
   });
 
-  it('reads the current permission mode at each policy step unless overridden', async () => {
+  it('reads the current permission mode after path guard evaluation unless overridden', async () => {
     mode = 'yolo';
-    const spy = vi.spyOn(SensitiveFileAccessAskPermissionPolicyService.prototype, 'evaluate').mockImplementationOnce(() => {
+    const env = ix.get(IAgentEnvironmentService);
+    const originalAcquire = env.acquire.bind(env);
+    const spy = vi.spyOn(env, 'acquire').mockImplementationOnce(() => {
       mode = 'manual';
-      return undefined;
+      return originalAcquire();
     });
     try {
       const input = { toolName: 'Write', args: { path: 'notes.txt', content: 'x' } };
@@ -788,6 +810,146 @@ describe('AgentPermissionPolicyService chain', () => {
       expect.objectContaining({ kind: 'ask' }),
       'managed-rule',
     );
+  });
+
+  it.each([
+    {
+      label: 'direct dangerous command matching user ask in yolo',
+      nextMode: 'yolo' as const,
+      nonInteractive: false,
+      configuredRules: [{ decision: 'ask', scope: 'user', pattern: 'Bash(rm *)' }] satisfies PermissionRule[],
+      sessionApprovals: [] as string[],
+      command: 'rm -rf build',
+      expectedReviews: 0,
+      expectedHumanAsks: 1,
+    },
+    {
+      label: 'wrapped dangerous command matching user ask in yolo',
+      nextMode: 'yolo' as const,
+      nonInteractive: false,
+      configuredRules: [{ decision: 'ask', scope: 'user', pattern: 'Bash(sudo *)' }] satisfies PermissionRule[],
+      sessionApprovals: [] as string[],
+      command: 'sudo -u root rm --recursive --force dir',
+      expectedReviews: 0,
+      expectedHumanAsks: 1,
+    },
+    {
+      label: 'tool-wide user ask on shutdown in yolo',
+      nextMode: 'yolo' as const,
+      nonInteractive: false,
+      configuredRules: [{ decision: 'ask', scope: 'user', pattern: 'Bash' }] satisfies PermissionRule[],
+      sessionApprovals: [] as string[],
+      command: 'shutdown -h now',
+      expectedReviews: 0,
+      expectedHumanAsks: 1,
+    },
+    {
+      label: 'cross-scope ask over allow on dangerous command in yolo',
+      nextMode: 'yolo' as const,
+      nonInteractive: false,
+      configuredRules: [
+        { decision: 'allow', scope: 'project', pattern: 'Bash(rm *)' },
+        { decision: 'ask', scope: 'user', pattern: 'Bash(rm -rf *)' },
+      ] satisfies PermissionRule[],
+      sessionApprovals: [] as string[],
+      command: 'rm -rf build',
+      expectedReviews: 0,
+      expectedHumanAsks: 1,
+    },
+    {
+      label: 'session approval satisfies user ask for exact command while keeping dangerous command review',
+      nextMode: 'yolo' as const,
+      nonInteractive: false,
+      configuredRules: [{ decision: 'ask', scope: 'user', pattern: 'Bash(rm *)' }] satisfies PermissionRule[],
+      sessionApprovals: ['Bash(rm -rf build)'],
+      command: 'rm -rf build',
+      expectedReviews: 1,
+      expectedHumanAsks: 0,
+    },
+    {
+      label: 'session approval for another target does not exempt a different dangerous command matching user ask',
+      nextMode: 'yolo' as const,
+      nonInteractive: false,
+      configuredRules: [{ decision: 'ask', scope: 'user', pattern: 'Bash(rm *)' }] satisfies PermissionRule[],
+      sessionApprovals: ['Bash(rm -rf build)'],
+      command: 'rm -rf dist',
+      expectedReviews: 0,
+      expectedHumanAsks: 1,
+    },
+    {
+      label: 'non-interactive yolo still enforces user ask on dangerous command without delegating to auto review',
+      nextMode: 'yolo' as const,
+      nonInteractive: true,
+      configuredRules: [{ decision: 'ask', scope: 'user', pattern: 'Bash(rm *)' }] satisfies PermissionRule[],
+      sessionApprovals: [] as string[],
+      command: 'rm -rf build',
+      expectedReviews: 0,
+      expectedHumanAsks: 1,
+    },
+    {
+      label: 'auto mode still delegates user ask on dangerous command to auto review',
+      nextMode: 'auto' as const,
+      nonInteractive: false,
+      configuredRules: [{ decision: 'ask', scope: 'user', pattern: 'Bash(rm *)' }] satisfies PermissionRule[],
+      sessionApprovals: [] as string[],
+      command: 'rm -rf build',
+      expectedReviews: 1,
+      expectedHumanAsks: 0,
+    },
+  ])('combines user ask and dangerous command obligations: $label', async ({
+    nextMode,
+    nonInteractive,
+    configuredRules,
+    sessionApprovals,
+    command,
+    expectedReviews,
+    expectedHumanAsks,
+  }) => {
+    autoReviewEnabled = true;
+    mode = nextMode;
+    hostArgs = { ...hostArgs, nonInteractive };
+    rules = [...configuredRules];
+    sessionApprovalRulePatterns = [...sessionApprovals];
+    const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'allow', risk: 'low' }));
+    const gate = ix.get(IAgentPermissionGate);
+    const registration = gate.registerReviewer(
+      createAutoReviewReviewer(
+        ix.get(IFlagService),
+        ix.get(IAgentPermissionModeService),
+        ix.get(IAgentPermissionPolicyService),
+        { review },
+      ),
+    );
+    try {
+      await executorEvents.fireBeforeExecute(policyContext({
+        toolName: 'Bash',
+        args: { command, timeout: 60 },
+      }));
+    } finally {
+      registration.dispose();
+    }
+
+    expect(review).toHaveBeenCalledTimes(expectedReviews);
+    expect(requestToolApproval).toHaveBeenCalledTimes(expectedHumanAsks);
+  });
+
+  it('skips static read-only environment leases in yolo and auto modes when auto review is disabled', async () => {
+    const acquireSpy = vi.spyOn(ix.get(IAgentEnvironmentService), 'acquire');
+    try {
+      for (const nextMode of ['yolo', 'auto'] as const) {
+        mode = nextMode;
+        await expect(evaluate({
+          toolName: 'Bash',
+          args: { command: 'cat notes.txt', timeout: 60 },
+        })).resolves.toMatchObject({
+          policyName: nextMode === 'yolo' ? 'yolo-mode-approve' : 'auto-mode-approve',
+          result: { kind: 'approve' },
+        });
+      }
+      expect(acquireSpy).not.toHaveBeenCalled();
+    } finally {
+      acquireSpy.mockRestore();
+    }
   });
 
   it('does not let session approval history exempt dangerous commands', async () => {

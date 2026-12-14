@@ -6,7 +6,7 @@ import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
 
 export type { ApprovalReviewDetail };
 export type PermissionMode = 'manual' | 'yolo' | 'auto';
-
+export type AskAuthority = 'managed' | 'user' | 'guard' | 'fallback';
 
 export interface ApprovalRequest {
   id?: string;
@@ -66,10 +66,17 @@ export type PermissionPolicyResult =
       >;
     };
 
+export type AskPermissionPolicyResult = Extract<PermissionPolicyResult, { readonly kind: 'ask' }>;
+
+export interface PermissionPolicyAskObligation {
+  readonly policyName: string;
+  readonly authority: AskAuthority;
+  readonly result: AskPermissionPolicyResult;
+}
+
 export interface PermissionPolicy {
   readonly name: string;
   evaluate(
     context: PermissionPolicyContext,
-    mode: PermissionMode,
   ): PermissionPolicyResult | undefined | Promise<PermissionPolicyResult | undefined>;
 }

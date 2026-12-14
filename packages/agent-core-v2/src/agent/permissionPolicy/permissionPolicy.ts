@@ -1,13 +1,17 @@
-import { createDecorator } from "#/_base/di/instantiation";
+import { createDecorator } from '#/_base/di/instantiation';
+import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type {
-  ResolvedToolExecutionHookContext
-} from '#/agent/toolExecutor/toolHooks';
-import type { PermissionMode, PermissionPolicyResult } from './types';
-
+  AskAuthority,
+  PermissionMode,
+  PermissionPolicyAskObligation,
+  PermissionPolicyResult,
+} from './types';
 
 export interface PermissionPolicyEvaluation {
   readonly policyName: string;
   readonly result: PermissionPolicyResult;
+  readonly askAuthority?: AskAuthority;
+  resolveAskObligation?(): Promise<PermissionPolicyAskObligation | undefined>;
 }
 
 export interface PermissionPolicyEvaluateOptions {

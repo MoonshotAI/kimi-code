@@ -241,6 +241,11 @@ describe('AgentPermissionGate', () => {
 
   const fallbackAsk: PermissionPolicyEvaluation = { policyName: 'fallback-ask', result: { kind: 'ask' } };
   const configuredAsk: PermissionPolicyEvaluation = { policyName: 'user-configured-ask', result: { kind: 'ask' } };
+  const dangerousWithUserAsk: PermissionPolicyEvaluation = {
+    policyName: 'dangerous-command-ask',
+    askAuthority: 'user',
+    result: { kind: 'ask', reason: { dangerous_command: 'rm -rf' } },
+  };
   const modeApproval: PermissionPolicyEvaluation = { policyName: 'auto-mode-approve', result: { kind: 'approve' } };
   const allowPolicy = (policyName: string): PermissionPolicyEvaluation => ({ policyName, result: { kind: 'approve' } });
   const denyPolicy: PermissionPolicyEvaluation = { policyName: 'user-configured-deny', result: { kind: 'deny', message: 'no' } };
@@ -260,6 +265,7 @@ describe('AgentPermissionGate', () => {
     [true, 'auto', 'Bash', modeApproval, allowPolicy('default-tool-approve'), false, 0],
     [true, 'yolo', 'Bash', fallbackAsk, undefined, true, 0],
     [true, 'yolo', 'Bash', configuredAsk, undefined, false, 1],
+    [true, 'yolo', 'Bash', dangerousWithUserAsk, undefined, false, 1],
     [true, 'auto', 'Bash', modeApproval, configuredAsk, true, 0],
     [true, 'auto', 'Bash', modeApproval, fallbackAsk, true, 0],
     [true, 'yolo', 'mcp__fs__write_file', modeApproval, fallbackAsk, true, 0],
@@ -362,6 +368,31 @@ describe('AgentPermissionGate', () => {
       'auto-review',
     );
   });
+
+  it.each(['allow', 'unavailable'] as const)(
+    'requires human approval when a user-ask review started in Never Ask finishes in Ask When Needed with %s',
+    async (outcome) => {
+      autoReviewEnabled = true;
+      mode = 'auto';
+      policyResult = modeApproval;
+      manualPolicyResult = dangerousWithUserAsk;
+      review.mockImplementation(async () => {
+        mode = 'yolo';
+        return outcome === 'allow'
+          ? { decision: 'allow', risk: 'low' }
+          : { decision: 'failed', kind: 'unavailable', reason: 'Review timed out.' };
+      });
+      make();
+
+      await executorEvents.fireBeforeExecute(makeContext('Bash'));
+
+      expect(resolvePermissionResolution).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'ask' }),
+        expect.anything(),
+        'auto-review',
+      );
+    },
+  );
 
   it('lets the user override a high-risk review denial in Ask When Needed and explains it without a user', () => {
     const risk = 'high';

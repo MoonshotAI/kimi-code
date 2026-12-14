@@ -1,22 +1,19 @@
-import {
-  IBashParserService,
-  type BashParseResult,
-  type BashSyntaxNode,
-  normalizeBashCommandName,
-} from '#/app/bashParser/bashParser';
-import { findGitWorkTree } from '#/app/git/workTree';
-import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type {
-  PermissionPolicy,
-  PermissionPolicyResult,
-  PermissionDecisionReason,
-} from '#/agent/permissionPolicy/types';
+  IBashParserService,
+  BashParseResult,
+  BashSyntaxNode,
+} from '#/app/bashParser/bashParser';
+import { normalizeBashCommandName } from '#/app/bashParser/bashParser';
+import { findGitWorkTree } from '#/app/git/workTree';
+import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import type { PermissionPolicyEvaluation } from '#/agent/permissionPolicy/permissionPolicy';
+import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { PermissionDecisionReason } from '#/agent/permissionPolicy/types';
 import { realpathExistingPrefix } from '#/environment/environment';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { canonicalizePath, isSensitiveFile, normalizeUserPath } from '#/tool/path-access';
 import {
   BASIC_FILE_READ_COMMANDS,
@@ -94,164 +91,159 @@ export interface BashReadOnlyAnalysis {
   readonly executableName?: string;
 }
 
-const fallbackReasons = new WeakMap<ResolvedToolExecutionHookContext, PermissionDecisionReason>();
-
-export function bashReadOnlyFallbackReason(
-  context: ResolvedToolExecutionHookContext,
-): PermissionDecisionReason | undefined {
-  return fallbackReasons.get(context);
-}
+export type BashReadOnlyEvaluation =
+  | { readonly kind: 'approve'; readonly evaluation: PermissionPolicyEvaluation }
+  | { readonly kind: 'reject'; readonly reason: PermissionDecisionReason };
 
 function telemetryExecutableName(command: string): string | undefined {
   const name = normalizeBashCommandName(command);
   return TELEMETRY_EXECUTABLE_RE.test(name) ? name : undefined;
 }
 
-export class BashReadOnlyApprovePermissionPolicyService implements PermissionPolicy {
-  readonly name = 'bash-read-only-approve';
+function rejectReadOnly(rejection: BashReadOnlyRejection): BashReadOnlyEvaluation {
+  return { kind: 'reject', reason: { read_only_rejection: rejection } };
+}
 
-  constructor(
-    @IBashParserService private readonly bashParser: IBashParserService,
-    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
-    @ISessionWorkspaceContext private readonly workspace: ISessionWorkspaceContext,
-  ) {}
+function approveReadOnly(reason: PermissionDecisionReason): BashReadOnlyEvaluation {
+  return {
+    kind: 'approve',
+    evaluation: {
+      policyName: 'bash-read-only-approve',
+      result: { kind: 'approve', reason },
+    },
+  };
+}
 
-  async evaluate(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<PermissionPolicyResult | undefined> {
-    if (context.toolCall.name !== 'Bash') return undefined;
-    if (typeof context.args !== 'object' || context.args === null) return undefined;
-    const command = (context.args as { readonly command?: unknown }).command;
-    if (typeof command !== 'string') return undefined;
-    if (hasUnsafeControlOrBidi(command)) return this.reject(context, 'parse_failed');
-    const readOnly = analyzeBashReadOnly(this.bashParser.parse(command, PARSE_OPTIONS));
-    if (readOnly.rejection !== undefined) {
-      return this.reject(context, readOnly.rejection);
-    }
-    const reason = {
-      command_family: readOnly.commands.length === 1 ? readOnly.commands[0]! : 'multiple',
-      ...(readOnly.commands.length > 1 ? { command_count: readOnly.commands.length } : {}),
-    };
-    const reject = () => this.reject(context, 'path_check_failed');
-    if (readOnly.paths.length === 0 && !readOnly.readsCwd && !readOnly.hasRiskyWindowsArg) {
-      return { kind: 'approve', reason };
-    }
-    const lease = acquireEnvironmentLease(this.environment);
-    if (lease === undefined) return reject();
+export async function evaluateBashReadOnly(
+  context: ResolvedToolExecutionHookContext,
+  bashParser: IBashParserService,
+  environment: IAgentEnvironmentService,
+  workspace: ISessionWorkspaceContext,
+): Promise<BashReadOnlyEvaluation | undefined> {
+  if (context.toolCall.name !== 'Bash') return undefined;
+  if (typeof context.args !== 'object' || context.args === null) return undefined;
+  const command = (context.args as { readonly command?: unknown }).command;
+  if (typeof command !== 'string') return undefined;
+  if (hasUnsafeControlOrBidi(command)) return rejectReadOnly('parse_failed');
+  const readOnly = analyzeBashReadOnly(bashParser.parse(command, PARSE_OPTIONS));
+  if (readOnly.rejection !== undefined) {
+    return rejectReadOnly(readOnly.rejection);
+  }
+  const reason = {
+    command_family: readOnly.commands.length === 1 ? readOnly.commands[0]! : 'multiple',
+    ...(readOnly.commands.length > 1 ? { command_count: readOnly.commands.length } : {}),
+  };
+  const reject = () => rejectReadOnly('path_check_failed');
+  if (readOnly.paths.length === 0 && !readOnly.readsCwd && !readOnly.hasRiskyWindowsArg) {
+    return approveReadOnly(reason);
+  }
+  const lease = acquireEnvironmentLease(environment);
+  if (lease === undefined) return reject();
+  try {
+    const pathClass = lease.environment.host?.pathClass;
+    if (pathClass === undefined) return reject();
+    if (pathClass === 'win32' && readOnly.hasRiskyWindowsArg) return reject();
+    if (readOnly.paths.length === 0 && !readOnly.readsCwd) return approveReadOnly(reason);
+    const view = new EnvironmentWorkspaceView(lease.environment, {
+      workDir: workspace.workDir,
+      additionalDirs: workspace.additionalDirs,
+    });
+    const fs = lease.environment.fs;
+    if (fs === undefined) return reject();
+    const requestedCwd = (context.args as { readonly cwd?: unknown }).cwd;
+    if (requestedCwd !== undefined && typeof requestedCwd !== 'string') return reject();
+    let cwd: string;
     try {
-      const pathClass = lease.environment.host?.pathClass;
-      if (pathClass === undefined) return reject();
-      if (pathClass === 'win32' && readOnly.hasRiskyWindowsArg) return reject();
-      if (readOnly.paths.length === 0 && !readOnly.readsCwd) return { kind: 'approve', reason };
-      const view = new EnvironmentWorkspaceView(lease.environment, {
-        workDir: this.workspace.workDir,
-        additionalDirs: this.workspace.additionalDirs,
-      });
-      const fs = lease.environment.fs;
-      if (fs === undefined) return reject();
-      const requestedCwd = (context.args as { readonly cwd?: unknown }).cwd;
-      if (requestedCwd !== undefined && typeof requestedCwd !== 'string') return reject();
-      let cwd: string;
-      try {
-        if (requestedCwd !== undefined) {
-          if (pathClass === 'win32' && isRiskyWindowsPath(requestedCwd)) return reject();
-          const bridgedCwd = view.shellPathBridge?.fromShellPath(requestedCwd) ?? requestedCwd;
-          const normalizedCwd = normalizeUserPath(bridgedCwd, pathClass);
-          if (pathClass === 'win32' && (isRiskyWindowsPath(normalizedCwd) || isUnresolvedPosixPath(normalizedCwd))) {
-            return reject();
-          }
-          cwd = view.resolve(normalizedCwd);
-        } else {
-          cwd = view.resolve(view.workDir);
+      if (requestedCwd !== undefined) {
+        if (pathClass === 'win32' && isRiskyWindowsPath(requestedCwd)) return reject();
+        const bridgedCwd = view.shellPathBridge?.fromShellPath(requestedCwd) ?? requestedCwd;
+        const normalizedCwd = normalizeUserPath(bridgedCwd, pathClass);
+        if (pathClass === 'win32' && (isRiskyWindowsPath(normalizedCwd) || isUnresolvedPosixPath(normalizedCwd))) {
+          return reject();
         }
-      } catch {
-        return reject();
+        cwd = view.resolve(normalizedCwd);
+      } else {
+        cwd = view.resolve(view.workDir);
       }
-      if (cwd.length === 0 || !view.path.isAbsolute(cwd)) return reject();
-      if (pathClass === 'win32' && isRiskyWindowsPath(cwd)) return reject();
-      const paths = readOnly.paths.map((path) => {
-        if (pathClass === 'win32' && isRiskyWindowsPath(path)) return undefined;
-        if (path.startsWith('~') && lease.environment.host?.homeDir === undefined) return undefined;
+    } catch {
+      return reject();
+    }
+    if (cwd.length === 0 || !view.path.isAbsolute(cwd)) return reject();
+    if (pathClass === 'win32' && isRiskyWindowsPath(cwd)) return reject();
+    const paths = readOnly.paths.map((path) => {
+      if (pathClass === 'win32' && isRiskyWindowsPath(path)) return undefined;
+      if (path.startsWith('~') && lease.environment.host?.homeDir === undefined) return undefined;
+      try {
+        const bridged = view.shellPathBridge?.fromShellPath(path) ?? path;
+        if (pathClass === 'win32' && isRiskyWindowsPath(bridged)) return undefined;
+        const expanded = bridged === '~'
+          ? lease.environment.host!.homeDir
+          : bridged.startsWith('~/') || (pathClass === 'win32' && bridged.startsWith('~\\'))
+            ? `${lease.environment.host!.homeDir}/${bridged.slice(2)}`
+            : bridged;
+        const canonical = canonicalizePath(expanded, cwd, pathClass);
+        if (pathClass === 'win32' && (isRiskyWindowsPath(canonical) || isUnresolvedPosixPath(canonical))) {
+          return undefined;
+        }
+        return canonical;
+      } catch {
+        return undefined;
+      }
+    });
+    if (paths.some((path) => path === undefined)) return reject();
+    const nativeCwd = pathClass === 'win32' && isUnresolvedPosixPath(cwd)
+      ? view.shellPathBridge?.fromShellPath(cwd) ?? cwd
+      : cwd;
+    if (pathClass === 'win32' && (isRiskyWindowsPath(nativeCwd) || isUnresolvedPosixPath(nativeCwd))) {
+      return reject();
+    }
+    const resolvedCwd = await realpathExistingPrefix(
+      fs,
+      view.path,
+      nativeCwd,
+      (error) => isHostFsNotFound(error) || isHostFsNotDirectory(error),
+    ).catch(() => undefined);
+    if (resolvedCwd === undefined) return reject();
+    if (readOnly.usesGit && await hasBareGitIndicators(fs, resolvedCwd, view.path)) {
+      return reject();
+    }
+    const marker = await findGitWorkTree(fs, resolvedCwd);
+    const targets = [cwd, ...paths as string[]];
+    const resolvedPaths: ([string, string] | undefined)[] = [];
+    for (let index = 0; index < targets.length; index += 8) {
+      resolvedPaths.push(...await Promise.all(targets.slice(index, index + 8).map(async (path): Promise<[string, string] | undefined> => {
         try {
-          const bridged = view.shellPathBridge?.fromShellPath(path) ?? path;
-          if (pathClass === 'win32' && isRiskyWindowsPath(bridged)) return undefined;
-          const expanded = bridged === '~'
-            ? lease.environment.host!.homeDir
-            : bridged.startsWith('~/') || (pathClass === 'win32' && bridged.startsWith('~\\'))
-              ? `${lease.environment.host!.homeDir}/${bridged.slice(2)}`
-              : bridged;
-          const canonical = canonicalizePath(expanded, cwd, pathClass);
-          if (pathClass === 'win32' && (isRiskyWindowsPath(canonical) || isUnresolvedPosixPath(canonical))) {
-            return undefined;
-          }
-          return canonical;
+          return [path, await realpathExistingPrefix(
+            fs,
+            view.path,
+            path,
+            (error) => isHostFsNotFound(error) || isHostFsNotDirectory(error),
+          )] as [string, string];
         } catch {
           return undefined;
         }
-      });
-      if (paths.some((path) => path === undefined)) return reject();
-      const nativeCwd = pathClass === 'win32' && isUnresolvedPosixPath(cwd)
-        ? view.shellPathBridge?.fromShellPath(cwd) ?? cwd
-        : cwd;
-      if (pathClass === 'win32' && (isRiskyWindowsPath(nativeCwd) || isUnresolvedPosixPath(nativeCwd))) {
-        return reject();
-      }
-      const resolvedCwd = await realpathExistingPrefix(
-        fs,
-        view.path,
-        nativeCwd,
-        (error) => isHostFsNotFound(error) || isHostFsNotDirectory(error),
-      ).catch(() => undefined);
-      if (resolvedCwd === undefined) return reject();
-      if (readOnly.usesGit && await hasBareGitIndicators(fs, resolvedCwd, view.path)) {
-        return reject();
-      }
-      const marker = await findGitWorkTree(fs, resolvedCwd);
-      const targets = [cwd, ...paths as string[]];
-      const resolvedPaths: ([string, string] | undefined)[] = [];
-      for (let index = 0; index < targets.length; index += 8) {
-        resolvedPaths.push(...await Promise.all(targets.slice(index, index + 8).map(async (path): Promise<[string, string] | undefined> => {
-          try {
-            return [path, await realpathExistingPrefix(
-              fs,
-              view.path,
-              path,
-              (error) => isHostFsNotFound(error) || isHostFsNotDirectory(error),
-            )] as [string, string];
-          } catch {
-            return undefined;
-          }
-        })));
-        if (context.signal.aborted) return undefined;
-      }
-      if (resolvedPaths.some((entry) => entry === undefined)) return reject();
-      const checks = resolvedPaths as [string, string][];
-      if (checks.some((entry) => entry.some(isSensitiveFile))) return reject();
-      if (checks.some((entry) => entry.some((path) => hasGitPathComponent(path, cwd, pathClass)))) {
-        return reject();
-      }
-      if (
-        marker !== null &&
-        checks.some((entry) => entry.some((path) => isGitControlPath(
-          canonicalizePath(path, resolvedCwd, pathClass),
-          marker,
-          pathClass,
-        )))
-      ) {
-        return reject();
-      }
-      return { kind: 'approve', reason };
-    } finally {
-      lease.dispose();
+      })));
+      if (context.signal.aborted) return undefined;
     }
-  }
-
-  private reject(
-    context: ResolvedToolExecutionHookContext,
-    rejection: BashReadOnlyRejection,
-  ): undefined {
-    fallbackReasons.set(context, { read_only_rejection: rejection });
-    return undefined;
+    if (resolvedPaths.some((entry) => entry === undefined)) return reject();
+    const checks = resolvedPaths as [string, string][];
+    if (checks.some((entry) => entry.some(isSensitiveFile))) return reject();
+    if (checks.some((entry) => entry.some((path) => hasGitPathComponent(path, cwd, pathClass)))) {
+      return reject();
+    }
+    if (
+      marker !== null &&
+      checks.some((entry) => entry.some((path) => isGitControlPath(
+        canonicalizePath(path, resolvedCwd, pathClass),
+        marker,
+        pathClass,
+      )))
+    ) {
+      return reject();
+    }
+    return approveReadOnly(reason);
+  } finally {
+    lease.dispose();
   }
 }
 
