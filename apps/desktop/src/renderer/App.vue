@@ -65,7 +65,7 @@ import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
 import { useFilePreview } from '@moonshot-ai/app-client/composables';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from '@moonshot-ai/app-client/panel';
-import { panelLauncherItems } from './lib/panelLauncher';
+import { isRightPanelAction, panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
 import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrigin } from '@moonshot-ai/app-client/lib';
 import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
@@ -573,6 +573,7 @@ const SESSION_INTENT_BY_ACTION_SOURCE: Record<'shortcut' | 'menu' | 'button', Se
 };
 
 function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'button'): void {
+  if (!panel.panelAllowed.value && isRightPanelAction(id)) return;
   track('action_invoked', { action: id, source });
   switch (id) {
     case 'openSettings':
@@ -1098,8 +1099,8 @@ function reapPanelTabs(ids: readonly string[]): void {
 watch(deadBtwTabIds, reapPanelTabs);
 
 
-const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value);
-const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value);
+const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value && panel.panelAllowed.value);
+const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value);
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   diff: Boolean(client.activeSessionId.value),
   files: Boolean(client.activeWorkspaceId.value),
@@ -2709,7 +2710,7 @@ function openPr(url: string): void {
     />
 
     <IconButton
-      v-if="!isMobile"
+      v-if="!isMobile && panel.panelAllowed.value"
       class="right-panel-toggle"
       size="sm"
       :label="rightPanelToggleLabel"
