@@ -1,5 +1,7 @@
 import { isAbsolute, join, resolve } from 'node:path';
 
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { type ISessionScopeHandle } from '#/_base/di/scope';
@@ -42,6 +44,7 @@ import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import { SubagentStarted } from '#/session/subagent/mirrorAgentRun';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { TOWER_SECTION, type TowerConfig } from './configSection';
 import { TowerModeInjection } from './injection/towerModeInjection';
 import {
   BROADCAST_NAME,
@@ -88,6 +91,12 @@ import {
 } from './reconcileWatch';
 import { TowerInboxSent, TowerModeEnter, TowerModeExit, towerKey, towerOwnerKey } from './towerOps';
 import { newTowerStore, runningTowerAgentIds } from './sandbox/ops/support';
+import {
+  readTowerWakeFailure,
+  towerOverloadBackoffMs,
+  towerQuotaBackoffMs,
+  type TowerWakeFailureKind,
+} from './wakeBackoff';
 
 export const TOWER_MODE_TOOLS: readonly string[] = TOWER_TOOL_NAMES;
 const TOWER_FLAG_VETO_TOOLS: ReadonlySet<string> = new Set(TOWER_TOOL_NAMES);
@@ -139,7 +148,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @ISessionManager private readonly sessions: ISessionManager,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IFeatureManager featureManager: IFeatureManager,
-    @IConfigService config: IConfigService,
+    @IConfigService private readonly config: IConfigService | undefined,
     @IAgentReminderService reminder: IAgentReminderService,
     @IAgentLoopService context: IAgentLoopService,
     @IEventBus eventBus: IEventBus,
@@ -225,16 +234,27 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
             if (envelope.agentId !== this.agentCtx.agentId) return;
             if (event.turnId === this.wakeTurnId) {
               this.wakeTurnId = undefined;
-              if (!this.wakeAbortedForUserPrompt) this.wakeTurnBatch = undefined;
+              if (!this.wakeAbortedForUserPrompt) {
+                this.wakeTurnBatch = undefined;
+                this.settleWakeTurnOutcome(event);
+              }
               return;
             }
-            if (!this.wakeAbortedForUserPrompt) return;
-            if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
-            this.wakeAbortedForUserPrompt = false;
-            const batch = this.wakeTurnBatch;
-            this.wakeTurnBatch = undefined;
-            if (batch !== undefined) this.requeueInboxWake(batch);
-            this.scheduleInboxWake();
+            if (this.wakeAbortedForUserPrompt) {
+              if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
+              this.wakeAbortedForUserPrompt = false;
+              const batch = this.wakeTurnBatch;
+              this.wakeTurnBatch = undefined;
+              if (batch !== undefined) this.requeueInboxWake(batch);
+              this.scheduleInboxWake();
+            }
+            if (!this.reconcileAfterUserTurn) return;
+            this.reconcileAfterUserTurn = false;
+            if (event.outcome.type !== 'done' || !this.isActive) return;
+            this.reconcileStalledInbox = true;
+            queueMicrotask(() => {
+              void this.reconcileTick().catch(() => undefined);
+            });
           },
         },
         { fallbackMessage: () => lastUserMessage(this.loop.rawHistory()) },
@@ -250,9 +270,14 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           event.origin.kind === 'plugin_command' ||
           (event.origin.kind === 'skill_activation' && event.origin.trigger === 'user-slash');
         if (!userInitiated) return;
+        const resumeReconcile = this.wakePause !== undefined;
         this.consecutiveAutoWakes = 0;
+        this.overloadWakeFailures = 0;
+        this.quotaWakeFailures = 0;
         this.autoWakePaused = false;
         this.autoWakePausedAt = undefined;
+        this.wakePause = undefined;
+        if (resumeReconcile) this.reconcileAfterUserTurn = true;
         if (this.inboxWakeItems.length > 0) this.scheduleInboxWake();
         const turnId = this.wakeTurnId;
         if (turnId === undefined) return;
@@ -587,8 +612,12 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.wakeTurnId = undefined;
     this.wakeAbortedForUserPrompt = false;
     this.consecutiveAutoWakes = 0;
+    this.overloadWakeFailures = 0;
+    this.quotaWakeFailures = 0;
     this.autoWakePaused = false;
     this.autoWakePausedAt = undefined;
+    this.wakePause = undefined;
+    this.reconcileAfterUserTurn = false;
     this.stopReconcileWatch();
   }
 
@@ -775,16 +804,31 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private wakeTurnId: number | undefined;
   private wakeTurnBatch: InboxWakeBatch | undefined;
   private wakeAbortedForUserPrompt = false;
+  private reconcileAfterUserTurn = false;
   private consecutiveAutoWakes = 0;
   private autoWakePaused = false;
   private autoWakePausedAt: number | undefined;
+  private overloadWakeFailures = 0;
+  private quotaWakeFailures = 0;
+  private wakePause: { readonly reason: TowerWakeFailureKind; readonly until?: number } | undefined;
   private reconcileStalledInbox = false;
 
   autoWakeState(): TowerAutoWakeState {
+    if (this.isProviderWakePaused() && this.wakePause !== undefined) {
+      const pause = this.wakePause;
+      return {
+        consecutive: this.consecutiveAutoWakes,
+        limit: TOWER_AUTO_WAKE_LIMIT,
+        paused: true,
+        pauseReason: pause.reason,
+        ...(pause.until === undefined ? {} : { resumeAt: new Date(pause.until).toISOString() }),
+      };
+    }
     return {
       consecutive: this.consecutiveAutoWakes,
       limit: TOWER_AUTO_WAKE_LIMIT,
       paused: this.autoWakePaused,
+      ...(this.autoWakePaused ? { pauseReason: 'no_progress' as const } : {}),
       ...(this.autoWakePaused && this.autoWakePausedAt !== undefined
         ? { resumeAt: new Date(this.autoWakePausedAt + TOWER_AUTO_WAKE_COOLDOWN_MS).toISOString() }
         : {}),
@@ -794,10 +838,69 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   noteProgress(): void {
     if (this.agentCtx.agentId !== 'main') return;
     this.consecutiveAutoWakes = 0;
-    if (!this.autoWakePaused) return;
+    this.overloadWakeFailures = 0;
+    this.quotaWakeFailures = 0;
+    const wasPaused = this.autoWakePaused || this.wakePause !== undefined;
     this.autoWakePaused = false;
     this.autoWakePausedAt = undefined;
-    if (this.inboxWakeItems.length > 0) this.scheduleInboxWake();
+    this.wakePause = undefined;
+    if (wasPaused && this.inboxWakeItems.length > 0) this.scheduleInboxWake();
+  }
+
+  private isProviderWakePaused(): boolean {
+    if (this.wakePause === undefined) return false;
+    return this.wakePause.until === undefined || Date.now() < this.wakePause.until;
+  }
+
+  private settleWakeTurnOutcome(event: Extract<LoopEmitted, { type: 'turn.ended' }>): void {
+    if (!this.isActive) return;
+    if (event.outcome.type === 'done') {
+      this.overloadWakeFailures = 0;
+      this.quotaWakeFailures = 0;
+      this.wakePause = undefined;
+      return;
+    }
+    if (event.outcome.type !== 'failed') return;
+    const failure = readTowerWakeFailure(event.outcome.error);
+    if (failure === undefined) return;
+    this.consecutiveAutoWakes = Math.max(0, this.consecutiveAutoWakes - 1);
+    const now = Date.now();
+    if (failure.kind === 'quota_exhausted') {
+      this.quotaWakeFailures += 1;
+      const autoResume = this.config?.get<TowerConfig>(TOWER_SECTION)?.resumeAfterQuota ?? true;
+      if (!autoResume) {
+        this.wakePause = { reason: 'quota_exhausted' };
+        this.log.warn(
+          'tower: pausing automatic inbox wakes after model quota exhaustion; automatic resume is disabled (tower.resume_after_quota = false), send a message to resume',
+        );
+      } else {
+        const backoffMs = towerQuotaBackoffMs(this.quotaWakeFailures, failure.retryAfterMs);
+        this.wakePause = { reason: 'quota_exhausted', until: now + backoffMs };
+        this.log.warn(
+          `tower: pausing automatic inbox wakes after model quota exhaustion; will retry after ${String(Math.ceil(backoffMs / 1000))}s`,
+        );
+      }
+    } else {
+      this.overloadWakeFailures += 1;
+      const backoffMs = towerOverloadBackoffMs(this.overloadWakeFailures, failure.retryAfterMs);
+      this.wakePause = { reason: 'overloaded', until: now + backoffMs };
+      this.log.warn(
+        `tower: pausing automatic inbox wakes after provider overload or transient error; will retry after ${String(Math.ceil(backoffMs / 1000))}s`,
+      );
+    }
+    if (!this.inboxWakePending) return;
+    this.inboxWakeGeneration += 1;
+    this.inboxWakePending = false;
+    const pendingBatch = this.inboxWakeLastNotified;
+    this.inboxWakeLastNotified = undefined;
+    const handle = this.inboxWakeHandle;
+    this.inboxWakeHandle = undefined;
+    if (handle !== undefined) {
+      handle.drop();
+    } else if (pendingBatch !== undefined) {
+      this.requeueInboxWake(pendingBatch);
+      this.scheduleInboxWake();
+    }
   }
 
   private reconcileTimer: ReturnType<typeof setInterval> | undefined;
@@ -855,6 +958,18 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         return;
       }
       const hasIncoming = await store.hasIncomingUnread();
+      if (this.wakePause !== undefined) {
+        if (this.isProviderWakePaused()) return;
+        const reason = this.wakePause.reason;
+        this.wakePause = undefined;
+        this.reconcilePending.clear();
+        this.reconcileStalledInbox = hasIncoming;
+        this.log.info(`tower: retrying automatic inbox wake after ${reason} backoff`);
+        if (this.inboxWakeItems.length > 0) {
+          this.scheduleInboxWake();
+          return;
+        }
+      }
       if (
         this.autoWakePaused &&
         this.autoWakePausedAt !== undefined &&
@@ -1020,6 +1135,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       return;
     }
     if (this.inboxWakeItems.length === 0) return;
+    if (this.isProviderWakePaused()) return;
     if (this.consecutiveAutoWakes >= TOWER_AUTO_WAKE_LIMIT) {
       if (!this.autoWakePaused) {
         this.log.warn(

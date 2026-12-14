@@ -354,6 +354,7 @@ export * from '#/features/goal/goal';
 export * from '#/features/goal/goalService';
 export * from '#/features/goal/goalOps';
 export * from '#/features/goal/types';
+export * from '#/features/tower/configSection';
 export * from '#/features/tower/flag';
 export * from '#/features/tower/tower';
 export * from '#/features/tower/towerFeature';

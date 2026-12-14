@@ -8,7 +8,7 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (34 sections · 2 overlay(s))
+# Index (35 sections · 2 overlay(s))
 #   background               src/agent/task/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
 #   cron                     src/features/cron/configSection.ts
@@ -40,6 +40,7 @@
 #   thinking                 src/features/providerCatalog/config/configSection.ts
 #   tokenCounting            src/features/tokenCounting/agent/configSection.ts
 #   tools                    src/agent/toolPolicy/configSection.ts
+#   tower                    src/features/tower/configSection.ts
 #   updateChannel            src/app/update/configSection.ts
 #   watch                    src/app/watch/configSection.ts
 #   workspace                src/project/projectTrust/configSection.ts
@@ -534,6 +535,18 @@ strategy = "measured+estimated"
 [tools]
 # enabled: string[]
 # disabled: string[]
+
+# ##########################################################################
+# tower
+#   owner: src/features/tower/configSection.ts
+#   scope: core
+#   hooks: stripEnv
+#   env:
+#     resume_after_quota <- KIMI_CODE_TOWER_RESUME_AFTER_QUOTA (custom parse)
+# ##########################################################################
+
+[tower]
+resume_after_quota = true
 
 # ##########################################################################
 # updateChannel (config.toml: update_channel)

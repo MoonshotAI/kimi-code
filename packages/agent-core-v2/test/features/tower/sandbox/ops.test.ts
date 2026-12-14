@@ -21,7 +21,7 @@ import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { TOWER_TOOL_CONTRIBUTIONS } from '#/features/tower/towerFeature';
-import { IAgentTowerService } from '#/features/tower/tower';
+import { IAgentTowerService, type TowerAutoWakeState } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import {
   STATE_FILE,
@@ -73,6 +73,7 @@ let repo: string;
 let disposables: DisposableStore;
 let ix: TestInstantiationService;
 let towerActive: boolean;
+let towerAutoWakes: TowerAutoWakeState;
 let currentAgentId: string;
 let currentSessionId: string;
 let liveSessionIds: string[];
@@ -92,6 +93,7 @@ beforeEach(async () => {
   await commitFile(repo, 'README.md', '# fixture\n', 'initial');
 
   towerActive = false;
+  towerAutoWakes = { consecutive: 0, limit: 8, paused: false };
   currentAgentId = 'main';
   liveSessionIds = [];
   liveAgentTaskIds = [];
@@ -164,7 +166,7 @@ beforeEach(async () => {
         },
         isBranchLeased: () => false,
         withBranchLease: <T>(_branch: string, execute: () => Promise<T>) => execute(),
-        autoWakeState: () => ({ consecutive: 0, limit: 8, paused: false }),
+        autoWakeState: () => towerAutoWakes,
         noteProgress: () => {},
       });
       reg.defineInstance(ISessionManager, {
@@ -274,6 +276,7 @@ function readStatusSummary() {
     agentId: currentAgentId,
     toolExecutor: statusToolExecutor(),
     concurrency: () => ix.get(ITowerRateLimitService).snapshot(),
+    autoWakes: towerAutoWakes,
   });
 }
 
@@ -936,6 +939,30 @@ describe('tower status', () => {
       concurrency: { budget: 2, inflight: 0, blockedUntil: null },
       recentActivity: expect.arrayContaining([expect.stringContaining(' tower init')]),
     });
+  });
+
+  it('distinguishes provider overload, quota exhaustion, and no-progress cooldown in the status summary', async () => {
+    await initViaTool();
+
+    towerAutoWakes = { consecutive: 8, limit: 8, paused: true, pauseReason: 'no_progress', resumeAt: '2026-12-14T12:00:00.000Z' };
+    expect(await readStatusSummary()).toContain(
+      'Auto-wake: cooling down after 8 wake turns without progress — retries automatically around 2026-12-14T12:00:00.000Z',
+    );
+
+    towerAutoWakes = { consecutive: 0, limit: 8, paused: true, pauseReason: 'overloaded', resumeAt: '2026-12-14T12:05:00.000Z' };
+    expect(await readStatusSummary()).toContain(
+      'Auto-wake: paused after provider overload or transient error — retries automatically around 2026-12-14T12:05:00.000Z; any user message resumes immediately',
+    );
+
+    towerAutoWakes = { consecutive: 0, limit: 8, paused: true, pauseReason: 'quota_exhausted', resumeAt: '2026-12-14T13:00:00.000Z' };
+    expect(await readStatusSummary()).toContain(
+      'Auto-wake: paused after model quota exhaustion (insufficient balance or plan usage limit) — retries automatically around 2026-12-14T13:00:00.000Z; any user message resumes immediately',
+    );
+
+    towerAutoWakes = { consecutive: 0, limit: 8, paused: true, pauseReason: 'quota_exhausted' };
+    expect(await readStatusSummary()).toContain(
+      'Auto-wake: paused after model quota exhaustion (insufficient balance or plan usage limit) — automatic resume is disabled (tower.resume_after_quota = false); any user message resumes immediately',
+    );
   });
 
   it('shares one top-level state view across status and missions and separates unread from total inbox counts', async () => {

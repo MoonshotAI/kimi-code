@@ -1337,6 +1337,11 @@ sources:
     entries: [B11]
 
   - kind: config
+    name: tower
+    affects: nothing
+    reason: Whether tower automatic inbox wakes resume after user quota exhaustion or wait for a user message; a wake that fires appends a new notification message at the end of the history.
+
+  - kind: config
     name: updateChannel
     affects: nothing
     reason: Which release channel the product updates from.

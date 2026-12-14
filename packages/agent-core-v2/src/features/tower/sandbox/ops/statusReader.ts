@@ -330,11 +330,7 @@ export async function readTowerStatusSummary(input: ReadTowerStatusInput): Promi
     ...summaryGate(status.gate),
     `Inbox: ${String(status.inbox.unread)} unread / ${String(status.inbox.total)} total message(s)`,
     `Concurrency: ${summaryConcurrency(status.concurrency)}`,
-    ...(status.autoWakes?.paused === true
-      ? [
-          `Auto-wake: cooling down after ${String(status.autoWakes.limit)} wake turns without progress — retries automatically${status.autoWakes.resumeAt === undefined ? ' after cooldown' : ` around ${status.autoWakes.resumeAt}`}; acknowledging or advancing missions resumes immediately, and any user message resets immediately`,
-        ]
-      : []),
+    ...summaryAutoWakes(status.autoWakes),
     'Recent activity:',
     ...(status.recentActivity.length > 0
       ? status.recentActivity.map((line) => `  ${line}`)
@@ -418,4 +414,26 @@ function summaryConcurrency(snapshot: TowerStatusConcurrency): string {
   return remainingMs > 0
     ? `${base} · spawns paused for ~${String(Math.ceil(remainingMs / 1000))}s`
     : `${base} · spawn pause expired`;
+}
+
+function summaryAutoWakes(autoWakes: TowerAutoWakeState | undefined): string[] {
+  if (autoWakes?.paused !== true) return [];
+  if (autoWakes.pauseReason === 'quota_exhausted') {
+    if (autoWakes.resumeAt === undefined) {
+      return [
+        'Auto-wake: paused after model quota exhaustion (insufficient balance or plan usage limit) — automatic resume is disabled (tower.resume_after_quota = false); any user message resumes immediately',
+      ];
+    }
+    return [
+      `Auto-wake: paused after model quota exhaustion (insufficient balance or plan usage limit) — retries automatically around ${autoWakes.resumeAt}; any user message resumes immediately`,
+    ];
+  }
+  if (autoWakes.pauseReason === 'overloaded') {
+    return [
+      `Auto-wake: paused after provider overload or transient error — retries automatically${autoWakes.resumeAt === undefined ? ' shortly' : ` around ${autoWakes.resumeAt}`}; any user message resumes immediately`,
+    ];
+  }
+  return [
+    `Auto-wake: cooling down after ${String(autoWakes.limit)} wake turns without progress — retries automatically${autoWakes.resumeAt === undefined ? ' after cooldown' : ` around ${autoWakes.resumeAt}`}; acknowledging or advancing missions resumes immediately, and any user message resets immediately`,
+  ];
 }
