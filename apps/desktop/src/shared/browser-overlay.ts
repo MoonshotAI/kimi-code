@@ -123,6 +123,20 @@ export type BrowserOverlayDialogAction = Static<typeof DialogAction>;
 export type BrowserOverlayFormAction = Static<typeof FormAction>;
 export type BrowserOverlayDialogClosed = Static<typeof DialogClosed>;
 
+export interface BrowserOverlayRendererBridge {
+  ready: () => void;
+  rendered: (payload: BrowserOverlayRendered) => void;
+  hidden: (payload: BrowserOverlayVisibilityRequest) => void;
+  activate: (payload: BrowserOverlayActivateRequest) => void;
+  submitForm: (payload: BrowserOverlayFormAction) => void;
+  dismiss: (payload: BrowserOverlayDismissRequest) => void;
+  focus?: () => void;
+  onConfig: (cb: (config: BrowserOverlayConfig) => void) => () => void;
+  onShown: (cb: (payload: BrowserOverlayShown) => void) => () => void;
+  onHide: (cb: (payload: BrowserOverlayVisibilityRequest) => void) => () => void;
+  onDismissRequest?: (cb: (payload: BrowserOverlayDismissRequest) => void) => () => void;
+}
+
 export function isBrowserOverlayConfig(value: unknown): value is BrowserOverlayConfig {
   if (browserValidators.MenuConfig.Check(value)) {
     return value.modelMenu === undefined ? value.items.length > 0 : asModelSelectMenuPayload(value.modelMenu) !== null;

@@ -7,12 +7,9 @@ import { menuNavigationIndex, Badge, Button, Checkbox, Icon, IconButton, Input, 
 import {
   BROWSER_OVERLAY_GUTTER,
   type BrowserOverlayConfig,
-  type BrowserOverlayActivateRequest,
-  type BrowserOverlayDismissRequest,
-  type BrowserOverlayFormAction,
   type BrowserOverlayMenuItem,
   type BrowserOverlayPlacement,
-  type BrowserOverlayRendered,
+  type BrowserOverlayRendererBridge,
   type BrowserOverlayShown,
   type BrowserOverlayVisibilityRequest,
 } from '../../../shared/browser-overlay';
@@ -22,20 +19,6 @@ import BrowserOverlayMenuEntry from './BrowserOverlayMenuEntry.vue';
 import { ConfirmDialog, ModelSelectMenu } from '@moonshot-ai/app-components';
 import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 import { measureBrowserOverlayCard } from '../../lib/browserOverlaySize';
-
-interface BrowserOverlayRendererBridge {
-  ready: () => void;
-  rendered: (payload: BrowserOverlayRendered) => void;
-  hidden: (payload: BrowserOverlayVisibilityRequest) => void;
-  activate: (payload: BrowserOverlayActivateRequest) => void;
-  submitForm: (payload: BrowserOverlayFormAction) => void;
-  dismiss: (payload: BrowserOverlayDismissRequest) => void;
-  focus?: () => void;
-  onConfig: (cb: (config: BrowserOverlayConfig) => void) => () => void;
-  onShown: (cb: (payload: BrowserOverlayShown) => void) => () => void;
-  onHide: (cb: (payload: BrowserOverlayVisibilityRequest) => void) => () => void;
-  onDismissRequest?: (cb: (payload: BrowserOverlayDismissRequest) => void) => () => void;
-}
 
 const { t } = useKimiI18n();
 const bridge = (

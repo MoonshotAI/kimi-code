@@ -2,28 +2,9 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 import { isBrowserOverlayConfig, isBrowserOverlayShown, isBrowserOverlayDismissRequest, asBrowserOverlayRendered, asBrowserOverlayVisibilityRequest, asBrowserOverlayFormAction, asBrowserOverlayActivateRequest, asBrowserOverlayDismissRequest } from '../../shared/browser-overlay';
 import type {
-  BrowserOverlayActivateRequest,
-  BrowserOverlayDismissRequest,
-  BrowserOverlayConfig,
-  BrowserOverlayFormAction,
-  BrowserOverlayRendered,
-  BrowserOverlayShown,
+  BrowserOverlayRendererBridge,
   BrowserOverlayVisibilityRequest,
 } from '../../shared/browser-overlay';
-
-interface BrowserOverlayRendererBridge {
-  ready: () => void;
-  rendered: (payload: BrowserOverlayRendered) => void;
-  hidden: (payload: BrowserOverlayVisibilityRequest) => void;
-  activate: (payload: BrowserOverlayActivateRequest) => void;
-  submitForm: (payload: BrowserOverlayFormAction) => void;
-  dismiss: (payload: BrowserOverlayDismissRequest) => void;
-  focus: () => void;
-  onConfig: (cb: (config: BrowserOverlayConfig) => void) => () => void;
-  onShown: (cb: (payload: BrowserOverlayShown) => void) => () => void;
-  onHide: (cb: (payload: BrowserOverlayVisibilityRequest) => void) => () => void;
-  onDismissRequest: (cb: (payload: BrowserOverlayDismissRequest) => void) => () => void;
-}
 
 function onValidated<T>(
   channel: string,
