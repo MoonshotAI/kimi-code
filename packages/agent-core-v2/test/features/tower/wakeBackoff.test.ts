@@ -142,22 +142,22 @@ describe('towerOverloadBackoffMs', () => {
 });
 
 describe('towerQuotaBackoffMs', () => {
-  it('grows exponentially from five minutes and caps at thirty minutes', () => {
+  it('grows exponentially from fifteen minutes and caps at two hours', () => {
     expect([1, 2, 3, 4, 5, 6].map((failures) => towerQuotaBackoffMs(failures))).toEqual([
-      300_000,
-      600_000,
-      1_200_000,
+      900_000,
       1_800_000,
-      1_800_000,
-      1_800_000,
+      3_600_000,
+      7_200_000,
+      7_200_000,
+      7_200_000,
     ]);
     expect(towerQuotaBackoffMs(1)).toBe(TOWER_QUOTA_BASE_BACKOFF_MS);
     expect(towerQuotaBackoffMs(100)).toBe(TOWER_QUOTA_MAX_BACKOFF_MS);
   });
 
   it('honors Retry-After above the exponential floor with a small buffer', () => {
-    expect(towerQuotaBackoffMs(1, 3_600_000)).toBe(3_600_000 + TOWER_RETRY_AFTER_BUFFER_MS);
-    expect(towerQuotaBackoffMs(2, 60_000)).toBe(600_000);
-    expect(towerQuotaBackoffMs(1, -5)).toBe(300_000);
+    expect(towerQuotaBackoffMs(1, 5 * 3_600_000)).toBe(5 * 3_600_000 + TOWER_RETRY_AFTER_BUFFER_MS);
+    expect(towerQuotaBackoffMs(2, 60_000)).toBe(1_800_000);
+    expect(towerQuotaBackoffMs(1, -5)).toBe(900_000);
   });
 });

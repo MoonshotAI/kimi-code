@@ -3548,7 +3548,7 @@ describe('AgentTowerService', () => {
           limit: TOWER_AUTO_WAKE_LIMIT,
           paused: true,
           pauseReason: 'quota_exhausted',
-          resumeAt: new Date(failedAt + 300_000).toISOString(),
+          resumeAt: new Date(failedAt + 900_000).toISOString(),
         });
 
         tower.noteProgress();
