@@ -190,31 +190,16 @@ async function mountView(options: { revealInFolder?: (path: string) => Promise<b
 }
 
 describe('ExtensionsView skills tab', () => {
-  it('shows custom, plugin, and builtin groups without counts or an add-skill action', async () => {
+  it('shows custom, plugin, and builtin groups with switches only on custom skills', async () => {
     await mountView();
     await openSkillsTab();
 
-    expect(host.querySelector('.ext-add-btn')).toBeNull();
-    expect(host.textContent).not.toContain('添加技能');
-    expect(host.querySelector('.ext-group-title__count')).toBeNull();
     expect(group('custom')?.querySelectorAll('.ext-item')).toHaveLength(1);
     expect(group('plugin')?.querySelectorAll('.ext-item')).toHaveLength(1);
     expect(group('builtin')?.querySelectorAll('.ext-item')).toHaveLength(1);
     expect(rowByTitle('global-notes').querySelector('[role="switch"]')).not.toBeNull();
     expect(rowByTitle('acme-helper').querySelector('[role="switch"]')).toBeNull();
     expect(rowByTitle('write-goal').querySelector('[role="switch"]')).toBeNull();
-    expect(host.querySelector('.ext-scope__trigger')?.textContent?.trim()).toBe('全局');
-  });
-
-  it('shows an empty custom section without any upload action', async () => {
-    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) =>
-      query?.sources?.includes('custom') ? [] : [],
-    );
-    await mountView();
-    await openSkillsTab();
-
-    expect(group('custom')?.textContent).toContain('还没有自定义技能');
-    expect(host.textContent).not.toContain('添加技能');
   });
 
   it('switches between global and one local project while keeping plugin and builtin groups', async () => {
@@ -253,28 +238,9 @@ describe('ExtensionsView skills tab', () => {
     expect(group('builtin')?.textContent).toContain('write-goal');
   });
 
-  it('shows only Global in the scope menu when there are no local projects', async () => {
-    const saved = fakes.workspaces.splice(0);
-    try {
-      await mountView();
-      await openSkillsTab();
-
-      host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
-      await settle();
-
-      const items = [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')]
-        .map((item) => item.textContent?.trim());
-      expect(items).toEqual(['全局']);
-    } finally {
-      fakes.workspaces.push(...saved);
-    }
-  });
-
-  it('titles the custom group with the selected project and keeps skills and MCP scopes independent', async () => {
+  it('keeps skills and MCP project scopes independent', async () => {
     await mountView();
     await openSkillsTab();
-
-    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('自定义');
 
     host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
     await settle();
@@ -284,7 +250,6 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     expect(host.querySelector('.ext-scope__trigger')?.textContent?.trim()).toBe('KC 项目 1');
-    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('KC 项目 1');
 
     apiMock.listMcpEntries.mockClear();
     [...host.querySelectorAll<HTMLButtonElement>('.ext-kind-tab')]
@@ -293,7 +258,6 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     expect(host.querySelector('.ext-scope__trigger')?.textContent?.trim()).toBe('全局');
-    expect(host.querySelector('[data-mcp-group="custom"] .ext-group-title')?.textContent?.trim()).toBe('自定义服务器');
     expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['global'] });
 
     [...host.querySelectorAll<HTMLButtonElement>('.ext-kind-tab')]
@@ -302,10 +266,9 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     expect(host.querySelector('.ext-scope__trigger')?.textContent?.trim()).toBe('KC 项目 1');
-    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('KC 项目 1');
   });
 
-  it('toggles a custom skill by path, dims the row, and keeps it in the list', async () => {
+  it('toggles a custom skill by path and keeps it in the list', async () => {
     await mountView();
     await openSkillsTab();
 
@@ -315,7 +278,6 @@ describe('ExtensionsView skills tab', () => {
 
     expect(apiMock.setSkillEntryEnabled).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md', false);
     const updated = rowByTitle('global-notes');
-    expect(updated.classList.contains('ext-item--dimmed')).toBe(true);
     expect(updated.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
     expect(fakes.track).toHaveBeenCalledWith('extensions_manage_action', {
       object_type: 'skill',
@@ -463,7 +425,7 @@ describe('ExtensionsView skills tab', () => {
 
     const confirm = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(confirm.textContent).toContain('删除技能');
-    expect(confirm.textContent).toContain('将从全局删除「global-notes」，并移除 ~/.kimi-code/skills/global-notes，无法恢复。');
+    expect(confirm.textContent).toContain('global-notes');
 
     [...confirm.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();

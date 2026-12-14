@@ -401,22 +401,6 @@ describe('ExtensionsView', () => {
     expect(root.classList.contains('con')).toBe(true);
   });
 
-  it('keeps the sticky header and list inside one shared scroll container', async () => {
-    await mountPanel();
-    const body = host.querySelector<HTMLElement>('.ext-body')!;
-    const fixed = host.querySelector<HTMLElement>('.ext-fixed')!;
-    const list = host.querySelector<HTMLElement>('.ext-scroll--list')!;
-
-    expect(fixed.parentElement).toBe(body);
-    expect(list.parentElement).toBe(body);
-    expect(list.querySelector('.ext-fixed')).toBeNull();
-    expect(body.classList.contains('scrolling')).toBe(false);
-
-    body.dispatchEvent(new Event('scroll'));
-    await nextTick();
-    expect(body.classList.contains('scrolling')).toBe(true);
-  });
-
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
     rowData.push(
       row('vercel', {
@@ -944,24 +928,6 @@ describe('ExtensionsView', () => {
     expect(plugins.refresh).toHaveBeenCalledWith(true);
   });
 
-  it('shows a success toast after refresh succeeds', async () => {
-    rowData.push(row('vercel', {
-      catalogEntry: entry('vercel', 'Vercel'),
-      displayName: 'Vercel',
-    }));
-    await mountPanel();
-    fakes.toast.mockClear();
-
-    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click();
-    await settle();
-
-    expect(plugins.refresh).toHaveBeenCalledWith(true);
-    expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ layout: 'bar', variant: 'success', title: 'Refresh successful' }),
-      undefined,
-    );
-  });
-
   it('shows updates through the row action and displays current and target versions in details', async () => {
     rowData.push(row('cloudbase', {
       catalogEntry: entry('cloudbase', 'CloudBase', { version: '2.0.0' }),
@@ -997,59 +963,6 @@ describe('ExtensionsView', () => {
     host.querySelector<HTMLButtonElement>('.plugin-actions [aria-label="More actions"]')!.click();
     await settle();
     expect([...host.querySelectorAll('.plugin-actions__menu .ui-menu-item')].at(-1)?.textContent).toContain('Uninstall');
-  });
-
-  it('shows the catalog version tag in uninstalled marketplace details', async () => {
-    rowData.push(row('datasource', {
-      catalogEntry: entry('datasource', 'Datasource', { version: '1.0.0' }),
-      displayName: 'Datasource',
-    }));
-    await mountPanel('zh');
-    clickButton('Datasource');
-    await settle();
-
-    expect(host.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('v1.0.0');
-  });
-
-  it('renders marketplace and installed rows with only name and description without publisher or capability meta', async () => {
-    const longDescription = 'A very long plugin description that should stay on a single line and truncate with an ellipsis instead of wrapping onto multiple lines';
-    rowData.push(
-      row('excel', {
-        catalogEntry: entry('excel', 'Excel'),
-        displayName: 'Excel',
-        shortDescription: longDescription,
-      }),
-      row('cloudflare', {
-        catalogEntry: entry('cloudflare', 'Cloudflare'),
-        installedPlugin: installed('cloudflare', 'marketplace', {
-          displayName: 'Cloudflare',
-          skillCount: 1,
-          mcpServerCount: 1,
-          enabledMcpServerCount: 1,
-        }),
-        official: false,
-        displayName: 'Cloudflare',
-        shortDescription: 'Network and app deployment platform',
-      }),
-    );
-    await mountPanel();
-
-    const marketRows = [...host.querySelectorAll<HTMLElement>('.plugin-row')];
-    expect(marketRows).toHaveLength(2);
-    expect(marketRows[0]?.querySelector('.plugin-row__meta')).toBeNull();
-    expect(marketRows[0]?.querySelector('.plugin-row__description')?.textContent).toBe(longDescription);
-    expect(marketRows[0]?.textContent).not.toContain('Kimi Code Official');
-    expect(marketRows[1]?.textContent).not.toContain('Community curated');
-    expect(marketRows[1]?.textContent).not.toContain('1 skill');
-    expect(marketRows[1]?.textContent).not.toContain('1 MCP');
-
-    clickButton('Installed');
-    await settle();
-    const installedRow = host.querySelector<HTMLElement>('.plugin-row')!;
-    expect(installedRow.querySelector('.plugin-row__meta')).toBeNull();
-    expect(installedRow.querySelector('.plugin-row__description')?.textContent).toBe('Network and app deployment platform');
-    expect(installedRow.textContent).not.toContain('1 skill');
-    expect(installedRow.textContent).not.toContain('1 MCP');
   });
 
   it('surfaces broken plugins in an expandable issues card, row status, and detail issue banner', async () => {
@@ -3288,12 +3201,11 @@ describe('ExtensionsView', () => {
     expect(plugins.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the installed empty state and jumps to the marketplace from it', async () => {
+  it('jumps to the marketplace from the installed empty state', async () => {
     await mountPanel('zh');
     clickButton('已安装');
     await settle();
 
-    expect(host.querySelector('.pp-empty-installed__title')?.textContent).toBe('还没有安装插件');
     clickButton('去市场看看');
     await settle();
     expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');

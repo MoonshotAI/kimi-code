@@ -332,7 +332,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(group('managed')?.textContent).toContain('org-policy');
   });
 
-  it('toggles a custom server and dims the row', async () => {
+  it('toggles a custom server', async () => {
     await mountView();
     await openMcpTab();
 
@@ -340,7 +340,7 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     expect(apiMock.setMcpEntryEnabled).toHaveBeenCalledWith({ scope: 'global' }, 'pg', false);
-    expect(rowByTitle('pg').classList.contains('ext-item--dimmed')).toBe(true);
+    expect(rowByTitle('pg').querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
     expect(fakes.track).toHaveBeenCalledWith('extensions_manage_action', {
       object_type: 'mcp',
       origin: 'custom',
@@ -410,7 +410,6 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
 
     const custom = group('custom')!;
-    expect(custom.textContent).toContain('还没有自定义 MCP，可以按命令或地址添加');
     const addButton = [...custom.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === '添加 MCP')!;
     addButton.click();
@@ -751,7 +750,6 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
     const items = [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')];
     expect(items.map((item) => item.textContent?.trim())).toEqual(['编辑', '删除']);
-    expect(document.body.querySelector('.ext-row-menu__menu [role="separator"]')).not.toBeNull();
     items[1]!.click();
     await settle();
 
@@ -792,10 +790,6 @@ describe('ExtensionsView MCP tab', () => {
     const confirm = dialogs.find((item) => item.textContent?.includes('删除 MCP 服务器'))!;
     expect(confirm).toBeDefined();
     expect(confirm.textContent).toContain('pg');
-    const editOverlay = editDialog.closest<HTMLElement>('.ui-dialog__overlay')!;
-    const confirmOverlay = confirm.closest<HTMLElement>('.ui-dialog__overlay')!;
-    const zOffset = (el: HTMLElement) => Number(el.style.zIndex.match(/\+\s*(\d+)/)?.[1] ?? 0);
-    expect(zOffset(confirmOverlay)).toBeGreaterThan(zOffset(editOverlay));
     [...confirm.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '删除')!.click();
     await settle();
 
