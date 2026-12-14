@@ -174,12 +174,10 @@ export const useChangesStore = defineStore('kimi.changes', () => {
   const diffSeqs = new Map<string, number>();
 
   function viewOf(key: string): ChangesViewState {
-    let view = views.value[key];
-    if (view === undefined) {
-      view = createViewState();
-      views.value[key] = view;
+    if (views.value[key] === undefined) {
+      views.value[key] = createViewState();
     }
-    return view;
+    return views.value[key]!;
   }
 
   function peekView(key: string): ChangesViewState | undefined {
