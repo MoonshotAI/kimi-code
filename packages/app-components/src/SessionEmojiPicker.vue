@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Menu, MenuItem, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import {
   EMOJI_ENTRIES,
   EMOJI_GROUPS,
@@ -15,8 +15,6 @@ import {
 } from '@moonshot-ai/app-core/lib';
 
 const { t } = useI18n();
-
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 const props = withDefaults(
   defineProps<{
@@ -69,7 +67,7 @@ const inputRef = ref<HTMLInputElement | null>(null);
 onMounted(() => inputRef.value?.focus());
 
 function onEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   const first = results.value[0];
   if (searching.value && first) onPick(first);
 }
@@ -83,7 +81,7 @@ function pickRandom(): void {
 }
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
-defineExpose({ el: computed(() => menuRef.value?.el), isComposingKeyEvent });
+defineExpose({ el: computed(() => menuRef.value?.el), isImeKeyEvent });
 </script>
 
 <template>
@@ -99,8 +97,6 @@ defineExpose({ el: computed(() => menuRef.value?.el), isComposingKeyEvent });
         autocomplete="off"
         spellcheck="false"
         @keydown.enter="onEnter"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
       />
     </div>
 

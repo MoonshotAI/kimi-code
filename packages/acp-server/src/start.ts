@@ -8,14 +8,18 @@ import {
   drainSessionIndexMirror,
   drainSessionMetadataWrites,
   getLiveSessionById,
+  IAgentEnvironmentOverlay,
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentStateService,
+  IHostFileSystem,
   ISessionContext,
+  ISessionManager,
   IAppendLogStore,
   IEventBus,
   IFlagService,
   ISessionIndexMirror,
+  SyncDescriptor,
   logSeed,
   MAIN_AGENT_ID,
   planKey,
@@ -32,8 +36,8 @@ import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
 
 import { acpClientFromContext } from './acp-client';
-import { IAcpConnection } from './acp-fs';
-import './acp-terminal';
+import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
+import { AcpEnvironmentOverlay } from './acp-terminal';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
@@ -86,8 +90,16 @@ export async function runAcpServerWithStream(
         clientKind: ACP_CLIENT_KIND,
       },
     },
-    [...logSeed(logging), ...(opts.extraSeeds ?? [])],
+    [
+      ...logSeed(logging),
+      [IAcpConnection, new SyncDescriptor(AcpConnection)],
+      ...(opts.extraSeeds ?? []),
+    ],
   );
+  const sessionOverrides = core.accessor.get(ISessionManager).onWillCreateSession?.((event) => {
+    event.contributeSeed(IHostFileSystem, new SyncDescriptor(AcpHostFileSystem));
+    event.contributeSeed(IAgentEnvironmentOverlay, new SyncDescriptor(AcpEnvironmentOverlay));
+  });
   await core.accessor.get(IFlagService).ready;
 
   const klient = createKlient({ scope: core });
@@ -136,6 +148,7 @@ export async function runAcpServerWithStream(
   const close = async (): Promise<void> => {
     if (closePromise !== undefined) return closePromise;
     closePromise = (async () => {
+      sessionOverrides?.dispose();
       await klient.close();
       const appendLogStore = core.accessor.get(IAppendLogStore);
       try {

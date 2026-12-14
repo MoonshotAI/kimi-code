@@ -59,7 +59,7 @@ const compactLabel = computed(() => {
 
 <template>
   <div class="ctx-summary">
-    <div class="ctx-summary-body" :class="{ 'is-refreshing': loading && snapshot }">
+    <div class="ctx-summary-body">
       <ContextComposition
         :snapshot="snapshot"
         :ctx-used="ctxUsed"
@@ -117,9 +117,6 @@ const compactLabel = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-}
-.ctx-summary-body.is-refreshing {
-  opacity: 0.5;
 }
 .ctx-summary-loading {
   display: flex;

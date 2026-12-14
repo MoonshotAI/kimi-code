@@ -54,7 +54,7 @@ vi.mock('@moonshot-ai/kap-server', () => ({
   serverTokenPath: () => '/tmp/kimi-test/server.token',
   loadOrCreateServerToken: async () => 'test-token',
 }));
-vi.mock('@moonshot-ai/kimi-code-oauth', () => ({
+vi.mock('@moonshot-ai/kimi-code-account', () => ({
   createKimiDeviceId: createKimiDeviceIdMock,
 }));
 vi.mock('@moonshot-ai/kimi-code-sdk', () => ({

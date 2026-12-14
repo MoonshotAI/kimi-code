@@ -1,7 +1,7 @@
 /**
  * Alt-screen render churn benchmark.
  *
- * Measures cumulative JS allocation and wall time for repeated TuiAltScreen
+ * Measures cumulative JS allocation and wall time for repeated TuiAltScreen or TuiDomScreen
  * frames on a layout mirroring pi's fullscreen interactive mode:
  * VStack [ ScrollView(transcript), dock VStack [status, editor, footer] ].
  *
@@ -13,7 +13,7 @@
  * Allocation is estimated with the V8 sampling heap profiler including
  * objects collected by minor/major GC, i.e. it measures churn, not retention.
  *
- * Run from packages/tui: node test/render-churn-bench.ts
+ * Run from packages/pi-tui: node test/render-churn-bench.ts [alt|dom]
  */
 
 import { Session } from "node:inspector/promises";
@@ -24,6 +24,7 @@ import { VStack } from "../src/components/v-stack.ts";
 import type { Terminal } from "../src/terminal.ts";
 import { type Component, Container, CURSOR_MARKER } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
+import { TuiDomScreen } from "../src/tui-dom-screen.ts";
 
 const COLUMNS = 100;
 const ROWS = 30;
@@ -122,7 +123,7 @@ interface ScenarioResult {
 async function runScenario(
 	session: Session,
 	terminal: NullTerminal,
-	tui: TuiAltScreen,
+	tui: TuiAltScreen | TuiDomScreen,
 	frame: (index: number) => void,
 ): Promise<ScenarioResult> {
 	const writtenBefore = terminal.bytesWritten;
@@ -159,7 +160,9 @@ function report(name: string, result: ScenarioResult): void {
 
 async function main(): Promise<void> {
 	const terminal = new NullTerminal();
-	const tui = new TuiAltScreen(terminal, false, "/tmp/pi-tui-bench");
+	const host = process.argv[2] ?? "alt";
+	if (host !== "alt" && host !== "dom") throw new Error(`Unknown host ${host}: pass alt or dom`);
+	const tui = host === "dom" ? new TuiDomScreen(terminal) : new TuiAltScreen(terminal, false, "/tmp/pi-tui-bench");
 
 	const transcript = buildTranscript();
 	const editor = new EditorSim();

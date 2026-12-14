@@ -57,7 +57,7 @@ await test('a hand-written Kimi service stub counts everywhere except the manage
   ].join('\n');
   const counts = countLegacyDoubles([
     { file: 'packages/kap-server/test/feedback.test.ts', text: stub },
-    { file: 'packages/oauth/test/managed-tools.test.ts', text: stub },
+    { file: 'packages/account/test/managed-tools.test.ts', text: stub },
     { file: 'packages/agent-core-v2/test/session/title.test.ts', text: "services.title('x');\nconst hold = services.holdNext('title');" },
   ]);
   assert.deepEqual(counts['kimi-service-stub'], { 'packages/kap-server/test/feedback.test.ts': 6 });

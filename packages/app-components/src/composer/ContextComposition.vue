@@ -300,6 +300,10 @@ const capacityInfo = computed(() => {
   padding: 0;
   border: 0;
   background: var(--context-color, var(--color-text-faint));
+  transition: width var(--duration-fast) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ctx-composition-seg { transition: none; }
 }
 .ctx-composition-free {
   flex: 1;

@@ -931,13 +931,16 @@ describe('verifyKapSchemas', () => {
               type: { type: 'string', enum: ['item.started', 'item.ended'] },
               item: {
                 anyOf: [
-                  { type: 'object', required: ['type', 'created_at'], properties: { type: { type: 'string', const: 'tool_call' }, created_at: { type: 'string' } } },
+                  { $ref: '#/components/schemas/Thread' },
                   { type: 'object', required: ['type', 'text'], properties: { type: { type: 'string', const: 'assistant_message' }, text: { type: 'string' } } },
                 ],
               },
             },
           },
         },
+      },
+      schemas: {
+        Thread: { type: 'object', required: ['type', 'created_at'], properties: { type: { type: 'string', const: 'tool_call' }, created_at: { type: 'string' } } },
       },
     },
   };
@@ -1010,6 +1013,11 @@ describe('verifyKapSchemas', () => {
       `GET /api/v1/sessions/{session_id} → HTTP 200: /data must have required property 'created_at'; first offending value: {"id":"s1"} (2 times)`,
       `WebSocket item.ended frame: /item must have required property 'created_at'; first offending value: {"type":"tool_call"} (2 times)`,
     ]);
+  });
+
+  it('resolves a frame\'s shared schemas from the AsyncAPI document, not from the OpenAPI schemas of the same name', async () => {
+    const client = await stubKap({}, [{ type: 'item.ended', item: { type: 'tool_call', created_at: FIXED_TIME } }]);
+    await expect(verifyKapSchemas(client)).resolves.toBeUndefined();
   });
 
   it('reads OpenAPI 3.0 exclusive bounds and closed objects', async () => {

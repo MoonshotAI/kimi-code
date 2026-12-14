@@ -7,7 +7,7 @@ import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast'
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useConfirmDialog, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import { runningSendModeOptions, useActivityRunFolding, useConfirmDialog, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
 import {
   commitLevel,
@@ -40,6 +40,8 @@ function onRunningSendModeChange(mode: RunningSendMode): void {
   setRunningSendMode(mode);
   track('settings_changed', { key: 'running-send-mode', value: mode, source_panel: 'mobile_settings' });
 }
+
+const runningSendOptions = computed(() => runningSendModeOptions(t));
 
 const client = useKimiWebClient();
 const effortSwitchConfirmPending = computed(() => effortSwitchStore().pending);
@@ -494,10 +496,7 @@ function toggleAutoSessionTitle(): void {
         </span>
         <SegmentedControl
           :model-value="runningSendMode"
-          :options="[
-            { value: 'steer', label: t('settings.runningSendSteer') },
-            { value: 'queue', label: t('settings.runningSendQueue') },
-          ]"
+          :options="runningSendOptions"
           :aria-label="t('settings.runningSendMode')"
           @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
         />

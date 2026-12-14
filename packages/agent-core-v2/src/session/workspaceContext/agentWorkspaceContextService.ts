@@ -1,6 +1,4 @@
 import { ref, type LiveRef } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { EnvironmentWorkspaceRoots } from '#/environment/environment';
 import { ISessionStateService } from '#/session/state/sessionState';
@@ -73,11 +71,3 @@ export class AgentWorkspaceContextService implements ISessionWorkspaceContext {
     return assertWorkspaceAllowed(this.pathSemantics(), this.workDir, this.additionalDirs, absPath, op);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  ISessionWorkspaceContext,
-  AgentWorkspaceContextService,
-  ScopeActivation.OnScopeCreated,
-  'workspaceContext',
-);
