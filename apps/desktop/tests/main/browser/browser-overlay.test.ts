@@ -1,4 +1,5 @@
 import { asBrowserOverlayRendered } from '../../../src/shared/browser-overlay';
+import { ANNOTATION_DETAIL_LABELS } from '../../../src/shared/browser-annotation-details';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
@@ -55,10 +56,18 @@ const mocks = vi.hoisted(() => {
     }
   }
 
-  return { FakeWebContents, FakeWebContentsView, logError: vi.fn(), packaged: false, devBase: vi.fn<() => string | undefined>(() => undefined) };
+  return {
+    FakeWebContents,
+    FakeWebContentsView,
+    logError: vi.fn(),
+    packaged: false,
+    devBase: vi.fn<() => string | undefined>(() => undefined),
+    browserAnnotationViewBounds: vi.fn<() => { x: number; y: number; width: number; height: number } | undefined>(() => undefined),
+  };
 });
 
 vi.mock('electron', () => ({ app: { get isPackaged() { return mocks.packaged; } }, WebContentsView: mocks.FakeWebContentsView }));
+vi.mock('../../../src/main/browser/browser-annotations', () => ({ browserAnnotationViewBounds: mocks.browserAnnotationViewBounds }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { error: mocks.logError } }));
 vi.mock('../../../src/main/app/protocol', () => ({ rendererDevBase: mocks.devBase }));
 vi.mock('@moonshot-ai/app-ui', async () => {
@@ -266,6 +275,7 @@ describe('browser overlay lifecycle', () => {
   beforeEach(() => {
     mocks.packaged = false;
     mocks.devBase.mockReset().mockReturnValue(undefined);
+    mocks.browserAnnotationViewBounds.mockReset().mockReturnValue(undefined);
     destroyBrowserOverlay();
     mocks.FakeWebContentsView.instances = [];
     vi.clearAllMocks();
@@ -910,6 +920,93 @@ describe('browser overlay lifecycle', () => {
     expect(view.webContents.focus).not.toHaveBeenCalled();
     expect(view.bounds).toEqual(initialBounds);
     expect(setBounds).not.toHaveBeenCalled();
+  });
+
+  it('anchors pill-opened annotation popovers to the main window and flips above the pill', () => {
+    const host = createHost(1200, 800);
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    mocks.browserAnnotationViewBounds.mockReturnValue({ x: 640, y: 60, width: 540, height: 520 });
+    const request = asBrowserOverlayDialogRequest({
+      dialogId: 'annotation-pill',
+      title: 'Button: Save',
+      confirmLabel: 'Save',
+      cancelLabel: 'Cancel',
+      closeLabel: 'Close',
+      placementSource: 'anchor',
+      anchor: { x: 80, y: 660, width: 140, height: 24 },
+      viewport: { width: 1200, height: 800 },
+      annotation: {
+        capture: {
+          version: 1, id: 'bc_pill', ordinal: 1, label: 'Button: Save', capturedAt: '2026-09-07T00:00:00.000Z',
+          page: { title: 'Example', url: 'https://example.test' },
+          target: { kind: 'element', tagName: 'button', bounds: { x: 10, y: 10, width: 100, height: 30 } },
+          viewport: { width: 800, height: 600, scrollX: 0, scrollY: 0, zoomFactor: 1, devicePixelRatio: 1 },
+        },
+        labels: Object.fromEntries(ANNOTATION_DETAIL_LABELS.map((key) => [key, key])),
+        locale: 'en',
+      },
+      input: { label: 'Comment', value: 'Existing comment' },
+    });
+    expect(request).not.toBeNull();
+    expect(request?.placementSource).toBe('anchor');
+    openBrowserOverlayDialog(request!);
+    expect(view.webContents.send).toHaveBeenCalledWith(
+      IPC.browserOverlayConfig,
+      expect.objectContaining({ dialogId: 'annotation-pill', placementSource: 'anchor' }),
+    );
+    expect(view.webContents.send).not.toHaveBeenCalledWith(
+      IPC.browserOverlayConfig,
+      expect.objectContaining({ dialogId: 'annotation-pill', boundary: expect.anything() }),
+    );
+
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 416, height: 380 });
+    expect(view.bounds).toEqual({ x: 68, y: 264, width: 440, height: 404 });
+    expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayShown, { requestId: 1, placement: 'top-start' });
+
+    view.webContents.focus.mockClear();
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 416, height: 440 });
+    expect(view.bounds).toEqual({ x: 68, y: 204, width: 440, height: 464 });
+    expect(view.webContents.focus).not.toHaveBeenCalled();
+  });
+
+  it('keeps newly picked page annotations confined to the browser viewport', () => {
+    const host = createHost(1200, 800);
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    const browserBounds = { x: 640, y: 60, width: 540, height: 520 };
+    mocks.browserAnnotationViewBounds.mockReturnValue(browserBounds);
+    const request = asBrowserOverlayDialogRequest({
+      dialogId: 'annotation-page',
+      title: 'Button: Save',
+      confirmLabel: 'Add',
+      cancelLabel: 'Cancel',
+      closeLabel: 'Close',
+      anchor: { x: 700, y: 500, width: 100, height: 30 },
+      viewport: { width: 1200, height: 800 },
+      annotation: {
+        capture: {
+          version: 1, id: 'bc_page', ordinal: 1, label: 'Button: Save', capturedAt: '2026-09-07T00:00:00.000Z',
+          page: { title: 'Example', url: 'https://example.test' },
+          target: { kind: 'element', tagName: 'button', bounds: { x: 10, y: 10, width: 100, height: 30 } },
+          viewport: { width: 800, height: 600, scrollX: 0, scrollY: 0, zoomFactor: 1, devicePixelRatio: 1 },
+        },
+        labels: Object.fromEntries(ANNOTATION_DETAIL_LABELS.map((key) => [key, key])),
+        locale: 'en',
+      },
+    });
+    expect(request).not.toBeNull();
+    expect(request?.placementSource).toBeUndefined();
+    openBrowserOverlayDialog(request!);
+    expect(view.bounds).toEqual(browserBounds);
+    expect(view.webContents.send).toHaveBeenCalledWith(
+      IPC.browserOverlayConfig,
+      expect.objectContaining({ dialogId: 'annotation-page', boundary: browserBounds }),
+    );
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 416, height: 380 });
+    expect(view.bounds).toEqual(browserBounds);
   });
 
   it('updates address completion selection without detaching its native view or changing focus', () => {

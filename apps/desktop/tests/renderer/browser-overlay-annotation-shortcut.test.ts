@@ -16,7 +16,7 @@ let app: App | undefined;
 let host: HTMLDivElement | undefined;
 const submitForm = vi.fn();
 
-async function mountAnnotationDialog(platform: string): Promise<HTMLElement> {
+async function mountAnnotationDialog(platform: string, extra: Record<string, unknown> = {}): Promise<HTMLElement> {
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
   let pushConfig: (config: unknown) => void = () => {};
   Object.assign(window, {
@@ -49,6 +49,7 @@ async function mountAnnotationDialog(platform: string): Promise<HTMLElement> {
     cancelLabel: 'Cancel',
     annotation: { capture: { id: 'a1', ordinal: 1, target: { kind: 'region' } }, labels: { annotation: 'Annotation' } },
     input: { label: 'Comment', value: '' },
+    ...extra,
   });
   await nextTick();
   await nextTick();
@@ -95,5 +96,17 @@ describe('browser annotation confirm shortcut', () => {
     expect(submitForm).not.toHaveBeenCalled();
     pressEnter(root, { ctrlKey: true });
     expect(submitForm).toHaveBeenCalledWith(expect.objectContaining({ requestId: 1, action: 'confirm' }));
+  });
+
+  it('uses native-view popover positioning for pill anchors and CSS offsets for page anchors', async () => {
+    const pillRoot = await mountAnnotationDialog('MacIntel', { anchor: { x: 80, y: 660, width: 140, height: 24 }, placementSource: 'anchor' });
+    const pillStage = pillRoot.querySelector('.browser-overlay-stage')!;
+    expect(pillStage.classList.contains('is-popover')).toBe(true);
+    expect(pillStage.classList.contains('is-annotation-popover')).toBe(false);
+    app?.unmount();
+    host?.remove();
+
+    const pageRoot = await mountAnnotationDialog('MacIntel', { anchor: { x: 700, y: 200, width: 100, height: 30 }, boundary: { x: 640, y: 60, width: 540, height: 520 } });
+    expect(pageRoot.querySelector('.browser-overlay-stage')!.classList.contains('is-annotation-popover')).toBe(true);
   });
 });
