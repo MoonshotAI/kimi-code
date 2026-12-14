@@ -10,6 +10,15 @@ describe('resolveUpgradeRegion', () => {
     expect(getUpgradeUrl()).toContain('https://www.kimi.com/code');
   });
 
+  it('points plugin upgrade links at the pricing section for each region', async () => {
+    await resolveUpgradeRegion(async () => 'mainland-cn');
+    expect(getUpgradeUrl('pricing')).toMatch(/^https:\/\/www\.kimi\.com\/code\?from=\w+#pricing$/);
+    await resolveUpgradeRegion(async () => 'global');
+    expect(getUpgradeUrl('pricing')).toMatch(/^https:\/\/www\.kimi\.ai\/code\?from=\w+#pricing$/);
+    expect(getUpgradeUrl()).not.toContain('#pricing');
+    setUpgradeRegion('mainland-cn');
+  });
+
   it('defers a superseded probe call to the newest outcome before returning', async () => {
     setUpgradeRegion('mainland-cn');
     let releaseFirst!: (region: 'global') => void;
