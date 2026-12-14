@@ -26,17 +26,17 @@ scenario(
     await product.expectTask({ description, status: 'done', output: 'done' });
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
-    expect(requests[1]?.texts('tool').join('\n')).toContain('detached_by_user: true');
-    expect(requests[2]?.userTextsSinceReply.join('\n')).toContain(`${description} completed.`);
+    expect(requests, '命令转后台及完成汇报各请求模型一次').toHaveLength(3);
+    expect(requests[1]?.texts('tool').join('\n'), '模型获知命令是用户主动转到后台的').toContain('detached_by_user: true');
+    expect(requests[2]?.userTextsSinceReply.join('\n'), '后台命令完成时模型收到完成通知').toContain(`${description} completed.`);
 
     await product.restart();
     await product.expectReply('The build finished.');
-    expect(model.requests('main')).toHaveLength(3);
+    expect(model.requests('main'), '重启后不重复发送后台命令完成通知').toHaveLength(3);
 
     await product.send('Is the build done?');
     await product.waitIdle();
     await product.expectReply('The build is done.');
-    expect(model.requests('main')).toHaveLength(4);
+    expect(model.requests('main'), '重启后追问只增加一次模型请求').toHaveLength(4);
   },
 );

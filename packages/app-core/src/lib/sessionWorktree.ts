@@ -5,6 +5,7 @@ import type {
   AppWorktree,
   AppWorktreeSetupRequest,
   WorkspaceGitBranches,
+  WorktreeUnavailableReason,
 } from '../api/types';
 import { basename } from './pathBasename';
 
@@ -91,6 +92,35 @@ export function sessionWorkingDirectory(session: Pick<AppSession, 'cwd' | 'workt
 export type NewSessionEnvironment = 'local' | 'worktree';
 
 export type WorktreeAvailability = 'available' | 'loading' | 'notGitRepo' | 'remoteHost' | 'failed';
+
+export type WorktreeAvailabilityId = 'available' | 'loading' | 'not_git_repo' | 'remote_host' | 'check_failed';
+
+const WORKTREE_AVAILABILITY_IDS: Record<WorktreeAvailability, WorktreeAvailabilityId> = {
+  available: 'available',
+  loading: 'loading',
+  notGitRepo: 'not_git_repo',
+  remoteHost: 'remote_host',
+  failed: 'check_failed',
+};
+
+export function worktreeAvailabilityId(availability: WorktreeAvailability): WorktreeAvailabilityId {
+  return WORKTREE_AVAILABILITY_IDS[availability];
+}
+
+export function worktreeUnavailableReason(input: {
+  availability: WorktreeAvailability;
+  info?: WorkspaceGitBranches;
+  errorKind?: 'request_failed';
+}): WorktreeUnavailableReason | undefined {
+  if (input.availability === 'available') return undefined;
+  if (input.availability === 'loading') return 'loading';
+  if (input.availability === 'remoteHost') return 'remote_host';
+  if (input.info?.worktreeUnavailableReason !== undefined) return input.info.worktreeUnavailableReason;
+  if (input.availability === 'notGitRepo') return 'not_git_repo';
+  if (input.info !== undefined && resolveWorktreeSource(input.info) === null) return 'repo_check_failed';
+  if (input.errorKind === 'request_failed') return 'request_failed';
+  return 'repo_check_failed';
+}
 
 export interface WorktreeSourcePreference {
   branch: string;

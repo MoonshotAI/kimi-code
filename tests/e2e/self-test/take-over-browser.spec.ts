@@ -10,7 +10,7 @@ selfTest('takeOverBrowser', {
       run: async ({ product, model, site }) => {
         model.script(
           ...openBrowserPage(`${site.origin}/save`),
-          (request) => held('controlled', browse('page.text.snapshot', browserTab(request))),
+          (request) => held('controlled', browse('page.text.snapshot', browserTab(request), 'BROWSER_USER_TAKEOVER')),
           say('The browser is yours.'),
         );
         await product.send('Open the receipt page.');

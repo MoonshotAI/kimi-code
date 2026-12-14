@@ -1,7 +1,7 @@
 import {
   activeBusinessWorkspaceName,
   type ManagedAccountProfile,
-} from "@moonshot-ai/kimi-code-oauth";
+} from "@moonshot-ai/kimi-code-account";
 import {
   createKimiHarness,
   type ClientKind,

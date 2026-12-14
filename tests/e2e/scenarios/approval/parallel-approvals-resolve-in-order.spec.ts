@@ -15,8 +15,8 @@ scenario('asks for two commands from one reply one after the other and runs each
   await product.waitIdle();
 
   const requests = model.requests('main');
-  expect(requests).toHaveLength(2);
-  expect(requests[1]?.texts('tool')).toHaveLength(2);
+  expect(requests, '两条命令共用一次后续模型请求').toHaveLength(2);
+  expect(requests[1]?.texts('tool'), '两条命令的结果都交给了模型').toHaveLength(2);
   await product.expectTool({ name: 'Bash', target: first, status: 'done' });
   await product.expectTool({ name: 'Bash', target: second, status: 'done' });
   await product.expectReply('Both files are written.');

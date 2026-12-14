@@ -13,6 +13,7 @@ export const BUDGET = 10 * 60 * 1000;
 const GRACE = 60 * 1000;
 const E2E_DIR = resolve(import.meta.dirname, '../tests/e2e');
 const REPRODUCED = new Set(['failed', 'timedOut']);
+const RECORDS_REPORTER = './support/run-records.ts';
 
 function escaped(text) {
   return text.replaceAll(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
@@ -34,7 +35,7 @@ export function playwrightArgs({ failure, repeats, timeout, output }) {
     `--grep=${titleGrep(failure)}`,
     `--repeat-each=${repeats}`,
     `--global-timeout=${timeout}`,
-    '--reporter=list,json',
+    `--reporter=${RECORDS_REPORTER},list,json`,
     `--output=${output}`,
   ];
 }
@@ -88,7 +89,7 @@ function playwrightRun({ failure, repeats, timeout }) {
     cwd: E2E_DIR,
     stdio: 'inherit',
     timeout: timeout + GRACE,
-    env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: report },
+    env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: report, E2E_RERUN: '1' },
   });
   if (child.error !== undefined) throw child.error;
   if (!existsSync(report)) throw new Error(`Playwright ended with ${child.status ?? child.signal} without writing its JSON report`);

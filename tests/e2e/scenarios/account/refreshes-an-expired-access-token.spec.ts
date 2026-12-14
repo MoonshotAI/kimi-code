@@ -19,10 +19,10 @@ scenario(
     await product.waitIdle();
     await product.expectReply('After the token expired.');
 
-    expect(model.requests('main')).toHaveLength(2);
-    expect(kimi.signIns()).toHaveLength(1);
-    expect(kimi.requests('refresh')).toHaveLength(1);
-    expect(kimi.accessToken).not.toBe(firstToken);
-    expect(kimi.requests('model').at(-1)?.accessToken).toBe(kimi.accessToken);
+    expect(model.requests('main'), '令牌过期前后，两条消息各请求模型一次').toHaveLength(2);
+    expect(kimi.signIns(), '令牌过期后无需重新登录').toHaveLength(1);
+    expect(kimi.requests('refresh'), '旧令牌失效后只刷新一次').toHaveLength(1);
+    expect(kimi.accessToken, '刷新后换用了新的访问令牌').not.toBe(firstToken);
+    expect(kimi.requests('model').at(-1)?.accessToken, '最后一次模型请求带着刷新后的令牌').toBe(kimi.accessToken);
   },
 );

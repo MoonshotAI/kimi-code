@@ -1,9 +1,7 @@
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IConfigService } from '#/app/config/config';
-import { LifecycleScope } from '#/app/scopes';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
 import { resolveSubagentModelPool } from '#/session/subagent/configSection';
@@ -118,11 +116,3 @@ function renderSubagentModelsReminder(
   if (!changed) return listing;
   return `The available subagent models changed; the list below replaces any earlier subagent model list.\n\n${listing}`;
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentSubagentModelsReminderService,
-  AgentSubagentModelsReminderService,
-  ScopeActivation.OnScopeCreated,
-  'subagent',
-);

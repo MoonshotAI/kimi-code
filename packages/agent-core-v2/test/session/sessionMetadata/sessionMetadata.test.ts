@@ -1007,7 +1007,7 @@ describe('SessionMetadata', () => {
     expect(mirror.recorded).toHaveLength(2);
     expect(mirror.recorded[1]).toMatchObject({
       id: 's1',
-      workspaceId: 'wd_test',
+      projectId: 'wd_test',
       title: 'mirrored',
       archived: false,
     });

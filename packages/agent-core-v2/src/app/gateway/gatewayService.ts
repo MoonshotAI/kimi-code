@@ -1,9 +1,5 @@
-import { LifecycleScope } from '#/app/scopes';
-
 import {
-  type IAgentScopeHandle,
-  ScopeActivation,
-  registerScopedService,
+  type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { Error2, ErrorCodes } from '#/errors';
@@ -87,6 +83,3 @@ export class WSGateway implements IWSGateway {
   broadcast(_sessionId: string, _event: unknown): void {
   }
 }
-
-registerScopedService(LifecycleScope.App, IRestGateway, RestGateway, ScopeActivation.OnScopeCreated, 'gateway');
-registerScopedService(LifecycleScope.App, IWSGateway, WSGateway, ScopeActivation.OnScopeCreated, 'gateway');

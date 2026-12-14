@@ -5,6 +5,68 @@ import { itReplays } from './suite';
 
 const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequence }[] = [
   {
+    finding: 'automatic compaction keeps the cached prefix through a settled tool exchange while the steered tail waits',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['todo', 'select']], thinking: false, answers: [] }, hold: { interruption: 'queue behind a notice', step: 0, partial: false } } },
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['large', 'text+noNote'], ['background']], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 2, partial: false } } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction after undo keeps the request prefix through the last settled tool exchange',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: true, smallWindow: true, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote', 'exit plan mode']], thinking: false, answers: ['stop'] }, hold: { interruption: 'queue behind a notice', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction after undo keeps the request prefix before a hook result in the unanswered tail',
+    sequence: {
+      config: { provider: 'openai_responses', images: true, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'stop', step: 0, partial: false } } },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'a rejected compaction without a shrinkable prefix leaves the next request on the existing cache',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: true, smallWindow: true, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['large']], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'stop', step: 2, partial: false } } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'stop', step: 0, partial: false } } },
+        { type: 'CompactCommand', fields: { rejected: true } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+      ],
+    },
+  },
+  {
+    finding: 'a reminder left behind by undo remains tracked when compaction keeps it in the unanswered tail',
+    sequence: {
+      config: { provider: 'openai_responses', images: true, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+      ],
+    },
+  },
+  {
     finding: 'undoing and resending a turn retried after a stream error keeps the prompt cache, since the retry sends the same request',
     sequence: {
       config: { provider: 'openai_responses', images: false, thinking: false, smallWindow: true, toolLoading: false, hooks: true },
@@ -263,6 +325,15 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
         { type: 'ModelCommand', fields: {} },
         { type: 'CompactCommand', fields: { rejected: false } },
         { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+      ],
+    },
+  },
+  {
+    finding: 'a fork taken while the first turn runs keeps the records written before that turn, so the fork still has the model and answers its next prompt',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: false, answers: [] }, hold: { interruption: 'fork', step: 1, partial: false } } },
       ],
     },
   },

@@ -5,6 +5,7 @@ import { basename } from 'pathe';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { SkillDisablePolicy } from '#/features/skill/catalog/skillDisablePolicy';
 import { summarizeSkill } from '#/features/skill/catalog/types';
 import { IAgentSkillService } from '#/features/skill/skillService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -17,8 +18,8 @@ import {
 import { executeTool } from '../../tools/fixtures/execute-tool';
 import { stubSkill } from './catalog/stubs';
 import {
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  openTestAgent,
   skillServices,
   useTestkitModel,
   type TestAgentContext,
@@ -48,7 +49,7 @@ describe('AgentSkillService', () => {
   });
 
   it('activate prompts with the rendered skill for a known skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()), { model: model() });
+    ctx = await openTestAgent(skillServices(catalogWithCommit()), { model: model() });
     model().script(say('done'));
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
@@ -64,11 +65,25 @@ describe('AgentSkillService', () => {
   });
 
   it('activate throws for an unknown skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()));
+    ctx = await openTestAgent(skillServices(catalogWithCommit()));
 
     await expect(ctx.get(IAgentSkillService).activate({ name: 'missing' })).rejects.toThrow(
       /not found/i,
     );
+  });
+
+  it('activate rejects a disabled skill without launching a turn', async () => {
+    const skills = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ name: 'commit', enabled: false }] }),
+    );
+    skills.register(COMMIT_SKILL);
+    ctx = await openTestAgent(skillServices(skills), { model: model() });
+
+    await expect(ctx.get(IAgentSkillService).activate({ name: 'commit' })).rejects.toThrow(
+      'Skill "commit" is disabled',
+    );
+    expect(model().requests()).toHaveLength(0);
+    expect(ctx.context.history()).toHaveLength(0);
   });
 
   it('activate waits for the catalog to be ready before resolving', async () => {
@@ -77,7 +92,7 @@ describe('AgentSkillService', () => {
       resolveReady = resolve;
     });
     const skills = catalogWithCommit();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       skillServices({
         _serviceBrand: undefined,
         catalog: skills,
@@ -115,9 +130,9 @@ describe('SkillTool', () => {
   let ctx: TestAgentContext;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = catalogWithCommit();
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
   });
 
   afterEach(async () => {
@@ -184,6 +199,26 @@ describe('SkillTool', () => {
       isError: true,
       output: 'Skill "missing" not found in the current skill listing.',
     });
+  });
+
+  it('returns a tool error when the skill is disabled by config', async () => {
+    const disabled = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ name: 'commit', enabled: false }] }),
+    );
+    disabled.register(COMMIT_SKILL);
+    await ctx.dispose();
+    ctx = await openTestAgent(skillServices(disabled));
+
+    const result = await executeTool(
+      ctx.get(ISkillTool),
+      toolContext({ skill: 'commit' }),
+    );
+
+    expect(result).toMatchObject({
+      isError: true,
+      output: 'Skill "commit" is disabled.',
+    });
+    expect(ctx.context.history()).toHaveLength(0);
   });
 
   it('rejects skills that disable model invocation', async () => {
@@ -287,7 +322,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     model().script(held('first-turn', say('response-1')), say('response-2'), say('response-3'));
 
     const persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(skillServices(catalog), { model: model(), persistence });
+    ctx = await openTestAgent(skillServices(catalog), { model: model(), persistence });
 
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     const firstTurn = model().hold('first-turn');
@@ -325,7 +360,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('tower'));
     model().script(held('first-turn', say('done')), say('done'));
-    ctx = createTestAgent(skillServices(catalog), { model: model() });
+    ctx = await openTestAgent(skillServices(catalog), { model: model() });
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     const firstTurn = model().hold('first-turn');
     await firstTurn.reached();

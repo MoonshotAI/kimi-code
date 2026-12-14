@@ -23,8 +23,8 @@ import {
   type ManagedKimiConfigShape,
   type ManagedWorkspace,
   type WorkspaceTarget,
-} from '@moonshot-ai/kimi-code-oauth';
-import { declaredProviderCredential } from '@moonshot-ai/kimi-code-oauth/provider-credential';
+} from '@moonshot-ai/kimi-code-account';
+import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
 import type {
   OAuthFlowSnapshot,
   OAuthFlowStart,

@@ -20,17 +20,17 @@ scenario(
     await product.expectTool({ name: 'Read', target: 'src/beta.ts', status: 'done' });
     await product.expectReply('It exports beta.');
     const sent = model.requests('main')[1]?.userTextsSinceReply.join('\n') ?? '';
-    expect(sent).toContain('src/beta.ts');
-    expect(sent).toContain(question);
-    expect(sent).not.toContain('alpha.ts');
-    expect(model.requests('main')[2]?.texts('tool').join('\n')).toContain('export const beta = 2;');
+    expect(sent, '模型收到用户选中的 beta.ts 路径').toContain('src/beta.ts');
+    expect(sent, '文件引用随用户的问题一起发给模型').toContain(question);
+    expect(sent, '未选中的 alpha.ts 不会随引用发出').not.toContain('alpha.ts');
+    expect(model.requests('main')[2]?.texts('tool').join('\n'), '模型按引用路径读到 beta.ts 的内容').toContain('export const beta = 2;');
 
     await product.restart();
     await product.send('Which file did I ask about?');
     await product.waitIdle();
     await product.expectReply('You asked about src/beta.ts.');
     const requests = model.requests('main');
-    expect(requests).toHaveLength(4);
-    expect(requests[3]?.texts('user').filter((text) => text.includes('src/beta.ts'))).toHaveLength(1);
+    expect(requests, '提及文件与追问正常完成，重启未重发').toHaveLength(4);
+    expect(requests[3]?.texts('user').filter((text) => text.includes('src/beta.ts')), '重启后的历史中所选文件引用只出现一次').toHaveLength(1);
   },
 );

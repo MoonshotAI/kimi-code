@@ -196,7 +196,7 @@ describe('SessionManager', () => {
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
     const index = {
-      get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }),
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
     } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
 
@@ -222,7 +222,7 @@ describe('SessionManager', () => {
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
     const index = {
-      get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }),
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
     } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
 
@@ -281,7 +281,7 @@ describe('SessionManager', () => {
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
     const index = {
-      get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }),
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
     } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
 
@@ -317,7 +317,7 @@ describe('SessionManager', () => {
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
     const index = {
-      get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }),
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
     } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
 
@@ -353,7 +353,7 @@ describe('SessionManager', () => {
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
     const index = {
-      get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }),
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
     } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
 
@@ -389,7 +389,7 @@ describe('SessionManager', () => {
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
     const index = {
-      get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }),
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
     } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
 
@@ -425,7 +425,7 @@ describe('SessionManager', () => {
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
     const index = {
-      get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }),
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
     } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
 
@@ -460,7 +460,7 @@ describe('SessionManager', () => {
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
     const index = {
-      get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }),
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
     } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
 
@@ -496,7 +496,7 @@ describe('SessionManager', () => {
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
     const index = {
-      get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }),
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
     } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
 
@@ -683,7 +683,7 @@ describe('SessionManager closeIfIdle', () => {
     } as unknown as ProjectInstance;
     manager = makeSessionManager(
       workspaceManager(workspace),
-      { get: async () => ({ workspaceId: 'workspace-1', cwd: '/workspace' }) } as unknown as ISessionIndex,
+      { get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }) } as unknown as ISessionIndex,
       { locks },
     );
     managers.push(manager);
@@ -1059,7 +1059,7 @@ describe('SessionManager creation environment', () => {
     const workspace = { id: 'workspace-1', root: 'C:/repo', environments: registry, program } as unknown as ProjectInstance;
     manager = makeSessionManager(
       workspaceManager(workspace),
-      { get: async () => ({ id: 'session-1', workspaceId: 'workspace-1', cwd: 'C:/repo', createdAt: 1, updatedAt: 1, archived: false }) } as unknown as ISessionIndex,
+      { get: async () => ({ id: 'session-1', projectId: 'workspace-1', cwd: 'C:/repo', createdAt: 1, updatedAt: 1, archived: false }) } as unknown as ISessionIndex,
       {
         config: configWith(undefined),
         hostFs: {
@@ -1106,7 +1106,7 @@ describe('SessionManager creation environment', () => {
       {
         get: async () => ({
           id: 'session-1',
-          workspaceId: 'workspace-own',
+          projectId: 'workspace-own',
           cwd: '/secret/own-repo',
           createdAt: 1,
           updatedAt: 1,
