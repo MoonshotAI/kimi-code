@@ -5,7 +5,7 @@ import { EmptyState } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import ExtensionSearchEmpty from '../ExtensionSearchEmpty.vue';
 import PluginSectionList from './PluginSectionList.vue';
-import { matchesPluginSearch, usePluginPresentation } from './pluginPresentation';
+import { matchesPluginSearch } from './pluginPresentation';
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -22,7 +22,6 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const { officialRows, curatedRows } = usePlugins({ locale });
-const { marketplaceMeta } = usePluginPresentation();
 
 const visibleOfficialRows = computed(() => officialRows.value.filter((row) => matchesPluginSearch(row, props.search)));
 const visibleCuratedRows = computed(() => curatedRows.value.filter((row) => matchesPluginSearch(row, props.search)));
@@ -37,7 +36,6 @@ const sections = computed(() => [
     <PluginSectionList
       :sections="sections"
       :layout="layout"
-      :meta-for="layout === 'grid' ? marketplaceMeta : undefined"
       @details="emit('details', $event)"
       @installed="emit('installed', $event)"
     />

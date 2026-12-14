@@ -66,7 +66,7 @@ const emit = defineEmits<{ select: [] }>();
 
 .ext-item__main {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   flex: 1;
   min-width: 0;

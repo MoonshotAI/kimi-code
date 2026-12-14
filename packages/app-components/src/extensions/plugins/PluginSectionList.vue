@@ -16,13 +16,11 @@ withDefaults(defineProps<{
   layout?: 'card' | 'flat' | 'grid';
   showCount?: boolean;
   showEmptyCustom?: boolean;
-  metaFor?: (row: PluginViewModel) => string;
   attentionFor?: (row: PluginViewModel) => PluginRowAttention | undefined;
 }>(), {
   layout: 'card',
   showCount: false,
   showEmptyCustom: false,
-  metaFor: undefined,
   attentionFor: undefined,
 });
 
@@ -70,7 +68,6 @@ const emit = defineEmits<{
         flat
         :grid="layout === 'grid'"
         :dimmed="installed && row.installedPlugin !== undefined && !row.installedPlugin.enabled"
-        :meta="metaFor?.(row)"
         :status-text="attentionFor?.(row)?.text"
         :status-tone="attentionFor?.(row)?.tone"
         :action-label="attentionFor?.(row)?.actionLabel"

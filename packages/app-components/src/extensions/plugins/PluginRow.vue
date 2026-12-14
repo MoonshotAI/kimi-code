@@ -11,7 +11,6 @@ import '../extensionsRow.css';
 
 const props = defineProps<{
   row: PluginViewModel;
-  meta?: string;
   statusText?: string;
   statusTone?: 'warning' | 'danger';
   actionLabel?: string;
@@ -76,7 +75,6 @@ const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
             >
               {{ description }}
             </span>
-            <span v-if="meta && !statusText" class="plugin-row__meta">{{ meta }}</span>
           </span>
         </button>
         <div v-if="actionLabel || $slots.actions" class="plugin-row__trailing" @click.stop>
@@ -169,26 +167,17 @@ const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 }
 
 .plugin-row__description {
-  display: -webkit-box;
+  display: block;
   overflow: hidden;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.plugin-row__ellipsis {
-  overflow: hidden;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.plugin-row__meta {
+.plugin-row__ellipsis {
   overflow: hidden;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -242,7 +231,7 @@ const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 
 .plugin-row--flat .plugin-row__main,
 .plugin-row--grid .plugin-row__main {
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 12px 0;
 }
@@ -254,16 +243,6 @@ const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 .plugin-row--flat .plugin-row__text,
 .plugin-row--grid .plugin-row__text {
   gap: 2px;
-}
-
-.plugin-row--flat .plugin-row__description,
-.plugin-row--grid .plugin-row__description {
-  display: block;
-  overflow: hidden;
-  color: var(--color-text-muted);
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .plugin-row--flat :deep(.plugin-actions) {

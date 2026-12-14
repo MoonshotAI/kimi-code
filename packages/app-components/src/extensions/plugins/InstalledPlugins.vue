@@ -5,7 +5,7 @@ import { Button, EmptyState, Icon } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import ExtensionSearchEmpty from '../ExtensionSearchEmpty.vue';
 import PluginSectionList from './PluginSectionList.vue';
-import { matchesPluginSearch, usePluginPresentation } from './pluginPresentation';
+import { matchesPluginSearch } from './pluginPresentation';
 import type { PluginRowAttention } from './usePluginRowStates';
 
 const props = withDefaults(defineProps<{
@@ -26,7 +26,6 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const { installedRows, installedGroups } = usePlugins({ locale });
-const { installedMeta } = usePluginPresentation();
 
 const sections = computed(() => [
   { key: 'custom', title: t('settings.plugins.custom'), rows: installedGroups.value.custom.filter((row) => matchesPluginSearch(row, props.search)) },
@@ -45,7 +44,6 @@ const searching = computed(() => props.search.trim() !== '');
       :layout="layout"
       :show-count="layout === 'flat'"
       :show-empty-custom="layout === 'flat' && !searching"
-      :meta-for="layout === 'flat' ? installedMeta : undefined"
       :attention-for="attentionFor"
       @details="emit('details', $event)"
     >

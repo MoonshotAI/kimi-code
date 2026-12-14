@@ -916,7 +916,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
   });
 
-  it('hides version numbers in details while keeping row versions and the update and uninstall actions', async () => {
+  it('shows updates through the row action without a meta line and hides version numbers in details', async () => {
     rowData.push(row('cloudbase', {
       catalogEntry: entry('cloudbase', 'CloudBase', { version: '2.0.0' }),
       installedPlugin: installed('cloudbase', 'marketplace', { version: '1.2.3' }),
@@ -927,7 +927,9 @@ describe('ExtensionsView', () => {
 
     clickButton('Installed');
     await settle();
-    expect(host.querySelector('.plugin-row__meta')?.textContent).toContain('Update 2.0.0 available');
+    expect(host.querySelector('.plugin-row__meta')).toBeNull();
+    expect(host.querySelector('.plugin-row .plugin-actions .ui-button')?.textContent).toContain('Update');
+    expect(host.querySelector('.plugin-row')?.textContent).not.toContain('2.0.0');
     clickButton('CloudBase');
     await settle();
 
@@ -945,6 +947,47 @@ describe('ExtensionsView', () => {
     host.querySelector<HTMLButtonElement>('.plugin-actions [aria-label="More actions"]')!.click();
     await settle();
     expect([...host.querySelectorAll('.plugin-actions__menu .ui-menu-item')].at(-1)?.textContent).toContain('Uninstall');
+  });
+
+  it('renders marketplace and installed rows with only name and description without publisher or capability meta', async () => {
+    const longDescription = 'A very long plugin description that should stay on a single line and truncate with an ellipsis instead of wrapping onto multiple lines';
+    rowData.push(
+      row('excel', {
+        catalogEntry: entry('excel', 'Excel'),
+        displayName: 'Excel',
+        shortDescription: longDescription,
+      }),
+      row('cloudflare', {
+        catalogEntry: entry('cloudflare', 'Cloudflare'),
+        installedPlugin: installed('cloudflare', 'marketplace', {
+          displayName: 'Cloudflare',
+          skillCount: 1,
+          mcpServerCount: 1,
+          enabledMcpServerCount: 1,
+        }),
+        official: false,
+        displayName: 'Cloudflare',
+        shortDescription: 'Network and app deployment platform',
+      }),
+    );
+    await mountPanel();
+
+    const marketRows = [...host.querySelectorAll<HTMLElement>('.plugin-row')];
+    expect(marketRows).toHaveLength(2);
+    expect(marketRows[0]?.querySelector('.plugin-row__meta')).toBeNull();
+    expect(marketRows[0]?.querySelector('.plugin-row__description')?.textContent).toBe(longDescription);
+    expect(marketRows[0]?.textContent).not.toContain('Kimi Code Official');
+    expect(marketRows[1]?.textContent).not.toContain('Community curated');
+    expect(marketRows[1]?.textContent).not.toContain('1 skill');
+    expect(marketRows[1]?.textContent).not.toContain('1 MCP');
+
+    clickButton('Installed');
+    await settle();
+    const installedRow = host.querySelector<HTMLElement>('.plugin-row')!;
+    expect(installedRow.querySelector('.plugin-row__meta')).toBeNull();
+    expect(installedRow.querySelector('.plugin-row__description')?.textContent).toBe('Network and app deployment platform');
+    expect(installedRow.textContent).not.toContain('1 skill');
+    expect(installedRow.textContent).not.toContain('1 MCP');
   });
 
   it('shows marketplace and custom groups without an other section', async () => {
