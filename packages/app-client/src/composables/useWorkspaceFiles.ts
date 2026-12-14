@@ -19,10 +19,10 @@ const IMAGE_BLOB_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 const imageBlobCache = new Map<string, { url: string; bytes: number }>();
 let imageBlobCacheBytes = 0;
 
-function sessionHostId(session: AppSession | undefined): string | undefined {
+function sessionHostId(session: AppSession | undefined, activeWorkspaceId: string | null): string | undefined {
   const wsStore = workspacesStore();
   if (session?.hostId !== undefined) return session.hostId;
-  const wsId = session === undefined ? wsStore.activeWorkspaceId : wsStore.workspaceIdForSession(session);
+  const wsId = session === undefined ? activeWorkspaceId : wsStore.workspaceIdForSession(session);
   return wsId ? wsStore.mergedWorkspaces.find((w) => w.id === wsId)?.hostId : undefined;
 }
 
@@ -303,7 +303,7 @@ export function useWorkspaceFiles() {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return null;
     const session = sessionsStore().sessions.find((s) => s.id === sid);
-    const hostId = sessionHostId(session);
+    const hostId = sessionHostId(session, activeWorkspaceId.value);
     const deviceApi = getDeviceApi(hostId);
     let path = /^file:/i.test(candidate) ? fileUrlPath(candidate) : candidate;
     if (path === null) return null;
