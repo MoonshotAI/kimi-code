@@ -4,8 +4,6 @@ import { DisposableStore, MutableDisposable, type IDisposable } from '#/_base/di
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { IProjectService } from '#/app/project/project';
 import { IProjectPersistence } from '#/app/project/projectPersistence';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IntervalTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -1291,11 +1289,3 @@ function samePrimaryByProject(
   const rightIds = Object.keys(right);
   return leftIds.length === rightIds.length && leftIds.every((id) => left[id] === right[id]);
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionIndex,
-  FileSessionIndex,
-  ScopeActivation.OnScopeCreated,
-  'sessionIndex',
-);

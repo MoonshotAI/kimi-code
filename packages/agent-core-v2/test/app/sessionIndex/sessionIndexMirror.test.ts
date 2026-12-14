@@ -2,42 +2,44 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import {
-  SESSION_COLLECTION,
-  SESSION_INDEX_MANIFEST,
-  SESSION_INDEX_SCHEMA_VERSION,
-} from '#/app/sessionIndex/sessionIndexModel';
-import {
-  drainSessionIndexMirror,
-  SessionIndexMirror,
+    drainSessionIndexMirror,
+    SessionIndexMirror,
 } from '#/app/sessionIndex/sessionIndexMirrorService';
 import {
-  drainQueryStoreDisposals,
-  SqliteQueryStore,
-} from '#/persistence/backends/sqlite/sqliteQueryStore';
+    SESSION_COLLECTION,
+    SESSION_INDEX_MANIFEST,
+    SESSION_INDEX_SCHEMA_VERSION,
+} from '#/app/sessionIndex/sessionIndexModel';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
+import {
+    drainQueryStoreDisposals,
+    SqliteQueryStore,
+} from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { DATABASE_SECTION } from '#/persistence/configSection';
 import { IQueryStore } from '#/persistence/interface/queryStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubConfigService } from '../config/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../telemetry/stubs';
-import { stubLog } from '../../_base/log/stubs';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => {
+    add(ISessionIndexMirror, SessionIndexMirror, ScopeActivation.OnDemand, 'sessionIndex');
+    add(IQueryStore, SqliteQueryStore, ScopeActivation.OnDemand, 'storage');
+  },
+};
 
 const WORKSPACE = 'wd_test';
 const GENERATION = 1;
@@ -60,21 +62,6 @@ describe('SessionIndexMirror', () => {
   let mirror: ISessionIndexMirror;
 
   beforeEach(async () => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      ISessionIndexMirror,
-      SessionIndexMirror,
-      ScopeActivation.OnDemand,
-      'sessionIndex',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      SqliteQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
     homeDir = await fsp.mkdtemp(join(os.tmpdir(), 'session-mirror-'));
   });
 
@@ -109,7 +96,7 @@ describe('SessionIndexMirror', () => {
       stubPair(ILogService, log),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: baseEnabled } })),
       stubPair(ITelemetryService, telemetry),
-    ]);
+    ], scopedTestServices);
     disposeHost = () => {
       host.dispose();
     };
@@ -166,7 +153,7 @@ describe('SessionIndexMirror', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], scopedTestServices);
     disposeHost = () => {
       host.dispose();
     };

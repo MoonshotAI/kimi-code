@@ -1954,6 +1954,7 @@ describe('IExternalHooksRunnerService integration', () => {
         promise: Promise.resolve({ tokensAfter: 0 } as unknown as CompactionResult),
         trigger: 'auto',
         tokenCount: 1,
+        startedAt: Date.now(),
       });
       await flushMicrotasks();
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
