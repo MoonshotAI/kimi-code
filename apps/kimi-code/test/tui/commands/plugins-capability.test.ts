@@ -13,7 +13,11 @@ import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonsh
 
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
 import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
-import { PluginStopProcessesConfirmComponent } from '#/tui/components/dialogs/plugins-selector';
+import {
+  PluginInstallTrustConfirmComponent,
+  PluginStopProcessesConfirmComponent,
+} from '#/tui/components/dialogs/plugins-selector';
+import * as pluginMembership from '#/utils/plugin-membership';
 import {
   capabilityIdForMarketplaceEntry,
   installedPluginForMarketplaceEntry,
@@ -224,6 +228,123 @@ describe('plugins command capability surface', () => {
     expect(installedPluginForMarketplaceEntry('demo', [custom], undefined, true)).toBeUndefined();
     expect(installedPluginForMarketplaceEntry('demo', [marketplace], undefined, true)).toBe(marketplace);
     expect(installedPluginForMarketplaceEntry('demo', [legacy], undefined, true)).toBe(legacy);
+  });
+
+  function marketplaceEntry(id = 'kimi-datasource', billing: unknown = 'paid') {
+    const official = id !== 'vercel';
+    return {
+      id,
+      displayName: official ? 'Kimi Datasource' : 'Vercel',
+      version: '1.0.0',
+      sha256sum: 'a'.repeat(64),
+      source: `https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/${id}/1.0.0/02abe5`,
+      distribution: { category: official ? ('official' as const) : ('third_party' as const) },
+      billing,
+    };
+  }
+
+  function stripOsc8(text: string): string {
+    return text.replaceAll(/\u001B]8;;[^\u0007]*\u0007/g, '');
+  }
+
+  it('asks Trust and install with only a credits note when a Code member installs an official paid plugin from TOS', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: true,
+    });
+    const { host, statuses, installPlugin, mountEditorReplacement } = fakeHost({});
+    installPlugin.mockResolvedValue({
+      id: 'kimi-datasource',
+      displayName: 'Kimi Datasource',
+      version: '1.0.0',
+      enabled: true,
+      state: 'ok',
+      skillCount: 0,
+      mcpServerCount: 0,
+      enabledMcpServerCount: 0,
+      hookCount: 0,
+      commandCount: 0,
+      hasErrors: false,
+      source: 'zip-url',
+      originalSource: marketplaceEntry().source,
+      origin: 'marketplace',
+      installedAt: '2026-01-01T00:00:00.000Z',
+    });
+    const { panel } = fakePanel();
+    const pending = installMarketplaceEntryFromPanel(host, panel, marketplaceEntry(), true);
+    await vi.waitFor(() => {
+      expect(mountEditorReplacement).toHaveBeenCalledOnce();
+    });
+    const picker = mountEditorReplacement.mock.calls[0]?.[0] as PluginInstallTrustConfirmComponent;
+    const text = picker.render(100).join('\n').replaceAll(/\u001B\[[0-9;]*m/g, '');
+    expect(text).toContain('Install plugin Kimi Datasource?');
+    expect(text).not.toContain('third-party');
+    expect(text).toContain('This plugin consumes membership credits based on usage.');
+    expect(text).toContain('Trust and install');
+
+    picker.handleInput('\u001B[B');
+    picker.handleInput('\r');
+    await pending;
+
+    expect(installPlugin).toHaveBeenCalledOnce();
+    expect(statuses).toContain('Note: This plugin consumes membership credits based on usage.');
+  });
+
+  it('keeps the third-party warning for third-party marketplace entries hosted on the same TOS bucket', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: true,
+    });
+    const { host, installPlugin, mountEditorReplacement } = fakeHost({});
+    const { panel } = fakePanel();
+    const pending = installMarketplaceEntryFromPanel(host, panel, marketplaceEntry('vercel'), true);
+    await vi.waitFor(() => {
+      expect(mountEditorReplacement).toHaveBeenCalledOnce();
+    });
+    const picker = mountEditorReplacement.mock.calls[0]?.[0] as PluginInstallTrustConfirmComponent;
+    const text = picker.render(100).join('\n').replaceAll(/\u001B\[[0-9;]*m/g, '');
+    expect(text).toContain('Install third-party plugin Vercel?');
+    expect(text).toContain('This is a third-party plugin that Kimi has not reviewed.');
+    expect(text).toContain('This plugin consumes membership credits based on usage.');
+
+    picker.handleInput('\u001B[B');
+    picker.handleInput('\r');
+    await pending;
+    expect(installPlugin).toHaveBeenCalledOnce();
+  });
+
+  it('blocks paid plugin install with a /login hint when signed out', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({ kind: 'signed-out' });
+    const { host, statuses, installPlugin } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, marketplaceEntry(), true);
+
+    expect(installPlugin).not.toHaveBeenCalled();
+    expect(statuses).toContain('Kimi Code membership required. Run /login to log in.');
+  });
+
+  it('blocks paid plugin install with the regional pricing link for Free and Go plans', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: false,
+    });
+    vi.spyOn(pluginMembership, 'pluginMembershipUpgradeUrl').mockReturnValue('https://www.kimi.com/code/#pricing');
+    const { host, statuses, installPlugin } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, marketplaceEntry(), true);
+
+    expect(installPlugin).not.toHaveBeenCalled();
+    expect(statuses.map(stripOsc8)).toContain(
+      'Kimi Code membership required. Upgrade: https://www.kimi.com/code/#pricing',
+    );
+  });
+
+  it('installs free official plugins directly without probing membership or warning about third-party code', async () => {
+    const probe = vi.spyOn(pluginMembership, 'probePluginInstallMembership');
+    const { host, installPlugin, mountEditorReplacement } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, marketplaceEntry('kimi-word', 'free'), true);
+
+    expect(probe).not.toHaveBeenCalled();
+    expect(mountEditorReplacement).not.toHaveBeenCalled();
+    expect(installPlugin).toHaveBeenCalledOnce();
   });
 
   it('refreshes plugin slash commands after marketplace availability reloads', async () => {

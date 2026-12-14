@@ -240,6 +240,28 @@ describe('plugins selector dialogs', () => {
     })).toBe('third-party');
   });
 
+  it('labels marketplace plugins hosted on the official TOS bucket by catalog tier', () => {
+    const tosPlugin = (id: string) => ({
+      id,
+      displayName: id,
+      enabled: true,
+      state: 'ok' as const,
+      skillCount: 0,
+      mcpServerCount: 0,
+      enabledMcpServerCount: 0,
+      hookCount: 0,
+      commandCount: 0,
+      hasErrors: false,
+      source: 'zip-url' as const,
+      origin: 'marketplace' as const,
+      originalSource: `https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/${id}/1.0.0/02abe5`,
+    });
+    expect(isOfficialPluginInstall(tosPlugin('kimi-datasource'))).toBe(true);
+    expect(pluginTrustLabel(tosPlugin('kimi-datasource'), 'official')).toBe('official');
+    expect(pluginTrustLabel(tosPlugin('vercel'), 'curated')).toBe('curated');
+    expect(isOfficialPluginSource('https://example.test/plugins/kimi-datasource/1.0.0/02abe5')).toBe(false);
+  });
+
   it('trusts the .ai Kimi plugin hosts with the same path rules', () => {
     const labelFor = (originalSource: string) =>
       pluginTrustLabel({

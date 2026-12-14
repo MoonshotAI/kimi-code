@@ -216,19 +216,39 @@ export type PluginInstallTrustConfirmResult =
 
 export interface PluginInstallTrustConfirmOptions {
   readonly label: string;
+  readonly official?: boolean;
+  readonly consumesMembershipCredits?: boolean;
   readonly onDone: (result: PluginInstallTrustConfirmResult) => void;
 }
 
+const THIRD_PARTY_PLUGIN_TRUST_NOTICE =
+  '⚠️ This is a third-party plugin that Kimi has not reviewed. It can bundle MCP servers, ' +
+  'skills, or files that run code and access your workspace. Install it only if you ' +
+  'trust the source.';
+
+const MEMBERSHIP_CREDITS_INSTALL_NOTICE = 'This plugin consumes membership credits based on usage.';
+
 export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
   constructor(opts: PluginInstallTrustConfirmOptions) {
+    const official = opts.official === true;
+    const consumesCredits = opts.consumesMembershipCredits === true;
+    const notice = !consumesCredits
+      ? THIRD_PARTY_PLUGIN_TRUST_NOTICE
+      : official
+        ? MEMBERSHIP_CREDITS_INSTALL_NOTICE
+        : {
+            lines: [
+              { text: THIRD_PARTY_PLUGIN_TRUST_NOTICE, tone: 'warning' as const },
+              { text: MEMBERSHIP_CREDITS_INSTALL_NOTICE, tone: 'warning' as const },
+            ],
+          };
     super({
-      title: `Install third-party plugin ${opts.label}?`,
+      title: official
+        ? `Install plugin ${opts.label}?`
+        : `Install third-party plugin ${opts.label}?`,
       hint: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
       formatHint: mutedHintLine,
-      notice:
-        '⚠️ This is a third-party plugin that Kimi has not reviewed. It can bundle MCP servers, ' +
-        'skills, or files that run code and access your workspace. Install it only if you ' +
-        'trust the source.',
+      notice,
       noticeTone: 'warning',
       options: [
         {
@@ -239,8 +259,10 @@ export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
         {
           value: INSTALL_TRUST_TRUST,
           label: 'Trust and install',
-          tone: 'danger',
-          description: 'Install this third-party plugin anyway.',
+          tone: official ? undefined : 'danger',
+          description: official
+            ? 'Install this plugin.'
+            : 'Install this third-party plugin anyway.',
         },
       ],
       onSelect: (value) => {
@@ -277,7 +299,10 @@ export class PluginStopProcessesConfirmComponent extends ChoicePickerComponent {
   }
 }
 
-function overviewPluginDescription(plugin: PluginSummary): string {
+function overviewPluginDescription(
+  plugin: PluginSummary,
+  catalogTier?: 'official' | 'curated' | 'third-party',
+): string {
   const state = plugin.state === 'ok' ? '' : ` · state ${plugin.state}`;
   const skills = `${plugin.skillCount} skill${plugin.skillCount === 1 ? '' : 's'}`;
   const mcp =
@@ -286,7 +311,7 @@ function overviewPluginDescription(plugin: PluginSummary): string {
       : '';
   const diagnostics = plugin.hasErrors ? ' · diagnostics available' : '';
   const source = ` · ${formatPluginSourceLabel(plugin)}`;
-  const trust = ` · ${pluginTrustLabel(plugin)}`;
+  const trust = ` · ${pluginTrustLabel(plugin, catalogTier)}`;
   return `id ${plugin.id} · ${skills}${mcp}${source}${trust}${state}${diagnostics}`;
 }
 
@@ -729,16 +754,20 @@ export class PluginsPanelComponent extends Container implements Focusable {
     return ` Tab switch · ↑↓ navigate · Space toggle · D remove · M MCP · ${enter} · I details · R reload · Esc cancel`;
   }
 
+  private installedMarketplaceEntry(plugin: PluginSummary): PluginMarketplaceEntry | undefined {
+    if (plugin.managed === true || this.market.status !== 'loaded' || !this.catalogIsDefault) {
+      return undefined;
+    }
+    return this.marketplaceEntries.find(
+      (candidate) => this.installedPluginForEntry(candidate)?.id === plugin.id,
+    );
+  }
+
   private installedUpdateStatus(
     plugin: PluginSummary,
   ): { entry: PluginMarketplaceEntry; local: string; latest: string } | undefined {
-    if (plugin.managed === true) return undefined;
-    if (this.market.status !== 'loaded') return undefined;
-    const entries = this.marketplaceEntries.filter((entry) => !marketplaceEntryIsCloudOnly(entry));
-    const entry = entries.find(
-      (candidate) => this.installedPluginForEntry(candidate)?.id === plugin.id,
-    );
-    if (entry === undefined) return undefined;
+    const entry = this.installedMarketplaceEntry(plugin);
+    if (entry === undefined || marketplaceEntryIsCloudOnly(entry)) return undefined;
     const status = computeUpdateStatus(entry.version, plugin.version, true);
     return status.kind === 'update' ? { entry, local: status.local, latest: status.latest } : undefined;
   }
@@ -750,6 +779,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
     const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
     const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
     const status = pluginStatus(plugin);
+    const catalogEntry = this.installedMarketplaceEntry(plugin);
     const update = this.installedUpdateStatus(plugin);
     let line = prefix + labelStyle(plugin.displayName);
     if (status !== undefined) {
@@ -764,7 +794,10 @@ export class PluginsPanelComponent extends Container implements Focusable {
     }
     const descWidth = Math.max(1, width - 4);
     const out = [line];
-    for (const descLine of wrapOverviewDescription(overviewPluginDescription(plugin), descWidth)) {
+    for (const descLine of wrapOverviewDescription(
+      overviewPluginDescription(plugin, catalogEntry?.tier),
+      descWidth,
+    )) {
       out.push(mutedHintLine(`    ${descLine}`, colors));
     }
     return out;

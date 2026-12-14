@@ -13805,7 +13805,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).toContain('Note: This plugin consumes your quota.');
+      expect(transcript).toContain('Note: This plugin consumes membership credits based on usage.');
     });
   });
 
@@ -13842,7 +13842,7 @@ capabilities = ["image_in", "video_in"]
       expect(transcript).toContain('Installed Kimi Datasource');
     });
     expect(stripSgr(renderTranscript(driver))).not.toContain(
-      'Note: This plugin consumes your quota.',
+      'Note: This plugin consumes membership credits based on usage.',
     );
   });
 
@@ -13916,7 +13916,7 @@ capabilities = ["image_in", "video_in"]
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Installed Demo');
       expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).not.toContain('Note: This plugin consumes your quota.');
+      expect(transcript).not.toContain('Note: This plugin consumes membership credits based on usage.');
     });
     await vi.waitFor(() => {
       expect(driver.state.editorContainer.children[0]).toBe(driver.state.editor);
@@ -14097,11 +14097,14 @@ capabilities = ["image_in", "video_in"]
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
 
-  it('installs default marketplace entries through plain install', async () => {
+  it('installs default marketplace entries after confirming membership credits', async () => {
     const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-account');
     const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
+    const cachedToken = vi
+      .spyOn(KimiOAuthToolkit.prototype, 'ensureFresh')
+      .mockResolvedValue('managed-token');
     const services = kimiServices();
     const earlierCatalogRequests = services.requests('plugin-marketplace').length;
     services.pluginMarketplace({
@@ -14112,9 +14115,11 @@ capabilities = ["image_in", "video_in"]
           sha256sum: 'a'.repeat(64),
           platforms: ['macos', 'windows', 'linux'],
           distribution: { category: 'official' },
+          billing: 'paid',
           displayName: 'Kimi Datasource',
           description: 'Datasource plugin',
-          source: 'https://code.kimi.com/kimi-code/plugins/official/kimi-datasource.zip',
+          source:
+            'https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/kimi-datasource/3.5.1/02abe5',
         },
       ],
     });
@@ -14135,6 +14140,19 @@ capabilities = ["image_in", "video_in"]
       panel.handleInput('\r');
 
       await vi.waitFor(() => {
+        expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
+          PluginInstallTrustConfirmComponent,
+        );
+      });
+      const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
+      const dialogText = stripSgr(confirm.render(100).join('\n'));
+      expect(dialogText).toContain('Install plugin Kimi Datasource?');
+      expect(dialogText).not.toContain('third-party');
+      expect(dialogText).toContain('This plugin consumes membership credits based on usage.');
+      confirm.handleInput('\u001B[B');
+      confirm.handleInput('\r');
+
+      await vi.waitFor(() => {
         expect(session.installPlugin).toHaveBeenCalledWith({
           marketplaceId: 'kimi-datasource',
           expectedVersion: '1.0.0',
@@ -14150,6 +14168,7 @@ capabilities = ["image_in", "video_in"]
         expect(request.authorization).toBe('Bearer managed-token');
       }
     } finally {
+      cachedToken.mockRestore();
       tokenProvider.mockRestore();
     }
   });
