@@ -128,7 +128,7 @@ async function onMenuSelect(entry: AppSkillEntry, key: string): Promise<void> {
   }
   if (key === 'copy-path') {
     const ok = await copyTextToClipboard(entry.path);
-    if (ok) toast({ mode: 'replace', title: t('filePreview.copied'), duration: 2_000 });
+    if (ok) toast({ layout: 'bar', mode: 'replace', title: t('filePreview.copied'), duration: 2_000 });
   }
 }
 

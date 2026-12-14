@@ -434,6 +434,7 @@ async function onSkillDelete(entry: AppSkillEntry): Promise<void> {
   if (ok) {
     trackSkillManageAction(entry.scope, 'delete');
     toast({
+      layout: 'bar',
       mode: 'replace',
       variant: 'success',
       title: t('extensions.deleteSucceeded'),
@@ -479,6 +480,7 @@ async function onMcpDelete(entry: AppMcpEntry): Promise<void> {
     }
     trackMcpManageAction(entry.scope, 'delete');
     toast({
+      layout: 'bar',
       mode: 'replace',
       variant: 'success',
       title: t('extensions.deleteSucceeded'),
@@ -505,6 +507,7 @@ async function onMcpSaved(mode: 'create' | 'update'): Promise<void> {
   }
   await mcp.refresh(mcpProjectId.value);
   toast({
+    layout: 'bar',
     mode: 'replace',
     variant: 'success',
     title: t('extensions.mcp.saved'),
@@ -524,6 +527,7 @@ function onPluginAdded(): void {
   clearDetails();
   if (topTab.value !== 'installed') selectTopTab('installed');
   toast({
+    layout: 'bar',
     mode: 'replace',
     variant: 'success',
     title: t('extensions.installSucceeded'),

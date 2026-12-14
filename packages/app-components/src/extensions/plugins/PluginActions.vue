@@ -226,6 +226,7 @@ async function checkUpdates(): Promise<void> {
     const current = rows.value.find((item) => item.id === props.row.id);
     const version = current?.updateAvailable ? current.catalogEntry?.version : undefined;
     toast({
+      layout: 'bar',
       mode: 'replace',
       title: version !== undefined
         ? t('extensions.updateAvailableToast', { version })
