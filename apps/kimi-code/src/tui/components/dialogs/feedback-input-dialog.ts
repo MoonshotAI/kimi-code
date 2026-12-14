@@ -52,9 +52,9 @@ const SUBTITLE_EMPTY = 'Feedback cannot be empty.';
 const CONTACT_LABEL = 'Contact (optional)';
 const CONTACT_PLACEHOLDER = 'you@example.com';
 const CONTACT_INVALID = 'Please enter a valid email address.';
-const FOOTER_PRIMARY = 'Enter submit · Tab switch field';
+const FOOTER_CONTENT_PRIMARY = 'Enter next · Tab switch field';
+const FOOTER_CONTACT_PRIMARY = 'Enter submit · Tab switch field';
 const FOOTER_SECONDARY = 'Shift-Enter/Ctrl-J newline · Esc cancel';
-const FOOTER = `${FOOTER_PRIMARY} · ${FOOTER_SECONDARY}`;
 const MIN_FIELD_LINES = 3;
 
 class FeedbackField extends Editor {
@@ -84,7 +84,7 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
     this.onDone = onDone;
     this.input = new FeedbackField(tui, createEditorTheme(), { paddingX: 1 });
     this.input.onSubmit = (value) => {
-      this.submit(value, true);
+      this.advanceToContact(value);
     };
     this.input.onChange = () => {
       this.emptyHinted = false;
@@ -95,7 +95,7 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
       placeholderStyle: (text) => currentTheme.fg('textMuted', text),
     });
     this.contactInput.onSubmit = () => {
-      this.submit(this.input.getExpandedText(), false);
+      this.submit(this.input.getExpandedText());
     };
   }
 
@@ -164,11 +164,14 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
 
     const rule = currentTheme.fg('primary', '─'.repeat(safeWidth));
     const title = truncateToWidth(currentTheme.boldFg('primary', ` ${TITLE}`), safeWidth);
+    const footerPrimary =
+      this.activeField === 'contact' ? FOOTER_CONTACT_PRIMARY : FOOTER_CONTENT_PRIMARY;
+    const footer = `${footerPrimary} · ${FOOTER_SECONDARY}`;
     const hintLines =
-      visibleWidth(` ${FOOTER}`) <= safeWidth
-        ? [truncateToWidth(currentTheme.fg('textMuted', ` ${FOOTER}`), safeWidth)]
+      visibleWidth(` ${footer}`) <= safeWidth
+        ? [truncateToWidth(currentTheme.fg('textMuted', ` ${footer}`), safeWidth)]
         : [
-            truncateToWidth(currentTheme.fg('textMuted', ` ${FOOTER_PRIMARY}`), safeWidth),
+            truncateToWidth(currentTheme.fg('textMuted', ` ${footerPrimary}`), safeWidth),
             truncateToWidth(currentTheme.fg('textMuted', ` ${FOOTER_SECONDARY}`), safeWidth),
           ];
     const subtitleText = this.emptyHinted ? SUBTITLE_EMPTY : SUBTITLE_DEFAULT;
@@ -396,7 +399,20 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
       : currentTheme.fg('text', truncateToWidth(value, width, '…'));
   }
 
-  private submit(value: string, editorCleared: boolean): void {
+  private advanceToContact(value: string): void {
+    if (this.done) return;
+    this.input.setText(value);
+    if (value.trim().length === 0) {
+      this.emptyHinted = true;
+      this.activeField = 'content';
+      return;
+    }
+    const parsedContact = parseFeedbackContact(this.contactInput.getValue());
+    this.contactError = parsedContact.ok ? undefined : CONTACT_INVALID;
+    this.activeField = 'contact';
+  }
+
+  private submit(value: string): void {
     if (this.done) return;
     const trimmed = value.trim();
     if (trimmed.length === 0) {
@@ -406,9 +422,6 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
     }
     const parsedContact = parseFeedbackContact(this.contactInput.getValue());
     if (!parsedContact.ok) {
-      if (editorCleared) {
-        this.input.setText(value);
-      }
       this.contactError = CONTACT_INVALID;
       this.activeField = 'contact';
       return;

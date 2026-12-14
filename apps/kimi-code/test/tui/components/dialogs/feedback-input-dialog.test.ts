@@ -94,7 +94,7 @@ describe('FeedbackInputDialogComponent', () => {
     expect(plain.some((line) => line.startsWith('╭'))).toBe(false);
     expect(plain.join('\n')).toContain('Send feedback to Kimi Code');
     expect(plain.join('\n')).toContain("Tell us what's working or what's not.");
-    expect(plain.join('\n')).toContain('Enter submit');
+    expect(plain.join('\n')).toContain('Enter next');
     expect(plain.join('\n')).toContain('Shift-Enter/Ctrl-J newline');
     expect(plain.join('\n')).toContain('Esc cancel');
   });
@@ -119,11 +119,18 @@ describe('FeedbackInputDialogComponent', () => {
     }
   });
 
-  it('typing then pressing Enter submits the trimmed value', () => {
+  it('advances from feedback to contact on Enter and submits from contact', () => {
     const { dialog, collected } = makeDialog();
     for (const ch of 'hello world ') {
       dialog.handleInput(ch);
     }
+    submit(dialog);
+    expect(collected).toEqual([]);
+    const contactRender = strip(dialog.render(80).join('\n'));
+    expect(contactRender).toContain('hello world');
+    expect(contactRender).toContain('Enter submit');
+    expect(contactRender).not.toContain('Enter next');
+
     submit(dialog);
     expect(collected).toEqual([{ kind: 'ok', value: 'hello world' }]);
   });
@@ -152,6 +159,7 @@ describe('FeedbackInputDialogComponent', () => {
     expect(text).not.toContain('> First line');
 
     submit(dialog);
+    submit(dialog);
     expect(collected).toEqual([{ kind: 'ok', value: 'First line\nSecond line' }]);
   });
 
@@ -161,6 +169,7 @@ describe('FeedbackInputDialogComponent', () => {
     dialog.handleInput(`${ESC}[74;69u`);
     dialog.handleInput(`${ESC}[74;69:3u`);
     for (const ch of 'second') dialog.handleInput(ch);
+    submit(dialog);
     submit(dialog);
     expect(collected).toEqual([{ kind: 'ok', value: 'first\nsecond' }]);
   });
@@ -181,12 +190,14 @@ describe('FeedbackInputDialogComponent', () => {
     dialog.handleInput('!');
 
     submit(dialog);
+    submit(dialog);
     expect(collected).toEqual([{ kind: 'ok', value: 'first!\nsecond' }]);
   });
 
   it('preserves newlines in bracketed paste', () => {
     const { dialog, collected } = makeDialog();
     dialog.handleInput(`${ESC}[200~First\r\nSecond\nThird${ESC}[201~`);
+    submit(dialog);
     submit(dialog);
 
     expect(collected).toEqual([{ kind: 'ok', value: 'First\nSecond\nThird' }]);
@@ -199,6 +210,7 @@ describe('FeedbackInputDialogComponent', () => {
     dialog.handleInput('there');
     dialog.handleInput(String.fromCodePoint(31));
     submit(dialog);
+    submit(dialog);
 
     expect(collected).toEqual([{ kind: 'ok', value: 'hello' }]);
   });
@@ -210,6 +222,7 @@ describe('FeedbackInputDialogComponent', () => {
     const text = strip(dialog.render(60).join('\n'));
     expect(text).toContain('[paste #1 +15 lines]');
 
+    submit(dialog);
     submit(dialog);
     expect(collected).toEqual([
       { kind: 'ok', value: Array.from({ length: 15 }, (_, i) => `line ${i + 1}`).join('\n') },
@@ -354,6 +367,7 @@ describe('FeedbackInputDialogComponent', () => {
     ).toEqual({ handled: true, focus: true, render: true });
     dialog.handleInput('?');
 
+    submit(dialog);
     submit(dialog);
     expect(collected).toEqual([
       {
