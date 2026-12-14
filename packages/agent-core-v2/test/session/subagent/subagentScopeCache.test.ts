@@ -104,7 +104,8 @@ import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
-import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { ScopedAppendLogStore } from '../scopedAppendLogStore';
+import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
 
 import { AgentEnvironmentService, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
@@ -173,53 +174,11 @@ const pluginServiceStub = {
   enabledHooks: async () => [],
 } as unknown as IPluginService;
 
-function recordingAppendLog(initial: readonly WireRecord[] = []): {
-  readonly appended: WireRecord[];
-  readonly store: IAppendLogStore;
-  readonly flushAll: ReturnType<typeof vi.fn>;
-  readonly flushLog: ReturnType<typeof vi.fn>;
-  rewritten?: readonly WireRecord[];
-} {
-  const records = [...initial];
-  const appended: WireRecord[] = [];
-  const state: { rewritten?: readonly WireRecord[] } = {};
-  const store: IAppendLogStore = {
-    _serviceBrand: undefined,
-    onDidWrite: Event.None as IAppendLogStore['onDidWrite'],
-    append: <R>(_scope: string, _key: string, record: R) => {
-      const persisted = record as unknown as WireRecord;
-      records.push(persisted);
-      appended.push(persisted);
-    },
-    read: async function* <R>(): AsyncIterable<R> {
-      for (const record of records) {
-        yield record as R;
-      }
-    },
-    rewrite: <R>(_scope: string, _key: string, next: readonly R[]) => {
-      const persisted = next as readonly WireRecord[];
-      state.rewritten = persisted;
-      records.splice(0, records.length, ...persisted);
-      return Promise.resolve();
-    },
-    flush: vi.fn(() => Promise.resolve()),
-    flushLog: vi.fn((_scope: string, _key: string) => Promise.resolve()),
-    close: () => Promise.resolve(),
-    acquire: () => ({ dispose: () => {} }),
-    drainRetirements: () => Promise.resolve(),
-    externallyModified: () => false,
-    bindWriteGuard: () => ({ dispose: () => undefined }),
-  };
-  return {
-    appended,
-    get rewritten() {
-      return state.rewritten;
-    },
-    store,
-    flushAll: store.flush as ReturnType<typeof vi.fn>,
-    flushLog: store.flushLog as ReturnType<typeof vi.fn>,
-  };
+function recordingAppendLog() {
+  const store = new ScopedAppendLogStore();
+  return { store, flushAll: vi.spyOn(store, 'flush'), flushLog: vi.spyOn(store, 'flushLog') };
 }
+
 function scopeCacheTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentEnvironmentService, AgentEnvironmentService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
   add(IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');

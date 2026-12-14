@@ -231,6 +231,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: List every E2E case, where it runs and what it guards
         continue-on-error: true
+        env:
+          E2E_RUN_MACOS: ${{ needs.gate.outputs.macos }}
         run: node scripts/e2e-catalog.mjs --out "${{ runner.temp }}/e2e-catalog/catalog.json"
       - uses: actions/upload-artifact@v7
         with:
