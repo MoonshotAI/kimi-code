@@ -52,10 +52,13 @@ describe('fileLaunch', () => {
       'C:\\work\\notes\\Q&A.md',
       'C:\\work\\notes\\50%off%.txt',
       'C:\\some dir\\sub\\Q&A.md',
-    ])('opens %s directly through explorer.exe without cmd.exe', (target) => {
+      'C:\\work\\notes\\a,b.md',
+      'C:\\work,a\\notes\\plain.md',
+    ])('opens %s directly through explorer.exe with verbatim quoting', (target) => {
       expect(openFileCommandFor(target, undefined, {}, 'win32')).toEqual({
         command: 'explorer.exe',
-        args: [target],
+        args: [`"${target}"`],
+        windowsVerbatimArguments: true,
       });
     });
   });

@@ -31,7 +31,11 @@ export function openFileCommandFor(
     case 'darwin':
       return { command: 'open', args: [absolutePath] };
     case 'win32':
-      return { command: 'explorer.exe', args: [absolutePath] };
+      return {
+        command: 'explorer.exe',
+        args: [`"${absolutePath}"`],
+        windowsVerbatimArguments: true,
+      };
     default:
       return { command: 'xdg-open', args: [absolutePath] };
   }
