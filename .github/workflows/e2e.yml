@@ -111,7 +111,11 @@ on:
   workflow_dispatch:
     inputs:
       notify:
-        description: Post to Feishu if any job does not pass, as the nightly run does
+        description: Run the nightly checks and post failures to Feishu (select macos separately)
+        type: boolean
+        default: false
+      notify_dry_run:
+        description: With notify enabled, print the failure card in the job log without sending it to Feishu
         type: boolean
         default: false
       notify_run_id:
@@ -1204,9 +1208,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-          FEISHU_E2E_WEBHOOK: ${{ secrets.FEISHU_E2E_WEBHOOK }}
-          FEISHU_E2E_SECRET: ${{ secrets.FEISHU_E2E_SECRET }}
-          FEISHU_E2E_TRIAGE_USER: ${{ secrets.FEISHU_E2E_TRIAGE_USER }}
+          FEISHU_E2E_WEBHOOK: ${{ !inputs.notify_dry_run && secrets.FEISHU_E2E_WEBHOOK || '' }}
+          FEISHU_E2E_SECRET: ${{ !inputs.notify_dry_run && secrets.FEISHU_E2E_SECRET || '' }}
+          FEISHU_E2E_TRIAGE_USER: ${{ !inputs.notify_dry_run && secrets.FEISHU_E2E_TRIAGE_USER || '' }}
+          NOTIFY_DRY_RUN: ${{ inputs.notify_dry_run }}
           NOTIFY_RUN_ID: ${{ inputs.notify_run_id }}
           RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
           METRICS_DOWNLOAD: ${{ steps.metrics.outcome }}
@@ -1216,6 +1221,7 @@ jobs:
           if [[ "$RESULTS_DOWNLOAD" != success ]]; then args+=(--results-download-failed); fi
           if [[ "$METRICS_DOWNLOAD" != success ]]; then args+=(--metrics-download-failed); fi
           if [[ -n "$NOTIFY_RUN_ID" ]]; then args+=(--run-id "$NOTIFY_RUN_ID" --rehearsal); fi
+          if [[ "$NOTIFY_DRY_RUN" == true ]]; then args+=(--dry-run); fi
           node scripts/e2e-nightly-notify.mjs "${args[@]}"
       - name: Keep tonight's record for the next nights to compare against
         if: ${{ !cancelled() && github.event_name == 'schedule' }}
