@@ -95,7 +95,7 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 	inDocumentFrame(document[textSweepSymbol], () =>
 		inPass(() => {
 			if (pollLeaves) poll(root);
-			placeElement(root, 0, 0, columns, rows);
+			placeOrForget(root, 0, 0, columns, rows);
 		}),
 	);
 }
@@ -378,6 +378,24 @@ function clearLayout(element: Element): void {
 	node.rect = EMPTY_RECT;
 	node.flowWidth = -1;
 	for (const child of node.children) clearLayout(child);
+}
+
+function placeOrForget(element: Element, x: number, y: number, width: number, height: number): void {
+	try {
+		placeElement(element, x, y, width, height);
+	} catch (error) {
+		forgetLayout(element);
+		invalidateLayout(element);
+		throw error;
+	}
+}
+
+function forgetLayout(element: Element): void {
+	const node = element[layoutSymbol];
+	node.dirty = true;
+	node.firstDirtyChild = 0;
+	node.flowWidth = -1;
+	for (const child of node.children) forgetLayout(child);
 }
 
 /**

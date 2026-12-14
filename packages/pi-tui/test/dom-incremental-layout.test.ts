@@ -57,6 +57,19 @@ class LiveCanvas extends TextCanvas {
 	static override readonly reportsLayoutChanges = false;
 }
 
+class FailingCanvas extends TextCanvas {
+	failingStep: "measure" | "layout" | undefined = undefined;
+
+	protected override measureHeight(width: number): number {
+		if (this.failingStep === "measure") throw new Error("measure failed");
+		return super.measureHeight(width);
+	}
+
+	protected override beforeLayout(): void {
+		if (this.failingStep === "layout") throw new Error("layout failed");
+	}
+}
+
 function createDocument(columns: number, rows: number) {
 	const document = new TuiDocument({ requestRender: () => {} });
 	const render = () => {
@@ -418,6 +431,18 @@ describe("incremental layout", () => {
 				assert.deepStrictEqual(incremental, fresh.render(), label);
 				assert.deepStrictEqual(rectsOf(root), rectsOf(copy), label);
 			}
+		}
+	});
+
+	it("lays out on the next frame what a frame that threw partway left out", () => {
+		for (const step of ["measure", "layout"] as const) {
+			const { document, render } = createDocument(8, 4);
+			const failing = new FailingCanvas("middle");
+			failing.failingStep = step;
+			document.root.append(column(new TextCanvas("first"), failing, new TextCanvas("last")));
+			assert.throws(render, { message: `${step} failed` });
+			failing.failingStep = undefined;
+			assert.deepStrictEqual(render(), ["first", "middle", "last", ""], step);
 		}
 	});
 
