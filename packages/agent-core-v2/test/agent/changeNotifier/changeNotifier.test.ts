@@ -37,7 +37,7 @@ import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolic
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import type { WatchChange } from '#human/utils/watch';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import type { SkillCatalog } from '#/features/skill/catalog/types';
+import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import type { SecondaryModelConfig } from '#/session/subagent/configSection';
@@ -217,6 +217,7 @@ function createHarness(options: {
         list: async () => [],
         catalog: {
           getModelSkillListing: () => skillListing.value,
+          listInvocableSkills: () => skillsFromListing(skillListing.value),
         } as unknown as SkillCatalog,
       } satisfies ISessionSkillCatalog);
       reg.defineInstance(ISessionAgentProfileCatalog, {
@@ -402,6 +403,25 @@ function createHarness(options: {
 
 function agentsMdPrompt(path: string, content: string): string {
   return `intro\n\n<!-- From: ${path} -->\n${content}\n\noutro`;
+}
+
+function skillsFromListing(listing: string): SkillDefinition[] {
+  const skills: SkillDefinition[] = [];
+  for (const line of listing.split('\n')) {
+    const match = /^- ([^:]+): (.*)$/.exec(line);
+    if (match === null) continue;
+    const name = match[1]!;
+    skills.push({
+      name,
+      description: match[2]!,
+      path: `/skills/${name}/SKILL.md`,
+      dir: `/skills/${name}`,
+      content: '',
+      metadata: {},
+      source: 'user',
+    });
+  }
+  return skills;
 }
 
 async function flushWatch(): Promise<void> {
@@ -1002,6 +1022,51 @@ describe('skills_change reminder', () => {
     await h.beginStep();
     expect(h.reminders).toHaveLength(2);
     expect(h.reminders[1]?.variant).toBe('skills_change');
+    expect(h.reminders[1]?.content).toContain('The available skills changed since the last listing:');
+    expect(h.reminders[1]?.content).toContain('Removed:\n- skill-b');
+    expect(h.reminders[1]?.content).not.toContain('skill-a');
+  });
+
+  it('delivers only added, updated, and removed entries on subsequent changes', async () => {
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = LISTING_AB;
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
+
+    h.skillListing.value = 'DISREGARD any earlier skill listings. Current available skills:\n- skill-a: does A v2\n- skill-c: does C';
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(2);
+    const delta = h.reminders[1]!.content;
+    expect(delta).toContain('Updated:\n- skill-a: does A v2');
+    expect(delta).toContain('Added:\n- skill-c: does C');
+    expect(delta).toContain('Removed:\n- skill-b');
+    expect(delta).not.toContain('does A\n');
+
+    h.skillListing.value = '';
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(3);
+    expect(h.reminders[2]?.content).toContain('No skills are currently available.');
+  });
+
+  it('stays silent when only skill roots change after a reminder snapshot exists', async () => {
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = LISTING_AB;
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
+
+    h.skillListing.value = `${LISTING_AB}\n### Skill roots\n- \`/work/extra/.agents/skills\``;
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
   });
 
   it('continues delivering skill reminders while the Skill tool is disabled', async () => {
@@ -1027,7 +1092,7 @@ describe('skills_change reminder', () => {
     h.skillListing.value = LISTING_A;
     await h.beginStep();
     expect(h.reminders).toHaveLength(2);
-    expect(h.reminders[1]?.content).toContain('skill-a');
+    expect(h.reminders[1]?.content).toContain('Removed:\n- skill-b');
   });
 
   it('delivers skill reminders independently of the binding tool policy', async () => {
@@ -1082,7 +1147,7 @@ describe('skills_change reminder', () => {
     await h.beginStep();
     expect(h.reminders).toHaveLength(2);
     expect(h.reminders[1]?.variant).toBe('skills_change');
-    expect(h.reminders[1]?.content).not.toContain('skill-b');
+    expect(h.reminders[1]?.content).toContain('Removed:\n- skill-b');
   });
 
   it('checks again at the next step after an undo rolls back the reminded turn', async () => {

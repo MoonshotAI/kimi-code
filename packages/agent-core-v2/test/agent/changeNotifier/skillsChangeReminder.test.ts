@@ -86,6 +86,24 @@ describe('skills_change reminder delivery', () => {
     const thirdRequest = model().requests()[2]!.texts('user').join('\n');
     expect(thirdRequest.match(/The skill catalog changed/g)).toHaveLength(1);
     expect(thirdRequest).toContain('- beta: Does beta');
+
+    catalog = catalogWith('alpha', 'gamma');
+    change.fire('user');
+    model().script(say('fourth'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'delta please' }] });
+    await ctx.untilTurnEnd();
+
+    expect(model().requests()).toHaveLength(4);
+    const reminders = ctx.contextData().history.filter(
+      (message) => message.origin?.kind === 'injection' && message.origin.variant === 'skills_change',
+    );
+    expect(reminders).toHaveLength(2);
+    const deltaText = reminders[1]!.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+    expect(deltaText).toContain('- gamma: Does gamma');
+    expect(deltaText).toContain('beta');
+    expect(deltaText).not.toContain('Does alpha');
+    expect(deltaText).not.toContain('Does beta');
+    expect(deltaText.length).toBeLessThan(400);
     model().verify();
   });
 });

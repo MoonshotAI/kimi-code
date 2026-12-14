@@ -27,6 +27,8 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+import { formatModelSkill } from '#/features/skill/catalog/registry';
+import type { SkillCatalog } from '#/features/skill/catalog/types';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -75,6 +77,7 @@ interface AgentsMdChanges {
 interface SkillsChangeDisclosure {
   readonly kind: 'skills_change';
   readonly hash: string;
+  readonly skills?: Readonly<Record<string, string>>;
 }
 
 interface ProjectPrimaryChange {
@@ -255,20 +258,23 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       if (profileData.profileName === undefined) return undefined;
       await this.skillCatalog.ready;
       if (this.muted) return undefined;
-      const listing = this.skillCatalog.catalog.getModelSkillListing();
+      const catalog = this.skillCatalog.catalog;
+      const listing = catalog.getModelSkillListing();
       const hash = hashText(listing);
-      const baselineHash =
-        context.lastDisclosure?.kind === SKILLS_CHANGE_VARIANT
-          ? context.lastDisclosure.hash
-          : this.snapshot.skillsHash;
+      const previous =
+        context.lastDisclosure?.kind === SKILLS_CHANGE_VARIANT ? context.lastDisclosure : undefined;
+      const baselineHash = previous?.hash ?? this.snapshot.skillsHash;
       if (baselineHash === hash) return undefined;
+      const skills = modelSkillEntries(catalog);
+      const disclosure: SkillsChangeDisclosure = { kind: SKILLS_CHANGE_VARIANT, hash, skills };
+      if (previous?.skills !== undefined) {
+        const delta = skillsChangeDeltaText(previous.skills, skills);
+        return delta === undefined ? undefined : { content: delta, disclosure };
+      }
       if (baselineHash === undefined && promptCoversSkillListing(profileData.systemPrompt, listing)) {
         return undefined;
       }
-      return {
-        content: skillsChangeText(listing),
-        disclosure: { kind: SKILLS_CHANGE_VARIANT, hash },
-      };
+      return { content: skillsChangeText(listing), disclosure };
     } catch (error) {
       context.signal?.throwIfAborted();
       this.log.warn('skill change notification failed', { error });
@@ -598,6 +604,43 @@ function skillsChangeText(listing: string): string {
 function promptCoversSkillListing(systemPrompt: string, listing: string): boolean {
   if (listing === '') return !systemPrompt.includes(SKILL_LISTING_MARKER);
   return systemPrompt.includes(`${listing}\n\n`) || systemPrompt.endsWith(listing);
+}
+
+function modelSkillEntries(catalog: SkillCatalog): Record<string, string> {
+  const entries: Record<string, string> = {};
+  for (const skill of catalog.listInvocableSkills()) {
+    if (skill.metadata.isSubSkill === true) continue;
+    entries[skill.name] = formatModelSkill(skill).join('\n');
+  }
+  return entries;
+}
+
+function skillsChangeDeltaText(
+  previous: Readonly<Record<string, string>>,
+  current: Readonly<Record<string, string>>,
+): string | undefined {
+  const added: string[] = [];
+  const updated: string[] = [];
+  const removed: string[] = [];
+  for (const [name, block] of Object.entries(current)) {
+    const before = previous[name];
+    if (before === undefined) added.push(block);
+    else if (before !== block) updated.push(block);
+  }
+  for (const name of Object.keys(previous)) {
+    if (!Object.hasOwn(current, name)) removed.push(name);
+  }
+  if (added.length + updated.length + removed.length === 0) return undefined;
+  const sections = ['The available skills changed since the last listing:'];
+  if (added.length > 0) sections.push(`Added:\n${added.join('\n')}`);
+  if (updated.length > 0) sections.push(`Updated:\n${updated.join('\n')}`);
+  if (removed.length > 0) sections.push(`Removed:\n${removed.map((name) => `- ${name}`).join('\n')}`);
+  sections.push(
+    Object.keys(current).length === 0
+      ? 'No skills are currently available.'
+      : 'All other skills remain unchanged.',
+  );
+  return sections.join('\n\n');
 }
 
 function addedProfileLabel(profile: {
