@@ -21,6 +21,7 @@
 | `stop-hook-continuation-reaches-acp-editor` | ACP 编辑器能看到 Stop hook 拦下后续跑的那个回合 | 修 bug #5586（ACP 丢掉续跑的回合） | 同上 |
 | `subagent-runs-with-its-timeout-turned-off` | 配置把子 agent 超时设为 0（关闭）时，子 agent 跑到结束，不会一启动就超时 | #5582；守 #4868、#4943 | 契约：`timeout_ms = 0` 表示不超时。这里只守「配置从文件进到子 agent」的接线 |
 | `config-saved-by-windows-notepad-is-read` | 用 Windows 记事本存的 `config.toml`（开头有 UTF-8 字节顺序标记、CRLF 换行）照常读：第一行 `default_model` 也生效 | #3392 测了写回保留格式，这里补读取一侧；旅程 J1（`feature-map/journeys.json`） | 契约：回答的是第一行指定的模型。造景：场景选项 `configFile: { bom: true, lineEndings: 'crlf' }`，`configure()` 写回时同样处理。配置的写回保留 CRLF 由 `packages/agent-core-v2/test/app/config/writeback.test.ts` 测 |
+| `invalid-permission-reload-keeps-deny-until-restart` | 合法的 Write 拒绝规则在权限段改坏并重载后继续拦截。保留坏配置重启，写文件前弹出默认审批，批准后才落盘。 | #5657 的配置告警与 #4757 的权限规则，旅程 J2 | 核对两次拒绝的工具结果、告警、批准前后真实文件。ACP 编辑器没有重载会话配置的命令。 |
 
 ## 不在这里
 
