@@ -145,7 +145,8 @@ export class TextSelection<P> {
 	pressAt(x: number, y: number, overOverlay: boolean): void {
 		this.press = { x, y };
 		const anchor = this.model.pressAt(x, y, overOverlay);
-		const word = anchor && this.model.wordAt(anchor);
+		const found = anchor && this.model.wordAt(anchor);
+		const word = found && this.isBefore(found.start, found.end) ? found : undefined;
 		const clickCount = this.countClick(word);
 		const range = clickCount === 2 ? word : clickCount === 3 && anchor ? this.model.lineAt(anchor) : undefined;
 		this.dragged = false;

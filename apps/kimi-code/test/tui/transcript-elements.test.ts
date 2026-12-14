@@ -231,6 +231,31 @@ describe('transcript elements on the DOM host', () => {
     screen.stop();
   });
 
+  it('folds and expands an item on each of three quick clicks past its text', async () => {
+    const { state, vt, screen } = await mount();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'detailed',
+      thinking: 'ungrouped',
+    });
+    const thinking = new ThinkingComponent('one\ntwo\nthree\nfour\nfive\nsix\nseven', true, 'live');
+    state.transcriptContainer.addChild(thinking);
+    thinking.finalize({ known: true, ms: 3000 });
+    addBody(state, 'tail', 3);
+    screen.renderNow();
+    await vt.flush();
+    const row = rowOf(vt, 'one');
+
+    const expanded: boolean[] = [];
+    for (let times = 0; times < 3; times++) {
+      await click(vt, row, WIDTH - 1);
+      expanded.push(thinking.isExpanded());
+    }
+    expect(expanded).toEqual([true, false, true]);
+    expect(screen.hasActiveSelection()).toBe(false);
+    screen.stop();
+  });
+
   it('gives clicks to the legacy components under them, in their own coordinates', async () => {
     const { state, vt, screen } = await mount();
     const events: TuiMouseEvent[] = [];

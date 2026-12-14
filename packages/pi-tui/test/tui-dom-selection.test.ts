@@ -642,6 +642,38 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("takes quick clicks on empty space or an unselectable component one at a time", async () => {
+		const screen = new Screen(30, 6);
+		try {
+			const clicks: number[] = [];
+			const button = new AnsiComponentElement({
+				render: () => ["[ fold ]"],
+				invalidate: () => {},
+				handleMouse: (event) => {
+					if (event.type !== "click") return undefined;
+					clicks.push(event.clickCount ?? 1);
+					return { handled: true };
+				},
+			});
+			assert.deepStrictEqual(await screen.show(block("hello world"), spacer(), box({ userSelect: "none" }, button)), [
+				"hello world",
+				"",
+				"[ fold ]",
+				"",
+				"",
+				"",
+			]);
+			assert.strictEqual(await screen.click([3, 2], 3), undefined);
+			assert.deepStrictEqual(clicks, [1, 1, 1]);
+			assert.strictEqual(await screen.click([5, 1], 3), undefined);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			await screen.input(press([25, 0]), release([25, 0]), press([25, 0]), drag([8, 0]), release([8, 0]));
+			assert.strictEqual(screen.copied.at(-1), "rld");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("opens the link under a click on native text and in a legacy component, but not after a drag", async () => {
 		const screen = new Screen(40, 4);
 		try {
