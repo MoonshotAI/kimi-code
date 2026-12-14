@@ -5,8 +5,6 @@ import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { resolvePath } from '#/_base/utils/paths';
@@ -78,7 +76,7 @@ export function resolveManagedRoot(platform: NodeJS.Platform): string {
   return '/etc/kimi/code';
 }
 
-class DefaultManagedPolicyOptions implements IManagedPolicyOptions {
+export class DefaultManagedPolicyOptions implements IManagedPolicyOptions {
   declare readonly _serviceBrand: undefined;
 }
 
@@ -508,19 +506,3 @@ export class ManagedPolicyService extends Disposable implements IManagedPolicySe
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IManagedPolicyOptions,
-  DefaultManagedPolicyOptions,
-  ScopeActivation.OnScopeCreated,
-  'managedPolicy',
-);
-
-registerScopedService(
-  LifecycleScope.App,
-  IManagedPolicyService,
-  ManagedPolicyService,
-  ScopeActivation.OnScopeCreated,
-  'managedPolicy',
-);
