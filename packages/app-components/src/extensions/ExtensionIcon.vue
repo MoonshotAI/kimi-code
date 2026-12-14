@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 
 const props = withDefaults(defineProps<{
   src?: string;
   icon?: IconName;
+  variant?: 'outlined' | 'tonal';
   size?: 'xs' | 'sm' | 'md' | 'lg';
 }>(), {
   src: undefined,
   icon: 'plugin',
+  variant: 'outlined',
   size: 'md',
 });
 
@@ -17,12 +19,20 @@ const failed = ref(false);
 watch(() => props.src, () => {
   failed.value = false;
 });
+
+const hasImage = computed(() => Boolean(props.src) && !failed.value);
 </script>
 
 <template>
-  <span class="plugin-icon" :class="`plugin-icon--${size}`">
+  <span
+    class="plugin-icon"
+    :class="[
+      `plugin-icon--${size}`,
+      hasImage ? 'plugin-icon--image' : `plugin-icon--${variant}`,
+    ]"
+  >
     <img
-      v-if="src && !failed"
+      v-if="hasImage"
       class="plugin-icon__image"
       :src="src"
       alt=""
@@ -39,11 +49,25 @@ watch(() => props.src, () => {
   justify-content: center;
   flex: none;
   overflow: hidden;
-  border: var(--p-hairline) solid var(--color-line);
+  border: var(--p-hairline) solid transparent;
   border-radius: var(--radius-md);
-  background: var(--color-fill-1);
   color: var(--color-text-muted);
   box-sizing: border-box;
+}
+
+.plugin-icon--image {
+  border-color: var(--color-line);
+  background: var(--color-fill-1);
+}
+
+.plugin-icon--outlined {
+  border-color: var(--color-line);
+  background: transparent;
+}
+
+.plugin-icon--tonal {
+  border-color: transparent;
+  background: var(--color-fill-2);
 }
 
 .plugin-icon--xs {

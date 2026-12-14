@@ -13,6 +13,7 @@ export interface ExtensionSearchSuggestion {
   subtitle: string;
   icon: IconName;
   iconUrl?: string;
+  iconVariant?: 'outlined' | 'tonal';
 }
 
 const props = withDefaults(defineProps<{
@@ -190,7 +191,13 @@ watch(showMenu, async (visible) => {
           @mouseenter="activeIndex = index"
           @click="chooseSuggestion(item.key)"
         >
-          <ExtensionIcon :src="item.iconUrl" :icon="item.icon" size="xs" class="ext-search__suggestion-icon" />
+          <ExtensionIcon
+            :src="item.iconUrl"
+            :icon="item.icon"
+            :variant="item.iconVariant"
+            size="xs"
+            class="ext-search__suggestion-icon"
+          />
           <span class="ext-search__suggestion-text">
             <span class="ext-search__suggestion-title">
               <template v-for="(part, i) in highlightParts(item.title)" :key="i">

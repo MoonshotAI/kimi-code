@@ -188,6 +188,7 @@ const searchSuggestions = computed<ExtensionSearchSuggestion[]>(() => {
       subtitle: pluginSuggestionSubtitle(row),
       icon: 'plugin',
       iconUrl: row.iconUrl,
+      iconVariant: row.official ? 'tonal' : 'outlined',
     }));
 });
 

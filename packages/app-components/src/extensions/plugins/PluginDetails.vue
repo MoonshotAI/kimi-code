@@ -167,7 +167,11 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
     </header>
 
     <div class="plugin-details__hero">
-      <ExtensionIcon :src="row.iconUrl" size="lg" />
+      <ExtensionIcon
+        :src="row.iconUrl"
+        size="lg"
+        :variant="row.official ? 'tonal' : 'outlined'"
+      />
       <div class="plugin-details__identity">
         <div class="plugin-details__name-line">
           <h4 class="plugin-details__name">{{ row.displayName }}</h4>
