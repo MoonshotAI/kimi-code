@@ -62,6 +62,9 @@ class BlockContent implements CanvasHooks {
 	fill = 0;
 	hasThaiLaoAm = false;
 	layout: TextLayout | undefined = undefined;
+	laidOutEpoch = 0;
+	previousLaidOutEpoch = 0;
+	paintedEpoch = 0;
 
 	constructor(block: TextBlock) {
 		this.block = block;
@@ -78,6 +81,7 @@ class BlockContent implements CanvasHooks {
 
 	paint(context: PaintContext): void {
 		paintText(this, layOut(this, context.width), context);
+		this.paintedEpoch = epoch;
 	}
 }
 
@@ -146,11 +150,68 @@ function flatten(content: BlockContent): void {
 	content.stale = false;
 }
 
+class TextSweep {
+	lastEndEpoch = 0;
+	previousEndEpoch = 0;
+	laidOut: BlockContent[] = [];
+	kept: BlockContent[] = [];
+}
+
+let epoch = 1;
+const frameSweep = new TextSweep();
+const linesSweep = new TextSweep();
+let activeSweep = frameSweep;
+
 function layOut(content: BlockContent, width: number): TextLayout {
 	if (content.stale) flatten(content);
 	if (content.layout) content.layout.update(content.renderedText, width);
 	else content.layout = new TextLayout(content.renderedText, width);
+	if (content.laidOutEpoch !== epoch) {
+		content.previousLaidOutEpoch = content.laidOutEpoch;
+		content.laidOutEpoch = epoch;
+		activeSweep.laidOut.push(content);
+	}
 	return content.layout;
+}
+
+function release(content: BlockContent): void {
+	content.layout = undefined;
+	content.renderedText = "";
+	content.runs = NO_RUNS;
+	content.stale = true;
+}
+
+function sweepText(sweep: TextSweep): void {
+	const kept: BlockContent[] = [];
+	for (const content of sweep.kept) {
+		const laidOutSinceLastSweep = content.laidOutEpoch > sweep.lastEndEpoch;
+		if (!laidOutSinceLastSweep) release(content);
+	}
+	for (const content of sweep.laidOut) {
+		const paintedSinceLastSweep = content.paintedEpoch > sweep.lastEndEpoch;
+		const laidOutBeforeLastSweepToo = content.previousLaidOutEpoch > sweep.previousEndEpoch;
+		if (paintedSinceLastSweep || laidOutBeforeLastSweepToo) kept.push(content);
+		else release(content);
+	}
+	sweep.kept = kept;
+	sweep.laidOut = [];
+	sweep.previousEndEpoch = sweep.lastEndEpoch;
+	sweep.lastEndEpoch = epoch++;
+}
+
+export function sweepFrameText(): void {
+	sweepText(frameSweep);
+}
+
+export function renderingToLines<T>(render: () => T): T {
+	if (activeSweep === linesSweep) return render();
+	activeSweep = linesSweep;
+	try {
+		return render();
+	} finally {
+		activeSweep = frameSweep;
+		sweepText(linesSweep);
+	}
 }
 
 function runIndexAt(runs: readonly StyleRun[], offset: number): number {

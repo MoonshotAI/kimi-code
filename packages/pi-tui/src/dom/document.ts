@@ -15,6 +15,7 @@ import {
 	type ScrollView,
 } from "./element.ts";
 import { canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
+import { renderingToLines, sweepFrameText } from "./text.ts";
 
 export interface DocumentHost {
 	requestRender(): void;
@@ -58,6 +59,7 @@ export function paintDocument(document: TuiDocument, buffer: CellBuffer): Cursor
 	const frame: Frame = { buffer, cursor: null };
 	const { rect } = document.root[layoutSymbol];
 	paintElement(document.root, rect, rect, frame);
+	sweepFrameText();
 	return frame.cursor;
 }
 
@@ -70,14 +72,16 @@ export function paintDocument(document: TuiDocument, buffer: CellBuffer): Cursor
 export function renderElementToAnsiLines(element: Element, width: number): string[] {
 	if (element.hidden) return [];
 	const columns = Math.max(1, width);
-	return withStandaloneLayout(element, columns, (rect) => {
-		const buffer = new CellBuffer(columns, rect.height);
-		const clip = intersect(rect, { x: 0, y: 0, width: columns, height: rect.height });
-		const componentLines: ComponentLine[][] = [];
-		paintElement(element, rect, clip, { buffer, cursor: null });
-		collectComponentLines(element, rect, clip, componentLines);
-		return Array.from({ length: rect.height }, (_, y) => serializeRow(buffer, y, componentLines[y]));
-	});
+	return renderingToLines(() =>
+		withStandaloneLayout(element, columns, (rect) => {
+			const buffer = new CellBuffer(columns, rect.height);
+			const clip = intersect(rect, { x: 0, y: 0, width: columns, height: rect.height });
+			const componentLines: ComponentLine[][] = [];
+			paintElement(element, rect, clip, { buffer, cursor: null });
+			collectComponentLines(element, rect, clip, componentLines);
+			return Array.from({ length: rect.height }, (_, y) => serializeRow(buffer, y, componentLines[y]));
+		}),
+	);
 }
 
 function collectComponentLines(element: Element, rect: Rect, clip: Rect, rows: ComponentLine[][]): void {
