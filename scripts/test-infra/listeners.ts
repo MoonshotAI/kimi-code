@@ -1,3 +1,5 @@
+import { getEventListeners } from 'node:events';
+
 import { afterAll, beforeAll, expect } from 'vitest';
 
 const watches = [
@@ -7,7 +9,7 @@ const watches = [
   { emitter: process.stderr, event: 'error', name: 'stderr error' },
 ];
 
-const snapshot = () => watches.map(({ emitter, event }) => emitter.listeners(event));
+const snapshot = () => watches.map(({ emitter, event }) => getEventListeners(emitter, event));
 let baseline: ReturnType<typeof snapshot>;
 
 beforeAll(() => { baseline = snapshot(); });

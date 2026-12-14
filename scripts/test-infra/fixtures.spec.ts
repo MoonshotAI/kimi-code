@@ -9,7 +9,11 @@ it('restores only the journal of the requested agent and key after another agent
   store.append('main', 'wire', binding('main'));
   store.append('child', 'wire', binding('child'));
   store.append('child', 'other', binding('other'));
-  const read = (agent: string, key: string) => Array.fromAsync(store.read(agent, key));
+  const read = async (agent: string, key: string) => {
+    const records = [];
+    for await (const record of store.read(agent, key)) records.push(record);
+    return records;
+  };
   expect(await read('child', 'wire')).toEqual([binding('child')]);
   expect(await read('unrelated', 'wire')).toEqual([]);
   await store.rewrite('child', 'wire', []);
