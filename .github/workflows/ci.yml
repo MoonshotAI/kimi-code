@@ -137,11 +137,25 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    outputs:
+      infrastructure: ${{ steps.infrastructure.outputs.selection }}
 
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+      - name: Select advisory test infrastructure checks from the PR merge
+        if: github.event_name == 'pull_request'
+        id: infrastructure
+        continue-on-error: true
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node scripts/test-infra/select.mjs || {
+            echo '::warning::Could not determine the test changes. Infrastructure checks were not selected.'
+            echo 'Test infrastructure selection unavailable. No result.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
 
       - uses: pnpm/action-setup@v6
 
@@ -153,7 +167,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
       - run: node --test 'scripts/checks/*.test.mjs'
-      - run: node --test scripts/check-comments.test.mjs
+      - run: node --test 'scripts/check-*.test.mjs'
+      - name: Validate changed desktop update notes
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          NOTES_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$NOTES_BASE" =~ ^0+$ ]]; then NOTES_BASE="$(git hash-object -t tree -w --stdin </dev/null)"; fi
+          git cat-file -e "$NOTES_BASE" || git fetch --no-tags --depth=1 origin "$NOTES_BASE"
+          node scripts/check-desktop-release-notes.mjs --since "$NOTES_BASE"
       - name: Release workflow tests
         if: ${{ !cancelled() }}
         run: node --test scripts/release.test.mjs scripts/release-trigger.test.mjs scripts/canary-release.test.mjs scripts/desktop-nightly-guard.test.mjs
@@ -176,6 +198,13 @@ jobs:
           jq -r '.duplicates[] | select(.isNew) |
             "\(.firstFile.name):\(.firstFile.start) and \(.secondFile.name):\(.secondFile.start) (\(.lines) lines, \(.tokens) tokens)"
           ' .tmp/jscpd/jscpd-report.json
+
+  test-infrastructure:
+    needs: lint
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.infrastructure != '' }}
+    uses: ./.github/workflows/test-infra.yml
+    with:
+      selection: ${{ needs.lint.outputs.infrastructure }}
 
   typecheck:
     runs-on: ubuntu-latest

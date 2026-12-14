@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 
 import { featureCoverage, featureCoverageMarkdown } from './e2e-feature-coverage.mjs';
 import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-history.mjs';
+import { checkExecution, executionMarkdown } from './test-infra/integrity.mjs';
 
 export const METRICS_SCHEMA = 1;
 export const GREEN_RATE_TARGET = 0.8;
@@ -26,6 +27,7 @@ function isFinder(name) {
 }
 
 export function greenNight(record) {
+  if (record.execution?.complete === false) return false;
   return record.jobs.every(job => isFinder(job.name) || job.conclusion === 'success' || job.conclusion === 'skipped');
 }
 
@@ -154,22 +156,35 @@ function unitMetrics(record) {
 }
 
 function percent(value) {
+  if (value < 1 && (value * 100).toFixed(1) === '100.0') return '<100%';
   return `${(value * 100).toFixed(1).replace(/\.0$/, '')}%`;
 }
 
-function headline({ nights, green, streak, cases, unstable, problems }) {
+function headline({ nights, green, streak, cases, unstable, problems, execution }) {
   const parts = [`近 ${nights} 晚全绿 ${green} 晚（目标 ${percent(GREEN_RATE_TARGET)}）`];
   if (streak > 0) parts.push(`已连红 ${streak} 晚`);
-  if (cases.length > 0) parts.push(`今晚 E2E 用例通过率 ${cases.map(([platform, counts]) => `${PLATFORMS[platform] ?? platform} ${percent((counts.ran - counts.failed) / counts.ran)}`).join('、')}`);
+  if (execution?.complete === false) parts.push('常规 E2E 结果不完整，暂停计算当晚通过率');
+  else if (cases.length > 0) parts.push(`今晚 E2E 用例通过率 ${cases.map(([platform, counts]) => {
+    const passed = counts.ran - counts.failed;
+    return `${PLATFORMS[platform] ?? platform} ${percent(passed / counts.ran)}${execution ? `（${passed}/${counts.ran}）` : ''}`;
+  }).join('、')}`);
   parts.push(`近 ${nights} 晚时红时绿的用例 ${unstable} 条`);
   if (problems > 0) parts.push(`有 ${problems} 项数据没读全，见运行页摘要`);
   return `记分卡：${parts.join('；')}`;
 }
 
-export function scorecard({ record, history, metricDocuments = [], problems: readProblems = [], featureMap }) {
+export function scorecard({ record: original, history, metricDocuments = [], problems: readProblems = [], featureMap, catalog }) {
+  const execution = catalog || featureMap ? checkExecution(original, catalog) : original.execution;
+  const record = { ...original, execution };
   const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
-  const problems = [...readProblems, ...(featureMap?.problems ?? []).map(problem => `功能地图：${problem}`)];
-  const coverage = featureMap === undefined ? undefined : featureCoverage({ map: featureMap, nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })) });
+  const problems = [...readProblems, ...(execution?.problems ?? []), ...(featureMap?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  const runCatalog = catalog?.commit === record.run.sha ? catalog : undefined;
+  if (featureMap !== undefined && runCatalog === undefined) problems.push('用例目录缺失、无法读取或不属于这次运行的提交，旅程覆盖待核实');
+  const coverage = featureMap === undefined ? undefined : featureCoverage({
+    map: featureMap,
+    catalog: runCatalog?.reports && !execution?.complete ? undefined : runCatalog,
+    nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })),
+  });
   const known = nights.filter(night => night.missing !== true);
   const green = known.filter(greenNight).length;
   const streak = redStreak(nights);
@@ -190,7 +205,7 @@ export function scorecard({ record, history, metricDocuments = [], problems: rea
     ...cases.flatMap(([platform, counts]) => [
       metric('e2e.cases.ran', counts.ran, 'cases', 'count', { platform }),
       metric('e2e.cases.failed', counts.failed, 'cases', 'count', { platform }),
-      metric('e2e.cases.pass_rate', (counts.ran - counts.failed) / counts.ran, 'ratio', 'ratio', { platform }),
+      ...(execution?.complete === false ? [] : [metric('e2e.cases.pass_rate', (counts.ran - counts.failed) / counts.ran, 'ratio', 'ratio', { platform })]),
     ]),
     ...repeats.flatMap(([platform, counts]) => [
       metric('e2e.repeat.cases.ran', counts.ran, 'cases', 'count', { platform }),
@@ -211,7 +226,8 @@ export function scorecard({ record, history, metricDocuments = [], problems: rea
     platform: 'all',
     run: { id: record.run.id, url: record.run.url, createdAt: record.run.createdAt },
     nights: nights.map(night => ({ id: night.run.id, sha: night.run.sha, createdAt: night.run.createdAt, green: night.missing === true ? null : greenNight(night) })),
-    headline: headline({ nights: known.length, green, streak, cases, unstable: window.unstable, problems: problems.length }),
+    headline: headline({ nights: known.length, green, streak, cases, unstable: window.unstable, problems: problems.length, execution }),
+    ...(execution && { execution }),
     problems,
     metrics,
     ...(coverage === undefined ? {} : { featureCoverage: coverage }),
@@ -244,6 +260,7 @@ export function scorecardMarkdown(card) {
     '',
     card.headline,
     '',
+    ...executionMarkdown(card.execution),
     `前几晚：${card.nights.map(night => `${night.createdAt.slice(0, 10)} ${NIGHT_STATES[String(night.green)]}`).join('，')}`,
     '',
     '| 指标 | 维度 | 值 |',

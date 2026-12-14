@@ -71,7 +71,7 @@ import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrig
 import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
 import { collectTurnAttachmentImages } from '@moonshot-ai/app-core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
-import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from '@moonshot-ai/app-core/lib';
+import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
 import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
@@ -81,7 +81,7 @@ import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, installImeCompositionLatch, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import HistoryNavButtons from './components/window/HistoryNavButtons.vue';
@@ -111,9 +111,9 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { useAppDialogs, useCliSessionImportNotice, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
+import { useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
-import { useDeviceFs } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
@@ -218,10 +218,23 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
-const { visibleWorkspace, activeWorkspaceId } = storeToRefs(workspaces);
+const {
+  activeWorkspaceId,
+  visibleWorkspace,
+  activePanelRoot,
+  isLocalWorkspace,
+  defaultCreateHostId,
+  removeWorkspaceMessage,
+} = useWorkspaceViews();
 const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
-const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
-  storeToRefs(sessionViews);
+const {
+  mobileWorkspaceGroups,
+  pinnedSessions,
+  attentionBySession,
+  attentionByWorkspace,
+  activeLastTurnReason,
+  activeSessionTitle,
+} = useSessionViews();
 const { models, activeModels } = storeToRefs(modelsStore());
 const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmStore());
 const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
@@ -270,6 +283,8 @@ const {
   loadMoreFlatSessions,
   createWorkspace,
   saveWorkspace,
+  openNewSessionDraft,
+  openMostRecentWorkspaceByRoot,
   getUsage,
 } = client;
 watchStartupMilestones(initialized, bootStage);
@@ -286,7 +301,7 @@ const terminalEverOpened = ref(terminalOpen.value);
 watch(terminalOpen, (isOpen) => {
   if (isOpen) terminalEverOpened.value = true;
 });
-const terminalCwd = computed(() => workspaces.activePanelRoot);
+const terminalCwd = computed(() => activePanelRoot.value);
 function terminalBucketKey(sessionId: string, workspaceId: string | null): string {
   return sessionId === '' ? nativeTerminalDraftKey(workspaceId) : sessionId;
 }
@@ -338,7 +353,7 @@ function togglePinFromHeader(id: string): void {
     questionCount: client.questions.value.length,
     approvalCount: client.pendingApprovals.value.length,
     pendingInteraction: session?.pendingInteraction,
-    lastTurnReason: sessionViews.activeLastTurnReason ?? undefined,
+    lastTurnReason: activeLastTurnReason.value ?? undefined,
   });
 });
 
@@ -382,7 +397,6 @@ onMounted(() => {
   window.visualViewport?.addEventListener('scroll', syncAppHeight);
   window.addEventListener('resize', syncAppHeight);
   window.addEventListener('resize', onTerminalWindowResize);
-  installImeCompositionLatch();
   window.addEventListener('keydown', onShortcutKeydown);
   window.addEventListener('mouseup', onHistoryMouseButton);
   offMenuAction =
@@ -555,7 +569,7 @@ const openInService: OpenInService = {
 provide(OpenInServiceKey, openInService);
 
 async function openWorkspaceInDefaultApp(): Promise<void> {
-  const root = workspaces.activePanelRoot;
+  const root = activePanelRoot.value;
   if (!root) return;
   const apps = await openInService.catalog();
   const target = resolveOpenInTarget(
@@ -611,7 +625,7 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       }
       if (
         !anyOverlayOpen.value &&
-        (mainView.value === 'sessionAdmin' || client.activeSessionId.value)
+        (mainView.value !== 'chat' || client.activeSessionId.value)
       ) {
         handleCreateSession();
       } else {
@@ -682,6 +696,9 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
     case 'captureScreenshot':
       void handleScreenshot();
       break;
+    case 'toggleDebugContext':
+      useDebugContextOverlay().toggleDebugContext();
+      break;
   }
 }
 
@@ -749,6 +766,7 @@ function onShortcutKeydown(e: KeyboardEvent): void {
     }
   }
   if (id === 'toggleTerminal' && !terminalStore.available) return;
+  if (id === 'toggleDebugContext' && !useDebugContextOverlay().debugModeEnabled.value) return;
   if (id === 'captureScreenshot') {
     const bridge = (window as { kimiDesktop?: { captureScreenshot?: unknown } }).kimiDesktop;
     if (typeof bridge?.captureScreenshot !== 'function') return;
@@ -887,6 +905,9 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
     const turnId = controller === undefined ? execution.turnId! : String(controller.run.turnId);
     if (command.action === 'activate_panel' || command.action === 'switch_tab') {
       showBrowserTab(panel, sessionId, client.activeSessionId.value, command.action === 'switch_tab' ? command.tabId : undefined);
+      await nextTick();
+      await layoutMotion.whenLayoutSettled();
+      panelTabsRef.value?.syncActiveBrowserBounds();
     } else if (command.action === 'create_tab') {
       const tab = panel.addSessionBrowserTab(sessionId, { browserId: createBrowserId() });
       panel.controlBrowserTab(sessionId, tab.id, turnId, controller);
@@ -1103,7 +1124,7 @@ const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
 const localPagesCapability = createLocalPagesCapability(() => getLocalFileBrowserBridge()?.browserLocalPagesAllowed() ?? Promise.resolve(false));
 const localHtmlOpener = createLocalHtmlOpener({
   bridge: getLocalFileBrowserBridge(),
-  enabled: () => canOpenBrowserTab.value && workspaces.isLocalWorkspace,
+  enabled: () => canOpenBrowserTab.value && isLocalWorkspace.value,
   context: () => ({ sessionId: client.activeSessionId.value, workspaceId: client.activeWorkspaceId.value }),
   draftPromotion: () => client.getDraftPromotion(),
   interactionVersion: () => panel.panelInteractionVersion.value,
@@ -1340,9 +1361,14 @@ function onOpenMedia(payload: OpenMediaRequest): void {
   mediaLightboxIndex.value = payload.imageIndex;
 }
 
-provide(OpenMarkdownImageKey, ({ src, alt, originImg }) =>
-  onOpenMedia({ media: { kind: 'image', url: src, name: alt }, originImg }),
-);
+provide(OpenMarkdownImageKey, ({ src, alt, originImg, path }) => {
+  const cwd = client.status.value.cwd;
+  const localPath = path !== undefined && cwd ? resolveLocalPath(cwd, path) : path;
+  onOpenMedia({
+    media: { kind: 'image', url: src, name: alt, path: localPath !== undefined && isAbsoluteLocalPath(localPath) ? localPath : undefined },
+    originImg,
+  });
+});
 
 const TERMINAL_HEIGHT_KEY = 'kimi-web.terminal-panel-height';
 const TERMINAL_DEFAULT_HEIGHT = 260;
@@ -1716,7 +1742,7 @@ async function confirmDeleteWorkspace(id: string): Promise<void> {
     .map((s) => s.id);
   const confirmed = await confirm({
     title: t('sidebar.removeWorkspace'),
-    message: workspaces.removeWorkspaceMessage(id, t),
+    message: removeWorkspaceMessage(id, t),
     confirmLabel: t('workspace.removeAction'),
     variant: 'danger',
     action: async () => {
@@ -2392,7 +2418,7 @@ const {
 } = useWorkspaceFolderPicker();
 
 function requestWorkspaceDialog(hostId?: string): void {
-  workspaceDialog.value = { mode: 'create', dirs: [], hostId: hostId ?? workspaces.defaultCreateHostId() };
+  workspaceDialog.value = { mode: 'create', dirs: [], hostId: hostId ?? defaultCreateHostId() };
 }
 
 function openWorkspaceEditor(ws: WorkspaceView): void {
@@ -2479,7 +2505,7 @@ async function openWorkspaceByRoot(root: string, newChat = false): Promise<void>
     handleCloseAddWorkspace();
     await nextTick();
   }
-  const existing = workspaces.openMostRecentWorkspaceByRoot(root, newChat);
+  const existing = openMostRecentWorkspaceByRoot(root, newChat);
   if (existing) {
     if (newChat) focusComposerAfterDraft();
     return;
@@ -2521,7 +2547,7 @@ function setFontScaleFromSettings(
 }
 
 function handleCreateSession(): void {
-  if (workspaces.openNewSessionDraft()) focusComposerAfterDraft();
+  if (openNewSessionDraft()) focusComposerAfterDraft();
 }
 
 function handleCreateSessionInWorkspace(workspaceId: string): void {
@@ -2616,7 +2642,7 @@ function openPr(url: string): void {
     <MobileTopBar
       v-else
       :workspace="visibleWorkspace"
-      :session-title="sessionViews.activeSessionTitle"
+      :session-title="activeSessionTitle"
       :status="activeDisplayStatus"
       @open-switcher="showMobileSwitcher = true"
       @open-settings="runShortcutAction('openSettings', 'button')"

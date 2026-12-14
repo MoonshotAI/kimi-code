@@ -52,16 +52,9 @@
           nodejs-slim = nodejsFor pkgs;
         };
 
-      # -------------------------------------------------------------------
-      # Workspace members (kept in sync with pnpm-workspace.yaml).
-      #
-      # HARD REQUIREMENT: whenever you add or remove a workspace package,
-      # you MUST update both lists below. Missing a path will break the Nix
-      # build (src fileset silently drops files); missing a name will break
-      # pnpmConfigHook (dependencies for that workspace won't be fetched).
-      # -------------------------------------------------------------------
       workspacePaths = [
         ./packages/acp-server
+        ./packages/account
         ./packages/agent-core-v2
         ./packages/app-client
         ./packages/app-components
@@ -75,7 +68,6 @@
         ./packages/klient
         ./packages/migration-legacy
         ./packages/node-sdk
-        ./packages/oauth
         ./packages/pi-tui
         ./packages/product
         ./packages/remote-control
@@ -108,8 +100,8 @@
         "@moonshot-ai/core"
         "@moonshot-ai/kap-server"
         "@moonshot-ai/migration-legacy"
+        "@moonshot-ai/kimi-code-account"
         "@moonshot-ai/kimi-code-sdk"
-        "@moonshot-ai/kimi-code-oauth"
         "@moonshot-ai/klient"
         "@moonshot-ai/pi-tui"
         "@moonshot-ai/kimi-code-product"

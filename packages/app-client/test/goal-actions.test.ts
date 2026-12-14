@@ -6,6 +6,7 @@ import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { goalErrorMessage, useGoalActions, type GoalPromptPipeline } from '../src/composables/useGoalActions';
+import { useWorkspaceViews } from '../src/composables/useWorkspaceViews';
 import { goalStore } from '../src/stores/goal';
 import { modeStore } from '../src/stores/mode';
 import { permissionsStore } from '../src/stores/permissions';
@@ -242,6 +243,8 @@ describe('useGoalActions createGoal prompt outcome', () => {
 });
 
 describe('goal confirmation dialog', () => {
+  const { activeWorkspaceId } = useWorkspaceViews();
+
   beforeEach(() => {
     permissionsStore().$reset();
     sessionsStore().setSessions([]);
@@ -264,7 +267,7 @@ describe('goal confirmation dialog', () => {
   it('creates the goal in the confirmed workspace', async () => {
     const promptPipeline = makePromptPipeline();
     const { createGoal } = useGoalActions({ t: echoKeys, promptPipeline });
-    expect(workspacesStore().activeWorkspaceId).toBe('a');
+    expect(activeWorkspaceId.value).toBe('a');
 
     const pending = createGoal('improve coverage');
     expect(useConfirmDialog().current.value).toMatchObject({
@@ -283,14 +286,14 @@ describe('goal confirmation dialog', () => {
   it('aborts goal creation when the active workspace changes while confirming', async () => {
     const promptPipeline = makePromptPipeline();
     const { createGoal } = useGoalActions({ t: echoKeys, promptPipeline });
-    expect(workspacesStore().activeWorkspaceId).toBe('a');
+    expect(activeWorkspaceId.value).toBe('a');
 
     const pending = createGoal('improve coverage');
     expect(useConfirmDialog().current.value).not.toBeNull();
     workspacesStore().upsertWorkspacePreserveOrder({
       id: 'b', root: '/b', name: 'B', sessionCount: 0, lastOpenedAt: '2026-10-20T03:00:00Z',
     });
-    expect(workspacesStore().activeWorkspaceId).toBe('b');
+    expect(activeWorkspaceId.value).toBe('b');
     useConfirmDialog().settle(true);
     const result = await pending;
 

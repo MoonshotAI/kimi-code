@@ -68,7 +68,7 @@ import { v4 as randomUUID } from 'uuid';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '@moonshot-ai/app-core/api';
-import type { QuickModelMenuAction, QuickModelMenuPayload } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { placeholderText } from '@moonshot-ai/app-core/lib';
 import { useAppearance, useContextInspector } from '@moonshot-ai/app-core/composables';
@@ -154,8 +154,8 @@ import ComposerMediaRail from './ComposerMediaRail.vue';
 import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
 import MentionMenu from './MentionMenu.vue';
 import SlashMenu from './SlashMenu.vue';
-import ModelQuickMenu from './ModelQuickMenu.vue';
-import ModelQuickSheet from './ModelQuickSheet.vue';
+import ModelSelectMenu from './ModelSelectMenu.vue';
+import ModelSelectSheet from './ModelSelectSheet.vue';
 import { clampModelMenuMaxHeight } from './modelMenuLayout';
 
 const props = defineProps<{
@@ -957,6 +957,7 @@ const {
   text,
   editorRef,
   skills: () => skills.value,
+  currentDir: () => status.value.cwd || client.visibleWorkspace.value?.root,
   inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),
@@ -3012,7 +3013,7 @@ const menuProvider = ref('');
 const recentModelsSnapshot = ref<AppModel[]>([]);
 const providerModelsSnapshot = ref<AppModel[]>([]);
 const webModelMenuMaxHeight = ref(480);
-const modelDropdownRef = ref<InstanceType<typeof ModelQuickMenu> | null>(null);
+const modelDropdownRef = ref<InstanceType<typeof ModelSelectMenu> | null>(null);
 const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
 let menuSelectionPicked = false;
@@ -3154,7 +3155,7 @@ const menuEffortDescriptions = computed<Record<string, string>>(() => {
   return descriptions;
 });
 
-const quickModelMenuPayload = computed<QuickModelMenuPayload>(() => ({
+const modelSelectMenuPayload = computed<ModelSelectMenuPayload>(() => ({
   models: models.value ?? [],
   recentModels: recentModelsSnapshot.value,
   providerModels: providerModelsSnapshot.value,
@@ -3166,7 +3167,7 @@ const quickModelMenuPayload = computed<QuickModelMenuPayload>(() => ({
   effortDescriptions: menuEffortDescriptions.value,
 }));
 
-function onQuickModelAction(action: QuickModelMenuAction): void {
+function onModelSelectAction(action: ModelSelectMenuAction): void {
   const catalog = models.value ?? [];
   if (action.type === 'select-provider') {
     if (!catalog.some((model) => model.provider === action.providerId)) return;
@@ -3180,6 +3181,7 @@ function onQuickModelAction(action: QuickModelMenuAction): void {
     menuSelectionPicked = true;
     return;
   }
+  if (action.type === 'select-option') return;
   const selected = catalog.find((model) => model.id === action.modelId);
   if (selected === undefined) return;
   menuSelectionPicked = true;
@@ -3416,9 +3418,9 @@ const nativePermissionMenu = nativeMenuHost?.register({
 const nativeModelMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end',
   items: () => [],
-  modelMenu: () => quickModelMenuPayload.value,
+  modelMenu: () => modelSelectMenuPayload.value,
   onSelect: () => {},
-  onModelAction: onQuickModelAction,
+  onModelAction: onModelSelectAction,
   onClose: (payload) => { if (payload.reason !== 'escape') commitModelMenuDraft(); },
 });
 if (nativePermissionMenu !== undefined) watch(nativePermissionMenu.open, open => { permDropdownOpen.value = open; });
@@ -3817,25 +3819,15 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         </div>
 
         <Transition name="ui-menu-pop">
-          <ModelQuickMenu
+          <ModelSelectMenu
             v-if="dropdownOpen && status && !nativeModelMenu?.available && !isMobile"
             ref="modelDropdownRef"
             class="model-dropdown"
             :style="modelMenuStyle"
-            :models="quickModelMenuPayload.models"
-            :recent-models="quickModelMenuPayload.recentModels"
-            :provider-models="quickModelMenuPayload.providerModels"
-            :providers="quickModelMenuPayload.providers"
-            :active-provider="quickModelMenuPayload.activeProvider"
-            :active-provider-label="quickModelMenuPayload.activeProviderLabel"
-            :current-model-id="quickModelMenuPayload.currentModelId"
-            :current-effort="quickModelMenuPayload.currentEffort"
-            :effort-descriptions="quickModelMenuPayload.effortDescriptions"
+            :payload="modelSelectMenuPayload"
             :max-height="webModelMenuMaxHeight"
             @click.stop
-            @select-model="(modelId, effort, fromSearch) => onQuickModelAction({ type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) })"
-            @select-effort="(effort) => onQuickModelAction({ type: 'select-effort', effort })"
-            @select-provider="(providerId) => onQuickModelAction({ type: 'select-provider', providerId })"
+            @action="onModelSelectAction"
             @dismiss="dismissModelMenu"
           />
         </Transition>
@@ -3905,14 +3897,12 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   </div>
 
   <Teleport to="body">
-    <ModelQuickSheet
+    <ModelSelectSheet
       v-if="status && isMobile"
       :model-value="dropdownOpen"
-      :payload="() => quickModelMenuPayload"
+      :payload="modelSelectMenuPayload"
       @update:model-value="(open) => { if (!open) closeDropdown(); }"
-      @select-model="(modelId, effort, fromSearch) => onQuickModelAction({ type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) })"
-      @select-effort="(effort) => onQuickModelAction({ type: 'select-effort', effort })"
-      @select-provider="(providerId) => onQuickModelAction({ type: 'select-provider', providerId })"
+      @action="onModelSelectAction"
       @dismiss="dismissModelMenu"
     />
   </Teleport>

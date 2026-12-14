@@ -62,10 +62,6 @@ import type {
   SubagentStarted,
   TaskStarted,
   TaskTerminated,
-  TokenCountingMeasured,
-  TokenCountingRebased,
-  TokenCountingTruncated,
-  TokenCountingTurnRecorded,
   ToolSelectInitialized,
   ToolSelectToolsChanged,
   ToolsRegisterUserTool,
@@ -111,6 +107,31 @@ export interface ContextUpdateTokenCountRecord {
   readonly type: 'context.update_token_count';
   readonly tokenCount: number;
   readonly time?: number;
+}
+
+interface TokenCountingSizeRecord {
+  readonly agentId: string;
+  readonly length: number;
+  readonly tokens: number;
+  readonly time?: number;
+}
+
+export interface TokenCountingMeasuredRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.measured';
+}
+
+export interface TokenCountingTruncatedRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.truncated';
+}
+
+export interface TokenCountingRebasedRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.rebased';
+  readonly measured: boolean;
+}
+
+export interface TokenCountingTurnRecordedRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.turn_recorded';
+  readonly turnId: number;
 }
 
 export interface MicroCompactionApplyRecord {
@@ -201,10 +222,10 @@ export type AgentRecord =
   | WireRecordOf<'task.started', TaskStarted>
   | WireRecordOf<'task.terminated', TaskTerminated>
   | WireRecordOf<'task.waitDelivered', TaskWaitDelivered>
-  | WireRecordOf<'token_counting.measured', TokenCountingMeasured>
-  | WireRecordOf<'token_counting.rebased', TokenCountingRebased>
-  | WireRecordOf<'token_counting.truncated', TokenCountingTruncated>
-  | WireRecordOf<'token_counting.turn_recorded', TokenCountingTurnRecorded>
+  | TokenCountingMeasuredRecord
+  | TokenCountingRebasedRecord
+  | TokenCountingTruncatedRecord
+  | TokenCountingTurnRecordedRecord
   | WireRecordOf<'tools.register_user_tool', ToolsRegisterUserTool>
   | WireRecordOf<'tools.reset_active_tools', ToolsResetActiveTools>
   | WireRecordOf<'tools.set_active_tools', ToolsSetActiveTools>

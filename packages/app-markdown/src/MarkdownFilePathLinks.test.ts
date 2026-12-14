@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, shallowRef, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { OpenSessionLinkKey, ResolveImageKey, type ResolveOpenSessionLink } from '@moonshot-ai/app-core/contracts';
+import { OpenMarkdownImageKey, OpenSessionLinkKey, ResolveImageKey, type OpenMarkdownImagePayload, type ResolveOpenSessionLink } from '@moonshot-ai/app-core/contracts';
 import Markdown from './Markdown.vue';
 
 vi.mock('markstream-vue', async (importOriginal) => ({
@@ -283,6 +283,54 @@ describe('Markdown file path links with resolveFilePath', () => {
     expect(first).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps showing resolved images while a new resolveImage prop re-resolves them', async () => {
+    const resolver = shallowRef<(src: string) => Promise<string>>(async () => 'data:image/png;base64,Rmlyc3Q=');
+    app = createApp({ render: () => h(Markdown, { text: '![shot](/repo/shot.png)', resolveImage: resolver.value }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,Rmlyc3Q=');
+    });
+
+    let settle: (url: string) => void = () => {};
+    const second = vi.fn(() => new Promise<string>((done) => { settle = done; }));
+    resolver.value = second;
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(second).toHaveBeenCalledWith('/repo/shot.png');
+    });
+    await nextTick();
+    expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,Rmlyc3Q=');
+
+    settle('data:image/png;base64,U2Vjb25k');
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,U2Vjb25k');
+    });
+  });
+
+  it('hands the source path of a local image to the image opener', async () => {
+    const open = vi.fn<(payload: OpenMarkdownImagePayload) => void>();
+    const text = '![cat](images/My%20Cat.png)\n\n![web](https://example.com/web.png)';
+    app = createApp({ render: () => h(Markdown, { text, resolveImage: async () => 'data:image/png;base64,iVBORw0KGgo=' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(OpenMarkdownImageKey, open);
+    app.mount(host);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img[src^="data:"]')).not.toBeNull();
+    });
+    const images = [...host.querySelectorAll('img')];
+    for (const img of images) img.dispatchEvent(new Event('load'));
+    await nextTick();
+    for (const img of images) img.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(open.mock.calls.map(([payload]) => [payload.src.slice(0, 22), payload.path])).toEqual([
+      ['data:image/png;base64,', 'images/My Cat.png'],
+      ['https://example.com/we', undefined],
+    ]);
+  });
+
   it('decodes URL-encoded image sources before resolving', async () => {
     const prop = vi.fn(async (src: string) => `data:image/png;base64,iVBORw0KGgo=`);
     app = createApp({ render: () => h(Markdown, { text: '![logo](assets/My%20Logo.png)', resolveImage: prop }) });
@@ -291,6 +339,49 @@ describe('Markdown file path links with resolveFilePath', () => {
     await vi.waitFor(async () => {
       await nextTick();
       expect(prop).toHaveBeenCalledWith('assets/My Logo.png');
+    });
+  });
+
+  it('retries the raw image source when a literal percent sign in the file name was decoded', async () => {
+    const prop = vi.fn(async (src: string) => src === '/repo/my%20cat.png' ? 'data:image/png;base64,AA' : src);
+    app = createApp({ render: () => h(Markdown, { text: '![cat](/repo/my%20cat.png)', resolveImage: prop }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AA');
+    });
+    expect(prop).toHaveBeenNthCalledWith(1, '/repo/my cat.png');
+    expect(prop).toHaveBeenNthCalledWith(2, '/repo/my%20cat.png');
+  });
+
+  it('renders blob object URLs through the custom image component and keeps the local path on open', async () => {
+    const open = vi.fn<(payload: OpenMarkdownImagePayload) => void>();
+    app = createApp({ render: () => h(Markdown, { text: '![big](/repo/big.png)', resolveImage: async () => 'blob:app://renderer/large-image' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(OpenMarkdownImageKey, open);
+    app.mount(host);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('blob:app://renderer/large-image');
+    });
+    host.querySelector('img')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ src: 'blob:app://renderer/large-image', path: '/repo/big.png' }));
+  });
+
+  it('swaps a blob image to the new object URL when the resolveImage prop changes', async () => {
+    const resolver = shallowRef<(src: string) => Promise<string>>(async () => 'blob:app://renderer/first');
+    app = createApp({ render: () => h(Markdown, { text: '![big](/repo/big.png)', resolveImage: resolver.value }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('blob:app://renderer/first');
+    });
+    resolver.value = async () => 'blob:app://renderer/second';
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('blob:app://renderer/second');
     });
   });
 

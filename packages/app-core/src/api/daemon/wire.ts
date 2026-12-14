@@ -1,1037 +1,388 @@
-import type { AppClientKind, AppVisibilityClientKind } from '../types';
+import type {
+  AgentFeedMessage,
+  Envelope,
+  PageResponse,
+  agentEventMessageSchema,
+  agentStateSchema,
+  approvalResponseSchema,
+  archiveSessionResponseSchema,
+  authSummarySchema,
+  batchSessionsResponseSchema,
+  capabilityInstallProgressSchema,
+  capabilityStatusSchema,
+  catalogModelItemSchema,
+  catalogProviderItemSchema,
+  configResponseSchema,
+  contextEventMessageSchema,
+  createProviderModelSchema,
+  createProviderRequestSchema,
+  deleteSessionResponseSchema,
+  fetchProviderModelsResponseSchema,
+  fileContentSchema,
+  fileMetaSchema,
+  fsBrowseEntrySchema,
+  fsBrowseResponseSchema,
+  fsEntrySchema,
+  fsGitStatusBatchResponseSchema,
+  fsGitStatusResponseSchema,
+  fsHomeResponseSchema,
+  fsKindSchema,
+  fsPullRequestBatchResponseSchema,
+  fsPullRequestLookupStatusSchema,
+  fsPullRequestSchema,
+  fsPullRequestStatusSchema,
+  getProviderResponseSchema,
+  gitBranchSchema,
+  goalEventMessageSchema,
+  goalStateSchema,
+  hostSnapshotSchema,
+  hostTestResultSchema,
+  hostWireObjectSchema,
+  imageContentSchema,
+  imageSourceSchema,
+  importCatalogProviderResponseSchema,
+  importCustomRegistryResponseSchema,
+  inspectWorktreesResponseSchema,
+  interactionEventMessageSchema,
+  listSessionsFlatResponseSchema,
+  listSessionsGroupedResponseSchema,
+  listWorkspacesResponseSchema,
+  listWorktreesResponseSchema,
+  lookupWorktreeResponseSchema,
+  managedProviderSummarySchema,
+  mcpServerAuthBeginResultSchema,
+  mcpServerAuthStatusSchema,
+  mcpServerInspectionSchema,
+  mcpServerLocatorSchema,
+  messageContentSchema,
+  modelCatalogItemSchema,
+  oauthFlowSnapshotSchema,
+  oauthFlowStartSchema,
+  oauthLoginCancelResponseSchema,
+  oauthLogoutResponseSchema,
+  oauthManagedWorkspaceSchema,
+  oauthManagedWorkspacesResultSchema,
+  oauthRegionResultSchema,
+  oauthWorkspaceSwitchResponseSchema,
+  pingMessageSchema,
+  pluginCapabilitiesSchema,
+  pluginMarketplaceEntrySchema,
+  pluginMcpServerInfoSchema,
+  pluginSkillInfoSchema,
+  pluginSummarySchema,
+  promptSkillActivationSchema,
+  promptSteerResultSchema,
+  promptSubmissionSchema,
+  promptSubmitResultSchema,
+  providerCatalogItemSchema,
+  providerCollectionActionBodySchema,
+  providerConfigResponseSchema,
+  pushEventSchema,
+  questionAnswerSchema,
+  questionItemSchema,
+  questionOptionSchema,
+  questionResponseSchema,
+  refreshProviderModelsResponseSchema,
+  removeWorktreeResponseSchema,
+  replaceProviderRequestSchema,
+  replaceProviderResponseSchema,
+  sessionCancelResponseSchema,
+  sessionGitSchema,
+  sessionIdProjectionSchema,
+  sessionPullRequestSchema,
+  sessionRatingRequestSchema,
+  sessionRatingResultSchema,
+  sessionSchema,
+  sessionWarningSchema,
+  sessionWarningsResponseSchema,
+  sessionWorkspaceGroupSchema,
+  sessionWorktreeSchema,
+  sshConfigHostsResponseSchema,
+  taskEventMessageSchema,
+  taskListMessageSchema,
+  taskStateSchema,
+  todoEventMessageSchema,
+  videoContentSchema,
+  worktreeBaseSchema,
+  worktreeHeldPromptSchema,
+  worktreeRiskSchema,
+  worktreeSchema,
+  worktreeSessionRefSchema,
+  worktreeSetupFailureSchema,
+  worktreeSetupRequestSchema,
+  worktreeSetupSchema,
+  worktreeSetupStepKindSchema,
+  worktreeSetupStepSchema,
+  worktreeUnavailableReasonSchema,
+  workspaceFsMkdirResponseSchema,
+  workspaceGitBranchesResponseSchema,
+  z,
+} from '@moonshot-ai/kap-server/contract';
 
-export interface WireEnvelope<T> {
-  code: number;
-  msg: string;
-  data: T | null;
-  request_id: string;
-  details?: unknown;
-}
+export type WireEnvelope<T> = Envelope<T>;
 
-export interface WirePage<T> {
-  items: T[];
-  has_more: boolean;
-}
+export type WirePage<T> = PageResponse<T>;
 
-export interface WireSessionsPage {
+export type WireSessionsPage = Omit<z.infer<typeof listSessionsFlatResponseSchema>, 'items' | 'next_page_token'> & {
   items: WireSession[];
-  total: number;
-  has_more: boolean;
   next_page_token?: string | null;
-  unavailable_hosts?: string[];
-}
+};
 
-export interface WireSessionIdsPage {
-  items: { id: string; archived: boolean; host_id?: string }[];
-  total: number;
-  has_more: boolean;
+export type WireSessionIdsPage = Omit<z.infer<typeof listSessionsFlatResponseSchema>, 'items' | 'next_page_token'> & {
+  items: z.infer<typeof sessionIdProjectionSchema>[];
   next_page_token?: string | null;
-  unavailable_hosts?: string[];
-}
+};
 
-export interface WireSessionGroup {
-  workspace_id: string;
+export type WireSessionGroup = Omit<z.infer<typeof sessionWorkspaceGroupSchema>, 'sessions'> & {
   sessions: WireSession[];
-  total: number;
-  host_id?: string;
-}
+};
 
-export interface WireSessionGroupsPage {
+export type WireSessionGroupsPage = Omit<z.infer<typeof listSessionsGroupedResponseSchema>, 'groups' | 'next_page_token'> & {
   groups: WireSessionGroup[];
-  total: number;
-  has_more: boolean;
   next_page_token?: string | null;
-  unavailable_hosts?: string[];
-}
+};
 
-export interface WireBatchSessionResponse {
-  results: { id: string; ok: boolean; error?: { code: number; message: string } }[];
-  succeeded: number;
-  failed: number;
-}
+export type WireBatchSessionResponse = z.infer<typeof batchSessionsResponseSchema>;
 
-export type WireSessionStatus =
-  | 'idle'
-  | 'running'
-  | 'awaiting_approval'
-  | 'awaiting_question'
-  | 'aborted';
+export type WireSessionPullRequest = z.infer<typeof sessionPullRequestSchema>;
 
-export interface WireSessionPullRequest {
-  number: number;
-  state: 'open' | 'closed' | 'merged';
-  url: string;
-}
+export type WireSessionGit = z.infer<typeof sessionGitSchema>;
 
-export interface WireSessionGit {
-  branch?: string;
-  pull_request?: WireSessionPullRequest;
-}
-
-export interface WireSession {
-  id: string;
-  cwd: string;
-  title: string;
-  created_at: string;
-  updated_at: string;
-  activity: 'idle' | 'turn' | 'background';
-  pending_interaction?: 'none' | 'approval' | 'question';
-  last_turn_outcome?: 'completed' | 'interrupted' | 'failed';
-  archived: boolean;
-  archived_at?: string;
-  last_prompt?: string;
-  workspace_id?: string;
-  host_id?: string;
-  metadata?: Record<string, unknown>;
-  git?: WireSessionGit;
+export type WireSession = Omit<z.infer<typeof sessionSchema>, 'worktree'> & {
   worktree?: WireSessionWorktree;
-  client_kind?: AppClientKind;
-  visibility?: readonly AppVisibilityClientKind[];
-}
+};
 
-export interface WireWorktreeBase {
-  ref: string;
-  remote: boolean;
-  commit?: string;
-}
+export type WireWorktreeBase = z.infer<typeof worktreeBaseSchema>;
 
-export interface WireWorktreeSetupRequest {
-  source_branch: string;
-  include_local_changes?: boolean;
-  use_remote?: boolean;
-}
+export type WireWorktreeSetupRequest = z.infer<typeof worktreeSetupRequestSchema>;
 
-export type WireWorktreeSetupStepKind = 'fetch' | 'prune' | 'create' | 'changes' | 'include';
+export type WireWorktreeSetupStepKind = z.infer<typeof worktreeSetupStepKindSchema>;
 
-export interface WireWorktreeSetupStep {
-  kind: WireWorktreeSetupStepKind;
-  state: 'pending' | 'running' | 'done' | 'failed' | 'stopped' | 'skipped';
-  ref?: string;
-  command?: string;
-  output?: string;
-  timed_out?: boolean;
-}
+export type WireWorktreeSetupStep = z.infer<typeof worktreeSetupStepSchema>;
 
-export interface WireWorktreeSetupFailure {
-  kind:
-    | 'fetch_failed'
-    | 'fetch_timeout'
-    | 'conflict'
-    | 'disk_full'
-    | 'create_failed';
-  remote_ref?: string;
-  conflict_files?: string[];
-  timeout_seconds?: number;
-}
+export type WireWorktreeSetupFailure = z.infer<typeof worktreeSetupFailureSchema>;
 
-export interface WireWorktreeSetup {
-  status: 'running' | 'ready' | 'failed' | 'stopped' | 'local';
-  purpose: 'create' | 'recreate';
-  request: WireWorktreeSetupRequest;
-  steps: WireWorktreeSetupStep[];
-  commands_ran: number;
-  started_at: string;
-  ended_at?: string;
-  stopped_step?: WireWorktreeSetupStepKind;
-  failure?: WireWorktreeSetupFailure;
-}
+export type WireWorktreeSetup = z.infer<typeof worktreeSetupSchema>;
 
-export interface WireSessionWorktree {
-  path?: string;
-  branch?: string;
-  base?: WireWorktreeBase;
-  included_local_changes?: boolean;
-  missing?: boolean;
-  branch_missing?: boolean;
-  setup: WireWorktreeSetup;
+export type WireSessionWorktree = Omit<z.infer<typeof sessionWorktreeSchema>, 'held_prompt'> & {
   held_prompt?: WireWorktreeHeldPrompt;
-}
+};
 
-export interface WireWorktreeHeldPrompt {
-  prompt_id: string;
-  kind: 'prompt' | 'skill';
-  created_at: string;
+export type WireWorktreeHeldPrompt = Omit<z.infer<typeof worktreeHeldPromptSchema>, 'content'> & {
   content: WireMessageContent[];
-  skill?: WireSkillRef;
-  skills?: WireSkillRef[];
-  metadata?: Record<string, unknown>;
-  failure?: { code: number; msg: string };
-}
+};
 
-export interface WireSkillRef {
-  name: string;
-  path?: string;
-  args?: string;
-}
+export type WireSkillRef = z.infer<typeof promptSkillActivationSchema>;
 
-export interface WireWorktreeSessionRef {
-  id: string;
-  title: string;
-  archived: boolean;
-  busy: boolean;
-}
+export type WireWorktreeSessionRef = z.infer<typeof worktreeSessionRefSchema>;
 
-export interface WireWorktree {
-  path: string;
-  name: string;
-  repo_root: string;
-  workspace_id?: string;
-  workspace_name?: string;
-  branch?: string;
-  origin: 'product' | 'external';
-  size_bytes?: number;
-  sessions: WireWorktreeSessionRef[];
-}
+export type WireWorktree = z.infer<typeof worktreeSchema>;
 
-export interface WireWorktreeRisk {
-  path: string;
-  branch?: string;
-  uncommitted_files: number;
-  unpushed_commits: number;
-  sessions: WireWorktreeSessionRef[];
-}
+export type WireWorktreeRisk = z.infer<typeof worktreeRiskSchema>;
 
-export interface WireGitBranch {
-  name: string;
-  committed_at: string;
-  remote_ref?: string;
-  remote?: string;
-  remote_source?: 'upstream' | 'same_name';
-}
+export type WireGitBranch = z.infer<typeof gitBranchSchema>;
 
-export type WireWorktreeUnavailableReason =
-  | 'not_git_repo'
-  | 'repo_subdirectory'
-  | 'invalid_git_metadata'
-  | 'empty_repo'
-  | 'git_unavailable'
-  | 'git_check_failed';
+export type WireWorktreeUnavailableReason = z.infer<typeof worktreeUnavailableReasonSchema>;
 
-export interface WireWorkspaceGitBranches {
-  is_repo: boolean;
-  head_branch?: string;
-  dirty: boolean;
-  remotes: string[];
-  branches: WireGitBranch[];
-  worktree_unavailable_reason?: WireWorktreeUnavailableReason;
-}
+export type WireWorkspaceGitBranches = z.infer<typeof workspaceGitBranchesResponseSchema>;
 
-export interface WireListWorktreesResponse {
-  items: WireWorktree[];
-  total_size_bytes?: number;
-}
+export type WireListWorktreesResponse = z.infer<typeof listWorktreesResponseSchema>;
 
-export interface WireInspectWorktreesResponse {
-  items: WireWorktreeRisk[];
-  errors: Record<string, { code: number; msg: string }>;
-}
+export type WireInspectWorktreesResponse = z.infer<typeof inspectWorktreesResponseSchema>;
 
-export interface WireRemoveWorktreeResponse {
-  removed: true;
-  branch_deleted: boolean;
-}
+export type WireRemoveWorktreeResponse = z.infer<typeof removeWorktreeResponseSchema>;
 
-export interface WireLookupWorktreeResponse {
-  worktree: {
-    repo_root: string;
-    branch?: string;
-    workspace?: WireWorkspace;
-    session_count: number;
-  } | null;
-  enclosing_repo_root: string | null;
-}
+export type WireLookupWorktreeResponse = z.infer<typeof lookupWorktreeResponseSchema>;
 
-export interface WireDeleteSessionResponse {
-  deleted: true;
-  worktree?: {
-    outcome: 'removed' | 'kept_in_use' | 'missing' | 'failed';
-    branch_deleted?: boolean;
-    other_sessions?: number;
-    reason?: 'in_use' | 'session_busy' | 'unknown';
-    output?: string;
-  };
-}
+export type WireDeleteSessionResponse = z.infer<typeof deleteSessionResponseSchema>;
 
-export interface WirePullRequest {
-  number: number;
-  state: string;
-  url: string;
-}
+export type WirePullRequest = z.infer<typeof fsPullRequestSchema>;
 
-export type WirePullRequestStatus = 'found' | 'none' | 'unavailable' | 'failed';
+export type WirePullRequestStatus = z.infer<typeof fsPullRequestStatusSchema>;
 
-export interface WireGitStatusResult {
-  branch: string;
-  ahead: number;
-  behind: number;
-  entries: Record<string, string>;
-  additions: number;
-  deletions: number;
-  pullRequest?: WirePullRequest | null;
-  upstream?: string;
-  head?: string;
-  detached?: boolean;
-  stats_error?: string;
-  pull_request_status?: WirePullRequestStatus;
-  pull_request_error?: string;
-}
+export type WireGitStatusResult = z.infer<typeof fsGitStatusResponseSchema>;
 
-export interface WireGitStatusBatchResult {
-  results: Record<string, WireGitStatusResult>;
-  errors: Record<string, { code: number; msg: string }>;
-}
+export type WireGitStatusBatchResult = z.infer<typeof fsGitStatusBatchResponseSchema>;
 
-export interface WirePullRequestLookupStatus {
-  pull_request_status: WirePullRequestStatus;
-  pull_request_error?: string;
-}
+export type WirePullRequestLookupStatus = z.infer<typeof fsPullRequestLookupStatusSchema>;
 
-export interface WirePullRequestBatchResult {
-  results: Record<string, WirePullRequest | null>;
-  errors: Record<string, { code: number; msg: string }>;
-  statuses?: Record<string, WirePullRequestLookupStatus>;
-}
+export type WirePullRequestBatchResult = z.infer<typeof fsPullRequestBatchResponseSchema>;
 
-export interface WireSessionRatingResult {
-  appearance: { id: string; survey: 'session' | 'long_context' } | null;
-}
+export type WireSessionRatingResult = z.infer<typeof sessionRatingResultSchema>;
 
-export type WireSessionRatingReport =
-  | { op: 'shown' | 'abandon'; appearance_id: string }
-  | { op: 'respond'; appearance_id: string; response: 'bad' | 'fine' | 'good' | 'dismissed' };
+export type WireSessionRatingReport = Exclude<z.infer<typeof sessionRatingRequestSchema>, { op: 'evaluate' }>;
 
-export interface WireGoalSnapshot {
-  goalId: string;
-  objective: string;
-  completionCriterion?: string;
-  status: 'active' | 'paused' | 'blocked' | 'complete';
-  turnsUsed: number;
-  tokensUsed: number;
-  wallClockMs: number;
-  terminalReason?: string;
-  budget: {
-    tokenBudget: number | null;
-    turnBudget: number | null;
-    wallClockBudgetMs: number | null;
-    remainingTokens: number | null;
-    remainingTurns: number | null;
-    remainingWallClockMs: number | null;
-    tokenBudgetReached: boolean;
-    turnBudgetReached: boolean;
-    wallClockBudgetReached: boolean;
-    overBudget: boolean;
-  };
-}
+export type WireSessionWarning = z.infer<typeof sessionWarningSchema>;
 
-export interface WireSessionWarning {
-  code: string;
-  message: string;
-  severity: 'info' | 'warning' | 'error';
-}
+export type WireSessionWarningsResponse = z.infer<typeof sessionWarningsResponseSchema>;
 
-export interface WireSessionWarningsResponse {
-  warnings: WireSessionWarning[];
-}
+export type WireWorkspace = z.infer<typeof listWorkspacesResponseSchema>['items'][number];
 
-export interface WireWorkspace {
-  id: string;
-  root: string;
-  name: string;
-  kind: 'managed' | 'implicit';
-  additional_dirs: string[];
-  last_opened_at?: string;
-  session_count: number;
-  host_id?: string;
-  client_kind?: AppClientKind;
-  visibility?: readonly AppVisibilityClientKind[];
-}
+export type WireFsBrowseEntry = z.infer<typeof fsBrowseEntrySchema>;
 
-export interface WireFsBrowseEntry {
-  name: string;
-  path: string;
-  is_dir: boolean;
-}
+export type WireFsBrowseResult = z.infer<typeof fsBrowseResponseSchema>;
 
-export interface WireFsBrowseResult {
-  path: string;
-  parent: string | null;
-  entries: WireFsBrowseEntry[];
-}
+export type WireFsHomeResult = z.infer<typeof fsHomeResponseSchema>;
 
-export interface WireFsHomeResult {
-  home: string;
-  recent_roots: string[];
-}
+export type WireFsMkdirResult = z.infer<typeof workspaceFsMkdirResponseSchema>;
 
-export interface WireFsMkdirResult {
-  path: string;
-}
+export type WireImageSource = Exclude<z.infer<typeof imageSourceSchema>, { kind: 'path' }>;
 
-export type WireMessageContent =
-  | { type: 'text'; text: string }
-  | { type: 'tool_use'; tool_call_id: string; tool_name: string; input: unknown }
-  | { type: 'tool_result'; tool_call_id: string; output: unknown; is_error?: boolean }
-  | { type: 'image'; source: WireImageSource; name?: string }
-  | { type: 'video'; source: WireImageSource; name?: string }
-  | { type: 'file'; file_id: string; name: string; media_type: string; size: number }
-  | { type: 'thinking'; thinking: string; signature?: string };
-
-export type WireImageSource =
-  | { kind: 'url'; url: string }
-  | { kind: 'base64'; media_type: string; data: string }
-  | { kind: 'file'; file_id: string }
-  | { kind: 'session_media'; file_id: string };
-
-export interface WirePromptSubmission {
-  prompt_id?: string;
-  content: WireMessageContent[];
-  metadata?: Record<string, unknown>;
-  agent_id?: string;
-  model?: string;
-  thinking?: string;
-  permission_mode?: string;
-  plan_mode?: boolean;
-  swarm_mode?: boolean;
-  tower_mode?: boolean;
-  goal_objective?: string;
-  goal_control?: 'pause' | 'resume' | 'cancel' | 'edit';
-  skills?: { name: string; args?: string }[];
-}
-
-export interface WirePromptSubmitResult {
-  prompt_id: string;
-  user_message_id: string;
-  origin?: unknown;
-  status?: 'running' | 'queued' | 'failed';
-}
-
-export interface WirePromptSteerResult {
-  steered: boolean;
-  prompt_ids: string[];
-}
-
-export interface WireApprovalResponse {
-  decision: 'approved' | 'rejected' | 'cancelled';
-  scope?: 'session';
-  feedback?: string;
-  selected_label?: string;
-}
-
-export interface WireQuestionOption {
-  id: string;
-  label: string;
-  description?: string;
-}
-
-export interface WireQuestionItem {
-  id: string;
-  question: string;
-  header?: string;
-  body?: string;
-  options: WireQuestionOption[];
-  multi_select?: boolean;
-  allow_other?: boolean;
-  other_label?: string;
-  other_description?: string;
-}
-
-export type WireQuestionAnswer =
-  | { kind: 'single'; option_id: string }
-  | { kind: 'multi'; option_ids: string[] }
-  | { kind: 'other'; text: string }
-  | { kind: 'multi_with_other'; option_ids: string[]; other_text: string }
-  | { kind: 'skipped' };
-
-export interface WireQuestionResponse {
-  answers: Record<string, WireQuestionAnswer>;
-  method?: 'enter' | 'space' | 'number_key' | 'click';
-  note?: string;
-}
-
-interface WireInteractionBase<K extends string, Req, Res> {
-  type: 'interaction';
-  session_id: string;
-  agent_id: string;
-  event_created_at: string;
-  interaction_id: string;
-  kind: K;
-  status: 'pending' | 'ended';
-  outcome?: 'approved' | 'rejected' | 'cancelled' | 'answered' | 'dismissed';
-  ended_at?: string;
-  tool_call_id?: string;
-  request: Req;
-  response?: Res;
-}
-
-export type WireInteraction =
-  | WireInteractionBase<
-      'approval',
-      { tool_name: string; action: string; tool_input_display?: unknown; expires_at: string },
-      WireApprovalResponse
-    >
-  | WireInteractionBase<
-      'question',
-      { questions: WireQuestionItem[] },
-      { answers: Record<string, string | true>; method?: WireQuestionResponse['method'] }
-    >;
-
-export interface WireTaskState {
-  task_id: string;
-  kind: 'shell' | 'subagent' | 'other';
-  status: 'running' | 'ended';
-  outcome?: 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
-  phase?: 'working' | 'suspended';
-  detached: boolean;
-  description?: string;
-  child_agent_id?: string;
-  parent_tool_call_id?: string;
-  swarm_index?: number;
-  command?: string;
-  started_at?: string;
-  ended_at?: string;
-  result_summary?: string;
-  error?: string;
-  state_reason?: string;
-  model?: string;
-  thinking?: string;
-}
-
-export interface WireTaskEvent extends WireTaskState {
-  type: 'task';
-  session_id: string;
-  agent_id: string;
-  event_created_at: string;
-}
-
-export interface WireTaskList {
-  type: 'task.list';
-  session_id: string;
-  agent_id: string;
-  tasks: WireTaskState[];
-}
-
-interface WireAgentFrameBase {
-  session_id: string;
-  agent_id: string;
-  event_created_at: string;
-}
-
-export interface WireAgentState {
-  status: 'idle' | 'running' | 'ended';
-  compacting: boolean;
-  model?: string;
-  thinking?: string;
-  permission_mode?: 'manual' | 'yolo' | 'auto';
-  plan_mode: boolean;
-  swarm_mode: boolean;
-  tower_mode: boolean;
-  profile_revision?: number;
-}
-
-export interface WireAgentStateFrame extends WireAgentFrameBase, WireAgentState {
-  type: 'agent';
-}
-
-export interface WireContextFrame extends WireAgentFrameBase {
-  type: 'context';
-  context_tokens: number;
-  max_context_tokens?: number;
-}
-
-export interface WireGoalState {
-  objective: string;
-  status: 'active' | 'paused' | 'blocked' | 'complete';
-  completion_criterion?: string;
-  turns_used: number;
-  tokens_used: number;
-  wall_clock_ms: number;
-}
-
-export interface WireGoalFrame extends WireAgentFrameBase {
-  type: 'goal';
-  goal?: WireGoalState;
-}
-
-export interface WireTodoFrame extends WireAgentFrameBase {
-  type: 'todo';
-  items: { title: string; status: 'pending' | 'in_progress' | 'done' }[];
-}
-
-export type WireAgentFeedFrame = WireAgentStateFrame | WireContextFrame | WireGoalFrame | WireTodoFrame;
-
-export type WireFsKind = 'file' | 'directory' | 'symlink';
-
-export interface WireFsEntry {
-  path: string;
-  name: string;
-  kind: WireFsKind;
-  size?: number;
-  modified_at: string;
-  etag?: string;
-  mime?: string;
-  language_id?: string;
-  is_binary?: boolean;
-  is_directory?: boolean;
-  is_symlink_to?: string;
-  git_status?: string;
-  child_count?: number;
-}
-
-export interface WireModel {
-  provider: string;
-  model: string;
-  display_name?: string;
-  max_context_size: number;
-  capabilities?: string[];
-  support_efforts?: string[];
-  default_effort?: string;
-}
-
-export interface WireProvider {
-  id: string;
-  display_name?: string;
-  type: string;
-  base_url?: string;
-  default_model?: string;
-  has_api_key: boolean;
-  status: 'connected' | 'error' | 'unconfigured';
-  models?: string[];
-}
-
-export interface WireProviderDetail extends WireProvider {
-  api_key?: string;
-}
-
-export interface WireProviderRefreshResult {
-  changed: Array<{
-    provider_id: string;
-    provider_name: string;
-    added: number;
-    removed: number;
-  }>;
-  unchanged: string[];
-  failed: Array<{ provider: string; reason: string }>;
-}
-
-export interface WireCreateProviderModel {
-  model: string;
-  max_context_size: number;
-  display_name?: string;
-  capabilities?: string[];
-  protocol?: 'anthropic' | 'openai' | 'openai_responses';
-  max_output_size?: number;
-  support_efforts?: string[];
-  adaptive_thinking?: boolean;
-}
-
-export interface WireCreateProviderRequest {
-  id: string;
-  display_name?: string;
-  type: string;
-  api_key?: string;
-  base_url?: string;
-  default_model?: string;
-  models: WireCreateProviderModel[];
-}
-
-export interface WireUpdateProviderRequest {
-  display_name?: string;
-  type: string;
-  api_key?: string;
-  base_url?: string;
-  default_model?: string;
-  models: WireCreateProviderModel[];
-}
-
-export interface WireUpdateProviderResult {
-  provider: WireProvider;
-}
-
-export interface WireCatalogModel {
-  id: string;
-  name?: string;
-  max_context_size: number;
-  capabilities?: string[];
-  reasoning: boolean;
-}
-
-export interface WireCatalogProvider {
-  id: string;
-  name: string;
-  wire_type: string | null;
-  base_url: string | null;
-  guessed: boolean;
-  needs_base_url: boolean;
-  rejected: boolean;
-  reject_reason: string | null;
-  env_key: string | null;
-  models: WireCatalogModel[];
-}
-
-export interface WireImportCatalogProviderRequest {
-  catalog_id: string;
-  api_key?: string;
-  base_url?: string;
-  id?: string;
-  display_name?: string;
-}
-
-export interface WireImportCatalogProviderResult {
-  provider: WireProvider;
-  models_imported: number;
-}
-
-export interface WireImportCustomRegistryRequest {
-  url: string;
-  api_key?: string;
-}
-
-export interface WireImportCustomRegistryResult {
-  providers: WireProvider[];
-  models_imported: number;
-}
-
-export interface WireConfigProvider {
-  type: string;
-  base_url?: string;
-  default_model?: string;
-  has_api_key: boolean;
-}
-
-export interface WireConfig {
-  providers: Record<string, WireConfigProvider>;
-  default_provider?: string;
-  default_model?: string;
-  secondary_model?: unknown;
-  models?: Record<string, unknown>;
-  thinking?: unknown;
-  plan_mode?: boolean;
-  yolo?: boolean;
-  default_permission_mode?: string;
-  default_plan_mode?: boolean;
-  auto_session_title?: boolean;
-  permission?: unknown;
-  hooks?: unknown[];
-  services?: unknown;
-  merge_all_available_skills?: boolean;
-  extra_skill_dirs?: string[];
-  loop_control?: unknown;
-  background?: unknown;
-  experimental?: {
-    cli?: Record<string, boolean>;
-    desktop?: Record<string, boolean>;
-  };
-  telemetry?: boolean;
-  disable_feedback_survey?: boolean;
-  update_channel?: 'latest' | 'canary' | 'stable';
-  raw?: Record<string, unknown>;
-  warnings?: readonly { domain?: string; message: string }[];
-}
-
-export interface WireHostDefinition {
-  host: string;
-  identity_file?: string;
-  remote_bin?: string;
-  name?: string;
-  enabled?: boolean;
-}
-
-export interface WireHost extends WireHostDefinition {
-  id: string;
-  status: 'pending' | 'connecting' | 'ready' | 'disconnected';
-  remote_version?: string;
-  connect_error?: string;
-  connect_failure?: string;
-}
-
-export interface WireHostTestResult {
-  connected: boolean;
-  remote_version?: string;
-  connect_error?: string;
-  connect_failure?: string;
-}
-
-export interface WireSshConfigHosts {
-  config_path: string;
-  exists: boolean;
-  hosts: Array<{ alias: string; host_name?: string; user?: string; port?: number }>;
-}
-
-export interface WireManagedProvider {
-  status: string;
-  [key: string]: unknown;
-}
-
-export interface WireAuthResult {
-  models_ready: boolean;
-  providers_count: number;
-  managed_provider: WireManagedProvider | null;
-}
-
-interface WireOAuthLoginStartPending {
-  flow_id: string;
-  provider: string;
-  status: 'pending';
-  verification_uri: string;
-  verification_uri_complete: string;
-  user_code: string;
-  expires_in: number;
-  interval: number;
-  expires_at: string;
-}
-
-interface WireOAuthLoginStartAuthenticated {
-  flow_id: string;
-  provider: string;
-  status: 'authenticated';
-}
-
-export type WireOAuthLoginStartResult =
-  | WireOAuthLoginStartPending
-  | WireOAuthLoginStartAuthenticated;
-
-export interface WireOAuthLoginPollResult {
-  flow_id: string;
-  status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
-  resolved_at?: string;
-  error_message?: string;
-}
-
-export interface WireOAuthCancelResult {
-  cancelled: boolean;
-  status: string;
-}
-
-export interface WireLogoutResult {
-  logged_out: boolean;
-}
-
-export interface WireOAuthRegionResult {
-  region: 'mainland-cn' | 'global';
-}
-
-export type WireManagedWorkspace =
-  | {
-      kind: 'personal';
-      key: string;
-      name: string;
-      current: boolean;
-      disabled: boolean;
-      switchable: boolean;
-      roles: string[];
-    }
-  | {
-      kind: 'business';
-      key: string;
-      business_id: string;
-      name: string;
-      status: string;
-      current: boolean;
-      disabled: boolean;
-      switchable: boolean;
-      nickname?: string;
-      roles: string[];
-    };
-
-export type WireManagedWorkspacesResult =
-  | { kind: 'ok'; workspaces: WireManagedWorkspace[] }
-  | { kind: 'error'; message: string; status?: number; error_code?: string };
-
-export type WireWorkspaceSwitchResult =
-  | {
-      kind: 'ok';
-      provider: string;
-      target: { kind: 'personal' } | { kind: 'business'; business_id: string };
-      warning?: string;
-    }
-  | { kind: 'error'; message: string; status?: number; error_code?: string };
-
-export interface WireFileMeta {
-  id: string;
+export type WireFileContent = Omit<z.infer<typeof fileContentSchema>, 'file_id' | 'name' | 'media_type' | 'size'> & {
+  file_id: string;
   name: string;
   media_type: string;
   size: number;
-  created_at: string;
-  expires_at?: string;
-}
+};
+
+export type WireMessageContent =
+  | Exclude<z.infer<typeof messageContentSchema>, { type: 'image' | 'video' | 'file' }>
+  | (Omit<z.infer<typeof imageContentSchema>, 'source'> & { source: WireImageSource })
+  | (Omit<z.infer<typeof videoContentSchema>, 'source'> & { source: WireImageSource })
+  | WireFileContent;
+
+export type WirePromptSubmission = Omit<z.infer<typeof promptSubmissionSchema>, 'content'> & {
+  content: WireMessageContent[];
+};
+
+export type WirePromptSubmitResult = z.infer<typeof promptSubmitResultSchema>;
+
+export type WirePromptSteerResult = z.infer<typeof promptSteerResultSchema>;
+
+export type WireApprovalResponse = z.infer<typeof approvalResponseSchema>;
+
+export type WireQuestionOption = z.infer<typeof questionOptionSchema>;
+
+export type WireQuestionItem = z.infer<typeof questionItemSchema>;
+
+export type WireQuestionAnswer = z.infer<typeof questionAnswerSchema>;
+
+export type WireQuestionResponse = z.infer<typeof questionResponseSchema>;
+
+export type WireInteraction = z.infer<typeof interactionEventMessageSchema>;
+
+export type WireTaskState = z.infer<typeof taskStateSchema>;
+
+export type WireTaskEvent = z.infer<typeof taskEventMessageSchema>;
+
+export type WireTaskList = z.infer<typeof taskListMessageSchema>;
+
+export type WireAgentState = z.infer<typeof agentStateSchema>;
+
+export type WireAgentStateFrame = z.infer<typeof agentEventMessageSchema>;
+
+export type WireContextFrame = z.infer<typeof contextEventMessageSchema>;
+
+export type WireGoalState = z.infer<typeof goalStateSchema>;
+
+export type WireGoalFrame = z.infer<typeof goalEventMessageSchema>;
+
+export type WireTodoFrame = z.infer<typeof todoEventMessageSchema>;
+
+export type WireAgentFeedFrame = AgentFeedMessage;
+
+export type WireFsKind = z.infer<typeof fsKindSchema>;
+
+export type WireFsEntry = z.infer<typeof fsEntrySchema>;
+
+export type WireModel = z.infer<typeof modelCatalogItemSchema>;
+
+export type WireProvider = z.infer<typeof providerCatalogItemSchema>;
+
+export type WireProviderDetail = z.infer<typeof getProviderResponseSchema>;
+
+export type WireProviderRefreshResult = z.infer<typeof refreshProviderModelsResponseSchema>;
+
+export type WireCreateProviderModel = z.infer<typeof createProviderModelSchema>;
+
+export type WireCreateProviderRequest = z.infer<typeof createProviderRequestSchema>;
+
+export type WireUpdateProviderRequest = z.infer<typeof replaceProviderRequestSchema>;
+
+export type WireUpdateProviderResult = z.infer<typeof replaceProviderResponseSchema>;
+
+export type WireCatalogModel = z.infer<typeof catalogModelItemSchema>;
+
+export type WireCatalogProvider = z.infer<typeof catalogProviderItemSchema>;
+
+export type WireImportCatalogProviderRequest = Omit<z.infer<typeof providerCollectionActionBodySchema>, 'catalog_id'> & {
+  catalog_id: string;
+};
+
+export type WireImportCatalogProviderResult = z.infer<typeof importCatalogProviderResponseSchema>;
+
+export type WireImportCustomRegistryRequest = Omit<z.infer<typeof providerCollectionActionBodySchema>, 'url'> & {
+  url: string;
+};
+
+export type WireImportCustomRegistryResult = z.infer<typeof importCustomRegistryResponseSchema>;
+
+export type WireFetchProviderModelsResult = z.infer<typeof fetchProviderModelsResponseSchema>;
+
+export type WireConfigProvider = z.infer<typeof providerConfigResponseSchema>;
+
+export type WireConfig = z.infer<typeof configResponseSchema>;
+
+export type WireHostDefinition = z.infer<typeof hostWireObjectSchema>;
+
+export type WireHost = z.infer<typeof hostSnapshotSchema>;
+
+export type WireHostTestResult = z.infer<typeof hostTestResultSchema>;
+
+export type WireSshConfigHosts = z.infer<typeof sshConfigHostsResponseSchema>;
+
+export type WireManagedProvider = z.infer<typeof managedProviderSummarySchema>;
+
+export type WireAuthResult = z.infer<typeof authSummarySchema>;
+
+export type WireOAuthLoginStartResult = z.infer<typeof oauthFlowStartSchema>;
+
+export type WireOAuthLoginPollResult = z.infer<typeof oauthFlowSnapshotSchema>;
+
+export type WireOAuthCancelResult = z.infer<typeof oauthLoginCancelResponseSchema>;
+
+export type WireLogoutResult = z.infer<typeof oauthLogoutResponseSchema>;
+
+export type WireOAuthRegionResult = z.infer<typeof oauthRegionResultSchema>;
+
+export type WireManagedWorkspace = z.infer<typeof oauthManagedWorkspaceSchema>;
+
+export type WireManagedWorkspacesResult = z.infer<typeof oauthManagedWorkspacesResultSchema>;
+
+export type WireWorkspaceSwitchResult = z.infer<typeof oauthWorkspaceSwitchResponseSchema>;
+
+export type WireFileMeta = z.infer<typeof fileMetaSchema>;
 
 export type WireServerFrame =
   | WirePing
   | WireEvent;
 
-export interface WirePing {
-  type: 'ping';
-}
+export type WirePing = z.infer<typeof pingMessageSchema>;
 
-export interface WireCapabilityInstallProgress {
-  running: boolean;
-  step?: string;
-  percent?: number;
-  error?: string;
-  note?: string;
-  confirmation_required?: 'stop-processes';
-}
+export type WireCapabilityInstallProgress = z.infer<typeof capabilityInstallProgressSchema>;
 
-export interface WireCapabilityStatus {
-  id: string;
-  plugin_id?: string;
-  display_name: string;
-  description: string;
-  supported: boolean;
-  state: 'not_installed' | 'partial' | 'ready' | 'unsupported';
-  version?: string;
-  steps: { id: string; state: 'ok' | 'missing' | 'failed'; detail?: string; optional?: boolean }[];
-  install: WireCapabilityInstallProgress;
-}
+export type WireCapabilityStatus = z.infer<typeof capabilityStatusSchema>;
 
-export interface WirePluginSummary {
-  id: string;
-  display_name: string;
-  description?: string;
-  short_description?: string;
-  long_description?: string;
-  version?: string;
-  enabled: boolean;
-  state: 'ok' | 'error';
-  skill_count: number;
-  mcp_server_count: number;
-  enabled_mcp_server_count: number;
-  hook_count: number;
-  command_count: number;
-  has_errors: boolean;
-  managed?: boolean;
-  source: 'local-path' | 'zip-url' | 'github';
-  original_source?: string;
-  origin: 'marketplace' | 'custom' | 'unknown';
-  installed_at: string;
-  catalog_id?: string;
-}
+export type WirePluginSummary = z.infer<typeof pluginSummarySchema>;
 
-export interface WirePluginSkillInfo {
-  name: string;
-  display_name?: string;
-  description?: string;
-}
+export type WirePluginSkillInfo = z.infer<typeof pluginSkillInfoSchema>;
 
-export interface WirePluginMcpServerInfo {
-  name: string;
-  display_name?: string;
-  description?: string;
-  icon_url?: string;
-  runtime_name: string;
-  enabled: boolean;
-  transport: 'stdio' | 'http' | 'sse';
-  command?: string;
-  args?: string[];
-  cwd?: string;
-  url?: string;
-  env_keys?: string[];
-  header_keys?: string[];
-}
+export type WirePluginMcpServerInfo = z.infer<typeof pluginMcpServerInfoSchema>;
 
-export interface WirePluginCapabilities {
-  skills: WirePluginSkillInfo[];
-  mcp_servers: WirePluginMcpServerInfo[];
-}
+export type WirePluginCapabilities = z.infer<typeof pluginCapabilitiesSchema>;
 
-export interface WirePluginMarketplaceEntry {
-  id: string;
-  tier: 'official' | 'curated' | 'third-party';
-  display_name: string;
-  description?: string;
-  short_description?: string;
-  long_description?: string;
-  cli_description?: string;
-  homepage?: string;
-  keywords?: string[];
-  version?: string;
-  sha256sum?: string;
-  source: string;
-  capability_id?: string;
-  installed?: { version?: string; enabled: boolean };
-  update_available?: boolean;
-  icon_url?: string;
-  default_locale?: string;
-  locale?: Record<string, unknown>;
-  platforms?: string[];
-  distribution?: {
-    category?: string;
-    region?: string;
-    default_install?: boolean;
-    weight?: number;
-    user_level?: unknown;
-  };
-  billing?: string;
-}
+export type WirePluginMarketplaceEntry = z.infer<typeof pluginMarketplaceEntrySchema>;
 
-export interface WireMcpAuthStatus {
-  name: string;
-  auth_status:
-    | 'not-applicable'
-    | 'bearer-token'
-    | 'oauth-required'
-    | 'oauth-authorized'
-    | 'oauth-expired'
-    | 'unavailable';
-}
+export type WireMcpAuthStatus = z.infer<typeof mcpServerAuthStatusSchema>;
 
-export interface WireMcpServerAuthInspection {
-  runtime_name: string;
-  auth_status: WireMcpAuthStatus['auth_status'];
-}
+export type WireMcpServerAuthInspection = z.infer<typeof mcpServerInspectionSchema>;
 
-export type WireMcpServerLocator =
-  | { source: 'global'; name: string }
-  | { source: 'plugin'; plugin_id: string; server_name: string };
+export type WireMcpServerLocator = z.infer<typeof mcpServerLocatorSchema>;
 
-export type WireMcpAuthBeginResult =
-  | { status: 'authorization-required'; flow_id: string; authorization_url: string }
-  | { status: 'already-authorized' };
+export type WireMcpAuthBeginResult = z.infer<typeof mcpServerAuthBeginResultSchema>;
 
-export interface WireSessionCancelResult {
-  cancelled: boolean;
-}
+export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;
 
-interface WireEventBase<T extends string> {
-  type: T;
-  event_created_at: string;
-}
+export type WireArchiveResult = z.infer<typeof archiveSessionResponseSchema>;
 
-type WireSessionEvent = WireEventBase<'session'> & {
-  change: 'created' | 'updated' | 'archived' | 'restored' | 'deleted';
-  session: WireSession;
-};
-
-type WireWorkspaceEvent = WireEventBase<'workspace'> & {
-  change: 'created' | 'updated' | 'deleted';
-  workspace: WireWorkspace;
-};
-
-type WireConfigEvent = WireEventBase<'config'> & {
-  config: WireConfig;
-  warnings?: readonly { domain?: string; message: string }[];
-};
-
-type WireInvalidatedEvent = WireEventBase<'invalidated'> & {
-  kind: 'models' | 'plugins';
-};
-
-type WireCapabilityChangedEvent = WireEventBase<'event.capability.changed'> & {
-  capability_id: string;
-  install: WireCapabilityInstallProgress;
-};
-
-type WireHostChangedEvent = WireEventBase<'event.host.changed'> & {
-  hosts: WireHost[];
-};
-
-type WireEventUnknown = { type: string; event_created_at: string };
-
-export type WireEvent =
-  | WireSessionEvent
-  | WireWorkspaceEvent
-  | WireConfigEvent
-  | WireInvalidatedEvent
-  | WireCapabilityChangedEvent
-  | WireHostChangedEvent
-  | WireEventUnknown;
+export type WireEvent = z.infer<typeof pushEventSchema> | { type: string; event_created_at: string };

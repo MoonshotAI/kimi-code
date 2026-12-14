@@ -112,6 +112,7 @@ export interface RecordStep {
   readonly startMs: number;
   readonly endMs: number;
   readonly status: 'passed' | 'failed';
+  readonly interrupted?: true;
   readonly location: string | null;
   readonly params?: Readonly<Record<string, unknown>>;
   readonly requests?: readonly number[];
@@ -341,7 +342,8 @@ function replayProblems(replays: readonly ReplayText[], steps: readonly Reported
 export function buildRecord(input: RecordInput): RunRecord {
   const start = input.startTime.getTime();
   let failureFrame: MediaFile | null = null;
-  const steps = mainSteps(input.steps).map((step, offset): RecordStep => {
+  const reported = mainSteps(input.steps);
+  const steps = reported.map((step, offset): RecordStep => {
     const frames = attachmentsUnder(step).filter((attachment) => FRAME.test(attachment.name));
     const frame = frames.find((attachment) => !FAILURE_FRAME.test(attachment.name));
     const shown = frame === undefined ? undefined : input.fileOf(frame);
@@ -349,18 +351,24 @@ export function buildRecord(input: RecordInput): RunRecord {
     const params = paramsOf(step);
     const requests = requestsOf(step, input.data);
     const startMs = Math.round(step.startTime.getTime() - start);
+    const interrupted = step.duration === -1 && FAILED.has(input.attempt.status);
+    const next = reported[offset + 1]?.startTime.getTime();
+    const endMs = interrupted
+      ? Math.max(startMs, next === undefined ? input.attempt.durationMs : Math.round(next - start))
+      : startMs + Math.round(step.duration);
     return {
       index: offset + 1,
       title: step.title,
       action: actionOf(step),
       startMs,
-      endMs: startMs + Math.round(step.duration),
-      status: error === undefined ? 'passed' : 'failed',
+      endMs,
+      status: error === undefined && !interrupted ? 'passed' : 'failed',
       location: step.location === undefined ? null : `${relativePath(step.location.file)}:${step.location.line}`,
       ...(params === undefined ? {} : { params }),
       ...(requests === undefined ? {} : { requests }),
       ...(shown === undefined ? {} : { frame: shown }),
       ...(error === undefined ? {} : { error }),
+      ...(interrupted ? { interrupted: true } : {}),
     };
   });
   for (const attachment of input.steps.flatMap(attachmentsUnder)) {
@@ -443,7 +451,7 @@ export function renderMarkdown(record: RunRecord): string {
     '|---|---|---|---|---|---|',
     ...record.steps.map(
       (step) =>
-        `| ${step.index} | ${cell(step.title)} | ${step.status === 'passed' ? '✅' : '❌'} | ${seconds(step.startMs)} | ${seconds(step.endMs - step.startMs)} | ${step.requests === undefined ? '' : step.requests.map((index) => `#${index}`).join(' ')} |`,
+        `| ${step.index} | ${cell(step.title)} | ${step.interrupted ? '中断' : step.status === 'passed' ? '✅' : '❌'} | ${seconds(step.startMs)} | ${step.interrupted ? '—' : seconds(step.endMs - step.startMs)} | ${step.requests === undefined ? '' : step.requests.map((index) => `#${index}`).join(' ')} |`,
     ),
   ];
   if (failure !== null) {

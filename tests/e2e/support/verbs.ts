@@ -12,7 +12,7 @@ export type Surface = (typeof SURFACES)[number];
 
 export type Platform = 'darwin' | 'linux' | 'win32';
 
-export const VARIANTS = { 'kitty-keyboard': 'tui', regular: 'tui', 'bare-editor': 'acp', 'insecure-origin': 'web' } as const satisfies Readonly<Record<string, Surface>>;
+export const VARIANTS = { 'kitty-keyboard': 'tui', regular: 'tui', dom: 'tui', 'bare-editor': 'acp', 'insecure-origin': 'web' } as const satisfies Readonly<Record<string, Surface>>;
 
 export type Variant = keyof typeof VARIANTS;
 
@@ -849,6 +849,7 @@ export interface SurfaceLaunch {
   readonly editorMcpServers?: readonly EditorMcpServer[];
   readonly mcpAuthorization?: true;
   readonly terminalLagMs?: number;
+  readonly sessionLoadLagMs?: number;
   readonly configuredModel?: string;
   readonly serverToken?: 'typed';
   readonly kimiCliMigration?: 'with-sessions';

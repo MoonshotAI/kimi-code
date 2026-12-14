@@ -1,0 +1,13 @@
+{
+  "writer": "@moonshot-ai/kimi-code@2.9.1",
+  "integrity": "sha512-v+bUdMBkeXyeLoG+19OVmtT8d2RsfJq7FH+giPi/YbjV/YzAfwtME4LddtCpldOL9JC6BTlFdqIvboenNWmflw==",
+  "sessionId": "session_cf3cbe7b-a434-4032-bf5a-159703943218",
+  "recipe": "interactive",
+  "files": {
+    "projects.json": "78fe780d36eac0da669b5478d67f7d8d8c86cb290ae113726ec94ea22ef9581d",
+    "session_index.jsonl": "fca0d9945bf5a2a55c0bac4dd8627747ce76ec29c388d913d137ff1a62af87ab",
+    "sessions/wd_workspace_204a0de82b92/session_cf3cbe7b-a434-4032-bf5a-159703943218/agents/main/wire.jsonl": "a5eacc27f1472073a29d779f401c053ad65e48d0561349f2dee4f49264f97caf",
+    "sessions/wd_workspace_204a0de82b92/session_cf3cbe7b-a434-4032-bf5a-159703943218/notify/state.json": "5acf3ff77b4420677b5923071f303facaba7a9273a346284a667a275df325146",
+    "sessions/wd_workspace_204a0de82b92/session_cf3cbe7b-a434-4032-bf5a-159703943218/state.json": "0ccb63192e69292572762fea554531a16105d22098fbe19d9c59c13d16a5128d"
+  }
+}

@@ -15,8 +15,11 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 const workspaceLocation = vi.hoisted(() => ({ local: { value: true } }));
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   useWarningsStore: () => ({ pushWarning: () => {} }),
-  workspacesStore: () => ({ isLocalWorkspace: workspaceLocation.local.value }),
 }));
+vi.mock('@moonshot-ai/app-client/composables', async () => {
+  const { toRef } = await import('vue');
+  return { useWorkspaceViews: () => ({ isLocalWorkspace: toRef(() => workspaceLocation.local.value) }) };
+});
 
 let app: App | null = null;
 let host: HTMLDivElement;

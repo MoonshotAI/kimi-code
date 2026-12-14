@@ -36,7 +36,7 @@ $KIMI_CODE_HOME  （默认 ~/.kimi-code）
 │   ├── installed.json      # 已安装 plugin 记录与启用状态
 │   └── managed/            # zip/本地路径安装的 plugin 副本
 ├── session_index.jsonl     # 会话索引
-├── database/               # SQLite 派生索引（如 session-index-v4.sqlite）
+├── database/               # SQLite 派生索引（如 session-index-v5.sqlite）
 ├── credentials/            # OAuth 凭据（目录 0700，文件 0600）
 │   ├── <name>.json
 │   └── mcp/
@@ -78,7 +78,7 @@ $KIMI_CODE_HOME  （默认 ~/.kimi-code）
 
 每个会话的数据存在 `sessions/<workspaceId>/<sessionId>/` 下，同时在顶层 `session_index.jsonl` 里维护一份索引（每行一条记录，含 `sessionId`、`sessionDir`、`workDir` 字段；会话不在项目根目录运行时，还有记录项目根目录的 `projectRoot`）。隐式工作区的 `workspaceId` 是从项目根目录路径生成的桶名，格式为 `wd_<slug>_<sha256前12位>`，Git 仓库的 worktree 和子目录与主检出共用一个桶；显式创建的项目工作区使用生成的 `wm_<uuid>`。
 
-会话列表与分页查询的派生索引使用内置 `node:sqlite` 存储在 `database/session-index-v4.sqlite`（详见[配置文件](./config-files.md#database)）。该文件可从 `sessions/` 下的权威会话数据重建。
+会话列表与分页查询的派生索引使用内置 `node:sqlite` 存储在 `database/session-index-v5.sqlite`（详见[配置文件](./config-files.md#database)）。该文件可从 `sessions/` 下的权威会话数据重建。
 
 会话目录内部包含：
 

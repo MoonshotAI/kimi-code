@@ -1,23 +1,22 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, ScopeActivation } from '#/_base/di/instantiation';
-import {
-  _clearScopedRegistryForTests,
-  registerScopedService,
-} from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
-import { LifecycleScope } from '#/app/scopes';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import {
-  IAgentCommandService,
+    IAgentCommandService,
 } from '#/agent/command/agentCommand';
 import { AgentCommandService } from '#/agent/command/agentCommandService';
 import {
-  CommandContribution,
-  type CommandRunContext,
+    CommandContribution,
+    type CommandRunContext,
 } from '#/agent/command/commandContribution';
+import { LifecycleScope } from '#/app/scopes';
 import { ErrorCodes } from '#/errors';
+const scopedTestServices: ScopedTestServices = {
+  agent: (add) => add(IAgentCommandService, AgentCommandService, ScopeActivation.OnScopeCreated, 'command'),
+};
 
 interface IEcho {
   readonly _serviceBrand: undefined;
@@ -28,17 +27,6 @@ const IEcho = createDecorator<IEcho>('test-command-echo');
 const ICommandProvider = createDecorator<Service>('test-command-provider');
 
 describe('AgentCommandService — CommandContribution fold', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.Agent,
-      IAgentCommandService,
-      AgentCommandService,
-      ScopeActivation.OnScopeCreated,
-      'command',
-    );
-  });
-
   function hostWithProvider(
     contributions: ReadonlyArray<{
       readonly name: string;
@@ -54,7 +42,7 @@ describe('AgentCommandService — CommandContribution fold', () => {
         }
       }
     }
-    const host = createScopedTestHost([stubPair(IEcho, { _serviceBrand: undefined, value: 'echo!' })]);
+    const host = createScopedTestHost([stubPair(IEcho, { _serviceBrand: undefined, value: 'echo!' })], scopedTestServices);
     const handle = host.app.instantiation.provide(ICommandProvider, new SyncDescriptor(CommandProvider));
     host.app.accessor.get(ICommandProvider);
     const agent = host.child(LifecycleScope.Agent, 'agent-1');

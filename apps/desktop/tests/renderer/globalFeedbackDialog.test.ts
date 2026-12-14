@@ -318,7 +318,7 @@ describe('global feedback form', () => {
     await nextTick();
     expect(buttonByText('Bug').getAttribute('aria-pressed')).toBe('true');
     expect(buttonByText('Feature request').getAttribute('aria-pressed')).toBe('false');
-    expect(checkbox('Submit diagnostic logs')?.checked).toBe(false);
+    expect(checkbox('Submit diagnostics (logs and crash reports)')?.checked).toBe(false);
     expect(checkbox('Submit this conversation')).toBeUndefined();
     const guide = [...feedbackDialog().querySelectorAll('a')].find(link => link.textContent === 'Learn more');
     expect(guide?.getAttribute('href')).toBe('https://www.kimi.com/code/docs/en/kimi-code/feedback.html');

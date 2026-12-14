@@ -232,13 +232,13 @@ function buttonIn(scope: ParentNode, label: string): HTMLButtonElement {
   return found;
 }
 
-describe('expanded right panel Escape and restore entry', () => {
-  it('collapses the expanded panel before the pending plan review consumes Escape, then preserves plan rejection on the next Escape', async () => {
+describe('expanded right panel Escape and tab bar restore', () => {
+  it('collapses the expanded panel before the pending plan review consumes Escape without a floating restore pill, then preserves plan rejection on the next Escape', async () => {
     const { panel, decide, activeTabId } = mountExpandedPlanReview();
     await nextTick();
     expect(panel.panelExpanded.value).toBe(true);
-    expect(host.querySelector('.pt-restore')?.textContent).toContain('Restore panel');
-    expect(host.querySelector('.pt-restore kbd')?.textContent).toBe('Esc');
+    expect(host.querySelector('.pt-restore')).toBeNull();
+    expect(host.querySelector('.panel-tab-bar button[aria-label="Restore panel"]')).not.toBeNull();
 
     const first = pressEscape();
     await nextTick();
@@ -256,10 +256,11 @@ describe('expanded right panel Escape and restore entry', () => {
     expect(decide).toHaveBeenCalledWith({ decision: 'rejected', selectedLabel: 'Reject and Exit' });
   });
 
-  it('restores split view from the in-panel restore button without touching the active tab or pending approval', async () => {
+  it('restores split view from the tab bar restore button without touching the active tab or pending approval', async () => {
     const { panel, decide, activeTabId } = mountExpandedPlanReview();
     await nextTick();
-    const restore = host.querySelector<HTMLButtonElement>('.pt-restore');
+    expect(host.querySelector('.pt-restore')).toBeNull();
+    const restore = host.querySelector<HTMLButtonElement>('.panel-tab-bar button[aria-label="Restore panel"]');
     expect(restore).not.toBeNull();
     restore!.click();
     await nextTick();
@@ -269,6 +270,7 @@ describe('expanded right panel Escape and restore entry', () => {
     expect(panel.activeTabId.value).toBe(activeTabId);
     expect(decide).not.toHaveBeenCalled();
     expect(host.querySelector('.appr')).not.toBeNull();
+    expect(host.querySelector('.panel-tab-bar button[aria-label="Expand panel"]')).not.toBeNull();
   });
 
   it('clears a selected Markdown table on the first Escape without rejecting the pending plan, then collapses on the next', async () => {

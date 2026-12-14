@@ -2706,7 +2706,9 @@ testkitTest(
     await compaction.compacting?.promise;
     await loop.settled();
     expect(model.requests('compaction')).toHaveLength(1);
-    expect(model.requests('compaction')[0]!.texts('user').join('\n')).toContain('before-compact');
+    expect(model.requests('compaction')[0]!.texts('user').join('\n')).toContain('after-first-undo');
+    expect(model.requests('compaction')[0]!.texts('user').join('\n')).not.toContain('before-compact');
+    expect(JSON.stringify(loop.history())).toContain('before-compact');
     const records = await agent.persistedWireRecords();
     expect(records.some((record) => record.type === 'context.apply_compaction')).toBe(true);
     await agent.expectResumeMatches();

@@ -6,13 +6,6 @@ import type {
   TokenCountingStrategy,
 } from '../agent/tokenCounting';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
-import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
-
-export interface TokenCountingRebaseInput {
-  readonly length: number;
-  readonly tokens: number;
-  readonly measured: boolean;
-}
 
 export interface ISessionTokenCountingService {
   readonly _serviceBrand: undefined;
@@ -20,16 +13,8 @@ export interface ISessionTokenCountingService {
   readonly strategy: TokenCountingStrategy;
 
   get(agent: AgentContext, start?: number, end?: number): ContextSize;
-  measured(
-    agent: AgentContext,
-    input: readonly Message[],
-    output: readonly Message[],
-    usage: TokenUsage,
-  ): void;
   latestMeasured(agent: AgentContext): number;
   statusSize(agent: AgentContext): number;
-  recordTruncation(agent: AgentContext, cutIndex: number): void;
-  rebase(agent: AgentContext, input: TokenCountingRebaseInput): void;
   requestSize(request: TokenCountingRequest): number;
 
   estimateText(text: string): number;

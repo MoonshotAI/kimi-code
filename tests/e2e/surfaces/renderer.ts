@@ -57,6 +57,7 @@ import {
   type ReplyRating,
   type TurnChanges,
 } from '../support/verbs';
+import { waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
@@ -328,7 +329,7 @@ const FEEDBACK_LABEL = 'feedback';
 const FEEDBACK_DIALOG = 'Send feedback';
 const FEEDBACK_DESCRIPTION = 'Description';
 const FEEDBACK_CONVERSATION = 'Submit this conversation';
-const FEEDBACK_DIAGNOSTICS = 'Submit diagnostic logs';
+const FEEDBACK_DIAGNOSTICS = 'Submit diagnostics (logs and crash reports)';
 const ADD_FEEDBACK_MEDIA = 'Add media';
 const SUBMIT_FEEDBACK = 'Submit';
 const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/;
@@ -545,6 +546,23 @@ function missingPositions(read: ReadonlyMap<number, readonly string[]>, size: nu
 interface SessionRowReading {
   readonly id: string;
   readonly title: string;
+}
+
+export async function readSidebar(sidebar: Locator): Promise<SessionRowReading[] | undefined> {
+  const read = await sidebar.evaluateAll(
+    (sidebars, selectors) => {
+      if (sidebars.length === 0) return undefined;
+      return sidebars.flatMap((element) =>
+        [...element.querySelectorAll(`[${selectors.id}]`)].map((row) => ({
+          id: row.getAttribute(selectors.id) ?? '',
+          title: (row.querySelector(selectors.title)?.textContent ?? '').trim(),
+        })),
+      );
+    },
+    { id: SESSION_ID, title: SESSION_TITLE },
+  );
+  if (read === undefined) return undefined;
+  return read.filter((row, index) => read.findIndex((other) => other.id === row.id) === index);
 }
 
 function describeRows(rows: readonly SessionRowReading[], current: string | undefined): string {
@@ -2317,15 +2335,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectSessions(titles: readonly string[]): Promise<void> {
-    const wanted = titles.toSorted();
-    let shown: readonly string[] = [];
     try {
-      await this.wait(`the sidebar to list the sessions ${JSON.stringify(titles)}`, async () => {
-        shown = (await this.sessionRows()).map((row) => row.title).toSorted();
-        return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
-      });
+      await waitForSidebarSessions(titles, async () => {
+        if (this.page.isClosed()) return 'closed';
+        return (await readSidebar(this.sidebar()))?.map((row) => row.title);
+      }, TIMEOUTS.server);
     } catch (cause) {
-      throw new Error(`expectSessions() wanted the sidebar to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(shown)}.\n${reasonOf(cause)}`, { cause });
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
   }
 
@@ -2420,19 +2436,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return this.sidebar().locator(`[${PROJECT_ID}]`).filter({ has: this.page.getByText(name, { exact: true }) });
   }
 
+  projectWithActiveSession(name: string): Locator {
+    return this.projectGroup(name).filter({ has: this.page.locator(`[${SESSION_ID}].on`) });
+  }
+
   private sessionRow(id: string): Locator {
     return this.sidebar().locator(`[${SESSION_ID}=${quoted(id)}]`);
   }
 
   private async sessionRows(): Promise<SessionRowReading[]> {
-    const read = await this.sidebar()
-      .locator(`[${SESSION_ID}]`)
-      .evaluateAll(
-        (elements, selectors) =>
-          elements.map((element) => ({ id: element.getAttribute(selectors.id) ?? '', title: (element.querySelector(selectors.title)?.textContent ?? '').trim() })),
-        { id: SESSION_ID, title: SESSION_TITLE },
-      );
-    return read.filter((row, index) => read.findIndex((other) => other.id === row.id) === index);
+    return (await readSidebar(this.sidebar())) ?? [];
   }
 
   private openSessionId(): string | undefined {
@@ -3616,7 +3629,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const rows = this.conversation().locator(`:scope > ${ROW}`);
     const count = await rows.count();
     const earlier = await this.earlierPages();
-    if (count === 0) return { count, earlier };
+    if (count === 0) {
+      if ((await this.page.locator(`${SCROLLER} .chat-empty`).count()) === 0) return undefined;
+      return { count, earlier };
+    }
     const sightings = await sightingsOf(rows);
     const first = sightings[0] ?? undefined;
     const last = sightings.at(-1) ?? undefined;

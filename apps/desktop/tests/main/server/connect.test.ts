@@ -155,7 +155,6 @@ describe('connect', () => {
     expect(mocks.startDesktopServer).toHaveBeenCalledWith({
       webAssetsDir: join('/resources', 'desktop-dist'),
       extraCorsOrigins: [],
-      debugEndpoints: false,
     });
     expect(mocks.rendererUrl).toHaveBeenCalledWith('http://127.0.0.1:54321', undefined, undefined, false, true, true, false);
     expect(mocks.setEmbeddedServerOrigin).toHaveBeenCalledWith('http://127.0.0.1:54321');
@@ -255,7 +254,6 @@ describe('connect', () => {
     expect(mocks.startDesktopServer).toHaveBeenCalledWith({
       webAssetsDir: join('/app', 'desktop-dist'),
       extraCorsOrigins: ['http://127.0.0.1:5174'],
-      debugEndpoints: true,
     });
   });
 
@@ -272,7 +270,6 @@ describe('connect', () => {
     expect(mocks.startDesktopServer).toHaveBeenCalledWith({
       webAssetsDir: undefined,
       extraCorsOrigins: ['http://127.0.0.1:5174'],
-      debugEndpoints: true,
     });
   });
 

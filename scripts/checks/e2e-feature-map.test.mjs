@@ -188,9 +188,24 @@ await test('checks that journeys name indexed golden scenarios and say how each 
   assert.deepEqual(problemsOf(map), [
     'tests/e2e/feature-map/journeys.json: J1: surfaces: kap is not one of tui, desktop, web, acp',
     'tests/e2e/feature-map/journeys.json: J1: golden scenario conversation/missing.spec.ts is not in tests/e2e/feature-map/scenarios.json',
-    'tests/e2e/feature-map/journeys.json: J1: dimension restart needs scenarios that cover it, a gap saying why none does, or notApplicable saying why it does not apply',
+    'tests/e2e/feature-map/journeys.json: J1: dimension restart needs scenarios, a gap, notApplicable, or lowerLayer',
     'tests/e2e/feature-map/journeys.json: J1: dimension must be one of old-session, restart, mid-turn-event, cancel-undo-compact, two-clients, windows-text, bad-config',
-    'tests/e2e/feature-map/journeys.json: J1: dimension two-clients has more than one of scenarios, gap and notApplicable',
+    'tests/e2e/feature-map/journeys.json: J1: dimension two-clients must use only one of scenarios, gap, notApplicable and lowerLayer',
+  ]);
+});
+
+await test('accepts lower-layer coverage of a journey dimension only with a reason and existing lower-layer tests', () => {
+  const map = validMap();
+  const dimension = map.journeys[0].dimensions.find(item => item.dimension === 'bad-config');
+  delete dimension.gap;
+  dimension.lowerLayer = { reason: '由配置解析测试守', tests: ['apps/kimi-code/test/model.test.ts'] };
+  assert.deepEqual(problemsOf(map), []);
+  dimension.lowerLayer = { reason: '', tests: ['tests/e2e/scenarios/model/switch.spec.ts', 'missing.test.ts'] };
+  const where = 'tests/e2e/feature-map/journeys.json: J1: dimension bad-config lowerLayer';
+  assert.deepEqual(problemsOf(map), [
+    `${where} must explain why the lower layer is enough`,
+    `${where}: tests lists tests/e2e/scenarios/model/switch.spec.ts; E2E scenarios are linked to features in tests/e2e/feature-map/scenarios.json`,
+    `${where}: tests lists missing.test.ts, which does not exist`,
   ]);
 });
 
@@ -198,7 +213,7 @@ await test('requires a P0 journey to say how each of the seven dimensions is cov
   const map = validMap();
   map.journeys[0].dimensions = map.journeys[0].dimensions.filter((item) => item.dimension === 'restart' || item.dimension === 'bad-config');
   assert.deepEqual(problemsOf(map), [
-    'tests/e2e/feature-map/journeys.json: J1: a P0 journey lists every dimension; add old-session, mid-turn-event, cancel-undo-compact, two-clients, windows-text with scenarios, a gap or notApplicable',
+    'tests/e2e/feature-map/journeys.json: J1: a P0 journey lists every dimension; add old-session, mid-turn-event, cancel-undo-compact, two-clients, windows-text with scenarios, a gap, notApplicable or lowerLayer',
   ]);
   delete map.journeys[0].dimensions;
   assert.equal(problemsOf(map).length, 1);

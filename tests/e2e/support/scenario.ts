@@ -15,6 +15,10 @@ import {
   installNewerReleaseSession,
   type KimiCliSession,
   latestRichCorpus,
+  recipeOf,
+  releasedCorpus,
+  RELEASED_ANSWER,
+  RELEASED_PROMPT,
   NEWER_RELEASE_SESSION_PROBLEM,
   RICH_CONTINUE_ANSWER,
   RICH_CONTINUE_PROMPT,
@@ -52,6 +56,7 @@ import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf, userBinOf } from '../surfaces/environment';
 import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
+import { checkBrowserToolResults } from './browser';
 import { attachMetric } from './metrics';
 import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
@@ -141,7 +146,7 @@ export interface ScenarioOptions {
   readonly browserSite?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
-  readonly releasedSession?: true;
+  readonly releasedSession?: true | string;
   readonly newerReleaseSession?: string;
   readonly kimiCliSession?: KimiCliSession;
   readonly outsideFiles?: Readonly<Record<string, string>>;
@@ -155,6 +160,7 @@ export interface ScenarioOptions {
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
+  readonly sessionLoadLagMs?: number;
   readonly serverToken?: 'typed';
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
@@ -183,6 +189,7 @@ export interface Workspace {
 
 export interface ReleasedSession {
   readonly id: string;
+  readonly title: string;
   readonly lastAnswer: string;
   readonly continuePrompt: string;
   readonly continueAnswer: string;
@@ -360,11 +367,11 @@ function promptCheck(verb: 'send' | 'sendWhileInUse' | 'mention' | 'attach' | 'p
 }
 
 function assertToolExpectation(expectation: ToolExpectation): void {
-  if (expectation.name === 'WaitFor') return;
   const asked: { readonly name: string; readonly status: string; readonly output?: unknown } = expectation;
-  if (asked.name !== 'Bash' && (asked.status === 'running' || asked.output !== undefined)) {
+  if (asked.name !== 'Bash' && (asked.output !== undefined || (asked.name !== 'WaitFor' && asked.status === 'running'))) {
     throw new Error(`expectTool() can expect a running tool, or the output of a tool, only for Bash, not for ${asked.name}.`);
   }
+  if (expectation.name === 'WaitFor') return;
   if (asked.status === 'rejected' && asked.output !== undefined) {
     throw new Error('expectTool() cannot expect output of a rejected command: it never ran.');
   }
@@ -618,6 +625,9 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   startGoal: assertObjective,
 };
 
+export function checkActionArguments(verb: Verb, args: readonly unknown[]): void {
+  (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+}
 
 function onlyObserves(verb: Verb): boolean {
   return verb.startsWith('expect') || verb === 'waitIdle' || verb === 'waitForUsageUpdates';
@@ -687,6 +697,7 @@ class ScenarioSession {
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
+  private sessionLoadLagMs: number | undefined;
   private serverToken: 'typed' | undefined;
   private withoutProject: true | undefined;
   private serverFolderTaken: true | undefined;
@@ -707,6 +718,7 @@ class ScenarioSession {
     this.options = options;
     this.noRequestAfterRebuild = options.noRequestAfterRebuild;
     this.terminalLagMs = options.terminalLagMs;
+    this.sessionLoadLagMs = options.sessionLoadLagMs;
     this.serverToken = options.serverToken;
     this.withoutProject = options.withoutProject;
     this.serverFolderTaken = options.serverFolderTaken;
@@ -723,7 +735,7 @@ class ScenarioSession {
       seedFiles(home.home, options.homeFiles ?? {}),
       seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
-    const released = options.releasedSession === true ? await installReleasedSession(home) : undefined;
+    const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
@@ -1012,7 +1024,7 @@ class ScenarioSession {
         await recorder?.mark(title);
         const before = this.requestCount();
         try {
-          (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+          checkActionArguments(verb, args);
           if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
             throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
           }
@@ -1118,7 +1130,7 @@ class ScenarioSession {
     return { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -1128,6 +1140,7 @@ class ScenarioSession {
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
       ...(this.mcpAuthorization === undefined ? {} : { mcpAuthorization: this.mcpAuthorization }),
       ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
+      ...(this.sessionLoadLagMs === undefined ? {} : { sessionLoadLagMs: this.sessionLoadLagMs }),
       ...(this.configuredModel === undefined ? {} : { configuredModel: this.configuredModel }),
       ...(this.serverToken === undefined ? {} : { serverToken: this.serverToken }),
       ...(this.withoutProject === undefined ? {} : { withoutProject: this.withoutProject }),
@@ -1621,6 +1634,14 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
       throw new Error(`Scenario "${title}" sets terminalLagMs to ${options.terminalLagMs}; give a whole number of milliseconds above 0.`);
     }
   }
+  if (options.sessionLoadLagMs !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web') {
+      throw new Error(`Scenario "${title}" sets sessionLoadLagMs, which only the Web driver applies to the session subscription; limit the scenario to Web.`);
+    }
+    if (!Number.isInteger(options.sessionLoadLagMs) || options.sessionLoadLagMs <= 0) {
+      throw new Error(`Scenario "${title}" sets sessionLoadLagMs to ${options.sessionLoadLagMs}; give a whole number of milliseconds above 0.`);
+    }
+  }
   if (options.workspaceTrust !== undefined) {
     const { on, elsewhere } = TRUST_PROMPTS[options.workspaceTrust];
     const outside = SURFACES.filter((surface) => notApplicableReason(options, surface) === undefined && !on.includes(surface));
@@ -1688,7 +1709,12 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     testInfo.skip(platformReason !== undefined, `not applicable on ${process.platform}: ${String(platformReason)}`);
     const variantReason = variant === undefined ? undefined : options.exceptVariants?.[variant];
     testInfo.skip(variantReason !== undefined, `not applicable on ${String(variant)}: ${String(variantReason)}`);
-    await body(await session.start(options, frames, kind, testInfo));
+    const context = await session.start(options, frames, kind, testInfo);
+    if (options.browserSite === true) {
+      await checkBrowserToolResults(context.model, testInfo.timeout, () => body(context));
+    } else {
+      await body(context);
+    }
   });
 }
 
@@ -1751,8 +1777,16 @@ function configuredModelOf(config: KimiConfig): string | undefined {
   return config.defaultModel === undefined ? undefined : config.models?.[config.defaultModel]?.model;
 }
 
-async function installReleasedSession(home: TestHome): Promise<ReleasedSession> {
-  const corpus = await latestRichCorpus();
+async function installReleasedSession(home: TestHome, version: true | string): Promise<ReleasedSession> {
+  const corpus = version === true ? await latestRichCorpus() : await releasedCorpus(version);
   await installCorpus(corpus, home);
-  return { id: corpus.manifest.sessionId, lastAnswer: RICH_FINAL_ANSWER, continuePrompt: RICH_CONTINUE_PROMPT, continueAnswer: RICH_CONTINUE_ANSWER };
+  const id = corpus.manifest.sessionId;
+  const recipe = recipeOf(corpus);
+  return {
+    id,
+    title: recipe === 'interactive' ? RELEASED_PROMPT : id,
+    lastAnswer: recipe === 'rich' ? RICH_FINAL_ANSWER : RELEASED_ANSWER,
+    continuePrompt: RICH_CONTINUE_PROMPT,
+    continueAnswer: RICH_CONTINUE_ANSWER,
+  };
 }

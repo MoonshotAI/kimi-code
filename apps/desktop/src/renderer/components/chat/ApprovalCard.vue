@@ -6,7 +6,7 @@ import type { ApprovalDecision } from '../../api/types';
 import { useAppearance } from '@moonshot-ai/app-core/composables';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { Badge, Button, Icon, IconButton, Spinner, Textarea, Tooltip, openDialogCount, useImeComposition } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, openDialogCount, Spinner, Textarea, Tooltip } from '@moonshot-ai/app-ui';
 import {
   browserApprovalPresentation,
   HighlightedCode,
@@ -264,10 +264,8 @@ function cancelFeedback(): void {
   feedbackText.value = '';
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-
 function onFeedbackKeydown(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     submitFeedback();
@@ -321,7 +319,7 @@ function handleKeydown(e: KeyboardEvent): void {
   const active = document.activeElement;
   const tag = (active?.tagName ?? '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || (active instanceof HTMLElement && active.isContentEditable)) return;
-  if (e.altKey || e.shiftKey || e.repeat || isComposingKeyEvent(e)) return;
+  if (e.altKey || e.shiftKey || e.repeat || isImeKeyEvent(e)) return;
   if (openDialogCount.value > 0 || e.defaultPrevented) return;
   const plain = !e.metaKey && !e.ctrlKey;
   const modEnter = e.key === 'Enter' && (isApplePlatform() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
@@ -488,7 +486,7 @@ onUpdated(updateScrollSeams);
         <div v-else-if="block.kind === 'browser'" class="body-generic browser-approval">
           <div class="browser-approval-action"><Icon name="browser" size="sm" /><span>{{ browserApproval?.label }}</span></div>
           <div v-if="browserApproval?.detail" class="chip-detail">{{ browserApproval.detail }}</div>
-          <Button variant="text" size="sm" :aria-expanded="showBrowserDetails" @click="showBrowserDetails = !showBrowserDetails">{{ t('approval.browserDetails') }}</Button>
+          <Link :aria-expanded="showBrowserDetails" @click="showBrowserDetails = !showBrowserDetails">{{ t('approval.browserDetails') }}</Link>
           <HighlightedCode v-if="showBrowserDetails" :code="JSON.stringify(block.input, null, 2)" path="browser-action.json" wrap />
         </div>
 
@@ -506,8 +504,6 @@ onUpdated(updateScrollSeams);
                 :rows="3"
                 :resize="false"
                 @keydown="onFeedbackKeydown"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
               />
             </div>
           </div>

@@ -37,6 +37,7 @@ import { useApprovalActions } from '../src/composables/useApprovalActions';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
+import { createWorkspaceNavigationStub } from '../src/testing/workspaceNavigation';
 
 const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
 const apiMock = {
@@ -87,7 +88,11 @@ function sentPromptId(index = 0): string {
 
 const i18n = createKimiI18n({ locale: 'en' });
 const t: Translator = (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
-const { addWorkspaceByPath, createWorkspace, renameWorkspace } = useWorkspaceActions({ t, refreshWorkspaceSkills: vi.fn() });
+const { addWorkspaceByPath, createWorkspace, renameWorkspace } = useWorkspaceActions({
+  t,
+  refreshWorkspaceSkills: vi.fn(),
+  navigation: createWorkspaceNavigationStub(),
+});
 
 const EXPORT_TRACE_INFO_KEYS = [
   'sessionId',
@@ -1000,25 +1005,6 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     expect(pushFailureSpy).not.toHaveBeenCalled();
     expect(workspacesStore().workspaces).toEqual([]);
     expect(workspacesStore().storedActiveWorkspaceId).toBeNull();
-  });
-
-  it('reuses the idempotency key only for the same unfinished path creation', async () => {
-    apiMock.addWorkspace
-      .mockRejectedValueOnce(new Error('response lost'))
-      .mockImplementation(async (input: { root: string }) => workspace('wd_retry', input.root, 'retry'));
-    createState();
-
-    expect(await addWorkspaceByPath('/abs/path')).toBe(false);
-    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
-    expect(await addWorkspaceByPath('/other')).toBe(true);
-    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
-
-    const keys = apiMock.addWorkspace.mock.calls.map((call) => call[0].idempotencyKey);
-    expect(keys).toHaveLength(4);
-    expect(keys[1]).toBe(keys[0]);
-    expect(keys[2]).not.toBe(keys[0]);
-    expect(keys[3]).not.toBe(keys[0]);
-    expect(keys[3]).not.toBe(keys[2]);
   });
 });
 

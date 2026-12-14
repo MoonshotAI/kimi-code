@@ -5,6 +5,7 @@ import type { LlmRunControl } from '#/llm/policy/policy';
 import type { LlmRequest } from '#/llm/request';
 import { contentsOf, mergeFields, requesterContents, type LlmDimension, type LlmRequestPart, type LlmRequester } from '#/llm/requester';
 import type { LlmOutcome } from '#/llm/response';
+import { emptyUsage } from '#/llm/usage';
 import type { LoopToolContext, LoopToolExecutor } from '#/loop/create-loop';
 import type { LoopEmitted } from '#/loop/contract/emitted';
 import { createLoop, type FullLoopLlmRequester } from '#/loop/index';
@@ -26,7 +27,8 @@ function fullRequester(generate: Generate, filled: LlmRequestPart = {}): FullLoo
 }
 
 function done(text: string): LlmOutcome {
-  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }]) };
+  const usage = emptyUsage();
+  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }], [], { usage }), usage };
 }
 
 function deferred<T = void>() {
@@ -198,7 +200,10 @@ describe('loop holds and quiesceAndClose', () => {
       requester: fullRequester((request, control) => {
         requestIndex += 1;
         seen.push(request.content.messages.map((message) => extractText(message)));
-        if (requestIndex === 1) return { type: 'done', message: createAssistantMessage([], [call]) };
+        if (requestIndex === 1) {
+          const usage = emptyUsage();
+          return { type: 'done', message: createAssistantMessage([], [call], { usage }), usage };
+        }
         if (requestIndex === 2) return done('first reply');
         if (requestIndex === 3) {
           turn2Requesting.resolve();

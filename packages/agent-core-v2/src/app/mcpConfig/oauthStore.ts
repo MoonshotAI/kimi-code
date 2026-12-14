@@ -1,7 +1,4 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-
 import type { McpOAuthStore } from '#/mcpCore/oauth/store';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 
@@ -60,11 +57,3 @@ export class McpOAuthStoreAdapter implements IMcpOAuthStore {
     return this.delegate.list(prefix);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IMcpOAuthStore,
-  McpOAuthStoreAdapter,
-  ScopeActivation.OnScopeCreated,
-  'mcpConfig',
-);

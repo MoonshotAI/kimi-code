@@ -1,6 +1,6 @@
 {
   "name": "kimi-code-app",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "private": true,
   "description": "Kimi Code Desktop — Everything you love about Kimi Code, now on desktop",
   "author": "Moonshot AI",
@@ -51,7 +51,7 @@
     "@moonshot-ai/app-markdown": "workspace:*",
     "@moonshot-ai/app-ui": "workspace:*",
     "@moonshot-ai/kap-server": "workspace:^",
-    "@moonshot-ai/kimi-code-oauth": "workspace:^",
+    "@moonshot-ai/kimi-code-account": "workspace:^",
     "@moonshot-ai/kimi-code-sdk": "workspace:^",
     "@moonshot-ai/testkit": "workspace:^",
     "@moonshot-ai/vite-preset": "workspace:*",
