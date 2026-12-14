@@ -122,13 +122,10 @@ function onKeydown(event: KeyboardEvent): void {
 
 function restartBlockedAnimation(): void {
   const el = toolbar.value;
-  if (!el || typeof el.getAnimations !== 'function') return;
-  for (const animation of el.getAnimations()) {
-    if ('animationName' in animation && typeof animation.animationName === 'string' && animation.animationName.startsWith('control-blocked')) {
-      animation.cancel();
-      void animation.play();
-    }
-  }
+  if (!el?.classList.contains('blocked')) return;
+  el.style.animation = 'none';
+  void getComputedStyle(el).animationName;
+  el.style.animation = '';
 }
 
 function warnBlocked(event?: Event): void {

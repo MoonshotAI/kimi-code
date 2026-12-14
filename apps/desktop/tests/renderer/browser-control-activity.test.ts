@@ -162,42 +162,36 @@ it('warns on blocked page input, replays on repeat clicks, and ignores clicks in
   const surfaceEl = host.querySelector<HTMLElement>('.control-surface')!;
   const toolbar = host.querySelector<HTMLElement>('.control-toolbar')!;
   const isBlocked = () => toolbar.classList.contains('blocked');
-  const shake = {
-    animationName: 'control-blocked-v-test',
-    playState: 'finished' as AnimationPlayState,
-    cancel: vi.fn(() => { shake.playState = 'idle'; }),
-    play: vi.fn(() => { shake.playState = 'running'; }),
-  };
-  const other = { animationName: 'control-appear', cancel: vi.fn(), play: vi.fn() };
-  toolbar.getAnimations = () => (isBlocked() ? [other, shake] : [other]) as unknown as Animation[];
+  const originalGetComputedStyle = window.getComputedStyle.bind(window);
+  const styleFlushes: string[] = [];
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+    if (el === toolbar) styleFlushes.push(toolbar.style.animation);
+    return originalGetComputedStyle(el, pseudo);
+  });
 
   toolbar.querySelector<HTMLElement>('.control-status')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
   await nextTick();
   expect(isBlocked()).toBe(false);
-  expect(shake.cancel).not.toHaveBeenCalled();
+  expect(styleFlushes).toEqual([]);
 
   surfaceEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
   await nextTick();
   expect(isBlocked()).toBe(true);
-  shake.cancel.mockClear();
-  shake.play.mockClear();
+  expect(styleFlushes).toEqual([]);
 
   vi.advanceTimersByTime(600);
-  shake.playState = 'finished';
   surfaceEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
   await nextTick();
   expect(isBlocked()).toBe(true);
-  expect(shake.cancel).toHaveBeenCalledTimes(1);
-  expect(shake.play).toHaveBeenCalledTimes(1);
-  expect(shake.playState).toBe('running');
-  expect(other.cancel).not.toHaveBeenCalled();
+  expect(styleFlushes).toEqual(['none']);
+  expect(toolbar.style.animation).toBe('');
 
   vi.advanceTimersByTime(150);
   surfaceEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
   await nextTick();
-  expect(shake.cancel).toHaveBeenCalledTimes(2);
-  expect(shake.play).toHaveBeenCalledTimes(2);
-  expect(shake.playState).toBe('running');
+  expect(isBlocked()).toBe(true);
+  expect(styleFlushes).toEqual(['none', 'none']);
+  expect(toolbar.style.animation).toBe('');
 
   vi.advanceTimersByTime(500);
   await nextTick();
