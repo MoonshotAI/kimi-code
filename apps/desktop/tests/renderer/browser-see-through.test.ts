@@ -22,6 +22,7 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', async () => {
 vi.mock('../../src/renderer/lib/nativeBrowser', () => ({ getNativeBrowserBridge: () => native.bridge }));
 
 import PanelBrowserTab from '../../src/renderer/components/browser/PanelBrowserTab.vue';
+import { setBrowserSeeThroughCovered } from '../../src/renderer/lib/browserSeeThrough';
 
 const renderer = createRenderer<object, object>({
   patchProp() {}, insert() {}, remove() {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
@@ -32,6 +33,7 @@ let root: { classes: Set<string>; properties: Map<string, string>; classList: un
 let rect = { x: 320, y: 48, width: 640, height: 480 };
 
 beforeEach(() => {
+  setBrowserSeeThroughCovered(false);
   frames = [];
   rect = { x: 320, y: 48, width: 640, height: 480 };
   const classes = new Set<string>();
@@ -59,7 +61,7 @@ async function settle(): Promise<void> {
 
 const PAGE_STATE: BrowserState = { ...EMPTY_BROWSER_STATE, url: 'https://example.com/', renderable: true };
 
-function mountTab(initial: BrowserState = PAGE_STATE, active = true, browserId = 'browser-1', ownRect: typeof rect | null = null) {
+function mountTab(initial: BrowserState = PAGE_STATE, active = true, browserId = 'browser-1', ownRect: typeof rect | null = null, occluded = false) {
   let release!: () => void;
   let publish: (next: BrowserState) => void = () => {};
   const holeAtRaise: Array<Record<string, string>> = [];
@@ -75,7 +77,7 @@ function mountTab(initial: BrowserState = PAGE_STATE, active = true, browserId =
     browserSetBounds: vi.fn(),
   };
   native.bridge = new Proxy(bridge, { get: (target, key) => (key in target ? target[key as keyof typeof target] : vi.fn()) });
-  const props = reactive({ browserId, active, occluded: false });
+  const props = reactive({ browserId, active, occluded });
   let state!: { viewportEl: { value: unknown } };
   const app = renderer.createApp(defineComponent(() => {
     state = (PanelBrowserTab as unknown as { setup: (props: unknown, context: unknown) => typeof state }).setup(props, { expose() {}, emit() {} });
@@ -315,5 +317,34 @@ it('waits for the native page to become renderable before punching the hole', as
   publish({ ...restoring, renderable: true });
   await settle();
   expect(hole()).toEqual(VIEWPORT_HOLE);
+  app.unmount();
+});
+
+it('keeps the splash opaque while initially occluded and restores the page when initialization finishes', async () => {
+  setBrowserSeeThroughCovered(true);
+  const loadingPage = { ...PAGE_STATE, loading: true };
+  const { app, props, bridge, holeAtRaise, release } = mountTab(loadingPage, true, 'browser-1', null, true);
+  expect(bridge.browserSetVisible).toHaveBeenCalledExactlyOnceWith('browser-1', true);
+  expect(bridge.browserSetOccluded).toHaveBeenCalledExactlyOnceWith('browser-1', true);
+  await settle();
+  expect(root.classes.has('browser-see-through')).toBe(false);
+  expect(hole()).toEqual({});
+  expect(holeAtRaise).toEqual([{}]);
+  expect(bridge.browserSetVisible).not.toHaveBeenCalledWith('browser-1', false);
+
+  setBrowserSeeThroughCovered(false);
+  props.occluded = false;
+  await nextTick();
+  expect(root.classes.has('browser-see-through')).toBe(true);
+  expect(hole()).toEqual(VIEWPORT_HOLE);
+  expect(bridge.browserSetOccluded).toHaveBeenLastCalledWith('browser-1', false);
+  release();
+  await settle();
+  expect(hole()).toEqual(VIEWPORT_HOLE);
+
+  props.occluded = true;
+  await nextTick();
+  expect(bridge.browserSetOccluded).toHaveBeenLastCalledWith('browser-1', true);
+  expect(holeAtRaise.at(-1)).toEqual(VIEWPORT_HOLE);
   app.unmount();
 });

@@ -4425,6 +4425,38 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     expect(isBrowserOccluded()).toBe(false);
     expect(host.contentView.children[0]).toBe(renderer);
   });
+
+  it('keeps a loading page below the host while the splash occludes it after reload and restores it once ready', async () => {
+    const { host, renderer, overlay, page } = await layered();
+    page.webContents.emit('did-start-loading');
+    page.webContents.loadURL.mockClear();
+    expect(getBrowserState('occluded-page').loading).toBe(true);
+
+    host.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    expect(isBrowserOccluded()).toBe(false);
+    expect(page.visible).toBe(false);
+
+    setBrowserBounds('occluded-page', { x: 0, y: 0, width: 600, height: 400 });
+    setBrowserVisible('occluded-page', true);
+    expect(host.contentView.children).toEqual([renderer, page, overlay]);
+    expect(page.visible).toBe(true);
+
+    host.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    setBrowserVisible('occluded-page', true);
+    setBrowserOccluded('occluded-page', true);
+    expect(isBrowserOccluded()).toBe(true);
+    expect(host.contentView.children).toEqual([page, renderer, overlay]);
+    expect(page.visible).toBe(true);
+
+    setBrowserOccluded('occluded-page', false);
+    expect(isBrowserOccluded()).toBe(false);
+    expect(host.contentView.children).toEqual([renderer, page, overlay]);
+    expect(page.visible).toBe(true);
+    expect(getBrowserState('occluded-page').loading).toBe(true);
+    expect(page.webContents.isDestroyed()).toBe(false);
+    expect(page.webContents.loadURL).not.toHaveBeenCalled();
+    expect(page.webContents.reload).not.toHaveBeenCalled();
+  });
 });
 
 describe('rendering hidden pages for captures', () => {
