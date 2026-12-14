@@ -38,7 +38,9 @@ const DIRECTORY_ROW_HEIGHT = 36;
 const DIRECTORY_ROW_GAP = 4;
 const EXPANDED_WIDTH = 260;
 const RIGHT_INSET = 12;
+const HOVER_OPEN_DELAY_MS = 180;
 const HOVER_CLOSE_DELAY_MS = 250;
+let openTimer: ReturnType<typeof setTimeout> | undefined;
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
 const navRef = ref<HTMLElement | null>(null);
@@ -156,15 +158,31 @@ watch([listRef, () => props.items.length, panelHeight], (_, __, onCleanup) => {
 
 watch(() => props.sessionId, closeDirectory, { immediate: true });
 
+function cancelScheduledOpen(): void {
+  if (openTimer === undefined) return;
+  clearTimeout(openTimer);
+  openTimer = undefined;
+}
+
 function cancelScheduledClose(): void {
   if (closeTimer === undefined) return;
   clearTimeout(closeTimer);
   closeTimer = undefined;
 }
 
-function scheduleCloseDirectory(): void {
+function scheduleOpenDirectory(): void {
   cancelScheduledClose();
-  if (navRef.value?.contains(document.activeElement)) return;
+  if (expanded.value || openTimer !== undefined) return;
+  openTimer = setTimeout(() => {
+    openTimer = undefined;
+    openDirectory();
+  }, HOVER_OPEN_DELAY_MS);
+}
+
+function scheduleCloseDirectory(): void {
+  cancelScheduledOpen();
+  cancelScheduledClose();
+  if (!expanded.value || navRef.value?.contains(document.activeElement)) return;
   closeTimer = setTimeout(() => {
     closeTimer = undefined;
     closeDirectory();
@@ -172,6 +190,7 @@ function scheduleCloseDirectory(): void {
 }
 
 function closeDirectory(): void {
+  cancelScheduledOpen();
   cancelScheduledClose();
   listHistoryRef.value?.release();
   alignmentVersion++;
@@ -184,10 +203,11 @@ function closeDirectory(): void {
 }
 
 function openDirectory(): void {
+  cancelScheduledOpen();
   cancelScheduledClose();
   if (expanded.value) return;
   expanded.value = true;
-  manualBrowse = false;
+  manualBrowse = hoverPositioning;
   void revealDirectoryItem(hoveredId.value ?? props.activeTurnId, ++alignmentVersion);
 }
 
@@ -205,10 +225,11 @@ function highlightItem(id: string, event?: MouseEvent): void {
   }
   const unchanged = hoveredId.value === id && hoverPositioning;
   hoveredId.value = id;
-  openDirectory();
+  if (event) scheduleOpenDirectory();
+  else openDirectory();
   hoverPositioning = true;
   manualBrowse = true;
-  if (!unchanged) void revealDirectoryItem(id, ++alignmentVersion);
+  if (!unchanged && panelVisible.value) void revealDirectoryItem(id, ++alignmentVersion);
 }
 
 function leaveRail(): void {
@@ -219,6 +240,12 @@ function leaveRail(): void {
 
 function leaveNav(): void {
   leaveRail();
+  if (!expanded.value) {
+    cancelScheduledOpen();
+    hoveredId.value = null;
+    manualBrowse = false;
+    return;
+  }
   scheduleCloseDirectory();
 }
 
@@ -277,6 +304,7 @@ watch(() => props.activeTurnId, (id) => {
 }, { immediate: true });
 
 onBeforeUnmount(() => {
+  cancelScheduledOpen();
   cancelScheduledClose();
   observer?.disconnect();
   observer = null;
@@ -291,7 +319,7 @@ onBeforeUnmount(() => {
     :class="{ expanded: panelVisible }"
     :style="{ '--toc-rail-step': `${RAIL_ROW_HEIGHT}px`, '--toc-expanded-width': `${expandedWidth}px`, '--toc-panel-height': `${panelHeight}px` }"
     :aria-label="t('conversation.toc')"
-    @mouseenter="openDirectory"
+    @mouseenter="scheduleOpenDirectory"
     @mouseleave="leaveNav"
     @focusout="clearPreviewOnBlur"
     @keydown.esc.stop="closeDirectory"
