@@ -47,6 +47,7 @@ export class GutterContainer extends Container {
   private unhandledClick: ((index: number) => TuiMouseEventResult | undefined) | undefined;
   private box: Box | undefined;
   private boxChildren: readonly Component[] = [];
+  private boxDirty = true;
   private readonly wrappers = new WeakMap<Component, AnsiComponentElement>();
 
   setUnhandledClick(handler: (index: number) => TuiMouseEventResult | undefined): void {
@@ -58,6 +59,21 @@ export class GutterContainer extends Container {
     private readonly rightPad: number,
   ) {
     super();
+  }
+
+  override addChild(component: Component): void {
+    super.addChild(component);
+    this.boxDirty = true;
+  }
+
+  override removeChild(component: Component): void {
+    super.removeChild(component);
+    this.boxDirty = true;
+  }
+
+  override clear(): void {
+    super.clear();
+    this.boxDirty = true;
   }
 
   override invalidate(): void {
@@ -72,9 +88,10 @@ export class GutterContainer extends Container {
       Object.assign(box.style, { paddingLeft: this.leftPad, paddingRight: this.rightPad });
       this.box = box;
     }
-    if (this.boxChildren !== this.children) {
-      this.boxChildren = this.children;
-      replaceChangedChildren(box, this.children.map((child) => this.childElement(child)));
+    if (this.boxDirty) {
+      this.boxDirty = false;
+      this.boxChildren = [...this.children];
+      replaceChangedChildren(box, this.boxChildren.map((child) => this.childElement(child)));
     }
     return box;
   }
