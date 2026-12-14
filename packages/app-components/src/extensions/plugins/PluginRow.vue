@@ -82,7 +82,7 @@ function openAuthorizationUrl(): void {
               v-else-if="description || authorized"
               class="plugin-row__description"
             >
-              <span v-if="authorized" class="plugin-row__auth-badge">{{ t('settings.plugins.authorized') }}</span>
+              <span v-if="authorized" class="plugin-row__auth-badge">{{ t('extensions.authorized') }}</span>
               <span v-if="description" class="plugin-row__ellipsis">{{ description }}</span>
             </span>
           </span>
@@ -95,7 +95,7 @@ function openAuthorizationUrl(): void {
             variant="secondary"
             @click="openAuthorizationUrl"
           >
-            {{ t('settings.plugins.openAuthorizationLink') }}
+            {{ t('extensions.openAuthorizationLink') }}
           </Button>
           <Button
             v-if="showCancel"
@@ -103,7 +103,7 @@ function openAuthorizationUrl(): void {
             variant="secondary"
             @click="emit('cancelAction')"
           >
-            {{ t('settings.plugins.cancelAuthorization') }}
+            {{ t('extensions.cancelAuthorization') }}
           </Button>
           <Button
             v-else-if="actionLabel"

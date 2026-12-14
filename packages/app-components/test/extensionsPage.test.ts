@@ -2238,7 +2238,7 @@ describe('ExtensionsView', () => {
     expect(authorization.refresh).toHaveBeenCalledWith('vercel');
     expect(authorization.authorize).not.toHaveBeenCalled();
     const button = host.querySelector<HTMLButtonElement>('.plugin-capabilities__actions button');
-    expect(button?.textContent?.trim()).toBe('Connect');
+    expect(button?.textContent?.trim()).toBe('Authorize');
     button!.click();
     expect(authorization.authorize).toHaveBeenCalledWith({
       pluginId: 'vercel',
@@ -2291,7 +2291,7 @@ describe('ExtensionsView', () => {
     } finally {
       openSpy.mockRestore();
     }
-    clickButton('Disconnect');
+    clickButton('Cancel authorization');
     expect(authorization.cancel).toHaveBeenCalledWith('plugin-vercel:vercel');
 
     authorization.states['plugin-vercel:vercel'] = {
@@ -2301,7 +2301,7 @@ describe('ExtensionsView', () => {
     };
     await nextTick();
     expect(details.textContent).not.toContain('Authorization cancelled');
-    expect(details.querySelector('.plugin-capabilities__actions button')?.textContent).toBe('Connect');
+    expect(details.querySelector('.plugin-capabilities__actions button')?.textContent).toBe('Authorize');
 
     authorization.states['plugin-vercel:vercel'] = {
       status: 'oauth-required',
@@ -2310,7 +2310,7 @@ describe('ExtensionsView', () => {
     };
     await nextTick();
     const authorizationError = details.querySelector('.plugin-capabilities__authorization-error');
-    expect(authorizationError?.textContent).toContain('Authorization failed. Please try again later');
+    expect(authorizationError?.textContent).toContain('Authorization failed');
     expect(await hoverTooltipText(authorizationError)).toContain('software statement is invalid');
     expect(details.querySelector('.plugin-capabilities__actions button')?.textContent).toBe('Retry authorization');
 
@@ -2319,16 +2319,16 @@ describe('ExtensionsView', () => {
       phase: 'idle',
     };
     await nextTick();
-    expect(details.querySelector('.plugin-capabilities__identity')?.textContent).not.toContain('Connected');
-    expect(details.querySelector('.plugin-capabilities__auth-badge')?.textContent).toBe('Connected');
+    expect(details.querySelector('.plugin-capabilities__identity')?.textContent).not.toContain('Authorized');
+    expect(details.querySelector('.plugin-capabilities__auth-badge')?.textContent).toBe('Authorized');
     expect(details.textContent).not.toContain('OAuth completed. MCP connected.');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.querySelectorAll('.plugin-capabilities__actions button')).toHaveLength(1);
 
-    clickButton('Disconnect');
+    clickButton('Cancel authorization');
     await nextTick();
     let confirmation = document.body.querySelector<HTMLElement>(
-      '[role="dialog"][aria-label="Disconnect"]',
+      '[role="dialog"][aria-label="Cancel authorization"]',
     );
     expect(confirmation).not.toBeNull();
     expect(confirmation?.textContent).toContain('vercel');
@@ -2336,12 +2336,12 @@ describe('ExtensionsView', () => {
     confirmation!.querySelector<HTMLButtonElement>('.confirm-dialog__cancel')!.click();
     await nextTick();
     expect(authorization.reset).not.toHaveBeenCalled();
-    expect(document.body.querySelector('[role="dialog"][aria-label="Disconnect"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"][aria-label="Cancel authorization"]')).toBeNull();
 
-    clickButton('Disconnect');
+    clickButton('Cancel authorization');
     await nextTick();
     confirmation = document.body.querySelector<HTMLElement>(
-      '[role="dialog"][aria-label="Disconnect"]',
+      '[role="dialog"][aria-label="Cancel authorization"]',
     );
     confirmation!.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
     await nextTick();
@@ -2350,7 +2350,7 @@ describe('ExtensionsView', () => {
       serverName: 'vercel',
       runtimeName: 'plugin-vercel:vercel',
     });
-    expect(document.body.querySelector('[role="dialog"][aria-label="Disconnect"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"][aria-label="Cancel authorization"]')).toBeNull();
 
     authorization.states['plugin-vercel:vercel'] = {
       status: 'oauth-authorized',
@@ -2485,7 +2485,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     const error = host.querySelector('.plugin-capabilities__authorization-error');
-    expect(error?.textContent?.trim()).toBe('授权失败，请稍后重试');
+    expect(error?.textContent?.trim()).toBe('授权失败');
     expect(await hoverTooltipText(error)).toBe('invalid_software_statement');
   });
 
@@ -2517,7 +2517,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     const resetError = host.querySelector('.plugin-capabilities__authorization-error');
-    expect(resetError?.textContent).toContain('Authorization failed. Please try again later');
+    expect(resetError?.textContent).toContain('Authorization failed');
     expect(await hoverTooltipText(resetError)).toBe('reset failed');
     expect(host.querySelector('.plugin-capabilities__actions')).not.toBeNull();
   });
@@ -2568,7 +2568,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     expect(host.querySelector('.plugin-capabilities__actions')).toBeNull();
-    expect(host.querySelector('.plugin-capabilities__identity')?.textContent).not.toContain('Connected');
+    expect(host.querySelector('.plugin-capabilities__identity')?.textContent).not.toContain('Authorized');
     expect(authorization.refresh).not.toHaveBeenCalled();
   });
 
@@ -2594,7 +2594,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     const button = host.querySelector<HTMLButtonElement>('.plugin-capabilities__actions button');
-    expect(button?.textContent).toBe('Connect');
+    expect(button?.textContent).toBe('Authorize');
     button!.click();
     expect(authorization.authorize).toHaveBeenCalledWith({
       pluginId: 'vercel',

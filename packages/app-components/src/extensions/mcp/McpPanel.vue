@@ -110,7 +110,7 @@ function statusFor(entry: AppMcpEntry): RowStatus | undefined {
   }
   if (auth.phase === 'waiting' || auth.phase === 'starting') {
     return {
-      text: t('extensions.mcp.authorizing'),
+      text: t('extensions.authorizing'),
       tone: 'muted',
       loading: true,
       cancelPending: auth.phase === 'waiting',
@@ -118,10 +118,10 @@ function statusFor(entry: AppMcpEntry): RowStatus | undefined {
     };
   }
   if (auth.error !== undefined) {
-    return { text: t('extensions.mcp.authFailed'), tone: 'danger', actionLabel: t('extensions.mcp.retryAuth') };
+    return { text: t('extensions.authFailed'), tone: 'danger', actionLabel: t('extensions.retryAuth') };
   }
   if (auth.status === 'oauth-required' || auth.status === 'oauth-expired') {
-    return { text: t('extensions.mcp.needsAuth'), tone: 'warning', actionLabel: t('extensions.mcp.authorize') };
+    return { text: t('extensions.mcp.needsAuth'), tone: 'warning', actionLabel: t('extensions.authorize') };
   }
   return undefined;
 }
@@ -262,7 +262,7 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
               variant="secondary"
               @click="openAuthorizationUrl(statusFor(entry)!.openUrl!)"
             >
-              {{ t('settings.plugins.openAuthorizationLink') }}
+              {{ t('extensions.openAuthorizationLink') }}
             </Button>
             <Button
               v-if="statusFor(entry)?.cancelPending"
@@ -270,7 +270,7 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
               variant="secondary"
               @click="cancel(authStateKeyOf(entry))"
             >
-              {{ t('settings.plugins.cancelAuthorization') }}
+              {{ t('extensions.cancelAuthorization') }}
             </Button>
             <Button
               v-else-if="statusFor(entry)?.actionLabel"

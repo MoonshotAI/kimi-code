@@ -115,7 +115,7 @@ function confirmReset(): void {
     <div v-if="authorizationError" class="plugin-capabilities__error" role="alert">
       <span>{{ authorizationError }}</span>
       <Button size="xs" variant="secondary" @click="emit('retry')">
-        {{ t('settings.plugins.retryAuthorizationStatus') }}
+        {{ t('extensions.retryAuthorizationStatus') }}
       </Button>
     </div>
     <p v-if="loading" class="plugin-capabilities__loading">{{ t('common.loading') }}</p>
@@ -151,15 +151,15 @@ function confirmReset(): void {
               >
                 <Spinner size="sm" />
                 {{ authState(server)?.phase === 'resetting'
-                  ? t('settings.plugins.resettingAuthorization')
-                  : t('settings.plugins.authorizing') }}
+                  ? t('extensions.resettingAuthorization')
+                  : t('extensions.authorizing') }}
               </span>
               <Tooltip v-else-if="authState(server)?.error !== undefined" :text="authState(server)?.error">
                 <p
                   class="plugin-capabilities__error plugin-capabilities__authorization-error"
                   role="alert"
                 >
-                  {{ t('settings.plugins.authorizationFailed') }}
+                  {{ t('extensions.authFailed') }}
                 </p>
               </Tooltip>
               <div v-else class="plugin-capabilities__detail">
@@ -167,7 +167,7 @@ function confirmReset(): void {
                   v-if="authState(server)?.status === 'oauth-authorized'"
                   class="plugin-capabilities__auth-badge"
                 >
-                  {{ t('settings.plugins.authorized') }}
+                  {{ t('extensions.authorized') }}
                 </span>
                 <span v-if="server.description" class="plugin-capabilities__description">{{ server.description }}</span>
               </div>
@@ -180,7 +180,7 @@ function confirmReset(): void {
                   variant="secondary"
                   @click="reset(server)"
                 >
-                  {{ t('settings.plugins.cancelAuthorization') }}
+                  {{ t('extensions.cancelAuthorization') }}
                 </Button>
               </template>
               <template v-else>
@@ -191,7 +191,7 @@ function confirmReset(): void {
                   class="plugin-capabilities__authorization-link"
                   @click="openAuthorizationUrl(authState(server)!.authorizationUrl!)"
                 >
-                  {{ t('settings.plugins.openAuthorizationLink') }}
+                  {{ t('extensions.openAuthorizationLink') }}
                 </Button>
                 <Button
                   v-if="authState(server)?.phase === 'waiting'"
@@ -199,7 +199,7 @@ function confirmReset(): void {
                   variant="secondary"
                   @click="emit('cancel', server.runtimeName)"
                 >
-                  {{ t('settings.plugins.cancelAuthorization') }}
+                  {{ t('extensions.cancelAuthorization') }}
                 </Button>
                 <Button
                   v-else-if="authState(server)?.phase === 'idle'"
@@ -209,8 +209,8 @@ function confirmReset(): void {
                   @click="authorize(server)"
                 >
                   {{ authState(server)?.cancelled !== true && authState(server)?.error !== undefined
-                    ? t('settings.plugins.retryAuthorization')
-                    : t('settings.plugins.authorize') }}
+                    ? t('extensions.retryAuth')
+                    : t('extensions.authorize') }}
                 </Button>
               </template>
             </div>
@@ -234,13 +234,13 @@ function confirmReset(): void {
     </template>
     <ConfirmDialog
       :open="resetTarget !== undefined"
-      :title="t('settings.plugins.cancelAuthorization')"
+      :title="t('extensions.cancelAuthorization')"
       :message="resetTarget === undefined
         ? ''
-        : t('settings.plugins.resetAuthorizationConfirmMessage', {
+        : t('extensions.resetAuthorizationConfirmMessage', {
             name: resetTarget.displayName ?? resetTarget.name,
           })"
-      :confirm-label="t('settings.plugins.cancelAuthorization')"
+      :confirm-label="t('extensions.cancelAuthorization')"
       variant="danger"
       initial-focus="cancel"
       @confirm="confirmReset"
