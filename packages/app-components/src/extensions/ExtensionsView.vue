@@ -463,18 +463,39 @@ function onPluginAdded(): void {
   <section class="con ext-page" :class="{ 'macos-desktop': isMacosDesktop }" @keydown.esc="selectedRow && closeDetails()">
     <header class="ext-topbar" aria-hidden="true" />
 
-    <div v-if="selectedRow" ref="pageRef" class="ext-scroll" :class="{ scrolling }" @scroll="onPageScroll">
-      <div class="ext-container">
-        <PluginDetails
-          :row="selectedRow"
-          :source-view="topTab"
-          :cu-permission-waiting="cuPermissionWaiting"
-          :breadcrumb-root="t('extensions.title')"
-          @back="closeDetails"
-          @installed="onPluginInstalled"
-          @open-webbridge-guide="openWebBridgeGuide('detail')"
-          @request-cu-permissions="guides.requestCuPermissionsFromDetail"
-        />
+    <div v-if="selectedRow" ref="pageRef" class="ext-body ext-body--details">
+      <div class="ext-container ext-container--fixed ext-details__fixed">
+        <header class="plugin-details__header">
+          <button
+            type="button"
+            class="plugin-details__back"
+            :aria-label="t('settings.plugins.back')"
+            @click="closeDetails"
+          >
+            <Icon name="chevron-left" size="sm" />
+            <span>{{ t('extensions.title') }}</span>
+          </button>
+          <h3 class="plugin-details__title">
+            <span class="plugin-details__sep">{{ ' / ' }}</span>
+            <button type="button" class="plugin-details__crumb" @click="closeDetails">
+              {{ topTab === 'installed' ? t('extensions.installed') : t('extensions.marketplace') }}
+            </button>
+            <span class="plugin-details__sep">{{ ' / ' }}</span>
+            <span class="plugin-details__current">{{ selectedRow.displayName }}</span>
+          </h3>
+        </header>
+      </div>
+      <div class="ext-scroll" :class="{ scrolling }" @scroll="onPageScroll">
+        <div class="ext-container ext-container--list">
+          <PluginDetails
+            :row="selectedRow"
+            :source-view="topTab"
+            :cu-permission-waiting="cuPermissionWaiting"
+            @installed="onPluginInstalled"
+            @open-webbridge-guide="openWebBridgeGuide('detail')"
+            @request-cu-permissions="guides.requestCuPermissionsFromDetail"
+          />
+        </div>
       </div>
     </div>
 
@@ -752,6 +773,65 @@ function onPluginAdded(): void {
 .ext-container--list {
   gap: 0;
   padding-top: 0;
+}
+
+.ext-body--details {
+  overflow: hidden;
+}
+
+.ext-details__fixed {
+  flex: none;
+  padding-bottom: 16px;
+}
+
+.plugin-details__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.plugin-details__back,
+.plugin-details__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.plugin-details__back:hover,
+.plugin-details__crumb:hover {
+  color: var(--color-text);
+}
+
+.plugin-details__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
+}
+
+.plugin-details__sep {
+  color: var(--color-text-faint);
+}
+
+.plugin-details__current {
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ext-header {

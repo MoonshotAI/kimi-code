@@ -25,13 +25,10 @@ const props = withDefaults(defineProps<{
   row: PluginViewModel;
   sourceView: 'marketplace' | 'installed';
   cuPermissionWaiting?: boolean;
-  breadcrumbRoot?: string;
 }>(), {
   cuPermissionWaiting: false,
-  breadcrumbRoot: undefined,
 });
 const emit = defineEmits<{
-  back: [];
   installed: [row: PluginViewModel];
   openWebbridgeGuide: [];
   requestCuPermissions: [];
@@ -50,9 +47,6 @@ const originLabel = computed(() => {
   }
   return t('settings.plugins.custom');
 });
-const breadcrumbSection = computed(() =>
-  props.sourceView === 'installed' ? t('extensions.installed') : t('extensions.marketplace'),
-);
 const officialBadge = computed(() => originLabel.value === t('settings.plugins.official'));
 const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 const installedVersion = computed(() => props.row.installedPlugin?.version);
@@ -148,24 +142,6 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 
 <template>
   <section class="plugin-details">
-    <header class="plugin-details__header">
-      <button
-        type="button"
-        class="plugin-details__back"
-        :aria-label="t('settings.plugins.back')"
-        @click="emit('back')"
-      >
-        <Icon name="chevron-left" size="sm" />
-        <span>{{ props.breadcrumbRoot ?? t('extensions.title') }}</span>
-      </button>
-      <h3 class="plugin-details__title">
-        <span class="plugin-details__sep">{{ ' / ' }}</span>
-        <button type="button" class="plugin-details__crumb" @click="emit('back')">{{ breadcrumbSection }}</button>
-        <span class="plugin-details__sep">{{ ' / ' }}</span>
-        <span class="plugin-details__current">{{ row.displayName }}</span>
-      </h3>
-    </header>
-
     <div class="plugin-details__hero">
       <ExtensionIcon :src="row.iconUrl" size="lg" />
       <div class="plugin-details__identity">
@@ -276,69 +252,10 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   user-select: text;
 }
 
-.plugin-details__header {
-  position: sticky;
-  top: -24px;
-  z-index: var(--z-sticky);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  margin-top: -24px;
-  margin-bottom: 0;
-  padding-top: 24px;
-  padding-bottom: 16px;
-  background: var(--color-bg);
-  box-sizing: content-box;
-}
-
-.plugin-details__back,
-.plugin-details__crumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 20px;
-  cursor: pointer;
-}
-
-.plugin-details__back:hover,
-.plugin-details__crumb:hover {
-  color: var(--color-text);
-}
-
-.plugin-details__title,
 .plugin-details__name,
 .plugin-details__description,
 .plugin-details__section-title {
   margin: 0;
-}
-
-.plugin-details__title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-base);
-  font-weight: var(--weight-regular);
-  line-height: 20px;
-}
-
-.plugin-details__sep {
-  color: var(--color-text-faint);
-}
-
-.plugin-details__current {
-  overflow: hidden;
-  color: var(--color-text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .plugin-details__hero {

@@ -648,7 +648,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details');
-    expect(details?.textContent).toContain('Extensions / Marketplace / Kimi Computer Use');
+    expect(host.querySelector('.plugin-details__header')?.textContent).toContain('Extensions / Marketplace / Kimi Computer Use');
     expect(details?.textContent).toContain('Official');
     expect(details?.textContent).toContain('Introduction');
     expect(details?.textContent).toContain('Full GUI automation introduction');
