@@ -2,10 +2,13 @@ import { Text, TuiAltScreen, TuiDomScreen, type Terminal } from '@moonshot-ai/pi
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
+import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
+import { DOCK_APPROVAL_ROWS } from '#/tui/constant/rendering';
 import { createTUIState } from '#/tui/kimi-tui';
-import { mountFooter } from '#/tui/tui-state';
+import { mountFooter, setEditorSlot } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
@@ -247,15 +250,84 @@ describe('selection boundaries on the DOM host', () => {
   it('ends a drag from outside at the edge of the transcript or the editor, never in them', async () => {
     const { state, vt } = await mountDom();
     try {
-      state.activityContainer.addChild(new Text('status line text', 0, 0));
+      state.queueContainer.addChild(new Text('queued note text', 0, 0));
       state.ui.requestRender();
       await vt.waitForRender();
-      const status = rowOf(vt, 'status line text');
-      const column = screenRows(vt)[status]!.indexOf('status');
-      expect(await select(vt, [column + 3, status], [5, status - 3])).toBe(' stat');
-      expect(highlightedRows(vt)).toEqual([' stat']);
-      expect(await select(vt, [column + 3, status], [5, rowOf(vt, '│ >')])).toBe('tus line text');
-      expect(highlightedRows(vt)).toEqual(['tus line text']);
+      const note = rowOf(vt, 'queued note text');
+      const column = screenRows(vt)[note]!.indexOf('queued');
+      expect(await select(vt, [column + 3, note], [5, note - 3])).toBe('queu');
+      expect(highlightedRows(vt)).toEqual(['queu']);
+      expect(await select(vt, [column + 3, note], [5, rowOf(vt, '│ >')])).toBe('ued note text');
+      expect(highlightedRows(vt)).toEqual(['ued note text']);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('starts nothing from a press on the activity line, so a drag from it to the pinned question copies nothing', async () => {
+    const { state, vt } = await mountDom();
+    try {
+      state.activityContainer.addChild(new Text('Worked for 1s · done', 1, 0));
+      state.ui.requestRender();
+      await vt.waitForRender();
+      const activity = rowOf(vt, 'Worked for 1s');
+      expect(screenRows(vt)[0]).toContain('❯ the question');
+      expect(await select(vt, [5, activity], [5, 0])).toBeUndefined();
+      expect(highlightedRows(vt)).toEqual([]);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('selects by dragging in a panel or a confirm box that takes the place of the editor', async () => {
+    const { state, vt } = await start(true);
+    try {
+      const approval = new ApprovalPanelComponent(
+        {
+          data: {
+            id: 'approval_1',
+            tool_call_id: 'tool_1',
+            tool_name: 'WriteFile',
+            action: 'write a file',
+            description: 'Update README.md',
+            display: [],
+            choices: [
+              { label: 'Approve once', response: 'approved' },
+              { label: 'Reject', response: 'rejected' },
+            ],
+          },
+        },
+        () => {},
+        () => {},
+        () => {},
+        { layout: { maxBodyRows: DOCK_APPROVAL_ROWS } },
+      );
+      setEditorSlot(state, approval);
+      state.ui.setFocus(approval);
+      state.ui.requestRender();
+      await vt.waitForRender();
+      const description = rowOf(vt, 'Update README.md');
+      const column = screenRows(vt)[description]!.indexOf('Update');
+      expect(await select(vt, [column, description], [column + 5, description])).toBe('Update');
+      expect(highlightedRows(vt)).toEqual(['Update']);
+
+      const picker = new ChoicePickerComponent({
+        title: 'Switch the model?',
+        options: [
+          { value: 'yes', label: 'Yes, switch' },
+          { value: 'no', label: 'No' },
+        ],
+        onSelect: () => {},
+        onCancel: () => {},
+      });
+      setEditorSlot(state, picker);
+      state.ui.setFocus(picker);
+      state.ui.requestRender();
+      await vt.waitForRender();
+      const title = rowOf(vt, 'Switch the model?');
+      const left = screenRows(vt)[title]!.indexOf('Switch');
+      expect(await select(vt, [left + 7, title], [left + 15, title])).toBe('the model');
+      expect(highlightedRows(vt)).toEqual(['the model']);
     } finally {
       state.ui.stop();
     }

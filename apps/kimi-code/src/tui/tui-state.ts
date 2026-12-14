@@ -246,13 +246,13 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   });
 
   const transcriptContainer = new TranscriptContainer(CHROME_GUTTER, CHROME_GUTTER, ui);
-  const activityContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const activityContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
   const queueContainer = new DockSlotContainer();
   const queuePane = new QueuePaneComponent();
   const notifyPanelContainer = new DockSlotContainer();
   const notifyPanel = new NotifyPanelComponent();
   const btwPanelContainer = new DockSlotContainer();
-  const surveyContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const surveyContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
   const editorContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
   const editor = new CustomEditor(ui, {
     disablePasteBurst: initialAppState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
