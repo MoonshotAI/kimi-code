@@ -39,6 +39,8 @@ const mocks = vi.hoisted(() => {
     setBounds(value: { x: number; y: number; width: number; height: number }): void { this.bounds = value; }
     getBounds(): { x: number; y: number; width: number; height: number } { return this.bounds; }
     setIgnoreMouseEvents(ignore: boolean): void { this.ignoring = ignore; }
+    setAlwaysOnTop = vi.fn();
+    moveTop = vi.fn();
     showInactive(): void { this.visible = true; }
     hide(): void { this.visible = false; }
     isFocused(): boolean { return this.focused; }
@@ -170,6 +172,36 @@ describe('browser chat layer view', () => {
     const created = mocks.FakeLayerWindow.instances[0]!;
     expect(mocks.preventMainWindow).toHaveBeenCalledWith(created);
     expect(created.options).not.toHaveProperty('type');
+  });
+
+  it('raises the child window to the floating level on macOS only, so a shown native page cannot cover it without making it topmost over other apps on Windows', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' });
+      const mac = await setup();
+      mac.layer.setBrowserChatLayer(update(true));
+      expect(mocks.FakeLayerWindow.instances[0]!.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating');
+
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const win = await setup();
+      win.layer.setBrowserChatLayer(update(true));
+      expect(mocks.FakeLayerWindow.instances[0]!.setAlwaysOnTop).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
+  it('moves the layer back above the host when the host takes focus, without stealing focus back', async () => {
+    const { layer, host } = await setup();
+    layer.setBrowserChatLayer(update(true));
+    const created = mocks.FakeLayerWindow.instances[0]!;
+    layer.markBrowserChatLayerReady(created.webContents as never);
+    created.moveTop.mockClear();
+
+    host.emit('focus');
+
+    expect(created.moveTop).toHaveBeenCalledOnce();
+    expect(created.webContents.focus).not.toHaveBeenCalled();
   });
 
   it('follows the host window when it moves', async () => {

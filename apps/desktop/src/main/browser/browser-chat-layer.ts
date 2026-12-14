@@ -137,6 +137,7 @@ function ensureEntry(): BrowserChatLayerEntry | null {
   });
   registerAppWebContents(layerWindow.webContents);
   layerWindow.setIgnoreMouseEvents(true);
+  if (process.platform === 'darwin') layerWindow.setAlwaysOnTop(true, 'floating');
   preventMainWindow(layerWindow);
   const created: BrowserChatLayerEntry = { host, window: layerWindow, ready: false, visible: false, hit: false, menuOpen: false, parked: false, card: null, cardInHost: null, layout: null };
   entry = created;
@@ -242,6 +243,7 @@ function apply(): void {
     current.visible = true;
     current.window.showInactive();
   }
+  current.window.moveTop();
   syncCursorPoll(current);
 }
 
@@ -334,6 +336,10 @@ export function attachBrowserChatLayerWindow(win: MainWindow): void {
   });
   win.on('move', apply);
   win.on('resize', apply);
+  win.on('focus', () => {
+    const current = liveEntry();
+    if (current !== null && current.visible) current.window.moveTop();
+  });
   win.once('closed', () => {
     if (hostWindow !== win) return;
     destroyEntry();
