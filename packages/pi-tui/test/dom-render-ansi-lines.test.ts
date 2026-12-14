@@ -9,7 +9,7 @@ import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, renderElementToAnsiLines, TuiDocument } from "../src/dom/document.ts";
-import { Box, CellCanvas, type Element, type PaintContext, ScrollView, type SpanStyle } from "../src/dom/element.ts";
+import { Box, CellCanvas, type Element, type PaintContext, type Rect, ScrollView, type SpanStyle } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
 import { encodeKitty, resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
@@ -487,6 +487,30 @@ class CountingCanvas extends LinesCanvas {
 	}
 }
 
+class FailingCanvas extends LinesCanvas {
+	static override readonly reportsLayoutChanges = true;
+	failingStep: "measure" | "layout" | "paint" | undefined = undefined;
+	failingWidth = 0;
+
+	protected override measureHeight(width: number): number {
+		this.fail("measure", width);
+		return super.measureHeight(width);
+	}
+
+	protected override beforeLayout(rect: Rect): void {
+		this.fail("layout", rect.width);
+	}
+
+	protected override paint(context: PaintContext): void {
+		this.fail("paint", context.width);
+		super.paint(context);
+	}
+
+	private fail(step: string, width: number): void {
+		if (step === this.failingStep && width === this.failingWidth) throw new Error(`${step} failed`);
+	}
+}
+
 function message(index: number, paragraphs: number): Box {
 	const marker = block(index % 2 === 0 ? "❯ " : "● ");
 	Object.assign(marker.style, { width: 2, flexShrink: 0, userSelect: "none" });
@@ -574,6 +598,29 @@ describe("renderElementToAnsiLines on an element in a document", () => {
 			renderElementToAnsiLines(live.items[11]!.children[1]!, width);
 			assert.deepStrictEqual(live.paint(), twin.paint(), `step ${step} at ${width} columns`);
 			assert.deepStrictEqual(rectsOf(live.document.root), rectsOf(twin.document.root));
+		}
+	});
+
+	it("leaves the document's layout as it was when rendering the element throws", () => {
+		const build = () => {
+			const canvas = new FailingCanvas("some text that wraps", "second line");
+			canvas.failingWidth = 9;
+			const element = box({ paddingLeft: 1 }, canvas, block("and a block"));
+			const { document, paint } = createDocument(20, 8);
+			document.root.append(box({ height: 3 }), element);
+			return { document, paint, canvas, element };
+		};
+		const live = build();
+		const twin = build();
+		assert.deepStrictEqual(live.paint(), twin.paint());
+		const before = rectsOf(live.document.root);
+		for (const step of ["measure", "layout", "paint"] as const) {
+			live.canvas.failingStep = step;
+			assert.throws(() => renderElementToAnsiLines(live.element, 10), { message: `${step} failed` });
+			live.canvas.failingStep = undefined;
+			assert.deepStrictEqual(rectsOf(live.document.root), before, step);
+			assert.deepStrictEqual(live.paint(), twin.paint(), step);
+			assert.deepStrictEqual(rectsOf(live.document.root), before, step);
 		}
 	});
 

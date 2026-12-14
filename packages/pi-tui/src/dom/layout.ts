@@ -107,12 +107,12 @@ export function withStandaloneLayout<T>(element: Element, width: number, use: (r
 		const placed = node.rect;
 		const ownWidth = columnChildWidth(element, width);
 		const height = naturalHeight(element, ownWidth);
-		placeElement(element, 0, 0, ownWidth, height);
 		try {
+			placeOrForget(element, 0, 0, ownWidth, height);
 			return use({ x: 0, y: 0, width: ownWidth, height });
 		} finally {
 			if (placed === EMPTY_RECT || (placed.width === ownWidth && placed.height === height)) node.rect = placed;
-			else placeElement(element, placed.x, placed.y, placed.width, placed.height);
+			else placeOrForget(element, placed.x, placed.y, placed.width, placed.height);
 		}
 	});
 }
