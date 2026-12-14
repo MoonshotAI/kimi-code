@@ -1769,7 +1769,7 @@ describe('Agent tool execution contract', () => {
     });
 
     expect(result).toEqual({
-      output: 'permitting hook failed for "Agent": process capability is no longer available',
+      output: 'subagent error: process capability is no longer available',
       isError: true,
     });
     expect(lifecycle.create).not.toHaveBeenCalled();
