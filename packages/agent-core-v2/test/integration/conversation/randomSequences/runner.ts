@@ -31,7 +31,7 @@ import type { RecordedEventEntry } from '../../../snapshot/events';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { compactionSummaryPrefix, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
+import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -1041,7 +1041,7 @@ export class Conversation {
   }
 
   private summaryPrefix(): readonly ContextMessage[] {
-    return compactionSummaryPrefix(this.loop().history());
+    return planCompactionCut(this.loop().history()).summaryPrefix;
   }
 
   private observeAutomaticCompaction(): void {
