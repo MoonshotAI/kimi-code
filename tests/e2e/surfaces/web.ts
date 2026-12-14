@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { FAKE_MCP_OAUTH_APPROVE, kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
+import type { Diagnostics } from '../support/diagnostics';
 import { recordMode } from '../support/replay';
 import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SecondClientDriver, type SignInEnding, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
@@ -54,10 +55,11 @@ function startServerProcess(home: TestHome, account: KimiAccount | undefined, po
   });
 }
 
-async function addressOf(server: TerminalProcess): Promise<ServerAddress> {
+async function addressOf(server: TerminalProcess, diagnostics: Diagnostics): Promise<ServerAddress> {
   const line = await server.waitForLine((text) => ADDRESS.test(text), 'the address of the web interface');
   const [, address, port] = ADDRESS.exec(line) ?? [];
   if (address === undefined || port === undefined) throw new Error(`The web server printed an address the driver could not read: ${line}`);
+  diagnostics.remember(address);
   return { address, port };
 }
 
@@ -94,7 +96,7 @@ class WebDriver extends PageDriver {
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
+  constructor(server: TerminalProcess, context: BrowserContext, private readonly filter: Diagnostics, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
     super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined);
     this.size = size;
     this.server = server;
@@ -126,7 +128,7 @@ class WebDriver extends PageDriver {
     this.stoppedServers.push(this.server);
     this.server = await startServerProcess(this.home, this.account, this.port, this.workspaceTrust, this.overLan);
     this.stopped = false;
-    const { port } = await addressOf(this.server);
+    const { port } = await addressOf(this.server, this.filter);
     if (port !== this.port) {
       throw new Error(
         `startServer() started kimi web on port ${port} instead of ${this.port}, so the open page cannot reach it. Another process probably took the port.\n${this.describe()}`,
@@ -402,7 +404,7 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs }: SurfaceLaunch, diagnostics: Diagnostics): Promise<SurfaceDriver<'web'>> {
   const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
   if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
   const ownPorts = workerWebPorts(test.info().parallelIndex);
@@ -412,7 +414,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
   let context: BrowserContext | undefined;
   let driver: WebDriver | undefined;
   try {
-    const { address, port } = await addressOf(server);
+    const { address, port } = await addressOf(server, diagnostics);
     if (wanted !== undefined && port !== wanted) {
       throw new Error(
         reopen?.anotherPort === true
@@ -435,7 +437,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
     holdSessionSubscribe(context, sessionLoadLagMs);
-    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
+    driver = new WebDriver(server, context, diagnostics, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
     await driver.ready(overLan ? onLanHost(address) : address);
     return driver;
   } catch (error) {
