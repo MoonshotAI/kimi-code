@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Link, Switch } from '@moonshot-ai/app-ui';
+import { Button, Switch } from '@moonshot-ai/app-ui';
 import type { AppMcpEntry, AppMcpEntryTransport } from '@moonshot-ai/app-core/api';
 import { customMcpAuthStateKey, mcpEntryKey, mcpTargetOf, useMcpAuthorization, usePlugins, type McpAuthorizationViewState } from '@moonshot-ai/app-client/composables';
 import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
@@ -42,7 +42,7 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
-const { states, authorize } = useMcpAuthorization();
+const { states, authorize, cancel } = useMcpAuthorization();
 const { state: pluginsState } = usePlugins({ locale });
 
 const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
@@ -90,8 +90,9 @@ function authState(entry: AppMcpEntry): McpAuthorizationViewState | undefined {
 interface RowStatus {
   text: string;
   tone: 'warning' | 'danger' | 'muted';
+  loading?: boolean;
   actionLabel?: string;
-  actionBusy?: boolean;
+  cancelPending?: boolean;
   openUrl?: string;
 }
 
@@ -110,10 +111,10 @@ function statusFor(entry: AppMcpEntry): RowStatus | undefined {
   if (auth.phase === 'waiting' || auth.phase === 'starting') {
     return {
       text: t('extensions.mcp.authorizing'),
-      tone: 'warning',
-      actionLabel: t('extensions.mcp.authorize'),
-      actionBusy: !auth.openBlocked,
-      openUrl: auth.openBlocked ? auth.authorizationUrl : undefined,
+      tone: 'muted',
+      loading: true,
+      cancelPending: auth.phase === 'waiting',
+      openUrl: auth.authorizationUrl,
     };
   }
   if (auth.error !== undefined) {
@@ -136,7 +137,16 @@ function menuItems(entry: AppMcpEntry): ExtensionRowMenuItem[] {
 }
 
 function hasActions(entry: AppMcpEntry): boolean {
-  return entry.editable || menuItems(entry).length > 0 || statusFor(entry)?.actionLabel !== undefined;
+  const status = statusFor(entry);
+  return entry.editable ||
+    menuItems(entry).length > 0 ||
+    status?.actionLabel !== undefined ||
+    status?.cancelPending === true ||
+    status?.openUrl !== undefined;
+}
+
+function openAuthorizationUrl(url: string): void {
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function onRowSelect(entry: AppMcpEntry): void {
@@ -227,6 +237,7 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
           :title="displayName(entry)"
           :status-text="statusFor(entry)?.text ?? ''"
           :status-tone="statusFor(entry)?.tone ?? 'warning'"
+          :status-loading="statusFor(entry)?.loading ?? false"
           :dimmed="!entry.enabled || isPluginDisabled(entry)"
           :clickable="entry.source === 'custom' && entry.editable"
           @select="onRowSelect(entry)"
@@ -245,21 +256,27 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
             </span>
           </template>
           <template v-if="hasActions(entry)" #actions>
-            <Link
+            <Button
               v-if="statusFor(entry)?.openUrl"
-              class="mcp-auth-link"
-              :href="statusFor(entry)!.openUrl"
-              external
-              underline
+              size="xs"
+              variant="secondary"
+              @click="openAuthorizationUrl(statusFor(entry)!.openUrl!)"
             >
-              {{ t('extensions.mcp.authorize') }}
-            </Link>
+              {{ t('settings.plugins.openAuthorizationLink') }}
+            </Button>
+            <Button
+              v-if="statusFor(entry)?.cancelPending"
+              size="xs"
+              variant="secondary"
+              @click="cancel(authStateKeyOf(entry))"
+            >
+              {{ t('settings.plugins.cancelAuthorization') }}
+            </Button>
             <Button
               v-else-if="statusFor(entry)?.actionLabel"
               size="xs"
               variant="secondary"
               :class="{ 'mcp-row__action--warning': statusFor(entry)?.tone === 'warning' }"
-              :loading="statusFor(entry)!.actionBusy"
               @click="startAuthorize(entry)"
             >
               {{ statusFor(entry)!.actionLabel }}
@@ -321,10 +338,5 @@ button.mcp-row__action--warning {
 button.mcp-row__action--warning:not(:disabled):hover {
   background: var(--color-warning-soft);
   color: var(--color-warning);
-}
-
-.mcp-auth-link {
-  font-size: var(--text-xs);
-  white-space: nowrap;
 }
 </style>

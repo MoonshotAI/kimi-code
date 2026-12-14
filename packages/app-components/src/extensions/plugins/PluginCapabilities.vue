@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Icon, Link, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Icon, Link, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import type {
   McpAuthorizationTarget,
@@ -143,16 +143,17 @@ function confirmReset(): void {
             <div class="plugin-capabilities__text">
               <div class="plugin-capabilities__identity">
                 <strong class="plugin-capabilities__name">{{ server.displayName ?? server.name }}</strong>
-                <Badge
-                  v-if="authState(server)?.status === 'oauth-authorized' && authState(server)?.phase === 'idle'"
-                  size="sm"
-                  variant="success"
-                >
-                  {{ t('settings.plugins.authorized') }}
-                </Badge>
               </div>
-              <span v-if="server.description" class="plugin-capabilities__description">{{ server.description }}</span>
-              <Tooltip v-if="authState(server)?.error !== undefined" :text="authState(server)?.error">
+              <span
+                v-if="authVisible(server) && authState(server)?.phase !== 'idle'"
+                class="plugin-capabilities__authorization-status"
+              >
+                <Spinner size="sm" />
+                {{ authState(server)?.phase === 'resetting'
+                  ? t('settings.plugins.resettingAuthorization')
+                  : t('settings.plugins.authorizing') }}
+              </span>
+              <Tooltip v-else-if="authState(server)?.error !== undefined" :text="authState(server)?.error">
                 <p
                   class="plugin-capabilities__error plugin-capabilities__authorization-error"
                   role="alert"
@@ -160,26 +161,30 @@ function confirmReset(): void {
                   {{ t('settings.plugins.authorizationFailed') }}
                 </p>
               </Tooltip>
+              <div v-else class="plugin-capabilities__detail">
+                <span
+                  v-if="authState(server)?.status === 'oauth-authorized'"
+                  class="plugin-capabilities__auth-badge"
+                >
+                  {{ t('settings.plugins.authorized') }}
+                </span>
+                <span v-if="server.description" class="plugin-capabilities__description">{{ server.description }}</span>
+              </div>
             </div>
             <div v-if="authVisible(server)" class="plugin-capabilities__actions">
               <template v-if="authState(server)?.status === 'oauth-authorized'">
-                <template v-if="authState(server)?.phase === 'idle'">
-                  <Button size="xs" variant="secondary" @click="reset(server)">
-                    {{ t('settings.plugins.cancelAuthorization') }}
-                  </Button>
-                </template>
-                <span v-else-if="authState(server)?.phase === 'resetting'" class="plugin-capabilities__authorization-status">
-                  <Spinner size="sm" />
-                  {{ t('settings.plugins.resettingAuthorization') }}
-                </span>
+                <Button
+                  v-if="authState(server)?.phase === 'idle'"
+                  size="xs"
+                  variant="secondary"
+                  @click="reset(server)"
+                >
+                  {{ t('settings.plugins.cancelAuthorization') }}
+                </Button>
               </template>
               <template v-else>
-                <span v-if="authState(server)?.phase !== 'idle'" class="plugin-capabilities__authorization-status">
-                  <Spinner size="sm" />
-                  {{ t('settings.plugins.authorizing') }}
-                </span>
                 <Link
-                  v-if="authState(server)?.openBlocked === true && authState(server)?.authorizationUrl !== undefined"
+                  v-if="authState(server)?.phase === 'waiting' && authState(server)?.authorizationUrl !== undefined"
                   class="plugin-capabilities__authorization-link"
                   :href="authState(server)!.authorizationUrl!"
                   external
@@ -200,13 +205,12 @@ function confirmReset(): void {
                   v-else-if="authState(server)?.phase === 'idle'"
                   size="xs"
                   variant="secondary"
+                  class="plugin-capabilities__auth-button"
                   @click="authorize(server)"
                 >
-                  {{ authState(server)?.cancelled === true
-                    ? t('settings.plugins.authorize')
-                    : authState(server)?.error !== undefined
-                      ? t('settings.plugins.retryAuthorization')
-                      : t('settings.plugins.authorize') }}
+                  {{ authState(server)?.cancelled !== true && authState(server)?.error !== undefined
+                    ? t('settings.plugins.retryAuthorization')
+                    : t('settings.plugins.authorize') }}
                 </Button>
               </template>
             </div>
@@ -351,6 +355,36 @@ function confirmReset(): void {
   overflow-wrap: anywhere;
 }
 
+.plugin-capabilities__detail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plugin-capabilities__auth-badge {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+button.plugin-capabilities__auth-button {
+  border-color: transparent;
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+button.plugin-capabilities__auth-button:not(:disabled):hover {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
 .plugin-capabilities__description {
   min-width: 0;
   color: var(--color-text-muted);
@@ -379,10 +413,10 @@ function confirmReset(): void {
 .plugin-capabilities__authorization-status {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  color: var(--color-text-muted);
+  gap: 4px;
+  color: var(--color-text-faint);
   font-size: var(--text-xs);
-  white-space: nowrap;
+  line-height: 18px;
 }
 
 .plugin-capabilities__authorization-error {

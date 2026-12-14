@@ -2313,7 +2313,8 @@ describe('ExtensionsView', () => {
       phase: 'idle',
     };
     await nextTick();
-    expect(details.querySelector('.plugin-capabilities__identity')?.textContent).toContain('Connected');
+    expect(details.querySelector('.plugin-capabilities__identity')?.textContent).not.toContain('Connected');
+    expect(details.querySelector('.plugin-capabilities__auth-badge')?.textContent).toBe('Connected');
     expect(details.textContent).not.toContain('OAuth completed. MCP connected.');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.querySelectorAll('.plugin-capabilities__actions button')).toHaveLength(1);

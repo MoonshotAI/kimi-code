@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Icon } from '@moonshot-ai/app-ui';
+import { Spinner } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import ExtensionIcon from './ExtensionIcon.vue';
 import './extensionsRow.css';
@@ -10,12 +10,14 @@ withDefaults(defineProps<{
   description?: string;
   statusText?: string;
   statusTone?: 'warning' | 'danger' | 'muted';
+  statusLoading?: boolean;
   dimmed?: boolean;
   clickable?: boolean;
 }>(), {
   description: '',
   statusText: '',
   statusTone: 'warning',
+  statusLoading: false,
   dimmed: false,
   clickable: true,
 });
@@ -37,17 +39,17 @@ const emit = defineEmits<{ select: [] }>();
           <span class="ext-item__name">{{ title }}</span>
           <slot name="badge" />
         </span>
+        <slot name="detail">
+          <span v-if="description" class="ext-item__desc">{{ description }}</span>
+        </slot>
         <span
           v-if="statusText"
           class="ext-item__status"
           :class="`ext-item__status--${statusTone}`"
         >
-          <Icon v-if="statusTone !== 'muted'" name="alert-triangle" size="sm" />
+          <Spinner v-if="statusLoading" size="sm" />
           <span class="ext-item__ellipsis">{{ statusText }}</span>
         </span>
-        <slot v-else name="detail">
-          <span v-if="description" class="ext-item__desc">{{ description }}</span>
-        </slot>
       </span>
     </component>
     <div v-if="$slots.actions" class="ext-item__actions" @click.stop>
