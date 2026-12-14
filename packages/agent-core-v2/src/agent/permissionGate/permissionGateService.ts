@@ -1,6 +1,4 @@
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
 import type { PermissionData } from '#/agent/permissionPolicy/types';
@@ -91,11 +89,3 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     );
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPermissionGate,
-  AgentPermissionGate,
-  ScopeActivation.OnScopeCreated,
-  'permissionGate',
-);

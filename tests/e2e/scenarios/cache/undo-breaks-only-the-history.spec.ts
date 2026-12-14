@@ -35,19 +35,19 @@ scenario(
     await product.expectReply('Goodbye.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(5);
-    expect(requests[2]?.texts('tool').join('\n')).toContain('alpha');
-    expect(requests[3]?.texts('tool')).toEqual([]);
-    expect(requests[3]?.texts('assistant')).not.toContain('It says alpha.');
-    expect(requests[3]?.texts('user').filter((text) => text === question)).toHaveLength(1);
-    expect(requests.map((request) => request.view.system)).toEqual(requests.map(() => requests[0]?.view.system));
-    expect(requests.map((request) => request.tools)).toEqual(requests.map(() => requests[0]?.tools));
+    expect(requests, '前提：撤销并重发前后共五次主通道请求').toHaveLength(5);
+    expect(requests[2]?.texts('tool').join('\n'), '前提：撤销前，模型已收到文件读取结果').toContain('alpha');
+    expect(requests[3]?.texts('tool'), '撤销再重发后，不再夹带被撤回的工具结果').toEqual([]);
+    expect(requests[3]?.texts('assistant'), '撤销再重发后，不再夹带被撤回的回答').not.toContain('It says alpha.');
+    expect(requests[3]?.texts('user').filter((text) => text === question), '撤销再重发后，用户问题只保留一份').toHaveLength(1);
+    expect(requests.map((request) => request.view.system), '撤销再重发不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
+    expect(requests.map((request) => request.tools), '撤销再重发不改工具列表').toEqual(requests.map(() => requests[0]?.tools));
 
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.map((entry) => entry.break?.part)).toEqual([undefined, undefined, undefined, 'history', undefined]);
-    expect(main[3]?.break?.region).toBe('messages');
-    expect(main[3]?.explanation).toBe(UNDO);
-    expect(main[3]?.reusedTokens).toBeGreaterThanOrEqual(main[0]?.totalTokens ?? Number.POSITIVE_INFINITY);
-    expect(main[4]?.baseline).toBe(main[3]?.request);
+    expect(main.map((entry) => entry.break?.part), '仅在撤销后重发的历史部分打断提示词缓存').toEqual([undefined, undefined, undefined, 'history', undefined]);
+    expect(main[3]?.break?.region, '撤销造成的缓存断点位于消息区域').toBe('messages');
+    expect(main[3]?.explanation, '提示词缓存账本将断点归因为用户撤回最后一条消息').toBe(UNDO);
+    expect(main[3]?.reusedTokens, '撤销后仍完整复用开场请求的缓存前缀').toBeGreaterThanOrEqual(main[0]?.totalTokens ?? Number.POSITIVE_INFINITY);
+    expect(main[4]?.baseline, '后续对话接续撤销后重发请求的缓存前缀').toBe(main[3]?.request);
   },
 );

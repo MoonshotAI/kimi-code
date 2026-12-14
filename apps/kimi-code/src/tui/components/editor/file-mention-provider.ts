@@ -13,6 +13,7 @@ import {
   type SlashCommand,
 } from '@moonshot-ai/pi-tui';
 import type { SkillSummary } from '@moonshot-ai/kimi-code-sdk';
+import { sortSkillsForMenu } from '@moonshot-ai/kimi-code-product/skill-menu';
 
 import { findInlineSkillTokens } from '../../utils/inline-skill-tokens';
 import { skillSourceLabel } from '../../commands/skills';
@@ -52,6 +53,7 @@ export class FileMentionProvider implements AutocompleteProvider {
   private readonly inner: CombinedAutocompleteProvider;
   private readonly additionalDirs: readonly string[];
   private readonly workspaceLabels: ReadonlyMap<string, string>;
+  private readonly emptyQueryCommands: readonly SlashAutocompleteCommand[];
 
   constructor(
     private readonly slashCommands: SlashAutocompleteCommand[],
@@ -64,6 +66,18 @@ export class FileMentionProvider implements AutocompleteProvider {
     private readonly onSkillVariantSelected?: (selection: { commandName: string; path: string; start: number }) => void,
   ) {
     this.workspaceLabels = workspaceLabelsForCommands(slashCommands);
+    this.emptyQueryCommands = [
+      ...slashCommands.filter((cmd) => cmd.isSkill !== true),
+      ...sortSkillsForMenu(
+        slashCommands.filter((cmd) => cmd.isSkill === true),
+        (cmd) => ({
+          name: cmd.name.startsWith('skill:') ? cmd.name.slice('skill:'.length) : cmd.name,
+          source: cmd.skillSource,
+          workspaceDir: cmd.workspaceDir,
+        }),
+        workDir,
+      ),
+    ];
     this.additionalDirs = additionalDirs.map((dir) => resolveMentionDirectory(workDir, dir));
     const expanded: SlashAutocompleteCommand[] = [];
     for (const cmd of slashCommands) {
@@ -74,6 +88,7 @@ export class FileMentionProvider implements AutocompleteProvider {
     }
     this.inner = new CombinedAutocompleteProvider(expanded, workDir, fdPath, this.additionalDirs, {
       includeGitignoredFiles: true,
+      ignoreCase: true,
     });
   }
 
@@ -157,7 +172,7 @@ export class FileMentionProvider implements AutocompleteProvider {
         };
         const matches: SlashMatch[] = [];
 
-        for (const cmd of this.slashCommands) {
+        for (const cmd of tokens.length === 0 ? this.emptyQueryCommands : this.slashCommands) {
           const nameScore = scoreTokens(tokens, cmd.name);
           if (nameScore !== null) {
             matches.push({ cmd, score: nameScore, viaAlias: false, label: cmd.name });
@@ -242,7 +257,7 @@ export class FileMentionProvider implements AutocompleteProvider {
       .filter((t) => t.length > 0);
 
     const matches: Array<{ cmd: SlashAutocompleteCommand; score: number }> = [];
-    for (const cmd of this.slashCommands) {
+    for (const cmd of tokens.length === 0 ? this.emptyQueryCommands : this.slashCommands) {
       if (!names.has(cmd.name)) continue;
       const score = scoreTokens(tokens, cmd.name);
       if (score !== null) {
@@ -643,11 +658,10 @@ function rankFsMentionCandidates(
   candidates: readonly FsMentionCandidate[],
   query: string,
 ): FsMentionCandidate[] {
-  const lowerQuery = query.toLowerCase();
   const scored: Array<{ candidate: FsMentionCandidate; score: number }> = [];
 
   for (const candidate of candidates) {
-    const score = scoreCandidate(candidate, lowerQuery);
+    const score = scoreCandidate(candidate, query);
     if (score > 0) scored.push({ candidate, score });
   }
 
@@ -665,20 +679,24 @@ function rankFsMentionCandidates(
   return scored.map((entry) => entry.candidate);
 }
 
-function scoreCandidate(candidate: FsMentionCandidate, lowerQuery: string): number {
-  if (lowerQuery.length === 0) {
+function scoreCandidate(candidate: FsMentionCandidate, query: string): number {
+  if (query.length === 0) {
     const depthPenalty = candidate.path.split('/').length - 1;
     return (candidate.isDirectory ? 120 : 100) - depthPenalty;
   }
 
+  const lowerQuery = query.toLowerCase();
   const lowerPath = candidate.path.toLowerCase();
-  const lowerBase = basename(candidate.path).toLowerCase();
+  const base = basename(candidate.path);
+  const lowerBase = base.toLowerCase();
   let score = 0;
   if (lowerBase === lowerQuery) score = 100;
   else if (lowerBase.startsWith(lowerQuery)) score = 80;
   else if (lowerBase.includes(lowerQuery)) score = 50;
   else if (lowerPath.includes(lowerQuery)) score = 30;
   if (candidate.isDirectory && score > 0) score += 10;
+  const exactCaseMatch = score >= 50 ? base.includes(query) : score > 0 && candidate.path.includes(query);
+  if (exactCaseMatch) score += 5;
   return score;
 }
 

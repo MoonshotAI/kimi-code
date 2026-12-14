@@ -51,9 +51,16 @@ export function kimiConfigToml(config: KimiConfig): string {
   return config.raw === undefined ? body : `${body}\n${config.raw}\n`;
 }
 
-export async function writeKimiConfig(dataDir: string, config: KimiConfig): Promise<string> {
+export interface KimiConfigFileFormat {
+  readonly bom?: true;
+  readonly lineEndings?: 'lf' | 'crlf';
+}
+
+export async function writeKimiConfig(dataDir: string, config: KimiConfig, format: KimiConfigFileFormat = {}): Promise<string> {
   const path = join(dataDir, 'config.toml');
-  await writeFile(path, kimiConfigToml(config), 'utf8');
+  const text = kimiConfigToml(config);
+  const lines = format.lineEndings === 'crlf' ? text.replaceAll(/\r?\n/g, '\r\n') : text;
+  await writeFile(path, format.bom === true ? `\uFEFF${lines}` : lines, 'utf8');
   return path;
 }
 

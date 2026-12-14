@@ -9,10 +9,11 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 import {
+  InMemoryWireRecordPersistence,
   configServices,
   createTestAgent,
-  InMemoryWireRecordPersistence,
   modelProviderOptionServices,
+  openTestAgent,
   telemetryServices,
   useTestkitModel,
   wireRecordPersistenceServices,
@@ -33,12 +34,12 @@ describe('ConfigState model capabilities', () => {
   let records: TelemetryRecord[];
   const model = useTestkitModel();
 
-  beforeEach(() => {
+  beforeEach(async () => {
     kimiConfig = {
       providers: {},
     };
     records = [];
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       configServices(() => kimiConfig),
       telemetryServices(recordingTelemetry(records)),
       { model: model() },
@@ -234,6 +235,7 @@ describe('ConfigState model capabilities', () => {
       ),
     );
     try {
+      await resumed.wire.open();
       const loopService = resumed.get(IAgentLoopService) as unknown as {
         requestConfigSnapshot(): unknown;
         readonly loop?: Loop;
@@ -357,7 +359,7 @@ describe('ConfigState model capabilities', () => {
       thinkingLevel: 'off',
     });
     const signal = new AbortController().signal;
-    await requester.start();
+    await requester.ready();
     const operation = requester.requester;
     profile.update({
       modelAlias: 'deepseek/deepseek-v4-mini',
@@ -386,7 +388,7 @@ describe('ConfigState prompt cache hint', () => {
   let profile: IAgentLoopService;
   let kimiConfig: TestKimiConfig;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     kimiConfig = {
       providers: {
         kimi: {
@@ -403,7 +405,7 @@ describe('ConfigState prompt cache hint', () => {
         },
       },
     };
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       configServices(() => kimiConfig),
       modelProviderOptionServices({ promptCacheKey: 'session-test' }),
     );
@@ -435,7 +437,7 @@ describe('ConfigState thinking clamp for always-thinking models', () => {
   let kimiConfig: TestKimiConfig;
   const model = useTestkitModel();
 
-  beforeEach(() => {
+  beforeEach(async () => {
     kimiConfig = {
       providers: { kimi: { type: 'kimi', apiKey: 'test-key', baseUrl: 'https://api.example.test/v1' } },
       models: {
@@ -479,7 +481,7 @@ describe('ConfigState thinking clamp for always-thinking models', () => {
         } as TestProtocolModelConfig,
       },
     };
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       configServices(() => kimiConfig),
       { model: model() },
     );
@@ -642,8 +644,8 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
     }
   });
 
-  function createAgentWithEnv(): void {
-    ctx = createTestAgent(
+  async function createAgentWithEnv(): Promise<void> {
+    ctx = await openTestAgent(
       configServices(() => kimiConfig),
       { model: model() },
     );
@@ -653,7 +655,7 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
 
   it('injects KIMI_MODEL_TEMPERATURE into the per-turn sampling intent (the compaction request also uses)', async () => {
     vi.stubEnv('KIMI_MODEL_TEMPERATURE', '0.3');
-    createAgentWithEnv();
+    await createAgentWithEnv();
 
     profile.update({ modelAlias: 'kimi-code' });
     model().script(say('ok'));
@@ -665,7 +667,7 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
 
   it('injects KIMI_MODEL_THINKING_KEEP into the per-turn thinking intent when thinking is on (so compaction keeps it)', async () => {
     vi.stubEnv('KIMI_MODEL_THINKING_KEEP', 'all');
-    createAgentWithEnv();
+    await createAgentWithEnv();
 
     profile.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
     model().script(say('ok'));
@@ -677,7 +679,7 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
 
   it('does NOT inject thinking.keep into the per-turn intent when thinking is off', async () => {
     vi.stubEnv('KIMI_MODEL_THINKING_KEEP', 'all');
-    createAgentWithEnv();
+    await createAgentWithEnv();
 
     profile.update({ modelAlias: 'kimi-code', thinkingLevel: 'off' });
     model().script(say('ok'));
@@ -689,7 +691,7 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
 
   it('injects forced effort through the Anthropic protocol for a Kimi provider', async () => {
     vi.stubEnv('KIMI_MODEL_THINKING_EFFORT', 'max');
-    createAgentWithEnv();
+    await createAgentWithEnv();
 
     profile.update({ modelAlias: 'kimi-code-anthropic', thinkingLevel: 'high' });
     expect(profile.data().thinkingLevel).toBe('high');
@@ -714,7 +716,7 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
 });
 
 async function generateOperation(requester: IAgentLoopService, signal: AbortSignal): Promise<void> {
-  await requester.start();
+  await requester.ready();
   const outcome = await requester.requester.generate(
     { content: {}, profile: {}, policy: { retry: { maxAttemptsPerStep: 1 } } },
     { signal },

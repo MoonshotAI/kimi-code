@@ -71,7 +71,7 @@ const WS_MISSING = 'wm_00000000-0000-0000-0000-000000000000';
 const SUMMARIES: SessionSummary[] = [
   {
     id: 's1',
-    workspaceId: WS_A,
+    projectId: WS_A,
     cwd: '/repo/a',
     title: 'Alpha',
     lastPrompt: 'do alpha',
@@ -81,7 +81,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's2',
-    workspaceId: WS_A,
+    projectId: WS_A,
     cwd: '/repo/a',
     title: undefined,
     lastPrompt: 'do beta',
@@ -91,7 +91,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's3',
-    workspaceId: WS_B,
+    projectId: WS_B,
     cwd: '/repo/b',
     title: 'Gamma',
     lastPrompt: undefined,
@@ -101,7 +101,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's4',
-    workspaceId: WS_B,
+    projectId: WS_B,
     cwd: '/not/a/repo',
     title: 'Old',
     lastPrompt: 'archived one',
@@ -112,7 +112,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's-orphan',
-    workspaceId: WS_MISSING,
+    projectId: WS_MISSING,
     cwd: '/repo/missing',
     title: 'Orphan',
     lastPrompt: 'orphaned one',
@@ -129,15 +129,16 @@ function stubSessionIndex(summaries: SessionSummary[]): ISessionIndex {
     status: () => ({ state: 'ready', generation: 1, degradedCount: 0 }),
     listRecent: async (query) => {
       let items = summaries;
-      if (query.workspaceIds !== undefined) {
-        const ids = new Set(query.workspaceIds);
-        items = items.filter((summary) => ids.has(summary.workspaceId));
+      if (query.projectIds !== undefined) {
+        const ids = new Set(query.projectIds);
+        items = items.filter((summary) => ids.has(summary.projectId));
       }
       if (query.includeArchived !== true) {
         items = items.filter((summary) => !summary.archived);
       }
       return { items, nextCursor: undefined };
     },
+    listByDirectory: async () => ({ groups: [], total: 0 }),
     get: async (id) => summaries.find((summary) => summary.id === id),
     count: async () => summaries.length,
     remove: async () => {},
@@ -699,7 +700,7 @@ describe('server /api/v1/sessions list', () => {
     const remoteRepo = await mkdtemp(join(tmpdir(), 'kimi-v1-session-git-remote-'));
     const remoteSummary: SessionSummary = {
       id: 'remote-git',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
       environmentCwd: remoteRepo,
@@ -709,7 +710,7 @@ describe('server /api/v1/sessions list', () => {
     };
     const localShadow: SessionSummary = {
       id: 'local-shadow',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: remoteRepo,
       environmentCwd: remoteRepo,
       createdAt: 5_500,
@@ -756,7 +757,7 @@ describe('server /api/v1/sessions list', () => {
     const remoteRepo = await mkdtemp(join(tmpdir(), 'kimi-v1-session-git-pending-'));
     const remoteSummary: SessionSummary = {
       id: 'remote-pending',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
       environmentCwd: remoteRepo,
@@ -803,7 +804,7 @@ describe('server /api/v1/sessions list', () => {
   it('times out a stalled remote git lookup without starting a second one', async () => {
     const remoteSummary: SessionSummary = {
       id: 'remote-stalled',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
       environmentCwd: '/remote/stalled',
@@ -1048,7 +1049,7 @@ describe('server /api/v1/sessions list', () => {
       ...SUMMARIES,
       {
         id: 's5',
-        workspaceId: legacyAlias,
+        projectId: legacyAlias,
         title: 'Legacy bucket without persisted cwd',
         lastPrompt: 'legacy one',
         createdAt: 6_000,
@@ -1177,8 +1178,8 @@ describe('server /api/v1/sessions batch archive/restore', () => {
     return (await res.json()) as BatchEnvelopeWire;
   }
 
-  async function readStateJson(workspaceId: string, id: string): Promise<Record<string, unknown>> {
-    const dir = sessionDirOf(home as string, `sessions/${workspaceId}`, id);
+  async function readStateJson(projectId: string, id: string): Promise<Record<string, unknown>> {
+    const dir = sessionDirOf(home as string, `sessions/${projectId}`, id);
     return JSON.parse(await readFile(join(dir, 'state.json'), 'utf-8')) as Record<string, unknown>;
   }
 

@@ -36,8 +36,8 @@ scenario(
     await product.expectReply('Beta again.');
     await product.waitIdle();
     const restored = model.requests('main')[4];
-    expect(restored?.texts('user')).toEqual(expect.arrayContaining(['Beta question', 'Beta follow-up']));
-    expect(restored?.texts('assistant')).toContain('Beta reply.');
-    expect(restored?.texts('user').some((text) => text.startsWith('Alpha'))).toBe(false);
+    expect(restored?.texts('user'), '恢复归档会话后原问题和追问都交给模型').toEqual(expect.arrayContaining(['Beta question', 'Beta follow-up']));
+    expect(restored?.texts('assistant'), '恢复归档会话后模型仍收到它原来的回复').toContain('Beta reply.');
+    expect(restored?.texts('user').some((text) => text.startsWith('Alpha')), '恢复的会话不混入另一个会话的用户消息').toBe(false);
   },
 );

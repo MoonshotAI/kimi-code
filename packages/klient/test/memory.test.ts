@@ -133,7 +133,7 @@ describe('memory dispatcher specifics', () => {
       await klient.session(created.id).update({ title: 'renamed' });
       expect(await klient.session(created.id).get()).toMatchObject({ title: 'renamed', ...expected });
 
-      const workspace = await klient.global.workspaces.get(summary!.workspaceId);
+      const workspace = await klient.global.workspaces.get(summary!.projectId);
       expect(workspace).toMatchObject(expected);
 
       await app.accessor.get(IProjectService).addVisibleClients(workspace!.id, ['desktop']);

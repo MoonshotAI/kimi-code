@@ -24,7 +24,7 @@ scenario('asks again in a new session for a command the user approved for the pr
   await product.expectTool({ name: 'Bash', target: command, status: 'done' });
   await product.expectReply('Logged a run in the new session.');
 
-  expect(model.requests('main')).toHaveLength(6);
-  expect(model.requests('main')[4]?.texts('user').some((text) => text.includes('Log a run.'))).toBe(false);
+  expect(model.requests('main'), '两会话的三次命令各回传一次结果').toHaveLength(6);
+  expect(model.requests('main')[4]?.texts('user').some((text) => text.includes('Log a run.')), '新会话的请求不含旧会话的用户消息').toBe(false);
   await workspace.expectFile('runs.txt', 'run\nrun\nrun\n');
 });

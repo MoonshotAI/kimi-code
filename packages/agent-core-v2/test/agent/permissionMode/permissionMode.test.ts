@@ -5,6 +5,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionProvider } from '#/features/reminder/types';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { PermissionModeInjection } from '#/agent/permissionMode/injection/permissionModeInjection';
 import {
@@ -16,15 +17,18 @@ import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { AGENT_WIRE_RECORD_KEY, createWireMetadataRecord, type WireRecord } from '#/wire/record';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 
 import {
   registerTestAgentWire,
@@ -316,5 +320,87 @@ describe('AgentPermissionModeService (wire-backed)', () => {
     ix2.get(IAgentPermissionModeService);
 
     expect((registeredInjection as { readonly name: string } | undefined)?.name).toBe('permission_mode');
+  });
+
+  describe('applyStartupDefault', () => {
+    function createStartupAgent(options: {
+      readonly configuredDefault?: PermissionMode;
+      readonly managedPolicy?: IManagedPolicyService;
+      readonly restored?: readonly WireRecord[];
+    }): { readonly modes: IAgentPermissionModeService; readonly log: IAppendLogStore; readonly dispatcher: IEventDispatcher } {
+      const ix2 = disposables.add(new TestInstantiationService());
+      ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
+      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      ix2.stub(IAgentReminderService, injectorStub);
+      ix2.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', bootstrapEnv));
+      ix2.stub(IConfigService, {
+        get: (section: string) =>
+          section === DEFAULT_PERMISSION_MODE_SECTION ? options.configuredDefault : undefined,
+      } as unknown as IConfigService);
+      if (options.managedPolicy !== undefined) {
+        ix2.stub(IManagedPolicyService, options.managedPolicy);
+      }
+      ix2.set(IAgentStateService, new AgentStateService());
+      ix2.set(IAgentPermissionModeService, new SyncDescriptor(AgentPermissionModeService));
+      const log2 = ix2.get(IAppendLogStore);
+      registerTestAgentWire(ix2, testWireScope(SCOPE, KEY), { log: log2 });
+      const dispatcher2 = registerTestEventDispatcher(ix2);
+      const modes = ix2.get(IAgentPermissionModeService);
+      return { modes, log: log2, dispatcher: dispatcher2 };
+    }
+
+    it('applies the configured default when no mode has been persisted', async () => {
+      const { modes, log: log2, dispatcher: dispatcher2 } = createStartupAgent({
+        configuredDefault: 'auto',
+        managedPolicy: stubManagedPolicyService(),
+      });
+
+      modes.applyStartupDefault();
+
+      expect(modes.mode).toBe('auto');
+      await dispatcher2.flush();
+      const written: WireRecord[] = [];
+      for await (const record of log2.read<WireRecord>(testWireScope(SCOPE, KEY), AGENT_WIRE_RECORD_KEY)) {
+        written.push(record);
+      }
+      expect(written).toEqual([
+        expect.objectContaining({ type: 'permission.set_mode', mode: 'auto' }),
+      ]);
+    });
+
+    it('keeps the restored mode instead of overwriting it with the configured default', async () => {
+      const scope = testWireScope(SCOPE, KEY);
+      const { modes, log: log2, dispatcher: dispatcher2 } = createStartupAgent({
+        configuredDefault: 'auto',
+        managedPolicy: stubManagedPolicyService(),
+      });
+      await restoreTestEventDispatcher(dispatcher2, log2, scope, [
+        createWireMetadataRecord(1),
+        { type: 'permission.set_mode', agentId: 'test-agent', mode: 'manual', time: 2 },
+      ]);
+
+      modes.applyStartupDefault();
+
+      expect(modes.mode).toBe('manual');
+      await dispatcher2.flush();
+      const written: WireRecord[] = [];
+      for await (const record of log2.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY)) {
+        written.push(record);
+      }
+      expect(written.filter((record) => record.type === 'permission.set_mode')).toHaveLength(1);
+    });
+
+    it('aligns a blocked configured default with managed policy', () => {
+      const { modes } = createStartupAgent({
+        configuredDefault: 'yolo',
+        managedPolicy: stubManagedPolicyService({
+          managedConfig: { [DEFAULT_PERMISSION_MODE_SECTION]: 'manual' },
+        }),
+      });
+
+      modes.applyStartupDefault();
+
+      expect(modes.mode).toBe('manual');
+    });
   });
 });

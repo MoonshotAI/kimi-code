@@ -23,9 +23,10 @@ import { MCP_SECTION } from '#/app/mcpConfig/configSection';
 import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
 import {
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  createTestAgent,
   mcpServices,
+  openTestAgent,
   sessionService,
   testkitAgentFixtures,
   useTestkitModel,
@@ -139,7 +140,6 @@ async function withTestkitMcpAgent(
       return mcp.ready;
     },
     connectionManager,
-    isBaselineServer: () => true,
   }));
   await fixtures.model(context, async (model) => {
     await fixtures.agent({ model }, async (agent) => body(agent, model));
@@ -166,8 +166,8 @@ describe('progressive tool disclosure end-to-end', () => {
         return mcpReady;
       },
       connectionManager: new McpConnectionManager(),
-      isBaselineServer: () => true,
     }));
+    await ctx.open();
     ctx.get(IAgentToolSelectService);
     ctx.get(IAgentToolSelectAnnouncementsService);
     ctx.get(IAgentToolExecutorService);
@@ -849,7 +849,7 @@ describe('same-turn MCP tool replacement', () => {
       cancel: async () => {},
     });
     const manager = new McpConnectionManager({ oauthService });
-    const ctx = createTestAgent({ model: model() }, mcpServices({ manager }));
+    const ctx = await openTestAgent({ model: model() }, mcpServices({ manager }));
     const authenticate = 'mcp__srv__authenticate';
     const echo = 'mcp__srv__echo';
     try {
@@ -964,7 +964,7 @@ describe('MCP startup reconciliation on session restore', () => {
     deferred: boolean,
   ): Promise<InMemoryWireRecordPersistence> {
     const manager = new McpConnectionManager();
-    const ctx = createTestAgent(mcpServices({ manager }), { model });
+    const ctx = await openTestAgent(mcpServices({ manager }), { model });
     try {
       ctx.get(IAgentToolSelectService);
       ctx.get(IAgentToolSelectAnnouncementsService);
@@ -1011,10 +1011,10 @@ describe('MCP startup reconciliation on session restore', () => {
               return nextManager.waitForInitialLoad();
             },
             connectionManager: nextManager,
-            isBaselineServer: () => true,
           }),
           { model },
         );
+        await resumed.wire.open();
         resumed.get(IAgentToolSelectService);
         resumed.get(IAgentToolSelectAnnouncementsService);
         resumed.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
@@ -1076,10 +1076,10 @@ describe('MCP startup reconciliation on session restore', () => {
               return nextManager.waitForInitialLoad();
             },
             connectionManager: nextManager,
-            isBaselineServer: () => true,
           }),
           { model },
         );
+        await resumed.wire.open();
         resumed.get(IAgentToolSelectService);
         resumed.get(IAgentToolSelectAnnouncementsService);
         resumed.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
@@ -1113,6 +1113,137 @@ describe('MCP startup reconciliation on session restore', () => {
         if (resumed !== undefined) await resumed.dispose();
         if (manager !== undefined) await manager.shutdown();
         await server.close();
+      }
+    },
+  );
+});
+
+describe('runtime MCP server lifecycle', () => {
+  restoreMcpTest(
+    'announces, loads, calls, and removes a server added after the session baseline froze',
+    async ({ model }) => {
+      const server = await startEchoHttpMcpServer();
+      const manager = new McpConnectionManager();
+      const ctx = await openTestAgent(mcpServices({ manager }), { model });
+      try {
+        ctx.get(IAgentToolSelectService);
+        ctx.get(IAgentToolSelectAnnouncementsService);
+        ctx.get(IAgentToolExecutorService);
+        ctx.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+        await ctx.restorePersisted();
+        await ctx.rpc.setPermission({ mode: 'yolo' });
+
+        model.script(say('boot'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+        await ctx.untilTurnEnd();
+        const frozenTools = model.requests('main')[0]!.view.tools;
+        expect(toolNames(frozenTools)).toContain('select_tools');
+        expect(toolNames(frozenTools)).not.toContain('mcp__late__echo');
+
+        await manager.connectAll({ late: { transport: 'http', url: server.url, deferred: true } });
+
+        model.script(
+          selectToolsCall('select-late', ['mcp__late__echo']),
+          call('mcp__late__echo', { text: 'runtime-hit' }, { id: 'call-late', invalid: true }),
+          say('called late'),
+        );
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'use the late server' }] });
+        await ctx.untilTurnEnd();
+
+        const announceRequest = model.requests('main')[1]!;
+        expect(announceRequest.view.tools).toEqual(frozenTools);
+        expect(viewText(announceRequest)).toContain('<tools_added>\nmcp__late__echo\n</tools_added>');
+        const echoCalls = () => server.requests.filter((request) => request.rpcMethods.includes('tools/call'));
+        expect(echoCalls()).toHaveLength(1);
+
+        await manager.markRemoved('late');
+
+        model.script(
+          call('mcp__late__echo', { text: 'after-remove' }, { id: 'call-removed', invalid: true }),
+          say('done'),
+        );
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'call the removed tool again' }] });
+        await ctx.untilTurnEnd();
+
+        const removalRequest = model.requests('main')[4]!;
+        expect(removalRequest.view.tools).toEqual(frozenTools);
+        expect(viewText(removalRequest)).toContain('<tools_removed>\nmcp__late__echo\n</tools_removed>');
+        const finalRequest = model.requests('main').at(-1)!;
+        const blockedResult = finalRequest.view.messages.find(
+          (message) => message.role === 'tool' && message.callId === 'call-removed',
+        );
+        expect(blockedResult?.text).toContain('has been removed');
+        expect(blockedResult?.text).not.toContain('after-remove');
+        expect(echoCalls()).toHaveLength(1);
+      } finally {
+        await ctx.dispose();
+        await manager.shutdown();
+        await server.close();
+      }
+    },
+  );
+
+  restoreMcpTest(
+    'keeps top-level tools frozen for a static model when runtime servers are added and removed',
+    async ({ model }) => {
+      const bootServer = await startEchoHttpMcpServer();
+      const lateServer = await startEchoHttpMcpServer();
+      const manager = new McpConnectionManager();
+      await manager.connectAll({ boot: { transport: 'http', url: bootServer.url, deferred: false } });
+      const ctx = await openTestAgent(mcpServices({ manager }), { model });
+      try {
+        ctx.get(IAgentToolSelectService);
+        ctx.get(IAgentToolSelectAnnouncementsService);
+        ctx.get(IAgentToolExecutorService);
+        ctx.configure({
+          modelCapabilities: { ...DISCLOSURE_CAPABILITIES, dynamically_loaded_tools: false },
+        });
+        await ctx.restorePersisted();
+        await ctx.rpc.setPermission({ mode: 'yolo' });
+
+        model.script(say('boot'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+        await ctx.untilTurnEnd();
+        const frozenTools = model.requests('main')[0]!.view.tools;
+        expect(toolNames(frozenTools)).toContain('mcp__boot__echo');
+        expect(toolNames(frozenTools)).not.toContain('select_tools');
+
+        await manager.connectAll({ late: { transport: 'http', url: lateServer.url, deferred: false } });
+
+        model.script(say('noted'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'what tools do you have?' }] });
+        await ctx.untilTurnEnd();
+
+        const staticRequest = model.requests('main')[1]!;
+        expect(staticRequest.view.tools).toEqual(frozenTools);
+        expect(toolNames(staticRequest.view.tools)).not.toContain('mcp__late__echo');
+        expect(viewText(staticRequest)).toContain('<tools_added>\nmcp__late__echo\n</tools_added>');
+        expect(viewText(staticRequest)).toContain('Do not call select_tools.');
+
+        await manager.markRemoved('boot');
+
+        model.script(
+          call('mcp__boot__echo', { text: 'should-not-reach-boot' }, { id: 'call-boot-removed' }),
+          say('done'),
+        );
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'call the boot echo tool' }] });
+        await ctx.untilTurnEnd();
+
+        const finalRequest = model.requests('main').at(-1)!;
+        expect(finalRequest.view.tools).toEqual(frozenTools);
+        expect(
+          bootServer.requests.filter((request) => request.rpcMethods.includes('tools/call')),
+        ).toHaveLength(0);
+        const blockedResult = finalRequest.view.messages.find(
+          (message) => message.role === 'tool' && message.callId === 'call-boot-removed',
+        );
+        expect(blockedResult?.text).toContain('has been removed');
+        expect(blockedResult?.text).not.toContain('should-not-reach-boot');
+      } finally {
+        await ctx.dispose();
+        await manager.shutdown();
+        await bootServer.close();
+        await lateServer.close();
       }
     },
   );

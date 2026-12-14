@@ -104,9 +104,12 @@ describe('new session environment', () => {
     await store.ensureBranches('git');
     expect(store.availability('git')).toBe('failed');
     expect(store.effectiveEnvironment('git')).toBe('local');
+    expect(store.branchesByWorkspace.git).toEqual({ status: 'failed', info: undefined, errorKind: 'request_failed' });
+    expect(store.view('git')).toMatchObject({ unavailableReason: 'request_failed', hasCachedCheck: false });
 
     await store.refreshBranches('git');
     expect(store.availability('git')).toBe('available');
+    expect(store.view('git')).toMatchObject({ unavailableReason: undefined, hasCachedCheck: true });
   });
 
   it('loads branches once per project and keeps them visible while refreshing', async () => {

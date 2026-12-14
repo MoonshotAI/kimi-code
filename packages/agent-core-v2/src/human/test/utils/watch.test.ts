@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
 import fs, { existsSync, readdirSync, realpathSync, type FSWatcher } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
+import { shortPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -745,10 +745,7 @@ describe('watch chokidar mode', () => {
       root = await mkdtemp(join(tmpdir(), 'watch-'));
       const long = join(root, 'long directory name');
       await mkdir(long);
-      const short = execFileSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${long}") do @echo %~sI"`], {
-        encoding: 'utf8',
-        windowsVerbatimArguments: true,
-      }).trim();
+      const short = shortPathOf(long);
       expect(basename(short)).toMatch(/~\d/);
       expect(existsSync(short)).toBe(true);
       await writeFile(join(long, 'config.toml'), 'v1');

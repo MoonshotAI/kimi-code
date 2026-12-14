@@ -1,9 +1,8 @@
 import { createActor, type ActorLogic, type AnyActorRef, type Snapshot } from '#human/xstate2';
 
 import { BugIndicatingError } from '#/_base/errors/errors';
-import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IInstantiationService, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
+import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -88,7 +87,6 @@ export abstract class AgentActorService<State> extends Disposable {
     });
     actor.start();
     previous = durable?.read(actor.getSnapshot());
-    let attachment: IDisposable | undefined;
     const participant: DurableAgentRuntimeParticipant<State> | undefined =
       durable === undefined
         ? undefined
@@ -100,7 +98,6 @@ export abstract class AgentActorService<State> extends Disposable {
             getState: () => durable.read(actor.getSnapshot()),
             commit: (state) => { durable.commit(actor, state); },
           };
-    let disposed = false;
     const sendRestore = async (): Promise<void> => {
       const readiness: Promise<unknown>[] = [];
       const event: AgentActorRestoreEvent = {
@@ -110,41 +107,11 @@ export abstract class AgentActorService<State> extends Disposable {
       actor.send(event);
       await Promise.all(readiness);
     };
-    let restoreHook: IDisposable | undefined;
-    if (this.dispatcher.restorePhase === 'ready') {
-      queueMicrotask(() => {
-        void (async () => {
-          try {
-            if (participant !== undefined) {
-              const late = this.dispatcher.attach(participant);
-              if (disposed) {
-                late.dispose();
-                return;
-              }
-              attachment = late;
-            }
-            if (!disposed) await sendRestore();
-          } catch (error) {
-            onUnexpectedError(error);
-          }
-        })();
-      });
-    } else {
-      if (participant !== undefined) {
-        attachment = this.dispatcher.attach(participant);
-      }
-      restoreHook = this.dispatcher.hooks.onDidRestore.register(
-        options.id,
-        async (_ctx, next) => {
-          await sendRestore();
-          await next();
-        },
-      );
-    }
+    const attachment = participant === undefined ? undefined : this.dispatcher.attach(participant);
+    const restoreTask = this.dispatcher.afterRestore(options.id, sendRestore);
     this._register(toDisposable(() => {
-      disposed = true;
       attachment?.dispose();
-      restoreHook?.dispose();
+      restoreTask.dispose();
       subscription.unsubscribe();
       actor.stop();
     }));

@@ -31,7 +31,7 @@ export default {
   mediaType: '请选择图片或视频',
   emptyMedia: '无法添加空文件，请重新选择',
   includeSession: '提交当前会话记录',
-  includeDiagnostics: '提交诊断日志',
+  includeDiagnostics: '提交诊断信息（含日志与崩溃报告）',
   submitFailed: '提交失败，请重试',
   accessDenied: '反馈服务拒绝了访问请求',
   submittedId: '反馈已提交 · ID {id}',

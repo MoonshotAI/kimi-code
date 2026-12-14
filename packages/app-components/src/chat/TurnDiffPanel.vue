@@ -155,7 +155,7 @@ const codeWrap = ref(false);
       </div>
       <div v-else class="td-empty">
         <p>{{ t('conversation.turnFiles.diffUnavailable') }}</p>
-        <Button variant="ghost" size="sm" @click="emit('openFile', rawTitle)">{{ t('conversation.turnFiles.openFile') }}</Button>
+        <Button variant="secondary" @click="emit('openFile', rawTitle)">{{ t('conversation.turnFiles.openFile') }}</Button>
       </div>
     </div>
   </div>
