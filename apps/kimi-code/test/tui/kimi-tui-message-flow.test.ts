@@ -105,6 +105,8 @@ import {
   type ExtractionResult,
 } from '#/tui/utils/image-placeholder';
 
+import { textStyle } from '../helpers/terminal-cells';
+
 vi.mock('#/tui/commands/prompts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('#/tui/commands/prompts')>();
   return {
@@ -496,6 +498,10 @@ function makeActiveGoalSnapshot(): GoalSnapshot {
 
 function renderTranscript(driver: MessageDriver): string {
   return driver.state.transcriptContainer.render(120).join('\n');
+}
+
+async function isFaded(driver: MessageDriver, text: string): Promise<boolean> {
+  return (await textStyle(driver.state.transcriptContainer.render(120), text)).dim;
 }
 
 function clickTranscriptLine(driver: MessageDriver, needle: string): void {
@@ -5835,7 +5841,7 @@ command = "vim"
 
       driver.state.editor.onCtrlS?.();
 
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'keep this input')).toBe(true);
       expect(stripSgr(renderTranscript(driver))).toContain('keep this input');
       driver.sessionEventHandler.handleEvent(
         {
@@ -5850,7 +5856,7 @@ command = "vim"
       );
       const restored = renderTranscript(driver);
       expect(stripSgr(restored)).toContain('keep this input');
-      expect(restored).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'keep this input')).toBe(false);
       resolveSteer();
     } finally {
       chalk.level = previousLevel;
@@ -5891,7 +5897,7 @@ command = "vim"
         } as Event,
         () => {},
       );
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'original input')).toBe(true);
       driver.sessionEventHandler.handleEvent(
         {
           type: 'turn.steer',
@@ -5905,10 +5911,10 @@ command = "vim"
         () => {},
       );
 
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'original input')).toBe(true);
       resolveSteer();
       await new Promise((resolve) => setImmediate(resolve));
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'original input')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -5939,7 +5945,7 @@ command = "vim"
         { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 1, reason: 'cancelled' } as Event,
         () => {},
       );
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'carry me forward')).toBe(true);
       driver.sessionEventHandler.handleEvent(
         {
           type: 'turn.prompt',
@@ -5953,7 +5959,7 @@ command = "vim"
         () => {},
       );
 
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'carry me forward')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -6049,7 +6055,7 @@ command = "vim"
       driver.handleUserInput('queued but rejected');
       await vi.waitFor(() => { expect(session.steer).toHaveBeenCalledOnce(); });
       await new Promise((resolve) => setImmediate(resolve));
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'queued but rejected')).toBe(true);
 
       driver.sessionEventHandler.handleEvent(
         {
@@ -6068,7 +6074,7 @@ command = "vim"
           (entry) => entry.content === 'queued but rejected',
         )?.steerPending,
       ).toBeUndefined();
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'queued but rejected')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -6094,7 +6100,7 @@ command = "vim"
       await vi.waitFor(() => { expect(session.steer).toHaveBeenCalledOnce(); });
       await new Promise((resolve) => setImmediate(resolve));
 
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'blocked input')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -6120,11 +6126,11 @@ command = "vim"
       driver.state.editor.onCtrlS?.();
       await vi.waitFor(() => { expect(session.steer).toHaveBeenCalledOnce(); });
       await new Promise((resolve) => setImmediate(resolve));
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'pending through reload')).toBe(true);
 
       await driver.reloadCurrentSessionView(session as unknown as Session, 'Reloaded.');
 
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'pending through reload')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -6209,7 +6215,7 @@ command = "vim"
       });
       const rendered = renderTranscript(driver);
       expect(stripSgr(rendered)).toContain('keep this input');
-      expect(rendered).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'keep this input')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }

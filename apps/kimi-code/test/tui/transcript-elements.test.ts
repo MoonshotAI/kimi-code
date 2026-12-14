@@ -6,8 +6,10 @@ import {
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, renderElementToAnsiLines, TextBlock } from '@moonshot-ai/pi-tui/dom';
+import chalk from 'chalk';
 import { describe, expect, it, vi } from 'vitest';
 
+import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
@@ -17,8 +19,13 @@ import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
+import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 
 import { VirtualTerminal } from '../../../../packages/pi-tui/test/virtual-terminal';
+
+vi.mock('#/utils/clipboard/clipboard-text', () => ({
+  copyTextToClipboard: vi.fn(async () => 'osc52'),
+}));
 
 const WIDTH = 80;
 const HEIGHT = 24;
@@ -105,6 +112,26 @@ function addBody(state: State, name: string, lines = 40): Text {
   const body = new Text(Array.from({ length: lines }, (_, i) => `${name} ${i}`).join('\n'), 0, 0);
   state.transcriptContainer.addChild(body);
   return body;
+}
+
+function addAssistant(state: State, text: string, transient = false): AssistantMessageComponent {
+  const message = new AssistantMessageComponent();
+  message.updateContent(text, { transient });
+  state.transcriptContainer.addChild(message);
+  return message;
+}
+
+async function cellsOf(vt: VirtualTerminal, top: number, rows: number): Promise<string[]> {
+  await vt.flush();
+  return Array.from({ length: rows }, (_, y) =>
+    Array.from({ length: WIDTH - CHROME_GUTTER }, (_, x) => JSON.stringify(vt.getCell(x, top + y))).join(''),
+  );
+}
+
+async function renderedCells(lines: readonly string[]): Promise<string[]> {
+  const vt = new VirtualTerminal(WIDTH, lines.length);
+  vt.write(lines.map((line) => `${' '.repeat(CHROME_GUTTER)}${line}\u001B[0m`).join('\r\n'));
+  return cellsOf(vt, 0, lines.length);
 }
 
 function transcriptBox(state: State): Box {
@@ -329,6 +356,75 @@ describe('transcript elements on the DOM host', () => {
     expect(transcriptBox(state).isConnected).toBe(true);
     expect(rowOf(vt, 'temporary viewer')).toBe(-1);
     expect(rowOf(vt, 'body')).toBeGreaterThanOrEqual(0);
+    screen.stop();
+  });
+
+  it('mounts user and assistant messages as their own elements and keeps them current', async () => {
+    const previousLevel = chalk.level;
+    chalk.level = 3;
+    try {
+      const { state, vt, screen } = await mount();
+      const user = addUser(state, 'u1', 'question');
+      const assistant = addAssistant(state, 'first answer', true);
+      const renders = [vi.spyOn(user, 'render'), vi.spyOn(assistant, 'render')];
+      screen.renderNow();
+      await vt.flush();
+
+      const box = transcriptBox(state);
+      expect(box.children[0]).toBe(user[DOM_ELEMENT]());
+      expect(box.children[1]).toBe(assistant[DOM_ELEMENT]());
+      expect(screenRows(vt)[rowOf(vt, 'question')]!.indexOf('❯ question')).toBe(CHROME_GUTTER);
+      expect(screenRows(vt)[rowOf(vt, 'first answer')]!.indexOf('● first answer')).toBe(CHROME_GUTTER);
+
+      assistant.updateContent('first answer\n\nsecond paragraph', { transient: true });
+      screen.requestRender();
+      await vt.waitForRender();
+      expect(rowOf(vt, 'second paragraph')).toBe(rowOf(vt, 'first answer') + 2);
+      assistant.updateContent('first answer\n\nsecond paragraph\n\nlast paragraph');
+      screen.requestRender();
+      await vt.waitForRender();
+      expect(rowOf(vt, 'last paragraph')).toBe(rowOf(vt, 'first answer') + 4);
+
+      const questionRow = rowOf(vt, 'question');
+      user.setSteerPending(true);
+      screen.requestRender();
+      await vt.waitForRender();
+      expect(vt.getCell(CHROME_GUTTER + 2, questionRow).dim).toBe(true);
+      user.setSteerPending(false);
+      screen.requestRender();
+      await vt.waitForRender();
+      expect(vt.getCell(CHROME_GUTTER + 2, questionRow).dim).toBe(false);
+
+      expect(renders.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+      const top = questionRow - 1;
+      const lines = [...user.render(WIDTH - CHROME_GUTTER * 2), ...assistant.render(WIDTH - CHROME_GUTTER * 2)];
+      expect(await cellsOf(vt, top, lines.length)).toEqual(await renderedCells(lines));
+      screen.stop();
+    } finally {
+      chalk.level = previousLevel;
+    }
+  });
+
+  it('copies a Mermaid diagram from the copy button of a mounted reply', async () => {
+    const { state, vt, screen } = await mount();
+    const assistant = addAssistant(state, 'Diagram:\n\n```mermaid\nflowchart LR\n  A-->B\n```');
+    screen.renderNow();
+    await vt.flush();
+
+    const top = rowOf(vt, 'Diagram:') - 1;
+    const lines = assistant.render(WIDTH - CHROME_GUTTER * 2);
+    expect(await cellsOf(vt, top, lines.length)).toEqual(await renderedCells(lines));
+
+    const row = rowOf(vt, '[Copy Source]');
+    expect(row).toBe(top + lines.length - 1);
+    await click(vt, row, screenRows(vt)[row]!.indexOf('[Copy Source]') + 1);
+    await vi.waitFor(() => {
+      expect(copyTextToClipboard).toHaveBeenCalledWith('flowchart LR\n  A-->B');
+    });
+    await vi.waitFor(async () => {
+      await vt.waitForRender();
+      expect(rowOf(vt, '[Copied]')).toBe(row);
+    });
     screen.stop();
   });
 });
