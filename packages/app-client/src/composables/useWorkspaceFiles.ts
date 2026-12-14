@@ -19,13 +19,6 @@ const IMAGE_BLOB_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 const imageBlobCache = new Map<string, { url: string; bytes: number }>();
 let imageBlobCacheBytes = 0;
 
-function sessionHostId(session: AppSession | undefined, activeWorkspaceId: string | null): string | undefined {
-  const wsStore = workspacesStore();
-  if (session?.hostId !== undefined) return session.hostId;
-  const wsId = session === undefined ? activeWorkspaceId : wsStore.workspaceIdForSession(session);
-  return wsId ? wsStore.mergedWorkspaces.find((w) => w.id === wsId)?.hostId : undefined;
-}
-
 function isImageTooLargeError(err: unknown): boolean {
   return isFileTooLargeError(err) || (isDaemonApiError(err) && err.code === FS_TOO_LARGE_CODE);
 }
@@ -300,11 +293,17 @@ export function useWorkspaceFiles() {
     }
   }
 
+  function sessionHostId(session: AppSession | undefined): string | undefined {
+    if (session?.hostId !== undefined) return session.hostId;
+    const wsId = session === undefined ? activeWorkspaceId.value : workspacesStore().workspaceIdForSession(session);
+    return wsId ? mergedWorkspaces.value.find((w) => w.id === wsId)?.hostId : undefined;
+  }
+
   async function resolveLocalImage(candidate: string): Promise<string | null> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return null;
     const session = sessionsStore().sessions.find((s) => s.id === sid);
-    const hostId = sessionHostId(session, activeWorkspaceId.value);
+    const hostId = sessionHostId(session);
     const deviceApi = getDeviceApi(hostId);
     let path = /^file:/i.test(candidate) ? fileUrlPath(candidate) : candidate;
     if (path === null) return null;
