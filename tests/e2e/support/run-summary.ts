@@ -115,6 +115,7 @@ interface Environment {
 
 interface ResultsFile {
   readonly schema: 2;
+  readonly commit: string | null;
   readonly platform: NodeJS.Platform;
   readonly shard: Shard | null;
   readonly repeatEach: number;
@@ -363,6 +364,7 @@ export default class RunSummary {
     });
     const file: ResultsFile = {
       schema: 2,
+      commit: process.env['E2E_COMMIT'] ?? process.env['GITHUB_SHA'] ?? null,
       platform: process.platform,
       shard: this.shard,
       repeatEach,
