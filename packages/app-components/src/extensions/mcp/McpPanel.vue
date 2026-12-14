@@ -245,6 +245,7 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
           <template #badge>
             <ExtensionSourceTag
               :project-name="entry.scope === 'project' ? extensionProjectLabel(entry, projectNameOf) : undefined"
+              :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
               :managed="entry.managed"
             />

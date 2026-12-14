@@ -11,7 +11,7 @@ import { __resetMcpAuthorizationForTests, __resetPluginsForTests, usePlugins } f
 
 const fakes = vi.hoisted(() => ({
   workspaces: [
-    { id: 'p-1', name: 'kimi-code', root: '/work/kimi-code' },
+    { id: 'p-1', name: 'KC 项目 1', root: '/work/kimi-code' },
     { id: 'p-ssh', name: 'remote-box', root: '/srv/app', hostId: 'ssh-1' },
   ],
   track: vi.fn(),

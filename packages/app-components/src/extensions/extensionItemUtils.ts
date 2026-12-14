@@ -2,11 +2,12 @@ export function extensionProjectLabel(
   entry: { projectId?: string; projectDir?: string },
   projectNameOf?: (projectId: string | undefined) => string | undefined,
 ): string {
+  const segments = (entry.projectDir ?? '').split(/[/\\]/).filter(Boolean);
+  const folder = segments[segments.length - 1];
+  if (folder !== undefined && folder !== '') return folder;
   const fromStore = projectNameOf?.(entry.projectId);
   if (fromStore !== undefined && fromStore !== '') return fromStore;
-  const dir = entry.projectDir ?? '';
-  const segments = dir.split(/[/\\]/).filter(Boolean);
-  return segments[segments.length - 1] ?? entry.projectId ?? '';
+  return entry.projectId ?? '';
 }
 
 export function matchesExtensionQuery(query: string, fields: readonly (string | undefined)[]): boolean {

@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n';
 
 defineProps<{
   projectName?: string;
+  projectDir?: string;
   pluginName?: string;
   managed?: boolean;
 }>();
@@ -11,7 +12,7 @@ const { t } = useI18n();
 </script>
 
 <template>
-  <span v-if="projectName !== undefined" class="ext-tag">
+  <span v-if="projectName !== undefined" class="ext-tag" :title="projectDir">
     <span class="ext-tag__text">{{ projectName }}</span>
   </span>
   <span v-else-if="pluginName !== undefined" class="ext-tag">

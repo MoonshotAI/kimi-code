@@ -12,7 +12,7 @@ import { OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
 
 const fakes = vi.hoisted(() => ({
   workspaces: [
-    { id: 'p-1', name: 'kimi-code', root: '/work/kimi-code' },
+    { id: 'p-1', name: 'KC 项目 1', root: '/work/kimi-code' },
     { id: 'p-2', name: 'web-app', root: '/work/web-app' },
     { id: 'p-ssh', name: 'remote-box', root: '/srv/app', hostId: 'ssh-1' },
   ],
@@ -146,6 +146,7 @@ beforeEach(() => {
       if (query.projectId === 'p-1') {
         return [
           skill({ name: 'project-notes', description: 'Project only', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code', path: '/work/kimi-code/.kimi-code/skills/project-notes/SKILL.md' }),
+          skill({ name: 'docs-notes', description: 'Docs folder', scope: 'project', projectId: 'p-1', projectDir: '/work/docs-site', path: '/work/docs-site/.kimi-code/skills/docs-notes/SKILL.md' }),
         ];
       }
       return [
@@ -224,7 +225,7 @@ describe('ExtensionsView skills tab', () => {
 
     const projectLabels = [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')]
       .map((item) => item.textContent?.trim());
-    expect(projectLabels).toEqual(['kimi-code', 'web-app']);
+    expect(projectLabels).toEqual(['KC 项目 1', 'web-app']);
 
     [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
     await settle();
@@ -233,6 +234,8 @@ describe('ExtensionsView skills tab', () => {
     expect(group('custom')?.textContent).toContain('project-notes');
     expect(group('custom')?.textContent).not.toContain('global-notes');
     expect(rowByTitle('project-notes').querySelector('.ext-tag')?.textContent?.trim()).toBe('kimi-code');
+    expect(rowByTitle('docs-notes').querySelector('.ext-tag')?.textContent?.trim()).toBe('docs-site');
+    expect(rowByTitle('docs-notes').querySelector('.ext-tag')?.getAttribute('title')).toBe('/work/docs-site');
     expect(group('plugin')?.textContent).toContain('acme-helper');
     expect(group('builtin')?.textContent).toContain('write-goal');
   });
