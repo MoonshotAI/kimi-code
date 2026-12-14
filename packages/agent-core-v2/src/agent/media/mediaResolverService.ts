@@ -725,24 +725,19 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         },
       };
     };
-    if (uploader === undefined) {
+    const resolveInline = async (): Promise<ResolvedMedia> => {
       const memoed = this.memoedImage(memoKey, inlineCeiling, model.providerType, support);
       if (memoed !== undefined) return preserveInlineAttrs(memoed);
       return preserveInlineAttrs(
         await this.resolveImageUncached(source, label, model, request, inline, undefined, support, signal),
       );
-    }
+    };
+    if (uploader === undefined) return resolveInline();
     const coords: UploadCoords = {
       scope: IMAGE_CACHE_SCOPE,
       cacheKey: `${uploadKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`,
     };
-    if (await this.isUploadInlineOnly(coords)) {
-      const memoed = this.memoedImage(memoKey, inlineCeiling, model.providerType, support);
-      if (memoed !== undefined) return preserveInlineAttrs(memoed);
-      return preserveInlineAttrs(
-        await this.resolveImageUncached(source, label, model, request, inline, undefined, support, signal),
-      );
-    }
+    if (await this.isUploadInlineOnly(coords)) return resolveInline();
     const memoed = this.resolved.get(coords.cacheKey);
     if (memoed?.type === 'image_url' && mediaAcceptsSource(support, memoed)) {
       const caption = await this.readFitCaption(source.cacheId, uploadFit, async () =>
