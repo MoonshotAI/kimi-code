@@ -2,9 +2,6 @@ import { ContentBlockSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { Jimp } from 'jimp';
-import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
@@ -13,7 +10,6 @@ import { createMcpTool } from '#/agent/mcp/tools/mcp';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { StdioMcpClient } from '#/mcpCore/client-stdio';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
-import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { MCPClient, MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
 import type { ToolExecution } from '#/tool/toolContract';
@@ -742,7 +738,7 @@ describe('mcpResultToExecutableOutput', () => {
     expect(joined).not.toContain('image_url dropped');
   });
 
-  test('annotates a downsampled image with a caption and a readable original', async () => {
+  test('annotates a downsampled image with a caption when no session store is available', async () => {
     const bigBytes = Buffer.from(
       await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
     );
@@ -756,13 +752,8 @@ describe('mcpResultToExecutableOutput', () => {
     const caption = modelText(out);
     expect(caption).toContain('Image compressed');
     expect(caption).toContain('3600x1800');
+    expect(caption).toContain('The uncompressed original was not preserved.');
     expect(parts.some((p) => p.type === 'image_url')).toBe(true);
-
-    const pathMatch = /saved at "([^"]+)"/.exec(caption!);
-    expect(pathMatch).not.toBeNull();
-    const persisted = await readFile(pathMatch![1]!);
-    expect(persisted.equals(bigBytes)).toBe(true);
-    await unlink(pathMatch![1]!).catch(() => undefined);
   });
 
   test('adds no caption for an image that passes through unchanged', async () => {
@@ -809,30 +800,7 @@ describe('mcpResultToExecutableOutput', () => {
     expect(properties?.['duration_ms']).toEqual(expect.any(Number));
   });
 
-  test('persists originals into the provided session originals dir', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mcp-originals-'));
-    const bigBytes = Buffer.from(
-      await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
-    );
-
-    const out = await mcpResultToExecutableOutput(
-      result([{ type: 'image', data: bigBytes.toString('base64'), mimeType: 'image/png' }]),
-      'mcp__s__shot',
-      { originals: { fs: new HostFileSystem(), dir } },
-    );
-
-    const caption = modelText(out);
-    expect(caption).toContain('Image compressed');
-    const pathMatch = /saved at "([^"]+)"/.exec(caption!);
-    expect(pathMatch).not.toBeNull();
-    expect(pathMatch![1]!.startsWith(dir)).toBe(true);
-    const persisted = await readFile(pathMatch![1]!);
-    expect(persisted.equals(bigBytes)).toBe(true);
-    await rm(dir, { recursive: true, force: true });
-  });
-
   test('keeps the caption and the full text alongside the compressed image', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mcp-originals-'));
     const big = Buffer.from(
       await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
     ).toString('base64');
@@ -843,7 +811,6 @@ describe('mcpResultToExecutableOutput', () => {
         { type: 'image', data: big, mimeType: 'image/png' },
       ]),
       'mcp__s__shot',
-      { originals: { fs: new HostFileSystem(), dir } },
     );
 
     const parts = out.output as ContentPart[];
@@ -853,12 +820,10 @@ describe('mcpResultToExecutableOutput', () => {
     if (toolText?.type !== 'text') throw new Error('expected the tool text part first');
     expect(toolText.text).toBe('x'.repeat(100_001));
     expect(modelText(out)).toMatch(/<\/system>$/);
-    expect(modelText(out)).toContain('saved at');
-    await rm(dir, { recursive: true, force: true });
+    expect(modelText(out)).toContain('Image compressed');
   });
 
   test('does not slice the caption for large text output', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mcp-originals-'));
     const big = Buffer.from(
       await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
     ).toString('base64');
@@ -869,17 +834,14 @@ describe('mcpResultToExecutableOutput', () => {
         { type: 'image', data: big, mimeType: 'image/png' },
       ]),
       'mcp__s__shot',
-      { originals: { fs: new HostFileSystem(), dir } },
     );
 
     expect(out.truncated).toBeUndefined();
     expect(modelText(out)).toMatch(/<system>Image compressed/);
     expect(modelText(out)).toMatch(/<\/system>$/);
-    expect(modelText(out)).toContain('saved at');
     const parts = out.output as ContentPart[];
     const joined = parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
     expect(joined).not.toContain('Output truncated');
-    await rm(dir, { recursive: true, force: true });
   });
 });
 

@@ -16,23 +16,13 @@ import {
   resolveEffectiveImageMime,
   decodeBase64Prefix,
 } from '#/agent/media/image-format-policy';
-import { persistOriginalImage } from '#/agent/media/image-originals';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { buildDaemonFileUrl, mediaExtensionForMime } from '#/agent/media/mediaRef';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
-import type { EnvironmentPath } from '#/environment/environment';
-
-export interface McpOriginalsTarget {
-  readonly fs: IHostFileSystem;
-  readonly dir: string;
-  readonly path?: EnvironmentPath;
-}
 
 export interface McpOutputOptions {
   readonly signal?: AbortSignal;
   readonly attachmentStore?: ISessionMediaStore;
-  readonly originals?: McpOriginalsTarget;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
   readonly maxImageEdgePx?: number;
@@ -211,29 +201,17 @@ export async function mcpResultToExecutableOutput(
     }
   }
 
-  const compressed = await compressImageContentParts(wrapped, {
-    maxEdge: options.maxImageEdgePx,
-    signal: options.signal,
-    telemetry: options.telemetry,
-    telemetrySource: 'mcp_tool_result',
-    providerType: options.providerType,
-    annotate: {
-      persistOriginal: async (bytes, mimeType) => {
-        if (options.attachmentStore !== undefined) {
-          const saved = await saveAttachment(bytes, mimeType, options.attachmentStore, options.signal);
-          attachmentNotices.push(attachmentNotice(saved, mimeType, bytes.length));
-          return saved.reference;
-        }
-        return persistOriginalImage(
-          bytes,
-          mimeType,
-          options.originals === undefined
-            ? {}
-            : { fs: options.originals.fs, dir: options.originals.dir, path: options.originals.path },
-        );
-      },
-    },
-  });
+  const compressed =
+    options.attachmentStore !== undefined
+      ? { parts: wrapped, captions: [] as readonly string[] }
+      : await compressImageContentParts(wrapped, {
+          maxEdge: options.maxImageEdgePx,
+          signal: options.signal,
+          telemetry: options.telemetry,
+          telemetrySource: 'mcp_tool_result',
+          providerType: options.providerType,
+          annotate: {},
+        });
   const capped = await applyBinaryPartCap(compressed.parts, preserveInlineMedia);
   const parts: ContentPart[] = [];
   for (const part of capped.parts) {

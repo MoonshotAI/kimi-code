@@ -10,8 +10,7 @@ import {
   ISessionIndex,
   ISessionMediaStore,
   ISessionSkillCatalog,
-  IImageLimitsService,
-  ITelemetryService,
+
   IProjectService,
   ISkillManager,
   isError2,
@@ -19,7 +18,6 @@ import {
   isUserActivatableSkillType,
   reloadOnStale,
   resumeSessionById,
-  sessionMediaOriginalsDir,
   type ISessionScopeHandle,
   type Scope,
   type SkillEntry,
@@ -379,7 +377,6 @@ export async function runSkillActivation(
           attachments,
           resolved.handle.accessor.get(ISessionMediaStore),
         );
-        const telemetry = core.accessor.get(ITelemetryService).withContext({ session_id });
         const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
         const mainAgent = await ensureMainAgentHandle(resolved.handle);
         const environmentMedia = environmentMediaTargets(
@@ -392,14 +389,9 @@ export async function runSkillActivation(
             core.accessor.get(IFileService),
             core.accessor.get(IBootstrapService).cacheDir,
             {
-              telemetry,
-              maxImageEdgePx: core.accessor.get(IImageLimitsService).maxEdgePx(),
               providerType: mainAgent.accessor
                 .get(IAgentLoopService)
                 .getModelProviderType(),
-              resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => ({
-                dir: sessionMediaOriginalsDir(sessionDir),
-              })),
               resolveAttachmentsTarget: environmentMedia.resolveAttachmentsTarget ?? (async () => ({
                 dir: join(sessionDir, 'attachments'),
               })),

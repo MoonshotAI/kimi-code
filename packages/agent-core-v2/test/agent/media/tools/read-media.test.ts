@@ -351,7 +351,7 @@ describe('ReadMediaFileTool', () => {
     expect(parts[2]).toEqual({ type: 'text', text: '</image>' });
   });
 
-  it('stores the lossless original and marks the reference for request-time fitting', async () => {
+  it('stores the lossless original as a bare reference for request-time fitting', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 2200, height: 2200, color: 0x3366ccff }).getBuffer('image/png'),
     );
@@ -369,10 +369,22 @@ describe('ReadMediaFileTool', () => {
     expect(systemText).not.toMatch(/downsampled|re-encoded/i);
 
     const url = mediaUrl(outputParts(result)[1]);
-    expect(url).toMatch(/\?budget=read$/);
+    expect(url).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
     const stored = await store.get(url);
     expect(stored?.mimeType).toBe('image/png');
     expect(Buffer.from(stored!.bytes)).toEqual(big);
+
+    const fullResult = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
+      { path: '/workspace/big.png', full_resolution: true },
+    );
+    expect(mediaUrl(outputParts(fullResult)[1])).toBe(`${url}?budget=original`);
+
+    const cropResult = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
+      { path: '/workspace/big.png', region: { x: 0, y: 0, width: 200, height: 200 } },
+    );
+    expect(mediaUrl(outputParts(cropResult)[1])).toMatch(/\?budget=original$/);
   });
 
   it('returns an actionable error when compression cannot meet the byte budget', async () => {

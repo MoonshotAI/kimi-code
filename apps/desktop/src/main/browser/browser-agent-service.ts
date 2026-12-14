@@ -1,7 +1,6 @@
 import { IInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiation';
 import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
-import { environmentTempTarget, IAgentEnvironmentService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
@@ -89,7 +88,6 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     @IAgentToolExecutorService executor: IAgentToolExecutorService,
     @IEventBus eventBus: IEventBus,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
-    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IConfigService private readonly configService: IConfigService,
     @IImageLimitsService private readonly imageLimits: IImageLimitsService,
@@ -198,7 +196,6 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           return mcpResultToExecutableOutput(result, name, {
             signal: context.signal,
             attachmentStore: this.attachmentStore,
-            originals: environmentTempTarget(this.environment, 'original-images'),
             telemetry: this.telemetry,
             providerType: this.loop.getModelProviderType(),
             maxImageEdgePx: imageMaxEdgePx,

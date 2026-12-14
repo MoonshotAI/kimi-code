@@ -356,6 +356,7 @@ export async function readMediaFileContent(
           resized: outcome.resized,
         };
         dimensions = { width: outcome.originalWidth, height: outcome.originalHeight };
+        deliveryBudget = 'original';
       } else if (args.full_resolution === true) {
         if (data.length > imageDeliveryLimits.byteLimit) {
           return {
@@ -368,6 +369,7 @@ export async function readMediaFileContent(
           width: dimensions?.width ?? 0,
           height: dimensions?.height ?? 0,
         };
+        deliveryBudget = 'original';
       } else {
         const { byteLimit, maxEdge } = imageDeliveryLimits;
         const longestEdge = dimensions === null ? 0 : Math.max(dimensions.width, dimensions.height);
@@ -386,7 +388,6 @@ export async function readMediaFileContent(
           }
           dimensions = decoded;
         }
-        deliveryBudget = 'read';
       }
     }
 

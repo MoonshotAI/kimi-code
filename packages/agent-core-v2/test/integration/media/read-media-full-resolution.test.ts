@@ -7,6 +7,7 @@ import { Jimp } from 'jimp';
 import { expect, test as base } from 'vitest';
 
 import { READ_IMAGE_BYTE_BUDGET } from '#/agent/media/image-compress';
+import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import {
   configServices,
   permissionModeServices,
@@ -287,6 +288,45 @@ switchTest(
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  },
+  30_000,
+);
+
+switchTest(
+  'uploads user-attached session images untouched and fits them once when switching to an inline model',
+  async ({ agent, model }) => {
+    const png = await noisePng(700);
+    expect(png.length).toBeGreaterThan(READ_IMAGE_BYTE_BUDGET);
+    const store = agent.get(ISessionMediaStore);
+    const reference = await store.put({ bytes: png, mimeType: 'image/png', filename: 'pasted.png' });
+
+    await agent.rpc.setModel({ model: 'upload-model' });
+    model.script(say('saw attachment'));
+    await agent.rpc.prompt({
+      input: [
+        { type: 'text', text: 'inspect the attached image' },
+        { type: 'image_url', imageUrl: { url: reference, name: 'pasted.png' } },
+      ],
+    });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    expect(model.uploads()).toMatchObject([{ id: 'file-0', fileContentType: 'image/png', state: 'stored' }]);
+    expect(model.requests('main')[0]!.texts('user').join('\n')).not.toContain('Image compressed');
+
+    await agent.rpc.setModel({ model: 'mock-model' });
+    model.script(say('inline now'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'look again' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const inlineTurn = model.requests('main')[1]!;
+    const images = inlineImages(inlineTurn.rawBody);
+    expect(images).toHaveLength(1);
+    expect(images[0]!.mediaType).toBe('image/jpeg');
+    expect(images[0]!.bytes).toBeLessThanOrEqual(READ_IMAGE_BYTE_BUDGET);
+    expect(inlineTurn.texts('user').join('\n')).toContain(
+      `The uncompressed original is saved at "${reference}".`,
+    );
+    expect(model.uploads()).toHaveLength(1);
   },
   30_000,
 );

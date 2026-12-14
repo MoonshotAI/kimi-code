@@ -5,11 +5,8 @@ import { basename, extname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 
 import {
-  buildCompressedImageCaption,
   buildDaemonFileUrl,
   buildUnsupportedImageNotice,
-  compressBase64ForModel,
-  compressImageForModel,
   decodeBase64Prefix,
   Error2,
   ErrorCodes,
@@ -17,7 +14,6 @@ import {
   isModelAcceptedImageMime,
   MAX_IMAGE_DECODE_BYTES,
   normalizeImageMime,
-  persistOriginalImage,
   resolveEffectiveImageMime,
   unsupportedImageMimeFromUrl,
   type EnvironmentBinding,
@@ -25,7 +21,6 @@ import {
   type IAgentEnvironmentService,
   type IFileService,
   type ISessionMediaStore,
-  type ITelemetryService,
   type PromptFileAttachment,
 } from '@moonshot-ai/agent-core-v2';
 import { sniffMediaFromMagic } from '@moonshot-ai/agent-core-v2/agent/media/file-type';
@@ -136,11 +131,8 @@ export function contentToCoreParts(content: WireContent): ContentPart[] {
 }
 
 export interface ResolvePromptMediaOptions {
-  readonly resolveOriginalsTarget?: () => Promise<PromptAttachmentsTarget | undefined>;
   readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget | undefined>;
-  readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
-  readonly maxImageEdgePx: number;
 }
 
 export interface PromptAttachmentsTarget {
@@ -150,7 +142,6 @@ export interface PromptAttachmentsTarget {
 }
 
 export interface EnvironmentMediaTargets {
-  readonly resolveOriginalsTarget?: () => Promise<PromptAttachmentsTarget>;
   readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget>;
   dispose(): void;
 }
@@ -166,7 +157,6 @@ export function environmentMediaTargets(
     return lease.environment;
   };
   return {
-    resolveOriginalsTarget: async () => environmentTempDirTarget(await acquire(), 'original-images'),
     resolveAttachmentsTarget: async () => environmentTempDirTarget(await acquire(), 'attachments'),
     dispose: () => lease?.dispose(),
   };
@@ -254,15 +244,6 @@ export async function resolvePromptMediaFiles(
     await Promise.all([...stagedPaths].map((path) => sink.remove(path).catch(() => undefined)));
   };
   let changed = false;
-  let originals: PromptAttachmentsTarget | undefined;
-  let originalsResolved = false;
-  const resolveOriginals = async (): Promise<PromptAttachmentsTarget | undefined> => {
-    if (!originalsResolved) {
-      originalsResolved = true;
-      originals = await options.resolveOriginalsTarget?.();
-    }
-    return originals;
-  };
   const stagedPaths = new Set<string>();
   let attachmentsSink: AttachmentSink | undefined;
   const resolveAttachmentsSink = async (): Promise<AttachmentSink> => {
@@ -311,32 +292,16 @@ export async function resolvePromptMediaFiles(
           continue;
         }
         const canonicalMime = normalizeImageMime(effectiveMime);
-        const compressed = await compressBase64ForModel(part.source.data, canonicalMime, {
-          maxEdge: options.maxImageEdgePx,
-          providerType: options.providerType,
-          telemetry: options.telemetry,
-          telemetrySource: 'prompt_inline',
+        const bytes = Buffer.from(part.source.data, 'base64');
+        const name = part.name ?? `image.${imageExtensionForMime(canonicalMime)}`;
+        const saved = await store.save(Readable.from(bytes), name, { mimeType: canonicalMime });
+        ownedFileIds.add(saved.id);
+        content.push({
+          type: 'image',
+          source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
+          name,
         });
-        if (compressed.changed) {
-          const originals = await resolveOriginals();
-          const originalPath = await persistOriginalImage(
-            Buffer.from(part.source.data, 'base64'),
-            part.source.media_type,
-            { dir: originals?.dir, fs: originals?.fs, path: originals?.path },
-          );
-          content.push({
-            type: 'text',
-            text: buildCompressedImageCaption(compressed, part.source.media_type, originalPath),
-          });
-          content.push({
-            type: 'image',
-            source: { kind: 'base64', media_type: compressed.mimeType, data: compressed.base64 },
-            name: part.name,
-          });
-          changed = true;
-        } else {
-          content.push(part);
-        }
+        changed = true;
         continue;
       }
 
@@ -416,23 +381,7 @@ export async function resolvePromptMediaFiles(
           continue;
         }
         mediaType = normalizeImageMime(mediaType);
-        const compressed = await compressImageForModel(data, mediaType, {
-          maxEdge: options.maxImageEdgePx,
-          providerType: options.providerType,
-          telemetry: options.telemetry,
-          telemetrySource: 'prompt_file',
-        });
-        if (compressed.changed) {
-          content.push({
-            type: 'text',
-            text: buildCompressedImageCaption(compressed, mediaType, sourcePath),
-          });
-        }
-        const saved = await store.save(
-          Readable.from(compressed.changed ? Buffer.from(compressed.data) : data),
-          compressed.changed ? compressedUploadName(name, compressed.mimeType) : name,
-          { mimeType: compressed.changed ? compressed.mimeType : mediaType },
-        );
+        const saved = await store.save(Readable.from(data), name, { mimeType: mediaType });
         ownedFileIds.add(saved.id);
         content.push({
           type: 'image',
@@ -501,34 +450,9 @@ export async function resolvePromptMediaFiles(
           changed = true;
           continue;
         }
-        mediaType = normalizeImageMime(mediaType);
-        const compressed = await compressImageForModel(data, mediaType, {
-          maxEdge: options.maxImageEdgePx,
-          providerType: options.providerType,
-          telemetry: options.telemetry,
-          telemetrySource: 'prompt_file',
-        });
-        if (compressed.changed) {
-          const originals = await resolveOriginals();
-          const originalPath = await persistOriginalImage(data, mediaType, { dir: originals?.dir, fs: originals?.fs, path: originals?.path });
-          content.push({
-            type: 'text',
-            text: buildCompressedImageCaption(compressed, mediaType, originalPath),
-          });
-        }
-        let finalFile = file;
-        if (compressed.changed) {
-          const saved = await store.save(
-            Readable.from(Buffer.from(compressed.data)),
-            compressedUploadName(file.meta.name, compressed.mimeType),
-            { mimeType: compressed.mimeType },
-          );
-          ownedFileIds.add(saved.id);
-          finalFile = await store.get(saved.id);
-        }
         content.push({
           type: 'image',
-          source: { kind: 'url', url: buildDaemonFileUrl(finalFile.meta.id) },
+          source: { kind: 'url', url: buildDaemonFileUrl(file.meta.id) },
           name: part.name ?? file.meta.name,
         });
         changed = true;
@@ -547,11 +471,6 @@ export async function resolvePromptMediaFiles(
     await discardStaged();
     throw error;
   }
-}
-
-function compressedUploadName(originalName: string, mimeType: string): string {
-  const base = originalName.replace(/\.[^./\\]*$/, '');
-  return `${base.length > 0 ? base : 'image'}.${imageExtensionForMime(mimeType)}`;
 }
 
 const ATTACHMENT_NAME_MAX = 100;

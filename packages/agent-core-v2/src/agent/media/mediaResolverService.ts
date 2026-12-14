@@ -48,7 +48,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { detectFileType, MEDIA_SNIFF_BYTES, sniffImageDimensions } from './file-type';
 import { buildCompressedImageCaption, compressImageForModel, isRecodableImage } from './image-compress';
-import { isDataUrl, isModelAcceptedImageMime, normalizeImageMime } from './image-format-policy';
+import { isDataUrl, isModelAcceptedImageMime, normalizeImageMime, providerImagePolicy } from './image-format-policy';
 import { IImageLimitsService } from './imageLimits';
 import {
   AUDIO_MIME_BY_SUFFIX,
@@ -576,11 +576,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         : imageUploaderFor(request);
     const inlineKey = `image\0${ref.fileId}`;
     const maxEdge = this.imageLimits.maxEdgePx();
+    const deliverOriginal = ref.budget === 'original';
     const inlineFit: ImageFitSpec | undefined =
-      ref.budget === 'read' ? { maxEdge, byteBudget: this.imageLimits.readByteBudget() } : undefined;
+      deliverOriginal ? undefined : { maxEdge, byteBudget: this.imageLimits.readByteBudget() };
     const memoKey = `${inlineKey}${fitKeySuffix(inlineFit)}`;
     const inline = { memoKey, fit: inlineFit };
-    const uploadFit: ImageFitSpec | undefined = ref.budget === 'read' ? { maxEdge } : undefined;
+    const uploadFit: ImageFitSpec | undefined = deliverOriginal ? undefined : { maxEdge };
     const uploadKey = `${inlineKey}${fitKeySuffix(uploadFit)}`;
     if (uploader === undefined) {
       const memoed = this.memoedImage(memoKey, model.providerType, support);
@@ -699,11 +700,13 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         : await this.fitImage(ref.fileId, source.bytes, mimeType, inline.fit, 'request_inline', signal);
     const bytes = fitted?.bytes ?? source.bytes;
     const inlineMime = fitted?.mimeType ?? mimeType;
-    if (
-      inline.fit?.byteBudget !== undefined &&
-      bytes.length > inline.fit.byteBudget &&
-      isRecodableImage(source.bytes, mimeType)
-    ) {
+    const byteLimit =
+      inline.fit?.byteBudget === undefined || !isRecodableImage(source.bytes, mimeType)
+        ? undefined
+        : (fitted === undefined
+            ? providerImagePolicy(model.providerType).inlineByteBudget
+            : inline.fit.byteBudget);
+    if (byteLimit !== undefined && bytes.length > byteLimit) {
       this.telemetry.track2('media_resolve_fallback', {
         kind: 'image',
         reason: 'over_budget',
@@ -712,8 +715,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       return {
         part: overBudgetImageNotice(
           bytes.length,
-          inline.fit.byteBudget,
-          inline.fit.maxEdge,
+          byteLimit,
+          inline.fit!.maxEdge,
           buildDaemonFileUrl(ref.fileId),
         ),
       };
@@ -1314,10 +1317,10 @@ function overBudgetImageNotice(
   return {
     type: 'text',
     text:
-      `[Image omitted: still ${String(finalBytes)} bytes after compression ` +
+      `[Image omitted: ${String(finalBytes)} bytes is over the inline delivery limit ` +
       `(limit ${String(byteBudget)} bytes and ${String(maxEdge)}px on the longest edge). ` +
-      `The uncompressed original is saved at "${originalRef}"; use region to inspect a smaller crop, ` +
-      'or use Bash or an image-processing tool to create a smaller copy within both limits.]',
+      `The uncompressed original is saved at "${originalRef}"; ` +
+      'use Bash or an image-processing tool to crop or create a smaller copy within both limits, then read that copy.]',
   };
 }
 

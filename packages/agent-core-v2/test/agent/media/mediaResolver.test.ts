@@ -997,16 +997,18 @@ describe('AgentMediaResolverService image strategy', () => {
     );
     const req = requester({});
 
+    const originalImage = (id: string): Message =>
+      imageMessage(buildDaemonFileUrl(id, { budget: 'original' }));
     for (const id of ids.slice(0, 8)) {
-      await resolveMedia(res, [imageMessage(buildDaemonFileUrl(id))], req);
+      await resolveMedia(res, [originalImage(id)], req);
     }
-    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_0'))], req);
-    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_8'))], req);
+    await resolveMedia(res, [originalImage('file_0')], req);
+    await resolveMedia(res, [originalImage('file_8')], req);
     expect(counting.gets).toBe(9);
 
-    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_0'))], req);
+    await resolveMedia(res, [originalImage('file_0')], req);
     expect(counting.gets).toBe(9);
-    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_1'))], req);
+    await resolveMedia(res, [originalImage('file_1')], req);
     expect(counting.gets).toBe(10);
   });
 
@@ -1935,7 +1937,7 @@ describe('AgentMediaResolverService request media budget', () => {
   }
 
   function imageMessages(ids: readonly string[]): Message[] {
-    return ids.map((id) => imageMessage(buildDaemonFileUrl(id)));
+    return ids.map((id) => imageMessage(buildDaemonFileUrl(id, { budget: 'original' })));
   }
 
   function inlineImageMessages(ids: readonly string[]): Message[] {
@@ -2405,7 +2407,13 @@ describe('AgentMediaResolverService media labels', () => {
 
     const out = await resolveMedia(
       resolver(files, sessionDir),
-      [{ role: 'user', content: [namedImage('f_old', 'old.png'), namedImage('f_new', 'new.png')] }],
+      [{
+        role: 'user',
+        content: [
+          { type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_old', { budget: 'original' }), name: 'old.png' } },
+          { type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_new', { budget: 'original' }), name: 'new.png' } },
+        ],
+      }],
       requester({}),
     );
 
@@ -2428,7 +2436,13 @@ describe('AgentMediaResolverService media labels', () => {
 
     const out = await resolveMedia(
       resolver(files, sessionDir, stubMediaStore(sessionDir), [], 'ssh-host'),
-      [{ role: 'user', content: [namedImage('f_old', 'old.png'), namedImage('f_new', 'new.png')] }],
+      [{
+        role: 'user',
+        content: [
+          { type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_old', { budget: 'original' }), name: 'old.png' } },
+          { type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_new', { budget: 'original' }), name: 'new.png' } },
+        ],
+      }],
       requester({}),
     );
 
@@ -2586,7 +2600,7 @@ describe('AgentMediaResolverService blobref hydration', () => {
     ];
     expect(first[0]!.content).toEqual(expected);
     expect(second[0]!.content).toEqual(expected);
-    expect(blobs.get).toHaveBeenCalledTimes(1);
+    expect(blobs.get.mock.calls.filter(([scope]) => scope === 'blobs')).toHaveLength(1);
   });
 
   it('uploads a hydrated blobref video with its session media path', async () => {
@@ -2765,10 +2779,11 @@ describe('AgentMediaResolverService read-budget fitting', () => {
   async function putReadImage(store: ISessionMediaStore, bytes: Buffer, filename = 'photo.png'): Promise<{
     readonly originalUrl: string;
     readonly readUrl: string;
+    readonly untouchedUrl: string;
   }> {
     const originalUrl = await store.put({ bytes, mimeType: 'image/png', filename });
     const fileId = parseDaemonFileUrl(originalUrl)!.fileId;
-    return { originalUrl, readUrl: buildDaemonFileUrl(fileId, { budget: 'read' }) };
+    return { originalUrl, readUrl: originalUrl, untouchedUrl: buildDaemonFileUrl(fileId, { budget: 'original' }) };
   }
 
   function toolImage(url: string): Message {
@@ -2805,18 +2820,33 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     expect(message!.content).toHaveLength(2);
   });
 
-  it('sends an image stored without the read-budget marker untouched', async () => {
+  it('sends an image marked with ?budget=original untouched', async () => {
     const png = await noisePng(300);
     const store = sessionStore();
-    const url = await store.put({ bytes: png, mimeType: 'image/png', filename: 'photo.png' });
+    const { untouchedUrl } = await putReadImage(store, png);
 
-    const [message] = await resolveMedia(fittingResolver(store), [toolImage(url)], requester({}));
+    const [message] = await resolveMedia(fittingResolver(store), [toolImage(untouchedUrl)], requester({}));
 
     expect(message!.content).toEqual([
       {
         type: 'image_url',
         imageUrl: { url: `data:image/png;base64,${png.toString('base64')}` },
         media: { width: 300, height: 300, byteLength: png.length },
+      },
+    ]);
+  });
+
+  it('passes an undecodable image within the provider inline limit through instead of omitting it', async () => {
+    const undecodable = Buffer.concat([PNG_BYTES, Buffer.alloc(600 * 1024)]);
+    const store = sessionStore();
+    const url = await store.put({ bytes: undecodable, mimeType: 'image/png', filename: 'cmyk.png' });
+
+    const [message] = await resolveMedia(fittingResolver(store), [toolImage(url)], requester({}));
+
+    expect(message!.content).toEqual([
+      {
+        type: 'image_url',
+        imageUrl: { url: `data:image/png;base64,${undecodable.toString('base64')}` },
       },
     ]);
   });
@@ -3028,8 +3058,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
   it('updates the uploaded filename extension when downscaling re-encodes a WebP image as PNG', async () => {
     const webp = Buffer.from('UklGRiQAAABXRUJQVlA4TBgAAAAvP8ExAAdQs86Uuf8BAEX6/58i+p/6/2c=', 'base64');
     const store = sessionStore();
-    const originalUrl = await store.put({ bytes: webp, mimeType: 'image/webp', filename: 'banner.webp' });
-    const readUrl = buildDaemonFileUrl(parseDaemonFileUrl(originalUrl)!.fileId, { budget: 'read' });
+    const readUrl = await store.put({ bytes: webp, mimeType: 'image/webp', filename: 'banner.webp' });
     const uploadedFiles: Array<{ readonly filename?: string; readonly mimeType: string }> = [];
     const uploadImage = vi.fn(
       async (input: { readonly filename?: string; readonly mimeType: string }): Promise<ImageURLPart> => {

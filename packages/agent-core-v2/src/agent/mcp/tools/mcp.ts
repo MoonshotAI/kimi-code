@@ -17,7 +17,6 @@ import {
 interface McpToolOptions {
   readonly serverName?: string;
   readonly attachmentStore?: McpOutputOptions['attachmentStore'];
-  readonly originals?: () => McpOutputOptions['originals'];
   readonly telemetry?: ITelemetryService;
   readonly providerType?: () => string | undefined;
   readonly maxImageEdgePx?: () => number;
@@ -72,7 +71,6 @@ export function createMcpTool(
         return mcpResultToExecutableOutput(result, qualifiedName, {
           signal: context.signal,
           attachmentStore: options.attachmentStore,
-          originals: options.originals?.(),
           telemetry: options.telemetry,
           providerType: options.providerType?.(),
           maxImageEdgePx: options.maxImageEdgePx?.(),
