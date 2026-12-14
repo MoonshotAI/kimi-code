@@ -23,12 +23,14 @@ import {
   capabilityIdForMarketplaceEntry,
   dedupeCapabilityMarketplaceEntries,
   installedPluginForMarketplaceEntry,
+  isCapabilityPluginId,
 } from '#/tui/utils/capability-marketplace';
 import { formatPluginSourceLabel, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderTabStrip } from '#/tui/utils/tab-strip';
 import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
 
+import { createInteractiveChildView } from '../chrome/dock-section';
 import { ChoicePickerComponent } from './choice-picker';
 
 const MCP_SERVER_PREFIX = 'mcp:';
@@ -390,7 +392,16 @@ const PLUGINS_PANEL_EXTERNAL_LINES = 2;
 const PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS = 30;
 
 export class PluginsPanelComponent extends Container implements Focusable {
-  focused = false;
+  private panelFocused = false;
+
+  get focused(): boolean {
+    return this.panelFocused;
+  }
+
+  set focused(focused: boolean) {
+    this.panelFocused = focused;
+    if (this.subview !== undefined) this.subview.focused = focused;
+  }
 
   private readonly opts: PluginsPanelOptions;
   private readonly customInput = new Input();
@@ -472,11 +483,25 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   showSubview(component: ChoicePickerComponent): void {
     this.subview = component;
+    component.focused = this.panelFocused;
+    this.clear();
+    this.addChild(
+      createInteractiveChildView(
+        this,
+        (width) => [...component.render(width)],
+        (event) => {
+          component.focused = this.panelFocused;
+          return component.handleMouse(event);
+        },
+      ),
+    );
     this.invalidate();
   }
 
   clearSubview(): void {
+    if (this.subview !== undefined) this.subview.focused = false;
     this.subview = undefined;
+    this.clear();
     this.invalidate();
   }
 
@@ -705,9 +730,8 @@ export class PluginsPanelComponent extends Container implements Focusable {
   }
 
   override render(width: number): string[] {
-    const subview = this.subview;
-    if (subview !== undefined) {
-      return [...subview.render(width)];
+    if (this.subview !== undefined) {
+      return [...super.render(width)];
     }
     if (this.installing !== undefined) {
       return this.renderInstalling(width);
@@ -796,9 +820,11 @@ export class PluginsPanelComponent extends Container implements Focusable {
     if (plugin.managed === true || this.market.status !== 'loaded' || !this.catalogIsDefault) {
       return undefined;
     }
-    return this.marketplaceEntries.find(
+    const entry = this.marketplaceEntries.find(
       (candidate) => this.installedPluginForEntry(candidate)?.id === plugin.id,
-    )?.tier;
+    );
+    if (entry === undefined || !matchesCatalogArtifact(plugin, entry)) return undefined;
+    return entry.tier;
   }
 
   private installedUpdateStatus(
@@ -945,6 +971,29 @@ export class PluginsPanelComponent extends Container implements Focusable {
     ];
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }
+}
+
+function artifactSourcePrefix(raw: string): string | undefined {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:') return undefined;
+    const bucketDir = /^(\/plugins\/[^/]+\/)/.exec(url.pathname)?.[1] ?? url.pathname;
+    return `${url.origin}${bucketDir}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function matchesCatalogArtifact(
+  plugin: PluginSummary,
+  entry: PluginMarketplaceEntry,
+): boolean {
+  if (entry.source.startsWith('capability:')) {
+    return isCapabilityPluginId(plugin.id);
+  }
+  if (plugin.source !== 'zip-url' || plugin.originalSource === undefined) return false;
+  const installedPrefix = artifactSourcePrefix(plugin.originalSource);
+  return installedPrefix !== undefined && installedPrefix === artifactSourcePrefix(entry.source);
 }
 
 function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
