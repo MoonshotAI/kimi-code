@@ -161,11 +161,35 @@ export function installWindowsSessionEndWatch(
 }
 
 let rendererReady = false;
+let rendererUnresponsive = false;
 let rendererActionsReady = false;
 let pendingTraySessionSelect: string | null = null;
+const rendererUnresponsiveListeners = new Set<() => void>();
 
 export function isRendererReady(): boolean {
   return rendererReady;
+}
+
+export function isRendererUnresponsive(): boolean {
+  return rendererUnresponsive;
+}
+
+export function onRendererUnresponsive(listener: () => void): () => void {
+  rendererUnresponsiveListeners.add(listener);
+  return () => {
+    rendererUnresponsiveListeners.delete(listener);
+  };
+}
+
+export function reloadMainWindow(): void {
+  showMainWindow();
+  const current = getMainWindow();
+  if (current === null || current.isDestroyed() || current.webContents.isDestroyed()) return;
+  try {
+    current.webContents.reload();
+  } catch (error) {
+    log.error('[proc] manual renderer reload failed', error);
+  }
 }
 
 export function isAppRendererUrl(url: string): boolean {
@@ -542,6 +566,7 @@ export function createWindow(): void {
   nativeTheme.on('updated', syncBackground);
   win.once('closed', () => nativeTheme.removeListener('updated', syncBackground));
   rendererReady = false;
+  rendererUnresponsive = false;
   rendererActionsReady = false;
   installEmbeddedServerAuthInjection(win.webContents.session);
   registerAppWebContents(win.webContents);
@@ -627,6 +652,7 @@ export function createWindow(): void {
     recordWindowLifecycle('closed');
     if (getMainWindow() === win) {
       setMainWindow(null);
+      rendererUnresponsive = false;
       rendererActionsReady = false;
     }
     notifyMainWindowGone();
@@ -642,10 +668,19 @@ export function createWindow(): void {
     if (!details.isMainFrame || details.isSameDocument) return;
     clearStartupHistoryAfterLoad = win.webContents.getURL().startsWith('data:') && isAppRendererUrl(details.url);
     rendererReady = false;
+    rendererUnresponsive = false;
     notifyMainWindowGone();
     abortedNavTerminalFocus = getTerminalMenuFocus();
     bumpTerminalGeneration();
     setTerminalMenuFocus(false);
+  });
+  win.webContents.on('unresponsive', () => {
+    if (win.isDestroyed() || !isAppRendererUrl(win.webContents.getURL()) || rendererUnresponsive) return;
+    rendererUnresponsive = true;
+    for (const listener of rendererUnresponsiveListeners) listener();
+  });
+  win.webContents.on('responsive', () => {
+    rendererUnresponsive = false;
   });
   win.webContents.on('did-navigate', () => {
     rendererActionsReady = false;
@@ -684,6 +719,7 @@ export function createWindow(): void {
     if (rendererRecoveryResetTimer !== null) clearTimeout(rendererRecoveryResetTimer);
     rendererRecoveryResetTimer = null;
     rendererReady = false;
+    rendererUnresponsive = false;
     rendererActionsReady = false;
     notifyMainWindowGone();
     bumpTerminalGeneration();

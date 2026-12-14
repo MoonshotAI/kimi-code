@@ -1009,6 +1009,69 @@ describe('window lifecycle telemetry', () => {
     });
     expect(() => sendToRenderer(IPC.quitConfirmCancel, 1)).not.toThrow();
   });
+
+  it('tracks renderer unresponsiveness until it responds, navigates or crashes', async () => {
+    const { showMainWindow, isRendererUnresponsive, onRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as { webContents: { emit(event: string, ...args: unknown[]): void } };
+    const onHang = vi.fn();
+    const off = onRendererUnresponsive(onHang);
+
+    expect(isRendererUnresponsive()).toBe(false);
+    win.webContents.emit('unresponsive');
+    win.webContents.emit('unresponsive');
+    expect(isRendererUnresponsive()).toBe(true);
+    expect(onHang).toHaveBeenCalledOnce();
+
+    win.webContents.emit('responsive');
+    expect(isRendererUnresponsive()).toBe(false);
+
+    win.webContents.emit('unresponsive');
+    expect(onHang).toHaveBeenCalledTimes(2);
+    win.webContents.emit('did-start-navigation', { url: 'app://renderer/index.html', isMainFrame: true, isSameDocument: false });
+    expect(isRendererUnresponsive()).toBe(false);
+
+    win.webContents.emit('unresponsive');
+    win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
+    expect(isRendererUnresponsive()).toBe(false);
+    off();
+  });
+
+  it('still notifies unresponsive listeners after before-quit starts waiting for confirmation', async () => {
+    const { app } = await import('electron');
+    const { showMainWindow, isRendererUnresponsive, isMarkedQuitting, onRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as { webContents: { emit(event: string, ...args: unknown[]): void } };
+    const beforeQuit = vi.mocked(app.on).mock.calls.find(([event]) => event === 'before-quit')?.[1] as (() => void) | undefined;
+    expect(beforeQuit).toBeTypeOf('function');
+    beforeQuit!();
+    expect(isMarkedQuitting()).toBe(true);
+
+    const onHang = vi.fn();
+    const off = onRendererUnresponsive(onHang);
+    win.webContents.emit('unresponsive');
+    expect(isRendererUnresponsive()).toBe(true);
+    expect(onHang).toHaveBeenCalledOnce();
+    off();
+  });
+
+  it('shows and reloads the main window on manual reload even while the renderer is hung', async () => {
+    const { showMainWindow, reloadMainWindow, isRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as {
+      show: ReturnType<typeof vi.fn>;
+      focus: ReturnType<typeof vi.fn>;
+      webContents: { emit(event: string, ...args: unknown[]): void; reload: ReturnType<typeof vi.fn> };
+    };
+    win.webContents.emit('unresponsive');
+    expect(isRendererUnresponsive()).toBe(true);
+    win.show.mockClear();
+    win.webContents.reload.mockClear();
+
+    reloadMainWindow();
+    expect(win.show).toHaveBeenCalledOnce();
+    expect(win.webContents.reload).toHaveBeenCalledOnce();
+  });
 });
 
 describe('fullscreen state sync', () => {
