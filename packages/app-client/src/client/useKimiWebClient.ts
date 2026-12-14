@@ -126,6 +126,7 @@ import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables
 import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { useFlatSessions } from '../composables/useFlatSessions';
+import { useSessionViews } from '../composables/useSessionViews';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -226,7 +227,6 @@ import type {
   TodoView,
   UIQuestion,
   Workspace,
-  WorkspaceGroup,
   WorkspaceView,
 } from '@moonshot-ai/app-core/client/types';
 
@@ -556,6 +556,15 @@ const {
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
 const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
+const {
+  sessionsForView,
+  flatSessionsAll,
+  unpinnedFlatSessionsAll: sidebarFlatSessionsAll,
+  workspaceGroups,
+  pendingBySession,
+  isMainTurnActive,
+  recentSessionsForWorkspace: recentSessionRows,
+} = useSessionViews();
 const {
   ensureFlatSessions,
   loadMoreFlatSessions: loadMoreFlatSessionPages,
@@ -1811,7 +1820,7 @@ const sessions = computed<Session[]>(() => {
       id: s.id,
       title: s.title,
       time: formatTime(t, s.updatedAt),
-      busy: sessionViewsStore().isMainTurnActive(s.id, s.mainTurnActive),
+      busy: isMainTurnActive(s.id, s.mainTurnActive),
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
       workspaceId: workspaceIdForSession(s),
@@ -2953,19 +2962,12 @@ const documentBaseTitle = useDocumentTitle({
   segments: browserTabTitle.segments,
 });
 
-const sessionsForView = computed<Session[]>(() => sessionViewsStore().sessionsForView);
-const flatSessionsAll = computed<Session[]>(() => sessionViewsStore().flatSessionsAll);
-const sidebarFlatSessionsAll = computed<Session[]>(() => sessionViewsStore().unpinnedFlatSessionsAll);
-const workspaceGroups = computed<WorkspaceGroup[]>(() => sessionViewsStore().workspaceGroups);
-const pendingBySession = computed<Record<string, { approvals: number; questions: number }>>(
-  () => sessionViewsStore().pendingBySession,
-);
 const unreadBySession = computed<Record<string, boolean>>(
   () => sessionViewsStore().unreadBySession,
 );
 
 function recentSessionsForWorkspace(workspaceId: string | null, limit = 6): Session[] {
-  return sessionViewsStore().recentSessionsForWorkspace(workspaceId, limit, rawState.doneSessions);
+  return recentSessionRows(workspaceId, limit, rawState.doneSessions);
 }
 
 const flatVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
@@ -3745,7 +3747,7 @@ export function useKimiWebClient() {
     awaitSessionExecutionState(sessionId: string, timeoutMs: number): Promise<SessionExecutionState> {
       return waitForSessionExecution({
         read: () => sessionExecutionState(sessionId),
-        turnActive: () => sessionViewsStore().isMainTurnActive(sessionId),
+        turnActive: () => isMainTurnActive(sessionId),
         timeoutMs,
       });
     },

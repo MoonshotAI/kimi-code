@@ -348,7 +348,7 @@ it('lists the projects and sessions of a host again once it is reachable', async
   expect(workspacesStore().workspaces.map((workspace) => workspace.id)).toEqual(['ws1', 'remote-ws']);
   expect(h.sessionsStore().sessions.find((s) => s.id === 's-remote')?.hostId).toBe('dev');
   expect(
-    h.sessionViewsStore().workspaceGroups.find((g) => g.workspace.id === 'remote-ws')?.sessions.map((s) => s.id),
+    h.client.workspaceGroups.value.find((g) => g.workspace.id === 'remote-ws')?.sessions.map((s) => s.id),
   ).toEqual(['s-remote']);
   expect(h.hostApi.listModels).not.toHaveBeenCalled();
 
@@ -454,7 +454,7 @@ it('cascades cleanup when an SSH host is removed and restores sessions when re-a
   expect(workspacesStore().workspaces.map((w) => w.id)).toEqual(['ws1', 'remote-ws']);
   expect(h.sessionsStore().sessions.find((s) => s.id === 's-remote')?.hostId).toBe('new-dev');
   expect(
-    h.sessionViewsStore().workspaceGroups.find((g) => g.workspace.id === 'remote-ws')?.sessions.map((s) => s.id),
+    h.client.workspaceGroups.value.find((g) => g.workspace.id === 'remote-ws')?.sessions.map((s) => s.id),
   ).toEqual(['s-remote']);
 });
 

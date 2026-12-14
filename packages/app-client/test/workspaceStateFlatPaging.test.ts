@@ -12,6 +12,7 @@ import { sessionViewsStore } from '../src/stores/sessionViews';
 import { workspacesStore } from '../src/stores/workspaces';
 import { usePinnedOrdering } from '../src/composables/usePinnedOrdering';
 import { useFlatSessions } from '../src/composables/useFlatSessions';
+import { useSessionViews } from '../src/composables/useSessionViews';
 import { warningsStore } from '../src/stores/warnings';
 
 
@@ -82,6 +83,7 @@ interface SetupOptions {
 }
 
 const { ensureFlatSessions, loadMoreFlatSessions, ensureSidebarFlatSessions } = useFlatSessions();
+const { flatSessionsAll, unpinnedFlatSessionsAll } = useSessionViews();
 
 function createState({ pooledIds = [], pages, seeded = true }: SetupOptions) {
   const listSessions = vi.fn();
@@ -286,11 +288,11 @@ describe('loadMoreFlatSessions — paging loop', () => {
     await ensureSidebarFlatSessions(1);
 
     expect(listSessions).toHaveBeenCalledTimes(2);
-    expect(sessionViewsStore().flatSessionsAll.map((s) => s.id)).toEqual([
+    expect(flatSessionsAll.value.map((s) => s.id)).toEqual([
       's-pinned-ws-1',
       's-unpinned-1',
     ]);
-    expect(sessionViewsStore().unpinnedFlatSessionsAll.map((s) => s.id)).toEqual(['s-unpinned-1']);
+    expect(unpinnedFlatSessionsAll.value.map((s) => s.id)).toEqual(['s-unpinned-1']);
     expect(listStore.flatSessionsHasMore).toBe(false);
   });
 });
