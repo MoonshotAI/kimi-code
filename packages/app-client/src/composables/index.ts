@@ -58,6 +58,7 @@ export * from './useWorkspaceActions';
 export * from './useWorkspaceNavigation';
 export * from './useWorkspaceLifecycle';
 export * from './useWorkspaceViews';
+export * from './useFlatSessions';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';

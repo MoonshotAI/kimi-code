@@ -125,6 +125,7 @@ import { useWorkspaceActions } from '../composables/useWorkspaceActions';
 import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
 import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
+import { useFlatSessions } from '../composables/useFlatSessions';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -555,6 +556,11 @@ const {
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
 const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
+const {
+  ensureFlatSessions,
+  loadMoreFlatSessions: loadMoreFlatSessionPages,
+  ensureSidebarFlatSessions: ensureSidebarFlatSessionPages,
+} = useFlatSessions();
 observeSessionMoves();
 observeUnseenWorkspaces();
 const {
@@ -3004,7 +3010,7 @@ function loadMoreFlatSessions(): void {
     flatVisibleCount.value > flatSessionsAll.value.length &&
     rawState.flatSessionsHasMore
   ) {
-    void sessionListStore().loadMoreFlatSessions();
+    void loadMoreFlatSessionPages();
   }
 }
 
@@ -3033,7 +3039,7 @@ const sidebarFlatHasMore = computed(
 );
 
 function ensureSidebarFlatSessions(): Promise<void> {
-  return sessionListStore().ensureSidebarFlatSessions(sidebarFlatVisibleCount.value);
+  return ensureSidebarFlatSessionPages(sidebarFlatVisibleCount.value);
 }
 
 function loadMoreSidebarFlatSessions(): void {
@@ -3042,7 +3048,7 @@ function loadMoreSidebarFlatSessions(): void {
     sidebarFlatVisibleCount.value > sidebarFlatSessionsAll.value.length &&
     rawState.flatSessionsHasMore
   ) {
-    void sessionListStore().loadMoreFlatSessions({
+    void loadMoreFlatSessionPages({
       excludePinnedWorkspaces: true,
       minUnpinnedCount: sidebarFlatVisibleCount.value,
     });
@@ -3864,7 +3870,7 @@ export function useKimiWebClient() {
     loadWorkspaces: () => loadWorkspaces(),
     loadMoreSessions: sessionListStore().loadMoreSessions,
     loadAllSessions: sessionListStore().loadAllSessions,
-    ensureFlatSessions: sessionListStore().ensureFlatSessions,
+    ensureFlatSessions,
     ensureSidebarFlatSessions,
     loadMoreFlatSessions,
     loadMoreSidebarFlatSessions,

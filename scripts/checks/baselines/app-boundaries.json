@@ -7,7 +7,7 @@
     "packages/app-client/src/stores/mode.ts": 1,
     "packages/app-client/src/stores/modelSwitchConfirm.ts": 1,
     "packages/app-client/src/stores/permissions.ts": 1,
-    "packages/app-client/src/stores/sessionList.ts": 8,
+    "packages/app-client/src/stores/sessionList.ts": 7,
     "packages/app-client/src/stores/sessionRating.ts": 4,
     "packages/app-client/src/stores/sessionViews.ts": 6,
     "packages/app-client/src/stores/workspaces.ts": 2
