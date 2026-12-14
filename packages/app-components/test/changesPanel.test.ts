@@ -1,0 +1,244 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp, nextTick, type App } from 'vue';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import type { GitStatusEntry, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../../app-client/src/client/api';
+import { createFakeKimiWebApi } from '../../app-client/src/testing/fakeKimiWebApi';
+import { changesStore } from '../../app-client/src/stores/changes';
+import { orderChangeFiles, fuzzyFilterFiles, buildChangeTreeRows } from '../src/changes/changesNavigation';
+import ChangesPanel from '../src/changes/ChangesPanel.vue';
+
+const apiMock = {
+  getGitStatus: vi.fn(),
+  getFileDiff: vi.fn(),
+  getTurnFileChanges: vi.fn(),
+  readFile: vi.fn(),
+};
+
+let app: App | undefined;
+let host: HTMLDivElement | undefined;
+
+function statusFixture(): GitStatusEntry {
+  return {
+    branch: 'feat/changes-panel',
+    ahead: 2,
+    behind: 0,
+    upstream: 'origin/feat/changes-panel',
+    entries: { 'src/gitService.ts': 'modified', 'src/gitService.test.ts': 'modified' },
+    additions: 6,
+    deletions: 2,
+    pullRequest: { number: 5352, state: 'draft', url: 'https://example.com/pull/5352' },
+    head: 'a41c9e2',
+    files: [
+      {
+        path: 'src/gitService.ts',
+        indexStatus: 'modified',
+        worktreeStatus: 'modified',
+        stagedStats: { additions: 2, deletions: 1 },
+        unstagedStats: { additions: 1, deletions: 0 },
+        uncommittedStats: { additions: 3, deletions: 1 },
+      },
+      {
+        path: 'src/gitService.test.ts',
+        indexStatus: 'unchanged',
+        worktreeStatus: 'added',
+        unstagedStats: { additions: 3, deletions: 1 },
+        uncommittedStats: { additions: 3, deletions: 1 },
+      },
+    ],
+    commits: [
+      {
+        sha: 'a'.repeat(40),
+        shortSha: 'a41c9e2',
+        parents: ['b'.repeat(40)],
+        author: 'Mei Lin',
+        email: 'mei@example.com',
+        date: '2026-11-25T17:58:12+08:00',
+        subject: 'feat(agent-core-v2): count untracked files',
+        body: 'Details here',
+        local: true,
+      },
+    ],
+    refs: [{ name: 'origin/main', fullName: 'refs/remotes/origin/main', kind: 'remote', sha: 'b'.repeat(40) }],
+    defaultBranch: 'origin/main',
+  };
+}
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  for (const mock of Object.values(apiMock)) mock.mockReset();
+  changesStore().$reset();
+  changesStore().updatePrefs({ layout: 'unified', wrap: false, showTree: true, testsLast: true, groupByFolder: false });
+  apiMock.getGitStatus.mockImplementation(async (_sid, input) => {
+    if (input?.revision?.scope === 'commit') {
+      return {
+        ...statusFixture(),
+        revision: {
+          files: [{ path: 'src/committed.ts', indexStatus: 'modified', worktreeStatus: 'unchanged', stagedStats: { additions: 1, deletions: 0 } }],
+          additions: 1,
+          deletions: 0,
+          commit: statusFixture().commits![0],
+        },
+      };
+    }
+    return statusFixture();
+  });
+  apiMock.getFileDiff.mockImplementation(async (_sid, path) => ({
+    path,
+    diff: '@@ -10,1 +10,2 @@\n-old line\n+new line\n+another line\n',
+    truncated: false,
+  }));
+  apiMock.readFile.mockResolvedValue({ size: 10 });
+  initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+});
+
+afterEach(() => {
+  app?.unmount();
+  host?.remove();
+  app = undefined;
+  host = undefined;
+  resetClientApi();
+  vi.unstubAllGlobals();
+});
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 8; i++) {
+    await Promise.resolve();
+    await nextTick();
+  }
+}
+
+function mountPanel() {
+  host = document.createElement('div');
+  document.body.append(host);
+  app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  return host;
+}
+
+describe('changesNavigation', () => {
+  it('orders source files before tests and fuzzy-matches file basenames', () => {
+    const files = [
+      { path: 'src/gitService.test.ts', status: 'added', stagedState: 'none', additions: 1, deletions: 0, generated: false },
+      { path: 'pnpm-lock.yaml', status: 'modified', stagedState: 'none', additions: 1, deletions: 0, generated: true },
+      { path: 'src/gitService.ts', status: 'modified', stagedState: 'none', additions: 1, deletions: 0, generated: false },
+    ] as const;
+    expect(orderChangeFiles(files, { testsLast: true, groupByFolder: false }).map((f) => f.path)).toEqual([
+      'src/gitService.ts',
+      'src/gitService.test.ts',
+      'pnpm-lock.yaml',
+    ]);
+    expect(fuzzyFilterFiles(files, 'gitserv')[0]?.file.path).toBe('src/gitService.ts');
+    const tree = buildChangeTreeRows(files, '');
+    expect(tree.filter((r) => r.kind === 'file').map((r) => r.label)).toEqual(['gitService.test.ts', 'gitService.ts', 'pnpm-lock.yaml']);
+  });
+});
+
+describe('ChangesPanel', () => {
+  it('selects a different workspace root from the panel header', async () => {
+    const selectRoot = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(ChangesPanel, { roots: ['/a', '/b'], cwd: '/b', onSelectRoot: selectRoot });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await nextTick();
+
+    expect(host.querySelector('.files-root-select-name')?.textContent).toBe('b');
+    host.querySelector<HTMLButtonElement>('.files-root-select')!.click();
+    await nextTick();
+    const options = document.body.querySelectorAll<HTMLButtonElement>('.files-root-menu-name');
+    expect([...options].map((option) => option.textContent)).toEqual(['a', 'b']);
+    options[0]!.click();
+    expect(selectRoot).toHaveBeenCalledExactlyOnceWith('/a');
+  });
+
+  it('renders branch, PR, scoped file cards and switches to commit scope', async () => {
+    const el = mountPanel();
+    await flush();
+
+    expect(el.querySelector('.chdr-scope')?.textContent).toContain('Uncommitted');
+    expect(el.querySelector('.chdr-scope')?.textContent).toContain('+6');
+    expect(el.querySelector('.chdr-bn')?.textContent).toBe('feat/changes-panel');
+    expect(el.querySelector('.chdr-pr')?.textContent).toContain('#5352');
+
+    const cards = el.querySelectorAll<HTMLElement>('.cfc');
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.dataset.path).toBe('src/gitService.ts');
+    expect(cards[0]!.textContent).toContain('Partly staged');
+    expect(cards[0]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(0);
+
+    el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+    await flush();
+    const menuItems = [...document.querySelectorAll<HTMLButtonElement>('.csm .ui-menu-item')];
+    menuItems.find((b) => b.textContent?.includes('Commit'))!.click();
+    await flush();
+    document.querySelector<HTMLInputElement>('.csm-search')!;
+    const commitItem = [...document.querySelectorAll<HTMLButtonElement>('.csm .ui-menu-item')].find((b) => b.textContent?.includes('a41c9e2'))!;
+    commitItem.click();
+    await flush();
+
+    expect(el.querySelector('.chdr-scope')?.textContent).toContain('a41c9e2');
+    expect(el.querySelector('.ccm-subj')?.textContent).toContain('count untracked files');
+    expect(el.querySelector('.cfc')?.getAttribute('data-path')).toBe('src/committed.ts');
+  });
+
+  it('filters files in the jump box and toggles split layout', async () => {
+    const el = mountPanel();
+    await flush();
+
+    const input = el.querySelector<HTMLInputElement>('.ctb-jump input')!;
+    input.focus();
+    input.value = 'test';
+    input.dispatchEvent(new Event('input'));
+    await flush();
+    const options = el.querySelectorAll<HTMLButtonElement>('.ctb-qi');
+    expect(options).toHaveLength(1);
+    expect(options[0]!.textContent).toContain('gitService.test.ts');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await flush();
+    expect(el.querySelector('.ctb-qo')).toBeNull();
+
+    el.querySelector<HTMLButtonElement>('.ctb-seg button[aria-label="Side by side"]')!.click();
+    await flush();
+    expect(changesStore().prefs.layout).toBe('split');
+    expect(el.querySelectorAll('.cdl-srow').length).toBeGreaterThan(0);
+  });
+
+  it('emits attachComment when submitting an inline line comment', async () => {
+    const attachComment = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(ChangesPanel, {
+      sessionId: 's1',
+      cwd: '/repo',
+      root: '/repo',
+      roots: ['/repo'],
+      onAttachComment: attachComment,
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await flush();
+
+    const plus = host.querySelector<HTMLButtonElement>('.cdl-row.is-add .cdl-plus')!;
+    plus.click();
+    await flush();
+    const textarea = host.querySelector<HTMLTextAreaElement>('.ccb textarea')!;
+    textarea.value = 'Please rename this';
+    textarea.dispatchEvent(new Event('input'));
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true }));
+    await flush();
+
+    expect(attachComment).toHaveBeenCalledTimes(1);
+    expect(attachComment.mock.calls[0]![0]).toMatchObject({
+      path: 'src/gitService.ts',
+      line: 10,
+      side: 'new',
+      code: 'new line',
+      comment: 'Please rename this',
+    });
+  });
+});

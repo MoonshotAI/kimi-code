@@ -1,0 +1,8 @@
+.cp-mh {
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-faint);
+  padding: 6px 8px 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}

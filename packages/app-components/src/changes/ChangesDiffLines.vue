@@ -109,7 +109,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
           <ChangesCommentBox
             v-if="isCommentTarget(row.kind === 'del' ? 'old' : 'new', row.kind === 'del' ? row.oldNo : row.newNo)"
             :file-name="fileName"
-            :line="commentTarget.line"
+            :line="commentTarget?.line ?? 0"
             :draft="commentDraft"
             @update-draft="emit('updateCommentDraft', $event)"
             @submit="emit('submitComment')"
@@ -148,7 +148,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
             v-if="isCommentTarget('old', cellNo(row.left, 'old')) || isCommentTarget('new', cellNo(row.right, 'new'))"
             class="cdl-cbox-split"
             :file-name="fileName"
-            :line="commentTarget.line"
+            :line="commentTarget?.line ?? 0"
             :draft="commentDraft"
             @update-draft="emit('updateCommentDraft', $event)"
             @submit="emit('submitComment')"
