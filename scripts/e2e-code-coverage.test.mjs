@@ -38,12 +38,12 @@ await test('splits TUI coverage across runners, samples each variant once and ac
     return Array.from({ length: last - first + 1 }, (_, i) => first + i);
   });
   assert.deepEqual(parts.toSorted(byNumber), Array.from({ length: tui[0].of }, (_, i) => i + 1));
-  assert.deepEqual(tui.flatMap((job) => job.variants?.split(' ') ?? []).sort(), ['tui-kitty', 'tui-regular']);
+  assert.deepEqual(tui.flatMap((job) => job.variants?.split(' ') ?? []).toSorted(), ['tui-kitty', 'tui-regular']);
 
   const report = jobs['code-coverage-report'].steps.find((step) => step.run?.includes('--jobs'));
   const ids = matrix.map((job) => job.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(/--jobs (\S+)/.exec(report.run)[1].split(',').sort(), ids.sort());
+  assert.deepEqual(/--jobs (\S+)/.exec(report.run)[1].split(',').toSorted(), ids.toSorted());
 });
 
 function covered(data, file) {
