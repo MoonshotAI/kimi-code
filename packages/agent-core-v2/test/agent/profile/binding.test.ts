@@ -1732,7 +1732,6 @@ describe('change-notifier belief seeding', () => {
       agentService(IAgentChangeNotifierService, {
         _serviceBrand: undefined,
         notifyAgentsMdChanges: async () => {},
-        notifySkillChanges: async () => {},
         notifySubagentChanges: async () => {},
         notifyWorkspaceDirsChanges: async () => {},
         notifyAllChanges: async () => {},
