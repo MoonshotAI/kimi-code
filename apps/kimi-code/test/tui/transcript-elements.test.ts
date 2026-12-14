@@ -806,4 +806,97 @@ describe('transcript elements on the DOM host', () => {
     );
     screen.stop();
   });
+
+  it('detaches on wheel-up, copies cleanly across user, expanded thought, list, and table, and resumes stick-to-bottom on wheel-down', async () => {
+    const { state, vt, screen } = await mount();
+    vt.resize(WIDTH, 30);
+    await vt.waitForRender();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'compact',
+      thinking: 'grouped',
+    });
+
+    addUser(state, 'u1', 'Summarize the rollout plan across narrow widths so this prompt wraps cleanly.');
+    const thinking = new ThinkingComponent(
+      'Verify dual-host cells first, then check list prefixes and tab-separated tables.',
+      true,
+      'finalized',
+    );
+    thinking.finalize({ known: true, ms: 3_000 });
+    state.transcriptContainer.addChild(thinking);
+    addAssistant(
+      state,
+      [
+        'Rollout checklist:',
+        '',
+        '1. Build packages',
+        '   - Check types',
+        '2. [x] Verify cells',
+        '',
+        '| Host | Copy |',
+        '| ---- | ---- |',
+        '| dom | clean |',
+      ].join('\n'),
+    );
+    addUser(state, 'u2', 'Show trailing logs');
+    const tail = addAssistant(state, Array.from({ length: 28 }, (_, index) => `log line ${String(index + 1)}`).join('\n'));
+    state.transcriptContainer.toggleToolOutputExpansion();
+    screen.renderNow();
+    await vt.flush();
+
+    expect(screenRows(vt).join('\n')).toContain('log line 28');
+    expect(screenRows(vt).join('\n')).not.toContain('Jump to bottom');
+
+    for (
+      let step = 0;
+      step < 40 && (rowOf(vt, 'wraps cleanly.') === -1 || screenRows(vt)[0]?.includes('…'));
+      step++
+    ) {
+      vt.sendInput('\u001B[<64;10;6M');
+      await vt.waitForRender();
+    }
+    expect(screenRows(vt).join('\n')).toContain('Jump to bottom');
+    expect(screenRows(vt).join('\n')).not.toContain('log line 28');
+
+    const startRow = rowOf(vt, 'Summarize the rollout plan');
+    const endRow = rowOf(vt, '│ dom');
+    expect(startRow).toBeGreaterThanOrEqual(0);
+    expect(endRow).toBeGreaterThan(startRow);
+
+    const copied = await drag(vt, [0, startRow], [WIDTH - CHROME_GUTTER - 1, endRow]);
+    expect(copied).toBe(
+      [
+        'Summarize the rollout plan across narrow widths so this prompt wraps cleanly.',
+        '',
+        'Verify dual-host cells first, then check list prefixes and tab-separated tables.',
+        '',
+        'Rollout checklist:',
+        '',
+        '1. Build packages',
+        '   - Check types',
+        '2. [x] Verify cells',
+        '',
+        'Host\tCopy',
+        'dom\tclean',
+      ].join('\n'),
+    );
+
+    for (let step = 0; step < 30 && rowOf(vt, 'log line 28') === -1; step++) {
+      vt.sendInput('\u001B[<65;10;6M');
+      await vt.waitForRender();
+    }
+    expect(screenRows(vt).join('\n')).toContain('log line 28');
+    expect(screenRows(vt).join('\n')).not.toContain('Jump to bottom');
+
+    tail.updateContent(
+      [...Array.from({ length: 28 }, (_, index) => `log line ${String(index + 1)}`), 'log line 29 streamed'].join('\n'),
+      { transient: false },
+    );
+    screen.requestRender();
+    await vt.waitForRender();
+    expect(screenRows(vt).join('\n')).toContain('log line 29 streamed');
+    expect(screenRows(vt).join('\n')).not.toContain('Jump to bottom');
+    screen.stop();
+  });
 });
