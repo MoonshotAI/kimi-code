@@ -503,7 +503,7 @@ describe('ReadMediaFileTool', () => {
     expect(systemText).toContain('Original dimensions: 1400x1000');
     expect(systemText).not.toMatch(/re-encoded|downsampled/i);
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
-    expect(Buffer.from(stored!.bytes)).toEqual(png);
+    expect(Buffer.from(stored!.bytes).equals(png)).toBe(true);
   });
 
   it('reads image regions at native resolution', async () => {
