@@ -284,9 +284,10 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
 
     expect(host.querySelector('.ext-add-btn')?.textContent?.trim()).toBe('添加 MCP');
-    expect(group('custom')?.querySelector('.ext-group-title__count')?.textContent).toBe('2');
-    expect(group('plugin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
-    expect(group('managed')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
+    expect(host.querySelector('.ext-group-title__count')).toBeNull();
+    expect(group('custom')?.querySelectorAll('.ext-item')).toHaveLength(2);
+    expect(group('plugin')?.querySelectorAll('.ext-item')).toHaveLength(1);
+    expect(group('managed')?.querySelectorAll('.ext-item')).toHaveLength(1);
 
     const pg = rowByTitle('pg');
     expect(pg.textContent).toContain('本地');

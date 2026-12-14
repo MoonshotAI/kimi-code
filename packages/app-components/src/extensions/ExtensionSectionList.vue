@@ -47,7 +47,7 @@ const hasVisibleRows = computed(() => visibleSections.value.some((section) => se
       class="ext-section"
       v-bind="groupAttr !== undefined ? { [groupAttr]: section.key } : {}"
     >
-      <ExtensionGroupHeader :title="section.title" :count="section.rows.length" />
+      <ExtensionGroupHeader :title="section.title" />
       <div v-if="section.rows.length === 0" class="ext-section__empty">
         <span class="ext-section__empty-text">{{ emptyCustomText }}</span>
         <Button

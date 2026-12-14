@@ -14,12 +14,10 @@ withDefaults(defineProps<{
   sections: readonly PluginListSection[];
   installed?: boolean;
   layout?: 'card' | 'flat' | 'grid';
-  showCount?: boolean;
   showEmptyCustom?: boolean;
   attentionFor?: (row: PluginViewModel) => PluginRowAttention | undefined;
 }>(), {
   layout: 'card',
-  showCount: false,
   showEmptyCustom: false,
   attentionFor: undefined,
 });
@@ -51,7 +49,7 @@ function onRowAction(row: PluginViewModel, attention?: PluginRowAttention): void
     }"
     :data-origin="installed ? section.key : undefined"
   >
-    <ExtensionGroupHeader :title="section.title" :count="showCount ? section.rows.length : undefined" />
+    <ExtensionGroupHeader :title="section.title" />
     <div
       v-if="layout === 'card'"
       class="settings-group settings-group-divided"

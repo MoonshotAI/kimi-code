@@ -185,15 +185,16 @@ async function mountView(options: { openWithDefaultApp?: (path: string) => Promi
 }
 
 describe('ExtensionsView skills tab', () => {
-  it('shows custom, plugin, and builtin groups with counts and no add-skill action', async () => {
+  it('shows custom, plugin, and builtin groups without counts or an add-skill action', async () => {
     await mountView();
     await openSkillsTab();
 
     expect(host.querySelector('.ext-add-btn')).toBeNull();
     expect(host.textContent).not.toContain('添加技能');
-    expect(group('custom')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
-    expect(group('plugin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
-    expect(group('builtin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
+    expect(host.querySelector('.ext-group-title__count')).toBeNull();
+    expect(group('custom')?.querySelectorAll('.ext-item')).toHaveLength(1);
+    expect(group('plugin')?.querySelectorAll('.ext-item')).toHaveLength(1);
+    expect(group('builtin')?.querySelectorAll('.ext-item')).toHaveLength(1);
     expect(rowByTitle('global-notes').querySelector('[role="switch"]')).not.toBeNull();
     expect(rowByTitle('acme-helper').querySelector('[role="switch"]')).toBeNull();
     expect(rowByTitle('write-goal').querySelector('[role="switch"]')).toBeNull();

@@ -49,7 +49,6 @@ const failedRows = computed(() => installedRows.value.filter((row) => row.instal
       :sections="sections"
       installed
       :layout="layout"
-      :show-count="layout === 'flat'"
       :show-empty-custom="layout === 'flat' && !searching"
       :attention-for="attentionFor"
       @details="emit('details', $event)"
