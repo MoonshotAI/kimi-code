@@ -87,7 +87,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
 </script>
 
 <template>
-  <div class="cdl" :class="{ 'cdl-wrap': wrap, 'cdl-split': layout === 'split' }" data-quote-display-lines>
+  <div class="cdl" :class="{ 'cdl-wrap': wrap, 'cdl-split': layout === 'split' }">
     <div class="cdl-rows">
       <template v-if="layout === 'unified'">
         <template v-for="row in unifiedRows" :key="row.key">

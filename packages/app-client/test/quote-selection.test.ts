@@ -627,6 +627,20 @@ describe('captureQuoteSource (preview provenance)', () => {
     }
   });
 
+  it('resolves the file path from the closest data-file-path card when no panel-level path is given', () => {
+    const cardRow = (line: number) =>
+      Object.assign(new FakeElement(), {
+        getAttribute: (name: string) => (name === 'data-line' ? String(line) : null),
+        closest: (sel: string) => (sel === '[data-file-path]' ? { getAttribute: () => 'src/changes.ts' } : null),
+        previousSibling: null,
+      });
+    const elInCardRow = (line: number) =>
+      Object.assign(new FakeElement(), {
+        closest: (sel: string) => (sel === '[data-line]' ? cardRow(line) : sel === '[data-file-path]' ? { getAttribute: () => 'src/changes.ts' } : null),
+      }) as unknown as Element;
+    expect(captureQuoteSource(fakeSel(elInCardRow(12), elInCardRow(15)), '')).toBe('src/changes.ts:L12-L15');
+  });
+
   it('empty path / collapsed / null selection yield undefined', () => {
     expect(captureQuoteSource(fakeSel(elInRow(42), elInRow(58)), '')).toBeUndefined();
     expect(captureQuoteSource(fakeSel(elInRow(42), elInRow(58), true), 'src/a.ts')).toBeUndefined();

@@ -133,7 +133,7 @@ function gapLabel(count: number): string {
 </script>
 
 <template>
-  <section class="cfc" :class="{ 'is-open': expanded, 'is-current': current }" :data-path="file.path">
+  <section class="cfc" :class="{ 'is-open': expanded, 'is-current': current }" :data-path="file.path" :data-file-path="file.sourcePath ?? file.path">
     <div class="cfc-head">
       <button
         type="button"

@@ -9,6 +9,8 @@ import { changesStore } from '../../app-client/src/stores/changes';
 import { useChanges } from '../../app-client/src/composables/useChanges';
 import { orderChangeFiles, fuzzyFilterFiles, buildChangeTreeRows } from '../src/changes/changesNavigation';
 import ChangesPanel from '../src/changes/ChangesPanel.vue';
+import TurnFilesSummary from '../src/chat/TurnFilesSummary.vue';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 
 const apiMock = {
   getGitStatus: vi.fn(),
@@ -280,5 +282,40 @@ describe('ChangesPanel', () => {
       code: 'new line',
       comment: 'Please rename this',
     });
+  });
+
+  it('opens the Changes panel on the turn scope from the turn files summary card', async () => {
+    const openDiff = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(TurnFilesSummary, {
+      changes: [{ path: '/repo/src/a.ts', added: 3, removed: 1, status: 'modified', daemonTurnId: 7 }],
+      turnId: 't1',
+      daemonTurnId: 7,
+      sessionId: 's1',
+      cwd: '/repo',
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(panelApiKey, { openDiff } as never);
+    app.mount(host);
+    await nextTick();
+
+    const button = host.querySelector<HTMLButtonElement>('.tf-review')!;
+    expect(button.textContent).toBe('Review changes');
+    button.click();
+    expect(openDiff).toHaveBeenCalledExactlyOnceWith({ scope: 'turn', turnNumber: 7 });
+  });
+
+  it('reacts when the store scope is set externally via openDiff options', async () => {
+    apiMock.getTurnFileChanges.mockResolvedValue([{ path: '/repo/src/turn-edit.ts', status: 'modified', additions: 2, deletions: 1 }]);
+    const el = mountPanel();
+    await flush();
+
+    changesStore().setScope('s1\0/repo', 'turn', { turnNumber: 3 });
+    await flush();
+
+    expect(apiMock.getTurnFileChanges).toHaveBeenCalledWith('s1', 3, expect.anything());
+    expect(el.querySelector('.chdr-scope')?.textContent).toContain('Last turn');
+    expect(el.querySelector('.cfc')?.getAttribute('data-path')).toBe('src/turn-edit.ts');
   });
 });

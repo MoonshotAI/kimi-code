@@ -47,7 +47,6 @@ const {
   changeFilesOf,
   loadChanges,
   loadChangeDiff,
-  selectScope,
   refreshChanges,
 } = useChanges();
 const openInService = inject(OpenInServiceKey, undefined);
@@ -123,28 +122,31 @@ watch(scope, () => {
 });
 
 watch(
-  () => [props.sessionId, props.root] as const,
-  ([sessionId, root]) => {
-    if (!sessionId) return;
-    void loadChanges(sessionId, { root, turnNumber: props.turnNumber ?? undefined });
+  () => props.turnNumber,
+  (turnNumber) => {
+    if (!props.sessionId || turnNumber === null || turnNumber === undefined) return;
+    const current = view.value;
+    if (current && current.turnNumber === null) {
+      store.setScope(viewKey.value, current.scope, { turnNumber });
+    }
   },
   { immediate: true },
 );
 
 watch(
-  () => props.turnNumber,
-  (turnNumber) => {
-    if (!props.sessionId || turnNumber === null || turnNumber === undefined) return;
-    const current = view.value;
-    if (!current) return;
-    if (current.turnNumber === null) {
-      store.setScope(viewKey.value, current.scope, { turnNumber });
-      if (current.scope === 'turn') void loadChanges(props.sessionId, { root: props.root, turnNumber });
-    } else if (scope.value === 'turn' && current.turnNumber !== turnNumber) {
-      store.setScope(viewKey.value, 'turn', { turnNumber });
-      void loadChanges(props.sessionId, { root: props.root, turnNumber });
-    }
+  () => [
+    props.sessionId,
+    props.root,
+    view.value?.scope,
+    view.value?.commitSha,
+    view.value?.baseRef,
+    view.value?.turnNumber,
+  ] as const,
+  ([sessionId, root]) => {
+    if (!sessionId) return;
+    void loadChanges(sessionId, { root });
   },
+  { immediate: true },
 );
 
 watch(
@@ -259,27 +261,26 @@ function onSelectScope(next: ChangesPanelScope): void {
   menuState.value = null;
   currentPath.value = null;
   if (!props.sessionId) return;
+  const key = viewKey.value;
   if (next === 'commit') {
-    menuState.value = null;
-    const commits = gitStatus.value?.commits;
-    const first = commits?.[0]?.sha ?? null;
-    void selectScope(props.sessionId, 'commit', { root: props.root, commitSha: first });
+    const first = view.value?.commitSha ?? gitStatus.value?.commits?.[0]?.sha ?? null;
+    store.setScope(key, 'commit', { commitSha: first });
     return;
   }
-  void selectScope(props.sessionId, next, { root: props.root, turnNumber: props.turnNumber ?? null });
+  store.setScope(key, next);
 }
 
 function onSelectCommit(sha: string): void {
   menuState.value = null;
   currentPath.value = null;
   if (!props.sessionId) return;
-  void selectScope(props.sessionId, 'commit', { root: props.root, commitSha: sha });
+  store.setScope(viewKey.value, 'commit', { commitSha: sha });
 }
 
 function onSelectBase(ref: string): void {
   menuState.value = null;
   if (!props.sessionId) return;
-  void selectScope(props.sessionId, 'branch', { root: props.root, baseRef: ref });
+  store.setScope(viewKey.value, 'branch', { baseRef: ref });
 }
 
 const fileMenu = ref<{ file: ChangeFileSummary; left: number; top: number } | null>(null);
