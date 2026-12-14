@@ -119,12 +119,60 @@ describe('layout motion', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(settled).toBe(false);
     test.motion.onTransitionEnd(transitionEnd(test.elements.panel, 'width'));
-    await Promise.resolve();
+    await nextTick();
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(40);
     expect(settled).toBe(true);
   });
 
-  it('reports the layout settled right away when nothing is moving', async () => {
-    await expect(test.motion.whenLayoutSettled()).resolves.toBeUndefined();
+  it('keeps waiting when the fallback deadline passes while the panel transition is still running', async () => {
+    let playState: AnimationPlayState = 'running';
+    Object.defineProperty(test.elements.panel, 'getAnimations', {
+      configurable: true,
+      value: () => [{ transitionProperty: 'width', get playState() { return playState; } }],
+    });
+    let settled = false;
+    test.panel.openTab('diff', {});
+    await nextTick();
+    await nextTick();
+    void test.motion.whenLayoutSettled().then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(settled).toBe(false);
+    expect(test.motion.layoutMoving.value).toBe(false);
+    playState = 'finished';
+    await vi.advanceTimersByTimeAsync(120);
+    expect(settled).toBe(true);
+  });
+
+  it('waits until the panel size stops changing across frames after the slide ends', async () => {
+    let width = 0;
+    vi.spyOn(test.elements.panel, 'getBoundingClientRect').mockImplementation(() => ({ x: 0, y: 0, width, height: 600 }) as DOMRect);
+    let settled = false;
+    test.panel.openTab('diff', {});
+    await nextTick();
+    await nextTick();
+    void test.motion.whenLayoutSettled().then(() => { settled = true; });
+    test.motion.onTransitionEnd(transitionEnd(test.elements.panel, 'width'));
+    expect(test.motion.layoutMoving.value).toBe(false);
+    await nextTick();
+    width = 410;
+    await vi.advanceTimersByTimeAsync(20);
+    expect(settled).toBe(false);
+    width = 585;
+    await vi.advanceTimersByTimeAsync(20);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(settled).toBe(true);
+  });
+
+  it('reports the layout settled without waiting for a slide when nothing is moving', async () => {
+    let settled = false;
+    const pending = test.motion.whenLayoutSettled().then(() => { settled = true; });
+    await nextTick();
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(40);
+    await pending;
+    expect(settled).toBe(true);
   });
 
   it('reports the layout settled when a session switch cuts the slide short', async () => {
@@ -133,6 +181,7 @@ describe('layout motion', () => {
     const settled = test.motion.whenLayoutSettled();
     test.client.activeSessionId.value = 'session-b';
     await nextTick();
+    await vi.advanceTimersByTimeAsync(40);
     await expect(settled).resolves.toBeUndefined();
   });
 
