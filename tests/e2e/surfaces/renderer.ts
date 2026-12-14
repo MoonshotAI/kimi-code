@@ -48,6 +48,7 @@ import {
   type ToolName,
   type ToolStatus,
   type CustomProvider,
+  type ProviderEdit,
   type FeedbackOptions,
   type FileChange,
   type GitChanges,
@@ -2915,16 +2916,39 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  async deleteProvider(name: string): Promise<void> {
-    const settings = await this.openProviderList('deleteProvider()');
+  async editProvider(name: string, change: ProviderEdit): Promise<void> {
+    const verb = 'editProvider()';
+    const { settings, form } = await this.providerForEdit(verb, name);
+    const expected = 'displayName' in change ? change.displayName : name;
+    if ('displayName' in change) {
+      await this.fill(verb, 'the provider name', form.getByPlaceholder(PROVIDER_NAME_BOX, { exact: true }), change.displayName);
+    } else {
+      const key = form.getByPlaceholder('Set — enter a new key to replace', { exact: true });
+      await this.wait('the saved API key to load before replacing it', async () => (await key.inputValue({ timeout: TIMEOUTS.wait })) !== '' || undefined);
+      await this.fill(verb, 'the replacement API key', key, change.apiKey);
+    }
+    await this.press(verb, 'Save', form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
+    await this.wait(`the provider list to return with ${JSON.stringify(expected)}`, async () =>
+      (await form.isHidden()) && (await this.providerRow(settings, expected).isVisible()) ? true : undefined,
+    );
+    await this.closeSettings(verb, settings);
+  }
+
+  private async providerForEdit(verb: string, name: string): Promise<{ settings: Locator; row: Locator; form: Locator }> {
+    const settings = await this.openProviderList(verb);
     const row = this.providerRow(settings, name);
     if ((await row.count()) === 0) {
       const listed = (await settings.locator(PROVIDER_ROW).locator(PROVIDER_ROW_NAME).allTextContents()).map(squashed);
-      await this.closeSettings('deleteProvider()', settings);
-      throw new Error(`deleteProvider() asked to delete ${JSON.stringify(name)}, but the provider list shows only ${JSON.stringify(listed)}.\n${await this.describe()}`);
+      await this.closeSettings(verb, settings);
+      throw new Error(`${verb} could not find ${JSON.stringify(name)}: the provider list shows only ${JSON.stringify(listed)}.\n${await this.describe()}`);
     }
-    await this.press('deleteProvider()', `the row of ${JSON.stringify(name)}`, row.first());
+    await this.press(verb, `the row of ${JSON.stringify(name)}`, row.first());
     const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
+    return { settings, row, form };
+  }
+
+  async deleteProvider(name: string): Promise<void> {
+    const { settings, row, form } = await this.providerForEdit('deleteProvider()', name);
     await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER)} button`, form.getByRole('button', { name: DELETE_PROVIDER, exact: true }));
     await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER_YES)} confirmation`, form.getByRole('button', { name: DELETE_PROVIDER_YES, exact: true }));
     await this.wait(`the provider list to come back without ${JSON.stringify(name)}`, async () =>
