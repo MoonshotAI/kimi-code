@@ -92,6 +92,9 @@ button.ui-switch.is-on:not(:disabled):hover .ui-switch__thumb {
   opacity: 1;
   background: var(--color-fill-2);
 }
+.ui-switch.is-on.is-disabled .ui-switch__thumb {
+  background: var(--color-switch-thumb-disabled);
+}
 @media (prefers-reduced-motion: reduce) {
   .ui-switch,
   .ui-switch__thumb {

@@ -26,8 +26,11 @@ describe('Switch DS style contract', () => {
     expect(style).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.ui-switch,\s*\.ui-switch__thumb\s*\{\s*transition:\s*none;\s*\}\s*\}/);
   });
 
-  it('dims off-disabled switches to 40% and uses the F2 track for on-disabled switches', () => {
+  it('dims off-disabled switches to 40% and uses the F2 track with the DS disabled thumb for on-disabled switches', () => {
+    const tokens = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
     expect(style).toMatch(/\.ui-switch\.is-disabled\s*\{\s*opacity:\s*0\.4;\s*\}/);
     expect(style).toMatch(/\.ui-switch\.is-on\.is-disabled\s*\{[^}]*opacity:\s*1;[^}]*background:\s*var\(--color-fill-2\);/);
+    expect(style).toMatch(/\.ui-switch\.is-on\.is-disabled \.ui-switch__thumb\s*\{\s*background:\s*var\(--color-switch-thumb-disabled\);\s*\}/);
+    expect(tokens).toContain('--color-switch-thumb-disabled: light-dark(#ffffff, rgba(255, 255, 255, 0.4));');
   });
 });
