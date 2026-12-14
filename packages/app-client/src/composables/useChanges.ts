@@ -2,6 +2,8 @@ import {
   isDaemonApiError,
   type GitChangeScope,
   type GitFileChange,
+  type GitFileStatusCode,
+  type GitLineStats,
   type GitRevisionChanges,
   type TurnFileHistoryChange,
 } from '@moonshot-ai/app-core/api';
@@ -19,6 +21,9 @@ import {
 } from '../stores/changes';
 
 const FS_PATH_NOT_FOUND_CODE = 40409;
+
+const viewControllers = new Map<string, AbortController>();
+const diffControllers = new Map<string, AbortController>();
 
 export interface ChangeFileSummary {
   path: string;
@@ -41,17 +46,52 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function displayStatus(file: Pick<GitFileChange, 'indexStatus' | 'worktreeStatus'>): ChangeFileSummary['status'] {
-  if (file.indexStatus === 'conflicted' || file.worktreeStatus === 'conflicted') return 'conflicted';
-  const primary = file.indexStatus !== 'unchanged' ? file.indexStatus : file.worktreeStatus;
-  if (primary === 'added' || primary === 'untracked') return 'added';
-  if (primary === 'deleted') return 'deleted';
-  if (primary === 'renamed' || primary === 'copied') return 'renamed';
-  return 'modified';
+function statusFromCode(code: GitFileStatusCode): ChangeFileSummary['status'] {
+  switch (code) {
+    case 'conflicted':
+      return 'conflicted';
+    case 'added':
+    case 'untracked':
+      return 'added';
+    case 'deleted':
+      return 'deleted';
+    case 'renamed':
+    case 'copied':
+      return 'renamed';
+    case 'modified':
+    case 'typechange':
+    case 'unchanged':
+      return 'modified';
+  }
 }
 
-function addStats(a: number, b: number | undefined): number {
-  return a + (b ?? 0);
+function statsOf(
+  scope: ChangesPanelScope,
+  file: GitFileChange,
+): { additions: number | null; deletions: number | null; binary?: boolean } {
+  let stats: GitLineStats | undefined;
+  if (scope === 'staged' || scope === 'commit' || scope === 'branch') {
+    stats = file.stagedStats ?? file.uncommittedStats;
+  } else if (scope === 'unstaged') {
+    stats = file.unstagedStats;
+  } else if (file.worktreeStatus === 'untracked' && file.indexStatus === 'unchanged') {
+    stats = file.unstagedStats;
+  } else {
+    stats = file.uncommittedStats;
+  }
+  if (stats === undefined) {
+    const hasDetailed = file.stagedStats !== undefined || file.unstagedStats !== undefined;
+    return {
+      additions: hasDetailed ? 0 : null,
+      deletions: hasDetailed ? 0 : null,
+      binary: file.stagedStats?.binary === true || file.unstagedStats?.binary === true ? true : undefined,
+    };
+  }
+  return {
+    additions: stats.additions,
+    deletions: stats.deletions,
+    binary: stats.binary === true || file.stagedStats?.binary === true || file.unstagedStats?.binary === true ? true : undefined,
+  };
 }
 
 function summarizeGitFile(file: GitFileChange, scope: ChangesPanelScope): ChangeFileSummary | null {
@@ -59,34 +99,27 @@ function summarizeGitFile(file: GitFileChange, scope: ChangesPanelScope): Change
   if (scope === 'staged' && stageState === 'none') return null;
   if (scope === 'unstaged' && file.worktreeStatus === 'unchanged') return null;
 
-  let additions: number | null = null;
-  let deletions: number | null = null;
-  if (scope === 'staged') {
-    if (file.stagedStats) {
-      additions = file.stagedStats.additions;
-      deletions = file.stagedStats.deletions;
-    }
+  let status: ChangeFileSummary['status'];
+  if (file.indexStatus === 'conflicted' || file.worktreeStatus === 'conflicted') {
+    status = 'conflicted';
   } else if (scope === 'unstaged') {
-    if (file.unstagedStats) {
-      additions = file.unstagedStats.additions;
-      deletions = file.unstagedStats.deletions;
-    }
+    status = statusFromCode(file.worktreeStatus);
+  } else if (scope === 'staged' || scope === 'commit' || scope === 'branch') {
+    status = statusFromCode(file.indexStatus);
   } else {
-    if (file.stagedStats || file.unstagedStats) {
-      additions = addStats(file.stagedStats?.additions ?? 0, file.unstagedStats?.additions);
-      deletions = addStats(file.stagedStats?.deletions ?? 0, file.unstagedStats?.deletions);
-    }
+    const code = file.worktreeStatus !== 'unchanged' ? file.worktreeStatus : file.indexStatus;
+    status = statusFromCode(code);
   }
-  const binary = file.stagedStats?.binary === true || file.unstagedStats?.binary === true;
-  const isUntrackedOnly = file.worktreeStatus === 'untracked' && file.indexStatus === 'unchanged';
+
+  const stats = statsOf(scope, file);
   return {
     path: file.path,
     originalPath: file.renamedFrom,
-    status: isUntrackedOnly && scope !== 'staged' ? 'added' : displayStatus(file),
+    status,
     stagedState: stageState,
-    additions,
-    deletions,
-    binary,
+    additions: stats.additions,
+    deletions: stats.deletions,
+    binary: stats.binary,
     generated: isGeneratedChangePath(file.path),
   };
 }
@@ -119,8 +152,6 @@ function summarizeTurnFile(
 
 export function useChanges() {
   const store = changesStore();
-  const viewControllers = new Map<string, AbortController>();
-  const diffControllers = new Map<string, AbortController>();
 
   function effectiveBaseRef(key: string): string | undefined {
     const view = store.viewOf(key);
@@ -139,7 +170,7 @@ export function useChanges() {
       const revision: GitRevisionChanges | null = view.revision;
       if (!revision) return [];
       return revision.files.flatMap((file) => {
-        const item = summarizeGitFile(file, 'commit');
+        const item = summarizeGitFile(file, view.scope);
         return item === null ? [] : [item];
       });
     }
@@ -172,7 +203,7 @@ export function useChanges() {
     }
     const view = store.viewOf(key);
     const scope = view.scope;
-    const commitSha = view.commitSha;
+    let commitSha = view.commitSha;
     const seq = store.beginViewLoad(key, opts?.refresh === true);
     viewControllers.get(key)?.abort();
     const controller = new AbortController();
@@ -212,6 +243,10 @@ export function useChanges() {
 
       const status = await statusPromise;
       if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+      if (scope === 'commit' && !commitSha && status.commits && status.commits.length > 0) {
+        commitSha = status.commits[0]!.sha;
+        store.viewOf(key).commitSha = commitSha;
+      }
 
       let revision: GitRevisionChanges | null = null;
       if (scope === 'commit') {

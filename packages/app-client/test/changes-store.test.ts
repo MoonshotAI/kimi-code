@@ -121,8 +121,8 @@ describe('changesStore and useChanges', () => {
 
     const uncommitted = changeFilesOf(key);
     expect(uncommitted.map((f) => [f.path, f.stagedState, f.additions, f.deletions])).toEqual([
-      ['src/a.ts', 'part', 3, 1],
-      ['src/b.ts', 'all', 1, 1],
+      ['src/a.ts', 'part', 0, 0],
+      ['src/b.ts', 'all', 0, 0],
       ['src/new.ts', 'none', null, null],
     ]);
 
@@ -293,5 +293,103 @@ describe('changesStore and useChanges', () => {
 
     changesStore().updatePrefs({ layout: 'split', wrap: true });
     expect(JSON.parse(localStorage.getItem('kimi.changes-panel.prefs.v1')!)).toMatchObject({ layout: 'split', wrap: true });
+  });
+
+  it('selects the newest commit when entering commit scope before status has loaded', async () => {
+    const commitSha = 'c'.repeat(40);
+    apiMock.getGitStatus.mockImplementation(async (_sid, input) => {
+      if (input?.revision?.scope === 'commit') {
+        return baseStatus({
+          revision: {
+            files: [{ path: 'src/fresh.ts', indexStatus: 'added', worktreeStatus: 'unchanged', stagedStats: { additions: 2, deletions: 0 } }],
+            additions: 2,
+            deletions: 0,
+          },
+        });
+      }
+      return baseStatus();
+    });
+    const { selectScope, changeFilesOf } = useChanges();
+    const key = changesViewKey('s1', '/repo');
+    await selectScope('s1', 'commit', { root: '/repo' });
+
+    expect(changesStore().viewOf(key).commitSha).toBe(commitSha);
+    expect(changeFilesOf(key).map((f) => f.path)).toEqual(['src/fresh.ts']);
+  });
+
+  it('derives file status from the selected scope and uses net HEAD stats for uncommitted files', async () => {
+    apiMock.getGitStatus.mockResolvedValue(baseStatus({
+      files: [
+        { path: 'added-then-deleted.ts', indexStatus: 'added', worktreeStatus: 'deleted', stagedStats: { additions: 5, deletions: 0 }, unstagedStats: { additions: 0, deletions: 5 } },
+        { path: 'reverted.ts', indexStatus: 'modified', worktreeStatus: 'modified', stagedStats: { additions: 1, deletions: 1 }, unstagedStats: { additions: 1, deletions: 1 } },
+        { path: 'net.ts', indexStatus: 'modified', worktreeStatus: 'modified', stagedStats: { additions: 2, deletions: 0 }, unstagedStats: { additions: 1, deletions: 2 }, uncommittedStats: { additions: 1, deletions: 0 } },
+      ],
+    }));
+    const { loadChanges, selectScope, changeFilesOf } = useChanges();
+    const key = changesViewKey('s1', '/repo');
+    await loadChanges('s1', { root: '/repo' });
+
+    const uncommitted = changeFilesOf(key);
+    expect(uncommitted.find((f) => f.path === 'reverted.ts')).toMatchObject({ additions: 0, deletions: 0 });
+    expect(uncommitted.find((f) => f.path === 'net.ts')).toMatchObject({ additions: 1, deletions: 0 });
+
+    await selectScope('s1', 'unstaged', { root: '/repo' });
+    expect(changeFilesOf(key).find((f) => f.path === 'added-then-deleted.ts')?.status).toBe('deleted');
+  });
+
+  it('versions mutable diff caches across reloads and preserves collapse state per scope', async () => {
+    const many = Array.from({ length: 65 }, (_, i) => ({
+      path: `src/file-${i}.ts`,
+      indexStatus: 'modified' as const,
+      worktreeStatus: 'unchanged' as const,
+    }));
+    apiMock.getGitStatus.mockImplementation(async (_sid, input) => {
+      if (input?.revision?.scope === 'commit') {
+        return baseStatus({
+          files: [{ path: 'src/only.ts', indexStatus: 'modified', worktreeStatus: 'unchanged' }],
+          revision: { files: [{ path: 'src/only.ts', indexStatus: 'modified', worktreeStatus: 'unchanged' }], additions: 1, deletions: 0 },
+        });
+      }
+      return baseStatus({ files: many });
+    });
+    apiMock.getFileDiff.mockResolvedValueOnce({ path: 'src/file-0.ts', diff: '@@ -1 +1 @@\n-a\n+v1\n', truncated: false })
+      .mockResolvedValueOnce({ path: 'src/file-0.ts', diff: '@@ -1 +1 @@\n-a\n+v2\n', truncated: false });
+
+    const { loadChanges, selectScope, loadChangeDiff } = useChanges();
+    const key = changesViewKey('s1', '/repo');
+    await loadChanges('s1', { root: '/repo' });
+    expect(changesStore().isFileCollapsed(key, 'src/file-0.ts')).toBe(true);
+    changesStore().setFileCollapsed(key, 'src/file-0.ts', false);
+    await loadChangeDiff('s1', 'src/file-0.ts', { root: '/repo' });
+
+    await selectScope('s1', 'commit', { root: '/repo', commitSha: 'c'.repeat(40) });
+    expect(changesStore().isFileCollapsed(key, 'src/only.ts')).toBe(false);
+
+    await selectScope('s1', 'uncommitted', { root: '/repo' });
+    expect(changesStore().isFileCollapsed(key, 'src/file-0.ts')).toBe(false);
+    expect(changesStore().isFileCollapsed(key, 'src/file-1.ts')).toBe(true);
+
+    await loadChangeDiff('s1', 'src/file-0.ts', { root: '/repo' });
+    const token = changesScopeToken(changesStore().viewOf(key));
+    const diff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'src/file-0.ts'));
+    expect(diff?.lines.some((line) => line.text === 'v2')).toBe(true);
+    expect(apiMock.getFileDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps request generations unique across session disposal from another instance', async () => {
+    const stale = deferred<GitStatusEntry>();
+    let call = 0;
+    apiMock.getGitStatus.mockImplementation(() => (++call === 1 ? stale.promise : Promise.resolve(baseStatus({ branch: 'fresh' }))));
+    const first = useChanges();
+    const second = useChanges();
+    const key = changesViewKey('s1', '/repo');
+
+    const pending = first.loadChanges('s1', { root: '/repo' });
+    second.disposeSession('s1');
+    await second.loadChanges('s1', { root: '/repo' });
+    stale.resolve(baseStatus({ branch: 'stale' }));
+    await pending;
+
+    expect(changesStore().viewOf(key).status?.branch).toBe('fresh');
   });
 });

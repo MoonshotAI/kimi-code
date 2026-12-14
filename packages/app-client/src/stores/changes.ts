@@ -36,7 +36,7 @@ export interface ChangesViewState {
   loading: boolean;
   refreshing: boolean;
   error: string | null;
-  collapsedPaths: Record<string, true>;
+  statusVersion: number;
   expandedContextByPath: Record<string, number>;
 }
 
@@ -106,7 +106,7 @@ function createViewState(): ChangesViewState {
     loading: false,
     refreshing: false,
     error: null,
-    collapsedPaths: {},
+    statusVersion: 0,
     expandedContextByPath: {},
   };
 }
@@ -115,12 +115,14 @@ export function changesViewKey(sessionId: string, root?: string): string {
   return `${sessionId}\0${root ?? ''}`;
 }
 
-export function changesScopeToken(view: Pick<ChangesViewState, 'scope' | 'commitSha' | 'baseRef' | 'turnNumber' | 'status'>): string {
+type ScopeIdentity = Pick<ChangesViewState, 'scope' | 'commitSha' | 'baseRef' | 'turnNumber' | 'status'>;
+
+export function changesScopeId(view: ScopeIdentity): string {
   switch (view.scope) {
     case 'commit':
       return `commit:${view.commitSha ?? ''}`;
     case 'branch':
-      return `branch:${view.baseRef ?? view.status?.defaultBranch ?? ''}:${view.status?.head ?? ''}`;
+      return `branch:${view.baseRef ?? view.status?.defaultBranch ?? ''}`;
     case 'turn':
       return `turn:${view.turnNumber ?? ''}`;
     case 'staged':
@@ -128,6 +130,12 @@ export function changesScopeToken(view: Pick<ChangesViewState, 'scope' | 'commit
     case 'unstaged':
       return view.scope;
   }
+}
+
+export function changesScopeToken(view: ScopeIdentity & Pick<ChangesViewState, 'statusVersion'>): string {
+  const id = changesScopeId(view);
+  if (view.scope === 'commit' || view.scope === 'turn') return id;
+  return `${id}:v${view.statusVersion}`;
 }
 
 export function fileStageState(file: { indexStatus: string; worktreeStatus: string }): 'all' | 'part' | 'none' {
@@ -159,10 +167,11 @@ export function isGeneratedChangePath(path: string): boolean {
 export const useChangesStore = defineStore('kimi.changes', () => {
   const views = ref<Record<string, ChangesViewState>>({});
   const diffs = ref<Record<string, ChangesFileDiffState>>({});
+  const collapsedByScope = ref<Record<string, Record<string, true>>>({});
   const prefs = ref<ChangesDisplayPrefs>(loadPrefs());
+  let generation = 0;
   const viewSeqs = new Map<string, number>();
   const diffSeqs = new Map<string, number>();
-  const collapsedInitialized = new Set<string>();
 
   function viewOf(key: string): ChangesViewState {
     let view = views.value[key];
@@ -177,14 +186,12 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     return views.value[key];
   }
 
-  function nextViewSeq(key: string): number {
-    const next = (viewSeqs.get(key) ?? 0) + 1;
-    viewSeqs.set(key, next);
-    return next;
-  }
-
   function isViewSeqCurrent(key: string, seq: number): boolean {
     return viewSeqs.get(key) === seq;
+  }
+
+  function collapseToken(key: string): string {
+    return `${key}\0${changesScopeId(viewOf(key))}`;
   }
 
   function setScope(
@@ -205,14 +212,14 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     if (changed) {
       view.error = null;
       if (scope !== 'commit' && scope !== 'branch') view.revision = null;
-      if (scope === 'commit' || scope === 'branch') view.loading = true;
-      if (scope === 'turn') view.loading = true;
+      if (scope === 'commit' || scope === 'branch' || scope === 'turn') view.loading = true;
     }
     return view;
   }
 
   function beginViewLoad(key: string, preserve: boolean): number {
-    const seq = nextViewSeq(key);
+    const seq = ++generation;
+    viewSeqs.set(key, seq);
     const view = viewOf(key);
     if (preserve && view.status !== null) view.refreshing = true;
     else view.loading = true;
@@ -230,6 +237,7 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     const view = viewOf(key);
     view.status = status;
     view.revision = revision;
+    view.statusVersion += 1;
     view.loading = false;
     view.refreshing = false;
     view.error = null;
@@ -257,40 +265,37 @@ export const useChangesStore = defineStore('kimi.changes', () => {
   }
 
   function applyDefaultCollapse(key: string, paths: readonly string[]): void {
-    const token = `${key}\0${changesScopeToken(viewOf(key))}`;
-    if (collapsedInitialized.has(token)) return;
-    collapsedInitialized.add(token);
-    if (paths.length === 0) return;
-    const view = viewOf(key);
-    const collapseAll = paths.length > LARGE_SCOPE_FILE_COUNT;
+    const token = collapseToken(key);
+    if (collapsedByScope.value[token] !== undefined) return;
     const next: Record<string, true> = {};
-    for (const path of paths) {
-      if (collapseAll || isGeneratedChangePath(path)) next[path] = true;
+    if (paths.length > 0) {
+      const collapseAll = paths.length > LARGE_SCOPE_FILE_COUNT;
+      for (const path of paths) {
+        if (collapseAll || isGeneratedChangePath(path)) next[path] = true;
+      }
     }
-    view.collapsedPaths = next;
+    collapsedByScope.value = { ...collapsedByScope.value, [token]: next };
   }
 
   function isFileCollapsed(key: string, path: string): boolean {
-    return views.value[key]?.collapsedPaths[path] === true;
+    return collapsedByScope.value[collapseToken(key)]?.[path] === true;
   }
 
   function setFileCollapsed(key: string, path: string, collapsed: boolean): void {
-    const view = viewOf(key);
-    const next = { ...view.collapsedPaths };
+    const token = collapseToken(key);
+    const next = { ...collapsedByScope.value[token] };
     if (collapsed) next[path] = true;
     else delete next[path];
-    view.collapsedPaths = next;
+    collapsedByScope.value = { ...collapsedByScope.value, [token]: next };
   }
 
   function setAllCollapsed(key: string, paths: readonly string[], collapsed: boolean): void {
-    const view = viewOf(key);
-    if (!collapsed) {
-      view.collapsedPaths = {};
-      return;
-    }
+    const token = collapseToken(key);
     const next: Record<string, true> = {};
-    for (const path of paths) next[path] = true;
-    view.collapsedPaths = next;
+    if (collapsed) {
+      for (const path of paths) next[path] = true;
+    }
+    collapsedByScope.value = { ...collapsedByScope.value, [token]: next };
   }
 
   function setExpandedContext(key: string, path: string, contextLines: number): void {
@@ -308,7 +313,7 @@ export const useChangesStore = defineStore('kimi.changes', () => {
   }
 
   function beginDiffLoad(cacheKey: string, preserve: boolean): number {
-    const seq = (diffSeqs.get(cacheKey) ?? 0) + 1;
+    const seq = ++generation;
     diffSeqs.set(cacheKey, seq);
     const existing = diffs.value[cacheKey];
     if (preserve && existing !== undefined && !existing.error) {
@@ -338,9 +343,6 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     for (const key of Object.keys(diffs.value)) {
       if (matches(key)) delete diffs.value[key];
     }
-    for (const key of diffSeqs.keys()) {
-      if (matches(key)) diffSeqs.delete(key);
-    }
   }
 
   function invalidateDiffs(viewKey: string): void {
@@ -361,23 +363,27 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     for (const key of viewSeqs.keys()) {
       if (key === sessionId || key.startsWith(prefix)) viewSeqs.delete(key);
     }
-    clearDiffsMatching((key) => key.startsWith(prefix));
-    for (const token of collapsedInitialized) {
-      if (token.startsWith(prefix)) collapsedInitialized.delete(token);
+    for (const key of diffSeqs.keys()) {
+      if (key.startsWith(prefix)) diffSeqs.delete(key);
     }
+    for (const key of Object.keys(collapsedByScope.value)) {
+      if (key.startsWith(prefix)) delete collapsedByScope.value[key];
+    }
+    clearDiffsMatching((key) => key.startsWith(prefix));
   }
 
   function $reset(): void {
     views.value = {};
     diffs.value = {};
+    collapsedByScope.value = {};
     viewSeqs.clear();
     diffSeqs.clear();
-    collapsedInitialized.clear();
   }
 
   return {
     views,
     diffs,
+    collapsedByScope,
     prefs,
     viewOf,
     peekView,
