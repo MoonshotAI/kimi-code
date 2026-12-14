@@ -168,8 +168,8 @@ const PLUGIN_DETAILS = 'section.plugin-details';
 const PLUGIN_CAPABILITY_GROUP = 'section.plugin-capabilities__group';
 const PLUGIN_APP = 'li.plugin-capabilities__item';
 const PLUGIN_APP_NAME = '.plugin-capabilities__name';
-const CONNECT_PLUGIN_APP = 'Connect';
-const PLUGIN_APP_CONNECTED = 'Connected';
+const CONNECT_PLUGIN_APP = 'Authorize';
+const PLUGIN_APP_CONNECTED = 'Authorized';
 const MCP_AUTH_CARD = '.mcp-auth-card';
 const MCP_AUTH_URL = '.mcp-auth-url';
 const OPEN_MCP_AUTHORIZATION = 'Open authorization page';
@@ -1624,7 +1624,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private async closeExtensions(verb: string, extensions: Locator): Promise<void> {
     const details = extensions.locator(PLUGIN_DETAILS);
     if (await details.isVisible()) {
-      await this.press(verb, 'the Back button in the plugin details', details.locator('.plugin-details__header').getByRole('button', { name: 'Back', exact: true }));
+      await this.press(verb, 'the Back button in the plugin details', extensions.locator('.plugin-details__header').getByRole('button', { name: 'Back', exact: true }));
       await this.wait('the plugin details to close', async () => ((await details.isVisible()) ? undefined : true));
     }
     await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
