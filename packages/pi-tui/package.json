@@ -54,6 +54,11 @@
 				"types": "./dist/index.d.mts",
 				"import": "./dist/index.mjs",
 				"default": "./dist/index.mjs"
+			},
+			"./dom": {
+				"types": "./dist/dom/index.d.mts",
+				"import": "./dist/dom/index.mjs",
+				"default": "./dist/dom/index.mjs"
 			}
 		},
 		"provenance": true

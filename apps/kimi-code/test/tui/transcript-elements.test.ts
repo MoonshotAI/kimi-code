@@ -6,6 +6,7 @@ import {
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, renderElementToAnsiLines, TextBlock } from '@moonshot-ai/pi-tui/dom';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -20,8 +21,6 @@ import type { AppState } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
-
-import { VirtualTerminal } from '../../../../packages/pi-tui/test/virtual-terminal';
 
 vi.mock('#/utils/clipboard/clipboard-text', () => ({
   copyTextToClipboard: vi.fn(async () => 'osc52'),

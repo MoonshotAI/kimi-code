@@ -1,5 +1,15 @@
-import { resetCapabilitiesCache, setCapabilities, Text, truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
-import { type Box, DOM_ELEMENT, renderElementToAnsiLines } from '@moonshot-ai/pi-tui/dom';
+import {
+  getOsc8LinkAtColumn,
+  resetCapabilitiesCache,
+  setCapabilities,
+  Text,
+  truncateToWidth,
+  TuiDomScreen,
+  visibleWidth,
+  VStack,
+} from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT, type DomComponent, renderElementToAnsiLines } from '@moonshot-ai/pi-tui/dom';
+import { VirtualTerminal, type VirtualTerminalCell } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,11 +22,6 @@ import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions, setMarkdownAltScreenActive } from '#/tui/utils/markdown-options';
 
-import { parseAnsiLine } from '../../../../../../packages/pi-tui/src/dom/ansi-line';
-import { CellAttr, CellBuffer } from '../../../../../../packages/pi-tui/src/dom/cell-buffer';
-import { paintDocument, TuiDocument } from '../../../../../../packages/pi-tui/src/dom/document';
-import { layoutDocument } from '../../../../../../packages/pi-tui/src/dom/layout';
-
 vi.mock('@moonshot-ai/pi-tui/dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/pi-tui/dom')>();
   return { ...actual, renderElementToAnsiLines: vi.fn(actual.renderElementToAnsiLines) };
@@ -24,14 +29,25 @@ vi.mock('@moonshot-ai/pi-tui/dom', async (importOriginal) => {
 
 interface Cell {
   readonly char: string;
-  readonly fg: number;
-  readonly bg: number;
+  readonly fg: string;
+  readonly bg: string;
   readonly attrs: number;
   readonly link: string;
 }
 
-const BLANK: Cell = { char: ' ', fg: 0, bg: 0, attrs: 0, link: '' };
-const VISIBLE_ON_BLANK = CellAttr.Underline | CellAttr.Strikethrough | CellAttr.Inverse;
+const ATTRIBUTES = [
+  'bold',
+  'dim',
+  'italic',
+  'underline',
+  'blink',
+  'inverse',
+  'invisible',
+  'strikethrough',
+] as const;
+const ITALIC = attribute('italic');
+const VISIBLE_ON_BLANK = attribute('underline') | attribute('strikethrough') | attribute('inverse');
+const BLANK: Cell = { char: ' ', fg: '', bg: '', attrs: 0, link: '' };
 const WIDTHS = [80, 40, 24, 120];
 const LEVELS = [3, 2, 1] as const;
 
@@ -86,41 +102,61 @@ const MERMAID_CASE: AssistantCase = {
   text: 'Intro.\n\n```mermaid\nflowchart LR\n  A-->B\n  B-->C\n```\n\nOutro.',
 };
 
-function rowsOf(buffer: CellBuffer): Cell[][] {
-  return Array.from({ length: buffer.height }, (_, y) =>
-    Array.from({ length: buffer.width }, (_, x) => {
-      const index = y * buffer.width + x;
-      return {
-        char: buffer.chars[index]!,
-        fg: buffer.fg[index]!,
-        bg: buffer.bg[index]!,
-        attrs: buffer.attrs[index]!,
-        link: buffer.links[index]!,
-      };
-    }),
+function attribute(name: (typeof ATTRIBUTES)[number]): number {
+  return 1 << ATTRIBUTES.indexOf(name);
+}
+
+function cellOf(cell: VirtualTerminalCell, link: string): Cell {
+  return {
+    char: cell.chars,
+    fg: cell.fgMode === 0 ? '' : `${cell.fgMode}:${cell.fg}`,
+    bg: cell.bgMode === 0 ? '' : `${cell.bgMode}:${cell.bg}`,
+    attrs: ATTRIBUTES.reduce((attrs, name, index) => (cell[name] ? attrs | (1 << index) : attrs), 0),
+    link,
+  };
+}
+
+function linksOf(line: string, width: number): string[] {
+  if (!line.includes('\u001B]8;')) return [];
+  return Array.from({ length: width }, (_, x) => getOsc8LinkAtColumn(line, x) ?? '');
+}
+
+function rowsOf(terminal: VirtualTerminal, links: readonly (readonly string[])[]): Cell[][] {
+  return Array.from({ length: terminal.rows }, (_, y) =>
+    Array.from({ length: terminal.columns }, (_, x) =>
+      cellOf(terminal.getCell(x, y), links[y]?.[x] ?? ''),
+    ),
   );
 }
 
-function paintLines(lines: readonly string[], width: number): Cell[][] {
-  const buffer = new CellBuffer(width, Math.max(1, lines.length));
-  lines.forEach((line, y) => buffer.writeLine(parseAnsiLine(line), 0, y, 0, width));
-  return rowsOf(buffer);
+async function paintLines(lines: readonly string[], width: number): Promise<Cell[][]> {
+  const terminal = new VirtualTerminal(width, Math.max(1, lines.length), { matchVisibleWidth: true });
+  terminal.write(lines.map((line, y) => `\u001B[${y + 1};1H\u001B[0m${line}`).join(''));
+  await terminal.flush();
+  return rowsOf(terminal, lines.map((line) => linksOf(line, width)));
 }
 
-function paintElement(element: Box, width: number, height: number): Cell[][] {
-  const document = new TuiDocument({ requestRender: () => {} });
-  document.root.append(element);
-  layoutDocument(document, width, height);
-  const buffer = new CellBuffer(width, height);
-  paintDocument(document, buffer);
-  element.remove();
-  return rowsOf(buffer);
+async function paintElements(message: DomComponent, width: number, height: number): Promise<Cell[][]> {
+  const terminal = new VirtualTerminal(width, height, { matchVisibleWidth: true });
+  const screen = new TuiDomScreen(terminal);
+  screen.setLayoutRoot(new VStack([{ component: message, basis: 'auto' }]));
+  screen.start();
+  screen.renderNow();
+  await terminal.flush();
+  expect(message[DOM_ELEMENT]().isConnected).toBe(true);
+  const rows = rowsOf(terminal, []);
+  screen.stop();
+  return rows;
+}
+
+function withoutLinks(rows: readonly (readonly Cell[])[]): Cell[][] {
+  return rows.map((row) => row.map((cell) => ({ ...cell, link: '' })));
 }
 
 function cellDifference(expected: Cell, actual: Cell): 'none' | 'italic nested border' | 'different' {
   if (expected.char === actual.char && expected.fg === actual.fg && expected.bg === actual.bg) {
     if (expected.attrs === actual.attrs && expected.link === actual.link) return 'none';
-    if (expected.char === '│' && expected.link === actual.link && expected.attrs === (actual.attrs | CellAttr.Italic)) {
+    if (expected.char === '│' && expected.link === actual.link && expected.attrs === (actual.attrs | ITALIC)) {
       return 'italic nested border';
     }
   }
@@ -191,7 +227,10 @@ function stringAssistantLines(c: AssistantCase, width: number): string[] {
   ];
 }
 
-function eachSetting(run: (setting: string, width: number) => void, hyperlinkSettings: readonly boolean[]): void {
+async function eachSetting(
+  run: (setting: string, width: number) => Promise<void>,
+  hyperlinkSettings: readonly boolean[],
+): Promise<void> {
   const previousLevel = chalk.level;
   try {
     for (const level of LEVELS) {
@@ -199,7 +238,7 @@ function eachSetting(run: (setting: string, width: number) => void, hyperlinkSet
       for (const hyperlinks of hyperlinkSettings) {
         setCapabilities({ images: null, trueColor: level === 3, hyperlinks });
         for (const width of WIDTHS) {
-          run(`@ ${width} level ${level}${hyperlinks ? '' : ' without links'}`, width);
+          await run(`@ ${width} level ${level}${hyperlinks ? '' : ' without links'}`, width);
         }
       }
     }
@@ -220,28 +259,27 @@ afterEach(() => {
 });
 
 describe('messages as elements', () => {
-  it('render the rows their element trees paint', () => {
+  it('render the rows their element trees paint', async () => {
     const found: string[] = [];
-    const check = (name: string, element: Box, lines: readonly string[], width: number): void => {
-      const expected = paintLines(lines, width);
-      for (const departure of departures(expected, paintElement(element, width, expected.length + 4))) {
+    const check = async (name: string, message: DomComponent, width: number): Promise<void> => {
+      const expected = withoutLinks(await paintLines(message.render(width), width));
+      const actual = await paintElements(message, width, expected.length + 4);
+      for (const departure of departures(expected, actual)) {
         found.push(`${name}: ${departure}`);
       }
     };
-    eachSetting(
-      (setting, width) => {
+    await eachSetting(
+      async (setting, width) => {
         for (const [name, c] of Object.entries(USER_CASES)) {
-          const message = userMessage(c);
-          check(`user ${name} ${setting}`, message[DOM_ELEMENT](), message.render(width), width);
+          await check(`user ${name} ${setting}`, userMessage(c), width);
         }
       },
       [true],
     );
-    eachSetting(
-      (setting, width) => {
+    await eachSetting(
+      async (setting, width) => {
         for (const [name, c] of Object.entries(ASSISTANT_CASES)) {
-          const message = assistantMessage(c);
-          check(`assistant ${name} ${setting}`, message[DOM_ELEMENT](), message.render(width), width);
+          await check(`assistant ${name} ${setting}`, assistantMessage(c), width);
         }
       },
       [true, false],
@@ -249,16 +287,17 @@ describe('messages as elements', () => {
     expect(found).toEqual([]);
   });
 
-  it('paint the cells the string renderer painted, apart from the known departures', () => {
+  it('paint the cells the string renderer painted, apart from the known departures', async () => {
     setMarkdownAltScreenActive(true);
     const found: string[] = [];
     const known: string[] = [];
-    eachSetting(
-      (setting, width) => {
+    await eachSetting(
+      async (setting, width) => {
         const cases = { ...USER_CASES, 'full row': { text: fullRowThenLongWord(width) } };
         for (const [name, c] of Object.entries(cases)) {
-          const expected = paintLines(stringUserLines(c, width), width);
-          for (const departure of departures(expected, paintLines(userMessage(c).render(width), width))) {
+          const expected = await paintLines(stringUserLines(c, width), width);
+          const actual = await paintLines(userMessage(c).render(width), width);
+          for (const departure of departures(expected, actual)) {
             found.push(`user ${name} ${setting}: ${departure}`);
           }
         }
@@ -266,11 +305,12 @@ describe('messages as elements', () => {
       },
       [true],
     );
-    eachSetting(
-      (setting, width) => {
+    await eachSetting(
+      async (setting, width) => {
         for (const [name, c] of Object.entries({ ...ASSISTANT_CASES, mermaid: MERMAID_CASE })) {
-          const expected = paintLines(stringAssistantLines(c, width), width);
-          for (const departure of departures(expected, paintLines(assistantMessage(c).render(width), width))) {
+          const expected = await paintLines(stringAssistantLines(c, width), width);
+          const actual = await paintLines(assistantMessage(c).render(width), width);
+          for (const departure of departures(expected, actual)) {
             found.push(`assistant ${name} ${setting}: ${departure}`);
           }
         }
@@ -281,12 +321,12 @@ describe('messages as elements', () => {
     expect(found.toSorted()).toEqual(known.toSorted());
   });
 
-  it('take the colors of a new theme once invalidated', () => {
+  it('take the colors of a new theme once invalidated', async () => {
     const user = userMessage(USER_CASES['steer']!);
     const assistant = assistantMessage(ASSISTANT_CASES['mixed']!);
     const found: string[] = [];
-    eachSetting(
-      (setting, width) => {
+    await eachSetting(
+      async (setting, width) => {
         currentTheme.setPalette(darkColors);
         user.invalidate();
         assistant.invalidate();
@@ -300,7 +340,9 @@ describe('messages as elements', () => {
           ['assistant', assistant.render(width), assistantMessage(ASSISTANT_CASES['mixed']!).render(width)],
         ] as const;
         for (const [name, switched, fresh] of pairs) {
-          for (const departure of departures(paintLines(fresh, width), paintLines(switched, width))) {
+          const expected = await paintLines(fresh, width);
+          const actual = await paintLines(switched, width);
+          for (const departure of departures(expected, actual)) {
             found.push(`${name} ${setting}: ${departure}`);
           }
         }
