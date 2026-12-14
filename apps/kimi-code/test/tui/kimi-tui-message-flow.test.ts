@@ -13913,14 +13913,14 @@ capabilities = ["image_in", "video_in"]
       });
     });
     await vi.waitFor(() => {
-      const transcript = stripSgr(renderTranscript(driver));
-      expect(transcript).toContain('Installed Demo');
-      expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).not.toContain('Note: This plugin consumes membership credits based on usage.');
+      const rendered = stripSgr(panel.render(120).join('\n'));
+      expect(rendered).toContain('Installed Demo');
+      expect(rendered).toContain('Run /new or /reload to apply plugin changes.');
+      expect(stripSgr(renderTranscript(driver))).not.toContain(
+        'Note: This plugin consumes membership credits based on usage.',
+      );
     });
-    await vi.waitFor(() => {
-      expect(driver.state.editorContainer.children[0]).toBe(driver.state.editor);
-    });
+    expect(driver.state.editorContainer.children[0]).toBe(panel);
   });
 
   it('returns to the plugin list when a marketplace install fails', async () => {
@@ -14006,13 +14006,11 @@ capabilities = ["image_in", "video_in"]
     panel.handleInput('\r');
 
     await vi.waitFor(() => {
-      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
-        PluginInstallTrustConfirmComponent,
-      );
+      expect(stripSgr(panel.render(120).join('\n'))).toContain('Install third-party plugin Superpowers?');
     });
-    const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-    confirm.handleInput('\u001B[B');
-    confirm.handleInput('\r');
+    expect(driver.state.editorContainer.children[0]).toBe(panel);
+    panel.handleInput('\u001B[B');
+    panel.handleInput('\r');
 
     await vi.waitFor(() => {
       expect(session.installPlugin).toHaveBeenCalledWith({
@@ -14023,6 +14021,7 @@ capabilities = ["image_in", "video_in"]
         marketplaceSource: marketplacePath,
       });
     });
+    expect(driver.state.editorContainer.children[0]).toBe(panel);
   });
 
   it('restores the panel when a third-party marketplace install fails', async () => {
@@ -14063,17 +14062,17 @@ capabilities = ["image_in", "video_in"]
     panel.handleInput('\r');
 
     await vi.waitFor(() => {
-      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
-        PluginInstallTrustConfirmComponent,
-      );
+      expect(stripSgr(panel.render(120).join('\n'))).toContain('Install third-party plugin Superpowers?');
     });
-    const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-    confirm.handleInput('\u001B[B');
-    confirm.handleInput('\r');
+    panel.handleInput('\u001B[B');
+    panel.handleInput('\r');
 
     await vi.waitFor(() => {
-      expect(driver.state.editorContainer.children[0]).toBe(panel);
+      expect(stripSgr(panel.render(120).join('\n'))).toContain('Failed to install Superpowers');
     });
+    panel.handleInput('\r');
+    expect(stripSgr(panel.render(120).join('\n'))).toContain('Superpowers');
+    expect(driver.state.editorContainer.children[0]).toBe(panel);
   });
 
   it('removes a plugin record without auto-running any cleanup skill', async () => {
@@ -14140,17 +14139,14 @@ capabilities = ["image_in", "video_in"]
       panel.handleInput('\r');
 
       await vi.waitFor(() => {
-        expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
-          PluginInstallTrustConfirmComponent,
-        );
+        expect(stripSgr(panel.render(120).join('\n'))).toContain('Install plugin Kimi Datasource?');
       });
-      const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-      const dialogText = stripSgr(confirm.render(100).join('\n'));
-      expect(dialogText).toContain('Install plugin Kimi Datasource?');
+      expect(driver.state.editorContainer.children[0]).toBe(panel);
+      const dialogText = stripSgr(panel.render(120).join('\n'));
       expect(dialogText).not.toContain('third-party');
       expect(dialogText).toContain('This plugin consumes membership credits based on usage.');
-      confirm.handleInput('\u001B[B');
-      confirm.handleInput('\r');
+      panel.handleInput('\u001B[B');
+      panel.handleInput('\r');
 
       await vi.waitFor(() => {
         expect(session.installPlugin).toHaveBeenCalledWith({
@@ -14161,6 +14157,13 @@ capabilities = ["image_in", "video_in"]
           marketplaceSource: undefined,
         });
       });
+      await vi.waitFor(() => {
+        expect(stripSgr(panel.render(120).join('\n'))).toContain('Run /new or /reload to apply plugin changes.');
+      });
+      expect(driver.state.editorContainer.children[0]).toBe(panel);
+      expect(stripSgr(renderTranscript(driver))).not.toContain(
+        'Note: This plugin consumes membership credits based on usage.',
+      );
       const catalogRequests = services.requests('plugin-marketplace').slice(earlierCatalogRequests);
       expect(catalogRequests.length).toBeGreaterThan(0);
       for (const request of catalogRequests) {

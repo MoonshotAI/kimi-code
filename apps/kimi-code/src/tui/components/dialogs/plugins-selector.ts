@@ -399,6 +399,8 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private listStart = 0;
   private market: MarketState = { status: 'idle' };
   private installing: string | undefined;
+  private subview: ChoicePickerComponent | undefined;
+  private statusMessage: string | undefined;
   private catalogVersions = new Map<string, string | undefined>();
 
   constructor(opts: PluginsPanelOptions) {
@@ -463,6 +465,21 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   clearInstalling(): void {
     this.installing = undefined;
+    this.invalidate();
+  }
+
+  showSubview(component: ChoicePickerComponent): void {
+    this.subview = component;
+    this.invalidate();
+  }
+
+  clearSubview(): void {
+    this.subview = undefined;
+    this.invalidate();
+  }
+
+  setStatusMessage(message: string | undefined): void {
+    this.statusMessage = message;
     this.invalidate();
   }
 
@@ -531,11 +548,17 @@ export class PluginsPanelComponent extends Container implements Focusable {
   }
 
   handleInput(data: string): void {
+    const subview = this.subview;
+    if (subview !== undefined) {
+      subview.handleInput(data);
+      return;
+    }
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
     }
     if (matchesKey(data, Key.tab)) {
+      this.statusMessage = undefined;
       this.activeTabIndex = (this.activeTabIndex + 1) % PLUGINS_PANEL_TABS.length;
       this.selectedIndex = 0;
       this.listStart = 0;
@@ -543,6 +566,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
       return;
     }
     if (matchesKey(data, Key.shift('tab'))) {
+      this.statusMessage = undefined;
       this.activeTabIndex =
         (this.activeTabIndex - 1 + PLUGINS_PANEL_TABS.length) % PLUGINS_PANEL_TABS.length;
       this.selectedIndex = 0;
@@ -629,6 +653,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
   }
 
   private moveListSelection(total: number, delta: number): void {
+    this.statusMessage = undefined;
     this.selectedIndex = total === 0
       ? 0
       : Math.min(Math.max(0, this.selectedIndex + delta), total - 1);
@@ -674,9 +699,14 @@ export class PluginsPanelComponent extends Container implements Focusable {
   override invalidate(): void {
     super.invalidate();
     this.customInput.invalidate();
+    this.subview?.invalidate();
   }
 
   override render(width: number): string[] {
+    const subview = this.subview;
+    if (subview !== undefined) {
+      return [...subview.render(width)];
+    }
     if (this.installing !== undefined) {
       return this.renderInstalling(width);
     }
@@ -713,6 +743,10 @@ export class PluginsPanelComponent extends Container implements Focusable {
       Math.max(0, terminalRows - PLUGINS_PANEL_EXTERNAL_LINES),
     );
     while (lines.length < targetLines - 1) lines.push('');
+    if (this.statusMessage !== undefined) {
+      if (lines.length >= targetLines - 1 && lines.at(-1) === '') lines.pop();
+      lines.push(chalk.hex(colors.warning)(` ${this.statusMessage}`));
+    }
     lines.push(chalk.hex(colors.primary)('─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }

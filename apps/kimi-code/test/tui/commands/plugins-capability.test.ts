@@ -14,8 +14,8 @@ import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonsh
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
 import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
 import {
-  PluginInstallTrustConfirmComponent,
   PluginStopProcessesConfirmComponent,
+  PluginsPanelComponent,
 } from '#/tui/components/dialogs/plugins-selector';
 import * as pluginMembership from '#/utils/plugin-membership';
 import {
@@ -157,18 +157,31 @@ function fakePanel(
   expectedVersion?: (entry: { version?: string }) => string | undefined,
 ) {
   const lines: (string | undefined)[] = [];
-  return {
-    panel: {
-      setInstalling: (label: string) => {
-        lines.push(label);
-      },
-      clearInstalling: () => {
-        lines.push(undefined);
-      },
-      expectedMarketplaceVersion: expectedVersion ?? ((entry: { version?: string }) => entry.version),
-    } as never,
-    lines,
+  const panel = new PluginsPanelComponent({
+    installed: [],
+    onSelect: () => undefined,
+    onCancel: () => undefined,
+  });
+  const setInstalling = panel.setInstalling.bind(panel);
+  const clearInstalling = panel.clearInstalling.bind(panel);
+  panel.setInstalling = (label: string) => {
+    lines.push(label);
+    setInstalling(label);
   };
+  panel.clearInstalling = () => {
+    lines.push(undefined);
+    clearInstalling();
+  };
+  if (expectedVersion !== undefined) {
+    panel.expectedMarketplaceVersion = expectedVersion as never;
+  }
+  const render = () =>
+    panel
+      .render(100)
+      .join('\n')
+      .replaceAll(/\u001B]8;;[^\u0007]*\u0007/g, '')
+      .replaceAll(/\u001B\[[0-9;]*m/g, '');
+  return { panel, lines, render };
 }
 
 function visibleLines(entries: readonly Component[], width = 100): string[] {
@@ -243,16 +256,12 @@ describe('plugins command capability surface', () => {
     };
   }
 
-  function stripOsc8(text: string): string {
-    return text.replaceAll(/\u001B]8;;[^\u0007]*\u0007/g, '');
-  }
-
-  it('asks Trust and install with only a credits note when a Code member installs an official paid plugin from TOS', async () => {
+  it('asks Trust and install inside the panel with only a credits note, stays in the panel, and skips the duplicate post-install note', async () => {
     vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
       kind: 'signed-in',
       codeMember: true,
     });
-    const { host, statuses, installPlugin, mountEditorReplacement } = fakeHost({});
+    const { host, statuses, installPlugin, mountEditorReplacement, restoreEditor } = fakeHost({});
     installPlugin.mockResolvedValue({
       id: 'kimi-datasource',
       displayName: 'Kimi Datasource',
@@ -270,81 +279,120 @@ describe('plugins command capability surface', () => {
       origin: 'marketplace',
       installedAt: '2026-01-01T00:00:00.000Z',
     });
-    const { panel } = fakePanel();
+    const { panel, render } = fakePanel();
+    panel.handleInput('\t');
     const pending = installMarketplaceEntryFromPanel(host, panel, marketplaceEntry(), true);
     await vi.waitFor(() => {
-      expect(mountEditorReplacement).toHaveBeenCalledOnce();
+      expect(render()).toContain('Install plugin Kimi Datasource?');
     });
-    const picker = mountEditorReplacement.mock.calls[0]?.[0] as PluginInstallTrustConfirmComponent;
-    const text = picker.render(100).join('\n').replaceAll(/\u001B\[[0-9;]*m/g, '');
-    expect(text).toContain('Install plugin Kimi Datasource?');
+    const text = render();
     expect(text).not.toContain('third-party');
     expect(text).toContain('This plugin consumes membership credits based on usage.');
     expect(text).toContain('Trust and install');
+    expect(mountEditorReplacement).not.toHaveBeenCalled();
 
-    picker.handleInput('\u001B[B');
-    picker.handleInput('\r');
+    panel.handleInput('\u001B[B');
+    panel.handleInput('\r');
     await pending;
 
     expect(installPlugin).toHaveBeenCalledOnce();
-    expect(statuses).toContain('Note: This plugin consumes membership credits based on usage.');
+    expect(restoreEditor).not.toHaveBeenCalled();
+    expect(statuses).not.toContain('Note: This plugin consumes membership credits based on usage.');
+    expect(render()).toContain('Installed Kimi Datasource');
+    expect(render()).toContain('Official');
   });
 
-  it('keeps the third-party warning for third-party marketplace entries hosted on the same TOS bucket', async () => {
+  it('keeps the third-party warning inside the panel for third-party marketplace entries hosted on the same TOS bucket', async () => {
     vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
       kind: 'signed-in',
       codeMember: true,
     });
-    const { host, installPlugin, mountEditorReplacement } = fakeHost({});
-    const { panel } = fakePanel();
+    const { host, statuses, installPlugin, mountEditorReplacement, restoreEditor } = fakeHost({});
+    const { panel, render } = fakePanel();
     const pending = installMarketplaceEntryFromPanel(host, panel, marketplaceEntry('vercel'), true);
     await vi.waitFor(() => {
-      expect(mountEditorReplacement).toHaveBeenCalledOnce();
+      expect(render()).toContain('Install third-party plugin Vercel?');
     });
-    const picker = mountEditorReplacement.mock.calls[0]?.[0] as PluginInstallTrustConfirmComponent;
-    const text = picker.render(100).join('\n').replaceAll(/\u001B\[[0-9;]*m/g, '');
-    expect(text).toContain('Install third-party plugin Vercel?');
+    const text = render();
     expect(text).toContain('This is a third-party plugin that Kimi has not reviewed.');
     expect(text).toContain('This plugin consumes membership credits based on usage.');
+    expect(mountEditorReplacement).not.toHaveBeenCalled();
 
-    picker.handleInput('\u001B[B');
-    picker.handleInput('\r');
+    panel.handleInput('\u001B[B');
+    panel.handleInput('\r');
     await pending;
     expect(installPlugin).toHaveBeenCalledOnce();
+    expect(restoreEditor).not.toHaveBeenCalled();
+    expect(statuses).not.toContain('Note: This plugin consumes membership credits based on usage.');
   });
 
-  it('blocks paid plugin install with a /login hint when signed out', async () => {
-    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({ kind: 'signed-out' });
-    const { host, statuses, installPlugin } = fakeHost({});
-    await installMarketplaceEntryFromPanel(host, fakePanel().panel, marketplaceEntry(), true);
+  it('returns to the panel list without installing when the paid-plugin confirmation is cancelled', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: true,
+    });
+    const { host, installPlugin, restoreEditor } = fakeHost({});
+    const { panel, render } = fakePanel();
+    const pending = installMarketplaceEntryFromPanel(host, panel, marketplaceEntry(), true);
+    await vi.waitFor(() => {
+      expect(render()).toContain('Install plugin Kimi Datasource?');
+    });
+    panel.handleInput('\u001B');
+    await pending;
 
     expect(installPlugin).not.toHaveBeenCalled();
-    expect(statuses).toContain('Kimi Code membership required. Run /login to log in.');
+    expect(restoreEditor).not.toHaveBeenCalled();
+    expect(render()).toContain('Installed');
   });
 
-  it('blocks paid plugin install with the regional pricing link for Free and Go plans', async () => {
+  it('shows a /login notice inside the panel when signed out and stays in the panel after dismissing it', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({ kind: 'signed-out' });
+    const { host, installPlugin, restoreEditor } = fakeHost({});
+    const { panel, render } = fakePanel();
+    const pending = installMarketplaceEntryFromPanel(host, panel, marketplaceEntry(), true);
+    await vi.waitFor(() => {
+      expect(render()).toContain('Kimi Code membership required. Run /login to log in.');
+    });
+    expect(installPlugin).not.toHaveBeenCalled();
+
+    panel.handleInput('\r');
+    await pending;
+    expect(restoreEditor).not.toHaveBeenCalled();
+    expect(render()).toContain('Installed');
+  });
+
+  it('shows the regional pricing link inside the panel for Free and Go plans and stays in the panel', async () => {
     vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
       kind: 'signed-in',
       codeMember: false,
     });
     vi.spyOn(pluginMembership, 'pluginMembershipUpgradeUrl').mockReturnValue('https://www.kimi.com/code/#pricing');
-    const { host, statuses, installPlugin } = fakeHost({});
-    await installMarketplaceEntryFromPanel(host, fakePanel().panel, marketplaceEntry(), true);
-
+    const { host, installPlugin, restoreEditor } = fakeHost({});
+    const { panel, render } = fakePanel();
+    const pending = installMarketplaceEntryFromPanel(host, panel, marketplaceEntry(), true);
+    await vi.waitFor(() => {
+      expect(render()).toContain('Kimi Code membership required. Upgrade:');
+    });
+    expect(render()).toContain('https://www.kimi.com/code/#pricing');
     expect(installPlugin).not.toHaveBeenCalled();
-    expect(statuses.map(stripOsc8)).toContain(
-      'Kimi Code membership required. Upgrade: https://www.kimi.com/code/#pricing',
-    );
+
+    panel.handleInput('\u001B');
+    await pending;
+    expect(restoreEditor).not.toHaveBeenCalled();
+    expect(render()).toContain('Installed');
   });
 
-  it('installs free official plugins directly without probing membership or warning about third-party code', async () => {
+  it('installs free official plugins inside the panel without probing membership or warning about third-party code', async () => {
     const probe = vi.spyOn(pluginMembership, 'probePluginInstallMembership');
-    const { host, installPlugin, mountEditorReplacement } = fakeHost({});
-    await installMarketplaceEntryFromPanel(host, fakePanel().panel, marketplaceEntry('kimi-word', 'free'), true);
+    const { host, installPlugin, mountEditorReplacement, restoreEditor } = fakeHost({});
+    const { panel, render } = fakePanel();
+    await installMarketplaceEntryFromPanel(host, panel, marketplaceEntry('kimi-word', 'free'), true);
 
     expect(probe).not.toHaveBeenCalled();
     expect(mountEditorReplacement).not.toHaveBeenCalled();
+    expect(restoreEditor).not.toHaveBeenCalled();
     expect(installPlugin).toHaveBeenCalledOnce();
+    expect(render()).toContain('Installed');
   });
 
   it('refreshes plugin slash commands after marketplace availability reloads', async () => {

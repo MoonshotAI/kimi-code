@@ -12,6 +12,7 @@ import { Spacer } from '@moonshot-ai/pi-tui';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 
+import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
 import {
   PluginInstallTrustConfirmComponent,
   PluginMcpSelectorComponent,
@@ -424,27 +425,87 @@ function promptInstallTrust(
   });
 }
 
+function promptPanelInstallTrust(
+  host: SlashCommandHost,
+  panel: PluginsPanelComponent,
+  options: Omit<PluginInstallTrustConfirmOptions, 'onDone'>,
+): Promise<boolean> {
+  return new Promise((resolveConfirmed) => {
+    panel.showSubview(
+      new PluginInstallTrustConfirmComponent({
+        ...options,
+        onDone: (result: PluginInstallTrustConfirmResult) => {
+          panel.clearSubview();
+          host.state.ui.requestRender();
+          resolveConfirmed(result.kind === 'confirm');
+        },
+      }),
+    );
+    host.state.ui.requestRender();
+  });
+}
+
+function promptPanelNotice(
+  host: SlashCommandHost,
+  panel: PluginsPanelComponent,
+  title: string,
+  lines: readonly string[],
+): Promise<void> {
+  return new Promise((resolveDismissed) => {
+    const dismiss = () => {
+      panel.clearSubview();
+      host.state.ui.requestRender();
+      resolveDismissed();
+    };
+    panel.showSubview(
+      new ChoicePickerComponent({
+        title,
+        hint: 'Enter/Esc back to plugins',
+        notice: { lines: lines.map((text) => ({ text, tone: 'warning' as const })) },
+        options: [{ value: 'back', label: 'Back to plugins' }],
+        onSelect: dismiss,
+        onCancel: dismiss,
+      }),
+    );
+    host.state.ui.requestRender();
+  });
+}
+
+async function refreshPanelInstalled(
+  host: SlashCommandHost,
+  panel: PluginsPanelComponent,
+): Promise<void> {
+  try {
+    const api = await resolvePluginApi(host);
+    await host.refreshPluginCommands(host.session);
+    panel.setInstalled(await api.listPlugins());
+  } catch (error) {
+    log.warn('failed to refresh installed plugins after install', { error });
+  }
+}
+
 async function confirmMembershipPluginInstall(
   host: SlashCommandHost,
+  panel: PluginsPanelComponent,
   label: string,
   official: boolean,
 ): Promise<'confirmed' | 'cancelled' | 'blocked'> {
   const membership = await probePluginInstallMembership();
   if (membership.kind === 'signed-out') {
-    host.restoreEditor();
-    host.showStatus('Kimi Code membership required. Run /login to log in.', 'warning');
+    await promptPanelNotice(host, panel, label, [
+      'Kimi Code membership required. Run /login to log in.',
+    ]);
     return 'blocked';
   }
   if (!membership.codeMember) {
     const url = pluginMembershipUpgradeUrl();
-    host.restoreEditor();
-    host.showStatus(
-      `Kimi Code membership required. Upgrade: ${toTerminalHyperlink(url, url)}`,
-      'warning',
-    );
+    await promptPanelNotice(host, panel, label, [
+      'Kimi Code membership required. Upgrade:',
+      toTerminalHyperlink(url, url),
+    ]);
     return 'blocked';
   }
-  const confirmed = await promptInstallTrust(host, {
+  const confirmed = await promptPanelInstallTrust(host, panel, {
     label,
     official,
     consumesMembershipCredits: true,
@@ -496,6 +557,7 @@ async function installCapabilityFromPanel(
   panel: PluginsPanelComponent,
   entry: PluginMarketplaceEntry,
   capabilityId: CapabilityStatus['id'],
+  creditsNoticeShown = false,
 ): Promise<void> {
   const label = entry.displayName;
   panel.setInstalling(truncateForStatus(label));
@@ -599,7 +661,7 @@ async function installCapabilityFromPanel(
   }
   host.showStatus(`${label} is installed.`);
   host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
-  if (isMembershipCreditPluginEntry(entry)) {
+  if (!creditsNoticeShown && isMembershipCreditPluginEntry(entry)) {
     host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
   }
 }
@@ -609,33 +671,28 @@ async function installFromPanel(
   panel: PluginsPanelComponent,
   label: string,
   official: boolean,
-  install: () => Promise<void>,
+  install: () => Promise<string>,
   trustAlreadyConfirmed = false,
 ): Promise<void> {
-  if (!trustAlreadyConfirmed && !(await confirmInstallTrust(host, label, official))) {
-    host.showStatus(`Install cancelled: ${label}.`);
-    host.restoreEditor();
-    return;
+  if (!trustAlreadyConfirmed && !official) {
+    const confirmed = await promptPanelInstallTrust(host, panel, { label });
+    if (!confirmed) return;
   }
-  if (official) {
-    panel.setInstalling(truncateForStatus(label));
-  } else {
-    host.showStatus(`Installing or updating ${label} from marketplace…`);
-  }
+  panel.setInstalling(truncateForStatus(label));
   host.state.ui.requestRender();
   try {
-    await install();
+    const message = await install();
+    panel.clearInstalling();
+    await refreshPanelInstalled(host, panel);
+    panel.setStatusMessage(message);
   } catch (error) {
-    if (official) {
-      panel.clearInstalling();
-      host.state.ui.requestRender();
-    } else {
-      host.mountEditorReplacement(panel);
-    }
-    host.showError(`Failed to install ${label}: ${formatErrorMessage(error)}`);
+    panel.clearInstalling();
+    await promptPanelNotice(host, panel, label, [
+      `Failed to install ${label}: ${formatErrorMessage(error)}`,
+    ]);
     return;
   }
-  host.restoreEditor();
+  host.state.ui.requestRender();
 }
 
 function isOfficialMarketplaceEntry(
@@ -672,18 +729,19 @@ async function installMarketplaceEntryFromPanel(
       catalogIsDefault,
     );
     if (alreadyInstalled === undefined) {
-      const outcome = await confirmMembershipPluginInstall(host, entry.displayName, official);
-      if (outcome === 'blocked') return;
-      if (outcome === 'cancelled') {
-        host.showStatus(`Install cancelled: ${entry.displayName}.`);
-        return;
-      }
+      const outcome = await confirmMembershipPluginInstall(
+        host,
+        panel,
+        entry.displayName,
+        official,
+      );
+      if (outcome !== 'confirmed') return;
       membershipConfirmed = true;
     }
   }
   const capabilityId = capabilityIdForMarketplaceEntry(entry.id, catalogIsDefault);
   if (capabilityId !== undefined) {
-    await installCapabilityFromPanel(host, panel, entry, capabilityId);
+    await installCapabilityFromPanel(host, panel, entry, capabilityId, membershipConfirmed);
     return;
   }
   await installFromPanel(
@@ -697,6 +755,7 @@ async function installMarketplaceEntryFromPanel(
       panel.expectedMarketplaceVersion(entry),
       marketplaceSource,
       official,
+      membershipConfirmed,
     ),
     membershipConfirmed,
   );
@@ -779,7 +838,10 @@ async function handlePluginsPanelSelection(
         panel,
         selection.source,
         isOfficialPluginSource(selection.source),
-        () => installPluginFromSource(host, selection.source),
+        async () => {
+          await installPluginFromSource(host, selection.source);
+          return `Installed ${selection.source} · ${PLUGIN_RELOAD_HINT}`;
+        },
       );
       return;
   }
@@ -862,9 +924,10 @@ async function installPluginFromMarketplace(
   host: SlashCommandHost,
   entry: PluginMarketplaceEntry,
   expectedVersion: string | undefined,
-  marketplaceSource?: string,
-  official = false,
-): Promise<void> {
+  marketplaceSource: string | undefined,
+  official: boolean,
+  creditsNoticeShown: boolean,
+): Promise<string> {
   const session = await resolvePluginApi(host);
   const beforeList = await session.listPlugins();
   const migrateFrom =
@@ -879,7 +942,18 @@ async function installPluginFromMarketplace(
     migrateFrom,
     marketplaceSource,
   });
-  showPluginInstallResult(host, beforeList, summary, isMembershipCreditPluginEntry(entry), official);
+  if (
+    !creditsNoticeShown &&
+    (isMembershipCreditPluginEntry(entry) || QUOTA_CONSUMING_PLUGIN_IDS.includes(summary.id)) &&
+    (isOfficialPluginInstall(summary) || (official && summary.source === 'zip-url'))
+  ) {
+    host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
+  }
+  const action = describeInstallAction(
+    beforeList.find((item) => item.id === summary.id),
+    summary,
+  );
+  return `${action} · ${PLUGIN_RELOAD_HINT}`;
 }
 
 const PLUGIN_RELOAD_HINT = 'Run /new or /reload to apply plugin changes.';
