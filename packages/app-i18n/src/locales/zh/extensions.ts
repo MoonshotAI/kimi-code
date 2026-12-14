@@ -3,6 +3,7 @@ export default {
   marketplace: '市场',
   installed: '已安装',
   refresh: '刷新',
+  refreshSucceeded: '已刷新',
   refreshFailed: '刷新失败',
   loadFailedTitle: '列表加载失败',
   marketplaceUnavailableTitle: '插件市场暂不可用',

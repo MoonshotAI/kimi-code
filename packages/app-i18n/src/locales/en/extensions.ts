@@ -3,6 +3,7 @@ export default {
   marketplace: 'Marketplace',
   installed: 'Installed',
   refresh: 'Refresh',
+  refreshSucceeded: 'Refreshed',
   refreshFailed: 'Failed to refresh',
   loadFailedTitle: 'Failed to load list',
   marketplaceUnavailableTitle: 'Marketplace unavailable',

@@ -348,19 +348,30 @@ async function onRefresh(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
+    let failure: string | null = null;
     if (topTab.value === 'installed' && installedTab.value === 'mcp') {
-      await refreshMcpList(selectedProjectId.value);
-      return;
-    }
-    if (topTab.value === 'installed' && installedTab.value === 'skills') {
+      await mcp.refresh(selectedProjectId.value);
+      failure = mcp.error.value;
+    } else if (topTab.value === 'installed' && installedTab.value === 'skills') {
       await skills.refresh(selectedProjectId.value);
-      if (skills.error.value !== null) showFailureToast(skills.error.value);
+      failure = skills.error.value;
+    } else {
+      await refresh(true);
+      if (topTab.value === 'installed') await refreshAuthorizations();
+      failure = state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null);
+    }
+    if (failure !== null) {
+      showFailureToast(failure);
       return;
     }
-    await refresh(true);
-    if (topTab.value === 'installed') await refreshAuthorizations();
-    const failure = state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null);
-    if (failure !== null) showFailureToast(failure);
+    toast({
+      mode: 'replace',
+      variant: 'success',
+      title: t('extensions.refreshSucceeded'),
+      duration: 3_000,
+    });
+  } catch (error) {
+    showFailureToast(error instanceof Error ? error.message : String(error));
   } finally {
     refreshing.value = false;
   }
@@ -485,6 +496,7 @@ function onPluginAdded(): void {
             </div>
             <Tooltip :text="t('extensions.refresh')">
               <IconButton
+                class="ext-header__refresh"
                 size="sm"
                 :label="t('extensions.refresh')"
                 :disabled="refreshing"
@@ -736,6 +748,11 @@ function onPluginAdded(): void {
   justify-content: space-between;
   height: 26px;
   margin-bottom: 8px;
+}
+
+.ext-header .ext-header__refresh :deep(svg) {
+  width: 18px;
+  height: 18px;
 }
 
 .ext-page-tabs {

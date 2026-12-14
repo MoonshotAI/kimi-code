@@ -92,6 +92,7 @@ import KimiPencil from '~icons/kimi/pencil';
 import KimiPlay from '~icons/kimi/play';
 import KimiPower from '~icons/kimi/power';
 import KimiQuestion from '~icons/kimi/question';
+import KimiRefresh from '~icons/kimi/refresh';
 import KimiBrowserPointer from '~icons/kimi/browser-pointer';
 import KimiRobot from '~icons/kimi/robot';
 import KimiScreenshot from '~icons/kimi/screenshot';
@@ -155,7 +156,6 @@ import TablerTypography from '~icons/tabler/typography';
 import TablerListNumbers from '~icons/tabler/list-numbers';
 import TablerZoomScan from '~icons/tabler/zoom-scan';
 import TablerCrosshair from '~icons/tabler/crosshair';
-import TablerRefresh from '~icons/tabler/refresh';
 import TablerTower from '~icons/tabler/tower';
 
 import RiBracesLine from '~icons/ri/braces-line';
@@ -341,6 +341,7 @@ import RawKimiPencil from '~icons/kimi/pencil?raw';
 import RawKimiPlay from '~icons/kimi/play?raw';
 import RawKimiPower from '~icons/kimi/power?raw';
 import RawKimiQuestion from '~icons/kimi/question?raw';
+import RawKimiRefresh from '~icons/kimi/refresh?raw';
 import RawKimiBrowserPointer from '~icons/kimi/browser-pointer?raw';
 import RawKimiRobot from '~icons/kimi/robot?raw';
 import RawKimiScreenshot from '~icons/kimi/screenshot?raw';
@@ -398,7 +399,6 @@ import RawTablerTypography from '~icons/tabler/typography?raw';
 import RawTablerListNumbers from '~icons/tabler/list-numbers?raw';
 import RawTablerZoomScan from '~icons/tabler/zoom-scan?raw';
 import RawTablerCrosshair from '~icons/tabler/crosshair?raw';
-import RawTablerRefresh from '~icons/tabler/refresh?raw';
 import RawTablerTower from '~icons/tabler/tower?raw';
 
 import RawBracesLine from '~icons/ri/braces-line?raw';
@@ -812,7 +812,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'text-wrap': entry(TablerTextWrap, RawTablerTextWrap),
   'text-wrap-disabled': entry(TablerTextWrapDisabled, RawTablerTextWrapDisabled),
   'list-numbers': entry(TablerListNumbers, RawTablerListNumbers),
-  'refresh': entry(TablerRefresh, RawTablerRefresh),
+  'refresh': entry(KimiRefresh, RawKimiRefresh),
   link: entry(KimiLink, RawKimiLink),
   'external-link': entry(RiExternalLinkLine, RawExternalLinkLine),
   pip: entry(TablerPictureInPicture, RawTablerPictureInPicture),

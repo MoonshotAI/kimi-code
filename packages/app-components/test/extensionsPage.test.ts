@@ -921,6 +921,24 @@ describe('ExtensionsView', () => {
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
   });
 
+  it('shows a success toast after refresh succeeds', async () => {
+    rowData.push(row('vercel', {
+      catalogEntry: entry('vercel', 'Vercel'),
+      displayName: 'Vercel',
+    }));
+    await mountPanel();
+    fakes.toast.mockClear();
+
+    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click();
+    await settle();
+
+    expect(plugins.refresh).toHaveBeenCalledWith(true);
+    expect(fakes.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: 'success', title: 'Refreshed' }),
+      undefined,
+    );
+  });
+
   it('shows updates through the row action and displays current and target versions in details', async () => {
     rowData.push(row('cloudbase', {
       catalogEntry: entry('cloudbase', 'CloudBase', { version: '2.0.0' }),
