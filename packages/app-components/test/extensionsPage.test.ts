@@ -2280,11 +2280,17 @@ describe('ExtensionsView', () => {
     expect(details.textContent).toContain('Waiting for authorization…');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.textContent).not.toContain('The browser did not open the page');
-    const authorizationLink = details.querySelector<HTMLAnchorElement>(
+    const authorizationLink = details.querySelector<HTMLButtonElement>(
       '.plugin-capabilities__authorization-link',
     )!;
     expect(authorizationLink.textContent).toContain('Open authorization link');
-    expect(authorizationLink.href).toBe('https://auth.example.test/authorize');
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    try {
+      authorizationLink.click();
+      expect(openSpy).toHaveBeenCalledWith('https://auth.example.test/authorize', '_blank', 'noopener,noreferrer');
+    } finally {
+      openSpy.mockRestore();
+    }
     clickButton('Disconnect');
     expect(authorization.cancel).toHaveBeenCalledWith('plugin-vercel:vercel');
 

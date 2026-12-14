@@ -137,6 +137,10 @@ const emit = defineEmits<{ select: [] }>();
   flex: none;
 }
 
+.ext-item__status :deep(.ui-spinner) {
+  color: var(--color-text-quaternary);
+}
+
 .ext-item__status--warning {
   color: var(--color-warning);
 }

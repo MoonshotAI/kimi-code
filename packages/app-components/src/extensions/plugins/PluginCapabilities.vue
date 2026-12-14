@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Link, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Icon, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import type {
   McpAuthorizationTarget,
@@ -86,6 +86,10 @@ function authorize(server: McpServer): void {
     serverName: server.name,
     runtimeName: server.runtimeName,
   });
+}
+
+function openAuthorizationUrl(url: string): void {
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 const resetTarget = ref<McpServer>();
@@ -183,16 +187,15 @@ function confirmReset(): void {
                 </Button>
               </template>
               <template v-else>
-                <Link
+                <Button
                   v-if="authState(server)?.phase === 'waiting' && authState(server)?.authorizationUrl !== undefined"
+                  size="xs"
+                  variant="secondary"
                   class="plugin-capabilities__authorization-link"
-                  :href="authState(server)!.authorizationUrl!"
-                  external
-                  variant="muted"
+                  @click="openAuthorizationUrl(authState(server)!.authorizationUrl!)"
                 >
                   {{ t('settings.plugins.openAuthorizationLink') }}
-                  <Icon name="external-link" size="sm" />
-                </Link>
+                </Button>
                 <Button
                   v-if="authState(server)?.phase === 'waiting'"
                   size="xs"
@@ -403,13 +406,6 @@ button.plugin-capabilities__auth-button:not(:disabled):hover {
   padding-left: 12px;
 }
 
-.plugin-capabilities__authorization-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-}
-
 .plugin-capabilities__authorization-status {
   display: inline-flex;
   align-items: center;
@@ -417,6 +413,10 @@ button.plugin-capabilities__auth-button:not(:disabled):hover {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   line-height: 18px;
+}
+
+.plugin-capabilities__authorization-status :deep(.ui-spinner) {
+  color: var(--color-text-quaternary);
 }
 
 .plugin-capabilities__authorization-error {
