@@ -46,4 +46,9 @@ describe('floating chat style tokens', () => {
     const source = read('apps/desktop/src/renderer/components/chat/ConversationPane.vue');
     expect(source).toMatch(/\.con\.floating\s+:deep\(\.dock-workbar\)\s*\{[^}]*padding-left:\s*var\(--space-4\);[^}]*padding-right:\s*var\(--space-4\);/);
   });
+
+  it('elevates the floating card with the xl shadow over browser pages', () => {
+    const source = read('apps/desktop/src/renderer/components/chat/ConversationPane.vue');
+    expect(source).toMatch(/\.con\.floating\s*\{[^}]*box-shadow:\s*var\(--shadow-xl\);/);
+  });
 });

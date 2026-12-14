@@ -3364,7 +3364,7 @@ function openPr(url: string): void {
   border-radius: var(--radius-full);
   background: var(--color-bg);
   color: var(--color-text);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
   cursor: pointer;
   touch-action: none;
   user-select: none;

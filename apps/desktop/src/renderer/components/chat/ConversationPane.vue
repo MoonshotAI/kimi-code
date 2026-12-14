@@ -1299,7 +1299,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   border: 1px solid var(--color-composer-line);
   border-radius: var(--radius-composer);
   corner-shape: var(--corner-shape-composer);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-xl);
   height: auto;
 }
 .con.floating .chat-layout {
