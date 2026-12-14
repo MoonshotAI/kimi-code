@@ -6,6 +6,7 @@ import type { BrowserPanelSession } from '@moonshot-ai/app-core/client';
 import { panelCloseTargets } from '../panel/panelCloseTargets';
 import type { OpenChangesPanelOptions } from '../panel/panelApi';
 import { changesStore, changesViewKey } from '../stores/changes';
+import { sessionsStore } from '../stores/sessions';
 import { reorderedPanelTabs } from '../lib/panelTabDrag';
 import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPanelWorkspaceDestroyed, panelContextsOfWorkspace, readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type PanelStorage, type StoredPanelSnapshot } from '../panel/panelPersistence';
 
@@ -892,8 +893,10 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (options?.scope !== undefined) {
       const sessionId = client.activeSessionId.value;
       if (sessionId !== null) {
-        changesStore().setScope(changesViewKey(sessionId, root), options.scope, {
+        const resolvedRoot = root ?? sessionsStore().sessions.find((s) => s.id === sessionId)?.cwd;
+        changesStore().setScope(changesViewKey(sessionId, resolvedRoot), options.scope, {
           turnNumber: options.turnNumber ?? undefined,
+          turnNumbers: options.turnNumbers,
           commitSha: options.commitSha ?? undefined,
           baseRef: options.baseRef ?? undefined,
         });

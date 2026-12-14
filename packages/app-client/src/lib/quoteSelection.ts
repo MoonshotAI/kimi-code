@@ -246,7 +246,7 @@ function isRowGutter(node: Node): boolean {
   return (
     typeof Element !== 'undefined' &&
     node instanceof Element &&
-    (node.classList.contains('hl-gutter') || node.tagName === 'TH')
+    (node.classList.contains('hl-gutter') || node.classList.contains('cdl-gut') || node.tagName === 'TH')
   );
 }
 

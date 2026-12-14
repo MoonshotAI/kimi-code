@@ -59,7 +59,13 @@ const canReviewInPanel = computed(
 );
 
 function reviewChanges(): void {
-  panelApi?.openDiff({ scope: 'turn', turnNumber: reviewTurnNumber.value ?? null });
+  const ids = new Set<number>();
+  for (const change of props.changes) {
+    if (change.daemonTurnId !== undefined) ids.add(change.daemonTurnId);
+  }
+  if (reviewTurnNumber.value !== undefined) ids.add(reviewTurnNumber.value);
+  const turnNumbers = [...ids].toSorted((a, b) => a - b);
+  panelApi?.openDiff({ scope: 'turn', turnNumber: reviewTurnNumber.value ?? null, turnNumbers });
 }
 
 const expanded = useHistoryState('files:expanded', false);

@@ -113,10 +113,10 @@ async function flush(): Promise<void> {
   }
 }
 
-function mountPanel() {
+function mountPanel(turnNumber: number | null = 4) {
   host = document.createElement('div');
   document.body.append(host);
-  app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+  app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'], turnNumber });
   app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
   return host;
@@ -208,7 +208,27 @@ describe('ChangesPanel', () => {
     el.querySelector<HTMLButtonElement>('.ctb-seg button[aria-label="Side by side"]')!.click();
     await flush();
     expect(changesStore().prefs.layout).toBe('split');
-    expect(el.querySelectorAll('.cdl-srow').length).toBeGreaterThan(0);
+    const firstRow = el.querySelector<HTMLElement>('.cdl-srow')!;
+    expect(firstRow.hasAttribute('data-line')).toBe(false);
+    expect(firstRow.querySelector('.cdl-left')?.getAttribute('data-line')).toBe('10');
+    expect(firstRow.querySelector('.cdl-code:not(.cdl-left)')?.getAttribute('data-line')).toBe('10');
+  });
+
+  it('updates Last turn to the latest turn when reselected from the scope menu', async () => {
+    apiMock.getTurnFileChanges.mockResolvedValue([{ path: 'src/turn.ts', status: 'modified', additions: 1, deletions: 0 }]);
+    const el = mountPanel();
+    await flush();
+    await useChanges().selectScope('s1', 'turn', { root: '/repo', turnNumber: 2 });
+    await flush();
+    expect(changesStore().viewOf('s1\0/repo').turnNumber).toBe(2);
+
+    el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+    await flush();
+    [...document.querySelectorAll<HTMLButtonElement>('.csm .ui-menu-item')]
+      .find((b) => b.textContent?.includes('Last turn'))!
+      .click();
+    await flush();
+    expect(changesStore().viewOf('s1\0/repo').turnNumber).toBe(4);
   });
 
   it('toggles individual file cards and reloads reused cards when switching to Last turn', async () => {
@@ -303,7 +323,46 @@ describe('ChangesPanel', () => {
     const button = host.querySelector<HTMLButtonElement>('.tf-review')!;
     expect(button.textContent).toBe('Review changes');
     button.click();
-    expect(openDiff).toHaveBeenCalledExactlyOnceWith({ scope: 'turn', turnNumber: 7 });
+    expect(openDiff).toHaveBeenCalledExactlyOnceWith({ scope: 'turn', turnNumber: 7, turnNumbers: [7] });
+  });
+
+  it('reviews all continuation segments when a turn spans multiple daemon turns', async () => {
+    const openDiff = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(TurnFilesSummary, {
+      changes: [
+        { path: '/repo/src/early.ts', added: 2, removed: 0, status: 'added', daemonTurnId: 5 },
+        { path: '/repo/src/late.ts', added: 1, removed: 0, status: 'added', daemonTurnId: 7 },
+      ],
+      turnId: 't1',
+      daemonTurnId: 7,
+      sessionId: 's1',
+      cwd: '/repo',
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(panelApiKey, { openDiff } as never);
+    app.mount(host);
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.tf-review')!.click();
+    expect(openDiff).toHaveBeenCalledWith({ scope: 'turn', turnNumber: 7, turnNumbers: [5, 7] });
+
+    apiMock.getTurnFileChanges.mockImplementation(async (_sid: string, turn: number) =>
+      turn === 5
+        ? [{ path: '/repo/src/early.ts', status: 'added', additions: 2, deletions: 0 }]
+        : [{ path: '/repo/src/late.ts', status: 'added', additions: 1, deletions: 0 }],
+    );
+    apiMock.getTurnFileContent = vi.fn().mockResolvedValue({ version: 1, content: 'line\n' });
+    initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+    await useChanges().selectScope('s1', 'turn', { root: '/repo', turnNumber: 7 });
+    changesStore().setScope('s1\0/repo', 'turn', { turnNumber: 7, turnNumbers: [5, 7] });
+    await useChanges().loadChanges('s1', { root: '/repo' });
+    const files = useChanges().changeFilesOf('s1\0/repo', '/repo');
+    expect(files.map((f) => [f.path, f.turnNumber]).toSorted()).toEqual([
+      ['src/early.ts', 5],
+      ['src/late.ts', 7],
+    ]);
   });
 
   it('reacts when the store scope is set externally via openDiff options', async () => {

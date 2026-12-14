@@ -141,6 +141,7 @@ watch(
     view.value?.commitSha,
     view.value?.baseRef,
     view.value?.turnNumber,
+    view.value?.turnNumbers.join(','),
   ] as const,
   ([sessionId, root]) => {
     if (!sessionId) return;
@@ -175,6 +176,7 @@ function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: 
     cwd: props.cwd,
     sourcePath: file.sourcePath,
     originalPath: file.originalPath,
+    turnNumber: file.turnNumber,
     binary: file.binary,
     oversize: file.oversize,
     partlyStaged: scope.value === 'uncommitted' && file.stagedState === 'part',
@@ -265,6 +267,10 @@ function onSelectScope(next: ChangesPanelScope): void {
   if (next === 'commit') {
     const first = view.value?.commitSha ?? gitStatus.value?.commits?.[0]?.sha ?? null;
     store.setScope(key, 'commit', { commitSha: first });
+    return;
+  }
+  if (next === 'turn') {
+    store.setScope(key, 'turn', { turnNumber: props.turnNumber ?? null, turnNumbers: [] });
     return;
   }
   store.setScope(key, next);

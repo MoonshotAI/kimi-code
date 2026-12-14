@@ -7,6 +7,7 @@ import type { PanelTabType } from './panelRegistry';
 export interface OpenChangesPanelOptions {
   scope?: ChangesPanelScope;
   turnNumber?: number | null;
+  turnNumbers?: readonly number[];
   commitSha?: string | null;
   baseRef?: string | null;
 }

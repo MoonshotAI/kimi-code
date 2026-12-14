@@ -120,7 +120,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
 
       <template v-else>
         <template v-for="row in splitRows" :key="row.key">
-          <div class="cdl-srow" :data-line="cellNo(row.right, 'new') ?? cellNo(row.left, 'old')">
+          <div class="cdl-srow">
             <span class="cdl-gut" :class="row.left ? `is-${row.left.kind}` : 'is-empty'">
               {{ cellNo(row.left, 'old') ?? '' }}
               <button
@@ -131,7 +131,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
                 @click.stop="commentOn(row.left, 'old')"
               >+</button>
             </span>
-            <span class="cdl-code cdl-left" :class="row.left ? `is-${row.left.kind}` : 'is-empty'"><template v-if="row.left"><template v-for="(seg, si) in segmentsOf(row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
+            <span class="cdl-code cdl-left" :class="row.left ? `is-${row.left.kind}` : 'is-empty'" :data-line="cellNo(row.left, 'old')"><template v-if="row.left"><template v-for="(seg, si) in segmentsOf(row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
             <span class="cdl-gut cdl-right-gut" :class="row.right ? `is-${row.right.kind}` : 'is-empty'">
               {{ cellNo(row.right, 'new') ?? '' }}
               <button
@@ -142,7 +142,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
                 @click.stop="commentOn(row.right, 'new')"
               >+</button>
             </span>
-            <span class="cdl-code" :class="row.right ? `is-${row.right.kind}` : 'is-empty'"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
+            <span class="cdl-code" :class="row.right ? `is-${row.right.kind}` : 'is-empty'" :data-line="cellNo(row.right, 'new')"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
           </div>
           <ChangesCommentBox
             v-if="isCommentTarget('old', cellNo(row.left, 'old')) || isCommentTarget('new', cellNo(row.right, 'new'))"

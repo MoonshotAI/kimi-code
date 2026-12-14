@@ -29,6 +29,7 @@ export interface ChangeFileSummary {
   path: string;
   sourcePath?: string;
   originalPath?: string;
+  turnNumber?: number;
   status: 'modified' | 'added' | 'deleted' | 'renamed' | 'conflicted' | 'untracked';
   stagedState: 'all' | 'part' | 'none';
   additions: number | null;
@@ -135,11 +136,13 @@ function summarizeTurnFile(
   change: TurnFileHistoryChange,
   root: string | undefined,
   cwd: string | undefined,
+  turnNumber: number | null,
 ): ChangeFileSummary {
   const path = relativeTurnPath(change.path, root, cwd);
   return {
     path,
     sourcePath: change.path,
+    turnNumber: turnNumber ?? undefined,
     status: change.status,
     stagedState: 'none',
     additions: change.binary || change.oversize ? null : change.additions,
@@ -164,7 +167,13 @@ export function useChanges() {
     if (view.scope === 'turn') {
       const turnChanges = view.turnChanges;
       if (!Array.isArray(turnChanges)) return [];
-      return (turnChanges as readonly TurnFileHistoryChange[]).map((change) => summarizeTurnFile(change, root, cwd));
+      const singleTurn = view.turnNumbers.length === 1 ? view.turnNumbers[0]! : view.turnNumber;
+      const byPath = new Map<string, ChangeFileSummary>();
+      for (const change of turnChanges as readonly (TurnFileHistoryChange & { daemonTurnId?: number })[]) {
+        const item = summarizeTurnFile(change, root, cwd, change.daemonTurnId ?? singleTurn ?? null);
+        byPath.set(item.path, item);
+      }
+      return [...byPath.values()];
     }
     if (view.scope === 'commit' || view.scope === 'branch') {
       const revision: GitRevisionChanges | null = view.revision;
@@ -228,15 +237,20 @@ export function useChanges() {
 
       if (scope === 'turn') {
         const turnNumber = view.turnNumber;
-        const [status, turnResult] = await Promise.all([
+        const segments = view.turnNumbers.length > 0 ? view.turnNumbers : turnNumber === null ? [] : [turnNumber];
+        const [status, segmentResults] = await Promise.all([
           statusPromise.catch(() => null),
-          turnNumber === null
-            ? Promise.resolve([] as readonly TurnFileHistoryChange[])
-            : api.getTurnFileChanges(sessionId, turnNumber, { signal }),
+          Promise.all(
+            segments.map(async (seg) => {
+              const result = await api.getTurnFileChanges(sessionId, seg, { signal });
+              if (result === 'unrecorded') return [];
+              return result.map((change) => ({ ...change, daemonTurnId: seg }));
+            }),
+          ),
         ]);
         if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
         if (status) store.viewOf(key).status = status;
-        store.commitTurnChanges(key, seq, turnResult === 'unrecorded' ? 'unrecorded' : turnResult);
+        store.commitTurnChanges(key, seq, segmentResults.flat());
         store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
         return;
       }
@@ -288,6 +302,7 @@ export function useChanges() {
       cwd?: string;
       sourcePath?: string;
       originalPath?: string;
+      turnNumber?: number;
       binary?: boolean;
       oversize?: boolean;
       contextLines?: number;
@@ -300,7 +315,7 @@ export function useChanges() {
     const scope = view.scope;
     const commitSha = view.commitSha;
     const baseRef = effectiveBaseRef(key);
-    const turnNumber = view.turnNumber;
+    const turnNumber = opts?.turnNumber ?? (view.turnNumbers.length === 1 ? view.turnNumbers[0]! : view.turnNumber);
     const cacheKey = store.diffCacheKey(key, changesScopeToken(view), path);
     const existing = store.diffOf(cacheKey);
     if (
@@ -330,7 +345,7 @@ export function useChanges() {
           if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'oversize' });
           return;
         }
-        if (turnNumber === null) {
+        if (turnNumber === null || turnNumber === undefined) {
           if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing' });
           return;
         }

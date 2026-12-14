@@ -30,6 +30,7 @@ export interface ChangesViewState {
   commitSha: string | null;
   baseRef: string | null;
   turnNumber: number | null;
+  turnNumbers: readonly number[];
   status: GitStatusEntry | null;
   revision: GitRevisionChanges | null;
   turnChanges: readonly TurnFileHistoryChange[] | 'unrecorded' | null;
@@ -100,6 +101,7 @@ function createViewState(): ChangesViewState {
     commitSha: null,
     baseRef: null,
     turnNumber: null,
+    turnNumbers: [],
     status: null,
     revision: null,
     turnChanges: null,
@@ -115,7 +117,7 @@ export function changesViewKey(sessionId: string, root?: string): string {
   return `${sessionId}\0${root ?? ''}`;
 }
 
-type ScopeIdentity = Pick<ChangesViewState, 'scope' | 'commitSha' | 'baseRef' | 'turnNumber' | 'status'>;
+type ScopeIdentity = Pick<ChangesViewState, 'scope' | 'commitSha' | 'baseRef' | 'turnNumber' | 'turnNumbers' | 'status'>;
 
 export function changesScopeId(view: ScopeIdentity): string {
   switch (view.scope) {
@@ -124,7 +126,7 @@ export function changesScopeId(view: ScopeIdentity): string {
     case 'branch':
       return `branch:${view.baseRef ?? view.status?.defaultBranch ?? ''}`;
     case 'turn':
-      return `turn:${view.turnNumber ?? ''}`;
+      return `turn:${view.turnNumbers.length > 0 ? view.turnNumbers.join(',') : view.turnNumber ?? ''}`;
     case 'staged':
     case 'uncommitted':
     case 'unstaged':
@@ -195,18 +197,21 @@ export const useChangesStore = defineStore('kimi.changes', () => {
   function setScope(
     key: string,
     scope: ChangesPanelScope,
-    opts?: { commitSha?: string | null; baseRef?: string | null; turnNumber?: number | null },
+    opts?: { commitSha?: string | null; baseRef?: string | null; turnNumber?: number | null; turnNumbers?: readonly number[] },
   ): ChangesViewState {
     const view = viewOf(key);
+    const nextTurns = opts?.turnNumbers;
     const changed =
       view.scope !== scope ||
       (opts?.commitSha !== undefined && opts.commitSha !== view.commitSha) ||
       (opts?.baseRef !== undefined && opts.baseRef !== view.baseRef) ||
-      (opts?.turnNumber !== undefined && opts.turnNumber !== view.turnNumber);
+      (opts?.turnNumber !== undefined && opts.turnNumber !== view.turnNumber) ||
+      (nextTurns !== undefined && nextTurns.join(',') !== view.turnNumbers.join(','));
     view.scope = scope;
     if (opts?.commitSha !== undefined) view.commitSha = opts.commitSha;
     if (opts?.baseRef !== undefined) view.baseRef = opts.baseRef;
     if (opts?.turnNumber !== undefined) view.turnNumber = opts.turnNumber;
+    if (nextTurns !== undefined) view.turnNumbers = nextTurns;
     if (changed) {
       view.error = null;
       if (scope !== 'commit' && scope !== 'branch') view.revision = null;

@@ -1260,7 +1260,7 @@ provide(panelApiKey, {
   isCompactionOpen: (turnId) => panel.isCompactionPanelOpen(turnId),
   openDiff: (options) => {
     closeDockWorkPanel();
-    panel.openDiffDetail(undefined, options);
+    panel.openDiffDetail(useWorkspaceViews().activePanelRoots.value.root, options);
   },
   openBtw: () => {
     closeDockWorkPanel();
