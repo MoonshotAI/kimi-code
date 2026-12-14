@@ -1567,7 +1567,9 @@ describe('plugins selector dialogs', () => {
         }),
       );
       const width = 100;
-      const lines = panel.render(width).map((line) => strip(line));
+      const rawLines = panel.render(width);
+      expect(rawLines.every((line) => !line.includes('\u001B[2m'))).toBe(true);
+      const lines = rawLines.map((line) => strip(line));
       const row = lines.findIndex((line) => line.includes('Trust and install'));
       expect(row).toBeGreaterThan(0);
       const base: TuiMouseEvent = {

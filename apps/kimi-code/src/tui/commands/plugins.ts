@@ -38,11 +38,14 @@ import {
   capabilityIdForMarketplaceEntry,
   installedPluginForMarketplaceEntry,
   isCapabilityPluginId,
+  marketplaceEntryIdForInstalledPlugin,
 } from '../utils/capability-marketplace';
 import {
   formatPluginSourceLabel,
   isOfficialPluginInstall,
   isOfficialPluginSource,
+  matchesCatalogArtifact,
+  type CatalogTier,
 } from '../utils/plugin-source-label';
 import {
   KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,
@@ -722,12 +725,10 @@ async function installMarketplaceEntryFromPanel(
   let membershipConfirmed = false;
   if (catalogIsDefault && isMembershipCreditPluginEntry(entry)) {
     const api = await resolvePluginApi(host);
-    const alreadyInstalled = installedPluginForMarketplaceEntry(
-      entry.id,
-      await api.listPlugins(),
-      undefined,
-      catalogIsDefault,
-    );
+    const installed = await api.listPlugins();
+    const alreadyInstalled =
+      installedPluginForMarketplaceEntry(entry.id, installed, undefined, catalogIsDefault) ??
+      installed.find((plugin) => plugin.id === entry.id && matchesCatalogArtifact(plugin, entry));
     if (alreadyInstalled === undefined) {
       const outcome = await confirmMembershipPluginInstall(
         host,
@@ -817,7 +818,7 @@ async function handlePluginsPanelSelection(
       return;
     case 'details':
       host.restoreEditor();
-      await renderPluginInfo(host, selection.id);
+      await renderPluginInfo(host, selection.id, catalogIsDefault);
       return;
     case 'reload':
       await reloadPlugins(host);
@@ -882,14 +883,41 @@ async function removePlugin(host: SlashCommandHost, id: string): Promise<void> {
   host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
 }
 
+async function defaultCatalogTiers(
+  host: SlashCommandHost,
+  plugins: readonly PluginSummary[],
+  catalogIsDefault: boolean,
+): Promise<ReadonlyMap<string, CatalogTier>> {
+  const tiers = new Map<string, CatalogTier>();
+  if (!catalogIsDefault || !plugins.some((p) => p.origin === 'marketplace' && p.managed !== true)) {
+    return tiers;
+  }
+  try {
+    const catalog = await loadPluginMarketplace({ workDir: host.state.appState.workDir });
+    for (const plugin of plugins) {
+      if (plugin.managed === true || plugin.origin !== 'marketplace') continue;
+      const entryId = plugin.catalogId ?? marketplaceEntryIdForInstalledPlugin(plugin.id, true);
+      const entry = catalog.plugins.find(
+        (candidate) => candidate.id === entryId && matchesCatalogArtifact(plugin, candidate),
+      );
+      if (entry?.tier !== undefined) tiers.set(plugin.id, entry.tier);
+    }
+  } catch (error) {
+    log.warn('failed to load default marketplace for plugin trust labels', { error });
+  }
+  return tiers;
+}
+
 async function renderPluginsList(
   host: SlashCommandHost,
   plugins?: readonly PluginSummary[],
 ): Promise<void> {
-  const currentPlugins = plugins ?? (await (await resolvePluginApi(host)).listPlugins());
+  const api = await resolvePluginApi(host);
+  const currentPlugins = plugins ?? (await api.listPlugins());
+  const catalogTiers = await defaultCatalogTiers(host, currentPlugins, isDefaultMarketplaceCatalog(undefined));
   const title = ` Plugins (${currentPlugins.length}) `;
   const panel = new UsagePanelComponent(
-    () => buildPluginsListLines({ plugins: currentPlugins }),
+    () => buildPluginsListLines({ plugins: currentPlugins, catalogTiers }),
     'primary',
     title,
   );
@@ -897,10 +925,15 @@ async function renderPluginsList(
   host.state.ui.requestRender();
 }
 
-async function renderPluginInfo(host: SlashCommandHost, id: string): Promise<void> {
+async function renderPluginInfo(
+  host: SlashCommandHost,
+  id: string,
+  catalogIsDefault = isDefaultMarketplaceCatalog(undefined),
+): Promise<void> {
   const info = await (await resolvePluginApi(host)).getPluginInfo(id);
+  const catalogTier = (await defaultCatalogTiers(host, [info], catalogIsDefault)).get(info.id);
   const panel = new UsagePanelComponent(
-    () => buildPluginsInfoLines({ info }),
+    () => buildPluginsInfoLines({ info, catalogTier }),
     'primary',
     ` ${info.id} `,
   );

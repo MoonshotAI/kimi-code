@@ -14176,6 +14176,59 @@ capabilities = ["image_in", "video_in"]
     }
   });
 
+  it('shows official trust in plugin details for an official marketplace plugin hosted on TOS', async () => {
+    const tosUrl =
+      'https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/kimi-datasource/3.5.1/02abe5';
+    const services = kimiServices();
+    services.pluginMarketplace({
+      plugins: [
+        {
+          id: 'kimi-datasource',
+          version: '3.5.1',
+          distribution: { category: 'official' },
+          billing: 'paid',
+          displayName: 'Kimi Datasource',
+          platforms: ['macos', 'windows', 'linux'],
+          source: tosUrl,
+        },
+      ],
+    });
+    const installed = {
+      id: 'kimi-datasource',
+      displayName: 'Kimi Datasource',
+      version: '3.5.1',
+      enabled: true,
+      state: 'ok' as const,
+      skillCount: 1,
+      mcpServerCount: 0,
+      enabledMcpServerCount: 0,
+      hasErrors: false,
+      source: 'zip-url' as const,
+      origin: 'marketplace' as const,
+      catalogId: 'kimi-datasource',
+      originalSource: tosUrl,
+      installedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const session = makeSession({
+      listPlugins: vi.fn(async () => [installed]),
+      getPluginInfo: vi.fn(async () => ({
+        ...installed,
+        root: '/tmp/kimi-datasource',
+        mcpServers: [],
+        diagnostics: [],
+      })),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/plugins info kimi-datasource');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain(
+        'Trust:  official (Kimi-built and -maintained)',
+      );
+    });
+  });
+
   it('shows an inline Official error when the marketplace is unreachable, keeping the panel open', async () => {
     const originalFetch = globalThis.fetch;
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', 'https://example.test/marketplace.json');

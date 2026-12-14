@@ -23,9 +23,12 @@ import {
   capabilityIdForMarketplaceEntry,
   dedupeCapabilityMarketplaceEntries,
   installedPluginForMarketplaceEntry,
-  isCapabilityPluginId,
 } from '#/tui/utils/capability-marketplace';
-import { formatPluginSourceLabel, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
+import {
+  formatPluginSourceLabel,
+  matchesCatalogArtifact,
+  pluginTrustLabel,
+} from '#/tui/utils/plugin-source-label';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderTabStrip } from '#/tui/utils/tab-strip';
 import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
@@ -971,29 +974,6 @@ export class PluginsPanelComponent extends Container implements Focusable {
     ];
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }
-}
-
-function artifactSourcePrefix(raw: string): string | undefined {
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== 'https:') return undefined;
-    const bucketDir = /^(\/plugins\/[^/]+\/)/.exec(url.pathname)?.[1] ?? url.pathname;
-    return `${url.origin}${bucketDir}`;
-  } catch {
-    return undefined;
-  }
-}
-
-function matchesCatalogArtifact(
-  plugin: PluginSummary,
-  entry: PluginMarketplaceEntry,
-): boolean {
-  if (entry.source.startsWith('capability:')) {
-    return isCapabilityPluginId(plugin.id);
-  }
-  if (plugin.source !== 'zip-url' || plugin.originalSource === undefined) return false;
-  const installedPrefix = artifactSourcePrefix(plugin.originalSource);
-  return installedPrefix !== undefined && installedPrefix === artifactSourcePrefix(entry.source);
 }
 
 function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {

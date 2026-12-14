@@ -395,6 +395,26 @@ describe('plugins command capability surface', () => {
     expect(render()).toContain('Installed');
   });
 
+  it('does not re-prompt membership when the same official artifact is already installed', async () => {
+    const probe = vi.spyOn(pluginMembership, 'probePluginInstallMembership');
+    const entry = marketplaceEntry();
+    const { host, installPlugin } = fakeHost({
+      installed: [
+        {
+          ...installedPlugin('kimi-datasource'),
+          source: 'zip-url',
+          origin: 'custom',
+          originalSource: entry.source,
+        },
+      ],
+    });
+    const { panel } = fakePanel();
+    await installMarketplaceEntryFromPanel(host, panel, entry, true);
+
+    expect(probe).not.toHaveBeenCalled();
+    expect(installPlugin).toHaveBeenCalledOnce();
+  });
+
   it('refreshes plugin slash commands after marketplace availability reloads', async () => {
     const home = await mkdtemp(join(tmpdir(), 'plugins-command-marketplace-'));
     const services = await startKimiServices();

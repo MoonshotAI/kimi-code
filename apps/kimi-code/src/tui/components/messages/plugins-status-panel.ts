@@ -6,6 +6,7 @@ import {
   MANAGED_BADGE,
   OFFICIAL_BADGE,
   THIRD_PARTY_BADGE,
+  type CatalogTier,
   type PluginTrustLabel,
   formatPluginSourceLabel,
   pluginTrustLabel,
@@ -13,6 +14,7 @@ import {
 
 export interface PluginsListPanelInput {
   readonly plugins: readonly PluginSummary[];
+  readonly catalogTiers?: ReadonlyMap<string, CatalogTier>;
 }
 
 export function buildPluginsListLines(input: PluginsListPanelInput): readonly string[] {
@@ -46,7 +48,7 @@ export function buildPluginsListLines(input: PluginsListPanelInput): readonly st
     const version = plugin.version ?? '-';
     const diagnostics = plugin.hasErrors ? warning(' | diagnostics: see /plugins info') : '';
     const sourceTag = muted(`[${formatPluginSourceLabel(plugin)}]`);
-    const trustBadge = ` ${renderTrustBadge(pluginTrustLabel(plugin))}`;
+    const trustBadge = ` ${renderTrustBadge(pluginTrustLabel(plugin, input.catalogTiers?.get(plugin.id)))}`;
     lines.push(
       `${value(plugin.displayName)} (${muted(plugin.id)}) ${muted(version)} ${sourceTag}${trustBadge} | ${enabled}${state}`,
     );
@@ -62,6 +64,7 @@ export function buildPluginsListLines(input: PluginsListPanelInput): readonly st
 
 export interface PluginsInfoPanelInput {
   readonly info: PluginInfo;
+  readonly catalogTier?: CatalogTier;
 }
 
 export function buildPluginsInfoLines(input: PluginsInfoPanelInput): readonly string[] {
@@ -74,7 +77,7 @@ export function buildPluginsInfoLines(input: PluginsInfoPanelInput): readonly st
   const primary = (text: string) => currentTheme.fg('primary', text);
   const status = info.enabled ? success('enabled') : muted('disabled');
   const trustLine = (() => {
-    const label = pluginTrustLabel(info);
+    const label = pluginTrustLabel(info, input.catalogTier);
     if (label === 'managed') {
       return `${muted('Trust:')}  ${primary(MANAGED_BADGE)} ${muted('(organization-managed, read-only)')}`;
     }
