@@ -54,8 +54,8 @@ const sections = computed<ExtensionSection<AppMcpEntry>[]>(() => {
   const filterBy = (entry: AppMcpEntry) => matchesExtensionQuery(query, [entry.name, displayName(entry), entry.summary, entry.plugin?.name]);
   return [
     { key: 'custom', title: props.customTitle ?? t('extensions.mcp.customServers'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
+    { key: 'managed', title: t('settings.plugins.managed'), rows: props.groups.managed.filter(filterBy) },
     { key: 'plugin', title: t('extensions.mcp.fromPlugins'), rows: props.groups.plugin.filter(filterBy) },
-    { key: 'managed', title: t('extensions.mcp.managedGroup'), rows: props.groups.managed.filter(filterBy) },
   ];
 });
 
@@ -248,7 +248,6 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
               :project-name="entry.scope === 'project' ? extensionProjectLabel(entry, projectNameOf) : undefined"
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
-              :managed="entry.managed"
             />
           </template>
           <template #detail>

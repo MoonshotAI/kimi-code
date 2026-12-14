@@ -81,6 +81,16 @@ describe('useSkills', () => {
     expect(skills.loaded.value).toBe(true);
   });
 
+  it('places skills from managed plugins into the managed group', async () => {
+    const plugins = usePlugins();
+    plugins.state.installed = [{ ...pluginSummary('acme', true, 1), managed: true }];
+    const skills = useSkills();
+    await skills.refresh(null);
+
+    expect(skills.groups.value.managed.map((item) => item.name)).toEqual(['plugin-skill']);
+    expect(skills.groups.value.plugin).toEqual([]);
+  });
+
   it('narrows custom skills to one project without changing plugin and builtin groups', async () => {
     const skills = useSkills();
     await skills.refresh('proj-1');

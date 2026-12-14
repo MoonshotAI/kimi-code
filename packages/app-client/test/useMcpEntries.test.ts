@@ -39,6 +39,7 @@ beforeEach(() => {
     }
     return [
       entry({ name: 'plugin-acme:tools', source: 'plugin', editable: false, transport: 'http', plugin: { id: 'acme', name: 'Acme' } }),
+      entry({ name: 'plugin-org:wiki', source: 'plugin', editable: false, managed: true, transport: 'http', plugin: { id: 'org', name: 'Org' } }),
       entry({ name: 'org-policy', source: 'managed', editable: false, managed: true }),
     ];
   });
@@ -53,7 +54,7 @@ describe('useMcpEntries', () => {
     expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['plugin', 'managed'] });
     expect(mcp.groups.value.custom.map((item) => item.name)).toEqual(['pg']);
     expect(mcp.groups.value.plugin.map((item) => item.name)).toEqual(['plugin-acme:tools']);
-    expect(mcp.groups.value.managed.map((item) => item.name)).toEqual(['org-policy']);
+    expect(mcp.groups.value.managed.map((item) => item.name)).toEqual(['plugin-org:wiki', 'org-policy']);
   });
 
   it('narrows custom entries to one project and probes OAuth with the project cwd', async () => {

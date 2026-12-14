@@ -59,8 +59,9 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
         curatedRows: computed(() => marketplaceRows.value.filter((item) => !item.official)),
         installedRows,
         installedGroups: computed(() => ({
-          marketplace: installedRows.value.filter((item) => item.installedPlugin?.origin === 'marketplace'),
-          custom: installedRows.value.filter((item) => item.installedPlugin?.origin !== 'marketplace'),
+          custom: installedRows.value.filter((item) => item.installedPlugin?.managed !== true && item.installedPlugin?.origin !== 'marketplace'),
+          managed: installedRows.value.filter((item) => item.installedPlugin?.managed === true),
+          marketplace: installedRows.value.filter((item) => item.installedPlugin?.managed !== true && item.installedPlugin?.origin === 'marketplace'),
         })),
       };
     },
@@ -183,7 +184,7 @@ function makeSkills(): ReturnType<typeof useSkills> {
   const entries = ref([]);
   return {
     entries,
-    groups: computed(() => ({ custom: [], plugin: [], builtin: [] })),
+    groups: computed(() => ({ custom: [], managed: [], plugin: [], builtin: [] })),
     loading: ref(false),
     loaded: ref(true),
     error: ref(null),
@@ -219,7 +220,8 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
   const installedRows = computed(() =>
     allRows.value.filter((item) => item.installedPlugin !== undefined),
   );
-  const installedGroup = (item: PluginViewModel): 'custom' | 'marketplace' => {
+  const installedGroup = (item: PluginViewModel): 'custom' | 'managed' | 'marketplace' => {
+    if (item.installedPlugin?.managed === true) return 'managed';
     const origin = item.installedPlugin?.origin;
     if (origin === 'custom' || origin === 'marketplace') return origin;
     return item.catalogEntry === undefined ? 'custom' : 'marketplace';
@@ -233,8 +235,9 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     capabilityRows: computed(() => marketplaceRows.value.filter((item) => item.capabilityRequired)),
     installedRows,
     installedGroups: computed(() => ({
-      marketplace: installedRows.value.filter((item) => installedGroup(item) === 'marketplace'),
       custom: installedRows.value.filter((item) => installedGroup(item) === 'custom'),
+      managed: installedRows.value.filter((item) => installedGroup(item) === 'managed'),
+      marketplace: installedRows.value.filter((item) => installedGroup(item) === 'marketplace'),
     })),
     loadPluginCapabilities: vi.fn(async () => ({ skills: [], mcpServers: [] })),
     probeSupport: vi.fn(async () => {}),
@@ -372,7 +375,12 @@ describe('ExtensionsView', () => {
     await settle();
 
     const pluginRow = host.querySelector<HTMLElement>('[data-plugin-row="acme-org"]')!;
-    expect(pluginRow.textContent).toContain('Managed');
+    expect(pluginRow.textContent).toContain('Enterprise');
+    expect(host.querySelector('[data-origin="managed"]')?.contains(pluginRow)).toBe(true);
+    const sectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-installed-section')]
+      .filter((section) => section.style.display !== 'none')
+      .map((section) => section.querySelector('.ext-group-title')?.textContent?.trim());
+    expect(sectionTitles).toEqual(['Custom', 'Enterprise']);
     const toggle = host.querySelector<HTMLButtonElement>('.plugin-actions [role="switch"]');
     expect(toggle?.disabled).toBe(true);
     const moreActions = buttons().find((button) => button.getAttribute('aria-label') === 'More actions');
@@ -381,7 +389,8 @@ describe('ExtensionsView', () => {
 
     pluginRow.click();
     await settle();
-    expect(host.querySelector('.plugin-details')?.textContent).toContain('Managed');
+    expect(host.querySelector('.plugin-details')?.textContent).toContain('Enterprise');
+    expect(host.querySelector('.plugin-details__tagline')?.textContent?.trim()).toBe('Organization standards');
     const detailsToggle = host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions [role="switch"]');
     expect(detailsToggle?.disabled).toBe(true);
   });
@@ -1107,7 +1116,8 @@ describe('ExtensionsView', () => {
     tab.click();
     await nextTick();
 
-    const sections = [...host.querySelectorAll<HTMLElement>('.pp-installed-section')];
+    const sections = [...host.querySelectorAll<HTMLElement>('.pp-installed-section')]
+      .filter((section) => section.style.display !== 'none');
     expect(sections.map((section) => section.dataset.origin)).toEqual(['custom', 'marketplace']);
     expect(sections[0]?.textContent).toContain('Custom');
     expect(sections[0]?.textContent).toContain('Unknown');

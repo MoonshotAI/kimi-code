@@ -37,6 +37,7 @@ export interface PluginViewModel {
 
 export interface PluginInstalledGroups {
   custom: PluginViewModel[];
+  managed: PluginViewModel[];
   marketplace: PluginViewModel[];
 }
 
@@ -683,7 +684,11 @@ function makeRow(
         ? (capability?.displayName ?? installedPlugin?.displayName ?? id)
         : localizedDisplayName(catalogEntry, locale),
     shortDescription:
-      shortDescription(catalogEntry, locale) ?? nonEmptyString(installedPlugin?.shortDescription) ?? '-',
+      shortDescription(catalogEntry, locale) ??
+      nonEmptyString(installedPlugin?.shortDescription) ??
+      nonEmptyString(installedPlugin?.description) ??
+      nonEmptyString(capability?.description) ??
+      '-',
     longDescription:
       longDescription(catalogEntry, locale) ??
       nonEmptyString(installedPlugin?.longDescription) ??
@@ -714,10 +719,12 @@ function installedTimestamp(row: PluginViewModel): number | undefined {
 }
 
 function originRank(origin: keyof PluginInstalledGroups): number {
-  return origin === 'marketplace' ? 0 : 1;
+  if (origin === 'custom') return 0;
+  return origin === 'managed' ? 1 : 2;
 }
 
 function installedGroup(row: PluginViewModel): keyof PluginInstalledGroups {
+  if (row.installedPlugin?.managed === true) return 'managed';
   const origin = row.installedPlugin?.origin ?? 'unknown';
   if (origin === 'marketplace' || origin === 'custom') return origin;
   if (state.loaded && state.error === null && state.catalogError === null) {
@@ -942,8 +949,9 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       .sort(compareInstalledRows),
   );
   const installedGroups = computed<PluginInstalledGroups>(() => ({
-    marketplace: installedRows.value.filter((row) => installedGroup(row) === 'marketplace'),
     custom: installedRows.value.filter((row) => installedGroup(row) === 'custom'),
+    managed: installedRows.value.filter((row) => installedGroup(row) === 'managed'),
+    marketplace: installedRows.value.filter((row) => installedGroup(row) === 'marketplace'),
   }));
 
   return {

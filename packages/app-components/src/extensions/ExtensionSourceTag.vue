@@ -5,7 +5,6 @@ defineProps<{
   projectName?: string;
   projectDir?: string;
   pluginName?: string;
-  managed?: boolean;
 }>();
 
 const { t } = useI18n();
@@ -17,9 +16,6 @@ const { t } = useI18n();
   </span>
   <span v-else-if="pluginName !== undefined" class="ext-tag">
     <span class="ext-tag__text">{{ t('extensions.skills.fromPlugin', { name: pluginName }) }}</span>
-  </span>
-  <span v-if="managed" class="ext-tag">
-    <span class="ext-tag__text">{{ t('extensions.mcp.managedByOrg') }}</span>
   </span>
 </template>
 

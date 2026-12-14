@@ -197,13 +197,14 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           <Badge
             v-if="row.installedPlugin?.managed"
             size="sm"
-            variant="info"
+            variant="neutral"
+            class="plugin-details__origin-badge"
             :title="t('settings.plugins.managedReadonly')"
           >
             {{ t('settings.plugins.managed') }}
           </Badge>
         </div>
-        <p v-if="row.shortDescription" class="plugin-details__tagline">{{ row.shortDescription }}</p>
+        <p v-if="row.shortDescription && row.shortDescription !== '-'" class="plugin-details__tagline">{{ row.shortDescription }}</p>
         <p v-if="row.capability?.supported === false" class="plugin-details__unsupported">
           {{ t('settings.plugins.unsupported') }}
         </p>

@@ -458,11 +458,29 @@ describe('usePlugins', () => {
 
     await refresh();
 
-    expect(installedRows.value.map((row) => row.id)).toEqual(['vercel-plugin', 'my-local']);
-    expect(installedRows.value[1]).toMatchObject({
+    expect(installedRows.value.map((row) => row.id)).toEqual(['my-local', 'vercel-plugin']);
+    expect(installedRows.value[0]).toMatchObject({
       shortDescription: 'Local short description',
       longDescription: 'Local long description',
     });
+  });
+
+  it('groups managed plugins between custom and marketplace and falls back to installed description', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValue([entryVercel]);
+    apiMock.listPlugins.mockResolvedValue([
+      { id: 'vercel-plugin', enabled: true, origin: 'marketplace', installedAt: '2026-01-03T00:00:00Z' },
+      { id: 'org-kit', displayName: 'Org Kit', description: 'Org standards', enabled: true, managed: true, origin: 'custom', installedAt: '2026-01-02T00:00:00Z' },
+      { id: 'my-local', enabled: true, origin: 'custom', installedAt: '2026-01-01T00:00:00Z' },
+    ]);
+    const { installedRows, installedGroups, refresh } = usePlugins();
+
+    await refresh();
+
+    expect(installedRows.value.map((row) => row.id)).toEqual(['my-local', 'org-kit', 'vercel-plugin']);
+    expect(installedGroups.value.custom.map((row) => row.id)).toEqual(['my-local']);
+    expect(installedGroups.value.managed.map((row) => row.id)).toEqual(['org-kit']);
+    expect(installedGroups.value.marketplace.map((row) => row.id)).toEqual(['vercel-plugin']);
+    expect(installedGroups.value.managed[0]?.shortDescription).toBe('Org standards');
   });
 
   it('installs a marketplace entry by id and expected version and refreshes', async () => {
@@ -1738,16 +1756,16 @@ describe('usePlugins', () => {
       'market-old',
       'unknown-b',
     ]);
-    expect(Object.keys(installedGroups.value)).toEqual(['marketplace', 'custom']);
+    expect(Object.keys(installedGroups.value)).toEqual(['custom', 'managed', 'marketplace']);
     expect(installedRows.value.map((row) => row.id)).toEqual([
-      'market-new',
-      'market-old',
-      'unknown-b',
       'custom-new',
       'custom-a',
       'custom-b',
       'custom-z',
       'unknown-a',
+      'market-new',
+      'market-old',
+      'unknown-b',
     ]);
   });
 

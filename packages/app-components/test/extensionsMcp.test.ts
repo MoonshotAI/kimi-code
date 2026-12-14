@@ -298,8 +298,11 @@ describe('ExtensionsView MCP tab', () => {
     expect(pluginRow.textContent).toContain('来自 Acme Tools');
     expect(pluginRow.querySelector('[role="switch"]')).toBeNull();
 
+    const groupTitles = [...host.querySelectorAll('[data-mcp-group] .ext-group-title')].map((el) => el.textContent?.trim());
+    expect(groupTitles).toEqual(['自定义服务器', '企业', '来自插件']);
+
     const managedRow = rowByTitle('org-policy');
-    expect(managedRow.textContent).toContain('由组织管理');
+    expect(group('managed')?.contains(managedRow)).toBe(true);
     expect(managedRow.querySelector('[role="switch"]')).toBeNull();
     expect(managedRow.querySelector('.ext-row-menu')).toBeNull();
   });

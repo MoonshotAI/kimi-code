@@ -47,11 +47,10 @@ export function useMcpEntries() {
   const { entries, loaded, busy, rowErrors } = list;
   let loadedProjectId: string | null | undefined;
 
-  const bySource = (source: AppMcpEntry['source']) => entries.value.filter((entry) => entry.source === source);
   const groups = computed(() => ({
-    custom: bySource('custom'),
-    plugin: bySource('plugin'),
-    managed: bySource('managed'),
+    custom: entries.value.filter((entry) => entry.source === 'custom'),
+    managed: entries.value.filter((entry) => entry.source !== 'custom' && entry.managed),
+    plugin: entries.value.filter((entry) => entry.source === 'plugin' && !entry.managed),
   }));
 
   function refreshAuthorization(items: readonly AppMcpEntry[]): void {

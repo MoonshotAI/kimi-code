@@ -15,11 +15,21 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   const list = useExtensionList<AppSkillEntry>();
   const { entries, busy, rowErrors } = list;
 
-  const groups = computed(() => ({
-    custom: entries.value.filter((entry) => entry.source === 'custom'),
-    plugin: entries.value.filter((entry) => entry.source === 'plugin'),
-    builtin: entries.value.filter((entry) => entry.source === 'builtin'),
-  }));
+  const groups = computed(() => {
+    const managedPluginIds = new Set(
+      pluginsState.installed.filter((plugin) => plugin.managed === true).map((plugin) => plugin.id),
+    );
+    return {
+      custom: entries.value.filter((entry) => entry.source === 'custom'),
+      managed: entries.value.filter(
+        (entry) => entry.source === 'plugin' && entry.plugin !== undefined && managedPluginIds.has(entry.plugin.id),
+      ),
+      plugin: entries.value.filter(
+        (entry) => entry.source === 'plugin' && (entry.plugin === undefined || !managedPluginIds.has(entry.plugin.id)),
+      ),
+      builtin: entries.value.filter((entry) => entry.source === 'builtin'),
+    };
+  });
 
   function pluginDisabled(entry: AppSkillEntry): boolean {
     if (entry.source !== 'plugin' || entry.plugin === undefined) return false;

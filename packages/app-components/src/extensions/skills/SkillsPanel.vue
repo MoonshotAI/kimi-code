@@ -18,6 +18,7 @@ const props = withDefaults(defineProps<{
   search?: string;
   groups: {
     custom: AppSkillEntry[];
+    managed: AppSkillEntry[];
     plugin: AppSkillEntry[];
     builtin: AppSkillEntry[];
   };
@@ -58,6 +59,7 @@ const sections = computed<ExtensionSection<AppSkillEntry>[]>(() => {
   const filterBy = (entry: AppSkillEntry) => matchesExtensionQuery(query, [entry.name, entry.description, entry.plugin?.name]);
   return [
     { key: 'custom', title: props.customTitle ?? t('settings.plugins.custom'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
+    { key: 'managed', title: t('settings.plugins.managed'), rows: props.groups.managed.filter(filterBy) },
     { key: 'plugin', title: t('extensions.skills.fromPlugins'), rows: props.groups.plugin.filter(filterBy) },
     { key: 'builtin', title: t('extensions.skills.builtin'), rows: props.groups.builtin.filter(filterBy) },
   ];

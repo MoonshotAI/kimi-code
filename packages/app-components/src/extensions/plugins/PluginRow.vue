@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Spinner } from '@moonshot-ai/app-ui';
 import { isMembershipCreditPlugin, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import ExtensionIcon from '../ExtensionIcon.vue';
 import PluginActions from './PluginActions.vue';
@@ -60,14 +60,13 @@ function openAuthorizationUrl(): void {
             <span class="plugin-row__title">
               <span class="plugin-row__name">{{ row.displayName }}</span>
               <PluginMembershipBadge v-if="membershipPlugin" />
-              <Badge
+              <span
                 v-if="row.installedPlugin?.managed"
-                size="sm"
-                variant="info"
+                class="ext-tag"
                 :title="t('settings.plugins.managedReadonly')"
               >
                 {{ t('settings.plugins.managed') }}
-              </Badge>
+              </span>
               <span v-if="version && !flat" class="plugin-row__version">{{ version }}</span>
             </span>
             <span
