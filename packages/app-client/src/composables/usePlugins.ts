@@ -1017,6 +1017,10 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
         { fullRefresh: false },
       );
     },
+    reloadPlugins: async () => {
+      await getClientApi().reloadPlugins();
+      await refresh(true);
+    },
     busyKey,
   };
 }

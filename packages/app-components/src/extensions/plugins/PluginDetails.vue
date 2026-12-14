@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, Link, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Icon, Link } from '@moonshot-ai/app-ui';
 import {
-  isKimiCuMacCapability,
   isKimiCuPermissionMissing,
   isMembershipCreditPlugin,
   isWebBridgeExtensionDisconnected,
   pluginUsesInstalledCapabilities,
-  readKimiCuPermissions,
   usePlugins,
   useMcpAuthorization,
   type PluginViewModel,
@@ -17,9 +15,10 @@ import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import ExtensionIcon from '../ExtensionIcon.vue';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
+import PluginIssueBanner from './PluginIssueBanner.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
-import { formatPluginVersion } from './pluginPresentation';
+import { formatPluginVersion, pluginErrorDetails } from './pluginPresentation';
 
 const props = withDefaults(defineProps<{
   row: PluginViewModel;
@@ -34,7 +33,7 @@ const emit = defineEmits<{
   requestCuPermissions: [];
 }>();
 const { t, locale } = useI18n();
-const { loadPluginCapabilities } = usePlugins({ locale });
+const { loadPluginCapabilities, reloadPlugins } = usePlugins({ locale });
 
 const originLabel = computed(() => {
   if (props.sourceView === 'installed' && props.row.installedPlugin?.origin === 'custom') {
@@ -63,16 +62,47 @@ const versionLabel = computed(() => {
   const current = installedVersion.value ?? catalogVersion.value;
   return current ? formatPluginVersion(current) : '';
 });
-const showWebBridgeBadge = computed(() => isWebBridgeExtensionDisconnected(props.row));
-const showCuWaitingBadge = computed(() =>
-  props.cuPermissionWaiting &&
-  isKimiCuMacCapability(props.row) &&
-  props.row.installedPlugin?.enabled === true &&
-  !readKimiCuPermissions(props.row).granted,
-);
-const showCuPermissionBadge = computed(() =>
-  !showCuWaitingBadge.value && isKimiCuPermissionMissing(props.row),
-);
+const issue = computed(() => {
+  if (props.row.installedPlugin?.state === 'error') {
+    return {
+      tone: 'danger' as const,
+      title: t('extensions.issueLoadFailedTitle'),
+      hint: t('extensions.issueLoadFailedHint'),
+      actionLabel: t('extensions.reload'),
+      errorText: pluginErrorDetails(props.row) || undefined,
+    };
+  }
+  if (isWebBridgeExtensionDisconnected(props.row)) {
+    return {
+      tone: 'warning' as const,
+      title: t('extensions.webBridgeIssueTitle'),
+      hint: t('extensions.webBridgeIssueHint'),
+      actionLabel: t('extensions.configure'),
+    };
+  }
+  if (isKimiCuPermissionMissing(props.row)) {
+    return {
+      tone: 'warning' as const,
+      title: t('extensions.cuIssueTitle'),
+      hint: t('extensions.cuIssueHint'),
+      actionLabel: t('extensions.configure'),
+      actionBusy: props.cuPermissionWaiting,
+    };
+  }
+  return undefined;
+});
+
+function onIssueAction(): void {
+  if (props.row.installedPlugin?.state === 'error') {
+    void reloadPlugins();
+    return;
+  }
+  if (isWebBridgeExtensionDisconnected(props.row)) {
+    emit('openWebbridgeGuide');
+    return;
+  }
+  emit('requestCuPermissions');
+}
 
 const capabilities = ref<AppPluginCapabilities>();
 const capabilitiesLoading = ref(false);
@@ -172,35 +202,6 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           >
             {{ t('settings.plugins.managed') }}
           </Badge>
-          <button
-            v-if="showWebBridgeBadge"
-            type="button"
-            class="plugin-details__status-badge"
-            @click="emit('openWebbridgeGuide')"
-          >
-            <Badge size="sm" variant="warning">
-              {{ t('settings.plugins.webbridgeDisconnected') }}
-            </Badge>
-          </button>
-          <Badge
-            v-else-if="showCuWaitingBadge"
-            size="sm"
-            variant="warning"
-            class="plugin-details__status-waiting"
-          >
-            <Spinner size="sm" />
-            {{ t('settings.plugins.cuPermissionWaiting') }}
-          </Badge>
-          <button
-            v-else-if="showCuPermissionBadge"
-            type="button"
-            class="plugin-details__status-badge"
-            @click="emit('requestCuPermissions')"
-          >
-            <Badge size="sm" variant="warning">
-              {{ t('settings.plugins.cuPermissionMissing') }}
-            </Badge>
-          </button>
         </div>
         <p v-if="row.shortDescription" class="plugin-details__tagline">{{ row.shortDescription }}</p>
         <p v-if="row.capability?.supported === false" class="plugin-details__unsupported">
@@ -209,6 +210,17 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
       </div>
       <PluginActions :row="row" hide-details @installed="emit('installed', $event)" />
     </div>
+
+    <PluginIssueBanner
+      v-if="issue"
+      :tone="issue.tone"
+      :title="issue.title"
+      :hint="issue.hint"
+      :action-label="issue.actionLabel"
+      :action-busy="issue.actionBusy"
+      :error-text="issue.errorText"
+      @action="onIssueAction"
+    />
 
     <PluginStatus :row="row" hide-unsupported />
 
@@ -309,28 +321,6 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 
 .plugin-details__version {
   font-variant-numeric: tabular-nums;
-}
-
-.plugin-details__status-badge {
-  display: inline-flex;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-full);
-  background: transparent;
-  cursor: pointer;
-}
-
-.plugin-details__status-badge:hover :deep(.ui-badge) {
-  border-color: var(--color-warning);
-}
-
-.plugin-details__status-badge:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring);
-}
-
-.plugin-details__status-waiting {
-  gap: var(--space-1);
 }
 
 .plugin-details__tagline {

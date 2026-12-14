@@ -445,6 +445,36 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((await call<{ plugins: unknown[] }>('GET', '/api/v1/plugins')).body.data.plugins).toEqual([]);
   });
 
+  it('exposes error diagnostics in the plugin list when an installed plugin manifest breaks', async () => {
+    const source = await makePluginDir('demo-plugin', '1.0.0');
+    expect((await call('POST', '/api/v1/plugins', { source })).body.code).toBe(0);
+
+    const installedManifest = join(home!, 'plugins', 'managed', 'demo-plugin', 'kimi.plugin.json');
+    const originalManifest = await readFile(installedManifest, 'utf8');
+    await writeFile(installedManifest, '{ invalid json', 'utf8');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+
+    const list = await call<{
+      plugins: Array<{
+        id: string;
+        state: string;
+        has_errors: boolean;
+        diagnostics?: Array<{ severity: string; message: string }>;
+      }>;
+    }>('GET', '/api/v1/plugins');
+    const broken = list.body.data.plugins.find((plugin) => plugin.id === 'demo-plugin');
+    expect(broken).toMatchObject({ state: 'error', has_errors: true });
+    expect(broken?.diagnostics?.[0]?.severity).toBe('error');
+    expect(broken?.diagnostics?.[0]?.message).toContain('Failed to parse');
+
+    await writeFile(installedManifest, originalManifest, 'utf8');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+    const recovered = await call<{ plugins: Array<{ id: string; state: string }> }>('GET', '/api/v1/plugins');
+    expect(recovered.body.data.plugins.find((plugin) => plugin.id === 'demo-plugin')?.state).toBe('ok');
+
+    expect((await call('POST', '/api/v1/plugins/demo-plugin:remove')).body.code).toBe(0);
+  });
+
   it('returns installed and marketplace capability details without installing', async () => {
     type CapabilityDetails = {
       skills: Array<{ name: string; display_name?: string; description?: string }>;

@@ -17,6 +17,7 @@ export interface PluginRowAttention {
   busy?: boolean;
   authorizationUrl?: string;
   authorized?: boolean;
+  openDetails?: boolean;
   run?: () => void;
   cancel?: () => void;
 }
@@ -106,7 +107,16 @@ export function usePluginRowStates(
 
   function attentionFor(row: PluginViewModel): PluginRowAttention | undefined {
     const plugin = row.installedPlugin;
-    if (plugin === undefined || !plugin.enabled || plugin.managed) return undefined;
+    if (plugin === undefined) return undefined;
+    if (plugin.state === 'error') {
+      return {
+        text: t('extensions.pluginUnavailable'),
+        tone: 'danger',
+        actionLabel: t('extensions.viewReason'),
+        openDetails: true,
+      };
+    }
+    if (!plugin.enabled || plugin.managed) return undefined;
     const entries = authEntriesFor(row);
     const auth = entries.map(([, value]) => value);
     const pending = entries.find(([, item]) => item.phase === 'waiting' || item.phase === 'starting');

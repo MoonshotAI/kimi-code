@@ -14,3 +14,14 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+
+.ext-error-line {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

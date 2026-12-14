@@ -8,6 +8,7 @@ import type {
   McpAuthorizationViewState,
 } from '@moonshot-ai/app-client/composables';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
+import '../extensionsRow.css';
 
 type McpServer = AppPluginCapabilities['mcpServers'][number];
 
@@ -165,7 +166,7 @@ function confirmReset(): void {
               <div v-else class="plugin-capabilities__detail">
                 <span
                   v-if="authState(server)?.status === 'oauth-authorized'"
-                  class="plugin-capabilities__auth-badge"
+                  class="ext-tag"
                 >
                   {{ t('extensions.authorized') }}
                 </span>
@@ -348,17 +349,6 @@ function confirmReset(): void {
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
-}
-
-.plugin-capabilities__auth-badge {
-  flex: none;
-  padding: 1px 4px;
-  border-radius: var(--radius-xs);
-  background: var(--color-fill-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  white-space: nowrap;
 }
 
 button.plugin-capabilities__auth-button {

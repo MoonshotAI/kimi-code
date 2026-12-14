@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, EmptyState, Icon } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import ExtensionSearchEmpty from '../ExtensionSearchEmpty.vue';
+import PluginIssuesCard from './PluginIssuesCard.vue';
 import PluginSectionList from './PluginSectionList.vue';
 import { matchesPluginSearch } from './pluginPresentation';
 import type { PluginRowAttention } from './usePluginRowStates';
@@ -33,10 +34,16 @@ const sections = computed(() => [
 ]);
 const hasVisibleRows = computed(() => sections.value.some((section) => section.rows.length > 0));
 const searching = computed(() => props.search.trim() !== '');
+const failedRows = computed(() => installedRows.value.filter((row) => row.installedPlugin?.state === 'error'));
 </script>
 
 <template>
   <div class="pp-view">
+    <PluginIssuesCard
+      v-if="!searching && failedRows.length > 0"
+      :rows="failedRows"
+      @select="emit('details', $event)"
+    />
     <PluginSectionList
       v-if="installedRows.length > 0"
       :sections="sections"

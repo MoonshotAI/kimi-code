@@ -767,6 +767,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     hookCount: wire.hook_count,
     commandCount: wire.command_count,
     hasErrors: wire.has_errors,
+    diagnostics: wire.diagnostics,
     managed: wire.managed,
     source: wire.source,
     originalSource: wire.original_source,

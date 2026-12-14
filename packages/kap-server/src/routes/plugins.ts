@@ -110,6 +110,10 @@ function toPluginSummaryWire(summary: PluginSummary): PluginSummaryWire {
     hook_count: summary.hookCount,
     command_count: summary.commandCount,
     has_errors: summary.hasErrors,
+    diagnostics: summary.diagnostics?.map((diagnostic) => ({
+      severity: diagnostic.severity,
+      message: diagnostic.message,
+    })),
     managed: summary.managed,
     source: summary.source,
     origin: summary.origin,
@@ -438,6 +442,31 @@ export function registerPluginsRoutes(
     installRoute.path,
     installRoute.options,
     installRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const reloadRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins:reload',
+      success: { data: z.object({ ok: z.literal(true) }) },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {} },
+      description: 'Reload installed plugins from disk',
+      tags: ['plugins'],
+      operationId: 'reloadPlugins',
+    },
+    async (req, reply) => {
+      try {
+        await core.accessor.get(IPluginService).reloadPlugins();
+        reply.send(okEnvelope({ ok: true as const }, req.id));
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.post(
+    reloadRoute.path,
+    reloadRoute.options,
+    reloadRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
   const actionRoute = defineRoute(

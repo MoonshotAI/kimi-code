@@ -1295,6 +1295,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     );
   }
 
+  async reloadPlugins(): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>('/plugins:reload', {});
+  }
+
   async getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]> {
     const data = await this.http.get<WireMcpAuthStatus[]>('/mcp/auth-statuses', {
       verify: 'false',

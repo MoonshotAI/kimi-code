@@ -28,6 +28,14 @@ const emit = defineEmits<{
   details: [row: PluginViewModel];
   installed: [row: PluginViewModel];
 }>();
+
+function onRowAction(row: PluginViewModel, attention?: PluginRowAttention): void {
+  if (attention?.openDetails) {
+    emit('details', row);
+    return;
+  }
+  attention?.run?.();
+}
 </script>
 
 <template>
@@ -79,7 +87,7 @@ const emit = defineEmits<{
         :show-cancel="attentionFor?.(row)?.cancel !== undefined"
         @details="emit('details', row)"
         @installed="emit('installed', row)"
-        @action="attentionFor?.(row)?.run?.()"
+        @action="onRowAction(row, attentionFor?.(row))"
         @cancel-action="attentionFor?.(row)?.cancel?.()"
       />
     </div>

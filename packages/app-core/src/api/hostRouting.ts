@@ -85,6 +85,7 @@ const ROUTES = {
   installPlugin: 'local',
   setPluginEnabled: 'local',
   removePlugin: 'local',
+  reloadPlugins: 'local',
   getMcpAuthStatuses: 'local',
   inspectMcpAuthStatuses: 'local',
   beginMcpAuth: 'local',

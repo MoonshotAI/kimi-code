@@ -163,6 +163,7 @@
     {"id": "K163", "feature": "校验粘贴的 MCP JSON 并返回带错误码的问题", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:parse"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
     {"id": "K164", "feature": "保存前测试一条未保存的 MCP 配置，可随请求断开取消", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:test"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
     {"id": "K165", "feature": "新建或编辑全局、项目 MCP 配置条目并按原样落盘", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:save"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
-    {"id": "K166", "feature": "在定义 MCP 服务的配置文件里启用或停用它", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:set-enabled"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]}
+    {"id": "K166", "feature": "在定义 MCP 服务的配置文件里启用或停用它", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:set-enabled"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
+    {"id": "K167", "feature": "从磁盘重新加载已安装插件", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins{reload}"], "tests": ["packages/kap-server/test/plugins.test.ts"]}
   ]
 }

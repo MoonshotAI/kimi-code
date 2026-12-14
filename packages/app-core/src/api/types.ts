@@ -1231,6 +1231,11 @@ export type AppPluginSource = 'local-path' | 'zip-url' | 'github';
 
 export type AppPluginOrigin = 'marketplace' | 'custom' | 'unknown';
 
+export interface AppPluginDiagnostic {
+  severity: 'error' | 'warn' | 'info';
+  message: string;
+}
+
 export interface AppPluginSummary {
   id: string;
   displayName: string;
@@ -1246,6 +1251,7 @@ export interface AppPluginSummary {
   hookCount: number;
   commandCount: number;
   hasErrors: boolean;
+  diagnostics?: readonly AppPluginDiagnostic[];
   managed?: boolean;
   source: AppPluginSource;
   originalSource?: string;
@@ -1610,6 +1616,7 @@ export interface KimiWebApi {
   installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
+  reloadPlugins(): Promise<{ ok: true }>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;

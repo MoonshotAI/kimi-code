@@ -1,6 +1,46 @@
 {
   "components": {
     "schemas": {
+      "DeleteHostsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "ok": {
+                "enum": [
+                  true
+                ],
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "ok"
+            ],
+            "type": "object"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "DeleteProvidersResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -3165,6 +3205,30 @@
         ],
         "type": "object"
       },
+      "GetPluginsResponseOkDiagnostics": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warn",
+                "info"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "severity",
+            "message"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "GetPluginsResponseOkGithub": {
         "additionalProperties": false,
         "properties": {
@@ -3306,6 +3370,9 @@
           },
           "description": {
             "type": "string"
+          },
+          "diagnostics": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkDiagnostics"
           },
           "display_name": {
             "type": "string"
@@ -4639,7 +4706,7 @@
       "PatchRemoteControlDevicesResponse": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/PutHostsResponseOk"
+            "$ref": "#/components/schemas/DeleteHostsResponse"
           },
           {
             "$ref": "#/components/schemas/ErrorValidationFailed"
@@ -6690,45 +6757,15 @@
         ],
         "type": "object"
       },
-      "PutHostsResponseOk": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "enum": [
-              0
-            ],
-            "type": "number"
+      "PutHostsResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DeleteHostsResponse"
           },
-          "data": {
-            "additionalProperties": false,
-            "properties": {
-              "ok": {
-                "enum": [
-                  true
-                ],
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "ok"
-            ],
-            "type": "object"
-          },
-          "details": {},
-          "msg": {
-            "type": "string"
-          },
-          "request_id": {
-            "type": "string"
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
           }
-        },
-        "required": [
-          "code",
-          "msg",
-          "data",
-          "request_id"
-        ],
-        "type": "object"
+        ]
       },
       "PutMcpServersResponse": {
         "oneOf": [
@@ -9102,7 +9139,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PutHostsResponseOk"
+                  "$ref": "#/components/schemas/DeleteHostsResponse"
                 }
               }
             },
@@ -9141,14 +9178,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/PutHostsResponseOk"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailed"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/PutHostsResponse"
                 }
               }
             },
@@ -13656,28 +13686,7 @@
                               "type": "string"
                             },
                             "diagnostics": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "message": {
-                                    "type": "string"
-                                  },
-                                  "severity": {
-                                    "enum": [
-                                      "error",
-                                      "warn",
-                                      "info"
-                                    ],
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "severity",
-                                  "message"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
+                              "$ref": "#/components/schemas/GetPluginsResponseOkDiagnostics"
                             },
                             "display_name": {
                               "type": "string"
@@ -13784,13 +13793,13 @@
                             "hook_count",
                             "command_count",
                             "has_errors",
+                            "diagnostics",
                             "source",
                             "origin",
                             "installed_at",
                             "root",
                             "skills",
-                            "mcp_servers",
-                            "diagnostics"
+                            "mcp_servers"
                           ],
                           "type": "object"
                         },
@@ -13845,7 +13854,7 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/PutHostsResponseOk"
+                      "$ref": "#/components/schemas/DeleteHostsResponse"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"
@@ -13854,6 +13863,37 @@
                       "$ref": "#/components/schemas/ErrorPluginNotFound"
                     }
                   ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins{reload}": {
+      "post": {
+        "description": "Reload installed plugins from disk",
+        "operationId": "reloadPlugins",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reload",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutHostsResponse"
                 }
               }
             },

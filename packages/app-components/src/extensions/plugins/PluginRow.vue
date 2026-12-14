@@ -82,7 +82,7 @@ function openAuthorizationUrl(): void {
               v-else-if="description || authorized"
               class="plugin-row__description"
             >
-              <span v-if="authorized" class="plugin-row__auth-badge">{{ t('extensions.authorized') }}</span>
+              <span v-if="authorized" class="ext-tag">{{ t('extensions.authorized') }}</span>
               <span v-if="description" class="plugin-row__ellipsis">{{ description }}</span>
             </span>
           </span>
@@ -201,17 +201,6 @@ function openAuthorizationUrl(): void {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   line-height: 18px;
-}
-
-.plugin-row__auth-badge {
-  flex: none;
-  padding: 0 4px;
-  border-radius: var(--radius-xs);
-  background: var(--color-fill-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  white-space: nowrap;
 }
 
 .plugin-row__ellipsis {

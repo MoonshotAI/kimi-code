@@ -25,6 +25,9 @@ export const pluginSummarySchema = z.object({
   hook_count: z.number(),
   command_count: z.number(),
   has_errors: z.boolean(),
+  diagnostics: z.array(
+    z.object({ severity: z.enum(['error', 'warn', 'info']), message: z.string() }),
+  ).optional(),
   managed: z.boolean().optional(),
   source: z.enum(['local-path', 'zip-url', 'github']),
   origin: z.enum(['marketplace', 'custom', 'unknown']),

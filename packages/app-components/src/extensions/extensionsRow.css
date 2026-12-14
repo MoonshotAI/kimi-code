@@ -20,3 +20,14 @@
 .ext-row-hover > * {
   position: relative;
 }
+
+.ext-tag {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}

@@ -242,6 +242,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
       state.rowErrors = {};
     }),
     refresh: vi.fn(async () => {}),
+    reloadPlugins: vi.fn(async () => {}),
     refreshCapability: vi.fn(async (id: string) => state.capabilities.find((item) => item.id === id)),
     requestCapabilityPermissions: vi.fn(async (id: string) => ({
       failed: false as const,
@@ -1043,6 +1044,57 @@ describe('ExtensionsView', () => {
     expect(installedRow.textContent).not.toContain('1 MCP');
   });
 
+  it('surfaces broken plugins in an expandable issues card, row status, and detail issue banner', async () => {
+    rowData.push(
+      row('broken-scripts', {
+        installedPlugin: installed('broken-scripts', 'custom', {
+          displayName: 'broken-scripts',
+          state: 'error',
+          hasErrors: true,
+          diagnostics: [{ severity: 'error', message: '"skills" path must start with "./"' }],
+        }),
+        official: false,
+        displayName: 'broken-scripts',
+      }),
+      row('vercel', {
+        installedPlugin: installed('vercel', 'marketplace', { displayName: 'Vercel' }),
+        displayName: 'Vercel',
+        shortDescription: 'Deploy applications',
+      }),
+    );
+    await mountPanel('zh');
+    clickButton('已安装');
+    await settle();
+
+    const cardHead = host.querySelector<HTMLButtonElement>('.plugin-issues-card__head')!;
+    expect(cardHead.textContent).toContain('1 个插件加载失败');
+    expect(host.querySelector('.plugin-issues-card__list')).toBeNull();
+
+    const brokenRow = host.querySelector<HTMLElement>('[data-plugin-row="broken-scripts"]')!.closest('.plugin-row')!;
+    expect(brokenRow.querySelector('.plugin-row__status-line')?.textContent).toBe('暂不可用');
+    expect(brokenRow.querySelector<HTMLButtonElement>('.plugin-row__trailing button')?.textContent).toBe('查看原因');
+
+    cardHead.click();
+    await settle();
+    expect(host.querySelector('.ext-error-line')?.textContent).toBe('"skills" path must start with "./"');
+    [...host.querySelectorAll<HTMLButtonElement>('.plugin-issues-card__item button')]
+      .find((button) => button.textContent?.trim() === '查看')!
+      .click();
+    await settle();
+
+    expect(host.querySelector('.plugin-issue__title')?.textContent).toBe('插件加载失败');
+    expect(host.querySelector('.ext-error-raw')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.plugin-issue__toggle')!.click();
+    await settle();
+    expect(host.querySelector('.ext-error-raw')?.textContent).toBe('"skills" path must start with "./"');
+
+    [...host.querySelectorAll<HTMLButtonElement>('.plugin-issue__head button')]
+      .find((button) => button.textContent?.trim() === '重新加载')!
+      .click();
+    await settle();
+    expect(plugins.reloadPlugins).toHaveBeenCalledOnce();
+  });
+
   it('shows marketplace and custom groups without an other section', async () => {
     rowData.push(
       row('custom', { installedPlugin: installed('custom', 'custom'), displayName: 'Custom' }),
@@ -1707,8 +1759,8 @@ describe('ExtensionsView', () => {
 
     clickButton('Kimi Browser Extension');
     await settle();
-    const badge = host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!;
-    expect(badge.textContent).toContain('Extension not connected');
+    const badge = host.querySelector<HTMLButtonElement>('.plugin-issue__head button')!;
+    expect(badge.textContent).toContain('Set up');
 
     badge.click();
     await settle();
@@ -2320,7 +2372,7 @@ describe('ExtensionsView', () => {
     };
     await nextTick();
     expect(details.querySelector('.plugin-capabilities__identity')?.textContent).not.toContain('Authorized');
-    expect(details.querySelector('.plugin-capabilities__auth-badge')?.textContent).toBe('Authorized');
+    expect(details.querySelector('.ext-tag')?.textContent).toBe('Authorized');
     expect(details.textContent).not.toContain('OAuth completed. MCP connected.');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.querySelectorAll('.plugin-capabilities__actions button')).toHaveLength(1);
@@ -2731,8 +2783,8 @@ describe('ExtensionsView', () => {
 
     const details = host.querySelector('.plugin-details')!;
     expect(details.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('v1.11.3 → v1.11.4');
-    const badge = details.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!;
-    expect(badge.textContent).toContain('Extension not connected');
+    const badge = details.querySelector<HTMLButtonElement>('.plugin-issue__head button')!;
+    expect(badge.textContent).toContain('Set up');
 
     details.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
     await flushAsync();
@@ -2762,7 +2814,7 @@ describe('ExtensionsView', () => {
 
     expect(plugins.refreshCapability).toHaveBeenCalledWith('kimi-webbridge');
     expect(guideDialog()).toBeNull();
-    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+    expect(host.querySelector('.plugin-issue')).toBeNull();
     expect(host.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('v1.11.3 → v1.11.4');
     expect(fakes.track).toHaveBeenCalledWith('webbridge_guide_click', {
       plugin_id: 'kimi-webbridge',
@@ -2804,12 +2856,12 @@ describe('ExtensionsView', () => {
     await mountPanel();
     clickButton('Kimi Browser Extension');
     await settle();
-    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+    expect(host.querySelector('.plugin-issue')).toBeNull();
 
     rowData[0]!.capability!.steps[0] = { id: 'daemon', state: 'ok' };
     rowData[0]!.capability!.install = { running: true, step: 'daemon' };
     await settle();
-    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+    expect(host.querySelector('.plugin-issue')).toBeNull();
   });
 
   it('shows the macOS CU permission badge, enters waiting state on click, and clears after permissions are granted', async () => {
@@ -2848,13 +2900,13 @@ describe('ExtensionsView', () => {
       clickButton('Kimi Computer Use');
       await settle();
 
-      const badge = host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!;
-      expect(badge.textContent).toContain('Permissions not enabled');
+      const badge = host.querySelector<HTMLButtonElement>('.plugin-issue__head button')!;
+      expect(badge.textContent).toContain('Set up');
       badge.click();
       await flushAsync();
 
       expect(plugins.requestCapabilityPermissions).toHaveBeenCalledWith('kimi-cu');
-      expect(host.querySelector('.plugin-details__status-waiting')?.textContent).toContain('Waiting for permissions…');
+      expect(host.querySelector('.plugin-issue .ui-spinner')).not.toBeNull();
       expect(fakes.track).toHaveBeenCalledWith('cu_permission_click', {
         plugin_id: 'kimi-cu',
         entry: 'detail',
@@ -2879,8 +2931,8 @@ describe('ExtensionsView', () => {
       await flushAsync();
 
       expect(plugins.refreshCapability).toHaveBeenCalledWith('kimi-cu');
-      expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
-      expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+      expect(host.querySelector('.plugin-issue .ui-spinner')).toBeNull();
+      expect(host.querySelector('.plugin-issue')).toBeNull();
       expect(fakes.track).toHaveBeenCalledWith('cu_permission_result', {
         plugin_id: 'kimi-cu',
         accessibility_granted: true,
@@ -2924,11 +2976,11 @@ describe('ExtensionsView', () => {
     await settle();
     const heroBefore = host.querySelector('.plugin-details__hero')!.textContent;
 
-    host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!.click();
+    host.querySelector<HTMLButtonElement>('.plugin-issue__head button')!.click();
     await flushAsync();
 
-    expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
-    expect(host.querySelector('.plugin-details__status-badge')?.textContent).toContain('Permissions not enabled');
+    expect(host.querySelector('.plugin-issue .ui-spinner')).toBeNull();
+    expect(host.querySelector('.plugin-issue')?.textContent).toContain('Set up');
     expect(host.querySelector('.plugin-details__hero')!.textContent).toBe(heroBefore);
     expect(host.querySelector('.plugin-status__error')).toBeNull();
     expect(host.querySelector('.plugin-status')).toBeNull();
@@ -2975,7 +3027,7 @@ describe('ExtensionsView', () => {
     clickButton('Kimi Computer Use');
     await settle();
 
-    host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!.click();
+    host.querySelector<HTMLButtonElement>('.plugin-issue__head button')!.click();
     await flushAsync();
 
     expect(host.querySelector('.plugin-status')).toBeNull();
@@ -3022,15 +3074,15 @@ describe('ExtensionsView', () => {
       clickButton('Kimi Computer Use');
       await settle();
 
-      host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!.click();
+      host.querySelector<HTMLButtonElement>('.plugin-issue__head button')!.click();
       await flushAsync();
-      expect(host.querySelector('.plugin-details__status-waiting')?.textContent).toContain('Waiting for permissions…');
+      expect(host.querySelector('.plugin-issue .ui-spinner')).not.toBeNull();
 
       await vi.advanceTimersByTimeAsync(241_000);
       await flushAsync();
 
-      expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
-      expect(host.querySelector('.plugin-details__status-badge')?.textContent).toContain('Permissions not enabled');
+      expect(host.querySelector('.plugin-issue .ui-spinner')).toBeNull();
+      expect(host.querySelector('.plugin-issue')?.textContent).toContain('Set up');
       expect(host.querySelector('.plugin-status__error')).toBeNull();
       expect(fakes.toast).not.toHaveBeenCalled();
       expect(fakes.track).toHaveBeenCalledWith('cu_permission_result', {
@@ -3098,11 +3150,11 @@ describe('ExtensionsView', () => {
       clickButton('Kimi Computer Use');
       await settle();
 
-      host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!.click();
+      host.querySelector<HTMLButtonElement>('.plugin-issue__head button')!.click();
       await vi.advanceTimersByTimeAsync(30_000);
       await flushAsync();
 
-      expect(host.querySelector('.plugin-details__status-waiting')?.textContent).toContain('Waiting for permissions…');
+      expect(host.querySelector('.plugin-issue .ui-spinner')).not.toBeNull();
       expect(host.querySelector('.plugin-status__error')).toBeNull();
       expect(fakes.toast).not.toHaveBeenCalled();
 
@@ -3110,8 +3162,8 @@ describe('ExtensionsView', () => {
       await vi.advanceTimersByTimeAsync(2_000);
       await flushAsync();
 
-      expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
-      expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+      expect(host.querySelector('.plugin-issue .ui-spinner')).toBeNull();
+      expect(host.querySelector('.plugin-issue')).toBeNull();
       expect(host.querySelector('.plugin-status__error')).toBeNull();
       expect(fakes.toast).not.toHaveBeenCalled();
       expect(fakes.track).toHaveBeenCalledWith('cu_permission_result', {
@@ -3146,7 +3198,7 @@ describe('ExtensionsView', () => {
     await mountPanel();
     clickButton('Kimi Computer Use');
     await settle();
-    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+    expect(host.querySelector('.plugin-issue')).toBeNull();
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
 
@@ -3180,8 +3232,8 @@ describe('ExtensionsView', () => {
     await settle();
     clickButton('Kimi Computer Use');
     await settle();
-    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
-    expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
+    expect(host.querySelector('.plugin-issue')).toBeNull();
+    expect(host.querySelector('.plugin-issue .ui-spinner')).toBeNull();
   });
 
   it('does not fetch the marketplace while inactive and loads on first activation', async () => {
@@ -3266,7 +3318,7 @@ describe('ExtensionsView', () => {
     authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
     await settle();
     expect(host.querySelector('.plugin-row__status-line')).toBeNull();
-    expect(host.querySelector('.plugin-row__auth-badge')?.textContent).toBe('已授权');
+    expect(host.querySelector('.ext-tag')?.textContent).toBe('已授权');
     expect(host.querySelector('.plugin-row__description')?.textContent).toContain('GitHub tools');
     expect(fakes.track).toHaveBeenCalledWith('extensions_auth_result', {
       origin: 'marketplace',

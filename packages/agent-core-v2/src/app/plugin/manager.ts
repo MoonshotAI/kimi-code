@@ -1092,6 +1092,7 @@ function recordToSummary(record: PluginRecord): PluginSummary {
     hookCount: record.manifest?.hooks?.length ?? 0,
     commandCount: record.manifest?.commands?.length ?? 0,
     hasErrors: record.diagnostics.some((d) => d.severity === 'error'),
+    diagnostics: record.diagnostics,
     source: record.source,
     origin: record.origin,
     catalogId: record.catalogId,
