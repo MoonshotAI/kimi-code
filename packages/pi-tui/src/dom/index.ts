@@ -12,4 +12,5 @@ export {
 	type TextBlockStyle,
 	type UserSelect,
 } from "./element.ts";
+export { setLegacyUserSelect } from "./legacy-bridge.ts";
 export { Span, TextBlock } from "./text.ts";

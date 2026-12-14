@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm";
 import { ScrollView as LegacyScrollView, type ScrollViewOptions } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
-import { Box, type BoxStyle, type Element } from "../src/dom/element.ts";
+import { Box, type BoxStyle, type Element, type UserSelect } from "../src/dom/element.ts";
+import { setLegacyUserSelect } from "../src/dom/legacy-bridge.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component } from "../src/tui.ts";
@@ -183,8 +184,13 @@ class Screen {
 	}
 }
 
-async function showScrollView(screen: Screen, options: ScrollViewOptions): Promise<LegacyScrollView> {
+async function showScrollView(
+	screen: Screen,
+	options: ScrollViewOptions,
+	userSelect?: UserSelect,
+): Promise<LegacyScrollView> {
 	const view = new LegacyScrollView(mounted(box({}, ...lineTexts(1, 20).map((text) => block(text)))), options);
+	if (userSelect !== undefined) setLegacyUserSelect(view, userSelect);
 	screen.tui.host.setLayoutRoot(
 		new VStack([
 			{ component: mounted(box({}, block("question"))), shrink: 0 },
@@ -783,7 +789,7 @@ describe("TuiDomScreen text selection", () => {
 	it("keeps a drag past a scroll view set to contain on the rows that show, and scrolls to extend it", async () => {
 		const screen = new Screen(20, 10);
 		try {
-			const view = await showScrollView(screen, { follow: "end", userSelect: "contain" });
+			const view = await showScrollView(screen, { follow: "end" }, "contain");
 			assert.deepStrictEqual(screen.tui.screen(), ["question", ...lineTexts(13, 20), "footer"]);
 			assert.strictEqual(await screen.select([2, 2], [2, 0]), "ne 13\nlin");
 			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "ne 13", "lin"]);

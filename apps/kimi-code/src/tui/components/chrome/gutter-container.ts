@@ -255,7 +255,7 @@ export class UserSelectGutter extends GutterContainer implements DomComponent {
   constructor(
     leftPad: number,
     rightPad: number,
-    private readonly userSelect: UserSelect | 'contain',
+    private readonly userSelect: UserSelect,
   ) {
     super(leftPad, rightPad);
   }

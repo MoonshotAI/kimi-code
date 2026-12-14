@@ -7,6 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
@@ -24,7 +25,6 @@ export interface OverflowScrollViewOptions {
   readonly follow?: 'none' | 'end';
   readonly onScroll?: (scrollTop: number) => void;
   readonly onLayout?: () => void;
-  readonly userSelect?: 'contain';
 }
 
 export class OverflowScrollView extends ScrollView {
@@ -38,7 +38,6 @@ export class OverflowScrollView extends ScrollView {
       overscroll: 'contain',
       scrollbar: 'always',
       onScroll: options.onScroll,
-      userSelect: options.userSelect,
     });
     this.onLayout = options.onLayout;
   }
@@ -140,7 +139,6 @@ export abstract class DockSection extends VStack {
     }
     this.bodyScroll = new OverflowScrollView(padded(view('body')), {
       follow: layout.follow,
-      userSelect: 'contain',
       onScroll: () => {
         this.onBodyScrolled();
       },
@@ -151,6 +149,7 @@ export abstract class DockSection extends VStack {
         this.scrollRangeIntoView(range.start, range.end);
       },
     });
+    setLegacyUserSelect(this.bodyScroll, 'contain');
     this.addChild(padded(view('head')), { shrink: 0 });
     this.addChild(this.bodyScroll, { shrink: 1, minSize: 0, maxSize: layout.maxBodyRows });
     this.addChild(padded(view('foot')), { shrink: 0 });

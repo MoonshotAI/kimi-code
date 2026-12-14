@@ -1,5 +1,8 @@
+import type { Box as LegacyBox } from "../components/box.ts";
+import type { HStack } from "../components/h-stack.ts";
 import type { ScrollView as LegacyScrollView } from "../components/scroll-view.ts";
 import { type StackSizing, visibleStackEntries } from "../components/stack.ts";
+import type { VStack } from "../components/v-stack.ts";
 import {
 	imageLinesOf,
 	type LayoutBox,
@@ -45,6 +48,7 @@ import {
 	type Rect,
 	type ScrollHooks,
 	ScrollView,
+	type UserSelect,
 } from "./element.ts";
 import { contentFrame, intersect, layoutDocument, screenRect } from "./layout.ts";
 
@@ -440,6 +444,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		}
 		node.children.length = 0;
 		node.element[layoutSymbol].hidden = false;
+		node.element[layoutSymbol].style.userSelect = legacyUserSelect.get(component);
 		switch (node.kind) {
 			case "leaf":
 				break;
@@ -466,7 +471,6 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		style.paddingRight = insets.right;
 		style.paddingBottom = insets.bottom;
 		style.paddingLeft = insets.left;
-		style.userSelect = legacy.userSelect;
 		const sizedChild = placement.definite && legacy.children.length === 1;
 		element.measureMode = placement.measureMode;
 		element.flow = !sizedChild;
@@ -515,7 +519,6 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		const element = node.element as LegacyScrollElement;
 		element.measureMode = placement.measureMode;
 		element.content = legacy.component;
-		element[layoutSymbol].style.userSelect = legacy.userSelect;
 		node.children.push(
 			this.project(legacy.component, {
 				definite: false,
@@ -547,4 +550,17 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		if (kind === "scroll") return new LegacyScrollElement(this, component, legacy as ScrollLayoutNode);
 		return new LegacyBoxElement(this, component);
 	}
+}
+
+type LegacyContainer = LegacyBox | LegacyScrollView | VStack | HStack;
+
+const legacyUserSelect = new WeakMap<Component, UserSelect>();
+
+/**
+ * Sets the userSelect style the DOM host gives the box it projects a legacy container (Box, ScrollView, VStack or
+ * HStack) onto. TuiAltScreen ignores it.
+ */
+export function setLegacyUserSelect(component: LegacyContainer, userSelect: UserSelect | undefined): void {
+	if (userSelect === undefined) legacyUserSelect.delete(component);
+	else legacyUserSelect.set(component, userSelect);
 }

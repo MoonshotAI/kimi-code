@@ -11,6 +11,7 @@ import {
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
+import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import {
   createInteractiveChildView,
@@ -58,8 +59,8 @@ export class ScrollFrameBox extends Box {
       borderColor: options.borderColor,
       title: options.title,
       ...(paddingLeft > 0 ? { padding: { left: paddingLeft } } : {}),
-      userSelect: 'contain',
     });
+    setLegacyUserSelect(this, 'contain');
     this.leftInset = 1 + paddingLeft;
     this.onPointerEnter = options.onPointerEnter;
     this.addChild(scrollView);

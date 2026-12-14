@@ -37,7 +37,6 @@ export interface ScrollLayoutNode {
 	type: "scroll";
 	component: Component;
 	state: ScrollLayoutState;
-	userSelect?: "contain";
 }
 
 export interface BoxLayoutInsets {
@@ -60,7 +59,6 @@ export interface BoxLayoutNode {
 	insets: BoxLayoutInsets;
 	skipLayoutMouseDispatch: boolean;
 	paintFrame(rect: BoxLayoutRect, clip: BoxLayoutRect, screen: string[], totalWidth: number): void;
-	userSelect?: "contain";
 }
 
 export type LayoutNode = StackLayoutNode | ScrollLayoutNode | BoxLayoutNode;

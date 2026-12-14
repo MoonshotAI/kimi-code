@@ -1,5 +1,5 @@
 import { ScrollView, VStack, type Component, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, DOM_ELEMENT, type DomComponent, setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { UserSelectGutter } from '#/tui/components/chrome/gutter-container';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
@@ -47,8 +47,8 @@ export class TranscriptView extends VStack {
       primary: true,
       overscroll: 'chain',
       scrollbar: 'auto',
-      userSelect: 'contain',
     });
+    setLegacyUserSelect(this.scrollView, 'contain');
     this.pill = new StickyUserMessageComponent((y) => {
       this.scrollView.scrollTo(y);
     });

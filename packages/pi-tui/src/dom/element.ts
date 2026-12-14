@@ -69,14 +69,17 @@ export interface BoxStyle extends FlexItemStyle {
 	 * one started outside it ends at its edge instead of in it, while one that extends across it includes its content.
 	 * A drag that leaves the box keeps its end on the part of the box that shows.
 	 */
-	userSelect?: UserSelect | "contain";
+	userSelect?: UserSelect;
 }
 
 /**
- * Whether text can be selected. An element without a value takes the closest one set around it, as in CSS, where a
- * box set to "contain" passes on "text".
+ * Whether text can be selected, or whether a box bounds a selection. An element without a value takes the closest one
+ * set around it, as in CSS, where a box set to "contain" passes on "text".
+ *
+ * Unlike CSS, a press or a drag end on "none" text inside selectable text goes to the nearest text, because a terminal
+ * draws markers, fences and borders as text.
  */
-export type UserSelect = "text" | "none";
+export type UserSelect = "text" | "none" | "contain";
 
 /** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
 export interface CharStyle extends TextAttributes {
@@ -85,11 +88,11 @@ export interface CharStyle extends TextAttributes {
 }
 
 export interface TextBlockStyle extends FlexItemStyle, CharStyle {
-	userSelect?: UserSelect;
+	userSelect?: "text" | "none";
 }
 
 export interface SpanStyle extends CharStyle {
-	userSelect?: UserSelect;
+	userSelect?: "text" | "none";
 }
 
 export interface PaintContext {
