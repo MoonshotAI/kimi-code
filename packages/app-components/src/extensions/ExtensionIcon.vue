@@ -26,10 +26,7 @@ const hasImage = computed(() => Boolean(props.src) && !failed.value);
 <template>
   <span
     class="plugin-icon"
-    :class="[
-      `plugin-icon--${size}`,
-      hasImage ? 'plugin-icon--image' : `plugin-icon--${variant}`,
-    ]"
+    :class="[`plugin-icon--${size}`, `plugin-icon--${variant}`]"
   >
     <img
       v-if="hasImage"
@@ -53,11 +50,6 @@ const hasImage = computed(() => Boolean(props.src) && !failed.value);
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
   box-sizing: border-box;
-}
-
-.plugin-icon--image {
-  border-color: var(--color-line);
-  background: var(--color-fill-1);
 }
 
 .plugin-icon--outlined {
