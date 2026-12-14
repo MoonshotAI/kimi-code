@@ -11,6 +11,7 @@ const props = defineProps<{
   open: boolean;
   skill: AppSkillEntry | null;
   projectName?: string;
+  projectFolder?: string;
   pluginDisabled?: boolean;
 }>();
 
@@ -29,7 +30,12 @@ const scopeText = computed(() => {
     return t('extensions.skills.scopePlugin', { name: skill.plugin?.name ?? '' });
   }
   if (skill.scope === 'project') {
-    return t('extensions.skills.scopeProject', { name: props.projectName ?? skill.projectDir ?? '' });
+    const project = props.projectName ?? '';
+    const folder = props.projectFolder ?? '';
+    if (project !== '' && folder !== '' && project !== folder) {
+      return t('extensions.skills.scopeProjectFolder', { project, folder });
+    }
+    return t('extensions.skills.scopeProject', { name: folder || project || skill.projectDir || '' });
   }
   return t('extensions.skills.scopeGlobal');
 });

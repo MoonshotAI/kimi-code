@@ -101,6 +101,7 @@ export default {
     disabled: 'Disabled',
     scopeGlobal: 'Global',
     scopeProject: 'Project · {name}',
+    scopeProjectFolder: 'Project · {project} · {folder}',
     scopePlugin: 'Plugin · {name}',
     scopeBuiltin: 'Built-in',
     enableSkill: 'Enable skill',

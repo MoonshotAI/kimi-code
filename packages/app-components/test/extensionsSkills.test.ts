@@ -236,6 +236,14 @@ describe('ExtensionsView skills tab', () => {
     expect(rowByTitle('project-notes').querySelector('.ext-tag')?.textContent?.trim()).toBe('kimi-code');
     expect(rowByTitle('docs-notes').querySelector('.ext-tag')?.textContent?.trim()).toBe('docs-site');
     expect(rowByTitle('docs-notes').querySelector('.ext-tag')?.getAttribute('title')).toBe('/work/docs-site');
+
+    rowByTitle('docs-notes').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
+    await settle();
+    const dialog = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)!;
+    expect(dialog.textContent).toContain('项目 · KC 项目 1 · docs-site');
+    dialog.querySelector<HTMLButtonElement>('.ui-dialog__close')!.click();
+    await settle();
+
     expect(group('plugin')?.textContent).toContain('acme-helper');
     expect(group('builtin')?.textContent).toContain('write-goal');
   });

@@ -101,6 +101,7 @@ export default {
     disabled: '已停用',
     scopeGlobal: '全局',
     scopeProject: '项目 · {name}',
+    scopeProjectFolder: '项目 · {project} · {folder}',
     scopePlugin: '插件 · {name}',
     scopeBuiltin: '内置',
     enableSkill: '启用技能',

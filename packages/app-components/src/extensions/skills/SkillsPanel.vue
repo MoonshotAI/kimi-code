@@ -175,7 +175,8 @@ defineExpose({ openDetails, rowKey });
   <SkillDetailDialog
     :open="selectedSkill !== null"
     :skill="selectedSkill"
-    :project-name="selectedSkill?.scope === 'project' ? projectLabel(selectedSkill) : undefined"
+    :project-name="selectedSkill?.scope === 'project' ? projectNameOf?.(selectedSkill.projectId) : undefined"
+    :project-folder="selectedSkill?.scope === 'project' ? projectLabel(selectedSkill) : undefined"
     :plugin-disabled="selectedSkill ? pluginDisabled?.(selectedSkill) : false"
     @close="selectedSkill = null"
   />
