@@ -29,15 +29,15 @@ export function select(changed) {
   return { drivers, fixtures, model, native, matched: paths.length };
 }
 
-export function pullRequestFiles(base, root = process.cwd()) {
-  if (!/^[a-f0-9]{40}$/.test(base)) throw new Error('Missing PR base SHA');
+export function pullRequestFiles(head, root = process.cwd()) {
+  if (!/^[a-f0-9]{40}$/.test(head)) throw new Error('Missing PR head SHA');
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  if (git('rev-parse', 'HEAD^1').trim() !== base) throw new Error('Checkout is not the expected PR merge');
-  return git('diff', '--name-only', '--no-renames', '-z', base, 'HEAD').split('\0').filter(Boolean);
+  if (git('rev-parse', '--verify', 'HEAD^2').trim() !== head) throw new Error('Checkout is not the expected PR merge');
+  return git('diff', '--name-only', '--no-renames', '-z', 'HEAD^1', 'HEAD').split('\0').filter(Boolean);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const selected = select(pullRequestFiles(process.env.BASE_SHA));
+  const selected = select(pullRequestFiles(process.env.PR_HEAD_SHA));
   const output = selected ? JSON.stringify(selected) : '';
   const summary = selected
     ? `Matched ${selected.matched} test inputs. Checks: report integrity${['drivers', 'fixtures', 'model', 'native'].filter(group => selected[group]).map(group => `, ${group}`).join('')}.`

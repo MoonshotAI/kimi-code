@@ -38,7 +38,6 @@ await test('reads the full merge diff including removed paths, renames and chang
   writeFileSync(join(cwd, 'old.test.ts'), '');
   git('add', '.');
   git('commit', '-qm', 'baseline');
-  const base = git('rev-parse', 'HEAD');
   git('checkout', '-qb', 'topic');
   git('mv', '测试 case.spec.ts', 'moved.ts');
   git('rm', 'old.test.ts');
@@ -46,9 +45,14 @@ await test('reads the full merge diff including removed paths, renames and chang
   for (let n = 0; n < 310; n++) writeFileSync(join(cwd, `file-${n}.ts`), '');
   git('add', '.');
   git('commit', '-qm', 'product only');
+  const head = git('rev-parse', 'HEAD');
   git('checkout', '-q', 'main');
+  writeFileSync(join(cwd, 'other-pr.test.ts'), 'unrelated base change');
+  git('add', '.');
+  git('commit', '-qm', 'advance the base before creating the merge ref');
   git('merge', '--no-ff', '-qm', 'merge', 'topic');
-  const files = pullRequestFiles(base, cwd);
+  const files = pullRequestFiles(head, cwd);
+  assert.ok(!files.includes('other-pr.test.ts'));
   assert.equal(files.length, 313);
   assert.ok(files.includes('测试 case.spec.ts'));
   assert.equal(select(files).matched, 2);

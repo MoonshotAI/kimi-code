@@ -149,7 +149,7 @@ jobs:
         id: infrastructure
         continue-on-error: true
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           node scripts/test-infra/select.mjs || {
             echo '::warning::Could not determine the test changes. Infrastructure checks were not selected.'
