@@ -38,13 +38,14 @@ const focused = ref(false);
 const { open, menuStyle, place, close } = useAnchoredMenu(menuRef);
 
 const hasQuery = computed(() => props.modelValue.trim() !== '');
-const showMenu = computed(() => open.value && hasQuery.value);
+const hasSuggestions = computed(() => props.suggestions.length > 0);
+const showMenu = computed(() => open.value && hasQuery.value && hasSuggestions.value);
 
 watch(
   () => props.modelValue,
   () => {
     activeIndex.value = -1;
-    if (focused.value && hasQuery.value) void openMenu();
+    if (focused.value && hasQuery.value && hasSuggestions.value) void openMenu();
     else close();
   },
 );
@@ -66,7 +67,7 @@ function onInput(event: Event): void {
 
 function onFocus(): void {
   focused.value = true;
-  if (hasQuery.value) void openMenu();
+  if (hasQuery.value && hasSuggestions.value) void openMenu();
 }
 
 function onBlur(): void {
@@ -198,7 +199,7 @@ watch(showMenu, async (visible) => {
             <span class="ext-search__suggestion-subtitle">{{ item.subtitle }}</span>
           </span>
         </button>
-        <MenuItem v-if="suggestions.length > 0" separator />
+        <MenuItem separator />
         <MenuItem
           :active="activeIndex === suggestions.length"
           @mouseenter="activeIndex = suggestions.length"

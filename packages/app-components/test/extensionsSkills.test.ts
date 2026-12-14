@@ -332,8 +332,12 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     const searchAfterClose = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    searchAfterClose.dispatchEvent(new Event('focus'));
     searchAfterClose.value = 'missing';
     searchAfterClose.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await settle();
+    expect(host.querySelector('.ext-search__menu')).toBeNull();
     searchAfterClose.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await settle();
 

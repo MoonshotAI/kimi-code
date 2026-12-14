@@ -446,6 +446,9 @@ describe('ExtensionsView', () => {
     await settle();
 
     const searchAfterBack = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    await setInput(searchAfterBack, 'missing');
+    expect(host.querySelector('.ext-search__menu')).toBeNull();
+
     await submitSearch(searchAfterBack, 'deploy');
     expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['Vercel']);
 
