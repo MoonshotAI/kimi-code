@@ -101,6 +101,12 @@ export const setMcpEntryEnabledRequestSchema = z.object({
   enabled: z.boolean(),
 });
 
+export const deleteMcpEntryRequestSchema = z.object({
+  target: mcpEditTargetSchema,
+  name: z.string().min(1),
+});
+export type DeleteMcpEntryRequest = z.infer<typeof deleteMcpEntryRequestSchema>;
+
 export const mcpServerConflictDetailsSchema = z.object({
   conflicts: z.array(
     z.object({

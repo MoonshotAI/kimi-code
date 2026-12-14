@@ -57,6 +57,7 @@ const apiMock = {
   listMcpEntries: vi.fn(),
   listSkillEntries: vi.fn(),
   setSkillEntryEnabled: vi.fn(),
+  deleteSkillEntry: vi.fn(),
 };
 
 setKimiClientDeps({ t: (key) => key });
@@ -163,6 +164,7 @@ beforeEach(() => {
   apiMock.setSkillEntryEnabled.mockImplementation(async (path: string, enabled: boolean) =>
     skill({ name: path.includes('project-notes') ? 'project-notes' : 'global-notes', path, enabled }),
   );
+  apiMock.deleteSkillEntry.mockResolvedValue({ ok: true });
 
   host = document.createElement('div');
   document.body.append(host);
@@ -349,7 +351,7 @@ describe('ExtensionsView skills tab', () => {
       return [...row.querySelectorAll<HTMLElement>('.ext-row-menu__menu .ui-menu-item')];
     };
 
-    expect((await openMenu('global-notes')).map((item) => item.textContent?.trim())).toEqual(['查看详情', '复制路径']);
+    expect((await openMenu('global-notes')).map((item) => item.textContent?.trim())).toEqual(['查看详情', '复制路径', '删除']);
     await closeMenu();
 
     expect((await openMenu('write-goal')).map((item) => item.textContent?.trim())).toEqual(['查看详情']);
@@ -439,5 +441,74 @@ describe('ExtensionsView skills tab', () => {
 
     expect(host.textContent).not.toContain('acme-helper');
     expect(host.textContent).not.toContain('插件已停用');
+  });
+
+  it('deletes a custom skill after confirmation and keeps non-custom skills without a delete action', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    rowByTitle('acme-helper').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    expect([...document.body.querySelectorAll<HTMLElement>('.ext-row-menu__menu [role="menuitem"]')].map((item) => item.textContent?.trim())).not.toContain('删除');
+    document.body.click();
+    await settle();
+
+    rowByTitle('global-notes').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    const deleteItem = [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+      .find((item) => item.textContent?.trim() === '删除')!;
+    expect(deleteItem).toBeDefined();
+    deleteItem.click();
+    await settle();
+
+    const confirm = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(confirm.textContent).toContain('删除技能');
+    expect(confirm.textContent).toContain('global-notes');
+
+    [...confirm.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
+    await settle();
+    expect(apiMock.deleteSkillEntry).not.toHaveBeenCalled();
+    expect(group('custom')?.textContent).toContain('global-notes');
+
+    rowByTitle('global-notes').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+      .find((item) => item.textContent?.trim() === '删除')!
+      .click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')]
+      .find((item) => item.textContent?.trim() === '删除')!
+      .click();
+    await settle();
+
+    expect(apiMock.deleteSkillEntry).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
+    expect(group('custom')?.textContent).not.toContain('global-notes');
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '删除成功' }));
+    expect(fakes.track).toHaveBeenCalledWith('extensions_manage_action', {
+      object_type: 'skill',
+      origin: 'custom',
+      scope: 'global',
+      action: 'delete',
+    });
+  });
+
+  it('keeps the skill and shows an error toast when deletion fails', async () => {
+    apiMock.deleteSkillEntry.mockRejectedValueOnce(new Error('permission denied'));
+    await mountView();
+    await openSkillsTab();
+
+    rowByTitle('global-notes').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+      .find((item) => item.textContent?.trim() === '删除')!
+      .click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')]
+      .find((item) => item.textContent?.trim() === '删除')!
+      .click();
+    await settle();
+
+    expect(group('custom')?.textContent).toContain('global-notes');
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'danger', title: '删除失败', message: 'permission denied' }));
   });
 });

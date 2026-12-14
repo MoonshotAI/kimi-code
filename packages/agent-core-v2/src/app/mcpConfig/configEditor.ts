@@ -128,6 +128,7 @@ export interface IMcpConfigEditor {
     servers: readonly { readonly name: string; readonly entry: McpEntryConfig }[],
   ): Promise<readonly McpEntry[]>;
   setEnabled(target: McpEditTarget, name: string, enabled: boolean): Promise<McpEntry>;
+  remove(target: McpEditTarget, name: string): Promise<void>;
 }
 
 export const IMcpConfigEditor: ServiceIdentifier<IMcpConfigEditor> =
@@ -402,6 +403,28 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     await this.toggleIn(defining, name, enabled);
     if (enabled && defining !== local) await this.clearLocalDisable(local, name);
     return findEntry(await this.collect([target.project]), target, name);
+  }
+
+  async remove(target: McpEditTarget, name: string): Promise<void> {
+    this.assertAllowedByPolicy([name]);
+    if (target.scope === 'global') {
+      await this.removeFrom(this.store.file, name);
+      return;
+    }
+    await this.assertTrusted(target.project);
+    const local = this.localFile(target.project);
+    const defining = await this.definingFile(target.project, name);
+    await this.removeFrom(defining, name);
+    if (defining !== local) await this.clearLocalDisable(local, name);
+  }
+
+  private async removeFrom(file: McpJsonFile, name: string): Promise<void> {
+    await file.mutate(async () => {
+      const document = await file.read();
+      if (!isRecord(document.rawServers[name])) throw await this.missingServer(name);
+      const nextServers = Object.fromEntries(Object.entries(document.rawServers).filter(([key]) => key !== name));
+      await file.write(document, nextServers);
+    });
   }
 
   private async toggleIn(file: McpJsonFile, name: string, enabled: boolean): Promise<void> {

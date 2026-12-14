@@ -66,6 +66,23 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
     }
   }
 
+  async function remove(entry: AppSkillEntry): Promise<boolean> {
+    const path = entry.path;
+    if (entry.source !== 'custom' || path === undefined || busy[path] === true) return false;
+    busy[path] = true;
+    delete rowErrors[path];
+    try {
+      await getClientApi().deleteSkillEntry(path);
+      entries.value = entries.value.filter((item) => item.path !== path);
+      return true;
+    } catch (err) {
+      rowErrors[path] = extensionListErrorMessage(err);
+      return false;
+    } finally {
+      delete busy[path];
+    }
+  }
+
   function isPluginInstalled(pluginId: string): AppPluginSummary | undefined {
     return pluginsState.installed.find((plugin) => plugin.id === pluginId);
   }
@@ -77,5 +94,6 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
     isPluginInstalled,
     refresh,
     setEnabled,
+    remove,
   };
 }

@@ -4866,7 +4866,23 @@
           }
         ]
       },
-      "PostMcpEntriesReadRequestTarget": {
+      "PostMcpEntriesReadRequest": {
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/PostMcpEntriesSaveRequestTarget"
+          }
+        },
+        "required": [
+          "target",
+          "name"
+        ],
+        "type": "object"
+      },
+      "PostMcpEntriesSaveRequestTarget": {
         "oneOf": [
           {
             "properties": {
@@ -10206,6 +10222,56 @@
         ]
       }
     },
+    "/api/v1/mcp/entries:delete": {
+      "post": {
+        "description": "Delete a global or project MCP server entry from the file that defines it, leaving sibling entries untouched. Also clears a disabling override for the same name in the project `.kimi-code/mcp.json`. Plugin and managed servers return `40945`.",
+        "operationId": "deleteMcpEntry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostMcpEntriesReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeleteHostsResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerReadOnly"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectUntrusted"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/api/v1/mcp/entries:parse": {
       "post": {
         "description": "Validate pasted MCP JSON (`{\"mcpServers\":{…}}`, `{\"<name>\":{…}}`, or a single `\"<name>\": {…}` fragment) without saving. Problems come back in `errors` with a stable `code` and optional `field`. A Claude Code style `type` is accepted only when it matches the transport inferred from `url` (`http`, `streamable-http`) or `command` (`stdio`); `\"type\": \"sse\"` is rejected with `unsupported-type` (set `\"transport\": \"sse\"` for a legacy SSE server).",
@@ -10356,20 +10422,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "properties": {
-                  "name": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "target": {
-                    "$ref": "#/components/schemas/PostMcpEntriesReadRequestTarget"
-                  }
-                },
-                "required": [
-                  "target",
-                  "name"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/PostMcpEntriesReadRequest"
               }
             }
           },
@@ -10505,7 +10558,7 @@
                     "type": "array"
                   },
                   "target": {
-                    "$ref": "#/components/schemas/PostMcpEntriesReadRequestTarget"
+                    "$ref": "#/components/schemas/PostMcpEntriesSaveRequestTarget"
                   }
                 },
                 "required": [
@@ -10651,7 +10704,7 @@
                     "type": "string"
                   },
                   "target": {
-                    "$ref": "#/components/schemas/PostMcpEntriesReadRequestTarget"
+                    "$ref": "#/components/schemas/PostMcpEntriesSaveRequestTarget"
                   }
                 },
                 "required": [
@@ -22603,6 +22656,47 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "skills"
+        ]
+      }
+    },
+    "/api/v1/skills:delete": {
+      "post": {
+        "description": "Delete one custom skill (global or project) by its `SKILL.md` path, removing its skill directory from disk and clearing matching path rules in `[[skills.config]]`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`.",
+        "operationId": "deleteSkillEntry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostWorktreesLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeleteHostsResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotFound"
                     }
                   ]
                 }

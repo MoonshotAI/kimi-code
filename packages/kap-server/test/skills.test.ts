@@ -705,6 +705,24 @@ describe('server-v2 /api/v1 skills', () => {
       const malformed = await postJson<null>('/api/v1/skills:set-enabled', { enabled: false });
       expect(malformed.body.code).toBe(40001);
     });
+
+    it('deletes a custom skill by path and rejects unknown or non-custom paths', async () => {
+      const workspaceDir = await makeWorkspaceDir();
+      await seedProjectSkill(workspaceDir, 'e2e-entry-delete');
+      const wid = await registerWorkspace(workspaceDir);
+      const path = (await listEntries(`?project_id=${wid}`)).find((skill) => skill.name === 'e2e-entry-delete')?.path;
+      expect(path).toBeDefined();
+
+      const deleted = await postJson<{ ok: true }>('/api/v1/skills:delete', { path });
+      expect(deleted.body).toMatchObject({ code: 0, data: { ok: true } });
+      expect((await listEntries(`?project_id=${wid}`)).some((skill) => skill.name === 'e2e-entry-delete')).toBe(false);
+
+      const missing = await postJson<null>('/api/v1/skills:delete', { path });
+      expect(missing.body.code).toBe(40415);
+      const builtin = (await listEntries('?source=builtin'))[0]!;
+      const rejected = await postJson<null>('/api/v1/skills:delete', { path: builtin.path ?? 'builtin' });
+      expect([40001, 40415]).toContain(rejected.body.code);
+    });
   });
 
   describe('GET /api/v1/workspaces/{wid}/skills', () => {

@@ -1,4 +1,7 @@
+import { basename, dirname, join } from 'pathe';
+
 import { createDecorator, IInstantiationService, type ServiceIdentifier } from '#/_base/di/instantiation';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService, ConfigTarget } from '#/app/config/config';
 import { IPluginService } from '#/app/plugin/plugin';
 import { IProjectService } from '#/app/project/project';
@@ -41,6 +44,7 @@ export interface ISkillManager {
   readonly _serviceBrand: undefined;
   list(query?: SkillListQuery): Promise<readonly SkillEntry[]>;
   setEnabled(path: string, enabled: boolean): Promise<SkillEntry>;
+  delete(path: string): Promise<void>;
 }
 
 export const ISkillManager: ServiceIdentifier<ISkillManager> =
@@ -74,6 +78,7 @@ export class SkillManager implements ISkillManager {
     @IProjectService private readonly projects: IProjectService,
     @IConfigService private readonly config: IConfigService,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {}
 
   async list(query: SkillListQuery = {}): Promise<readonly SkillEntry[]> {
@@ -155,6 +160,81 @@ export class SkillManager implements ISkillManager {
       () => undefined,
     );
     return run;
+  }
+
+  delete(path: string): Promise<void> {
+    const run = this.mutationTail.catch(() => undefined).then(async () => {
+      const target = await this.findEntry(path);
+      if (target.source !== 'custom' || target.path === undefined) {
+        throw new Error2(
+          ErrorCodes.REQUEST_INVALID,
+          `Skill "${target.name}" is provided by ${target.source === 'plugin' ? 'a plugin' : 'Kimi Code'} and cannot be deleted`,
+        );
+      }
+      const skillDir = dirname(target.path);
+      if (basename(target.path).toLowerCase() !== 'skill.md' || (await this.isProtectedDir(skillDir))) {
+        throw new Error2(ErrorCodes.REQUEST_INVALID, `Skill path "${target.path}" cannot be deleted`);
+      }
+      const keys = new Set([
+        await this.pathKey(target.path),
+        normalizeSkillConfigPath(target.path),
+        normalizeSkillConfigPath(path),
+      ]);
+      await this.hostFs.remove(skillDir);
+      await this.clearRulesForPath(keys);
+    });
+    this.mutationTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async isProtectedDir(skillDir: string): Promise<boolean> {
+    const resolved = await this.pathKey(skillDir);
+    const candidates = [
+      this.bootstrap.homeDir,
+      this.bootstrap.osHomeDir,
+      join(this.bootstrap.homeDir, 'skills'),
+      join(this.bootstrap.osHomeDir, '.agents', 'skills'),
+      ...(await this.projects.list()).flatMap((project) => [
+        project.root,
+        ...project.additionalDirs,
+        join(project.root, '.kimi-code', 'skills'),
+        join(project.root, '.agents', 'skills'),
+      ]),
+    ];
+    for (const candidate of candidates) {
+      if ((await this.pathKey(candidate)) === resolved) return true;
+    }
+    return false;
+  }
+
+  private async clearRulesForPath(keys: ReadonlySet<string>): Promise<void> {
+    await this.config.ready;
+    const userValue = this.config.inspect<SkillsConfig>(SKILLS_SECTION).userValue;
+    const kept: SkillConfigEntry[] = [];
+    let removed = false;
+    for (const rule of userValue?.config ?? []) {
+      if (
+        rule.path !== undefined &&
+        (keys.has(await this.pathKey(rule.path)) || keys.has(normalizeSkillConfigPath(rule.path)))
+      ) {
+        removed = true;
+        continue;
+      }
+      kept.push(rule);
+    }
+    if (!removed) return;
+    await this.config.replaceSections(
+      { [SKILLS_SECTION]: kept.length === 0 ? {} : { config: kept } },
+      ConfigTarget.User,
+      {
+        preserveUnknown: false,
+        exactKeys: { [SKILLS_SECTION]: ['config'] },
+        expectedValues: { [SKILLS_SECTION]: userValue ?? {} },
+      },
+    );
   }
 
   private async projectsFor(projectId: string | undefined): Promise<readonly ScannedProject[]> {

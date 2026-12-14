@@ -46,7 +46,7 @@ export function trackPluginManageAction(row: PluginViewModel, action: 'enable' |
   });
 }
 
-export function trackSkillManageAction(scope: 'global' | 'project', action: 'enable' | 'disable'): void {
+export function trackSkillManageAction(scope: 'global' | 'project', action: 'enable' | 'disable' | 'delete'): void {
   track('extensions_manage_action', {
     object_type: 'skill',
     origin: 'custom',
@@ -59,7 +59,7 @@ export function trackExtensionsScopeSwitch(scope: 'global' | 'project'): void {
   track('extensions_scope_switch', { scope });
 }
 
-export function trackMcpManageAction(scope: 'global' | 'project', action: 'enable' | 'disable' | 'edit'): void {
+export function trackMcpManageAction(scope: 'global' | 'project', action: 'enable' | 'disable' | 'edit' | 'delete'): void {
   track('extensions_manage_action', {
     object_type: 'mcp',
     origin: 'custom',

@@ -119,11 +119,29 @@ export function useMcpEntries() {
     }
   }
 
+  async function remove(entry: AppMcpEntry): Promise<boolean> {
+    const key = mcpEntryKey(entry);
+    if (entry.source !== 'custom' || !entry.editable || busy[key] === true) return false;
+    busy[key] = true;
+    delete rowErrors[key];
+    try {
+      await getClientApi().deleteMcpEntry(mcpTargetOf(entry), entry.name);
+      entries.value = entries.value.filter((item) => mcpEntryKey(item) !== key);
+      return true;
+    } catch (err) {
+      rowErrors[key] = extensionListErrorMessage(err);
+      return false;
+    } finally {
+      delete busy[key];
+    }
+  }
+
   return {
     ...list,
     entries: visibleEntries,
     groups,
     refresh,
     setEnabled,
+    remove,
   };
 }

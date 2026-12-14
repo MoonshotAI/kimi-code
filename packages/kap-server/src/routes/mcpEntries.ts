@@ -17,6 +17,7 @@ import { withClientDisconnectSignal } from '../lib/clientDisconnect';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
+  deleteMcpEntryRequestSchema,
   listMcpEntriesQuerySchema,
   listMcpEntriesResponseSchema,
   mcpEntrySchema,
@@ -252,6 +253,29 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
     setEnabledRoute.options,
     setEnabledRoute.handler as Parameters<McpEntriesRouteHost['post']>[2],
   );
+
+  const deleteRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/mcp/entries::delete',
+      body: deleteMcpEntryRequestSchema,
+      success: { data: z.object({ ok: z.literal(true) }) },
+      errors: readErrors,
+      description:
+        'Delete a global or project MCP server entry from the file that defines it, leaving sibling entries untouched. Also clears a disabling override for the same name in the project `.kimi-code/mcp.json`. Plugin and managed servers return `40945`.',
+      tags: ['mcp'],
+      operationId: 'deleteMcpEntry',
+    },
+    async (req, reply) => {
+      try {
+        await editor().remove(await resolveTarget(req.body.target), req.body.name);
+        reply.send(okEnvelope({ ok: true as const }, req.id));
+      } catch (error) {
+        sendMappedError(reply, req.id, error);
+      }
+    },
+  );
+  app.post(deleteRoute.path, deleteRoute.options, deleteRoute.handler as Parameters<McpEntriesRouteHost['post']>[2]);
 }
 
 function toEntryWire(entry: McpEntry): McpEntryWire {

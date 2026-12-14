@@ -429,6 +429,27 @@ async function onSkillToggle(entry: AppSkillEntry, enabled: boolean): Promise<vo
   });
 }
 
+async function onSkillDelete(entry: AppSkillEntry): Promise<void> {
+  const ok = await skills.remove(entry);
+  if (ok) {
+    trackSkillManageAction(entry.scope, 'delete');
+    toast({
+      mode: 'replace',
+      variant: 'success',
+      title: t('extensions.deleteSucceeded'),
+      duration: 3_000,
+    });
+    return;
+  }
+  toast({
+    mode: 'replace',
+    variant: 'danger',
+    title: t('extensions.deleteFailed'),
+    message: entry.path !== undefined ? skills.rowErrors[entry.path] : undefined,
+    duration: 5_000,
+  });
+}
+
 function openEditMcp(entry: AppMcpEntry): void {
   editingMcpEntry.value = entry;
   mcpDialogOpen.value = true;
@@ -444,6 +465,31 @@ async function onMcpToggle(entry: AppMcpEntry, enabled: boolean): Promise<void> 
     mode: 'replace',
     variant: 'danger',
     title: t('extensions.mcp.updateFailed'),
+    message: mcp.rowErrors[mcpEntryKey(entry)],
+    duration: 5_000,
+  });
+}
+
+async function onMcpDelete(entry: AppMcpEntry): Promise<void> {
+  const ok = await mcp.remove(entry);
+  if (ok) {
+    if (editingMcpEntry.value !== null && mcpEntryKey(editingMcpEntry.value) === mcpEntryKey(entry)) {
+      mcpDialogOpen.value = false;
+      editingMcpEntry.value = null;
+    }
+    trackMcpManageAction(entry.scope, 'delete');
+    toast({
+      mode: 'replace',
+      variant: 'success',
+      title: t('extensions.deleteSucceeded'),
+      duration: 3_000,
+    });
+    return;
+  }
+  toast({
+    mode: 'replace',
+    variant: 'danger',
+    title: t('extensions.deleteFailed'),
     message: mcp.rowErrors[mcpEntryKey(entry)],
     duration: 5_000,
   });
@@ -671,6 +717,7 @@ function onPluginAdded(): void {
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
             :can-manage-plugin="(entry) => entry.plugin !== undefined && skills.isPluginInstalled(entry.plugin.id) !== undefined"
             @toggle="onSkillToggle"
+            @delete="onSkillDelete"
             @manage-plugin="openPluginById"
             @retry="skills.refresh(skillsProjectId)"
           />
@@ -688,6 +735,7 @@ function onPluginAdded(): void {
             @add="onAddSelect('mcp')"
             @edit="openEditMcp"
             @toggle="onMcpToggle"
+            @delete="onMcpDelete"
             @manage-plugin="openPluginById"
             @authorized="trackMcpAuthResult"
             @retry="refreshMcpList(mcpProjectId)"

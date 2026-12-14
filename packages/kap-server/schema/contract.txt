@@ -2115,6 +2115,22 @@ POST /api/v1/mcp/auth:reset response 200<code=40001>: shape d4845858
 POST /api/v1/mcp/auth:reset response 200<code=40408>: shape 6c14572c
 POST /api/v1/mcp/auth:reset response 200<code=40929>: shape 90bfd007
 POST /api/v1/mcp/auth:reset: operation
+POST /api/v1/mcp/entries:delete request.name: string minLength=1
+POST /api/v1/mcp/entries:delete request.target: oneOf
+POST /api/v1/mcp/entries:delete request.target<#0>.scope: enum "global"
+POST /api/v1/mcp/entries:delete request.target<#0>: object
+POST /api/v1/mcp/entries:delete request.target<#1>.project_id: string minLength=1
+POST /api/v1/mcp/entries:delete request.target<#1>.scope: enum "project"
+POST /api/v1/mcp/entries:delete request.target<#1>: object
+POST /api/v1/mcp/entries:delete request: object
+POST /api/v1/mcp/entries:delete response 200: oneOf
+POST /api/v1/mcp/entries:delete response 200<code=0>: shape 9526339b
+POST /api/v1/mcp/entries:delete response 200<code=40001>: shape d4845858
+POST /api/v1/mcp/entries:delete response 200<code=40408>: shape 6c14572c
+POST /api/v1/mcp/entries:delete response 200<code=40410>: shape 3fb7704d
+POST /api/v1/mcp/entries:delete response 200<code=40945>: shape bf3b5304
+POST /api/v1/mcp/entries:delete response 200<code=40946>: shape f5fb0373
+POST /api/v1/mcp/entries:delete: operation
 POST /api/v1/mcp/entries:parse request.text: string
 POST /api/v1/mcp/entries:parse request: object
 POST /api/v1/mcp/entries:parse response 200: oneOf
@@ -3977,6 +3993,13 @@ POST /api/v1/shutdown response 200.msg: string
 POST /api/v1/shutdown response 200.request_id: string
 POST /api/v1/shutdown response 200: object closed
 POST /api/v1/shutdown: operation
+POST /api/v1/skills:delete request.path: string minLength=1
+POST /api/v1/skills:delete request: object
+POST /api/v1/skills:delete response 200: oneOf
+POST /api/v1/skills:delete response 200<code=0>: shape 9526339b
+POST /api/v1/skills:delete response 200<code=40001>: shape a642160a
+POST /api/v1/skills:delete response 200<code=40415>: shape eb0e2a5b
+POST /api/v1/skills:delete: operation
 POST /api/v1/skills:set-enabled request.enabled: boolean
 POST /api/v1/skills:set-enabled request.path: string minLength=1
 POST /api/v1/skills:set-enabled request: object

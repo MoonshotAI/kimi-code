@@ -63,6 +63,7 @@ const apiMock = {
   testMcpEntry: vi.fn(),
   saveMcpEntries: vi.fn(),
   setMcpEntryEnabled: vi.fn(),
+  deleteMcpEntry: vi.fn(),
 };
 
 setKimiClientDeps({ t: (key) => key });
@@ -735,5 +736,33 @@ describe('ExtensionsView MCP tab', () => {
       scope: 'global',
       result: 'success',
     });
+  });
+
+  it('deletes a custom MCP server after confirmation and offers no delete for plugin or managed servers', async () => {
+    apiMock.deleteMcpEntry.mockResolvedValue({ ok: true });
+    await mountView();
+    await openMcpTab();
+
+    rowByTitle('org-policy').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')?.click();
+    await settle();
+    expect(document.body.querySelector('.ext-row-menu__menu')).toBeNull();
+
+    rowByTitle('pg').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    const items = [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')];
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['编辑', '删除']);
+    expect(document.body.querySelector('.ext-row-menu__menu [role="separator"]')).not.toBeNull();
+    items[1]!.click();
+    await settle();
+
+    const confirm = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(confirm.textContent).toContain('删除 MCP 服务器');
+    expect(confirm.textContent).toContain('pg');
+    [...confirm.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '删除')!.click();
+    await settle();
+
+    expect(apiMock.deleteMcpEntry).toHaveBeenCalledWith({ scope: 'global' }, 'pg');
+    expect(group('custom')?.textContent).not.toContain('pg');
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '删除成功' }));
   });
 });

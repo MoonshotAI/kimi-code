@@ -68,3 +68,8 @@ export const setSkillEnabledRequestSchema = z.object({
   enabled: z.boolean(),
 });
 export type SetSkillEnabledRequest = z.infer<typeof setSkillEnabledRequestSchema>;
+
+export const deleteSkillRequestSchema = z.object({
+  path: z.string().min(1),
+});
+export type DeleteSkillRequest = z.infer<typeof deleteSkillRequestSchema>;

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Switch } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
 import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
+import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
 import ExtensionListState from '../ExtensionListState.vue';
@@ -41,6 +42,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   toggle: [entry: AppSkillEntry, enabled: boolean];
+  delete: [entry: AppSkillEntry];
   managePlugin: [pluginId: string];
   retry: [];
 }>();
@@ -48,6 +50,23 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const revealInFolder = inject(RevealInFolderKey, undefined);
 const selectedSkill = ref<AppSkillEntry | null>(null);
+const deleteTarget = ref<AppSkillEntry | null>(null);
+const deleteBusy = computed(() => deleteTarget.value?.path !== undefined && props.busy?.[deleteTarget.value.path] === true);
+
+let deleteInFlight = false;
+watch(deleteBusy, (busyNow) => {
+  if (busyNow) {
+    deleteInFlight = true;
+    return;
+  }
+  if (!deleteInFlight) return;
+  deleteInFlight = false;
+  const deleted = deleteTarget.value;
+  deleteTarget.value = null;
+  if (deleted !== null && selectedSkill.value !== null && rowKey(selectedSkill.value) === rowKey(deleted)) {
+    selectedSkill.value = null;
+  }
+});
 
 const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
 const searching = computed(() => normalizedQuery.value !== '');
@@ -84,6 +103,7 @@ function menuItems(entry: AppSkillEntry): ExtensionRowMenuItem[] {
       items.push({ key: 'reveal', label: t('conversation.revealInFolder') });
     }
     items.push({ key: 'copy-path', label: t('filePreview.copyPath') });
+    items.push({ key: 'delete', label: t('extensions.delete'), danger: true, separatorBefore: true });
   }
   if (entry.source === 'plugin' && entry.plugin !== undefined && props.canManagePlugin?.(entry) !== false) {
     items.push({ key: 'manage-plugin', label: t('extensions.skills.managePlugin') });
@@ -101,6 +121,10 @@ async function onMenuSelect(entry: AppSkillEntry, key: string): Promise<void> {
     return;
   }
   if (entry.path === undefined) return;
+  if (key === 'delete') {
+    deleteTarget.value = entry;
+    return;
+  }
   if (key === 'reveal' && revealInFolder !== undefined) {
     await revealInFolder(entry.path);
     return;
@@ -172,5 +196,19 @@ defineExpose({ openDetails, rowKey });
     :skill="selectedSkill"
     :project-name="selectedSkill?.scope === 'project' ? projectNameOf?.(selectedSkill.projectId) : undefined"
     @close="selectedSkill = null"
+  />
+  <ConfirmDialog
+    :open="deleteTarget !== null"
+    :title="t('extensions.skills.deleteConfirmTitle')"
+    :message="deleteTarget === null ? '' : t('extensions.skills.deleteConfirmMessage', { name: deleteTarget.name, path: deleteTarget.path ?? '' })"
+    :confirm-label="t('extensions.delete')"
+    :loading="deleteBusy"
+    variant="danger"
+    size="sm"
+    panel-class="ext-dialog"
+    initial-focus="cancel"
+    @update:open="(open) => { if (!open) deleteTarget = null; }"
+    @confirm="deleteTarget !== null && emit('delete', deleteTarget)"
+    @cancel="deleteTarget = null"
   />
 </template>

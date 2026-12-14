@@ -233,6 +233,34 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     expect(result.code).toBe(40946);
   });
 
+  it('deletes global and project entries in place without disturbing sibling entries', async () => {
+    const project = await makeProject();
+    const original = '{\n  "mcpServers": {\n    "keep": { "command": "keep-cmd", "args": ["--one-line"] },\n    "drop": { "command": "drop-cmd" }\n  }\n}\n';
+    const path = await writeProjectFile(project.root, original);
+    const globalPath = join(home, 'mcp.json');
+    await writeFile(globalPath, '{\n  "mcpServers": {\n    "global-drop": { "url": "https://example.com/mcp" }\n  }\n}\n');
+
+    const deletedProject = await postJson<{ ok: true }>('/api/v1/mcp/entries:delete', {
+      target: { scope: 'project', project_id: project.id },
+      name: 'drop',
+    });
+    expect(deletedProject).toMatchObject({ code: 0, data: { ok: true } });
+    expect(await readFile(path, 'utf8')).toBe('{\n  "mcpServers": {\n    "keep": { "command": "keep-cmd", "args": ["--one-line"] }\n  }\n}\n');
+
+    const deletedGlobal = await postJson<{ ok: true }>('/api/v1/mcp/entries:delete', {
+      target: { scope: 'global' },
+      name: 'global-drop',
+    });
+    expect(deletedGlobal).toMatchObject({ code: 0, data: { ok: true } });
+    expect(JSON.parse(await readFile(globalPath, 'utf8'))).toEqual({ mcpServers: {} });
+
+    const missing = await postJson<null>('/api/v1/mcp/entries:delete', {
+      target: { scope: 'project', project_id: project.id },
+      name: 'drop',
+    });
+    expect(missing.code).toBe(40408);
+  });
+
   it('reports a failing probe and stops a probe when the client disconnects', async () => {
     const failed = await postJson<unknown>('/api/v1/mcp/entries:test', {
       name: 'exits',

@@ -899,6 +899,20 @@ describe('DaemonKimiWebApi.listSkillEntries', () => {
     expect(JSON.parse(request.mock.calls[0]?.[1].body)).toEqual({ path: '/skills/acme/SKILL.md', enabled: true });
     expect(entry.plugin).toEqual({ id: 'acme', name: 'Acme' });
   });
+
+  it('deletes skills and MCP entries through the :delete routes', async () => {
+    const request = vi.fn().mockImplementation(async () => envelope({ ok: true }));
+    vi.stubGlobal('fetch', request);
+    const api = createApi();
+
+    await api.deleteSkillEntry('/skills/notes/SKILL.md');
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/skills:delete');
+    expect(JSON.parse(request.mock.calls[0]?.[1].body)).toEqual({ path: '/skills/notes/SKILL.md' });
+
+    await api.deleteMcpEntry({ scope: 'project', projectId: 'p-1' }, 'pg');
+    expect(request.mock.calls[1]?.[0]).toBe('http://daemon.test/api/v1/mcp/entries:delete');
+    expect(JSON.parse(request.mock.calls[1]?.[1].body)).toEqual({ target: { scope: 'project', project_id: 'p-1' }, name: 'pg' });
+  });
 });
 
 describe('DaemonKimiWebApi MCP entries', () => {

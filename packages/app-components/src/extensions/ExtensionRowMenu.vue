@@ -8,6 +8,8 @@ import './extensionsMenu.css';
 export interface ExtensionRowMenuItem {
   key: string;
   label: string;
+  danger?: boolean;
+  separatorBefore?: boolean;
 }
 
 defineProps<{
@@ -50,13 +52,15 @@ function choose(key: string): void {
         @click.stop
         @keydown="onMenuKeydown"
       >
-        <MenuItem
-          v-for="item in items"
-          :key="item.key"
-          @click="choose(item.key)"
-        >
-          {{ item.label }}
-        </MenuItem>
+        <template v-for="item in items" :key="item.key">
+          <MenuItem v-if="item.separatorBefore" separator />
+          <MenuItem
+            :danger="item.danger"
+            @click="choose(item.key)"
+          >
+            {{ item.label }}
+          </MenuItem>
+        </template>
       </Menu>
     </Transition>
   </div>

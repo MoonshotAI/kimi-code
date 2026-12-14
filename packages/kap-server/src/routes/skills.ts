@@ -47,6 +47,7 @@ import { ensureMainAgent as ensureMainAgentHandle } from '../transport/mainAgent
 import {
   activateSkillRequestSchema,
   activateSkillResultSchema,
+  deleteSkillRequestSchema,
   listSkillEntriesQuerySchema,
   listSkillEntriesResponseSchema,
   listSkillsResponseSchema,
@@ -228,16 +229,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         const entry = await core.accessor.get(ISkillManager).setEnabled(req.body.path, req.body.enabled);
         reply.send(okEnvelope(toSkillEntryWire(entry), req.id));
       } catch (error) {
-        if (isError2(error)) {
-          if (error.code === ErrorCodes.SKILL_NOT_FOUND) {
-            reply.send(errEnvelope(ErrorCode.SKILL_NOT_FOUND, error.message, req.id));
-            return;
-          }
-          if (error.code === ErrorCodes.REQUEST_INVALID || error.code === ErrorCodes.CONFIG_INVALID) {
-            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, req.id));
-            return;
-          }
-        }
+        if (sendSkillManagerError(reply, req.id, error)) return;
         throw error;
       }
     },
@@ -246,6 +238,37 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
     setSkillEnabledRoute.path,
     setSkillEnabledRoute.options,
     setSkillEnabledRoute.handler as Parameters<SkillsRouteHost['post']>[2],
+  );
+
+  const deleteSkillRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/skills::delete',
+      body: deleteSkillRequestSchema,
+      success: { data: z.object({ ok: z.literal(true) }) },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.SKILL_NOT_FOUND]: {},
+      },
+      description:
+        'Delete one custom skill (global or project) by its `SKILL.md` path, removing its skill directory from disk and clearing matching path rules in `[[skills.config]]`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`.',
+      tags: ['skills'],
+      operationId: 'deleteSkillEntry',
+    },
+    async (req, reply) => {
+      try {
+        await core.accessor.get(ISkillManager).delete(req.body.path);
+        reply.send(okEnvelope({ ok: true as const }, req.id));
+      } catch (error) {
+        if (sendSkillManagerError(reply, req.id, error)) return;
+        throw error;
+      }
+    },
+  );
+  app.post(
+    deleteSkillRoute.path,
+    deleteSkillRoute.options,
+    deleteSkillRoute.handler as Parameters<SkillsRouteHost['post']>[2],
   );
 
   const activateSkillRoute = defineRoute(
@@ -435,6 +458,23 @@ export async function runSkillActivation(
     }
   };
   return reloadOnStale(core.accessor, session_id, activateOnce);
+}
+
+function sendSkillManagerError(
+  reply: { send(payload: unknown): unknown },
+  reqId: string,
+  error: unknown,
+): boolean {
+  if (!isError2(error)) return false;
+  if (error.code === ErrorCodes.SKILL_NOT_FOUND) {
+    reply.send(errEnvelope(ErrorCode.SKILL_NOT_FOUND, error.message, reqId));
+    return true;
+  }
+  if (error.code === ErrorCodes.REQUEST_INVALID || error.code === ErrorCodes.CONFIG_INVALID) {
+    reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, reqId));
+    return true;
+  }
+  return false;
 }
 
 function toSkillEntryWire(entry: SkillEntry): SkillEntryWire {

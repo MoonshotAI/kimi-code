@@ -1165,6 +1165,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppSkillEntry(data);
   }
 
+  async deleteSkillEntry(path: string): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>('/skills:delete', { path });
+  }
+
   private toAppSkills(skills: WireSkillDescriptor[] | undefined): AppSkill[] {
     const uiMode = this.opts.identity.clientUiMode;
     return (skills ?? [])
@@ -1414,6 +1418,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
       enabled,
     });
     return toAppMcpEntry(data);
+  }
+
+  async deleteMcpEntry(target: AppMcpEditTarget, name: string): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>('/mcp/entries:delete', {
+      target: toWireMcpEditTarget(target),
+      name,
+    });
   }
 
   async listDirectory(
