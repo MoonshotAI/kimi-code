@@ -145,6 +145,12 @@ Each card: **decision** and **why not in the app**. Status is `keep` or `absorbe
 
 **Why not in the app:** The ordinary and supplemental fd walkers feed the same internal absolute-path dedupe and ranking pipeline. An app wrapper would have to replace that pipeline and could not avoid duplicate scans when the ordinary result already fills the list.
 
+### opt-in-ignore-case-at-completion — keep
+
+**Decision:** `CombinedAutocompleteProvider` accepts a default-off `ignoreCase` option. When enabled, `@` file completion passes `--ignore-case` to fd and adds a small score bonus within each match tier and directory group to candidates whose filename (or path, for path-only matches) contains the query with exact casing.
+
+**Why not in the app:** fd argument construction and candidate scoring live inside the combined autocomplete provider's private walker and ranking pipeline.
+
 ### autocomplete-preserves-literal-wrappers — keep
 
 **Decision:** Path completion tries the prose-stripped token first, then retries the original token when no file matches. Unmatched leading wrappers in real filenames therefore remain valid path characters.
