@@ -28,9 +28,17 @@ interface RunStyle {
 	readonly userSelect: UserSelect | undefined;
 }
 
-interface StyleRun {
+// A class rather than an object literal: V8 shares hidden classes between literals that have as many properties and
+// begin with the same ones, and graphemeCells in tui-dom-screen.ts, whose `{ start, end }` can hold a double in
+// `start`, deprecated the hidden class of `{ start, style }` runs, which kept paintText from staying optimized.
+class StyleRun {
 	readonly start: number;
 	readonly style: RunStyle;
+
+	constructor(start: number, style: RunStyle) {
+		this.start = start;
+		this.style = style;
+	}
 }
 
 interface SpanContent {
@@ -100,7 +108,7 @@ function flatten(block: TextBlock): void {
 	const add = (nodes: readonly InlineNode[], style: RunStyle): void => {
 		for (const node of nodes) {
 			if (typeof node === "string") {
-				if (runs.at(-1)?.style !== style) runs.push({ start: text.length, style });
+				if (runs.at(-1)?.style !== style) runs.push(new StyleRun(text.length, style));
 				text += node;
 				continue;
 			}
