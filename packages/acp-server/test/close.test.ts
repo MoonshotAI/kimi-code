@@ -293,56 +293,88 @@ describe('acp-server session/close', () => {
     await expect(Promise.all([closeReq, deleteReq, shutdown])).resolves.toBeDefined();
   }, 30_000);
 
-  it('server shutdown drains in-flight session activations before closing', async () => {
-    const c = await boot();
-    let markCreateStarted!: () => void;
-    const createStarted = new Promise<void>((resolve) => {
-      markCreateStarted = resolve;
-    });
-    let releaseCreate!: () => void;
-    const createGate = new Promise<void>((resolve) => {
-      releaseCreate = resolve;
-    });
-    const originalCreate = c.server.klient.global.sessions.create.bind(
-      c.server.klient.global.sessions,
-    );
-    let createdId: string | undefined;
-    vi.spyOn(c.server.klient.global.sessions, 'create').mockImplementation(async (args) => {
-      markCreateStarted();
-      await createGate;
-      const meta = await originalCreate(args);
-      createdId = meta.id;
-      return meta;
-    });
-    const closedIds: string[] = [];
-    const originalSession = c.server.klient.session.bind(c.server.klient);
-    vi.spyOn(c.server.klient, 'session').mockImplementation((id) => {
-      const handle = originalSession(id);
-      const originalClose = handle.close.bind(handle);
-      vi.spyOn(handle, 'close').mockImplementation(() => {
-        closedIds.push(id);
-        return originalClose();
+  it.each([false, true])(
+    'server shutdown drains in-flight session activations before closing (cleanupRejects=%s)',
+    async (cleanupRejects) => {
+      const c = await boot();
+      let markCreateStarted!: () => void;
+      const createStarted = new Promise<void>((resolve) => {
+        markCreateStarted = resolve;
       });
-      return handle;
-    });
+      let releaseCreate!: () => void;
+      const createGate = new Promise<void>((resolve) => {
+        releaseCreate = resolve;
+      });
+      const originalCreate = c.server.klient.global.sessions.create.bind(
+        c.server.klient.global.sessions,
+      );
+      let createdId: string | undefined;
+      vi.spyOn(c.server.klient.global.sessions, 'create').mockImplementation(async (args) => {
+        markCreateStarted();
+        await createGate;
+        const meta = await originalCreate(args);
+        createdId = meta.id;
+        return meta;
+      });
+      const closedIds: string[] = [];
+      const originalSession = c.server.klient.session.bind(c.server.klient);
+      vi.spyOn(c.server.klient, 'session').mockImplementation((id) => {
+        const handle = originalSession(id);
+        const originalClose = handle.close.bind(handle);
+        vi.spyOn(handle, 'close').mockImplementation(async () => {
+          closedIds.push(id);
+          await originalClose();
+          if (cleanupRejects) {
+            throw new Error('forced activation cleanup failure');
+          }
+        });
+        return handle;
+      });
 
-    const newReq = c.send('session/new', { cwd: homeDir, mcpServers: [] });
-    await createStarted;
+      const newReq = c.send('session/new', { cwd: homeDir, mcpServers: [] });
+      await createStarted;
 
-    let shutdownSettled = false;
-    const shutdown = c.close().then(() => {
-      shutdownSettled = true;
-    });
-    await Promise.resolve();
-    expect(shutdownSettled).toBe(false);
+      let shutdownSettled = false;
+      const shutdown = c.close().then(
+        () => {
+          shutdownSettled = true;
+        },
+        (error: unknown) => {
+          shutdownSettled = true;
+          throw error;
+        },
+      );
+      void shutdown.catch(() => {});
+      await Promise.resolve();
+      expect(shutdownSettled).toBe(false);
 
-    releaseCreate();
-    await expect(newReq).rejects.toThrow();
-    await shutdown;
-    expect(shutdownSettled).toBe(true);
-    expect(createdId).toBeDefined();
-    expect(closedIds).toContain(createdId);
-  }, 30_000);
+      try {
+        releaseCreate();
+        await expect(newReq).rejects.toThrow('ACP server is closing');
+        const shutdownOutcome = await shutdown.then(
+          () => ({ rejected: false as const }),
+          (error: unknown) => ({
+            rejected: true as const,
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        );
+        expect(shutdownOutcome).toEqual(
+          cleanupRejects
+            ? { rejected: true, message: 'forced activation cleanup failure' }
+            : { rejected: false },
+        );
+        expect(shutdownSettled).toBe(true);
+        expect(createdId).toBeDefined();
+        expect(closedIds).toContain(createdId);
+      } finally {
+        if (cleanupRejects) {
+          await c.disconnect();
+          client = undefined;
+        }
+      }
+    },
+    30_000,
+  );
 
   it('closeSession succeeds even when concurrent deleteSession for an unknown id fails', async () => {
     const c = await boot();

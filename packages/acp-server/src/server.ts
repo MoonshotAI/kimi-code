@@ -118,6 +118,7 @@ export class AcpServer {
     string,
     { kind: 'close' | 'delete'; promise: Promise<void> }
   >();
+  private readonly closingCleanupErrors: unknown[] = [];
   private closing = false;
 
   constructor(
@@ -304,6 +305,7 @@ export class AcpServer {
         }),
       );
     }
+    errors.push(...this.closingCleanupErrors.splice(0));
     if (errors.length === 1) {
       throw errors[0];
     } else if (errors.length > 1) {
@@ -585,10 +587,11 @@ export class AcpServer {
   private async registerActivatedSession(sessionId: string, acpSession: AcpSession): Promise<void> {
     if (this.closing) {
       acpSession.dispose();
-      await this.klient
-        .session(sessionId)
-        .close()
-        .catch(() => undefined);
+      try {
+        await this.klient.session(sessionId).close();
+      } catch (error) {
+        this.closingCleanupErrors.push(error);
+      }
       throw RequestError.invalidRequest(undefined, 'ACP server is closing');
     }
     this.sessions.get(sessionId)?.dispose();
