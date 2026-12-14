@@ -67,8 +67,4 @@ function choose(key: string): void {
   display: inline-flex;
   align-items: center;
 }
-
-.ext-row-menu__menu {
-  min-width: 160px;
-}
 </style>
