@@ -359,7 +359,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'global', name: 'linear' });
   });
 
-  it('shows a refresh failure toast with the file path when a config file is broken', async () => {
+  it('shows a refresh failure toast with retry when a config file is broken', async () => {
     apiMock.listMcpEntries.mockRejectedValue(new DaemonApiError({
       code: 40001,
       msg: 'Invalid JSON in /work/broken/.mcp.json',
@@ -370,9 +370,11 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
+      layout: 'bar',
       title: '刷新失败',
-      message: 'Invalid JSON in /work/broken/.mcp.json',
+      actions: [expect.objectContaining({ label: '重试' })],
     }));
+    expect(fakes.toast.mock.calls[0]![0]).not.toHaveProperty('message');
     expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('列表加载失败');
     const detailsButton = [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')]
       .find((button) => button.textContent?.includes('查看错误信息'))!;

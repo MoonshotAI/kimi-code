@@ -915,10 +915,24 @@ describe('ExtensionsView', () => {
 
     expect(plugins.refresh).toHaveBeenCalledWith(true);
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'danger', title: 'Failed to refresh', message: 'network down' }),
+      expect.objectContaining({
+        layout: 'bar',
+        variant: 'danger',
+        title: 'Failed to refresh',
+        actions: [expect.objectContaining({ label: 'Retry' })],
+      }),
       undefined,
     );
+    expect(fakes.toast.mock.calls[0]![0]).not.toHaveProperty('message');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
+
+    vi.mocked(plugins.refresh).mockClear();
+    const dismiss = vi.fn();
+    const [toastOptions] = fakes.toast.mock.calls[0] as [{ actions?: { onClick: (ctx: { dismiss: () => void }) => void }[] }];
+    toastOptions.actions?.[0]?.onClick({ dismiss });
+    await settle();
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(plugins.refresh).toHaveBeenCalledWith(true);
   });
 
   it('shows a success toast after refresh succeeds', async () => {
@@ -934,7 +948,7 @@ describe('ExtensionsView', () => {
 
     expect(plugins.refresh).toHaveBeenCalledWith(true);
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'success', title: 'Refreshed' }),
+      expect.objectContaining({ layout: 'bar', variant: 'success', title: 'Refresh successful' }),
       undefined,
     );
   });

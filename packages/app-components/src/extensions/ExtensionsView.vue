@@ -249,7 +249,7 @@ function ensureSkillsLoaded(): void {
 async function refreshMcpList(projectId: string | null): Promise<void> {
   await mcp.refresh(projectId);
   if (mcp.error.value !== null && props.active && topTab.value === 'installed' && installedTab.value === 'mcp') {
-    showFailureToast(mcp.error.value);
+    showRefreshFailureToast();
   }
 }
 
@@ -334,13 +334,22 @@ function selectInstalledTab(tab: InstalledKindTab): void {
   track('extensions_tab_switch', { tab: `installed_${tab}` });
 }
 
-function showFailureToast(failure: string): void {
+function showRefreshFailureToast(): void {
   toast({
+    layout: 'bar',
     mode: 'replace',
     variant: 'danger',
     title: t('extensions.refreshFailed'),
-    message: failure,
     duration: 5_000,
+    actions: [
+      {
+        label: t('extensions.retry'),
+        onClick: ({ dismiss }) => {
+          dismiss();
+          void onRefresh();
+        },
+      },
+    ],
   });
 }
 
@@ -348,30 +357,31 @@ async function onRefresh(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
-    let failure: string | null = null;
+    let failed = false;
     if (topTab.value === 'installed' && installedTab.value === 'mcp') {
       await mcp.refresh(selectedProjectId.value);
-      failure = mcp.error.value;
+      failed = mcp.error.value !== null;
     } else if (topTab.value === 'installed' && installedTab.value === 'skills') {
       await skills.refresh(selectedProjectId.value);
-      failure = skills.error.value;
+      failed = skills.error.value !== null;
     } else {
       await refresh(true);
       if (topTab.value === 'installed') await refreshAuthorizations();
-      failure = state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null);
+      failed = (state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null)) !== null;
     }
-    if (failure !== null) {
-      showFailureToast(failure);
+    if (failed) {
+      showRefreshFailureToast();
       return;
     }
     toast({
+      layout: 'bar',
       mode: 'replace',
       variant: 'success',
       title: t('extensions.refreshSucceeded'),
       duration: 3_000,
     });
-  } catch (error) {
-    showFailureToast(error instanceof Error ? error.message : String(error));
+  } catch {
+    showRefreshFailureToast();
   } finally {
     refreshing.value = false;
   }
