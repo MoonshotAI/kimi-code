@@ -112,7 +112,8 @@ const browsers = Object.keys(WEBBRIDGE_EXTENSION_LINKS) as WebBridgeBrowser[];
 
 .wb-guide__browser:focus-visible {
   outline: none;
-  box-shadow: var(--p-focus-ring);
+  box-shadow: none;
+  background: var(--color-hover);
 }
 
 .wb-guide__browser-icon {

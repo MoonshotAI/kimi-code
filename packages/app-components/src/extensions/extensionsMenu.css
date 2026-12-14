@@ -18,7 +18,16 @@
   color: currentColor;
 }
 
+.ext-menu button.ui-menu-item:focus-visible {
+  background: var(--color-hover);
+}
+
 .ext-menu .ui-menu-sep {
   height: var(--p-hairline);
   margin: 4px 8px;
+}
+
+.ext-dialog :is(button, [role="button"]):focus-visible {
+  outline: none;
+  box-shadow: none;
 }

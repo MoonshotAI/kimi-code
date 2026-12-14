@@ -933,4 +933,9 @@ function onPluginAdded(): void {
   color: var(--color-text);
   font-weight: var(--weight-medium);
 }
+
+.ext-page :deep(:is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"]):focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
 </style>

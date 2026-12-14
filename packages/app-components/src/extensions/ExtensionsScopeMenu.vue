@@ -75,7 +75,7 @@ function focusProjectItem(delta: number): void {
 
 async function toggleMenu(event: MouseEvent): Promise<void> {
   await toggleAnchored(event, 'right');
-  if (open.value) {
+  if (open.value && event.detail === 0) {
     await nextTick();
     menuRef.value?.el?.querySelector<HTMLElement>('.ui-menu-item')?.focus();
   }
@@ -89,8 +89,13 @@ function moveMenuFocus(event: KeyboardEvent, container: HTMLElement | null | und
   items[next]?.focus();
 }
 
+function focusProjectTrigger(): void {
+  projectItemRef.value?.querySelector<HTMLElement>('button')?.focus();
+}
+
 function onMenuKeydown(event: KeyboardEvent): void {
   if (event.isComposing) return;
+  if (submenuRef.value?.el?.contains(event.target as Node) === true) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
@@ -98,7 +103,7 @@ function onMenuKeydown(event: KeyboardEvent): void {
     else close();
     return;
   }
-  if (event.key === 'ArrowRight' && document.activeElement === projectItemRef.value) {
+  if (event.key === 'ArrowRight' && document.activeElement === projectItemRef.value?.querySelector('button')) {
     event.preventDefault();
     void openSubmenu();
     return;
@@ -112,7 +117,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
     event.preventDefault();
     event.stopPropagation();
     submenuOpen.value = false;
-    projectItemRef.value?.focus();
+    focusProjectTrigger();
     return;
   }
   moveMenuFocus(event, submenuRef.value?.el);
@@ -179,6 +184,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
           v-model="query"
           class="ext-scope__search"
           :placeholder="t('extensions.searchProjects')"
+          @keydown.stop
           @navigate="focusProjectItem($event === 'ArrowDown' ? 1 : -1)"
           @escape="submenuOpen = false"
         />

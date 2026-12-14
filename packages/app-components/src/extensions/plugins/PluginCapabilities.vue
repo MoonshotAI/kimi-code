@@ -243,6 +243,7 @@ function confirmReset(): void {
           })"
       :confirm-label="t('extensions.cancelAuthorization')"
       variant="danger"
+      panel-class="ext-dialog"
       initial-focus="cancel"
       @confirm="confirmReset"
       @cancel="resetTarget = undefined"

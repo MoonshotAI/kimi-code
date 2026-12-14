@@ -86,11 +86,6 @@ const emit = defineEmits<{ select: [] }>();
   cursor: default;
 }
 
-.ext-item__main:focus-visible {
-  outline: none;
-  box-shadow: inset var(--p-focus-ring);
-}
-
 .ext-item__text {
   display: flex;
   flex-direction: column;

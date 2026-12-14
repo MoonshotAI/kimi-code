@@ -156,11 +156,6 @@ function openAuthorizationUrl(): void {
   cursor: pointer;
 }
 
-.plugin-row__main:focus-visible {
-  outline: none;
-  box-shadow: inset var(--p-focus-ring);
-}
-
 .plugin-row__text {
   display: flex;
   flex-direction: column;

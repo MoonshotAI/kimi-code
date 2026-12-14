@@ -81,6 +81,21 @@ describe('ExtensionsScopeMenu', () => {
     expect(document.body.querySelector('.ext-scope__submenu')?.textContent).toContain('没有匹配的项目');
   });
 
+  it('keeps ArrowDown navigation inside the project submenu instead of moving focus to the main menu', async () => {
+    await mountMenu();
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+
+    const search = document.body.querySelector<HTMLInputElement>('.ext-scope__submenu input')!;
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    await settle();
+
+    const projectItems = [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')];
+    expect(document.activeElement).toBe(projectItems[0]);
+  });
+
   it('keeps the menu open when pressing the mouse inside the project search input', async () => {
     await mountMenu();
     host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
