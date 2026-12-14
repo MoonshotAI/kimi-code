@@ -32,13 +32,10 @@ static void ConfigureTextInputClients(NSView* root) {
   }
 }
 
-static NSWindow* WindowFromHandle(napi_env env, napi_callback_info info) {
-  size_t count = 1;
-  napi_value argument;
+static NSWindow* WindowFromValue(napi_env env, napi_value argument) {
   void* data = nullptr;
   size_t length = 0;
-  if (napi_get_cb_info(env, info, &count, &argument, nullptr, nullptr) != napi_ok ||
-      count != 1 || napi_get_buffer_info(env, argument, &data, &length) != napi_ok ||
+  if (napi_get_buffer_info(env, argument, &data, &length) != napi_ok ||
       length != sizeof(void*) || ![NSThread isMainThread]) {
     napi_throw_type_error(env, nullptr, "Invalid screenshot window handle");
     return nullptr;
@@ -52,6 +49,16 @@ static NSWindow* WindowFromHandle(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   return window;
+}
+
+static NSWindow* WindowFromHandle(napi_env env, napi_callback_info info) {
+  size_t count = 1;
+  napi_value argument;
+  if (napi_get_cb_info(env, info, &count, &argument, nullptr, nullptr) != napi_ok || count != 1) {
+    napi_throw_type_error(env, nullptr, "Invalid screenshot window handle");
+    return nullptr;
+  }
+  return WindowFromValue(env, argument);
 }
 
 static napi_value ConfigureOverlay(napi_env env, napi_callback_info info) {
@@ -198,7 +205,7 @@ static napi_value SetClickThroughRegions(napi_env env, napi_callback_info info) 
     napi_throw_type_error(env, nullptr, "Expected window handle and regions");
     return nullptr;
   }
-  NSWindow* window = WindowFromHandle(env, info);
+  NSWindow* window = WindowFromValue(env, args[0]);
   if (window == nil) return nullptr;
 
   bool isArray = false;
