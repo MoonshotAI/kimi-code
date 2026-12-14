@@ -1,6 +1,8 @@
 import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import {
   Editor,
+  FAKE_CURSOR_END,
+  FAKE_CURSOR_START,
   Input,
   isKeyRelease,
   Key,
@@ -52,18 +54,45 @@ const SUBTITLE_EMPTY = 'Feedback cannot be empty.';
 const CONTACT_LABEL = 'Contact (optional)';
 const CONTACT_PLACEHOLDER = 'you@example.com';
 const CONTACT_INVALID = 'Please enter a valid email address.';
-const FOOTER_CONTENT_PRIMARY = 'Enter next · Tab switch field';
-const FOOTER_CONTACT_PRIMARY = 'Enter submit · Tab switch field';
+const FOOTER_CONTENT_PRIMARY = 'Enter next · Tab/↑↓ switch field';
+const FOOTER_CONTACT_PRIMARY = 'Enter submit · Tab/↑↓ switch field';
 const FOOTER_SECONDARY = 'Shift-Enter/Ctrl-J newline · Esc cancel';
 const MIN_FIELD_LINES = 3;
+const BLOCK_CURSOR = /\u001B\[7m(.*?)\u001B\[0m/u;
+
+interface FeedbackEditorInternals {
+  isOnLastVisualLine(): boolean;
+}
 
 class FeedbackField extends Editor {
+  public onArrowDownAtLastLine?: () => void;
+
+  override render(width: number): string[] {
+    const lines = super.render(width);
+    if (this.focused) return lines;
+    return lines.map((line) =>
+      line
+        .replace(BLOCK_CURSOR, '$1')
+        .replaceAll(FAKE_CURSOR_START, '')
+        .replaceAll(FAKE_CURSOR_END, ''),
+    );
+  }
+
   protected override renderTopBorder(width: number, hiddenLineCount: number): string {
     return hiddenLineCount > 0 ? super.renderTopBorder(width, hiddenLineCount) : '';
   }
 
   protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
     return hiddenLineCount > 0 ? super.renderBottomBorder(width, hiddenLineCount) : '';
+  }
+
+  override handleInput(data: string): void {
+    const internals = this as unknown as FeedbackEditorInternals;
+    if (matchesKey(data, Key.down) && internals.isOnLastVisualLine()) {
+      this.onArrowDownAtLastLine?.();
+      return;
+    }
+    super.handleInput(data);
   }
 }
 
@@ -88,6 +117,9 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
     };
     this.input.onChange = () => {
       this.emptyHinted = false;
+    };
+    this.input.onArrowDownAtLastLine = () => {
+      this.activeField = 'contact';
     };
     this.contactInput = new Input({
       prompt: '',
@@ -115,6 +147,10 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
       return;
     }
     if (this.activeField === 'contact') {
+      if (matchesKey(key, Key.up)) {
+        this.activeField = 'content';
+        return;
+      }
       const before = this.contactInput.getValue();
       this.contactInput.handleInput(key);
       if (this.contactInput.getValue() !== before) {

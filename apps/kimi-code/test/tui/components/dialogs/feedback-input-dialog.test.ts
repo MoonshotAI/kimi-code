@@ -281,6 +281,56 @@ describe('FeedbackInputDialogComponent', () => {
     expect(collected).toEqual([{ kind: 'ok', value: 'Great tool', contact: 'user+cli@example.com' }]);
   });
 
+  it('switches fields with Up/Down arrows while preserving multiline cursor navigation', () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'First line') dialog.handleInput(ch);
+    dialog.handleInput('\n');
+    for (const ch of 'Second line') dialog.handleInput(ch);
+
+    dialog.handleInput(`${ESC}[B`);
+    const contactView = dialog.render(80);
+    expect(strip(contactView.join('\n'))).toContain('Enter submit');
+    const cursorRows = contactView.filter((line) => line.includes('\x1b_pi:fc\x07'));
+    expect(cursorRows).toHaveLength(1);
+    expect(contactView.indexOf(cursorRows[0]!)).toBeGreaterThan(
+      contactView.findIndex((line) => strip(line).includes('Contact (optional)')),
+    );
+    for (const ch of 'user@example.com') dialog.handleInput(ch);
+
+    dialog.handleInput(`${ESC}[A`);
+    expect(strip(dialog.render(80).join('\n'))).toContain('Enter next');
+    dialog.handleInput(`${ESC}[A`);
+    expect(strip(dialog.render(80).join('\n'))).toContain('Enter next');
+    dialog.handleInput(`${ESC}[F`);
+    dialog.handleInput('!');
+
+    dialog.handleInput(`${ESC}[B`);
+    expect(strip(dialog.render(80).join('\n'))).toContain('Enter next');
+    dialog.handleInput(`${ESC}[B`);
+    expect(strip(dialog.render(80).join('\n'))).toContain('Enter submit');
+
+    submit(dialog);
+    expect(collected).toEqual([
+      { kind: 'ok', value: 'First line!\nSecond line', contact: 'user@example.com' },
+    ]);
+  });
+
+  it('keeps Down arrow inside soft-wrapped feedback until the last visual line', () => {
+    const { dialog } = makeDialog();
+    dialog.render(40);
+    const longLine =
+      'This is a long single paragraph of feedback that wraps across several visual lines.';
+    for (const ch of longLine) dialog.handleInput(ch);
+    dialog.handleInput(`${ESC}[H`);
+    dialog.render(40);
+
+    dialog.handleInput(`${ESC}[B`);
+    expect(strip(dialog.render(40).join('\n'))).toContain('Enter next');
+
+    for (let i = 0; i < 5; i++) dialog.handleInput(`${ESC}[B`);
+    expect(strip(dialog.render(40).join('\n'))).toContain('Enter submit');
+  });
+
   it('blocks submit on an invalid email, preserves content, and clears the error on edit', () => {
     const { dialog, collected } = makeDialog();
     for (const ch of 'Broken flow') dialog.handleInput(ch);
