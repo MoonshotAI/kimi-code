@@ -19,6 +19,7 @@ import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
+import { formatPluginVersion } from './pluginPresentation';
 
 const props = withDefaults(defineProps<{
   row: PluginViewModel;
@@ -54,6 +55,20 @@ const breadcrumbSection = computed(() =>
 );
 const officialBadge = computed(() => originLabel.value === t('settings.plugins.official'));
 const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
+const installedVersion = computed(() => props.row.installedPlugin?.version);
+const catalogVersion = computed(() => props.row.catalogEntry?.version ?? props.row.capability?.version);
+const versionLabel = computed(() => {
+  if (
+    props.row.updateAvailable &&
+    installedVersion.value &&
+    catalogVersion.value &&
+    installedVersion.value !== catalogVersion.value
+  ) {
+    return `${formatPluginVersion(installedVersion.value)} → ${formatPluginVersion(catalogVersion.value)}`;
+  }
+  const current = installedVersion.value ?? catalogVersion.value;
+  return current ? formatPluginVersion(current) : '';
+});
 const showWebBridgeBadge = computed(() => isWebBridgeExtensionDisconnected(props.row));
 const showCuWaitingBadge = computed(() =>
   props.cuPermissionWaiting &&
@@ -165,6 +180,14 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
             {{ originLabel }}
           </Badge>
           <PluginMembershipBadge v-if="membershipPlugin" />
+          <Badge
+            v-if="versionLabel"
+            size="sm"
+            variant="neutral"
+            class="plugin-details__origin-badge plugin-details__version"
+          >
+            {{ versionLabel }}
+          </Badge>
           <Badge
             v-if="row.installedPlugin?.managed"
             size="sm"
@@ -346,6 +369,7 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 }
 
 .plugin-details__origin-badge {
+  flex: none;
   height: auto;
   padding: 1px 4px;
   border: none;
@@ -355,6 +379,11 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
   line-height: 18px;
+  white-space: nowrap;
+}
+
+.plugin-details__version {
+  font-variant-numeric: tabular-nums;
 }
 
 .plugin-details__status-badge {

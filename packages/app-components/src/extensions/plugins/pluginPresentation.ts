@@ -6,3 +6,7 @@ export function matchesPluginSearch(row: PluginViewModel, search: string): boole
   return [row.displayName, row.shortDescription ?? '']
     .some((value) => value.toLocaleLowerCase().includes(query));
 }
+
+export function formatPluginVersion(version: string): string {
+  return /^\d/.test(version) ? `v${version}` : version;
+}

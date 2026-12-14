@@ -916,7 +916,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
   });
 
-  it('shows updates through the row action without a meta line and hides version numbers in details', async () => {
+  it('shows updates through the row action and displays current and target versions in details', async () => {
     rowData.push(row('cloudbase', {
       catalogEntry: entry('cloudbase', 'CloudBase', { version: '2.0.0' }),
       installedPlugin: installed('cloudbase', 'marketplace', { version: '1.2.3' }),
@@ -934,19 +934,35 @@ describe('ExtensionsView', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details')!;
-    expect(details.querySelector('.plugin-details__version')).toBeNull();
-    expect(details.querySelector('.plugin-details__name-line')?.textContent).not.toContain('1.2.3');
-    expect(details.querySelector('.plugin-details__name-line')?.textContent).not.toContain('2.0.0');
+    expect(details.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('v1.2.3 → v2.0.0');
     const updateButton = details.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!;
     expect(updateButton.textContent).toContain('Update');
     expect(updateButton.disabled).toBe(false);
+    vi.mocked(plugins.installRow).mockImplementationOnce(async () => {
+      rowData[0]!.installedPlugin = installed('cloudbase', 'marketplace', { version: '2.0.0' });
+      rowData[0]!.updateAvailable = false;
+      return 'installed';
+    });
     updateButton.click();
     await settle();
     expect(plugins.installRow).toHaveBeenCalledWith(rowData[0], { confirmStopProcesses: expect.any(Function) });
+    expect(details.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('v2.0.0');
 
     host.querySelector<HTMLButtonElement>('.plugin-actions [aria-label="More actions"]')!.click();
     await settle();
     expect([...host.querySelectorAll('.plugin-actions__menu .ui-menu-item')].at(-1)?.textContent).toContain('Uninstall');
+  });
+
+  it('shows the catalog version tag in uninstalled marketplace details', async () => {
+    rowData.push(row('datasource', {
+      catalogEntry: entry('datasource', 'Datasource', { version: '1.0.0' }),
+      displayName: 'Datasource',
+    }));
+    await mountPanel('zh');
+    clickButton('Datasource');
+    await settle();
+
+    expect(host.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('v1.0.0');
   });
 
   it('renders marketplace and installed rows with only name and description without publisher or capability meta', async () => {
@@ -2635,7 +2651,7 @@ describe('ExtensionsView', () => {
     }
   });
 
-  it('hides version labels in details, skips auto-guide on update, and clears the badge after Done detects connection', async () => {
+  it('shows version transition in details, skips auto-guide on update, and clears the badge after Done detects connection', async () => {
     rowData.push(row('kimi-browser-extension', {
       installId: 'kimi-webbridge',
       catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
@@ -2669,9 +2685,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details')!;
-    expect(details.querySelector('.plugin-details__version')).toBeNull();
-    expect(details.querySelector('.plugin-details__name-line')?.textContent).not.toContain('1.11.3');
-    expect(details.querySelector('.plugin-details__name-line')?.textContent).not.toContain('1.11.4');
+    expect(details.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('v1.11.3 → v1.11.4');
     const badge = details.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!;
     expect(badge.textContent).toContain('Extension not connected');
 
@@ -2704,8 +2718,7 @@ describe('ExtensionsView', () => {
     expect(plugins.refreshCapability).toHaveBeenCalledWith('kimi-webbridge');
     expect(guideDialog()).toBeNull();
     expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
-    expect(host.querySelector('.plugin-details__version')).toBeNull();
-    expect(host.querySelector('.plugin-details')?.textContent).not.toContain('v1.11.3');
+    expect(host.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('v1.11.3 → v1.11.4');
     expect(fakes.track).toHaveBeenCalledWith('webbridge_guide_click', {
       plugin_id: 'kimi-webbridge',
       action: 'done',
