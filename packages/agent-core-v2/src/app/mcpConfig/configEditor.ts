@@ -47,6 +47,7 @@ export interface McpEntry {
   readonly projectId?: string;
   readonly projectDir?: string;
   readonly plugin?: { readonly id: string; readonly name: string };
+  readonly description?: string;
   readonly transport: McpServerTransport;
   readonly summary: string;
   readonly enabled: boolean;
@@ -228,6 +229,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
           source: 'plugin',
           scope: 'global',
           plugin: { id: server.pluginId, name: pluginNames.get(server.pluginId) ?? server.pluginId },
+          ...(server.description === undefined ? {} : { description: server.description }),
           editable: false,
           managed: server.managed === true,
         }),

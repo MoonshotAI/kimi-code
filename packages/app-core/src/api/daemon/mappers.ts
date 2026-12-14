@@ -906,6 +906,7 @@ export function toAppMcpEntry(wire: WireMcpEntry): AppMcpEntry {
     ...(wire.project_id === undefined ? {} : { projectId: wire.project_id }),
     ...(wire.project_dir === undefined ? {} : { projectDir: wire.project_dir }),
     ...(wire.plugin === undefined ? {} : { plugin: { id: wire.plugin.id, name: wire.plugin.name } }),
+    ...(wire.description === undefined ? {} : { description: wire.description }),
     transport: wire.transport,
     summary: wire.summary,
     enabled: wire.enabled,

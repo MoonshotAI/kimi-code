@@ -14,6 +14,7 @@ export const mcpEntrySchema = z.object({
   project_id: z.string().optional(),
   project_dir: z.string().optional(),
   plugin: z.object({ id: z.string(), name: z.string() }).optional(),
+  description: z.string().optional(),
   transport: mcpEntryTransportSchema,
   summary: z.string(),
   enabled: z.boolean(),

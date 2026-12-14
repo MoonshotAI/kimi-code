@@ -1320,6 +1320,7 @@ export interface AppMcpEntry {
   projectId?: string;
   projectDir?: string;
   plugin?: { id: string; name: string };
+  description?: string;
   transport: AppMcpEntryTransport;
   summary: string;
   enabled: boolean;

@@ -115,6 +115,7 @@ function fixedEntries(): AppMcpEntry[] {
     entry({
       name: 'plugin-acme:tools',
       source: 'plugin',
+      description: 'Acme 内部工具服务',
       transport: 'http',
       summary: 'https://api.example.com/mcp',
       editable: false,
@@ -292,10 +293,13 @@ describe('ExtensionsView MCP tab', () => {
     const pg = rowByTitle('pg');
     expect(pg.textContent).toContain('本地');
     expect(pg.textContent).toContain('npx -y pg');
+    expect(pg.querySelector('.mcp-row__description')).toBeNull();
     expect(pg.querySelector('[role="switch"]')).not.toBeNull();
 
     const pluginRow = rowByTitle('tools');
     expect(pluginRow.textContent).toContain('来自 Acme Tools');
+    expect(pluginRow.querySelector('.mcp-row__description')?.textContent).toBe('Acme 内部工具服务');
+    expect(pluginRow.querySelector('.mcp-row__endpoint')?.textContent).toContain('https://api.example.com/mcp');
     expect(pluginRow.querySelector('[role="switch"]')).toBeNull();
 
     const groupTitles = [...host.querySelectorAll('[data-mcp-group] .ext-group-title')].map((el) => el.textContent?.trim());
@@ -344,19 +348,34 @@ describe('ExtensionsView MCP tab', () => {
     });
   });
 
-  it('surfaces OAuth status for custom and plugin HTTP servers and starts authorization', async () => {
+  it('surfaces OAuth status and actions inline like plugin details for both custom and plugin HTTP servers', async () => {
     authByName = { linear: 'oauth-required', 'plugin-acme:tools': 'oauth-required' };
-    vi.spyOn(window, 'open').mockImplementation(() => null);
+    const actionButtons = (title: string) =>
+      [...rowByTitle(title).querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
+        .map((item) => item.textContent?.trim() ?? '')
+        .filter((text) => text !== '');
     await mountView();
     await openMcpTab();
-    await vi.waitFor(() => expect(rowByTitle('linear').textContent).toContain('待授权'));
+    await vi.waitFor(() => expect(actionButtons('tools')).toEqual(['授权']));
+    expect(actionButtons('linear')).toEqual(['授权']);
+    expect(rowByTitle('linear').querySelector('.ext-item__status')).toBeNull();
 
-    expect(rowByTitle('tools').textContent).toContain('待授权：在插件 Acme Tools 里完成授权');
-    const authButton = [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
-      .find((item) => item.textContent?.trim() === '授权')!;
-    authButton.click();
+    [...rowByTitle('tools').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
     await settle();
+    expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'plugin', pluginId: 'acme', serverName: 'tools' });
+    expect(rowByTitle('tools').querySelector('.ext-item__title .mcp-row__auth-status')?.textContent).toContain('等待授权');
+    expect(actionButtons('tools')).toEqual(['打开授权链接', '取消授权']);
 
+    authByName = { linear: 'oauth-authorized', 'plugin-acme:tools': 'oauth-required' };
+    apiMock.getMcpAuthStatuses.mockImplementation(async () =>
+      Object.entries(authByName).map(([name, authStatus]) => ({ name, authStatus: authStatus as never })),
+    );
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
+    await settle();
     expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'global', name: 'linear' });
   });
 
@@ -656,13 +675,15 @@ describe('ExtensionsView MCP tab', () => {
       .mockResolvedValueOnce({ status: 'authorization-required', flowId: 'flow-project', authorizationUrl: 'https://auth.example.com/project' });
     await mountView();
     await openMcpTab();
-    await vi.waitFor(() => expect(rowByTitle('linear').textContent).toContain('待授权'));
+    await vi.waitFor(() =>
+      expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true),
+    );
 
     [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === '授权')!
       .click();
     await settle();
-    expect(rowByTitle('linear').textContent).toContain('等待授权');
+    expect(rowByTitle('linear').querySelector('.ext-item__title .mcp-row__auth-status')?.textContent).toContain('等待授权');
 
     host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
     await settle();
@@ -673,7 +694,7 @@ describe('ExtensionsView MCP tab', () => {
     await vi.waitFor(() => expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalledWith([{ source: 'global', name: 'linear' }], { cwd: '/work/kimi-code' }));
     await settle();
 
-    expect(rowByTitle('linear').textContent).toContain('待授权');
+    expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true);
     expect(rowByTitle('linear').textContent).not.toContain('等待授权');
 
     [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
@@ -696,7 +717,9 @@ describe('ExtensionsView MCP tab', () => {
     }));
     await mountView();
     await openMcpTab();
-    await vi.waitFor(() => expect(rowByTitle('linear').textContent).toContain('待授权'));
+    await vi.waitFor(() =>
+      expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true),
+    );
 
     [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === '授权')!

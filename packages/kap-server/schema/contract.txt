@@ -315,7 +315,7 @@ GET /api/v1/mcp/entries param query:source<#1>[]: enum "custom"|"managed"|"plugi
 GET /api/v1/mcp/entries response 200: oneOf
 GET /api/v1/mcp/entries response 200<code=0>.code: enum 0
 GET /api/v1/mcp/entries response 200<code=0>.data.servers: array
-GET /api/v1/mcp/entries response 200<code=0>.data.servers[]: shape 9c8ba515
+GET /api/v1/mcp/entries response 200<code=0>.data.servers[]: shape db203ff3
 GET /api/v1/mcp/entries response 200<code=0>.data: object closed
 GET /api/v1/mcp/entries response 200<code=0>.details: any optional
 GET /api/v1/mcp/entries response 200<code=0>.msg: string
@@ -2180,7 +2180,7 @@ POST /api/v1/mcp/entries:save request: object
 POST /api/v1/mcp/entries:save response 200: oneOf
 POST /api/v1/mcp/entries:save response 200<code=0>.code: enum 0
 POST /api/v1/mcp/entries:save response 200<code=0>.data.servers: array
-POST /api/v1/mcp/entries:save response 200<code=0>.data.servers[]: shape 9c8ba515
+POST /api/v1/mcp/entries:save response 200<code=0>.data.servers[]: shape db203ff3
 POST /api/v1/mcp/entries:save response 200<code=0>.data: object closed
 POST /api/v1/mcp/entries:save response 200<code=0>.details: any optional
 POST /api/v1/mcp/entries:save response 200<code=0>.msg: string
@@ -2216,7 +2216,7 @@ POST /api/v1/mcp/entries:set-enabled request.target<#1>: object
 POST /api/v1/mcp/entries:set-enabled request: object
 POST /api/v1/mcp/entries:set-enabled response 200: oneOf
 POST /api/v1/mcp/entries:set-enabled response 200<code=0>.code: enum 0
-POST /api/v1/mcp/entries:set-enabled response 200<code=0>.data: shape 9c8ba515
+POST /api/v1/mcp/entries:set-enabled response 200<code=0>.data: shape db203ff3
 POST /api/v1/mcp/entries:set-enabled response 200<code=0>.details: any optional
 POST /api/v1/mcp/entries:set-enabled response 200<code=0>.msg: string
 POST /api/v1/mcp/entries:set-enabled response 200<code=0>.request_id: string
@@ -5623,20 +5623,6 @@ shape 9bd41b04.data: enum null nullable
 shape 9bd41b04.details: any optional
 shape 9bd41b04.msg: string
 shape 9bd41b04.request_id: string
-shape 9c8ba515.config_path: string optional
-shape 9c8ba515.editable: boolean
-shape 9c8ba515.enabled: boolean
-shape 9c8ba515.managed: boolean
-shape 9c8ba515.name: string minLength=1
-shape 9c8ba515.plugin.id: string
-shape 9c8ba515.plugin.name: string
-shape 9c8ba515.plugin: object closed optional
-shape 9c8ba515.project_dir: string optional
-shape 9c8ba515.project_id: string optional
-shape 9c8ba515.scope: enum "global"|"project"
-shape 9c8ba515.source: enum "custom"|"managed"|"plugin"
-shape 9c8ba515.summary: string
-shape 9c8ba515.transport: enum "http"|"sse"|"stdio"
 shape 9d70335c.code: enum 40930
 shape 9d70335c.data: enum null nullable
 shape 9d70335c.details: any optional
@@ -5853,6 +5839,21 @@ shape d86bb85a.match_positions[]: integer minimum=0 maximum=9007199254740991
 shape d86bb85a.name: string
 shape d86bb85a.path: string
 shape d86bb85a.score: number minimum=0 maximum=1
+shape db203ff3.config_path: string optional
+shape db203ff3.description: string optional
+shape db203ff3.editable: boolean
+shape db203ff3.enabled: boolean
+shape db203ff3.managed: boolean
+shape db203ff3.name: string minLength=1
+shape db203ff3.plugin.id: string
+shape db203ff3.plugin.name: string
+shape db203ff3.plugin: object closed optional
+shape db203ff3.project_dir: string optional
+shape db203ff3.project_id: string optional
+shape db203ff3.scope: enum "global"|"project"
+shape db203ff3.source: enum "custom"|"managed"|"plugin"
+shape db203ff3.summary: string
+shape db203ff3.transport: enum "http"|"sse"|"stdio"
 shape e56d743c.finish_reason: string optional
 shape e56d743c.timing: shape 8b962d1c optional
 shape e56d743c.usage: shape d08e456a optional

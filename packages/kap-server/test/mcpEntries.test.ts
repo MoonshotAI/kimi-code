@@ -116,6 +116,34 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     expect((await getJson<null>('/api/v1/mcp/entries?project_id=wd_does-not-exist_000000000000')).code).toBe(40410);
   });
 
+  it('exposes plugin MCP descriptions from interface.mcpOverrides', async () => {
+    const pluginRoot = join(home, `plugin-desc-${Date.now()}`);
+    await mkdir(pluginRoot, { recursive: true });
+    await writeFile(join(pluginRoot, 'kimi.plugin.json'), JSON.stringify({
+      name: 'acme-tools',
+      version: '1.0.0',
+      mcpServers: {
+        docs: { transport: 'http', url: 'https://example.com/mcp/docs' },
+        plain: { transport: 'http', url: 'https://example.com/mcp/plain' },
+      },
+      interface: {
+        mcpOverrides: {
+          docs: { description: '查询各类库的最新文档和代码示例' },
+        },
+      },
+    }));
+    const installed = await postJson<unknown>('/api/v1/plugins', { source: pluginRoot });
+    expect(installed.code).toBe(0);
+
+    const listed = await getJson<unknown>('/api/v1/mcp/entries?source=plugin');
+    const servers = listMcpEntriesResponseSchema.parse(listed.data).servers;
+    expect(servers.find((entry) => entry.name === 'plugin-acme-tools:docs')).toMatchObject({
+      source: 'plugin',
+      description: '查询各类库的最新文档和代码示例',
+    });
+    expect(servers.find((entry) => entry.name === 'plugin-acme-tools:plain')?.description).toBeUndefined();
+  });
+
   it('reports a broken project file as a validation failure', async () => {
     const project = await makeProject();
     await writeProjectFile(project.root, '{ broken');

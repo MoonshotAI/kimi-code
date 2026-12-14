@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Spinner } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import ExtensionIcon from './ExtensionIcon.vue';
 import './extensionsRow.css';
@@ -8,16 +7,10 @@ withDefaults(defineProps<{
   icon: IconName;
   title: string;
   description?: string;
-  statusText?: string;
-  statusTone?: 'warning' | 'danger' | 'muted';
-  statusLoading?: boolean;
   dimmed?: boolean;
   clickable?: boolean;
 }>(), {
   description: '',
-  statusText: '',
-  statusTone: 'warning',
-  statusLoading: false,
   dimmed: false,
   clickable: true,
 });
@@ -42,14 +35,6 @@ const emit = defineEmits<{ select: [] }>();
         <slot name="detail">
           <span v-if="description" class="ext-item__desc">{{ description }}</span>
         </slot>
-        <span
-          v-if="statusText"
-          class="ext-item__status"
-          :class="`ext-item__status--${statusTone}`"
-        >
-          <Spinner v-if="statusLoading" size="sm" />
-          <span class="ext-item__ellipsis">{{ statusText }}</span>
-        </span>
       </span>
     </component>
     <div v-if="$slots.actions" class="ext-item__actions" @click.stop>
@@ -117,35 +102,6 @@ const emit = defineEmits<{ select: [] }>();
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.ext-item__status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: var(--text-xs);
-  line-height: 18px;
-}
-
-.ext-item__status :deep(svg) {
-  flex: none;
-}
-
-.ext-item__status :deep(.ui-spinner) {
-  color: var(--color-text-quaternary);
-}
-
-.ext-item__status--warning {
-  color: var(--color-warning);
-}
-
-.ext-item__status--danger {
-  color: var(--color-danger);
-}
-
-.ext-item__status--muted {
-  color: var(--color-text-faint);
 }
 
 .ext-item__ellipsis {

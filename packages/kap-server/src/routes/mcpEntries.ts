@@ -263,6 +263,7 @@ function toEntryWire(entry: McpEntry): McpEntryWire {
     ...(entry.projectId === undefined ? {} : { project_id: entry.projectId }),
     ...(entry.projectDir === undefined ? {} : { project_dir: entry.projectDir }),
     ...(entry.plugin === undefined ? {} : { plugin: { ...entry.plugin } }),
+    ...(entry.description === undefined ? {} : { description: entry.description }),
     transport: entry.transport,
     summary: entry.summary,
     enabled: entry.enabled,

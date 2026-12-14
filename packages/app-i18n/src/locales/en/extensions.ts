@@ -115,8 +115,6 @@ export default {
     managedByOrg: 'Enterprise',
     managePlugin: 'Manage plugin',
     edit: 'Edit',
-    needsAuth: 'Authorization needed',
-    needsAuthInPlugin: 'Authorization needed: connect in the {name} plugin',
     enableServer: 'Enable MCP',
     updateFailed: 'Failed to update MCP server',
     addTitle: 'Add MCP server',

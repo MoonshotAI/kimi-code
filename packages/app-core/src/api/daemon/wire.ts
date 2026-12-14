@@ -392,6 +392,7 @@ export interface WireMcpEntry {
   project_id?: string;
   project_dir?: string;
   plugin?: { id: string; name: string };
+  description?: string;
   transport: 'stdio' | 'http' | 'sse';
   summary: string;
   enabled: boolean;

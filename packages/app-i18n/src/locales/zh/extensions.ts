@@ -115,8 +115,6 @@ export default {
     managedByOrg: '企业',
     managePlugin: '管理所属插件',
     edit: '编辑',
-    needsAuth: '待授权',
-    needsAuthInPlugin: '待授权：在插件 {name} 里完成授权',
     enableServer: '启用 MCP',
     updateFailed: 'MCP 状态更新失败',
     addTitle: '添加 MCP 服务器',

@@ -4909,6 +4909,9 @@
           "config_path": {
             "type": "string"
           },
+          "description": {
+            "type": "string"
+          },
           "editable": {
             "type": "boolean"
           },

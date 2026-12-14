@@ -1,9 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Switch } from '@moonshot-ai/app-ui';
+import { Button, Spinner, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppMcpEntry, AppMcpEntryTransport } from '@moonshot-ai/app-core/api';
-import { customMcpAuthStateKey, mcpEntryKey, mcpTargetOf, useMcpAuthorization, type McpAuthorizationViewState } from '@moonshot-ai/app-client/composables';
+import {
+  customMcpAuthStateKey,
+  mcpEntryKey,
+  mcpTargetOf,
+  useMcpAuthorization,
+  type McpAuthorizationTarget,
+  type McpAuthorizationViewState,
+} from '@moonshot-ai/app-client/composables';
+import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
 import ExtensionListState from '../ExtensionListState.vue';
@@ -43,14 +51,14 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { states, authorize, cancel } = useMcpAuthorization();
+const { states, authorize, cancel, reset } = useMcpAuthorization();
 
 const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
 const searching = computed(() => normalizedQuery.value !== '');
 
 const sections = computed<ExtensionSection<AppMcpEntry>[]>(() => {
   const query = normalizedQuery.value;
-  const filterBy = (entry: AppMcpEntry) => matchesExtensionQuery(query, [entry.name, displayName(entry), entry.summary, entry.plugin?.name]);
+  const filterBy = (entry: AppMcpEntry) => matchesExtensionQuery(query, [entry.name, displayName(entry), entry.description, entry.summary, entry.plugin?.name]);
   return [
     { key: 'custom', title: props.customTitle ?? t('extensions.mcp.customServers'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
     { key: 'managed', title: t('settings.plugins.managed'), rows: props.groups.managed.filter(filterBy) },
@@ -77,44 +85,36 @@ function authStateKeyOf(entry: AppMcpEntry): string {
 }
 
 function authState(entry: AppMcpEntry): McpAuthorizationViewState | undefined {
-  if (!entry.enabled || entry.transport === 'stdio' || entry.managed) return undefined;
+  if (!entry.enabled || entry.transport === 'stdio' || entry.source === 'managed') return undefined;
   return states[authStateKeyOf(entry)];
 }
 
-interface RowStatus {
-  text: string;
-  tone: 'warning' | 'danger' | 'muted';
-  loading?: boolean;
-  actionLabel?: string;
-  cancelPending?: boolean;
-  openUrl?: string;
+function authVisible(entry: AppMcpEntry): boolean {
+  const state = authState(entry);
+  if (state === undefined) return false;
+  return state.status === 'oauth-required' ||
+    state.status === 'oauth-expired' ||
+    state.status === 'oauth-authorized' ||
+    state.phase !== 'idle' ||
+    state.error !== undefined ||
+    state.cancelled === true;
 }
 
-function statusFor(entry: AppMcpEntry): RowStatus | undefined {
-  const auth = authState(entry);
-  if (auth === undefined) return undefined;
-  if (entry.source === 'plugin') {
-    if (auth.status === 'oauth-required' || auth.status === 'oauth-expired') {
-      return { text: t('extensions.mcp.needsAuthInPlugin', { name: entry.plugin?.name ?? '' }), tone: 'warning' };
-    }
-    return undefined;
-  }
-  if (auth.phase === 'waiting' || auth.phase === 'starting') {
+function authTargetOf(entry: AppMcpEntry): McpAuthorizationTarget {
+  if (entry.source === 'plugin' && entry.plugin !== undefined) {
     return {
-      text: t('extensions.authorizing'),
-      tone: 'muted',
-      loading: true,
-      cancelPending: auth.phase === 'waiting',
-      openUrl: auth.authorizationUrl,
+      pluginId: entry.plugin.id,
+      serverName: displayName(entry),
+      runtimeName: authStateKeyOf(entry),
     };
   }
-  if (auth.error !== undefined) {
-    return { text: t('extensions.authFailed'), tone: 'danger', actionLabel: t('extensions.retryAuth') };
-  }
-  if (auth.status === 'oauth-required' || auth.status === 'oauth-expired') {
-    return { text: t('extensions.mcp.needsAuth'), tone: 'warning', actionLabel: t('extensions.authorize') };
-  }
-  return undefined;
+  const target = mcpTargetOf(entry);
+  return {
+    source: 'global',
+    name: entry.name,
+    runtimeName: authStateKeyOf(entry),
+    ...(target.scope === 'project' && entry.projectDir !== undefined ? { cwd: entry.projectDir } : {}),
+  };
 }
 
 function menuItems(entry: AppMcpEntry): ExtensionRowMenuItem[] {
@@ -128,12 +128,7 @@ function menuItems(entry: AppMcpEntry): ExtensionRowMenuItem[] {
 }
 
 function hasActions(entry: AppMcpEntry): boolean {
-  const status = statusFor(entry);
-  return entry.editable ||
-    menuItems(entry).length > 0 ||
-    status?.actionLabel !== undefined ||
-    status?.cancelPending === true ||
-    status?.openUrl !== undefined;
+  return entry.editable || menuItems(entry).length > 0 || authVisible(entry);
 }
 
 function openAuthorizationUrl(url: string): void {
@@ -150,11 +145,12 @@ function onMenuSelect(entry: AppMcpEntry, key: string): void {
 }
 
 const pendingAuthEntry = ref<AppMcpEntry | null>(null);
+const resetTarget = ref<AppMcpEntry>();
 
 function settlePendingAuth(): void {
   const entry = pendingAuthEntry.value;
   if (entry === null) return;
-  const current = states[customMcpAuthStateKey(entry)];
+  const current = authState(entry);
   if (current === undefined) return;
   if (current.status === 'oauth-authorized' && current.phase === 'idle' && !current.error) {
     pendingAuthEntry.value = null;
@@ -176,7 +172,7 @@ watch(
   () => {
     const entry = pendingAuthEntry.value;
     if (entry === null) return '';
-    const state = states[customMcpAuthStateKey(entry)];
+    const state = authState(entry);
     if (state === undefined) return '';
     return `${state.status ?? ''}:${state.phase}:${state.error ?? ''}:${state.cancelled === true}`;
   },
@@ -184,23 +180,22 @@ watch(
 );
 
 async function startAuthorize(entry: AppMcpEntry): Promise<void> {
-  const key = customMcpAuthStateKey(entry);
-  const before = states[key];
+  const before = authState(entry);
   if (before?.openBlocked && before.authorizationUrl !== undefined) {
-    window.open(before.authorizationUrl, '_blank');
+    openAuthorizationUrl(before.authorizationUrl);
     return;
   }
   if (before?.phase === 'waiting' || before?.phase === 'starting') return;
-  const target = mcpTargetOf(entry);
-  const cwd = target.scope === 'project' ? entry.projectDir : undefined;
   pendingAuthEntry.value = entry;
-  await authorize({
-    source: 'global',
-    name: entry.name,
-    runtimeName: key,
-    ...(cwd === undefined ? {} : { cwd }),
-  });
+  await authorize(authTargetOf(entry));
   settlePendingAuth();
+}
+
+async function confirmReset(): Promise<void> {
+  const entry = resetTarget.value;
+  if (entry === undefined) return;
+  resetTarget.value = undefined;
+  await reset(authTargetOf(entry));
 }
 </script>
 
@@ -226,9 +221,6 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
         <ExtensionItemRow
           icon="mcp"
           :title="displayName(entry)"
-          :status-text="statusFor(entry)?.text ?? ''"
-          :status-tone="statusFor(entry)?.tone ?? 'warning'"
-          :status-loading="statusFor(entry)?.loading ?? false"
           :dimmed="!entry.enabled"
           :clickable="entry.source === 'custom' && entry.editable"
           @select="onRowSelect(entry)"
@@ -239,39 +231,81 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
+            <template v-if="authVisible(entry)">
+              <span
+                v-if="authState(entry)?.phase !== 'idle'"
+                class="mcp-row__auth-status"
+              >
+                <Spinner size="sm" />
+                {{ authState(entry)?.phase === 'resetting'
+                  ? t('extensions.resettingAuthorization')
+                  : t('extensions.authorizing') }}
+              </span>
+              <Tooltip
+                v-else-if="authState(entry)?.error !== undefined"
+                :text="authState(entry)?.error"
+              >
+                <span class="mcp-row__auth-error" role="alert">
+                  {{ t('extensions.authFailed') }}
+                </span>
+              </Tooltip>
+              <span
+                v-else-if="authState(entry)?.status === 'oauth-authorized'"
+                class="mcp-row__authorized"
+              >
+                {{ t('extensions.authorized') }}
+              </span>
+            </template>
           </template>
           <template #detail>
+            <span v-if="entry.description" class="mcp-row__description">{{ entry.description }}</span>
             <span class="mcp-row__endpoint">
               <span class="mcp-row__transport">{{ transportLabel(entry.transport) }}</span>
               <span v-if="entry.summary" class="mcp-row__summary">{{ entry.summary }}</span>
             </span>
           </template>
           <template v-if="hasActions(entry)" #actions>
-            <Button
-              v-if="statusFor(entry)?.openUrl"
-              size="xs"
-              variant="secondary"
-              @click="openAuthorizationUrl(statusFor(entry)!.openUrl!)"
-            >
-              {{ t('extensions.openAuthorizationLink') }}
-            </Button>
-            <Button
-              v-if="statusFor(entry)?.cancelPending"
-              size="xs"
-              variant="secondary"
-              @click="cancel(authStateKeyOf(entry))"
-            >
-              {{ t('extensions.cancelAuthorization') }}
-            </Button>
-            <Button
-              v-else-if="statusFor(entry)?.actionLabel"
-              size="xs"
-              variant="secondary"
-              :class="{ 'mcp-row__action--warning': statusFor(entry)?.tone === 'warning' }"
-              @click="startAuthorize(entry)"
-            >
-              {{ statusFor(entry)!.actionLabel }}
-            </Button>
+            <template v-if="authVisible(entry)">
+              <template v-if="authState(entry)?.status === 'oauth-authorized'">
+                <Button
+                  v-if="authState(entry)?.phase === 'idle'"
+                  size="xs"
+                  variant="secondary"
+                  @click="resetTarget = entry"
+                >
+                  {{ t('extensions.cancelAuthorization') }}
+                </Button>
+              </template>
+              <template v-else>
+                <Button
+                  v-if="authState(entry)?.phase === 'waiting' && authState(entry)?.authorizationUrl !== undefined"
+                  size="xs"
+                  variant="secondary"
+                  @click="openAuthorizationUrl(authState(entry)!.authorizationUrl!)"
+                >
+                  {{ t('extensions.openAuthorizationLink') }}
+                </Button>
+                <Button
+                  v-if="authState(entry)?.phase === 'waiting'"
+                  size="xs"
+                  variant="secondary"
+                  @click="cancel(authStateKeyOf(entry))"
+                >
+                  {{ t('extensions.cancelAuthorization') }}
+                </Button>
+                <Button
+                  v-else-if="authState(entry)?.phase === 'idle'"
+                  size="xs"
+                  variant="secondary"
+                  class="mcp-row__action--warning"
+                  @click="startAuthorize(entry)"
+                >
+                  {{ authState(entry)?.cancelled !== true && authState(entry)?.error !== undefined
+                    ? t('extensions.retryAuth')
+                    : t('extensions.authorize') }}
+                </Button>
+              </template>
+            </template>
             <Switch
               v-if="entry.editable"
               :model-value="entry.enabled"
@@ -289,15 +323,38 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
       </template>
     </ExtensionSectionList>
   </ExtensionListState>
+  <ConfirmDialog
+    :open="resetTarget !== undefined"
+    :title="t('extensions.cancelAuthorization')"
+    :message="resetTarget === undefined
+      ? ''
+      : t('extensions.resetAuthorizationConfirmMessage', { name: displayName(resetTarget) })"
+    :confirm-label="t('extensions.cancelAuthorization')"
+    variant="danger"
+    panel-class="ext-dialog"
+    initial-focus="cancel"
+    @confirm="confirmReset"
+    @cancel="resetTarget = undefined"
+  />
 </template>
 
 <style scoped>
+.mcp-row__description {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mcp-row__endpoint {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  line-height: 20px;
+  line-height: 18px;
 }
 
 .mcp-row__transport {
@@ -318,6 +375,35 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mcp-row__auth-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.mcp-row__auth-status :deep(.ui-spinner) {
+  color: var(--color-text-quaternary);
+}
+
+.mcp-row__auth-error {
+  flex: none;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.mcp-row__authorized {
+  flex: none;
+  color: var(--color-success);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 18px;
 }
 
 button.mcp-row__action--warning {
