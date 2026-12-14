@@ -103,20 +103,34 @@ it('keeps the markdown image resolver stable while the streaming turn is re-proj
   expect(latestResolver()).toBe(first);
 });
 
-it('keeps the image resolver when new blocks add no new file path', async () => {
+it('keeps the image resolver when a new text block adds no new file path', async () => {
   const shot = read('t1', '/repo/.tmp/shot.png');
   mount(conversation('![shot](/repo/.tmp/shot.png)', [shot]));
   await nextTick();
   const first = latestResolver();
 
-  const bash: ToolCall = { id: 't2', name: 'Bash', arg: JSON.stringify({ command: 'git status' }), status: 'ok', output: ['clean'] };
-  const next = conversation('![shot](/repo/.tmp/shot.png)', [shot, bash]);
+  const next = conversation('![shot](/repo/.tmp/shot.png)', [shot]);
   const assistant = next[1] as ChatTurn & { blocks: unknown[] };
-  assistant.blocks = [...assistant.blocks, { kind: 'tool', tool: bash }, { kind: 'text', text: 'Next paragraph' }];
+  assistant.blocks = [...assistant.blocks, { kind: 'text', text: 'Next paragraph' }];
   turns.value = next;
   await nextTick();
 
   expect(latestResolver()).toBe(first);
+});
+
+it.each([
+  ['a write to an already indexed path', (status: ToolCall['status']): ToolCall => ({ id: 't2', name: 'Write', arg: JSON.stringify({ path: '/repo/.tmp/shot.png', content: '<svg/>' }), status })],
+  ['a shell command without a path argument', (status: ToolCall['status']): ToolCall => ({ id: 't2', name: 'Bash', arg: JSON.stringify({ command: 'node shot.mjs' }), status })],
+])('refreshes the image resolver when %s finishes', async (_label, tool) => {
+  const shot = read('t1', '/repo/.tmp/shot.png');
+  mount(conversation('![shot](/repo/.tmp/shot.png)', [shot, tool('running')]));
+  await nextTick();
+  const running = latestResolver();
+
+  turns.value = conversation('![shot](/repo/.tmp/shot.png)', [shot, tool('ok')]);
+  await nextTick();
+
+  expect(latestResolver()).not.toBe(running);
 });
 
 it('refreshes the image resolver once a tool adds a new file path to the turn', async () => {

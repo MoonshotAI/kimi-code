@@ -769,7 +769,7 @@ interface TurnResolvers {
   imageFn: (src: string) => Promise<string>;
 }
 
-const turnPathSignatures = new WeakMap<ChatTurn, string>();
+const turnResolverSignatures = new WeakMap<ChatTurn, string>();
 const turnResolverCache = new Map<string, TurnResolvers>();
 
 function turnResolverId(turn: ChatTurn): string {
@@ -786,18 +786,29 @@ watch(
   },
 );
 
-function turnPathSignature(turn: ChatTurn): string {
-  let signature = turnPathSignatures.get(turn);
+function finishedToolCount(turn: ChatTurn): number {
+  let count = 0;
+  for (const block of turn.blocks ?? []) {
+    if (block.kind === 'tool' && block.tool.status !== 'running') count += 1;
+  }
+  for (const tool of turn.tools ?? []) {
+    if (tool.status !== 'running') count += 1;
+  }
+  return count;
+}
+
+function turnResolverSignature(turn: ChatTurn): string {
+  let signature = turnResolverSignatures.get(turn);
   if (signature === undefined) {
-    signature = turnToolFilePaths(turn).join('\0');
-    turnPathSignatures.set(turn, signature);
+    signature = `${finishedToolCount(turn)}\0${turnToolFilePaths(turn).join('\0')}`;
+    turnResolverSignatures.set(turn, signature);
   }
   return signature;
 }
 
 function turnResolvers(turn: ChatTurn): TurnResolvers {
   const cwd = props.cwd ?? '';
-  const key = `${cwd}\0${turnPathSignature(turn)}`;
+  const key = `${cwd}\0${turnResolverSignature(turn)}`;
   const id = turnResolverId(turn);
   const hit = turnResolverCache.get(id);
   if (hit?.key === key) return hit;
