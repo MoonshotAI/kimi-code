@@ -251,6 +251,7 @@ function assertCanContain(box: Box, element: Element): void {
 }
 
 export abstract class Element {
+	declare readonly [hooksSymbol]?: LayoutHooks;
 	readonly [layoutSymbol]: LayoutNode = {
 		parent: null,
 		children: [],
@@ -401,7 +402,7 @@ export abstract class CellCanvas extends Element {
 	 */
 	static readonly reportsLayoutChanges: boolean = false;
 
-	readonly [hooksSymbol]: CanvasHooks = {
+	override readonly [hooksSymbol]: CanvasHooks = {
 		measureWidth: (width) => this.measureWidth(width),
 		measureHeight: (width) => this.measureHeight(width),
 		paint: (context) => this.paint(context),

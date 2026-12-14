@@ -11,6 +11,7 @@ import {
 	layoutSymbol,
 	type PaintContext,
 } from "../dom/element.ts";
+import { canvasHooksOf } from "../dom/layout.ts";
 import { replaceTextWhileLayingOut, Span, TextBlock } from "../dom/text.ts";
 import { visibleWidth } from "../utils.ts";
 
@@ -79,7 +80,8 @@ export function setChildren(box: Box, children: readonly Element[]): void {
 function heightAt(element: Element, width: number): number {
 	const { style } = element[layoutSymbol];
 	if (style.height !== undefined) return style.height;
-	if (element instanceof CellCanvas) return element[hooksSymbol].measureHeight(Math.max(1, width));
+	const canvas = canvasHooksOf(element);
+	if (canvas) return canvas.measureHeight(Math.max(1, width));
 	if (element instanceof Box) return element[hooksSymbol]?.naturalHeight?.(width) ?? 0;
 	return 0;
 }

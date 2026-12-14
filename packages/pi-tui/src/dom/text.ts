@@ -4,8 +4,9 @@ import { graphemesOf, graphemeWidth, normalizeTerminalOutput, THAI_LAO_AM_REGEX 
 import type { ParsedLine } from "./ansi-line.ts";
 import { CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
 import {
-	CellCanvas,
+	type CanvasHooks,
 	Element,
+	hooksSymbol,
 	hostOf,
 	invalidateLayout,
 	layoutSymbol,
@@ -48,17 +49,35 @@ interface SpanContent {
 	renderedEnd: number;
 }
 
-interface BlockContent {
-	readonly nodes: InlineNode[];
-	stale: boolean;
-	renderedText: string;
-	runs: StyleRun[];
-	fill: number;
-	hasThaiLaoAm: boolean;
-	layout: TextLayout | undefined;
-}
-
 const contentSymbol = Symbol("pi-tui.dom.content");
+
+class BlockContent implements CanvasHooks {
+	readonly block: TextBlock;
+	readonly nodes: InlineNode[] = [];
+	stale = true;
+	renderedText = "";
+	runs: StyleRun[] = [];
+	fill = 0;
+	hasThaiLaoAm = false;
+	layout: TextLayout | undefined = undefined;
+
+	constructor(block: TextBlock) {
+		this.block = block;
+	}
+
+	measureWidth(width: number): number {
+		return layOut(this, this.layout?.width ?? width).maxHardLineWidth;
+	}
+
+	measureHeight(width: number): number {
+		const layout = layOut(this, width);
+		return layout.text === "" ? 0 : layout.lines.length;
+	}
+
+	paint(context: PaintContext): void {
+		paintText(this, layOut(this, context.width), context);
+	}
+}
 
 const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", userSelect: undefined };
 
@@ -100,9 +119,8 @@ function linkOpening(url: string): string {
 	return getCapabilities().hyperlinks && url.length <= MAX_HYPERLINK_URL_LENGTH ? `\x1b]8;;${url}\x1b\\` : "";
 }
 
-function flatten(block: TextBlock): void {
-	const content = block[contentSymbol];
-	const base = resolveStyle(UNSTYLED, block[layoutSymbol].style, undefined);
+function flatten(content: BlockContent): void {
+	const base = resolveStyle(UNSTYLED, content.block[layoutSymbol].style, undefined);
 	const runs: StyleRun[] = [];
 	let text = "";
 	const add = (nodes: readonly InlineNode[], style: RunStyle): void => {
@@ -126,9 +144,8 @@ function flatten(block: TextBlock): void {
 	content.stale = false;
 }
 
-function layOut(block: TextBlock, width: number): TextLayout {
-	const content = block[contentSymbol];
-	if (content.stale) flatten(block);
+function layOut(content: BlockContent, width: number): TextLayout {
+	if (content.stale) flatten(content);
 	if (content.layout) content.layout.update(content.renderedText, width);
 	else content.layout = new TextLayout(content.renderedText, width);
 	return content.layout;
@@ -363,7 +380,7 @@ export interface SelectableText {
 }
 
 export function selectableText(block: TextBlock, selectable: boolean): SelectableText {
-	const layout = layOut(block, Math.max(1, block[layoutSymbol].rect.width));
+	const layout = layOut(block[contentSymbol], Math.max(1, block[layoutSymbol].rect.width));
 	const { runs, renderedText } = block[contentSymbol];
 	const ranges: number[] = [];
 	for (let index = 0; index < runs.length; index++) {
@@ -378,7 +395,7 @@ export function selectableText(block: TextBlock, selectable: boolean): Selectabl
 
 export function isTextSelectable(block: TextBlock, renderedOffset: number): boolean {
 	const content = block[contentSymbol];
-	if (content.stale) flatten(block);
+	if (content.stale) flatten(content);
 	const own = content.runs[runIndexAt(content.runs, renderedOffset)]?.style.userSelect;
 	if (own !== undefined) return own === "text";
 	for (let parent = block.parent; parent; parent = parent.parent) {
@@ -392,18 +409,10 @@ export function isTextSelectable(block: TextBlock, renderedOffset: number): bool
  * A block of text, as a block element with white-space: pre-wrap shows it: line breaks are kept and rows wrap at
  * the width of the block. Its children are spans and strings.
  */
-export class TextBlock extends CellCanvas {
-	static override readonly reportsLayoutChanges = true;
+export class TextBlock extends Element {
 	declare readonly style: TextBlockStyle;
-	readonly [contentSymbol]: BlockContent = {
-		nodes: [],
-		stale: true,
-		renderedText: "",
-		runs: [],
-		fill: 0,
-		hasThaiLaoAm: false,
-		layout: undefined,
-	};
+	readonly [contentSymbol]: BlockContent = new BlockContent(this);
+	override readonly [hooksSymbol]: CanvasHooks = this[contentSymbol];
 
 	constructor(text = "") {
 		super();
@@ -424,30 +433,17 @@ export class TextBlock extends CellCanvas {
 		setTextContent(this, text);
 	}
 
-	append(...nodes: InlineNode[]): void {
+	append(...nodes: (Span | string)[]): void {
 		append(this, nodes);
 	}
 
-	replaceChildren(...nodes: InlineNode[]): void {
+	replaceChildren(...nodes: (Span | string)[]): void {
 		replaceChildren(this, nodes);
 	}
 
 	override [styleChangedSymbol](key: PropertyKey): void {
 		this[contentSymbol].stale = true;
 		super[styleChangedSymbol](key);
-	}
-
-	protected override measureWidth(width: number): number {
-		return layOut(this, this[contentSymbol].layout?.width ?? width).maxHardLineWidth;
-	}
-
-	protected override measureHeight(width: number): number {
-		const layout = layOut(this, width);
-		return layout.text === "" ? 0 : layout.lines.length;
-	}
-
-	protected override paint(context: PaintContext): void {
-		paintText(this[contentSymbol], layOut(this, context.width), context);
 	}
 }
 
@@ -497,11 +493,11 @@ export class Span extends Element {
 		setTextContent(this, text);
 	}
 
-	append(...nodes: InlineNode[]): void {
+	append(...nodes: (Span | string)[]): void {
 		append(this, nodes);
 	}
 
-	replaceChildren(...nodes: InlineNode[]): void {
+	replaceChildren(...nodes: (Span | string)[]): void {
 		replaceChildren(this, nodes);
 	}
 
@@ -523,7 +519,7 @@ export class Span extends Element {
 		if (!(block instanceof TextBlock)) return empty;
 		const blockRect = block.getBoundingClientRect();
 		if (blockRect.width === 0) return empty;
-		const layout = layOut(block, blockRect.width);
+		const layout = layOut(block[contentSymbol], blockRect.width);
 		const { renderedStart, renderedEnd } = this[contentSymbol];
 		const bounds = textBounds(layout, renderedStart, renderedEnd);
 		if (!bounds) return empty;

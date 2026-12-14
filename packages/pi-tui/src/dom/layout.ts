@@ -1,15 +1,14 @@
 import { allocateStackSizes, clampSize, type StackSizing } from "../components/stack.ts";
-import { AnsiComponentElement } from "./ansi-component-element.ts";
 import type { TuiDocument } from "./document.ts";
 import {
 	Box,
 	type BoxStyle,
 	type CanvasHooks,
-	CellCanvas,
 	type Element,
 	EMPTY_RECT,
 	hooksSymbol,
 	invalidateLayout,
+	type LayoutHooks,
 	type LayoutNode,
 	layoutSymbol,
 	type Rect,
@@ -17,7 +16,12 @@ import {
 } from "./element.ts";
 
 export function canvasHooksOf(element: Element): CanvasHooks | undefined {
-	return element instanceof CellCanvas || element instanceof AnsiComponentElement ? element[hooksSymbol] : undefined;
+	const hooks = element[hooksSymbol];
+	return hooks !== undefined && isCanvasHooks(hooks) ? hooks : undefined;
+}
+
+function isCanvasHooks(hooks: LayoutHooks): hooks is CanvasHooks {
+	return "paint" in hooks;
 }
 
 interface Insets {

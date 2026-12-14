@@ -270,7 +270,7 @@ function segmentOf(leaf: Leaf, rect: Rect, y: number, selectable: boolean, scope
 			end: textBoundary(scope, leaf, span.end),
 		};
 	}
-	if (!selectableBy(leaf.style.userSelect, selectable)) return undefined;
+	if (!selectableBy(leaf[layoutSymbol].style.userSelect, selectable)) return undefined;
 	const rows = shownRows(leaf, rect);
 	if (y - rect.y >= rows.count) return undefined;
 	const row = rows.first + y - rect.y;
@@ -293,7 +293,7 @@ function leafStart({ element, rect, clip, selectable }: VisibleLeaf, scope: Box)
 		}
 		return undefined;
 	}
-	if (!(element instanceof AnsiComponentElement) || !selectableBy(element.style.userSelect, selectable)) {
+	if (!(element instanceof AnsiComponentElement) || !selectableBy(element[layoutSymbol].style.userSelect, selectable)) {
 		return undefined;
 	}
 	const rows = shownRows(element, rect);
@@ -311,7 +311,7 @@ function leafEnd({ element, rect, clip, selectable }: VisibleLeaf, scope: Box): 
 		}
 		return undefined;
 	}
-	if (!(element instanceof AnsiComponentElement) || !selectableBy(element.style.userSelect, selectable)) {
+	if (!(element instanceof AnsiComponentElement) || !selectableBy(element[layoutSymbol].style.userSelect, selectable)) {
 		return undefined;
 	}
 	const rows = shownRows(element, rect);
@@ -491,7 +491,7 @@ class TextCollector {
 			const childOnEnd = onEnd && index === last;
 			if (child instanceof Box) this.visit(child, screen, depth + 1, childOnStart, childOnEnd, inner);
 			else if (child instanceof TextBlock) this.addText(child, screen, childOnStart, childOnEnd, inner);
-			else if (child instanceof AnsiComponentElement && selectableBy(child.style.userSelect, inner)) {
+			else if (child instanceof AnsiComponentElement && selectableBy(child[layoutSymbol].style.userSelect, inner)) {
 				this.addRows(child, screen, childOnStart, childOnEnd);
 			}
 		}
@@ -685,7 +685,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 						const from = childOnStart && start.kind === "text" ? start.offset : 0;
 						const to = childOnEnd && end.kind === "text" ? endOffset(text, end) : Number.POSITIVE_INFINITY;
 						highlightText(text, childScreen, childClip, from, to, buffer, rowShift);
-					} else if (child instanceof AnsiComponentElement && selectableBy(child.style.userSelect, inner)) {
+					} else if (child instanceof AnsiComponentElement && selectableBy(child[layoutSymbol].style.userSelect, inner)) {
 						const rowStart = childOnStart && start.kind === "row" ? start : undefined;
 						const rowEnd = childOnEnd && end.kind === "row" ? end : undefined;
 						highlightRows(child, childScreen, childClip, rowStart, rowEnd, buffer, rowShift);
@@ -706,7 +706,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const selectable = selectableWithin(scope.parent);
 		const hit = hitTest(scope, rect, clip, column, row, selectable);
 		const { element } = hit;
-		if (element instanceof AnsiComponentElement && selectableBy(element.style.userSelect, hit.selectable)) {
+		if (element instanceof AnsiComponentElement && selectableBy(element[layoutSymbol].style.userSelect, hit.selectable)) {
 			const rows = shownRows(element, hit.rect);
 			if (row - hit.rect.y < rows.count) {
 				return rowCell(scope, element, rows.first + row - hit.rect.y, column - hit.rect.x);
