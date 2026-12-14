@@ -20,6 +20,7 @@ import { registerAgentMediaPolicy, registerAgentMediaTools } from '#/agent/loop/
 import { createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
+import { sniffImageDimensions } from '#/agent/media/file-type';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
@@ -2947,6 +2948,124 @@ describe('AgentMediaResolverService read-budget fitting', () => {
         text:
           `[Image omitted: ${String(undecodable.length)} bytes is over the inline delivery limit ` +
           `(limit 5242880 bytes and 2000px on the longest edge). The uncompressed original is saved at "${url}"; ` +
+          'use Bash or an image-processing tool to crop or create a smaller copy within both limits, then read that copy.]',
+      },
+    ]);
+  });
+
+  it('fits and uploads raw data: images through the unified delivery pipeline', async () => {
+    const oversized = await noisePng(900);
+    expect(oversized.length).toBeGreaterThan(READ_BUDGET);
+    const rawDataUrl = `data:image/png;base64,${oversized.toString('base64')}`;
+    const store = sessionStore();
+    const uploaded: Buffer[] = [];
+    const uploadImage = vi.fn(async (input: { readonly data: Uint8Array }): Promise<ImageURLPart> => {
+      uploaded.push(Buffer.from(input.data));
+      return msImagePart('prov-inline-data');
+    });
+
+    const uploadService = fittingResolver(store, [], { maxEdgePx: 500, readByteBudget: READ_BUDGET });
+    const [kimiMsg] = await resolveMedia(
+      uploadService,
+      [{ role: 'user', content: [{ type: 'image_url', imageUrl: { url: rawDataUrl } }] }],
+      requester({ uploadImage }),
+    );
+    expect(uploadImage).toHaveBeenCalledTimes(1);
+    const uploadedDims = sniffImageDimensions(uploaded[0]!);
+    expect(Math.max(uploadedDims!.width, uploadedDims!.height)).toBeLessThanOrEqual(500);
+    expect(kimiMsg!.content).toHaveLength(2);
+    expect(kimiMsg!.content[0]!.type).toBe('text');
+    expect((kimiMsg!.content[0] as { text: string }).text).toContain('Image compressed to fit model limits:');
+    expect((kimiMsg!.content[0] as { text: string }).text).toContain('kimi-file://');
+    expect(kimiMsg!.content[1]).toMatchObject(msImagePart('prov-inline-data'));
+
+    const inlineService = fittingResolver(sessionStore(), [], { maxEdgePx: 500, readByteBudget: READ_BUDGET });
+    const [anthropicMsg] = await resolveMedia(
+      inlineService,
+      [{ role: 'user', content: [{ type: 'image_url', imageUrl: { url: rawDataUrl } }] }],
+      requester({ providerType: 'anthropic', protocol: 'anthropic' }),
+    );
+    expect(anthropicMsg!.content).toHaveLength(2);
+    expect((anthropicMsg!.content[0] as { text: string }).text).toContain('Image compressed to fit model limits:');
+    const inlinePart = anthropicMsg!.content[1];
+    expect(inlinePart?.type).toBe('image_url');
+    const fittedPayload = Buffer.from(
+      (inlinePart as ImageURLPart).imageUrl.url.replace(/^data:[^;]+;base64,/, ''),
+      'base64',
+    );
+    expect(fittedPayload.length).toBeLessThanOrEqual(READ_BUDGET);
+
+    const failingStore = {
+      ...sessionStore(),
+      put: async () => {
+        throw new Error('disk full');
+      },
+    } as ISessionMediaStore;
+    const degradedStoreService = fittingResolver(failingStore, [], { maxEdgePx: 500, readByteBudget: READ_BUDGET });
+    const [noDiskMsg] = await resolveMedia(
+      degradedStoreService,
+      [{ role: 'user', content: [{ type: 'image_url', imageUrl: { url: rawDataUrl } }] }],
+      requester({ providerType: 'anthropic', protocol: 'anthropic' }),
+    );
+    expect(noDiskMsg!.content).toHaveLength(2);
+    expect((noDiskMsg!.content[0] as { text: string }).text).toContain('Image compressed to fit model limits:');
+    expect((noDiskMsg!.content[0] as { text: string }).text).not.toContain('kimi-file://');
+  });
+
+  it('compresses a decodable image to the provider inline ceiling when read_byte_budget exceeds it', async () => {
+    const image = new Jimp({ width: 1200, height: 1200, color: 0x000000ff });
+    let state = 0x2545f491;
+    for (let offset = 0; offset < image.bitmap.data.length; offset += 4) {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      image.bitmap.data[offset] = state & 0xff;
+      image.bitmap.data[offset + 1] = (state >>> 8) & 0xff;
+      image.bitmap.data[offset + 2] = (state >>> 16) & 0xff;
+      image.bitmap.data[offset + 3] = 0xff;
+    }
+    const fourPlusMibPng = Buffer.from(await image.getBuffer('image/png', { deflateLevel: 0 }));
+    expect(fourPlusMibPng.length).toBeGreaterThan(3.75 * 1024 * 1024);
+    expect(fourPlusMibPng.length).toBeLessThan(6 * 1024 * 1024);
+
+    const store = sessionStore();
+    const url = await store.put({ bytes: fourPlusMibPng, mimeType: 'image/png', filename: 'dense.png' });
+    const service = fittingResolver(store, [], {
+      maxEdgePx: 2000,
+      readByteBudget: 6 * 1024 * 1024,
+    });
+
+    const [message] = await resolveMedia(
+      service,
+      [toolImage(url)],
+      requester({ providerType: 'anthropic', protocol: 'anthropic' }),
+    );
+
+    const imagePart = message!.content.find((part) => part.type === 'image_url') as ImageURLPart | undefined;
+    expect(imagePart).toBeDefined();
+    const sentBytes = Buffer.from(
+      imagePart!.imageUrl.url.replace(/^data:[^;]+;base64,/, ''),
+      'base64',
+    );
+    expect(sentBytes.length).toBeLessThanOrEqual(3.75 * 1024 * 1024);
+  });
+
+  it('omits a decodable image over read_byte_budget when compression yields no savings', async () => {
+    const tinyJpeg = Buffer.from(
+      await new Jimp({ width: 16, height: 16, color: 0x3366ccff }).getBuffer('image/jpeg', { quality: 1 }),
+    );
+    const store = sessionStore();
+    const url = await store.put({ bytes: tinyJpeg, mimeType: 'image/jpeg', filename: 'tiny.jpg' });
+    const service = fittingResolver(store, [], { maxEdgePx: 2000, readByteBudget: 32 });
+
+    const [message] = await resolveMedia(service, [toolImage(url)], requester({}));
+
+    expect(message!.content).toEqual([
+      {
+        type: 'text',
+        text:
+          `[Image omitted: ${String(tinyJpeg.length)} bytes is over the inline delivery limit ` +
+          `(limit 32 bytes and 2000px on the longest edge). The uncompressed original is saved at "${url}"; ` +
           'use Bash or an image-processing tool to crop or create a smaller copy within both limits, then read that copy.]',
       },
     ]);

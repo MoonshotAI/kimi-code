@@ -93,6 +93,7 @@ function isFsError(error: unknown): boolean {
 export async function resolvePromptSessionMediaRefs(
   content: WireContent,
   store: ISessionMediaStore,
+  stagedStore?: IFileService,
 ): Promise<WireContent> {
   const resolved: WireContent = [];
   let changed = false;
@@ -105,9 +106,14 @@ export async function resolvePromptSessionMediaRefs(
       continue;
     }
     const file = await store.open(part.source.file_id);
-    if (file === undefined) throw fileNotFoundError(part.source.file_id);
+    let resolvedName = file?.name;
+    if (resolvedName === undefined && stagedStore !== undefined) {
+      const staged = await stagedStore.get(part.source.file_id).catch(() => undefined);
+      resolvedName = staged?.meta.name;
+    }
+    if (resolvedName === undefined) throw fileNotFoundError(part.source.file_id);
     if (part.name === undefined) {
-      resolved.push({ ...part, name: file.name });
+      resolved.push({ ...part, name: resolvedName });
       changed = true;
     } else {
       resolved.push(part);
@@ -215,6 +221,7 @@ function environmentAttachmentSink(target: { readonly dir: string; readonly fs: 
 export interface PromptMediaPreparation {
   readonly content: WireContent;
   readonly attachments: readonly PromptFileAttachment[];
+  readonly materializeToSession: (mediaStore: ISessionMediaStore) => Promise<void>;
   readonly discard: () => Promise<void>;
   readonly discardStaged: () => Promise<void>;
 }
@@ -226,22 +233,51 @@ export async function resolvePromptMediaFiles(
   options: ResolvePromptMediaOptions,
 ): Promise<PromptMediaPreparation> {
   const ownedFileIds = new Set<string>();
+  const referencedFileIds = new Set<string>();
+  let boundMediaStore: ISessionMediaStore | undefined;
   let discarded = false;
-  const discard = async (): Promise<void> => {
+  const deleteOwnedFiles = async (onlyPersistedInSession: boolean): Promise<void> => {
     if (discarded) return;
     discarded = true;
     await Promise.all(
-      [...ownedFileIds].map((fileId) => store.delete(fileId).catch(() => undefined)),
+      [...ownedFileIds].map(async (fileId) => {
+        if (onlyPersistedInSession && boundMediaStore !== undefined) {
+          const persisted = await boundMediaStore.open(fileId).catch(() => undefined);
+          if (persisted === undefined) return;
+        }
+        await store.delete(fileId).catch(() => undefined);
+      }),
     );
+  };
+  const discard = async (): Promise<void> => {
+    await deleteOwnedFiles(true);
   };
   let stagedDiscarded = false;
   const discardStaged = async (): Promise<void> => {
-    await discard();
+    await deleteOwnedFiles(false);
     if (stagedDiscarded) return;
     stagedDiscarded = true;
     if (attachmentsSink === undefined || stagedPaths.size === 0) return;
     const sink = attachmentsSink;
     await Promise.all([...stagedPaths].map((path) => sink.remove(path).catch(() => undefined)));
+  };
+  const materializeToSession = async (mediaStore: ISessionMediaStore): Promise<void> => {
+    boundMediaStore = mediaStore;
+    for (const fileId of referencedFileIds) {
+      const existing = await mediaStore.open(fileId).catch(() => undefined);
+      if (existing !== undefined) continue;
+      const file = await store.get(fileId).catch(() => undefined);
+      if (file === undefined) continue;
+      await mediaStore
+        .materialize({
+          fileId,
+          size: file.meta.size,
+          name: file.meta.name,
+          mimeType: file.meta.media_type,
+          stream: () => file.stream(),
+        })
+        .catch(() => undefined);
+    }
   };
   let changed = false;
   const stagedPaths = new Set<string>();
@@ -296,6 +332,7 @@ export async function resolvePromptMediaFiles(
         const name = part.name ?? `image.${imageExtensionForMime(canonicalMime)}`;
         const saved = await store.save(Readable.from(bytes), name, { mimeType: canonicalMime });
         ownedFileIds.add(saved.id);
+        referencedFileIds.add(saved.id);
         content.push({
           type: 'image',
           source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
@@ -383,6 +420,7 @@ export async function resolvePromptMediaFiles(
         mediaType = normalizeImageMime(mediaType);
         const saved = await store.save(Readable.from(data), name, { mimeType: mediaType });
         ownedFileIds.add(saved.id);
+        referencedFileIds.add(saved.id);
         content.push({
           type: 'image',
           source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
@@ -406,6 +444,7 @@ export async function resolvePromptMediaFiles(
             throw error;
           });
         ownedFileIds.add(saved.id);
+        referencedFileIds.add(saved.id);
         content.push({
           type: 'video',
           source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
@@ -416,6 +455,12 @@ export async function resolvePromptMediaFiles(
       }
 
       if ((part.type !== 'image' && part.type !== 'video') || part.source.kind !== 'file') {
+        if (
+          (part.type === 'image' || part.type === 'video') &&
+          part.source.kind === 'session_media'
+        ) {
+          referencedFileIds.add(part.source.file_id);
+        }
         content.push(part);
         continue;
       }
@@ -450,6 +495,7 @@ export async function resolvePromptMediaFiles(
           changed = true;
           continue;
         }
+        referencedFileIds.add(file.meta.id);
         content.push({
           type: 'image',
           source: { kind: 'url', url: buildDaemonFileUrl(file.meta.id) },
@@ -459,6 +505,7 @@ export async function resolvePromptMediaFiles(
         continue;
       }
 
+      referencedFileIds.add(file.meta.id);
       content.push({
         type: 'video',
         source: { kind: 'url', url: buildDaemonFileUrl(file.meta.id) },
@@ -466,7 +513,13 @@ export async function resolvePromptMediaFiles(
       });
       changed = true;
     }
-    return { content: changed ? content : input, attachments, discard, discardStaged };
+    return {
+      content: changed ? content : input,
+      attachments,
+      materializeToSession,
+      discard,
+      discardStaged,
+    };
   } catch (error) {
     await discardStaged();
     throw error;

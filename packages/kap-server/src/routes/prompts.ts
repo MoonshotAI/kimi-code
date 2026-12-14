@@ -447,6 +447,7 @@ export async function runPromptSubmission(
       const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
         body.content,
         session.accessor.get(ISessionMediaStore),
+        core.accessor.get(IFileService),
       );
       resolved ??= await resolvePromptFromSession(session, body.agent_id);
 
@@ -494,6 +495,7 @@ export async function runPromptSubmission(
           throw error;
         }
       }
+      await preparedMedia.materializeToSession(session.accessor.get(ISessionMediaStore));
       const parts = contentToCoreParts(resolvedContent);
       const clientMetadata = body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
       if (body.skills !== undefined) {

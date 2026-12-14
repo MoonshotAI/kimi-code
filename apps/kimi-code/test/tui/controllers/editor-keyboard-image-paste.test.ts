@@ -11,7 +11,6 @@ import {
   type EditorKeyboardHost,
 } from '#/tui/controllers/editor-keyboard';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
-import { parseImageMeta } from '#/utils/image/image-mime';
 import { type ImageLimitsReader, type KimiHarness } from '@moonshot-ai/kimi-code-sdk/lite';
 
 const { readClipboardMedia } = vi.hoisted(() => ({ readClipboardMedia: vi.fn() }));
@@ -165,8 +164,8 @@ describe('clipboard image paste ingestion', () => {
     }
   });
 
-  it('keeps an EXIF-rotated paste byte-for-byte without re-encoding', async () => {
-    const portrait = withExifOrientation(await solidJpeg(3600, 400), 6);
+  it('stores display-space dimensions while keeping an EXIF-rotated paste byte-for-byte', async () => {
+    const portrait = withExifOrientation(await solidJpeg(120, 80), 6);
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: portrait, mimeType: 'image/jpeg' });
 
     const { store, pasteImage } = createPasteHarness();
@@ -174,10 +173,10 @@ describe('clipboard image paste ingestion', () => {
 
     const att = store.get(1);
     if (att?.kind !== 'image') throw new Error('expected image attachment');
-    const meta = parseImageMeta(portrait)!;
     expect(att.bytes).toBe(portrait);
-    expect(att.width).toBe(meta.width);
-    expect(att.height).toBe(meta.height);
+    expect(att.width).toBe(80);
+    expect(att.height).toBe(120);
+    expect(att.placeholder).toContain('80×120');
   });
 
   it('uploads the original bytes with a crash-recovery TTL while the staging lease owns normal cleanup', async () => {

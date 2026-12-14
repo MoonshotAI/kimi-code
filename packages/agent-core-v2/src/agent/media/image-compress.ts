@@ -79,6 +79,7 @@ export interface CompressImageResult {
   readonly kind: ImageTransformKind;
   readonly originalByteLength: number;
   readonly finalByteLength: number;
+  readonly undecodable?: boolean;
 }
 
 interface PreparedCompressOptions {
@@ -113,7 +114,7 @@ export async function compressImageForModel(
   );
   const dims = sniffImageDimensions(bytes);
 
-  const passthrough = (): CompressImageResult => ({
+  const passthrough = (undecodable?: boolean): CompressImageResult => ({
     data: bytes,
     mimeType,
     width: dims?.width ?? 0,
@@ -124,6 +125,7 @@ export async function compressImageForModel(
     kind: 'untouched',
     originalByteLength: bytes.length,
     finalByteLength: bytes.length,
+    ...(undecodable ? { undecodable: true } : {}),
   });
   const finish = (
     outcome: CompressOutcome,
@@ -153,9 +155,9 @@ export async function compressImageForModel(
   }
 
   if (dims && dims.width * dims.height > MAX_DECODE_PIXELS) {
-    return finish('passthrough_guard', passthrough());
+    return finish('passthrough_guard', passthrough(true));
   }
-  if (bytes.length > maxDecodeBytes) return finish('passthrough_guard', passthrough());
+  if (bytes.length > maxDecodeBytes) return finish('passthrough_guard', passthrough(true));
 
   try {
     const image = await decodeToJimp(bytes, normalizedMime);
@@ -203,7 +205,7 @@ export async function compressImageForModel(
     );
   } catch (error) {
     if (signal?.aborted) throw error;
-    return finish('passthrough_error', passthrough());
+    return finish('passthrough_error', passthrough(true));
   }
 }
 

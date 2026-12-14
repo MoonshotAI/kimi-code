@@ -200,11 +200,12 @@ export async function mcpResultToExecutableOutput(
     }
   }
 
-  const capped = await applyBinaryPartCap(wrapped, preserveInlineMedia);
-  const parts: ContentPart[] = [];
-  for (const part of capped.parts) {
-    parts.push(await referenceInlineImage(part, options, preservedUrls));
+  const referenced: ContentPart[] = [];
+  for (const part of wrapped) {
+    referenced.push(await referenceInlineImage(part, options, preservedUrls));
   }
+  const capped = await applyBinaryPartCap(referenced, preserveInlineMedia);
+  const parts: ContentPart[] = [...capped.parts];
   const notices = await attachmentDetails(
     [...attachmentNotices, ...capped.notices], options,
   );

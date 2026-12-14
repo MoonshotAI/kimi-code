@@ -376,6 +376,7 @@ export async function runSkillActivation(
         const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
           attachments,
           resolved.handle.accessor.get(ISessionMediaStore),
+          core.accessor.get(IFileService),
         );
         const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
         const mainAgent = await ensureMainAgentHandle(resolved.handle);
@@ -400,6 +401,9 @@ export async function runSkillActivation(
         } finally {
           environmentMedia.dispose();
         }
+        await preparedMedia.materializeToSession(
+          resolved.handle.accessor.get(ISessionMediaStore),
+        );
         attachmentParts.push(...contentToCoreParts(preparedMedia.content));
       }
       const mainAgent = await ensureMainAgentHandle(resolved.handle);

@@ -5,7 +5,12 @@ import { Jimp } from 'jimp';
 import { describe, expect, test } from 'vitest';
 
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
-import { convertMCPContentBlock, mcpResultToExecutableOutput, type McpOutputOptions } from '#/agent/mcp/output';
+import {
+  convertMCPContentBlock,
+  MCP_MAX_BINARY_PART_BYTES,
+  mcpResultToExecutableOutput,
+  type McpOutputOptions,
+} from '#/agent/mcp/output';
 import { createMcpTool } from '#/agent/mcp/tools/mcp';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { StdioMcpClient } from '#/mcpCore/client-stdio';
@@ -777,6 +782,58 @@ describe('mcpResultToExecutableOutput', () => {
     expect(joined).not.toContain('image_url dropped');
     expect(joined).toContain(`Attachment reference: "${reference}"`);
     expect(records.filter((record) => record.event === 'image_compress')).toEqual([]);
+  });
+
+  test('converts a saved >10 MiB image into a session reference before applying the inline binary cap', async () => {
+    const store = testMediaStore();
+    const header = Buffer.from(
+      await new Jimp({ width: 32, height: 32, color: 0x3366ccff }).getBuffer('image/png'),
+    );
+    const overTenMibPng = Buffer.concat([
+      header,
+      Buffer.alloc(MCP_MAX_BINARY_PART_BYTES + 512 * 1024),
+    ]);
+
+    const out = await runMcpOutput(
+      result([{ type: 'image', data: overTenMibPng.toString('base64'), mimeType: 'image/png' }]),
+      'mcp__s__huge_shot',
+      { attachmentStore: store },
+    );
+
+    expect(out.truncated).toBeUndefined();
+    const parts = out.output as ContentPart[];
+    const imagePart = parts.find((p) => p.type === 'image_url');
+    expect(imagePart?.type).toBe('image_url');
+    const reference = imagePart?.type === 'image_url' ? mediaUrlOf(imagePart) : '';
+    expect(reference).toMatch(/^kimi-file:\/\/f_mcp_[0-9a-f]+$/);
+    const stored = await store.get(reference);
+    expect(Buffer.from(stored!.bytes).equals(overTenMibPng)).toBe(true);
+    expect(modelText(out)).not.toContain('image_url dropped');
+  });
+
+  test('enforces the 10 MiB binary cap when an oversized image fails to persist in session media', async () => {
+    const failingStore = {
+      ...testMediaStore(),
+      materialize: async () => {
+        throw new Error('ENOSPC: no space left on device');
+      },
+    };
+    const header = Buffer.from(
+      await new Jimp({ width: 16, height: 16, color: 0x3366ccff }).getBuffer('image/png'),
+    );
+    const overTenMibPng = Buffer.concat([
+      header,
+      Buffer.alloc(MCP_MAX_BINARY_PART_BYTES + 256 * 1024),
+    ]);
+
+    const out = await runMcpOutput(
+      result([{ type: 'image', data: overTenMibPng.toString('base64'), mimeType: 'image/png' }]),
+      'mcp__s__huge_fail',
+      { attachmentStore: failingStore },
+    );
+
+    expect(out.truncated).toBe(true);
+    expect(modelText(out)).toContain('image_url dropped');
   });
 
   test('adds no caption for an image that passes through unchanged', async () => {
