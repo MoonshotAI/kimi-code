@@ -1642,8 +1642,7 @@ const browserConfirmUsesNativeSurface = computed(
 const browserOccluded = computed(() => interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
 
 const browserChatLayerEnabled = computed(() =>
-  client.experimentalFlags.value['browser_chat_layer'] === true
-  && !isMobile.value
+  !isMobile.value
   && mainView.value === 'chat'
   && panel.panelExpanded.value
   && panel.activeTab.value?.type === 'browser',
