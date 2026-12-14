@@ -141,22 +141,6 @@ async function createRig(options: { worktree?: boolean } = {}) {
   setKimiClientDeps({ t: (key) => key });
 
   sessionShellStore().sessionLoading = false;
-  const rawState = {
-    get sessions() {
-      return sessionsStore().sessions;
-    },
-    set sessions(next: AppSession[]) {
-      sessionsStore().setSessions(next);
-    },
-    get activeSessionId() {
-      return sessionsStore().activeSessionId;
-    },
-    set activeSessionId(next: string | undefined) {
-      sessionsStore().setActiveSessionId(next);
-    },
-    gitStatusBySession: {},
-    goalBySession: {},
-  };
   const modelProvider = {
     skillsBySession: ref({}),
     loadSkillsForSession: vi.fn(),
@@ -192,7 +176,7 @@ async function createRig(options: { worktree?: boolean } = {}) {
     await useNewSessionEnvironment().ensureBranches('workspace');
   }
 
-  return { api, modelProvider, ws: createWorkspaceRig(rawState as never, deps as never) };
+  return { api, modelProvider, ws: createWorkspaceRig(deps as never) };
 }
 
 describe('worktree first-prompt hold', () => {

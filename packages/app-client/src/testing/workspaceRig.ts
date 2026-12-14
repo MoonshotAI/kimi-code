@@ -8,7 +8,6 @@ import { createSessionRoute } from '../client/sessionRoute';
 import { createSessionSelection } from '../client/sessionSelection';
 import { createSessionActions } from '../client/sessionActions';
 import { usePromptPipeline } from '../client/usePromptPipeline';
-import type { ExtendedState } from '../client/types';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
@@ -60,7 +59,7 @@ export interface WorkspaceRigDeps {
   mapSendAuthFailure?: (err: unknown, sid?: string) => Promise<ChatGateVerdict | null>;
 }
 
-export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDeps) {
+export function createWorkspaceRig(deps: WorkspaceRigDeps) {
   const sessionSelection = createSessionSelection({
     modelProvider: deps.modelProvider,
     hasLoadedMessages: deps.hasLoadedMessages,
@@ -70,14 +69,14 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     setActiveSessionId: deps.setActiveSessionId,
     writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
   });
-  const sessionRoute = createSessionRoute(rawState, {
+  const sessionRoute = createSessionRoute({
     selectSession: sessionSelection.selectSession,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
     setActiveSessionId: deps.setActiveSessionId,
     beginNavigation: sessionSelection.beginNavigation,
     isCurrentNavigation: sessionSelection.isCurrentNavigation,
   });
-  const promptPipeline = usePromptPipeline(rawState, {
+  const promptPipeline = usePromptPipeline({
     sideChat: deps.sideChat,
     modelProvider: deps.modelProvider,
     activity: deps.activity,
@@ -104,7 +103,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
       promptStore().isCompactFlushHeld(sessionId) || deps.isCompacting?.(sessionId) === true,
     flushQueue: promptPipeline.flushQueueHead,
   });
-  const workspaceBoot = createWorkspaceBoot(rawState, {
+  const workspaceBoot = createWorkspaceBoot({
     connectEventsIfNeeded: deps.connectEventsIfNeeded,
     modelProvider: deps.modelProvider,
     bindSessionRoute: sessionRoute.bindSessionRoute,

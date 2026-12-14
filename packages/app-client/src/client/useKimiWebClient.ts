@@ -1853,7 +1853,7 @@ const inFlight = computed<boolean>(() => {
 });
 
 const isStartingFirstPrompt = computed<boolean>(() => promptStore().isStartingFirstPrompt);
-const sideChat = useSideChat(rawState, {
+const sideChat = useSideChat({
   api: getClientApi,
   conversations: auxiliaryConversations,
   pushOperationFailure,
@@ -2328,7 +2328,7 @@ const activity = computed<ActivityState>(() => {
   return 'idle';
 });
 
-const modelProvider = useModelProviderState(rawState, {
+const modelProvider = useModelProviderState({
   api: getClientApi,
   pushOperationFailure,
   persistSessionProfile,
@@ -3138,7 +3138,7 @@ const sessionSelection = createSessionSelection({
   writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
 });
 
-const sessionRoute = createSessionRoute(rawState, {
+const sessionRoute = createSessionRoute({
   selectSession: sessionSelection.selectSession,
   fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
   setActiveSessionId,
@@ -3165,7 +3165,7 @@ const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary,
   navigation: workspaceNavigation,
 });
 
-const promptPipeline = usePromptPipeline(rawState, {
+const promptPipeline = usePromptPipeline({
   sideChat,
   modelProvider,
   activity,
@@ -3252,7 +3252,7 @@ const sessionActions = createSessionActions({
   flushQueue: promptPipeline.flushQueueHead,
 });
 
-const workspaceBoot = createWorkspaceBoot(rawState, {
+const workspaceBoot = createWorkspaceBoot({
   connectEventsIfNeeded,
   modelProvider,
   bindSessionRoute: sessionRoute.bindSessionRoute,

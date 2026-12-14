@@ -52,7 +52,6 @@ import type { UseModelProviderState, PersistSessionProfilePatch } from './useMod
 import type { UseSideChat, SideChatTarget } from './useSideChat';
 import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import type {
-  ExtendedState,
   PromptAttachment,
   PromptEnvelope,
   PromptEnvelopeContent,
@@ -97,7 +96,7 @@ export interface PromptPipelineDeps {
   watchDraftEntry: () => () => boolean;
 }
 
-export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps) {
+export function usePromptPipeline(deps: PromptPipelineDeps) {
   const {
     sideChat,
     modelProvider,
@@ -363,7 +362,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const draftThinkingWrite = draftThinkingExplicit ? draftThinking : undefined;
     if (draftThinkingWrite !== undefined) {
       modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
-      markThinkingPending(rawState, sid);
+      markThinkingPending(modeStore(), sid);
     }
     markDraftPromotion({ workspaceId, sessionId: sid });
     modeStore().draftThinkingExplicit = false;

@@ -18,7 +18,6 @@ import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import type { UseModelProviderState } from './useModelProviderState';
-import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
 import { routeLocation } from './sessionRoute';
 import { resetObservationScopes } from './observationScope';
@@ -102,7 +101,7 @@ export interface WorkspaceBootDeps {
   resumeObservationReads?: () => void;
 }
 
-export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
+export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
   const { pushOperationFailure } = useWarningActions();
   const { loadWorkspaces } = useWorkspaceLoader();
   const { fetchFlatSessionsFirstPage } = useFlatSessions();
@@ -230,7 +229,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         options.signal.throwIfAborted();
         hydratedLiveIds.add(id);
       };
-      const refreshFlat = !firstLoad && initialLoad !== undefined && rawState.flatSessionsSeeded;
+      const refreshFlat = !firstLoad && initialLoad !== undefined && sessionListStore().flatSessionsSeeded;
 
       const missingActiveId = sessionsStore().activeSessionId;
       if (
@@ -305,9 +304,9 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
       backfillPinnedSessions(backgroundOptions);
       if (refreshFlat) {
-        rawState.flatSessionsSeeded = false;
-        rawState.flatSessionsNextPageToken = null;
-        rawState.flatSessionsHasMore = true;
+        sessionListStore().flatSessionsSeeded = false;
+        sessionListStore().flatSessionsNextPageToken = null;
+        sessionListStore().flatSessionsHasMore = true;
         sessionViewsStore().setFlatSessionsFrontier(null);
         void fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
           if (!backgroundOptions.signal.aborted) pushOperationFailure('ensureFlatSessions', err);
