@@ -106,7 +106,7 @@ export function withStandaloneLayout<T>(element: Element, width: number, use: (r
 		const node = element[layoutSymbol];
 		const placed = node.rect;
 		const ownWidth = columnChildWidth(element, width);
-		const height = naturalHeight(element, ownWidth);
+		const height = flowHeight(element, ownWidth, styleSizing(element, "column"));
 		try {
 			placeOrForget(element, 0, 0, ownWidth, height);
 			return use({ x: 0, y: 0, width: ownWidth, height });
@@ -166,9 +166,11 @@ function isVolatile(node: LayoutNode): boolean {
 }
 
 function sizingOf(child: Element, direction: "row" | "column"): StackSizing {
-	const { extras, style } = child[layoutSymbol];
-	const sizing = extras?.sizing;
-	if (sizing) return sizing;
+	return child[layoutSymbol].extras?.sizing ?? styleSizing(child, direction);
+}
+
+function styleSizing(element: Element, direction: "row" | "column"): StackSizing {
+	const { style } = element[layoutSymbol];
 	const row = direction === "row";
 	return {
 		basis: style.flexBasis,
@@ -197,8 +199,7 @@ function allocateMainAxis(
 }
 
 /** The height a child of a column takes when the column neither grows nor shrinks it. */
-function flowHeight(child: Element, width: number): number {
-	const item = sizingOf(child, "column");
+function flowHeight(child: Element, width: number, item = sizingOf(child, "column")): number {
 	const basis = typeof item.basis === "number" ? item.basis : naturalHeight(child, width);
 	return clampSize(basis, item);
 }

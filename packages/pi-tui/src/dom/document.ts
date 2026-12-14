@@ -68,14 +68,14 @@ export function paintDocument(document: TuiDocument, buffer: CellBuffer): Cursor
 }
 
 /**
- * Lays the element out as the only child of a column `width` columns wide (at least one) with no height limit, paints
- * it, and returns its rows as text with the escape codes that style it. A row ends at its last cell that shows
- * something. Lines of legacy components in it are passed on as the components rendered them, cut to their boxes. The
- * layout of the document the element is in stays as it was.
+ * Lays the element out as the only child of a column `width` columns wide (rounded down, and at least one) with no
+ * height limit, paints it, and returns its rows as text with the escape codes that style it. A row ends at its last
+ * cell that shows something. Lines of legacy components in it are passed on as the components rendered them, cut to
+ * their boxes. The layout of the document the element is in stays as it was.
  */
 export function renderElementToAnsiLines(element: Element, width: number): string[] {
 	if (element.hidden) return [];
-	const columns = Math.max(1, width);
+	const columns = Math.max(1, Math.floor(width));
 	return withTemporaryText(() =>
 		withStandaloneLayout(element, columns, (rect) => {
 			const buffer = new CellBuffer(columns, rect.height);

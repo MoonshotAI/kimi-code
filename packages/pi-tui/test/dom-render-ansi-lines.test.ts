@@ -366,6 +366,23 @@ describe("renderElementToAnsiLines", () => {
 		assert.deepStrictEqual(renderElementToAnsiLines(block("ab"), -3), ["a", "b"]);
 	});
 
+	it("sizes the element by its flex basis and its min and max heights, as a column with no height limit does", () => {
+		const sized = (style: TextBlock["style"]): string[] => {
+			const element = block("1\n2\n3\n4");
+			Object.assign(element.style, style);
+			return renderElementToAnsiLines(element, 5);
+		};
+		assert.deepStrictEqual(sized({ maxHeight: 2 }), ["1", "2"]);
+		assert.deepStrictEqual(sized({ flexBasis: 2 }), ["1", "2"]);
+		assert.deepStrictEqual(sized({ flexBasis: 2, minHeight: 3 }), ["1", "2", "3"]);
+		assert.deepStrictEqual(sized({ minHeight: 6 }), ["1", "2", "3", "4", "", ""]);
+		assert.deepStrictEqual(sized({ height: -2 }), []);
+	});
+
+	it("lays the element out at the width rounded down to whole columns", () => {
+		assert.deepStrictEqual(renderElementToAnsiLines(block("abc"), 2.5), ["ab", "c"]);
+	});
+
 	it("lays the element out at its own width when it sets one, and as tall as it sets", () => {
 		const element = block("a block of text");
 		Object.assign(element.style, { width: 6, height: 4, backgroundColor: indexedColor(1) });
