@@ -42,7 +42,7 @@ function retry(): void {
     <span>{{ t('common.loading') }}</span>
   </div>
   <div v-else-if="error && !loaded" class="ext-load-error" role="alert">
-    <Icon name="warning" size="lg" class="ext-load-error__icon" />
+    <Icon name="alert-triangle" size="lg" class="ext-load-error__icon" />
     <p class="ext-load-error__title">{{ errorTitle ?? t('extensions.loadFailedTitle') }}</p>
     <p v-if="errorHint" class="ext-load-error__hint">{{ errorHint }}</p>
     <div class="ext-load-error__actions">

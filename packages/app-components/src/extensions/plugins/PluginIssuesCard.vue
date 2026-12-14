@@ -23,7 +23,7 @@ const expanded = ref(false);
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
-      <Icon name="warning" size="md" class="plugin-issues-card__icon" />
+      <Icon name="alert-triangle" size="md" class="plugin-issues-card__icon" />
       <span class="plugin-issues-card__title">{{ t('extensions.issuesCardTitle', { count: rows.length }) }}</span>
       <Icon name="chevron-down" size="sm" class="plugin-issues-card__chevron" :class="{ 'is-open': expanded }" />
     </button>

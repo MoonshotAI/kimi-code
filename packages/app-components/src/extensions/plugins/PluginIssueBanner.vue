@@ -26,7 +26,7 @@ const detailsOpen = ref(false);
 <template>
   <section class="plugin-issue" :class="`plugin-issue--${tone}`" role="alert">
     <div class="plugin-issue__head">
-      <Icon name="warning" size="md" class="plugin-issue__icon" />
+      <Icon name="alert-triangle" size="md" class="plugin-issue__icon" />
       <h4 class="plugin-issue__title">{{ title }}</h4>
       <Button size="xs" variant="secondary" :loading="actionBusy" @click="emit('action')">
         {{ actionLabel }}
