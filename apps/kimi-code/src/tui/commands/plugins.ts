@@ -949,11 +949,10 @@ async function installPluginFromMarketplace(
   ) {
     host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
   }
-  const action = describeInstallAction(
-    beforeList.find((item) => item.id === summary.id),
-    summary,
-  );
-  return `${action} · ${PLUGIN_RELOAD_HINT}`;
+  const previous = beforeList.find((item) => item.id === summary.id);
+  const verb = previous === undefined ? 'Installed' : 'Updated';
+  const version = summary.version === undefined ? '' : ` ${summary.version}`;
+  return `${verb} ${summary.displayName}${version} · ${PLUGIN_RELOAD_HINT}`;
 }
 
 const PLUGIN_RELOAD_HINT = 'Run /new or /reload to apply plugin changes.';

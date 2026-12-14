@@ -298,7 +298,7 @@ describe('plugins command capability surface', () => {
     expect(installPlugin).toHaveBeenCalledOnce();
     expect(restoreEditor).not.toHaveBeenCalled();
     expect(statuses).not.toContain('Note: This plugin consumes membership credits based on usage.');
-    expect(render()).toContain('Installed Kimi Datasource');
+    expect(render()).toContain('Installed Kimi Datasource 1.0.0 · Run /new or /reload to apply plugin changes.');
     expect(render()).toContain('Official');
   });
 

@@ -437,8 +437,10 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   setInstalled(plugins: readonly PluginSummary[]): void {
     this.opts.installed = plugins;
-    this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, plugins.length - 1));
-    this.listStart = Math.min(this.listStart, Math.max(0, plugins.length - 1));
+    if (this.activeTab.id === 'installed') {
+      this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, plugins.length - 1));
+      this.listStart = Math.min(this.listStart, Math.max(0, plugins.length - 1));
+    }
   }
 
   setMarketplace(entries: readonly PluginMarketplaceEntry[], source: string): void {
