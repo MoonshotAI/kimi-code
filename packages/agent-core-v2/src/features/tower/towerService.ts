@@ -817,15 +817,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private reconcileStalledInbox = false;
 
   autoWakeState(): TowerAutoWakeState {
-    if (this.isProviderWakePaused() && this.wakePause !== undefined) {
-      const until = this.wakePause.until;
-      return {
-        consecutive: this.consecutiveAutoWakes,
-        limit: TOWER_AUTO_WAKE_LIMIT,
-        paused: true,
-        ...(until === undefined ? {} : { resumeAt: new Date(until).toISOString() }),
-      };
-    }
     return {
       consecutive: this.consecutiveAutoWakes,
       limit: TOWER_AUTO_WAKE_LIMIT,

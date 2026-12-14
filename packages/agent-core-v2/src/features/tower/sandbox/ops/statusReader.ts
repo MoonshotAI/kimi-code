@@ -330,7 +330,11 @@ export async function readTowerStatusSummary(input: ReadTowerStatusInput): Promi
     ...summaryGate(status.gate),
     `Inbox: ${String(status.inbox.unread)} unread / ${String(status.inbox.total)} total message(s)`,
     `Concurrency: ${summaryConcurrency(status.concurrency)}`,
-    ...summaryAutoWakes(status.autoWakes),
+    ...(status.autoWakes?.paused === true
+      ? [
+          `Auto-wake: cooling down after ${String(status.autoWakes.limit)} wake turns without progress — retries automatically${status.autoWakes.resumeAt === undefined ? ' after cooldown' : ` around ${status.autoWakes.resumeAt}`}; acknowledging or advancing missions resumes immediately, and any user message resets immediately`,
+        ]
+      : []),
     'Recent activity:',
     ...(status.recentActivity.length > 0
       ? status.recentActivity.map((line) => `  ${line}`)
@@ -414,16 +418,4 @@ function summaryConcurrency(snapshot: TowerStatusConcurrency): string {
   return remainingMs > 0
     ? `${base} · spawns paused for ~${String(Math.ceil(remainingMs / 1000))}s`
     : `${base} · spawn pause expired`;
-}
-
-function summaryAutoWakes(autoWakes: TowerAutoWakeState | undefined): string[] {
-  if (autoWakes?.paused !== true) return [];
-  if (autoWakes.resumeAt === undefined) {
-    return [
-      'Auto-wake: paused — automatic resume is disabled (KIMI_CODE_TOWER_RESUME_AFTER_QUOTA=0); any user message resumes immediately',
-    ];
-  }
-  return [
-    `Auto-wake: paused — retries automatically around ${autoWakes.resumeAt}; acknowledging or advancing missions or any user message resumes immediately`,
-  ];
 }

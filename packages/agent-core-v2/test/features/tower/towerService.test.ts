@@ -3452,8 +3452,7 @@ describe('AgentTowerService', () => {
           expect(tower.autoWakeState()).toEqual({
             consecutive: 0,
             limit: TOWER_AUTO_WAKE_LIMIT,
-            paused: true,
-            resumeAt: new Date(firstStartedAt + 60_000).toISOString(),
+            paused: false,
           });
 
           publishInbox({ from: 'w1', to: 'tower', subject: 'survey-summary ready', messageId: 'msg-overload-1' });
@@ -3461,7 +3460,10 @@ describe('AgentTowerService', () => {
           await internals.reconcileTick();
           await internals.reconcileTick();
           expect(loop.queue.hasPendingRequests()).toBe(false);
-          expect(tower.autoWakeState().paused).toBe(true);
+
+          vi.setSystemTime(firstStartedAt + 59_000);
+          await internals.reconcileTick();
+          expect(loop.queue.hasPendingRequests()).toBe(false);
 
           vi.setSystemTime(secondStartedAt);
           await internals.reconcileTick();
@@ -3473,7 +3475,6 @@ describe('AgentTowerService', () => {
         const messages = drainWakeMessages();
         expect(messages).toHaveLength(1);
         expect(wakeText(messages[0]!)).toContain('survey-summary ready');
-        expect(tower.autoWakeState().paused).toBe(false);
 
         vi.useFakeTimers({ toFake: ['Date'] });
         try {
@@ -3501,86 +3502,129 @@ describe('AgentTowerService', () => {
           expect(tower.autoWakeState()).toEqual({
             consecutive: 0,
             limit: TOWER_AUTO_WAKE_LIMIT,
-            paused: true,
-            resumeAt: new Date(secondStartedAt + 120_000).toISOString(),
+            paused: false,
           });
+
+          vi.setSystemTime(secondStartedAt + 61_000);
+          await internals.reconcileTick();
+          expect(loop.queue.hasPendingRequests()).toBe(false);
+
+          vi.setSystemTime(secondStartedAt + 121_000);
+          await internals.reconcileTick();
         } finally {
           vi.useRealTimers();
         }
+
+        await flushWake();
+        expect(drainWakeMessages()).toHaveLength(1);
       } finally {
         await rm(repo, { recursive: true, force: true });
       }
     });
 
-    it('uses a longer backoff schedule for user quota exhaustion and honors Retry-After when present', async () => {
-      const tower = ix.get(IAgentTowerService);
-      await tower.enter();
-
-      const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
-      const failedAt = Date.parse('2030-01-01T00:00:00.000Z');
-      vi.useFakeTimers({ toFake: ['Date'] });
+    it('uses a longer backoff schedule for model quota exhaustion and honors Retry-After when present', async () => {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-quota-backoff-'));
       try {
-        vi.setSystemTime(failedAt);
-        publishCoreTurnStarted(905, wakeOrigin);
-        publishAsMain(ix, new CoreLoopEvent({
-          agentId: 'main',
-          event: {
-            type: 'turn.ended',
-            turnId: 905,
-            outcome: {
-              type: 'failed',
-              error: {
-                kind: 'quota_exhausted',
-                code: 'exceeded_current_quota_error',
-                message: 'insufficient balance',
-                statusCode: 429,
-                requestId: 'req-quota-base',
-                retryAfterMs: null,
-                headers: null,
-                retryable: false,
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+        await store.send('w1', { to: 'tower', subject: 'survey-summary ready', body: 'merge me' });
+
+        const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
+        const internals = tower as unknown as { reconcileTick(): Promise<void> };
+        const failedAt = Date.parse('2030-01-01T00:00:00.000Z');
+        const retryAt = failedAt + 900_000 + 1_000;
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+          vi.setSystemTime(failedAt);
+          publishCoreTurnStarted(905, wakeOrigin);
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.ended',
+              turnId: 905,
+              outcome: {
+                type: 'failed',
+                error: {
+                  kind: 'quota_exhausted',
+                  code: 'exceeded_current_quota_error',
+                  message: 'quota exhausted',
+                  statusCode: 429,
+                  requestId: 'req-quota-base',
+                  retryAfterMs: null,
+                  headers: null,
+                  retryable: false,
+                },
               },
             },
-          },
-        }));
+          }));
 
-        expect(tower.autoWakeState()).toEqual({
-          consecutive: 0,
-          limit: TOWER_AUTO_WAKE_LIMIT,
-          paused: true,
-          resumeAt: new Date(failedAt + 900_000).toISOString(),
-        });
+          expect(tower.autoWakeState()).toEqual({
+            consecutive: 0,
+            limit: TOWER_AUTO_WAKE_LIMIT,
+            paused: false,
+          });
 
-        tower.noteProgress();
-        publishCoreTurnStarted(906, wakeOrigin);
-        publishAsMain(ix, new CoreLoopEvent({
-          agentId: 'main',
-          event: {
-            type: 'turn.ended',
-            turnId: 906,
-            outcome: {
-              type: 'failed',
-              error: {
-                kind: 'quota_exhausted',
-                code: 'exceeded_current_quota_error',
-                message: '5h window exhausted',
-                statusCode: 429,
-                requestId: 'req-quota-retry-after',
-                retryAfterMs: 3_600_000,
-                headers: { 'retry-after': '3600' },
-                retryable: false,
+          vi.setSystemTime(failedAt + 5 * 60_000);
+          await internals.reconcileTick();
+          expect(loop.queue.hasPendingRequests()).toBe(false);
+
+          vi.setSystemTime(retryAt);
+          await internals.reconcileTick();
+        } finally {
+          vi.useRealTimers();
+        }
+
+        await flushWake();
+        expect(drainWakeMessages()).toHaveLength(1);
+
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+          vi.setSystemTime(retryAt);
+          tower.noteProgress();
+          publishCoreTurnStarted(906, wakeOrigin);
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.ended',
+              turnId: 906,
+              outcome: {
+                type: 'failed',
+                error: {
+                  kind: 'quota_exhausted',
+                  code: 'exceeded_current_quota_error',
+                  message: 'quota window exhausted',
+                  statusCode: 429,
+                  requestId: 'req-quota-retry-after',
+                  retryAfterMs: 3_600_000,
+                  headers: { 'retry-after': '3600' },
+                  retryable: false,
+                },
               },
             },
-          },
-        }));
+          }));
 
-        expect(tower.autoWakeState()).toEqual({
-          consecutive: 0,
-          limit: TOWER_AUTO_WAKE_LIMIT,
-          paused: true,
-          resumeAt: new Date(failedAt + 3_605_000).toISOString(),
-        });
+          vi.setSystemTime(retryAt + 30 * 60_000);
+          await internals.reconcileTick();
+          expect(loop.queue.hasPendingRequests()).toBe(false);
+
+          vi.setSystemTime(retryAt + 3_606_000);
+          await internals.reconcileTick();
+        } finally {
+          vi.useRealTimers();
+        }
+
+        await flushWake();
+        expect(drainWakeMessages()).toHaveLength(1);
       } finally {
-        vi.useRealTimers();
+        await rm(repo, { recursive: true, force: true });
       }
     });
 
@@ -3626,7 +3670,7 @@ describe('AgentTowerService', () => {
         expect(tower.autoWakeState()).toEqual({
           consecutive: 0,
           limit: TOWER_AUTO_WAKE_LIMIT,
-          paused: true,
+          paused: false,
         });
 
         const internals = tower as unknown as { reconcileTick(): Promise<void> };
@@ -3640,7 +3684,6 @@ describe('AgentTowerService', () => {
           vi.useRealTimers();
         }
         expect(loop.queue.hasPendingRequests()).toBe(false);
-        expect(tower.autoWakeState().paused).toBe(true);
 
         publishInbox({ from: 'w1', to: 'tower', subject: 'worker done', messageId: 'msg-manual-1' });
         publishAsMain(ix, new PromptSubmitted({
@@ -3700,10 +3743,10 @@ describe('AgentTowerService', () => {
             expect(tower.autoWakeState()).toEqual({
               consecutive: 0,
               limit: TOWER_AUTO_WAKE_LIMIT,
-              paused: true,
-                resumeAt: new Date(startedAt + 60_000 * (index + 1)).toISOString(),
+              paused: false,
             });
 
+            vi.setSystemTime(startedAt + 60_000 * (index + 1) - 1_000);
             await internals.reconcileTick();
             expect(loop.queue.hasPendingRequests()).toBe(false);
 
@@ -3772,7 +3815,11 @@ describe('AgentTowerService', () => {
         }));
         await Promise.resolve();
         expect(loop.queue.hasPendingRequests()).toBe(false);
-        expect(tower.autoWakeState()).toMatchObject({ paused: true, resumeAt: expect.any(String) });
+        expect(tower.autoWakeState()).toEqual({
+          consecutive: 0,
+          limit: TOWER_AUTO_WAKE_LIMIT,
+          paused: false,
+        });
 
         const internals = tower as unknown as { reconcileTick(): Promise<void> };
         vi.useFakeTimers({ toFake: ['Date'] });
@@ -3835,7 +3882,6 @@ describe('AgentTowerService', () => {
             await agent.untilTurnEnd();
 
             await store.send('w1', { to: 'tower', subject: 'survey-summary ready', body: 'merge me' });
-            const failedAt = Date.now();
             fakeModel.script(httpError(429, { message: 'Rate limited', retryAfterSeconds: 120 }));
             agent.get(IEventBus).publish(new TowerInboxSent({
               from: 'w1',
@@ -3852,15 +3898,11 @@ describe('AgentTowerService', () => {
               }),
             );
 
-            const paused = tower.autoWakeState();
-            expect(paused).toEqual({
+            expect(tower.autoWakeState()).toEqual({
               consecutive: 0,
               limit: TOWER_AUTO_WAKE_LIMIT,
-              paused: true,
-              resumeAt: expect.any(String),
+              paused: false,
             });
-            expect(Date.parse(paused.resumeAt!)).toBeGreaterThanOrEqual(failedAt + 125_000);
-            expect(Date.parse(paused.resumeAt!)).toBeLessThanOrEqual(afterFailedAt + 125_000);
             expect(fakeModel.requests('main')).toHaveLength(2);
 
             const internals = tower as unknown as { reconcileTick(): Promise<void> };
@@ -3876,7 +3918,10 @@ describe('AgentTowerService', () => {
             );
             vi.useFakeTimers({ toFake: ['Date'] });
             try {
-              vi.setSystemTime(Date.parse(paused.resumeAt!) + 1_000);
+              vi.setSystemTime(afterFailedAt + 60_000);
+              await internals.reconcileTick();
+              expect(fakeModel.requests('main')).toHaveLength(2);
+              vi.setSystemTime(afterFailedAt + 126_000);
               await internals.reconcileTick();
             } finally {
               vi.useRealTimers();
@@ -3978,8 +4023,8 @@ describe('AgentTowerService', () => {
             expect(tower.autoWakeState()).toEqual({
               consecutive: 0,
               limit: TOWER_AUTO_WAKE_LIMIT,
-              paused: true,
-                });
+              paused: false,
+            });
             expect(fakeModel.requests('main')).toHaveLength(2);
 
             const internals = tower as unknown as { reconcileTick(): Promise<void> };
@@ -3992,7 +4037,6 @@ describe('AgentTowerService', () => {
               vi.useRealTimers();
             }
             expect(fakeModel.requests('main')).toHaveLength(2);
-            expect(tower.autoWakeState().paused).toBe(true);
 
             fakeModel.script(
               say('resuming now'),
