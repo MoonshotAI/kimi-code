@@ -302,16 +302,13 @@ async function removePlugin(): Promise<void> {
           @keydown="onMenuKeydown"
         >
           <MenuItem :disabled="rowBusy" @click="viewDetails">
-            <Icon name="eye" size="sm" />
             {{ t('extensions.viewDetails') }}
           </MenuItem>
           <MenuItem :disabled="rowBusy || checkingUpdates" @click="checkUpdates">
-            <Icon name="refresh" size="sm" />
             {{ t('extensions.checkUpdates') }}
           </MenuItem>
           <MenuItem separator />
           <MenuItem danger :disabled="rowBusy || managed" @click="requestRemove">
-            <Icon name="trash" size="sm" />
             {{ t('settings.plugins.remove') }}
           </MenuItem>
         </Menu>

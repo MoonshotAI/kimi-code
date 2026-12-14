@@ -6,9 +6,10 @@
 .ext-menu .ui-menu-item {
   min-height: 32px;
   padding: 6px 8px;
-  gap: 8px;
+  gap: 6px;
   border-radius: var(--radius-md);
   font-size: var(--text-base);
+  font-weight: var(--weight-regular);
   line-height: 20px;
   box-sizing: border-box;
 }

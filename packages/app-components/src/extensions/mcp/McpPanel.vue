@@ -127,10 +127,10 @@ function statusFor(entry: AppMcpEntry): RowStatus | undefined {
 
 function menuItems(entry: AppMcpEntry): ExtensionRowMenuItem[] {
   if (entry.source === 'custom' && entry.editable) {
-    return [{ key: 'edit', label: t('extensions.mcp.edit'), icon: 'pencil' }];
+    return [{ key: 'edit', label: t('extensions.mcp.edit') }];
   }
   if (entry.source === 'plugin' && entry.plugin !== undefined) {
-    return [{ key: 'manage-plugin', label: t('extensions.mcp.managePlugin'), icon: 'plugin' }];
+    return [{ key: 'manage-plugin', label: t('extensions.mcp.managePlugin') }];
   }
   return [];
 }

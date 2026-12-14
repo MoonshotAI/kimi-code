@@ -2,14 +2,12 @@
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Menu, MenuItem } from '@moonshot-ai/app-ui';
-import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import './extensionsMenu.css';
 
 export interface ExtensionRowMenuItem {
   key: string;
   label: string;
-  icon: IconName;
 }
 
 defineProps<{
@@ -57,7 +55,6 @@ function choose(key: string): void {
           :key="item.key"
           @click="choose(item.key)"
         >
-          <Icon :name="item.icon" size="sm" />
           {{ item.label }}
         </MenuItem>
       </Menu>

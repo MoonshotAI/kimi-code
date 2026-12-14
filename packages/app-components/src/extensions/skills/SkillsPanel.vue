@@ -81,19 +81,19 @@ function projectLabel(entry: AppSkillEntry): string {
 
 function menuItems(entry: AppSkillEntry): ExtensionRowMenuItem[] {
   const items: ExtensionRowMenuItem[] = [
-    { key: 'details', label: t('extensions.viewDetails'), icon: 'eye' },
+    { key: 'details', label: t('extensions.viewDetails') },
   ];
   if (entry.source === 'custom' && entry.path !== undefined) {
     if (openWithDefaultApp !== undefined) {
-      items.push({ key: 'edit', label: t('extensions.edit'), icon: 'pencil' });
+      items.push({ key: 'edit', label: t('extensions.edit') });
     }
     if (revealInFolder !== undefined) {
-      items.push({ key: 'reveal', label: t('conversation.revealInFolder'), icon: 'folder' });
+      items.push({ key: 'reveal', label: t('conversation.revealInFolder') });
     }
-    items.push({ key: 'copy-path', label: t('filePreview.copyPath'), icon: 'copy' });
+    items.push({ key: 'copy-path', label: t('filePreview.copyPath') });
   }
   if (entry.source === 'plugin' && entry.plugin !== undefined && props.canManagePlugin?.(entry) !== false) {
-    items.push({ key: 'manage-plugin', label: t('extensions.skills.managePlugin'), icon: 'plugin' });
+    items.push({ key: 'manage-plugin', label: t('extensions.skills.managePlugin') });
   }
   return items;
 }
