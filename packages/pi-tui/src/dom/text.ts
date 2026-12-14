@@ -76,6 +76,7 @@ class BlockContent implements CanvasHooks {
 	}
 
 	measureWidth(width: number): number {
+		// The widest logical line is the same at every width, so the text is not wrapped again at this one.
 		return layOut(this, this.layout?.width ?? width).maxHardLineWidth;
 	}
 

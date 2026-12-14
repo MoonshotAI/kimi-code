@@ -95,16 +95,6 @@ interface WrapState {
 	breaking: boolean;
 }
 
-/**
- * Wrap state just before the last grapheme of the text. Appending can only merge into that grapheme, so every
- * row emitted before it stays as it is.
- */
-interface Checkpoint {
-	readonly lineCount: number;
-	readonly widthBefore: number;
-	readonly state: WrapState;
-}
-
 function freshState(): WrapState {
 	return {
 		pendingStart: 0,
@@ -114,18 +104,6 @@ function freshState(): WrapState {
 		tokenWidth: 0,
 		tokenHasText: false,
 		breaking: false,
-	};
-}
-
-function copyState(state: WrapState): WrapState {
-	return {
-		pendingStart: state.pendingStart,
-		pendingWidth: state.pendingWidth,
-		tokenStart: state.tokenStart,
-		tokenKind: state.tokenKind,
-		tokenWidth: state.tokenWidth,
-		tokenHasText: state.tokenHasText,
-		breaking: state.breaking,
 	};
 }
 
@@ -145,7 +123,6 @@ export class TextLayout {
 	private lastHardLineFirstRow = 0;
 	private lastHardLineWidth = 0;
 	private maxWidthBeforeLastHardLine = 0;
-	private checkpoint: Checkpoint | undefined;
 
 	constructor(text: string, width: number) {
 		this.currentWidth = width;
@@ -239,10 +216,6 @@ export class TextLayout {
 		return row.end;
 	}
 
-	/**
-	 * Lays out new text or a new width. When the text only grows at the end and the width is unchanged, rows
-	 * before the wrap checkpoint of the last logical line are kept and wrapping resumes there.
-	 */
 	update(text: string, width: number): void {
 		const previous = this.currentText;
 		if (text === previous && width === this.currentWidth) return;
@@ -257,7 +230,9 @@ export class TextLayout {
 			this.segment(0);
 		}
 		if (appended && width === this.currentWidth) {
-			this.layoutAppended(merged);
+			// The graphemes appending can change start no earlier than the last line break, which stays a line break.
+			this.rows.length = this.lastHardLineFirstRow;
+			this.layoutFrom(this.lastHardLineStart);
 			return;
 		}
 		this.currentWidth = width;
@@ -266,38 +241,15 @@ export class TextLayout {
 	}
 
 	/**
-	 * First grapheme that appended text can change: the last one, which later code points may extend, or the one
-	 * before a dangling high surrogate, whose completed code point may join the grapheme before it.
+	 * First grapheme that appended text can change: the last one, which later code points may extend. A dangling high
+	 * surrogate becomes a code point that may join the grapheme before it, as a skin tone joins an emoji, so then it is
+	 * the one before the last. Intl.Segmenter can join that surrogate to a prepend character before it, such as U+0600,
+	 * which makes going back one grapheme more than needed, but never too little.
 	 */
 	private mergeStart(): number {
 		const text = this.currentText;
 		const last = text.charCodeAt(text.length - 1);
 		return this.count >= 2 && last >= 0xd800 && last <= 0xdbff ? this.count - 2 : this.count - 1;
-	}
-
-	private layoutAppended(merged: number): void {
-		const checkpoint = this.checkpoint;
-		if (checkpoint !== undefined) {
-			let end = merged;
-			let width = checkpoint.widthBefore;
-			while (end < this.count && (this.classes[end]! & KIND) !== NEWLINE) {
-				width += this.classes[end]! >>> WIDTH_SHIFT;
-				end++;
-			}
-			if (width > this.currentWidth) {
-				this.rows.length = checkpoint.lineCount;
-				this.wrapHardLine(copyState(checkpoint.state), merged, end, width);
-				if (end === this.count) {
-					this.lastHardLineWidth = width;
-					return;
-				}
-				this.maxWidthBeforeLastHardLine = Math.max(this.maxWidthBeforeLastHardLine, width);
-				this.layoutFrom(end + 1);
-				return;
-			}
-		}
-		this.rows.length = this.lastHardLineFirstRow;
-		this.layoutFrom(this.lastHardLineStart);
 	}
 
 	private segment(from: number): void {
@@ -359,13 +311,13 @@ export class TextLayout {
 				end++;
 			}
 			const firstRow = this.rows.length;
-			if (end === count) this.checkpoint = undefined;
 			if (start === end || width <= this.currentWidth) {
 				this.rows.push({ start: this.starts[start]!, end: this.starts[end]!, width, hardBreak: true });
 			} else {
 				const state = freshState();
 				state.pendingStart = start;
-				this.wrapHardLine(state, start, end, width);
+				this.wrap(state, start, end);
+				this.finishHardLine(state, end);
 			}
 			if (end === count) {
 				this.lastHardLineStart = start;
@@ -378,31 +330,11 @@ export class TextLayout {
 		}
 	}
 
-	/**
-	 * Wraps graphemes [from, end) of a logical line `width` columns wide, from a state reached before `from`. On the
-	 * last logical line it records the checkpoint that the next append resumes from.
-	 */
-	private wrapHardLine(state: WrapState, from: number, end: number, width: number): void {
-		let checkpointAt = end === this.count ? this.mergeStart() : -1;
-		let widthBefore = width;
-		if (checkpointAt < from) {
-			checkpointAt = -1;
-			this.checkpoint = undefined;
-		} else {
-			for (let index = checkpointAt; index < end; index++) widthBefore -= this.graphemeWidth(index);
-		}
-		this.wrap(state, from, end, checkpointAt, widthBefore);
-		this.finishHardLine(state, end);
-	}
-
 	/** Runs the token rules of wrapSingleLine over graphemes [from, end) of one logical line. */
-	private wrap(state: WrapState, from: number, end: number, checkpointAt: number, widthBefore: number): void {
+	private wrap(state: WrapState, from: number, end: number): void {
 		const classes = this.classes;
 		const maxWidth = this.currentWidth;
 		for (let index = from; index < end; index++) {
-			if (index === checkpointAt) {
-				this.checkpoint = { lineCount: this.rows.length, widthBefore, state: copyState(state) };
-			}
 			const info = classes[index]!;
 			const kind = info & KIND;
 			const width = info >>> WIDTH_SHIFT;

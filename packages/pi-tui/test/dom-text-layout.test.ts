@@ -71,7 +71,12 @@ function snapshot(layout: TextLayout): object {
 	for (let index = 0; index < layout.graphemeCount; index++) {
 		graphemes.push(layout.graphemeStart(index), layout.graphemeWidth(index));
 	}
-	return { text: layout.text, lines: layout.lines.map((line) => ({ ...line })), graphemes };
+	return {
+		text: layout.text,
+		lines: layout.lines.map((line) => ({ ...line })),
+		graphemes,
+		maxHardLineWidth: layout.maxHardLineWidth,
+	};
 }
 
 function random(seed: number): () => number {
@@ -131,13 +136,17 @@ const PIECES = [
 	"https://e.com/p",
 ];
 
+// Streaming "\u0600👍" can stop between the halves of the emoji, where Intl.Segmenter joins the prepend character and
+// the dangling high surrogate into one grapheme. "\ud83d" and "\ude00" stay lone surrogates unless they meet.
+const STREAMED_PIECES = [...PIECES, "\u0600", "\u0600👍", "\ud83d", "\ude00"];
+
 // A mark right after a tab joins the last of the three spaces the text components put there.
 const MARK_AFTER_TAB = /\t[\p{M}\u200c\u200d\u0e33\u{1f3fb}-\u{1f3ff}]/u;
 
-function randomText(next: () => number, maxPieces: number): string {
+function randomText(next: () => number, maxPieces: number, pieces: readonly string[] = PIECES): string {
 	let text = "";
-	const pieces = 1 + Math.floor(next() * maxPieces);
-	for (let index = 0; index < pieces; index++) text += PIECES[Math.floor(next() * PIECES.length)];
+	const count = 1 + Math.floor(next() * maxPieces);
+	for (let index = 0; index < count; index++) text += pieces[Math.floor(next() * pieces.length)];
 	return text;
 }
 
@@ -323,17 +332,30 @@ describe("TextLayout updates", () => {
 		}
 	});
 
-	it("lays out text streamed a few code units at a time the same as the whole text", () => {
+	it("lays out text streamed a few code units at a time, at widths that change on the way, the same as the whole text", () => {
 		const next = random(99);
 		for (let iteration = 0; iteration < 300; iteration++) {
-			const text = randomText(next, 60);
-			const width = 1 + Math.floor(next() * 30);
+			const text = randomText(next, 60, STREAMED_PIECES);
+			let width = 1 + Math.floor(next() * 30);
 			const layout = new TextLayout("", width);
+			const steps: string[] = [];
+			const streamTo = (streamed: string): void => {
+				steps.push(`${streamed.length}@${width}`);
+				layout.update(streamed, width);
+				assert.deepStrictEqual(
+					snapshot(layout),
+					snapshot(new TextLayout(streamed, width)),
+					`${JSON.stringify(text)} streamed to ${steps.join(" ")}`,
+				);
+			};
 			for (let length = 0; length < text.length; length += 1 + Math.floor(next() * 3)) {
-				layout.update(text.slice(0, length), width);
+				if (next() < 0.1) {
+					width = 1 + Math.floor(next() * 30);
+					if (next() < 0.5) streamTo(layout.text);
+				}
+				streamTo(text.slice(0, length));
 			}
-			layout.update(text, width);
-			assert.deepStrictEqual(snapshot(layout), snapshot(new TextLayout(text, width)), `${JSON.stringify(text)} at ${width}`);
+			streamTo(text);
 		}
 	});
 
