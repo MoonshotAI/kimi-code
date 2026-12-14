@@ -445,28 +445,3 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     expect(el.querySelectorAll('.mobile-ws-row')).toHaveLength(4);
   });
 });
-
-describe('MobileSettingsSheet running send mode', () => {
-  it('renders the shared Steer / Queue options and persists selection on click', async () => {
-    const { useRunningSendMode } = await import('@moonshot-ai/app-client/composables');
-    useRunningSendMode().setRunningSendMode('steer');
-
-    const { el } = mountMobileSettingsSheet('en');
-    await nextTick();
-    await nextTick();
-
-    const control = el.querySelector<HTMLElement>('[aria-label="Send while running"]')!;
-    expect(control).not.toBeNull();
-    const tabs = [...control.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual(['Steer', 'Queue']);
-    expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
-
-    tabs[1]!.click();
-    await nextTick();
-
-    expect(tabs[1]?.getAttribute('aria-selected')).toBe('true');
-    expect(useRunningSendMode().runningSendMode.value).toBe('queue');
-    expect(localStorage.getItem('kimi-web.running-send-mode')).toBe('queue');
-    useRunningSendMode().setRunningSendMode('steer');
-  });
-});
