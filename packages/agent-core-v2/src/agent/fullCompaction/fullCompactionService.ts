@@ -656,9 +656,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const originalRaw = [...this.loopService.rawHistory()];
     const originalHistory = this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry));
     const cut = planCompactionCut(originalHistory);
-    if (cut.summaryPrefix.length === 0) {
-      throw new Error2(ErrorCodes.COMPACTION_UNABLE, 'No closed messages to compact in current history.');
-    }
     const anchorIndex = cut.anchorIndex;
     const anchor = anchorIndex >= 0 ? originalHistory[anchorIndex]! : undefined;
     const prefixToSummarize = cut.summaryPrefix;
@@ -990,42 +987,30 @@ export interface CompactionCut {
 }
 
 export function planCompactionCut(messages: readonly ContextMessage[]): CompactionCut {
-  let openBoundary = messages.length;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const candidate = messages[index]!;
-    if (candidate.role !== 'assistant') continue;
-    const end = closedExchangeEnd(messages, index);
-    if (end === undefined) {
-      openBoundary = Math.min(openBoundary, index);
-      continue;
-    }
-    if (assistantUsageTotal(candidate) === undefined) continue;
+  const anchorIndex = findLatestAssistantUsageIndex(messages);
+  if (anchorIndex < 0) {
     return {
-      anchorIndex: index,
-      summaryPrefix: messages.slice(0, index + 1),
-      toolStubs: candidate.toolCalls.map((call) => createToolMessage(call.id, COMPACTION_TOOL_RESULT_STUB)),
-      compactedCount: end,
+      anchorIndex: -1,
+      summaryPrefix: messages,
+      toolStubs: [],
+      compactedCount: messages.length,
     };
   }
-  return {
-    anchorIndex: -1,
-    summaryPrefix: messages.slice(0, openBoundary),
-    toolStubs: [],
-    compactedCount: openBoundary,
-  };
-}
-
-function closedExchangeEnd(messages: readonly ContextMessage[], assistantIndex: number): number | undefined {
-  const assistant = messages[assistantIndex]!;
-  if (assistant.role !== 'assistant' || assistant.toolCalls.length === 0) return assistantIndex + 1;
-  const pending = new Set(assistant.toolCalls.map((call) => call.id));
-  for (let cursor = assistantIndex + 1; cursor < messages.length; cursor += 1) {
-    const message = messages[cursor]!;
-    if (message.role === 'assistant') return undefined;
-    if (message.role === 'tool') pending.delete(message.toolCallId);
-    if (pending.size === 0) return cursor + 1;
+  const anchor = messages[anchorIndex]!;
+  let compactedCount = anchorIndex + 1;
+  const toolStubs: ToolMessage[] = [];
+  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
+    while (compactedCount < messages.length && messages[compactedCount]!.role === 'tool') compactedCount += 1;
+    for (const call of anchor.toolCalls) {
+      toolStubs.push(createToolMessage(call.id, COMPACTION_TOOL_RESULT_STUB));
+    }
   }
-  return undefined;
+  return {
+    anchorIndex,
+    summaryPrefix: messages.slice(0, anchorIndex + 1),
+    toolStubs,
+    compactedCount,
+  };
 }
 
 function assistantUsageTotal(message: Message): number | undefined {

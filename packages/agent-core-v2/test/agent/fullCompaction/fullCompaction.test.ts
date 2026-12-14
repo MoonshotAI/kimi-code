@@ -233,69 +233,6 @@ describe('compaction cut point', () => {
     expect(history.slice(cut.compactedCount).map((message) => message.role)).toEqual(['user']);
   });
 
-  it('closes tool results separated by an interleaved system reminder so no orphan result remains', () => {
-    const history: Message[] = [
-      createUserMessage('u1'),
-      assistant('', {
-        attributes: { usage },
-        toolCalls: [
-          { type: 'function', id: 'c1', name: 'Lookup', arguments: '{}' },
-          { type: 'function', id: 'c2', name: 'Lookup', arguments: '{}' },
-        ],
-      }),
-      { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'r1' }] },
-      { role: 'system', content: [{ type: 'text', text: 'reminder' }] },
-      { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: 'r2' }] },
-      createUserMessage('pending u2'),
-    ];
-    const cut = planCompactionCut(history);
-    expect(cut.summaryPrefix).toHaveLength(2);
-    expect(cut.toolStubs).toHaveLength(2);
-    expect(cut.compactedCount).toBe(5);
-    expect(history.slice(cut.compactedCount).map((message) => message.role)).toEqual(['user']);
-  });
-
-  it('rolls back to the previous closed anchor when parallel tool results are not all settled', () => {
-    const history: Message[] = [
-      createUserMessage('u1'),
-      assistant('a1', { attributes: { usage } }),
-      assistant('', {
-        attributes: { usage },
-        toolCalls: [
-          { type: 'function', id: 'c1', name: 'Lookup', arguments: '{}' },
-          { type: 'function', id: 'c2', name: 'Lookup', arguments: '{}' },
-        ],
-      }),
-      { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'r1' }] },
-    ];
-    const cut = planCompactionCut(history);
-    expect(cut.anchorIndex).toBe(1);
-    expect(cut.summaryPrefix).toHaveLength(2);
-    expect(cut.toolStubs).toEqual([]);
-    expect(cut.compactedCount).toBe(2);
-    expect(history.slice(cut.compactedCount).map((message) => message.role)).toEqual(['assistant', 'tool']);
-  });
-
-  it('keeps an unsettled first exchange intact and only summarizes the messages before it', () => {
-    const history: Message[] = [
-      createUserMessage('u1'),
-      assistant('', {
-        attributes: { usage },
-        toolCalls: [
-          { type: 'function', id: 'c1', name: 'Lookup', arguments: '{}' },
-          { type: 'function', id: 'c2', name: 'Lookup', arguments: '{}' },
-        ],
-      }),
-      { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'r1' }] },
-    ];
-    const cut = planCompactionCut(history);
-    expect(cut.anchorIndex).toBe(-1);
-    expect(cut.summaryPrefix).toEqual([history[0]]);
-    expect(cut.toolStubs).toEqual([]);
-    expect(cut.compactedCount).toBe(1);
-    expect(history.slice(cut.compactedCount).map((message) => message.role)).toEqual(['assistant', 'tool']);
-  });
-
   it('ignores uncommitted partial placeholders and non-positive usage when finding the anchor', () => {
     const history: Message[] = [
       createUserMessage('u1'),
@@ -1817,7 +1754,7 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('keeps an unsettled tool exchange intact after compaction so late results stay paired', async () => {
+  it('closes an unresolved tool exchange in the compaction prompt with a synthetic result', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -1841,34 +1778,32 @@ describe('FullCompaction', () => {
         user: text "old user one"
         assistant: text "old assistant one"
         user: text "run both tools"
+        assistant: []  calls call_open_one:LookupOne { "query": "one" }, call_open_two:LookupTwo { "query": "two" }
+        tool[call_open_one]: text "one result"
+        tool[call_open_two]: text "Tool result is not available in the current context. Do not assume the tool completed successfully."
         user: text <compaction-instruction>
     `);
     expect(ctx.context.history().map((message) => message.role)).toEqual([
       'user',
       'user',
       'user',
-      'assistant',
-      'tool',
+      'user',
     ]);
-    appendContext(ctx.get(IAgentLoopService), {
-      role: 'tool',
-      toolCallId: 'call_open_two',
-      content: [{ type: 'text', text: 'two result' }],
+    await ctx.dispatch({
+      type: 'context.append_loop_event',
+      event: {
+        type: 'tool.result',
+        parentUuid: 'call_open_two',
+        toolCallId: 'call_open_two',
+        result: { output: 'two result' },
+      },
     });
-    const history = ctx.context.history();
-    expect(history.map((message) => message.role)).toEqual([
+    expect(ctx.context.history().map((message) => message.role)).toEqual([
       'user',
       'user',
       'user',
-      'assistant',
-      'tool',
-      'tool',
+      'user',
     ]);
-    expect(history.at(-1)).toMatchObject({
-      role: 'tool',
-      toolCallId: 'call_open_two',
-      content: [{ type: 'text', text: 'two result' }],
-    });
     await ctx.expectResumeMatches();
   });
 
