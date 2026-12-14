@@ -277,11 +277,19 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 }
 
 .plugin-details__header {
+  position: sticky;
+  top: -24px;
+  z-index: var(--z-sticky);
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 26px;
-  margin-bottom: 16px;
+  margin-top: -24px;
+  margin-bottom: 0;
+  padding-top: 24px;
+  padding-bottom: 16px;
+  background: var(--color-bg);
+  box-sizing: content-box;
 }
 
 .plugin-details__back,
