@@ -14,6 +14,7 @@ import { sessionsStore } from '../src/stores/sessions';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 import { useWorkspaceLifecycle } from '../src/composables/useWorkspaceLifecycle';
+import { useWorkspaceViews } from '../src/composables/useWorkspaceViews';
 import { createWorkspaceNavigationStub } from '../src/testing/workspaceNavigation';
 
 const { loadFileTreeChildren, observeSessionMoves } = useWorkspaceFiles();
@@ -538,6 +539,7 @@ describe('session directories after a project moves', () => {
     navigation: createWorkspaceNavigationStub(),
   });
   const { applyWorkspaceEvent } = useWorkspaceLifecycle(createWorkspaceNavigationStub());
+  const { activePanelRoots } = useWorkspaceViews();
   let stopObserving: (() => void) | undefined;
 
   function project(root: string, extra: Partial<AppWorkspace> = {}): AppWorkspace {
@@ -598,7 +600,7 @@ describe('session directories after a project moves', () => {
     }
 
     expect(directories()).toEqual({ follows: '/m2', worktree: '/m1-wt', subdirectory: '/m1/src', elsewhere: '/m1' });
-    expect(workspacesStore().activePanelRoots).toEqual({ root: '/m2', roots: ['/m2', '/m1'] });
+    expect(activePanelRoots.value).toEqual({ root: '/m2', roots: ['/m2', '/m1'] });
   });
 
   it('reads the files of moved sessions again and keeps those of the others', async () => {

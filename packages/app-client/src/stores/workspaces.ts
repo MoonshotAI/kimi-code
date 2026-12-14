@@ -274,25 +274,10 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return workspacesView.value.find((w) => !hostsStore().unavailable(w.hostId))?.id ?? null;
   });
 
-  const visibleWorkspace = computed<WorkspaceView | null>(() => {
-    const id = activeWorkspaceId.value;
-    return id ? workspaceById.value.get(id) ?? null : null;
-  });
-
-  const isLocalWorkspace = computed<boolean>(() => visibleWorkspace.value?.hostId === undefined);
-
   function sessionPanelRoots(session: AppSession): PanelRoots {
     const id = workspaceIdForSession(session);
     return panelRoots({ cwd: sessionWorkingDirectory(session) }, workspaces.value.find((w) => w.id === id));
   }
-
-  const activePanelRoots = computed<PanelRoots>(() => {
-    const sessionId = sessionsStore().activeSessionId;
-    const session = sessionId === undefined ? undefined : sessionsStore().sessions.find((s) => s.id === sessionId);
-    return session === undefined ? panelRoots(undefined, visibleWorkspace.value ?? undefined) : sessionPanelRoots(session);
-  });
-
-  const activePanelRoot = computed<string>(() => activePanelRoots.value.root);
 
   function clearWorkspaceTrustState(workspaceIds: readonly string[], clearCached = false): void {
     let trustChanged = false;
@@ -570,16 +555,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     sessionsCursorByWorkspace.value[workspaceId] = cursor;
   }
 
-  function defaultCreateHostId(): string | undefined {
-    const currentHostId = visibleWorkspace.value?.hostId;
-    const usable = hostsStore().hosts.filter((host) => !hostsStore().blocked(host.id));
-    if (currentHostId !== undefined && usable.some((host) => host.id === currentHostId)) return currentHostId;
-    if (workspacesView.value.length === 0 && usable.length === 1 && usable[0]?.status === 'ready') {
-      return usable[0].id;
-    }
-    return undefined;
-  }
-
   function removeWorkspaceMessage(id: string, tr: (key: string, params?: Record<string, unknown>) => string): string {
     const workspace = mergedWorkspaces.value.find((w) => w.id === id);
     const name = workspaceById.value.get(id)?.name ?? id;
@@ -638,11 +613,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     workspaceById,
     visibleWorkspaceIds,
     activeWorkspaceId,
-    visibleWorkspace,
-    isLocalWorkspace,
     sessionPanelRoots,
-    activePanelRoots,
-    activePanelRoot,
     selectWorkspace,
     setWorkspaceSortMode,
     reorderWorkspaces,
@@ -673,7 +644,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     setSessionHasMore,
     setSessionLoadingMore,
     setSessionCursor,
-    defaultCreateHostId,
     removeWorkspaceMessage,
     takeAddWorkspaceCancelled,
     setAddWorkspaceCancelled,
