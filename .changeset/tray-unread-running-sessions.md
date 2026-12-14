@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Clear unread badges and tray pending entries when a session starts a new turn or receives a new message.
+Hide unread tray entries while a session is running and clear unread badges when the user sends a new message.

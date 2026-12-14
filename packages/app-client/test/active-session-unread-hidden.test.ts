@@ -236,13 +236,67 @@ describe('active session unread on turn end', () => {
 
       handlers!.onConversation?.(other.id, 'main', {
         type: 'turn.started',
-        turn: turn('other-turn-2', 1, 'running'),
+        turn: turn('other-cron-turn', 1, 'running'),
+      });
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'item.ended',
+        turn_id: 'other-cron-turn',
+        item: {
+          item_id: 'cron-item-1',
+          type: 'user_message',
+          status: 'ended',
+          created_at: '2026-08-24T10:01:00.000Z',
+          prompt_ids: [],
+          placement: 'opener',
+          origin: {
+            kind: 'cron',
+            job_id: 'job-1',
+            schedule: '0 * * * *',
+            recurring: true,
+            coalesced_count: 1,
+            stale: false,
+          },
+          text: 'scheduled check',
+          attachments: [],
+          skills: [],
+        },
+      });
+      expect(client.unreadBySession.value[other.id]).toBe(true);
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.ended',
+        turn: {
+          ...turn('other-cron-turn', 1, 'completed'),
+          outcome: 'interrupted',
+        },
+      });
+      handlers!.onAgentState?.(other.id, 'main', agentState('idle'));
+      expect(client.unreadBySession.value[other.id]).toBe(true);
+
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.started',
+        turn: turn('other-user-turn', 2, 'running'),
+      });
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'item.ended',
+        turn_id: 'other-user-turn',
+        item: {
+          item_id: 'user-item-2',
+          type: 'user_message',
+          status: 'ended',
+          created_at: '2026-08-24T10:02:00.000Z',
+          prompt_ids: ['p-2'],
+          placement: 'opener',
+          origin: { kind: 'user' },
+          text: 'continue from another window',
+          attachments: [],
+          skills: [],
+        },
       });
       expect(client.unreadBySession.value[other.id]).not.toBe(true);
       handlers!.onConversation?.(other.id, 'main', {
         type: 'turn.ended',
         turn: {
-          ...turn('other-turn-2', 1, 'completed'),
+          ...turn('other-user-turn', 2, 'completed'),
           outcome: 'interrupted',
         },
       });
@@ -253,10 +307,9 @@ describe('active session unread on turn end', () => {
       expect(client.unreadBySession.value[other.id]).toBe(true);
       handlers!.onEvent(
         {
-          type: 'sessionWorkChanged',
+          type: 'sessionMetaUpdated',
           sessionId: other.id,
-          busy: true,
-          mainTurnActive: true,
+          lastPrompt: 'new prompt from another client',
         },
         { sessionId: other.id },
       );
