@@ -7,7 +7,6 @@ import type {
   ThinkingLevel,
 } from '@moonshot-ai/app-core/api';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import type { MainView } from '@moonshot-ai/app-core/lib';
 
 export type { GitStatusEntry } from '@moonshot-ai/app-core/api';
 
@@ -62,14 +61,11 @@ export interface QueuedPrompt extends PromptEnvelope {
 export type ManagedMembership = 'member' | 'free' | null;
 
 export interface ExtendedState extends KimiClientState {
-  sessionStatusSettledBySession: Record<string, true>;
-  unavailableModelBySession: Record<string, string>;
   serverVersion: string;
   dangerousBypassAuth: boolean;
   backend: 'v1' | 'v2';
   experimentalFlags: Record<string, boolean>;
   webTitle: string;
-  workspaceName: string;
   thinking: ThinkingLevel | undefined;
   draftThinkingExplicit: boolean;
   thinkingBySession: Record<string, ThinkingLevel>;
@@ -82,8 +78,6 @@ export interface ExtendedState extends KimiClientState {
   towerModeBySession: Record<string, boolean>;
   pendingTowerBySession: Record<string, number>;
   goalModeBySession: Record<string, boolean>;
-  loading: boolean;
-  sessionLoading: boolean;
   gitStatusBySession: Record<string, GitStatusEntry>;
   availableOpenInApps: string[];
   config: AppConfig | null;
@@ -99,5 +93,4 @@ export interface ExtendedState extends KimiClientState {
   doneSessionsLoading: boolean;
   doneSessionsLoadingMore: boolean;
   doneSessionsSeeded: boolean;
-  mainView: MainView;
 }

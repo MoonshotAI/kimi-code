@@ -69,12 +69,6 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     appendSession: deps.appendSession,
     setActiveSessionId: deps.setActiveSessionId,
     writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
-    setMainView: (view) => {
-      rawState.mainView = view;
-    },
-    setSessionLoading: (loading) => {
-      rawState.sessionLoading = loading;
-    },
   });
   const sessionRoute = createSessionRoute(rawState, {
     selectSession: sessionSelection.selectSession,

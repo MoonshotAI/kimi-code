@@ -11,6 +11,7 @@ import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { modelsStore } from '../src/stores/models';
 import { modeStore } from '../src/stores/mode';
 import { permissionsStore } from '../src/stores/permissions';
+import { sessionShellStore } from '../src/stores/sessionShell';
 import { sessionsStore } from '../src/stores/sessions';
 import { promptStore } from '../src/stores/prompt';
 import { workspacesStore } from '../src/stores/workspaces';
@@ -71,6 +72,7 @@ function createdSession(id: string): AppSession {
 }
 
 function createWorkspaceState() {
+  sessionShellStore().sessionLoading = false;
   const rawState = {
     get sessions() {
       return sessionsStore().sessions;
@@ -84,7 +86,6 @@ function createWorkspaceState() {
     set activeSessionId(next: string | undefined) {
       sessionsStore().setActiveSessionId(next);
     },
-    sessionLoading: false,
     gitStatusBySession: {},
     get thinking() {
       return modeStore().thinking;

@@ -22,6 +22,7 @@ import { modeStore } from '../src/stores/mode';
 import { useNewSessionEnvironment } from '../src/composables/useNewSessionEnvironment';
 import { permissionsStore } from '../src/stores/permissions';
 import { promptStore } from '../src/stores/prompt';
+import { sessionShellStore } from '../src/stores/sessionShell';
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
 import { workspacesStore } from '../src/stores/workspaces';
@@ -139,6 +140,7 @@ async function createRig(options: { worktree?: boolean } = {}) {
   initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key) => key });
 
+  sessionShellStore().sessionLoading = false;
   const rawState = {
     get sessions() {
       return sessionsStore().sessions;
@@ -152,7 +154,6 @@ async function createRig(options: { worktree?: boolean } = {}) {
     set activeSessionId(next: string | undefined) {
       sessionsStore().setActiveSessionId(next);
     },
-    sessionLoading: false,
     gitStatusBySession: {},
     goalBySession: {},
   };

@@ -14,6 +14,7 @@ export { useWorkspacesStore, workspacesStore, type WorkspaceLifecycleEvent, type
 export { usePromptStore, promptStore } from './prompt';
 export { useConnectionStore, connectionStore, getEventConn, setEventConn, type SessionWorkBaselineRun } from './connection';
 export { useSessionRuntimeStore, sessionRuntimeStore, type SessionRuntime } from './sessionRuntime';
+export { useSessionShellStore, sessionShellStore } from './sessionShell';
 export { useSessionViewsStore, sessionViewsStore, formatTime } from './sessionViews';
 export { useSessionListStore, sessionListStore, setSessionListHooks, type SessionListHooks } from './sessionList';
 export { useModeStore, modeStore, setModeHooks, type ModeHooks } from './mode';

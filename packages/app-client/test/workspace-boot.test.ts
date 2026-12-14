@@ -12,6 +12,7 @@ import { authStore } from '../src/stores/auth';
 import { configStore } from '../src/stores/config';
 import { connectionStore } from '../src/stores/connection';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
+import { sessionShellStore } from '../src/stores/sessionShell';
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
 import { workspacesStore } from '../src/stores/workspaces';
@@ -114,7 +115,9 @@ const boots: UseWorkspaceBoot[] = [];
 const storage = new Map<string, string>();
 
 function setup() {
-  const state = { ...createInitialState(), mainView: 'chat' } as ExtendedState;
+  const state = createInitialState() as ExtendedState;
+  sessionShellStore().mainView = 'chat';
+  sessionShellStore().loading = false;
   const selectSession = vi.fn(async (id: string) => { sessionsStore().setActiveSessionId(id); });
   const fetchSessionIntoList = vi.fn(async (id: string, options?: ReadRequestOptions) => {
     const fresh = await api.getSession(id, options);
@@ -285,7 +288,7 @@ describe('workspace boot foreground and follow-up reads', () => {
 
     await boot.load();
 
-    expect(state.loading).toBe(false);
+    expect(sessionShellStore().loading).toBe(false);
     expect(api.listSessions).toHaveBeenCalledWith({ pageSize: 50, include: 'git' }, { background: true, signal: expect.any(AbortSignal) });
     flat.resolve({ items: [], hasMore: false, nextPageToken: null, total: 0 });
     await vi.waitFor(() => expect(sessionListStore().flatSessionsSeeded).toBe(true));
@@ -322,7 +325,7 @@ describe('workspace boot cancellation', () => {
     const old = deferred<SessionGroupsPage>();
     const current = deferred<SessionGroupsPage>();
     api.listSessionGroups.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
-    const { boot, state, deps } = setup();
+    const { boot, deps } = setup();
     const first = boot.load();
     await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
     const oldSignal = api.listSessionGroups.mock.calls[0]![1].signal as AbortSignal;
@@ -333,7 +336,7 @@ describe('workspace boot cancellation', () => {
     old.resolve(page(['old']));
     await first;
     expect(boot.initialized.value).toBe(false);
-    expect(state.loading).toBe(true);
+    expect(sessionShellStore().loading).toBe(true);
     expect(sessionsStore().sessions).toEqual([]);
     expect(deps.sessionSelection.selectSession).not.toHaveBeenCalled();
     expect(deps.resumeObservationReads).not.toHaveBeenCalled();
@@ -391,7 +394,7 @@ describe('workspace boot cancellation', () => {
     vi.useFakeTimers();
     try {
       vi.mocked(authStore().checkAuth).mockResolvedValue('retry');
-      const { boot, state } = setup();
+      const { boot } = setup();
       const pending = boot.load();
       await vi.advanceTimersByTimeAsync(0);
       expect(boot.bootRetries.value).toBe(1);
@@ -399,7 +402,7 @@ describe('workspace boot cancellation', () => {
       await pending;
       await vi.advanceTimersByTimeAsync(4000);
       expect(boot.initialized.value).toBe(false);
-      expect(state.loading).toBe(false);
+      expect(sessionShellStore().loading).toBe(false);
       expect(authStore().checkAuth).toHaveBeenCalledOnce();
       expect(storage.get(STORAGE_KEYS.pinnedSessions)).toBeUndefined();
     } finally {
