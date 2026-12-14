@@ -33,7 +33,7 @@ vi.mock('electron', () => ({
 vi.mock('../../../src/main/diagnostics/log', () => ({
   initMainLogging: mocks.initMainLogging,
   logLaunchBanner: mocks.logLaunchBanner,
-  log: { warn: vi.fn() },
+  log: { warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock('../../../src/main/diagnostics/crash-reporter', () => ({ startCrashReporter: mocks.startCrashReporter }));
 vi.mock('../../../src/main/release/stable-settings-import', () => ({ consumePendingStableImport: mocks.importSettings }));
@@ -65,7 +65,7 @@ describe('Preview distribution', () => {
     await import('../../../src/main/app/index');
     await vi.waitFor(() => expect(mocks.restorePowerSettingsForUninstall).toHaveBeenCalledOnce());
     expect(mocks.main).not.toHaveBeenCalled();
-    expect(mocks.initMainLogging).not.toHaveBeenCalled();
+    expect(mocks.initMainLogging).toHaveBeenCalledOnce();
     expect(mocks.logLaunchBanner).not.toHaveBeenCalled();
     expect(mocks.startCrashReporter).not.toHaveBeenCalled();
     expect(mocks.registerSchemes).not.toHaveBeenCalled();

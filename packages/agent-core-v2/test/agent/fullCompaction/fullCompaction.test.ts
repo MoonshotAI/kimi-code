@@ -12,7 +12,8 @@ import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import { COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO, compactionRequestUsedTokens } from '#/agent/fullCompaction/compactionBudget';
 import {
-  compactionSummaryPrefix,
+  COMPACTION_TOOL_RESULT_STUB,
+  planCompactionCut,
   fullCompactionActiveTurnIdKey,
   fullCompactionCompactionCountInTurnKey,
   fullCompactionConsecutiveOverflowCompactionsKey,
@@ -133,7 +134,7 @@ describe('compaction request budget', () => {
   const usage: TokenUsage = { inputOther: 800, inputCacheRead: 100, inputCacheCreation: 0, output: 100 };
   const input = (overrides: Partial<Parameters<typeof compactionRequestUsedTokens>[0]> = {}) => ({
     anchorUsage: usage as TokenUsage | undefined,
-    extendedToolResultTokens: 0,
+    toolStubTokens: 0,
     instructionTokens: 14,
     estimatedRequestTokens: 21_000,
     maxTokens: 10_000,
@@ -141,8 +142,8 @@ describe('compaction request budget', () => {
     ...overrides,
   });
 
-  it('uses the anchor grand total plus extended tool results, instruction, and two percent margin without accumulating it', () => {
-    const args = input({ extendedToolResultTokens: 30 });
+  it('uses the anchor grand total plus tool stubs, instruction, and two percent margin without accumulating it', () => {
+    const args = input({ toolStubTokens: 30 });
     expect(compactionRequestUsedTokens(args)).toBe(1_244);
     expect(compactionRequestUsedTokens(args)).toBe(1_244);
     expect(args.estimatedRequestTokens).toBe(21_000);
@@ -197,10 +198,14 @@ describe('compaction cut point', () => {
       createUserMessage('u1'),
       assistant('a1', { attributes: { usage } }),
     ];
-    expect(compactionSummaryPrefix(history)).toHaveLength(2);
+    const cut = planCompactionCut(history);
+    expect(cut.anchorIndex).toBe(1);
+    expect(cut.summaryPrefix).toHaveLength(2);
+    expect(cut.toolStubs).toEqual([]);
+    expect(cut.compactedCount).toBe(2);
   });
 
-  it('extends through all settled tool results of the anchor and leaves the pending prompt in the suffix', () => {
+  it('stubs settled tool results in the summary input and extends the replacement cut through them', () => {
     const history: Message[] = [
       createUserMessage('u1'),
       assistant('a1', { attributes: { usage } }),
@@ -216,27 +221,16 @@ describe('compaction cut point', () => {
       { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: 'r2' }] },
       createUserMessage('pending u3'),
     ];
-    const prefix = compactionSummaryPrefix(history);
-    expect(prefix).toHaveLength(6);
-    expect(history.slice(prefix.length).map((message) => message.role)).toEqual(['user']);
-  });
-
-  it('never leaves an orphaned tool result in the suffix when an anchor tool call is unsettled', () => {
-    const history: Message[] = [
-      createUserMessage('u1'),
-      assistant('', {
-        attributes: { usage },
-        toolCalls: [
-          { type: 'function', id: 'c1', name: 'Lookup', arguments: '{}' },
-          { type: 'function', id: 'c2', name: 'Lookup', arguments: '{}' },
-        ],
-      }),
-      { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'r1' }] },
-      createUserMessage('pending u2'),
-    ];
-    const prefix = compactionSummaryPrefix(history);
-    expect(prefix).toHaveLength(3);
-    expect(history.slice(prefix.length).map((message) => message.role)).toEqual(['user']);
+    const cut = planCompactionCut(history);
+    expect(cut.anchorIndex).toBe(3);
+    expect(cut.summaryPrefix).toHaveLength(4);
+    expect(cut.summaryPrefix.at(-1)).toBe(history[3]);
+    expect(cut.toolStubs).toEqual([
+      { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: COMPACTION_TOOL_RESULT_STUB }] },
+      { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: COMPACTION_TOOL_RESULT_STUB }] },
+    ]);
+    expect(cut.compactedCount).toBe(6);
+    expect(history.slice(cut.compactedCount).map((message) => message.role)).toEqual(['user']);
   });
 
   it('ignores uncommitted partial placeholders and non-positive usage when finding the anchor', () => {
@@ -247,12 +241,18 @@ describe('compaction cut point', () => {
       assistant('a2', { attributes: { usage: { inputOther: 0, output: 0, inputCacheCreation: 0 } } }),
       assistant('', { attributes: { partial: true, usage: { inputOther: 500, output: 10, inputCacheCreation: 0 } } }),
     ];
-    expect(compactionSummaryPrefix(history)).toHaveLength(2);
+    const cut = planCompactionCut(history);
+    expect(cut.anchorIndex).toBe(1);
+    expect(cut.summaryPrefix).toHaveLength(2);
+    expect(cut.compactedCount).toBe(2);
   });
 
   it('summarizes the whole history when no assistant carries positive usage', () => {
     const history: Message[] = [createUserMessage('u1'), assistant('a1')];
-    expect(compactionSummaryPrefix(history)).toHaveLength(2);
+    const cut = planCompactionCut(history);
+    expect(cut.anchorIndex).toBe(-1);
+    expect(cut.summaryPrefix).toHaveLength(2);
+    expect(cut.compactedCount).toBe(2);
   });
 });
 
@@ -362,7 +362,7 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('closes the latest assistant tool exchange in the summary request and budgets from its grand total', async () => {
+  it('stubs the latest assistant tool results in the summary request and compacts through the closed exchange', async () => {
     const maxContextTokens = 200_000;
     const ctx = await openTestAgent(
       {
@@ -424,9 +424,13 @@ describe('FullCompaction', () => {
       const toolResults = historyAtCompact.slice(historyAtCompact.indexOf(anchor) + 1);
       expect(toolResults.map((message) => message.role)).toEqual(['tool', 'tool']);
       const tokenCounting = ctx.get(ISessionTokenCountingService);
+      const stubs = [
+        { role: 'tool' as const, toolCallId: 'call_one', content: [{ type: 'text' as const, text: COMPACTION_TOOL_RESULT_STUB }] },
+        { role: 'tool' as const, toolCallId: 'call_two', content: [{ type: 'text' as const, text: COMPACTION_TOOL_RESULT_STUB }] },
+      ];
       const expectedUsedTokens =
         grandTotal(anchor.usage!) +
-        tokenCounting.estimateMessages(toolResults) +
+        tokenCounting.estimateMessages(stubs) +
         tokenCounting.estimateMessage(createUserMessage(renderCompactionInstruction({}))) +
         Math.ceil(maxContextTokens * COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO);
 
@@ -440,6 +444,11 @@ describe('FullCompaction', () => {
         'tool',
         'user',
       ]);
+      const summaryToolTexts = compactionCall!.view.messages
+        .filter((message) => message.role === 'tool')
+        .flatMap((message) => message.parts.map((part) => (part.type === 'text' ? part.text : '')));
+      expect(summaryToolTexts).toEqual([COMPACTION_TOOL_RESULT_STUB, COMPACTION_TOOL_RESULT_STUB]);
+      expect(sentTexts(compactionCall!).some((text) => text.includes('lookup-result'))).toBe(false);
       expect(maxCompletionTokens(compactionCall)).toBe(maxContextTokens - expectedUsedTokens);
       expect(events).toContainEqual(
         expect.objectContaining({
@@ -456,6 +465,83 @@ describe('FullCompaction', () => {
     } finally {
       capture.dispose();
     }
+  });
+
+  it('recovers from main-request overflow caused by large concurrent tool results without squeezing the summary budget', async () => {
+    const maxContextTokens = 262_144;
+    const largeToolOutput = `LARGE-TOOL-PAYLOAD-${'x'.repeat(200_000)}`;
+    const ctx = await openTestAgent({ model: model() }, permissionModeServices('yolo'));
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
+    });
+    const readBigTool: ExecutableTool<{ path: string }> = {
+      name: 'ReadBig',
+      description: 'Read a large test payload.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      resolveExecution: () => ({
+        approvalRule: 'ReadBig',
+        execute: async () => ({ output: largeToolOutput }),
+      }),
+    };
+    ctx.get(IAgentToolRegistryService).register(readBigTool);
+
+    model().script(
+      withUsage({ input: 60_000, output: 100 }, say('first reply')),
+      withUsage(
+        { input: 199_800, output: 200 },
+        batch(
+          call('ReadBig', { path: 'a.txt' }, { id: 'call_a' }),
+          call('ReadBig', { path: 'b.txt' }, { id: 'call_b' }),
+        ),
+      ),
+      httpError(400, { message: 'Context length exceeded', requestId: 'req-large-tools-main' }),
+      say('Recovered after large tool overflow.'),
+    );
+    model().lane('compaction').script(say('Summary without large tool payloads.'));
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first question' }] });
+    await ctx.untilTurnEnd();
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'read both large files' }] });
+    const events = await ctx.untilTurnEnd();
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(1);
+    const summaryRequest = compactions[0]!;
+    expect(summaryRequest.view.messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+      'tool',
+      'tool',
+      'user',
+    ]);
+    expect(sentTexts(summaryRequest).some((text) => text.includes('LARGE-TOOL-PAYLOAD-'))).toBe(false);
+    expect(
+      summaryRequest.view.messages
+        .filter((message) => message.role === 'tool')
+        .flatMap((message) => message.parts.map((part) => (part.type === 'text' ? part.text : ''))),
+    ).toEqual([COMPACTION_TOOL_RESULT_STUB, COMPACTION_TOOL_RESULT_STUB]);
+    expect(maxCompletionTokens(summaryRequest)).toBeGreaterThan(32_000);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'compaction.completed',
+        args: expect.objectContaining({
+          result: expect.objectContaining({ compactedCount: 6, tokensBefore: 200_000 }),
+        }),
+      }),
+    );
+    const lastMain = model().requests('main').at(-1)!;
+    expect(sentTexts(lastMain).some((text) => text.includes('Summary without large tool payloads.'))).toBe(true);
+    const lastAssistant = ctx.context.history().findLast((message) => message.role === 'assistant');
+    expect(lastAssistant?.content.map((part) => (part.type === 'text' ? part.text : '')).join('')).toBe('Recovered after large tool overflow.');
+    await ctx.expectResumeMatches();
   });
 
   it('shrinks and compacts a single-turn history after the provider rejects the first summary attempt', async () => {
@@ -4711,6 +4797,41 @@ describe('FullCompaction request window', () => {
       expect.objectContaining({
         event: 'turn.ended',
         args: expect.objectContaining({ reason: 'completed' }),
+      }),
+    );
+    await ctx.expectResumeMatches();
+  });
+
+  it('shrinks and retries when a window-squeezed summary stops after thinking without text', async () => {
+    model().lane('compaction').script(
+      finishWith('truncated', think('Reasoning until the squeezed output budget runs out.')),
+      say('Shrunk summary after thinking-only truncation.'),
+    );
+    model().script(say('Answer after the shrunk compaction.'));
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: NEAR_WINDOW_CAPABILITIES,
+    });
+    appendNearWindowHistory(ctx);
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue the task' }] });
+    const events = await ctx.untilTurnEnd();
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(2);
+    expect(sentTexts(compactions[0]!).some((entry) => entry.includes('old user one'))).toBe(true);
+    expect(sentTexts(compactions[1]!).some((entry) => entry.includes('old user one'))).toBe(false);
+    expect(sentTexts(compactions[1]!).some((entry) => entry.includes('recent user three'))).toBe(true);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'compaction.completed',
+        args: expect.objectContaining({
+          result: expect.objectContaining({
+            summary: expect.stringContaining('Shrunk summary after thinking-only truncation.'),
+            droppedCount: expect.any(Number),
+          }),
+        }),
       }),
     );
     await ctx.expectResumeMatches();

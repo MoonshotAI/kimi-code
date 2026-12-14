@@ -18,7 +18,7 @@ import {
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { installNetworkGuard } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { createKimiServices, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';

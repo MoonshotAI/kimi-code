@@ -91,7 +91,7 @@ selfTest('sendFeedback', {
       run: async ({ product, kimi }) => {
         await product.expectComposer('');
         await product.signIn();
-        await expect(product.sendFeedback('Logs, please.', { diagnostics: true })).rejects.toThrow('offers no "Submit diagnostic logs"');
+        await expect(product.sendFeedback('Logs, please.', { diagnostics: true })).rejects.toThrow('offers no "Submit diagnostics (logs and crash reports)"');
         expect(kimi.feedback()).toEqual([]);
       },
     },

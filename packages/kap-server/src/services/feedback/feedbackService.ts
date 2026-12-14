@@ -42,7 +42,7 @@ import {
   type FetchSubmitFeedbackError,
   type ManagedKimiOAuthRef,
   type SubmitFeedbackBody,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type { z } from 'zod';
 
 import { ErrorCode, type ErrorCode as FeedbackErrorCode } from '../../protocol/error-codes';

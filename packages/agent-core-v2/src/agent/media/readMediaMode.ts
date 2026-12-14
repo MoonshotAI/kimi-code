@@ -1,7 +1,5 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -45,11 +43,3 @@ export class AgentReadMediaModeService extends Service implements IAgentReadMedi
     );
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentReadMediaModeService,
-  AgentReadMediaModeService,
-  ScopeActivation.OnScopeCreated,
-  'media',
-);

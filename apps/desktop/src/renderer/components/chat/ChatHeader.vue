@@ -10,7 +10,7 @@ import { isMacosDesktop, sessionLinksSupported } from '@moonshot-ai/app-core/lib
 import { OpenInMenu } from '@moonshot-ai/app-components';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
@@ -21,7 +21,6 @@ const { sidebarTabs } = useSidebarTabs();
 const sessionLinkCopyable = sessionLinksSupported();
 
 const client = useKimiWebClient();
-const sessionViews = sessionViewsStore();
 
 const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
@@ -43,10 +42,9 @@ const emit = defineEmits<{
 
 const sessionId = computed(() => client.activeSessionId.value);
 const workspaceName = computed(() => client.visibleWorkspace.value?.name);
-const panelRoot = computed(() => workspacesStore().activePanelRoot);
-const sessionTitle = computed(() => sessionViews.activeSessionTitle);
+const { activePanelRoot: panelRoot, isLocalWorkspace } = useWorkspaceViews();
+const { activeSessionTitle: sessionTitle, activeSessionPinned: pinned } = useSessionViews();
 const archived = client.activeSessionArchived;
-const pinned = computed(() => sessionViews.activeSessionPinned);
 const sessionInfoTooltip = computed(() =>
   props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
 );
@@ -263,7 +261,7 @@ async function startRename(): Promise<void> {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'rename' });
   renaming.value = true;
-  renameValue.value = sessionViews.activeSessionTitle;
+  renameValue.value = sessionTitle.value;
   await nextTick();
   try {
     renameInputRef.value?.focus();
@@ -275,7 +273,7 @@ async function startRename(): Promise<void> {
 
 function commitRename(): void {
   const newTitle = renameValue.value.trim();
-  if (newTitle && sessionId.value && newTitle !== sessionViews.activeSessionTitle.trim()) {
+  if (newTitle && sessionId.value && newTitle !== sessionTitle.value.trim()) {
     void client.renameSession(sessionId.value, newTitle);
   }
   renaming.value = false;
@@ -453,7 +451,7 @@ const isDev = import.meta.env.DEV;
     <!-- Open workspace in editor/terminal; the pill self-hides on an empty
          service catalog (the no-bridge degradation). -->
     <OpenInMenu
-      v-if="panelRoot && workspacesStore().isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
+      v-if="panelRoot && isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
       :work-dir="panelRoot"
     />
 
