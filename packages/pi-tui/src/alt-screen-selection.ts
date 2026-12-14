@@ -203,9 +203,12 @@ export class TextSelection<P> {
 	}
 
 	dropDetached(): void {
-		const { model, anchor, focus } = this;
-		if (!model.isAttached || !anchor || !focus) return;
-		if (!model.isAttached(anchor) || !model.isAttached(focus)) this.clearRange();
+		const { model, anchor, focus, lastClick } = this;
+		if (!model.isAttached) return;
+		if (anchor && focus && (!model.isAttached(anchor) || !model.isAttached(focus))) this.clearRange();
+		if (lastClick && (!model.isAttached(lastClick.word.start) || !model.isAttached(lastClick.word.end))) {
+			this.lastClick = undefined;
+		}
 	}
 
 	beforeEffects(layout: LayoutFrame): void {

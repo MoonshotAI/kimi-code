@@ -1,5 +1,7 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { ScrollView as LegacyScrollView, type ScrollViewOptions } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
@@ -549,6 +551,24 @@ describe("TuiDomScreen text selection", () => {
 			await screen.tui.draw();
 			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
 			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "", "", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("lets go of the text it was last clicked in once that text leaves the document", async () => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
+		const screen = new Screen(40, 4);
+		try {
+			const removed = new WeakRef(box({}, block("hello world")));
+			await screen.show(removed.deref()!, block("next message"));
+			assert.strictEqual(await screen.click([2, 0]), undefined);
+			removed.deref()!.remove();
+			await screen.tui.draw();
+			// A WeakRef keeps its target alive until the current job ends; async GC runs after it.
+			await gc({ execution: "async" });
+			assert.strictEqual(removed.deref(), undefined);
 		} finally {
 			screen.stop();
 		}
