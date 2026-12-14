@@ -5,7 +5,7 @@ import {
   type Terminal,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
-import { AnsiComponentElement, Box, DOM_ELEMENT, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, DOM_ELEMENT, type DomComponent, renderElementToAnsiLines, TextBlock } from '@moonshot-ai/pi-tui/dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
@@ -18,8 +18,6 @@ import type { AppState } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
 
-import { renderElementToAnsiLines } from '../../../../packages/pi-tui/src/dom/document';
-import { TextBlock } from '../../../../packages/pi-tui/src/dom/text';
 import { VirtualTerminal } from '../../../../packages/pi-tui/test/virtual-terminal';
 
 const WIDTH = 80;
@@ -144,8 +142,7 @@ describe('transcript elements on the DOM host', () => {
     const box = transcriptBox(state);
     expect(box.isConnected).toBe(true);
     expect(box.children).toHaveLength(2);
-    expect(box.children[0]).toBeInstanceOf(AnsiComponentElement);
-    expect((box.children[0] as AnsiComponentElement).component).toBe(user);
+    expect(box.children[0]).toBe(user[DOM_ELEMENT]());
     expect(box.children[1]).toBe(native[DOM_ELEMENT]());
     expect(screenRows(vt)[rowOf(vt, 'question')]!.indexOf('❯ question')).toBe(CHROME_GUTTER);
     const nativeRow = screenRows(vt)[rowOf(vt, 'native answer')]!;
@@ -260,10 +257,8 @@ describe('transcript elements on the DOM host', () => {
     screen.renderNow();
     await vt.flush();
     const box = transcriptBox(state);
-    const contentRow = (component: Component): number => {
-      const element = box.children.find(
-        (child) => child instanceof AnsiComponentElement && child.component === component,
-      );
+    const contentRow = (component: DomComponent): number => {
+      const element = box.children.find((child) => child === component[DOM_ELEMENT]());
       if (element === undefined) throw new Error('message element missing');
       return element.getBoundingClientRect().y - box.parent!.getBoundingClientRect().y;
     };
