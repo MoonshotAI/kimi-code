@@ -5,16 +5,22 @@ import { Button, Dialog, Link, Spinner, Textarea } from '@moonshot-ai/app-ui';
 import type { AppMcpEntry } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { useMcpEntryEditor } from '@moonshot-ai/app-client/composables';
+import { useDeleteConfirm } from '../useDeleteConfirm';
+import McpDeleteDialog from './McpDeleteDialog.vue';
 import { describeMcpConflicts, describeMcpParseError } from './mcpErrorText';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean;
   entry: AppMcpEntry | null;
-}>();
+  deleteBusy?: boolean;
+}>(), {
+  deleteBusy: false,
+});
 
 const emit = defineEmits<{
   close: [];
   saved: [mode: 'create' | 'update'];
+  delete: [entry: AppMcpEntry];
   failed: [detail: string];
 }>();
 
@@ -51,6 +57,14 @@ const {
   submit,
 } = editor;
 
+const canDelete = computed(() => props.entry !== null && props.entry.source === 'custom' && props.entry.editable);
+const {
+  target: deleteTarget,
+  busy: deleting,
+  open: openDelete,
+  close: closeDelete,
+} = useDeleteConfirm<AppMcpEntry>(() => props.deleteBusy);
+
 const copiedError = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -84,6 +98,10 @@ const submitErrorMessage = computed(() => {
 });
 
 const visibleError = computed(() => submitErrorMessage.value ?? loadError.value ?? parseErrorMessage.value);
+
+function onDeleteClick(): void {
+  if (props.entry !== null) openDelete(props.entry);
+}
 
 function onCancel(): void {
   cancel();
@@ -151,6 +169,16 @@ async function copyError(): Promise<void> {
     </form>
 
     <template #foot>
+      <Button
+        v-if="canDelete"
+        variant="secondary"
+        danger
+        :disabled="submitting || loadingEntry"
+        @click="onDeleteClick"
+      >
+        {{ t('extensions.delete') }}
+      </Button>
+      <span v-if="canDelete" class="mcp-form__foot-spacer" />
       <Button variant="secondary" @click="onCancel">
         {{ t('common.cancel') }}
       </Button>
@@ -165,6 +193,12 @@ async function copyError(): Promise<void> {
       </Button>
     </template>
   </Dialog>
+  <McpDeleteDialog
+    :entry="deleteTarget"
+    :busy="deleting"
+    @confirm="emit('delete', $event)"
+    @cancel="closeDelete"
+  />
 </template>
 
 <style scoped>
@@ -180,6 +214,10 @@ async function copyError(): Promise<void> {
   font-size: var(--text-xs);
   line-height: 18px;
   tab-size: 2;
+}
+
+.mcp-form__foot-spacer {
+  flex: 1;
 }
 
 .mcp-form__loading {

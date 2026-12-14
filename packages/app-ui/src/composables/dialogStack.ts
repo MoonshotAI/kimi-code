@@ -8,6 +8,10 @@ const dialogStack = ref<symbol[]>([]);
 
 export const topDialogId = computed(() => dialogStack.value[dialogStack.value.length - 1]);
 
+export function dialogStackIndex(id: symbol): number {
+  return dialogStack.value.lastIndexOf(id);
+}
+
 export function pushDialog(id: symbol): void {
   dialogStack.value = [...dialogStack.value, id];
   openDialogCount.value += 1;

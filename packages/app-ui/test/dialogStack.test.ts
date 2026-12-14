@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  dialogStackIndex,
   openDialogCount,
   pushDialog,
   removeDialog,
@@ -16,6 +17,9 @@ describe('dialogStack', () => {
     expect(topDialogId.value).toBe(a);
     pushDialog(b);
     expect(topDialogId.value).toBe(b);
+    expect(dialogStackIndex(a)).toBe(0);
+    expect(dialogStackIndex(b)).toBe(1);
+    expect(dialogStackIndex(Symbol('closed'))).toBe(-1);
     expect(openDialogCount.value).toBe(2);
     removeDialog(b);
     expect(topDialogId.value).toBe(a);

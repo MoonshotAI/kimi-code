@@ -18,6 +18,8 @@ import ExtensionListState from '../ExtensionListState.vue';
 import ExtensionRowMenu, { type ExtensionRowMenuItem } from '../ExtensionRowMenu.vue';
 import ExtensionSectionList, { type ExtensionSection } from '../ExtensionSectionList.vue';
 import ExtensionSourceTag from '../ExtensionSourceTag.vue';
+import { useDeleteConfirm } from '../useDeleteConfirm';
+import McpDeleteDialog from './McpDeleteDialog.vue';
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -145,25 +147,18 @@ function onRowSelect(entry: AppMcpEntry): void {
 
 function onMenuSelect(entry: AppMcpEntry, key: string): void {
   if (key === 'edit') emit('edit', entry);
-  if (key === 'delete') deleteTarget.value = entry;
+  if (key === 'delete') openDelete(entry);
   if (key === 'manage-plugin' && entry.plugin !== undefined) emit('managePlugin', entry.plugin.id);
 }
 
 const pendingAuthEntry = ref<AppMcpEntry | null>(null);
 const resetTarget = ref<AppMcpEntry>();
-const deleteTarget = ref<AppMcpEntry>();
-const deleteBusy = computed(() => deleteTarget.value !== undefined && props.busy?.[mcpEntryKey(deleteTarget.value)] === true);
-
-let deleteInFlight = false;
-watch(deleteBusy, (busyNow) => {
-  if (busyNow) {
-    deleteInFlight = true;
-    return;
-  }
-  if (!deleteInFlight) return;
-  deleteInFlight = false;
-  deleteTarget.value = undefined;
-});
+const {
+  target: deleteTarget,
+  busy: deleteBusy,
+  open: openDelete,
+  close: closeDelete,
+} = useDeleteConfirm<AppMcpEntry>((entry) => props.busy?.[mcpEntryKey(entry)] === true);
 
 function settlePendingAuth(): void {
   const entry = pendingAuthEntry.value;
@@ -354,19 +349,11 @@ async function confirmReset(): Promise<void> {
     @confirm="confirmReset"
     @cancel="resetTarget = undefined"
   />
-  <ConfirmDialog
-    :open="deleteTarget !== undefined"
-    :title="t('extensions.mcp.deleteConfirmTitle')"
-    :message="deleteTarget === undefined ? '' : t('extensions.mcp.deleteConfirmMessage', { name: displayName(deleteTarget) })"
-    :confirm-label="t('extensions.delete')"
-    :loading="deleteBusy"
-    variant="danger"
-    size="sm"
-    panel-class="ext-dialog"
-    initial-focus="cancel"
-    @update:open="(open) => { if (!open) deleteTarget = undefined; }"
-    @confirm="deleteTarget !== undefined && emit('delete', deleteTarget)"
-    @cancel="deleteTarget = undefined"
+  <McpDeleteDialog
+    :entry="deleteTarget"
+    :busy="deleteBusy"
+    @confirm="emit('delete', $event)"
+    @cancel="closeDelete"
   />
 </template>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue';
+import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Switch } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
@@ -13,6 +13,7 @@ import ExtensionListState from '../ExtensionListState.vue';
 import ExtensionRowMenu, { type ExtensionRowMenuItem } from '../ExtensionRowMenu.vue';
 import ExtensionSectionList, { type ExtensionSection } from '../ExtensionSectionList.vue';
 import ExtensionSourceTag from '../ExtensionSourceTag.vue';
+import { useDeleteConfirm } from '../useDeleteConfirm';
 import SkillDetailDialog from './SkillDetailDialog.vue';
 
 const props = withDefaults(defineProps<{
@@ -50,23 +51,19 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const revealInFolder = inject(RevealInFolderKey, undefined);
 const selectedSkill = ref<AppSkillEntry | null>(null);
-const deleteTarget = ref<AppSkillEntry | null>(null);
-const deleteBusy = computed(() => deleteTarget.value?.path !== undefined && props.busy?.[deleteTarget.value.path] === true);
-
-let deleteInFlight = false;
-watch(deleteBusy, (busyNow) => {
-  if (busyNow) {
-    deleteInFlight = true;
-    return;
-  }
-  if (!deleteInFlight) return;
-  deleteInFlight = false;
-  const deleted = deleteTarget.value;
-  deleteTarget.value = null;
-  if (deleted !== null && selectedSkill.value !== null && rowKey(selectedSkill.value) === rowKey(deleted)) {
-    selectedSkill.value = null;
-  }
-});
+const {
+  target: deleteTarget,
+  busy: deleteBusy,
+  open: openDelete,
+  close: closeDelete,
+} = useDeleteConfirm<AppSkillEntry>(
+  (entry) => entry.path !== undefined && props.busy?.[entry.path] === true,
+  (deleted) => {
+    if (selectedSkill.value !== null && rowKey(selectedSkill.value) === rowKey(deleted)) {
+      selectedSkill.value = null;
+    }
+  },
+);
 
 const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
 const searching = computed(() => normalizedQuery.value !== '');
@@ -122,7 +119,7 @@ async function onMenuSelect(entry: AppSkillEntry, key: string): Promise<void> {
   }
   if (entry.path === undefined) return;
   if (key === 'delete') {
-    deleteTarget.value = entry;
+    openDelete(entry);
     return;
   }
   if (key === 'reveal' && revealInFolder !== undefined) {
@@ -198,17 +195,17 @@ defineExpose({ openDetails, rowKey });
     @close="selectedSkill = null"
   />
   <ConfirmDialog
-    :open="deleteTarget !== null"
+    :open="deleteTarget !== undefined"
     :title="t('extensions.skills.deleteConfirmTitle')"
-    :message="deleteTarget === null ? '' : t('extensions.skills.deleteConfirmMessage', { name: deleteTarget.name, path: deleteTarget.path ?? '' })"
+    :message="deleteTarget === undefined ? '' : t('extensions.skills.deleteConfirmMessage', { name: deleteTarget.name, path: deleteTarget.path ?? '' })"
     :confirm-label="t('extensions.delete')"
     :loading="deleteBusy"
     variant="danger"
     size="sm"
     panel-class="ext-dialog"
     initial-focus="cancel"
-    @update:open="(open) => { if (!open) deleteTarget = null; }"
-    @confirm="deleteTarget !== null && emit('delete', deleteTarget)"
-    @cancel="deleteTarget = null"
+    @update:open="(open) => { if (!open) closeDelete(); }"
+    @confirm="deleteTarget !== undefined && emit('delete', deleteTarget)"
+    @cancel="closeDelete"
   />
 </template>

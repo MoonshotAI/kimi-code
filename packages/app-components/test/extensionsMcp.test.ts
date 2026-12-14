@@ -765,4 +765,43 @@ describe('ExtensionsView MCP tab', () => {
     expect(group('custom')?.textContent).not.toContain('pg');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '删除成功' }));
   });
+
+  it('deletes the server from the bottom-left action of the edit dialog after confirmation', async () => {
+    apiMock.deleteMcpEntry.mockResolvedValue({ ok: true });
+    apiMock.readMcpEntry.mockResolvedValue({
+      name: 'pg',
+      scope: 'global',
+      configPath: '/Users/me/.kimi-code/mcp.json',
+      entry: { command: 'npx', args: ['-y', 'pg'] },
+    });
+    await mountView();
+    await openMcpTab();
+
+    rowByTitle('pg').querySelector<HTMLElement>('.ext-item__main')!.click();
+    await settle();
+    expect(dialog()?.textContent).toContain('编辑 pg');
+
+    const editDialog = dialog()!;
+    const deleteButton = [...editDialog.querySelectorAll<HTMLButtonElement>('.ui-dialog__foot button')]
+      .find((item) => item.textContent?.trim() === '删除')!;
+    expect(deleteButton).toBeDefined();
+    deleteButton.click();
+    await settle();
+
+    const dialogs = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')];
+    const confirm = dialogs.find((item) => item.textContent?.includes('删除 MCP 服务器'))!;
+    expect(confirm).toBeDefined();
+    expect(confirm.textContent).toContain('pg');
+    const editOverlay = editDialog.closest<HTMLElement>('.ui-dialog__overlay')!;
+    const confirmOverlay = confirm.closest<HTMLElement>('.ui-dialog__overlay')!;
+    const zOffset = (el: HTMLElement) => Number(el.style.zIndex.match(/\+\s*(\d+)/)?.[1] ?? 0);
+    expect(zOffset(confirmOverlay)).toBeGreaterThan(zOffset(editOverlay));
+    [...confirm.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '删除')!.click();
+    await settle();
+
+    expect(apiMock.deleteMcpEntry).toHaveBeenCalledWith({ scope: 'global' }, 'pg');
+    expect(dialog()).toBeNull();
+    expect(group('custom')?.textContent).not.toContain('pg');
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '删除成功' }));
+  });
 });

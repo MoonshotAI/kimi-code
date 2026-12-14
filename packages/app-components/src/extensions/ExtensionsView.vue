@@ -753,8 +753,10 @@ function onPluginAdded(): void {
     <McpEntryDialog
       :open="mcpDialogOpen"
       :entry="editingMcpEntry"
+      :delete-busy="editingMcpEntry !== null && mcp.busy[mcpEntryKey(editingMcpEntry)] === true"
       @close="mcpDialogOpen = false"
       @saved="onMcpSaved"
+      @delete="onMcpDelete"
       @failed="(detail) => editingMcpEntry === null && trackCustomAddResult('mcp', 'failed', detail)"
     />
 
