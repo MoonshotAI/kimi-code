@@ -76,6 +76,7 @@ describe('LinkCard', () => {
     expect(container.querySelector('[title]')).toBeNull();
     const edit = button(container, 'Edit link')!;
     expect(edit.hasAttribute('aria-label')).toBe(false);
+    expect(edit.classList.contains('ui-button--xs')).toBe(true);
 
     const remove = button(container, 'Remove link')!;
     document.body.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 1, clientY: 1 }));
@@ -124,6 +125,7 @@ describe('LinkCard', () => {
     await nextTick();
     const [labelInput] = [...mount.container.querySelectorAll<HTMLInputElement>('input')];
     expect(mount.setEditing).toHaveBeenCalledWith(true);
+    expect([...mount.container.querySelectorAll('.ui-button')].map((el) => el.classList.contains('ui-button--md'))).toEqual([true, true]);
 
     labelInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true }));
     expect(mount.close).not.toHaveBeenCalled();

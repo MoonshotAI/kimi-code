@@ -126,11 +126,11 @@ onBeforeUnmount(() => window.clearTimeout(copyTimer));
         <IconButton v-if="mount.editable" size="sm" :label="t('composer.linkRemove')" :tooltip="t('composer.linkRemove')" @click="mount.remove()">
           <Icon name="close" size="sm" />
         </IconButton>
-        <Button v-if="mount.editable" variant="secondary" size="sm" class="link-card__edit" @click="startEditing">{{ t('composer.linkEditTitle') }}</Button>
+        <Button v-if="mount.editable" variant="secondary" size="xs" @click="startEditing">{{ t('composer.linkEditTitle') }}</Button>
       </template>
       <template v-else>
-        <Button variant="secondary" size="sm" @click="mount.close()">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="sm" :disabled="edited === null" @click="save">{{ t('composer.linkEditSave') }}</Button>
+        <Button variant="secondary" size="md" @click="mount.close()">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" size="md" :disabled="edited === null" @click="save">{{ t('composer.linkEditSave') }}</Button>
       </template>
     </div>
   </div>
@@ -193,9 +193,6 @@ onBeforeUnmount(() => window.clearTimeout(copyTimer));
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
-}
-.link-card__edit {
-  margin-left: var(--space-1);
 }
 .link-card--edit .link-card__actions {
   gap: var(--space-2);
