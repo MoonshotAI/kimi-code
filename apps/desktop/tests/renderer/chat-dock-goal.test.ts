@@ -1,34 +1,26 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
+import type { AppGoal } from '@moonshot-ai/app-core/api';
 
-const state = vi.hoisted(() => ({
-  goal: null as null | { value: { objective: string; status: 'active' | 'paused' | 'blocked'; turnsUsed: number; tokensUsed: number; wallClockMs: number } | null },
-  goalModeAvailable: null as null | { value: boolean },
-  controlGoal: null as null | ReturnType<typeof vi.fn>,
-  confirm: null as null | ReturnType<typeof vi.fn>,
-}));
+const goal = ref<AppGoal | null>(null);
+const controlGoal = vi.fn();
+const confirm = vi.fn(async (_options: { message: string; confirmLabel: string; cancelLabel: string }) => false);
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
-  const vue = await import('vue');
-  state.goal = vue.ref(null);
-  state.goalModeAvailable = vue.ref(true);
-  state.controlGoal = vi.fn();
-  state.confirm = vi.fn(async () => true);
   return {
     ...actual,
     useKimiWebClient: () => ({
-      goal: state.goal!,
-      goalModeAvailable: state.goalModeAvailable!,
-      status: vue.ref({ cwd: '/workspace' }),
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      controlGoal: state.controlGoal!,
+      goal,
+      planMode: ref(false),
+      planArmed: ref(false),
+      status: ref({ cwd: '/workspace' }),
+      activeSessionId: ref('s1'),
+      activeSessionWorktree: ref(undefined),
+      controlGoal,
       togglePlanMode: vi.fn(),
       cancelTask: vi.fn(),
       dismissQuestion: vi.fn(),
@@ -38,40 +30,88 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
-  const vue = await import('vue');
   return {
     ...actual,
-    useConfirmDialog: () => ({ confirm: state.confirm!, isConfirmOpen: vue.ref(false) }),
-    useAppDialogs: () => ({ anyOverlayOpen: vue.ref(false) }),
+    useConfirmDialog: () => ({ confirm, isConfirmOpen: ref(false) }),
+    useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
   };
 });
 
 vi.mock('@moonshot-ai/app-core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-core')>();
-  const vue = await import('vue');
-  return { ...actual, useAppearance: () => ({ fontScale: vue.ref('medium') }) };
+  return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 
 vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
-  return { ...actual, Composer: { render: () => null } };
+  const vue = await import('vue');
+  return { ...actual, Composer: { render: () => vue.h('div', { class: 'composer-stub' }) } };
 });
 
 vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
 
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import DesktopChatDock from '../../src/renderer/components/chat/ChatDock.vue';
+
 let app: App | null = null;
 let host: HTMLDivElement;
 
-function actionButton(label: string): HTMLButtonElement {
-  const found = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-  if (!found) throw new Error(`Missing button: ${label}`);
-  return found;
+function activeGoal(): AppGoal {
+  return {
+    goalId: 'g1',
+    objective: 'Tag the release in git',
+    status: 'active',
+    turnsUsed: 1,
+    tokensUsed: 0,
+    wallClockMs: 0,
+    budget: {
+      tokenBudget: null,
+      remainingTokens: null,
+      turnBudget: null,
+      remainingTurns: null,
+      wallClockBudgetMs: null,
+      remainingWallClockMs: null,
+      overBudget: false,
+    },
+  };
+}
+
+async function mountGoalPanel(): Promise<void> {
+  app = createApp({
+    render: () =>
+      h(DesktopChatDock, {
+        dockPanel: 'goal',
+        bashTasks: [],
+        subagentTasks: [],
+        bashRunning: 0,
+        subagentRunning: 0,
+        todoDoneCount: 0,
+        hasDockWork: true,
+        todos: [],
+      }),
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+  app.provide(panelApiKey, undefined);
+  app.mount(host);
+  await nextTick();
+}
+
+async function pressCancel(): Promise<void> {
+  const cancel = host.querySelector<HTMLButtonElement>('.panel-goal button[aria-label="Cancel"]');
+  if (!cancel) throw new Error('Missing the Cancel button in the goal panel');
+  cancel.click();
+  await nextTick();
+  await Promise.resolve();
+  await nextTick();
 }
 
 beforeEach(() => {
-  state.goalModeAvailable!.value = true;
-  state.controlGoal!.mockReset();
-  state.confirm!.mockReset().mockResolvedValue(true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  controlGoal.mockClear();
+  confirm.mockClear();
+  goal.value = activeGoal();
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -82,58 +122,29 @@ afterEach(() => {
   host.remove();
 });
 
-async function mountGoalDock(status: 'active' | 'paused' | 'blocked'): Promise<void> {
-  state.goal!.value = { objective: 'Ship the feature', status, turnsUsed: 1, tokensUsed: 100, wallClockMs: 1000 };
-  app = createApp({
-    setup: () => () => h(ChatDock, {
-      dockPanel: 'goal',
-      bashTasks: [],
-      subagentTasks: [],
-      bashRunning: 0,
-      subagentRunning: 0,
-      todoDoneCount: 0,
-      hasDockWork: true,
-      todos: [],
-    }),
-  });
-  app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
-  app.provide(panelApiKey, undefined);
-  app.mount(host);
-  await nextTick();
-}
+describe('desktop ChatDock goal cancel', () => {
+  it('asks before cancelling and keeps the goal when the user answers No', async () => {
+    confirm.mockResolvedValueOnce(false);
+    await mountGoalPanel();
 
-describe('ChatDock goal controls', () => {
-  it.each(['paused', 'blocked'] as const)('disables Resume for a %s goal when UpdateGoal is unavailable while keeping Cancel enabled', async (status) => {
-    await mountGoalDock(status);
-    const resume = actionButton('Resume');
-    expect(resume.disabled).toBe(false);
+    await pressCancel();
 
-    state.goalModeAvailable!.value = false;
-    await nextTick();
-    expect(resume.disabled).toBe(true);
-    resume.click();
-    expect(state.controlGoal).not.toHaveBeenCalled();
-
-    const cancel = actionButton('Cancel');
-    expect(cancel.disabled).toBe(false);
-    cancel.click();
-    await nextTick();
-    expect(state.controlGoal).toHaveBeenCalledWith('cancel');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]?.[0]).toMatchObject({
+      message: 'Cancel this goal? It cannot be resumed afterwards.',
+      confirmLabel: 'Yes',
+      cancelLabel: 'No',
+    });
+    expect(controlGoal).not.toHaveBeenCalled();
   });
 
-  it('resumes a paused goal when UpdateGoal is available and keeps Pause enabled for an active goal when disabled', async () => {
-    await mountGoalDock('paused');
-    actionButton('Resume').click();
-    expect(state.controlGoal).toHaveBeenCalledWith('resume');
+  it('cancels the goal once the user answers Yes', async () => {
+    confirm.mockResolvedValueOnce(true);
+    await mountGoalPanel();
 
-    state.controlGoal!.mockReset();
-    state.goalModeAvailable!.value = false;
-    state.goal!.value = { objective: 'Ship the feature', status: 'active', turnsUsed: 1, tokensUsed: 100, wallClockMs: 1000 };
-    await nextTick();
-    const pause = actionButton('Pause');
-    expect(pause.disabled).toBe(false);
-    pause.click();
-    expect(state.controlGoal).toHaveBeenCalledWith('pause');
+    await pressCancel();
+
+    expect(controlGoal).toHaveBeenCalledTimes(1);
+    expect(controlGoal).toHaveBeenCalledWith('cancel');
   });
 });

@@ -34,7 +34,16 @@ export function restoreMainWindowZoom(contents: WebContents): void {
   if (Math.abs(contents.getZoomLevel() - saved) > ZOOM_LEVEL_EPSILON) contents.setZoomLevel(saved);
 }
 
-export function attachMainWindowZoom(contents: WebContents, canHandleShortcut: () => boolean): void {
+let zoomShortcutGate: () => boolean = () => true;
+
+export function setZoomShortcutGate(gate: () => boolean): void {
+  zoomShortcutGate = gate;
+}
+
+export function attachMainWindowZoom(
+  contents: WebContents,
+  canHandleShortcut: () => boolean = () => zoomShortcutGate(),
+): void {
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   contents.on('dom-ready', () => restoreMainWindowZoom(contents));
   contents.on('before-input-event', (event, input) => {

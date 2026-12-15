@@ -43,7 +43,6 @@ afterEach(() => {
   stop?.();
   stop = null;
   vi.useRealTimers();
-  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 

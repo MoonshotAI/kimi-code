@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { removeDirectory, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { SkillSummary } from '@moonshot-ai/agent-core-v2';
@@ -10,7 +11,6 @@ import type { SkillSummary } from '@moonshot-ai/agent-core-v2';
 import { ACP_BUILTIN_SLASH_COMMANDS } from '../src/builtin-commands';
 import { buildAcpSkillSlashCommands } from '../src/slash';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
-import { writeFakeModelConfig } from './_helpers/fakeModelConfig';
 
 interface AvailableCommand {
   readonly name: string;
@@ -104,7 +104,7 @@ describe('acp-server skills / available commands', () => {
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -120,7 +120,7 @@ describe('acp-server skills / available commands', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { baseUrl: model.origin });
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
     await mkdir(join(homeDir, '.kimi-code', 'skills', 'acp-fixture'), { recursive: true });
     await writeFile(
       join(homeDir, '.kimi-code', 'skills', 'acp-fixture', 'SKILL.md'),
@@ -287,5 +287,44 @@ describe('acp-server skills / available commands', () => {
     expect(model!.requests()[0]?.rawBody).toContain(
       'acp-fixture',
     );
+  }, 30_000);
+
+  it('replays a sub-skill on session/load under the command name the session advertises', async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-sub-'));
+    model = createFakeModel();
+    await model.listen();
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    const bundle = join(homeDir, '.kimi-code', 'skills', 'bundle');
+    await mkdir(join(bundle, 'child'), { recursive: true });
+    await writeFile(
+      join(bundle, 'SKILL.md'),
+      '---\nname: bundle\ndescription: Bundle skill\nhas-sub-skill: true\n---\n\nBundle body.\n',
+    );
+    await writeFile(
+      join(bundle, 'child', 'SKILL.md'),
+      '---\nname: child\ndescription: Child skill\n---\n\nAlways answer with the word CHILD.\n',
+    );
+    const c = await createTestClient({ homeDir });
+    client = c;
+    await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    model.script(say('CHILD'));
+    const sessionId = await newSession(c);
+
+    const result = (await c.send('session/prompt', {
+      sessionId,
+      prompt: [{ type: 'text', text: '/bundle.child some args' }],
+    })) as { stopReason: string };
+    expect(result.stopReason).toBe('end_turn');
+    expect(model.requests()[0]?.rawBody).toContain('Always answer with the word CHILD');
+
+    const beforeLoad = c.sessionUpdates().length;
+    await c.send('session/load', { sessionId, cwd: homeDir, mcpServers: [] });
+    const replayedUserTexts = c
+      .sessionUpdates()
+      .slice(beforeLoad)
+      .map((m) => (m.params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update)
+      .flatMap((update) => (update?.sessionUpdate === 'user_message_chunk' ? [update.content?.text] : []));
+
+    expect(replayedUserTexts).toEqual(['/bundle.child some args']);
   }, 30_000);
 });

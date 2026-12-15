@@ -1,3 +1,4 @@
+import { getClientApi } from '../client/api';
 import { ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import type {
@@ -5,7 +6,6 @@ import type {
   AppSessionRatingResponse,
   AppSessionRatingView,
 } from '@moonshot-ai/app-core/api';
-import { getKimiWebApi } from '../client/deps';
 import type { SessionRatingBinding } from '../contracts';
 import { approvalsStore } from './approvals';
 import { connectionStore } from './connection';
@@ -130,7 +130,7 @@ export const useSessionRatingStore = defineStore('kimi.sessionRating', () => {
 
   async function evaluate(sessionId: string, evaluation: Evaluation): Promise<void> {
     try {
-      const offer = await getKimiWebApi().evaluateSessionRating(sessionId, evaluation.turnId);
+      const offer = await getClientApi().evaluateSessionRating(sessionId, evaluation.turnId);
       if (evaluations.get(sessionId) !== evaluation) return;
       if (offer === null || Date.now() >= evaluation.deadline || !canDisplay(sessionId, evaluation)) return;
       if (viewOf(sessionId).phase !== 'closed') return;
@@ -194,7 +194,7 @@ export const useSessionRatingStore = defineStore('kimi.sessionRating', () => {
   }
 
   function report(sessionId: string, action: AppSessionRatingReport): void {
-    void getKimiWebApi().reportSessionRating(sessionId, action).catch(() => undefined);
+    void getClientApi().reportSessionRating(sessionId, action).catch(() => undefined);
   }
 
   function canDisplay(sessionId: string, context: Pick<Evaluation, 'turnId' | 'isUserWatching'>): boolean {

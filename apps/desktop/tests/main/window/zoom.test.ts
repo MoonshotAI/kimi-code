@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 
 import type { Input, WebContents } from 'electron';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 
 import { getMainWindowZoomLevel, setMainWindowZoomLevel } from '../../../src/main/app/ui-state';
 import {
@@ -147,6 +147,11 @@ describe('main window zoom persistence', () => {
   });
 
   it('handles Cmd/Ctrl +, =, -, 0 and numpad equivalents in before-input-event only while armed', () => {
+    const realPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+    onTestFinished(() => {
+      Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
+    });
     let armed = true;
     const contents = new FakeContents();
     attachMainWindowZoom(contents.asWebContents(), () => armed);

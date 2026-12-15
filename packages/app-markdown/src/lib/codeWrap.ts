@@ -1,5 +1,5 @@
 
-import { iconSvg } from '@moonshot-ai/app-client/icons';
+import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import { CODE_TIP_ATTR } from './codeTooltip';
 
 export const CODE_WRAP_CLASS = 'md-code-wrap';
@@ -189,14 +189,6 @@ function toggleCodeState(
 ): void {
   container.classList.toggle(spec.stateClass);
   syncToggleState(container, labels);
-}
-
-export function toggleCodeWrap(container: HTMLElement, labels: CodeBlockToggleLabels): void {
-  toggleCodeState(container, WRAP_SPEC, labels);
-}
-
-export function toggleCodeNums(container: HTMLElement, labels: CodeBlockToggleLabels): void {
-  toggleCodeState(container, NUMS_SPEC, labels);
 }
 
 const toggleLabels = new WeakMap<HTMLButtonElement, CodeBlockToggleLabels>();

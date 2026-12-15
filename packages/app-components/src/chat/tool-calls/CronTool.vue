@@ -4,9 +4,17 @@ import { computed, inject, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { formatZonedDateTime, humanizeCronSchedule, parseCronCreateResult, parseCronDeleteResult, parseCronListResult, type CronJobFields } from '@moonshot-ai/app-core/lib';
-import { normalizeToolName, toolIconName, toolLabel, toolSummary } from '@moonshot-ai/app-components';
-import { parseArgRecord, str } from '@moonshot-ai/app-components';
+import {
+  formatZonedDateTime,
+  humanizeCronSchedule,
+  normalizeToolName,
+  parseCronCreateResult,
+  parseCronDeleteResult,
+  parseCronListResult,
+  type CronJobFields,
+} from '@moonshot-ai/app-core/lib';
+import { toolIconName, toolLabel, toolSummary } from '../../lib/toolMeta';
+import { parseArgRecord, str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
@@ -23,8 +31,8 @@ const kind = computed(() => normalizeToolName(props.tool.name));
 const args = computed(() => parseArgRecord(props.tool.arg));
 const promptArg = computed(() => str(args.value?.prompt) ?? '');
 
-const summary = computed(() => toolSummary(props.tool.name, props.tool.arg));
-const summaryFull = computed(() => toolSummary(props.tool.name, props.tool.arg, true));
+const summary = computed(() => toolSummary(t, props.tool.name, props.tool.arg));
+const summaryFull = computed(() => toolSummary(t, props.tool.name, props.tool.arg, true));
 
 const ok = computed(() => status.value === 'ok');
 const created = computed(() => (ok.value && kind.value === 'croncreate' ? parseCronCreateResult(props.tool.output) : null));
@@ -96,7 +104,7 @@ watch(
 <template>
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
     <template #leading><Icon :name="toolIconName(tool.name)" size="sm" /></template>
-    <span class="tl-name">{{ toolLabel(tool.name, tool.arg) }}</span>
+    <span class="tl-name">{{ toolLabel(t, tool.name, tool.arg) }}</span>
     <span v-if="summary" class="tl-dim">{{ summary }}</span>
     <template #body>
       <ToolPanel scroll>

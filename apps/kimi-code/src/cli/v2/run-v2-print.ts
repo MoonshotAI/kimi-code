@@ -14,6 +14,8 @@ import {
   IEventBus,
   IEventDispatcher,
   IOAuthToolkit,
+  IProjectAliases,
+  IProjectService,
   ISessionIndex,
   ISessionManager,
   ISessionRunGate,
@@ -24,9 +26,12 @@ import {
   applyPrintModeConfigDefaults,
   createCloudAppender,
   ensureMainAgent,
+  isVisibleToClient,
+  visibilityClientKind,
   reloadOnStale,
   ErrorCodes,
   isError2,
+  lastUserMessage,
   resumeSessionById,
   parseAgentFileText,
   resolveAgentPath,
@@ -34,19 +39,21 @@ import {
   resolveKimiHome,
   resolvePrintBackgroundMode,
   setClampedTimeout,
+  subscribeLegacyTurnEvents,
   type Error2,
   type Event2,
   type IAgentScopeHandle,
   type ISessionScopeHandle,
   type LoopRunResult,
   type PrintBackgroundMode,
+  type ProjectedTurnEvent,
   type ServicesAccessor,
 } from '@moonshot-ai/agent-core-v2';
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
-} from '@moonshot-ai/kimi-code-oauth';
-import { SDKRpcClientV2, type WorkspaceTrustMcpServerInfo } from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-account';
+import { SDKRpcClientV2, type CreatedWorktree, type WorkspaceTrustMcpServerInfo } from '@moonshot-ai/kimi-code-sdk';
 import {
   initializeTelemetry,
   setCrashPhase,
@@ -56,14 +63,7 @@ import {
   shutdownTelemetry,
 } from '@moonshot-ai/kimi-telemetry';
 import type { GoalUpdated } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
-import type { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
-import type {
-  AssistantDelta,
-  ThinkingDelta,
-  ToolCallDelta,
-  TurnStepRetrying,
-} from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import type { HookResult } from '@moonshot-ai/agent-core-v2/features/externalHooks/agent/agentExternalHooksService';
 import type {
   ToolCallStarted,
@@ -71,14 +71,17 @@ import type {
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { relative } from 'pathe';
 
 import {
+  CLI_CLIENT_KIND,
   CLI_SHUTDOWN_TIMEOUT_MS,
   CLI_USER_AGENT_PRODUCT,
   PROMPT_CLEANUP_TIMEOUT_MS,
 } from '#/constant/app';
+import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
 import { currentKimiProfile, currentKimiRegionResolution } from '#/utils/region';
-import { resumeElsewhereHint } from '#/utils/session-directory';
+import { isDirectory, resumeElsewhereHint } from '#/utils/session-directory';
 
 import {
   formatGoalSummaryText,
@@ -96,7 +99,7 @@ import {
 } from '../run-prompt';
 import { createKimiCodeHostIdentity } from '../host-identity';
 
-import { resolveLaunchPaths } from '../launch-paths';
+import { resolveAdditionalDirs, resolveLaunchPaths } from '../launch-paths';
 import { resolveOutputFormat } from '../options';
 import type { CLIOptions, PromptOutputFormat } from '../options';
 import {
@@ -134,11 +137,13 @@ export async function runV2Print(
       firstLaunch = true;
     },
   });
+  const launchPaths = resolveLaunchPaths(opts, workDir);
   const client = new SDKRpcClientV2({
     homeDir,
     identity: createKimiCodeHostIdentity(version),
+    clientKind: CLI_CLIENT_KIND,
     nonInteractive: true,
-    ...resolveLaunchPaths(opts, workDir),
+    ...launchPaths,
   });
   const services = client.engineAccessor;
   const auth = services.get(IOAuthToolkit);
@@ -167,7 +172,6 @@ export async function runV2Print(
   let telemetryService: ITelemetryService | undefined;
   const cleanup = async (): Promise<void> => {
     const pending = (cleanupPromise ??= (async () => {
-      removeTerminationCleanup?.();
       setCrashPhase('shutdown');
       try {
         await restorePermission();
@@ -187,10 +191,15 @@ export async function runV2Print(
         }
       }
     })());
-    await raceWithTimeout(pending, PROMPT_CLEANUP_TIMEOUT_MS);
+    try {
+      await raceWithTimeout(pending, PROMPT_CLEANUP_TIMEOUT_MS);
+    } finally {
+      removeTerminationCleanup?.();
+    }
   };
   removeTerminationCleanup = installPromptTerminationCleanup(promptProcess, cleanup);
 
+  let worktree: CreatedWorktree | undefined;
   try {
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
@@ -221,12 +230,34 @@ export async function runV2Print(
       });
     }
 
+    if (opts.worktree !== undefined) {
+      worktree = await preparePrintWorktree(client, opts, workDir, stderr, telemetryService);
+      if (worktree === undefined) {
+        process.exitCode = 1;
+        return;
+      }
+    }
+
+    const sessionWorkDir = worktree?.cwd ?? workDir;
+    const sessionOpts =
+      worktree === undefined ? opts : { ...opts, environment: 'local', environmentCwd: undefined };
     try {
-      const gated = await listTrustGatedMcpServers(client, opts, workDir);
+      const gated = await listTrustGatedMcpServers(client, sessionOpts, sessionWorkDir);
       if (gated.length > 0) stderr.write(formatTrustGatedMcpWarning(gated));
     } catch {}
 
-    let resolved = await resolveNativeSession(services, opts, workDir, defaultModel, stderr);
+    let resolved = await resolveNativeSession(
+      services,
+      {
+        ...sessionOpts,
+        agentFiles: launchPaths.agentFiles,
+        addDirs:
+          worktree === undefined ? opts.addDirs : resolveAdditionalDirs(opts.addDirs, workDir),
+      },
+      sessionWorkDir,
+      defaultModel,
+      stderr,
+    );
     const { previousPermissionMode } = resolved;
     if (previousPermissionMode !== undefined) {
       restorePermission = async () => {
@@ -293,8 +324,69 @@ export async function runV2Print(
       duration_ms: Date.now() - startedAt,
     });
   } finally {
+    if (worktree !== undefined) await reportPrintWorktree(client, worktree, stderr);
     await cleanup();
   }
+}
+
+async function preparePrintWorktree(
+  client: SDKRpcClientV2,
+  opts: CLIOptions,
+  cwd: string,
+  stderr: PromptOutput,
+  telemetry?: ITelemetryService,
+): Promise<CreatedWorktree | undefined> {
+  const available = await client.resolveWorkLocation(cwd).then(
+    (location) => location.isGitRepo,
+    () => false,
+  );
+  telemetry?.track2('worktree_entry_selected', { source: 'cli_flag', available });
+  let created: CreatedWorktree;
+  try {
+    created = await client.createWorktree({ cwd, name: opts.worktree, base: opts.worktreeBase });
+  } catch (error) {
+    stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
+    return undefined;
+  }
+  const copied = created.copiedFiles;
+  if (copied.length > 0) {
+    const listed = copied.slice(0, WORKTREE_LISTED_FILES).join(', ');
+    const more = copied.length > WORKTREE_LISTED_FILES ? ` +${String(copied.length - WORKTREE_LISTED_FILES)} more` : '';
+    stderr.write(
+      `Copied ${String(copied.length)} ${copied.length === 1 ? 'file' : 'files'} from .worktreeinclude: ${listed}${more}\n`,
+    );
+  }
+  if (created.sourceDirty) {
+    stderr.write(`Uncommitted changes in ${created.sourceRoot} stay there.\n`);
+  }
+  if (created.cwdFallback) {
+    const subdir = relative(created.sourceRoot, cwd);
+    stderr.write(`${subdir} doesn't exist at this commit, so the session starts at the worktree root.\n`);
+  }
+  return created;
+}
+
+async function reportPrintWorktree(
+  client: SDKRpcClientV2,
+  created: CreatedWorktree,
+  stderr: PromptOutput,
+): Promise<void> {
+  const listing = await client.listWorktrees(created.repoRoot).catch(() => undefined);
+  const current = listing?.worktrees.find((entry) => entry.path === created.worktree.path) ?? created.worktree;
+  const head = current.head ?? created.worktree.head ?? '';
+  const checkout = current.branch ?? `detached at ${head.slice(0, WORKTREE_SHORT_SHA_LENGTH)}`;
+  stderr.write(`Worktree: ${current.path} (${checkout})\n`);
+}
+
+async function canResumeAcrossDirs(
+  services: ServicesAccessor,
+  workDir: string,
+  targetWorkspaceId: string | undefined,
+): Promise<boolean> {
+  if (targetWorkspaceId === undefined) return false;
+  const project = await services.get(IProjectService).peekImplicit(workDir);
+  const aliasIds = await services.get(IProjectAliases).resolveAliasIds(project.id);
+  return aliasIds.includes(targetWorkspaceId);
 }
 
 interface ResolvedNativeSession {
@@ -382,9 +474,17 @@ async function resolveNativeSession(
       throw new Error(`Session "${opts.session}" not found.`);
     }
     if (target.cwd !== undefined && !sameDir(target.cwd, workDir)) {
-      const hint = resumeElsewhereHint(opts.session, target.cwd);
-      stderr.write(`${hint.summary}\n${hint.detail}\n\n`);
-      throw new Error(hint.summary);
+      if (await canResumeAcrossDirs(services, workDir, target.projectId)) {
+        if (isDirectory(target.cwd)) {
+          stderr.write(`Switched to ${target.cwd} to resume this session.\n`);
+        } else {
+          stderr.write(`Warning: working directory "${target.cwd}" no longer exists; continuing anyway.\n`);
+        }
+      } else {
+        const hint = resumeElsewhereHint(opts.session, target.cwd);
+        stderr.write(`${hint.summary}\n${hint.detail}\n\n`);
+        throw new Error(hint.summary);
+      }
     }
     const session = await resumeById(opts.session);
     const agentContext = await ensureMainAgent(session);
@@ -404,7 +504,15 @@ async function resolveNativeSession(
   }
 
   if (opts.continue) {
-    const [previous] = (await services.get(IProjectSessions).listForWorkdir(workDir, { limit: 1 })).items;
+    const view = visibilityClientKind(services.get(IBootstrapService).clientKind);
+    let before: string | undefined;
+    let previous;
+    for (;;) {
+      const page = await services.get(IProjectSessions).listForWorkdir(workDir, { limit: 20, before });
+      previous = page.items.find((item) => isVisibleToClient(item.visibility, view));
+      if (previous !== undefined || page.nextCursor === undefined) break;
+      before = page.nextCursor;
+    }
     if (previous !== undefined) {
       const session = await resumeById(previous.id);
       const agentContext = await ensureMainAgent(session);
@@ -463,8 +571,13 @@ async function listTrustGatedMcpServers(
   workDir: string,
 ): Promise<readonly TrustGatedMcpServer[]> {
   const target = opts.session === undefined ? undefined : await client.engineAccessor.get(ISessionIndex).get(opts.session);
+  const canResume =
+    target !== undefined &&
+    (target.cwd === undefined ||
+      sameDir(target.cwd, workDir) ||
+      (await canResumeAcrossDirs(client.engineAccessor, workDir, target.projectId)));
   const { gatedMcpServers } = await client.getWorkspaceTrustInfo(workDir, {
-    sessionId: target?.cwd !== undefined && sameDir(target.cwd, workDir) ? target.id : undefined,
+    sessionId: canResume ? target.id : undefined,
     environmentId: opts.environment,
     environmentCwd: opts.environmentCwd,
   });
@@ -507,22 +620,31 @@ async function runNativeTurn(
 
   const turnEndings = createPrintTurnEndings();
   const toolStatuses = new Map<string, string>();
-  const subscription = agent.accessor.get(IEventBus).subscribe((event: Event2<any>) => {
+  const bus = agent.accessor.get(IEventBus);
+  const loop = agent.accessor.get(IAgentLoopService);
+  const projectedSubscription = subscribeLegacyTurnEvents(bus, {
+    agentId: agent.id,
+    fallbackMessage: () => lastUserMessage(loop.rawHistory()),
+    isTurnEnding: () => loop.snapshot().turn?.ending === true,
+    snapshot: () => loop.snapshot(),
+    onEvent: (event) => {
+      dispatchProjectedPrintEvent(writer, event);
+      if (event.type === 'turn.ended') turnEndings.push(event);
+    },
+  });
+  const subscription = bus.subscribe((event: Event2<any>) => {
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
-    if (event.type === 'turn.ended') turnEndings.push(event as TurnEnded);
   });
   try {
-    const loop = agent.accessor.get(IAgentLoopService);
     const { id } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],
       attributes: { origin: { kind: 'user' } },
     });
-    const handle = loop.promptHandle(id)!;
-    const turn = await handle.launched;
+    const turn = await loop.waitPrompt(id, 'launched');
     if (turn === undefined) {
       writer.finish();
-      const completion = await handle.completion;
+      const completion = await loop.waitPrompt(id, 'completed');
       throw new Error(
         completion.state === 'blocked'
           ? 'Prompt hook blocked the request.'
@@ -576,6 +698,7 @@ async function runNativeTurn(
     writer.finish();
     throw error instanceof Error ? error : new Error(String(error));
   } finally {
+    projectedSubscription.dispose();
     subscription.dispose();
   }
 }
@@ -655,12 +778,7 @@ async function runNativeGoalTurn(
   }
 }
 
-function dispatchNativeEvent(
-  writer: PromptTurnWriter,
-  event: Event2<any>,
-  stderr: PromptOutput,
-  toolStatuses: Map<string, string>,
-): void {
+function dispatchProjectedPrintEvent(writer: PromptTurnWriter, event: ProjectedTurnEvent): void {
   switch (event.type) {
     case 'turn.step.started':
     case 'turn.step.interrupted':
@@ -668,25 +786,39 @@ function dispatchNativeEvent(
       return;
     case 'turn.step.retrying':
       writer.discardAssistant();
-      writer.writeRetrying(event as unknown as TurnStepRetrying);
+      writer.writeRetrying(event);
       return;
     case 'assistant.delta':
-      writer.writeAssistantDelta((event as unknown as AssistantDelta).delta);
-      return;
-    case 'hook.result':
-      writer.writeHookResult(event as unknown as HookResult);
+      writer.writeAssistantDelta(event.delta);
       return;
     case 'thinking.delta':
-      writer.writeThinkingDelta((event as unknown as ThinkingDelta).delta);
+      writer.writeThinkingDelta(event.delta);
+      return;
+    case 'tool.call.delta':
+      writer.writeToolCallDelta(event.toolCallId, event.name, event.argumentsPart);
+      return;
+    case 'turn.prompt':
+    case 'turn.started':
+    case 'turn.ended':
+    case 'turn.step.completed':
+    case 'turn.step.stream_reset':
+      return;
+  }
+}
+
+function dispatchNativeEvent(
+  writer: PromptTurnWriter,
+  event: Event2<any>,
+  stderr: PromptOutput,
+  toolStatuses: Map<string, string>,
+): void {
+  switch (event.type) {
+    case 'hook.result':
+      writer.writeHookResult(event as unknown as HookResult);
       return;
     case 'tool.call.started': {
       const started = event as unknown as ToolCallStarted;
       writer.writeToolCall(started.toolCallId, started.name, started.args);
-      return;
-    }
-    case 'tool.call.delta': {
-      const delta = event as unknown as ToolCallDelta;
-      writer.writeToolCallDelta(delta.toolCallId, delta.name, delta.argumentsPart);
       return;
     }
     case 'tool.result': {
@@ -713,13 +845,10 @@ function dispatchNativeEvent(
       }
       return;
     }
-    case 'auto_review.started':
-    case 'auto_review.decision':
-      return;
   }
 }
 
-export type PrintTurnEnding = TurnEnded;
+export type PrintTurnEnding = Extract<ProjectedTurnEvent, { type: 'turn.ended' }>;
 
 export interface PrintTurnEndings {
   next(remainingMs: number, skipTurnId: number): Promise<PrintTurnEnding | null>;
@@ -938,7 +1067,7 @@ async function quiesceSessionAgents(
     for (const loop of loops) {
       let guard: { dispose(): void } | undefined;
       try {
-        guard = loop.tryAcquireQuiescence();
+        guard = loop.tryAcquireHold('quiescence');
       } catch {
         continue;
       }

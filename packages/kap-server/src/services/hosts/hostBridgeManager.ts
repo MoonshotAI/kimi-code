@@ -88,6 +88,16 @@ export class HostBridgeManager {
     });
   }
 
+  recover(): void {
+    if (!this.active) return;
+    const section = this.section();
+    for (const [id, { bridge }] of this.records) {
+      const entry = section[id];
+      if (entry === undefined || entry.enabled === false) continue;
+      bridge.recover();
+    }
+  }
+
   async copyProviders(id: string): Promise<ProviderCopyResult> {
     const session = await this.connect(id);
     const shared = await collectSharedProviders(this.core);

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession, KimiEventHandlers, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppSession, KimiEventHandlers } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } from '@moonshot-ai/app-composer/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
@@ -8,12 +10,14 @@ import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
+  setKimiClientDeps({ t: (key) => key });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   clientApiMock.getWorkspaceTrust = vi.fn(async () => ({ trusted: true }));
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -48,6 +52,8 @@ function emitMainAgentState(sessionId: string, model?: string): void {
 async function freshFacade() {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { authStore } = await import('../src/stores/auth');
   const { modelsStore } = await import('../src/stores/models');
@@ -378,6 +384,86 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     await expect(client.ensureChatReady()).resolves.toBe('configure-model');
   });
 
+  it('blocks ensureChatReady while a workspace switch is in flight and evaluates the switched workspace state', async () => {
+    const { client, auth, models } = await freshFacade();
+    auth.managedProviderStatus = 'authenticated';
+    auth.managedMembership = 'member';
+    models.setModels([MANAGED_MODEL]);
+    models.setDefaultModel('managed:kimi-code/kimi-k2');
+
+    let resolveSwitch!: (value: unknown) => void;
+    clientApiMock.switchManagedWorkspace = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveSwitch = resolve;
+        }),
+    );
+    clientApiMock.getAuth = vi.fn(async () => ({
+      modelsReady: true,
+      providersCount: 1,
+      managedProvider: { status: 'authenticated' },
+    }));
+    clientApiMock.getUserInfo = vi.fn(async () => ({
+      kind: 'error',
+      status: 402,
+      message: 'payment required',
+    }));
+    clientApiMock.listManagedWorkspaces = vi.fn(async () => ({
+      kind: 'ok',
+      workspaces: [],
+    }));
+    clientApiMock.listModels = vi.fn(async () => [MANAGED_MODEL]);
+    clientApiMock.getConfig = vi.fn(async () => ({
+      providers: {},
+      defaultModel: 'managed:kimi-code/kimi-k2',
+    }));
+
+    const switching = auth.switchManagedWorkspace({ kind: 'personal' }, 'Personal');
+    let gateResolved = false;
+    const ready = client.ensureChatReady().then((verdict) => {
+      gateResolved = true;
+      return verdict;
+    });
+
+    await Promise.resolve();
+    expect(gateResolved).toBe(false);
+
+    resolveSwitch({
+      kind: 'ok',
+      provider: 'managed:kimi-code',
+      target: { kind: 'personal' },
+    });
+
+    await switching;
+    await expect(ready).resolves.toBe('upgrade');
+  });
+
+  it('rejects switchManagedWorkspace while a local managed session turn is busy', async () => {
+    const { client, auth, models, sessions } = await freshFacade();
+    auth.managedProviderStatus = 'authenticated';
+    auth.managedMembership = 'member';
+    models.setModels([MANAGED_MODEL]);
+    models.setDefaultModel('managed:kimi-code/kimi-k2');
+    sessions.setSessions([
+      {
+        ...session('s-busy', 'managed:kimi-code/kimi-k2'),
+        busy: true,
+      },
+    ]);
+    clientApiMock.switchManagedWorkspace = vi.fn();
+
+    const outcome = await client.switchManagedWorkspace(
+      { kind: 'business', businessId: 'biz_1' },
+      'Acme AI',
+    );
+
+    expect(outcome).toEqual({
+      ok: false,
+      message: 'account.switchBusyMessage',
+    });
+    expect(clientApiMock.switchManagedWorkspace).not.toHaveBeenCalled();
+  });
+
   it('configure-model when the OAuth refresh lands but the auth convergence probe retries (ok:false, no stale-cache recovery)', async () => {
     const { client, auth } = await freshFacade();
     auth.managedProviderStatus = 'authenticated';
@@ -473,6 +559,7 @@ describe('remote chat isolation', () => {
     clientApiMock.deviceApi = vi.fn(() => ({
       listModels: vi.fn(async () => [MANAGED_MODEL]),
       getConfig: vi.fn(async () => ({ defaultModel: 'managed:kimi-code/kimi-k2' })),
+      listProviders: vi.fn(async () => []),
     }));
     await facade.models.loadHostCatalog('devbox');
     clientApiMock.getAuth = vi.fn();
@@ -510,8 +597,10 @@ describe('remote chat isolation', () => {
     const { client, models, workspaces, nextTick } = await remoteFacade();
     models.setModels([MODEL]);
     models.setDefaultModel('openai/gpt-4o');
+    clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
     clientApiMock.setConfig = vi.fn(async (patch) => patch);
     await client.selectModel('managed:kimi-code/kimi-k2');
+    await client.saveModelSelection('managed:kimi-code/kimi-k2');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
     expect(models.defaultModel).toBe('openai/gpt-4o');
     workspaces.workspaces = [];
@@ -519,7 +608,50 @@ describe('remote chat isolation', () => {
     models.setDefaultModel(null);
     await nextTick();
     await client.selectModel('openai/gpt-4o');
-    expect(clientApiMock.setConfig).toHaveBeenCalledWith({ defaultModel: 'openai/gpt-4o' });
+    await client.saveModelSelection('openai/gpt-4o');
+    expect(clientApiMock.setConfig).toHaveBeenCalledWith(expect.objectContaining({ defaultModel: 'openai/gpt-4o' }));
+  });
+});
+
+describe('model picker default persistence', () => {
+  const efforts = { maxContextSize: 128_000, capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' };
+  const SUBSCRIPTION_MODEL = { id: 'managed:kimi-code/effort-model', model: 'effort-model', provider: 'managed:kimi-code', ...efforts } as never;
+  const OTHER_MODEL = { id: 'openai/effort-model', model: 'effort-model', provider: 'openai', ...efforts } as never;
+
+  async function localFacade() {
+    const facade = await freshFacade();
+    stubEventConnection();
+    const { configStore } = await import('../src/stores/config');
+    facade.models.setModels([SUBSCRIPTION_MODEL, OTHER_MODEL]);
+    clientApiMock.setConfig = vi.fn(async (patch) => patch);
+    return { ...facade, config: configStore() };
+  }
+
+  it.each([
+    ['the model default for an effort above the default of a Kimi subscription model', SUBSCRIPTION_MODEL, 'max', { enabled: true, effort: 'high' }],
+    ['the model default when the default effort of a Kimi subscription model is picked', SUBSCRIPTION_MODEL, 'high', { enabled: true, effort: 'high' }],
+    ['an effort below the default of a Kimi subscription model as picked', SUBSCRIPTION_MODEL, 'low', { enabled: true, effort: 'low' }],
+    ['thinking off for a Kimi subscription model as picked', SUBSCRIPTION_MODEL, 'off', { enabled: false }],
+    ['an effort above the default of another provider model as picked', OTHER_MODEL, 'max', { enabled: true, effort: 'max' }],
+  ])('saves %s together with the model', async (_label, model, level, thinking) => {
+    const { client } = await localFacade();
+    const { id } = model as { id: string };
+    await client.setThinking(level);
+    await client.saveModelSelection(id);
+    expect(clientApiMock.setConfig).toHaveBeenCalledWith({ defaultModel: id, thinking });
+  });
+
+  it('skips the write when the config already holds the picked model and effort', async () => {
+    const { client, config } = await localFacade();
+    clientApiMock.getConfig = vi.fn(async () => ({
+      providers: {},
+      defaultModel: 'openai/effort-model',
+      thinking: { enabled: true, effort: 'low' },
+    }));
+    await config.loadConfig();
+    await client.setThinking('low');
+    await client.saveModelSelection('openai/effort-model');
+    expect(clientApiMock.setConfig).not.toHaveBeenCalled();
   });
 });
 
@@ -731,6 +863,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
   it('prompt failure from a network error keeps the network copy and produces no verdict', async () => {
     const f = await freshFacade();
     await seedIdleSession(f);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     clientApiMock.submitPrompt = vi.fn(async () => {
       throw new f.DaemonNetworkError({
         message: 'fetch failed',
@@ -744,15 +877,30 @@ describe('send-failure → verdict channel (§2.2)', () => {
       });
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    try {
+      const result = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }));
+      await vi.advanceTimersByTimeAsync(499);
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(1);
+      expect(f.client.warnings.value).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(2);
+      expect(f.client.warnings.value).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toBe('rejected');
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(3);
 
-    expect(f.client.sendFailureVerdict.value).toBeNull();
-    expect(f.client.warnings.value).toHaveLength(1);
-    expect(f.client.warnings.value[0]).toMatchObject({
-      severity: 'error',
-      title: 'warnings.daemonNetworkTitle',
-      message: 'warnings.daemonNetworkMessage',
-    });
+      expect(f.client.sendFailureVerdict.value).toBeNull();
+      expect(f.client.warnings.value).toHaveLength(1);
+      expect(f.client.warnings.value[0]).toMatchObject({
+        severity: 'error',
+        title: 'warnings.daemonNetworkTitle',
+        message: 'warnings.daemonNetworkMessage',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('steers browser reference evidence and client metadata only when the composer snapshot is carried', async () => {
@@ -962,6 +1110,23 @@ describe('send-failure → verdict channel (§2.2)', () => {
       severity: 'error',
       title: 'warnings.daemonApiTitle',
     });
+  });
+
+  it('skill activation claims the session before it looks up a referenced session', async () => {
+    const f = await freshFacade();
+    await seedIdleSession(f);
+    const { promptStore } = await import('../src/stores/prompt');
+    const lookup = Promise.withResolvers<AppSession>();
+    clientApiMock.getSession = vi.fn(() => lookup.promise);
+    clientApiMock.activateSkill = vi.fn(async () => ({}));
+
+    const activating = f.client.activateSkill('agent-browser', 'compare [Other](kimi-code://sessions/s_other)');
+    await vi.waitFor(() => expect(clientApiMock.getSession).toHaveBeenCalled());
+    expect(promptStore().inFlightBySession.s1).toBe(true);
+
+    lookup.resolve(session('s_other'));
+    await expect(activating).resolves.toBe(true);
+    expect(promptStore().inFlightBySession.s1).toBeFalsy();
   });
 
   it('skill activation 40113 toasts the default-model guidance like a plain send', async () => {

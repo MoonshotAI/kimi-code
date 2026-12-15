@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
 import { CombinedAutocompleteProvider } from "../src/autocomplete.ts";
 
@@ -221,6 +221,21 @@ describe("CombinedAutocompleteProvider", () => {
 			}
 		});
 
+		test("scopes @ completion to absolute directories written with native separators or forward slashes", async () => {
+			setupFolder(outsideDir, { files: { "notes/plan.md": "plan" } });
+			const provider = new CombinedAutocompleteProvider([], baseDir, requireFdPath());
+			const slashOutsideDir = outsideDir.replace(/\\/g, "/");
+			for (const prefix of [`@"${outsideDir}${sep}notes${sep}pl`, `@"${slashOutsideDir}/notes/pl`]) {
+				const result = await getSuggestions(provider, [prefix], 0, prefix.length);
+				assert.ok(result, prefix);
+				assert.deepStrictEqual(
+					result.items.map((item) => item.value),
+					[`@"${slashOutsideDir}/notes/plan.md"`],
+					prefix,
+				);
+			}
+		});
+
 		test("completes quoted CJK attachments after prose without losing path segments or quotes", async () => {
 			const provider = new CombinedAutocompleteProvider([], baseDir, requireFdPath());
 			for (const separator of [" ", "\u3000", "，", "。"]) {
@@ -308,6 +323,42 @@ describe("CombinedAutocompleteProvider", () => {
 
 			const values = result?.items.map((item) => item.value).sort();
 			assert.deepStrictEqual(values, ["@README.md"]);
+		});
+
+		test("opt-in ignoreCase matches mixed-case queries and prefers exact-case matches within the same tier", async () => {
+			setupFolder(baseDir, {
+				files: {
+					"addUser.ts": "export {};",
+					"AddUserService.java": "class AddUserService {}",
+					"UserController.java": "class UserController {}",
+					"UserAccount.ts": "export {};",
+					"userAccountHelper.ts": "export {};",
+				},
+			});
+
+			const defaultProvider = new CombinedAutocompleteProvider([], baseDir, requireFdPath());
+			const defaultAdd = await getSuggestions(defaultProvider, ["@Add"], 0, 4);
+			const defaultValues = defaultAdd?.items.map((item) => item.value) ?? [];
+			assert.ok(!defaultValues.includes("@addUser.ts"));
+
+			const provider = new CombinedAutocompleteProvider([], baseDir, requireFdPath(), [], {
+				ignoreCase: true,
+			});
+			const addResult = await getSuggestions(provider, ["@Add"], 0, 4);
+			const addValues = addResult?.items.map((item) => item.value) ?? [];
+			assert.ok(addValues.includes("@addUser.ts"));
+			assert.ok(addValues.includes("@AddUserService.java"));
+			assert.ok(addValues.indexOf("@AddUserService.java") < addValues.indexOf("@addUser.ts"));
+
+			const upperResult = await getSuggestions(provider, ["@User"], 0, 5);
+			const upperValues = upperResult?.items.map((item) => item.value) ?? [];
+			assert.ok(upperValues.includes("@UserAccount.ts"));
+			assert.ok(upperValues.includes("@userAccountHelper.ts"));
+			assert.ok(upperValues.indexOf("@UserAccount.ts") < upperValues.indexOf("@userAccountHelper.ts"));
+
+			const lowerResult = await getSuggestions(provider, ["@user"], 0, 5);
+			const lowerValues = lowerResult?.items.map((item) => item.value) ?? [];
+			assert.ok(lowerValues.indexOf("@userAccountHelper.ts") < lowerValues.indexOf("@UserAccount.ts"));
 		});
 
 		test("ranks directories before files", async () => {
@@ -894,6 +945,40 @@ describe("CombinedAutocompleteProvider", () => {
 			assert.notEqual(result, null, "Should return suggestions for ./ directory path");
 			const values = result?.items.map((item) => item.value);
 			assert.ok(values?.includes("./src/"), `Expected ./src/ in ${JSON.stringify(values)}`);
+		});
+	});
+
+	describe("native absolute path completion", () => {
+		let baseDir = "";
+
+		beforeEach(() => {
+			baseDir = mkdtempSync(join(tmpdir(), "pi-autocomplete-absolute-"));
+			setupFolder(baseDir, { files: { "src/main.ts": "export {};" } });
+		});
+
+		afterEach(() => {
+			rmSync(baseDir, { recursive: true, force: true });
+		});
+
+		test("lists absolute directories written with native separators or forward slashes", async () => {
+			const provider = new CombinedAutocompleteProvider([], join(baseDir, "src"));
+			const slashBaseDir = baseDir.replace(/\\/g, "/");
+			const completions = [
+				{ prefix: `${baseDir}${sep}`, value: `"${slashBaseDir}/src/"` },
+				{ prefix: `${slashBaseDir}/`, value: `"${slashBaseDir}/src/"` },
+				{ prefix: `${baseDir}${sep}sr`, value: `"${slashBaseDir}/src/"` },
+				{ prefix: `${baseDir}${sep}src${sep}ma`, value: `"${slashBaseDir}/src/main.ts"` },
+			];
+			for (const { prefix, value } of completions) {
+				const line = `ls "${prefix}`;
+				const result = await getSuggestions(provider, [line], 0, line.length, true);
+				assert.ok(result, line);
+				assert.deepStrictEqual(
+					result.items.map((item) => item.value),
+					[value],
+					line,
+				);
+			}
 		});
 	});
 

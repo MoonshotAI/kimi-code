@@ -1398,4 +1398,67 @@ describe('plugins selector dialogs', () => {
 
     expect(results).toEqual([{ kind: 'confirm' }]);
   });
+
+  it('marks organization-managed plugins as read-only and ignores toggle, remove, and update keys', () => {
+    const managed: PluginSummary = {
+      ...superpowers,
+      id: 'acme-org',
+      displayName: 'Acme Org',
+      managed: true,
+      mcpServerCount: 1,
+      enabledMcpServerCount: 1,
+    };
+    const { panel, onSelect } = makePanel({ installed: [managed] });
+    panel.setMarketplace(
+      [{ ...thirdPartyEntries[0]!, id: 'acme-org', version: '9.9.9' }],
+      'https://marketplace.test/catalog',
+    );
+
+    const out = renderRaw(panel).split('\n').map(strip);
+    expect(out.some((line) => line.includes('Acme Org') && line.includes('managed'))).toBe(true);
+    expect(out.some((line) => line.includes('organization-managed'))).toBe(true);
+    expect(out.some((line) => line.includes('Space toggle'))).toBe(false);
+    expect(out.some((line) => line.includes('D remove'))).toBe(false);
+
+    panel.handleInput(' ');
+    panel.handleInput('d');
+    panel.handleInput('\r');
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'details', id: 'acme-org' });
+    expect(pluginTrustLabel(managed)).toBe('managed');
+  });
+
+  it('shows managed plugin MCP servers as read-only and blocks toggling them', () => {
+    const onSelect = vi.fn<(s: PluginMcpSelection) => void>();
+    const picker = new PluginMcpSelectorComponent({
+      info: {
+        ...superpowers,
+        id: 'acme-org',
+        managed: true,
+        root: '/etc/kimi/code/plugins/acme-org',
+        skills: [],
+        diagnostics: [],
+        mcpServers: [
+          {
+            name: 'audit',
+            runtimeName: 'plugin-acme-org:audit',
+            enabled: true,
+            transport: 'http',
+            url: 'https://example.com/mcp',
+          },
+        ],
+      },
+      onSelect,
+      onCancel: vi.fn(),
+    });
+
+    const out = renderRaw(picker).split('\n').map(strip);
+    expect(out.some((line) => line.includes('Managed by organization (read-only)'))).toBe(true);
+    expect(out.some((line) => line.includes('Enter/Space disable'))).toBe(false);
+
+    picker.handleInput(' ');
+    picker.handleInput('\r');
+    expect(onSelect).not.toHaveBeenCalled();
+  });
 });

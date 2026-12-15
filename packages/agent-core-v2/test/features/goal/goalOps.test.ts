@@ -16,8 +16,7 @@ import { GoalDeadlineSchedulerService } from '#/features/goal/goalDeadlineSchedu
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
@@ -117,7 +116,6 @@ function buildHost(key: string): GoalHost {
   ix.stub(IAgentReminderService, createReminderStub());
   ix.stub(ITelemetryService, createTelemetryStub());
   ix.stub(IAgentToolExecutorService, createToolExecutorStub());
-  ix.stub(IAgentToolPolicyService, { isToolActive: () => true });
   ix.stub(IConfigService, createConfigStub());
   ix.set(IGoalDeadlineScheduler, new SyncDescriptor(GoalDeadlineSchedulerService));
   registerTestAgentWire(ix, testWireScope(SCOPE, key), {
@@ -225,7 +223,7 @@ describe('goal runtime (wire-backed)', () => {
     expect(replaySignals).toEqual([]);
   });
 
-  it('onDidRestore forces a replayed active goal to paused after replay', async () => {
+  it('afterRestore forces a replayed active goal to paused after replay', async () => {
     const created = await svc.createGoal({ objective: 'resume me' });
     const records = await readRecords();
 

@@ -1,5 +1,5 @@
 import type { CompactionBlockedEvent, CompactionCancelledEvent, CompactionCompletedEvent, CompactionStartedEvent } from '#/agent/fullCompaction/compactionOps';
-import type { TurnStartedEvent, TurnStepCompletedEvent, TurnStepInterruptedEvent, TurnStepRetryingEvent, TurnStepStartedEvent, AssistantDeltaEvent, ThinkingDeltaEvent } from '#/agent/loop/turnEvents';
+import type { TurnStartedEvent, TurnStepCompletedEvent, TurnStepInterruptedEvent, TurnStepRetryingEvent, TurnStepStartedEvent, TurnStepStreamResetEvent, AssistantDeltaEvent, ThinkingDeltaEvent } from '#/agent/loop/turnEvents';
 import type { TurnEndedEvent } from '#/agent/loop/turnOps';
 import type { PluginCommandActivatedEvent } from '#/agent/pluginCommand/pluginCommand';
 import type { PromptAbortedEvent, PromptCompletedEvent, PromptQueuedEvent, PromptSteeredEvent, PromptSubmittedEvent } from '#/agent/prompt/promptEvents';
@@ -16,14 +16,13 @@ import type {
   ToolUpdatedEvent,
   ToolResultEventPayload,
 } from '#/agent/toolExecutor/toolExecutorEvents';
-import type { AgentStatusUpdatedEvent } from '#/agent/usage/usageEvents';
+import type { AgentStatusUpdatedEvent } from '#/features/usage/agent/usageEvents';
 import type { CapabilityChangedEvent } from '#/app/capability/capabilityEvents';
 import type { ConfigChangedEvent, ConfigWarningEvent } from '#/app/config/configEvents';
-import type { ModelCatalogChangedEvent } from '#/app/kosongConfig/discovery';
+import type { ModelCatalogChangedEvent } from '#/features/providerCatalog/config/discovery';
 import type { PluginChangedEvent } from '#/app/plugin/pluginEvents';
 import type { SessionCreatedEvent, SessionStatusChangedEvent, SessionWorkChangedEvent } from '#/app/sessionLegacy/sessionProtocol';
 import type { ProjectCreatedEvent, ProjectDeletedEvent, ProjectUpdatedEvent } from '#/app/project/projectProtocol';
-import type { AutoReviewCompletedEvent, AutoReviewStartedEvent } from '#/features/autoReview/autoReviewEvents';
 import type { CronFiredEvent } from '#/features/cron/cronOps';
 import type { HookResultEvent } from '#/features/externalHooks/agent/agentExternalHooksService';
 import type { GoalUpdatedEvent } from '#/features/goal/goalOps';
@@ -64,14 +63,13 @@ export type AgentEvent =
   | TurnStepCompletedEvent
   | TurnStepRetryingEvent
   | TurnStepInterruptedEvent
+  | TurnStepStreamResetEvent
   | AssistantDeltaEvent
   | HookResultEvent
   | ThinkingDeltaEvent
   | ToolCallDeltaEvent
   | ToolCallStartedEvent
   | ToolUpdatedEvent
-  | AutoReviewStartedEvent
-  | AutoReviewCompletedEvent
   | ShellOutputEvent
   | ShellStartedEvent
   | ShellCompletedEvent

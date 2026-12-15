@@ -1,26 +1,23 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
-import { computed, watch } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { useAutoReviewHint } from '@moonshot-ai/app-client/composables';
-import { computerUseArgFields, toolChip, toolGlyph, toolLabel, toolSummary } from '@moonshot-ai/app-components';
+import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import { computerUseArgFields, toolChip, toolGlyph } from '../../lib/toolMeta';
+import MediaTool from './MediaTool.vue';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
+import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
-const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
-
-const { t } = useI18n();
-
-const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
-const label = computed(() => toolLabel(props.tool.name, props.tool.arg));
+const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
+const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest] }>();
+const hasMedia = computed(() => props.tool.status === 'ok' && props.tool.media !== undefined);
 const glyph = computed(() => toolGlyph(props.tool.name));
-const summary = computed(() => toolSummary(props.tool.name, props.tool.arg));
-const summaryFull = computed(() => toolSummary(props.tool.name, props.tool.arg, true));
-const argFields = computed(() => computerUseArgFields(props.tool.name, props.tool.arg));
+const { t } = useI18n();
+const { status, label, summary, summaryFull, hasOutput } = useToolCard(props, t);
+const argFields = computed(() => computerUseArgFields(t, props.tool.name, props.tool.arg));
 const chip = computed(() =>
-  toolChip({
+  toolChip(t, {
     name: props.tool.name,
     arg: props.tool.arg,
     output: props.tool.output,
@@ -29,20 +26,22 @@ const chip = computed(() =>
   }),
 );
 
-const reviewHint = useAutoReviewHint(() => props.tool.autoReviewing === true);
-
-const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
+const outputLines = computed(() => {
+  if (!hasMedia.value) return props.tool.output;
+  const text = props.tool.resultText?.trimEnd();
+  return text ? text.split('\n') : undefined;
+});
+const emptyText = computed(() =>
+  status.value === 'running' ? t('tools.output.waiting') : t('tools.output.empty'),
+);
 const canExpand = computed(
-  () => hasOutput.value || argFields.value.length > 0 || (Boolean(summaryFull.value) && summaryFull.value !== summary.value),
+  () =>
+    hasOutput.value ||
+    hasMedia.value ||
+    argFields.value.length > 0 ||
+    (Boolean(summaryFull.value) && summaryFull.value !== summary.value),
 );
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
-
-watch(
-  () => [props.tool.defaultExpanded, props.tool.output?.length, props.tool.status, props.tool.name] as const,
-  () => {
-    if (props.tool.defaultExpanded === true && canExpand.value) open.value = true;
-  },
-);
+const { open } = useToolCardExpansion(props, canExpand);
 </script>
 
 <template>
@@ -50,8 +49,7 @@ watch(
     <template #leading><span class="gl" v-html="glyph" /></template>
     <span class="tl-name">{{ label }}</span>
     <span v-if="summary" class="tl-dim">{{ summary }}</span>
-    <span v-if="reviewHint" class="tl-faint">{{ t('tools.activity.autoReviewing') }}</span>
-    <span v-else-if="chip" class="tl-faint">{{ chip }}</span>
+    <span v-if="chip" class="tl-faint">{{ chip }}</span>
     <span v-else-if="tool.timing" class="tl-faint">{{ tool.timing }}</span>
     <template #body>
       <ToolPanel scroll>
@@ -62,9 +60,17 @@ watch(
           </template>
         </dl>
         <div v-if="summaryFull && summaryFull !== summary" class="gt-args">{{ summaryFull }}</div>
+        <MediaTool
+          v-if="hasMedia && open"
+          class="gt-media"
+          :tool="tool"
+          :mobile="mobile"
+          @open-media="emit('openMedia', $event)"
+        />
         <OutputPanel
-          :lines="tool.output"
-          :empty-text="reviewHint ? t('tools.activity.autoReviewing') : status === 'running' ? t('tools.output.waiting') : t('tools.output.empty')"
+          v-if="outputLines || !hasMedia"
+          :lines="outputLines"
+          :empty-text="emptyText"
         />
       </ToolPanel>
     </template>
@@ -72,6 +78,9 @@ watch(
 </template>
 
 <style scoped>
+.gt-media {
+  margin-bottom: var(--space-2);
+}
 .gt-args {
   margin-bottom: var(--space-2);
   color: var(--color-text-muted);

@@ -23,7 +23,7 @@ import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
-import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { EnvironmentBinding, EnvironmentLease } from '#/environment/environment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -51,6 +51,7 @@ import { stubLog } from '../../_base/log/stubs';
 import { stubFlag } from '../../app/flag/stubs';
 import { StubConfigService } from '../../stubs';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const CALLER_ID = 'main';
 
@@ -198,7 +199,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
         agentId === CALLER_ID ? caller : createdHandles.get(agentId),
       list: () => [stubAgentContext(CALLER_ID, 1)],
       remove: async () => {},
-      broadcastPermissionMode: () => {},
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionAgentProfileCatalog, {
       _serviceBrand: undefined,
@@ -210,7 +210,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       inspect: (name: string) =>
         profiles.some((profile) => profile.name === name) ? { sourceId: 'builtin' } : undefined,
     } as unknown as ISessionAgentProfileCatalog);
-    ix.stub(IModelCatalog, {
+    ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
       get: (alias: string) => {
         if (!modelIds.has(alias)) {
@@ -222,7 +222,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
         }
         return { id: alias, ...modelMeta.get(alias) } as Model;
       },
-    } as unknown as IModelCatalog);
+    } as unknown as IProviderCatalogService);
     ix.stub(ISessionContext, { _serviceBrand: undefined, cwd: '/repo', workspaceId: 'w1' } as unknown as ISessionContext);
     ix.stub(ILogService, stubLog());
     ix.stub(IEnvironmentService, new EnvironmentRegistry() as unknown as IEnvironmentService);

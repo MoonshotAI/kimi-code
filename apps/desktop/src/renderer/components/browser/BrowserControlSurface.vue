@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { Button, Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
-import { iconSvg } from '@moonshot-ai/app-client/icons';
+import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import { browserControlDuration, type BrowserControlActivity, type BrowserControlActivityKind, type BrowserControlDialogs, type BrowserControlPointer, type BrowserControlSurface, type BrowserControlSurfaceBridge } from '../../../shared/browser-control';
 import type { BrowserDialogRecord } from '../../../shared/browser-dialogs';
 import { browserDialogRecordIcon } from '../../lib/browserDialogRecords';
@@ -240,8 +240,8 @@ onUnmounted(() => { window.removeEventListener('resize', resize); window.removeE
               <div v-if="record.text !== undefined" class="control-record-message">{{ JSON.stringify(record.text) }}</div>
               <div v-for="file in record.files ?? []" :key="file" class="control-record-path">{{ file }}</div>
               <div v-if="record.downloadId && record.outcome === 'saved'" class="control-record-actions">
-                <Button variant="secondary" size="sm" @click="downloadAction(record, 'show')">{{ dialogLabels.showInFolder }}</Button>
-                <Button variant="ghost" size="sm" @click="downloadAction(record, 'move')">{{ dialogLabels.move }}</Button>
+                <Button variant="secondary" @click="downloadAction(record, 'show')">{{ dialogLabels.showInFolder }}</Button>
+                <Button variant="secondary" @click="downloadAction(record, 'move')">{{ dialogLabels.move }}</Button>
               </div>
             </div>
           </li>
@@ -253,7 +253,7 @@ onUnmounted(() => { window.removeEventListener('resize', resize); window.removeE
           <span v-if="unseenCount > 0" class="control-records-badge" aria-hidden="true">{{ unseenCount > 99 ? '99+' : unseenCount }}</span>
         </span>
         <Tooltip :text="surface.labels.takeoverHint" placement="top">
-          <Button class="control-takeover" variant="ghost" size="sm" @click="takeOver"><span class="control-takeover-label"><Icon name="hand" size="lg" />{{ surface.labels.takeover }}</span></Button>
+          <Button class="control-takeover" variant="secondary" @click="takeOver"><span class="control-takeover-label"><Icon name="hand" size="lg" />{{ surface.labels.takeover }}</span></Button>
         </Tooltip>
       </div>
     </div>

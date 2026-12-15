@@ -3,7 +3,7 @@ import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { useFontPrefs, type FontTarget } from '@moonshot-ai/app-core';
+import { useFontPrefs, type FontTarget } from '@moonshot-ai/app-core/composables';
 const platform = vi.hoisted(() => ({ windows: false }));
 vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
@@ -15,6 +15,7 @@ vi.mock('../src/settings/FontSettingsPreview.vue', () => ({
 
 import FontSettingsPage from '../src/settings/FontSettingsPage.vue';
 import FontSettingsRow from '../src/settings/FontSettingsRow.vue';
+import SettingsSubpage from '../src/settings/SettingsSubpage.vue';
 import { useSettingsSubpage } from '../src/settings/useSettingsSubpage';
 
 let app: App | null = null;
@@ -256,5 +257,33 @@ describe('useSettingsSubpage', () => {
     expect(subpage.page.value).toBeNull();
     scroller.remove();
     origin.remove();
+  });
+});
+
+describe('SettingsSubpage IME handling', () => {
+  it('ignores an unflagged Escape during IME composition and navigates back after it ends', async () => {
+    vi.useFakeTimers();
+    try {
+      const onBack = vi.fn();
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp({
+        render: () => h(SettingsSubpage, { parentTitle: 'Settings', title: 'Providers', onBack }, () => h('input')),
+      });
+      app.provide(IconResolverKey, (name) => ({ render: () => h('svg', { 'data-icon': name }) }));
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.mount(host);
+      const input = host.querySelector('input')!;
+      input.focus();
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(onBack).not.toHaveBeenCalled();
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      vi.advanceTimersByTime(150);
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(onBack).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

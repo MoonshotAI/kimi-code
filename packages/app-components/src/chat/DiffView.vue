@@ -246,7 +246,7 @@ function treeRowStyle(depth: number): Record<string, string> {
         </div>
       </PanelHeader>
 
-      <div class="dv-detail-body" :class="{ dim: refreshing }">
+      <div class="dv-detail-body" data-panel-content :class="{ dim: refreshing }">
         <Transition name="diff-content" mode="out-in">
           <div v-if="loading" key="loading" class="empty-state diff-loading">
             <Spinner size="md" />
@@ -300,7 +300,7 @@ function treeRowStyle(depth: number): Record<string, string> {
       </PanelHeader>
 
       <!-- File list (flat) -->
-      <ScrollArea v-if="hasChanges && viewMode === 'list'" class="ch-list">
+      <ScrollArea v-if="hasChanges && viewMode === 'list'" class="ch-list" data-panel-content>
         <div class="ch-list-content">
           <Tooltip
             v-for="entry in changes"
@@ -322,7 +322,7 @@ function treeRowStyle(depth: number): Record<string, string> {
       </ScrollArea>
 
       <!-- File tree -->
-      <ScrollArea v-else-if="hasChanges && viewMode === 'tree'" class="ch-list ch-tree">
+      <ScrollArea v-else-if="hasChanges && viewMode === 'tree'" class="ch-list ch-tree" data-panel-content>
         <TransitionGroup name="tree-collapse" tag="ul" class="tree-list ch-list-content">
           <li
             v-for="{ node, depth } in flatTree"
@@ -357,13 +357,13 @@ function treeRowStyle(depth: number): Record<string, string> {
       </ScrollArea>
 
       <!-- Empty state when git info present but no changes -->
-      <div v-else-if="hasGitInfo" class="empty-state">
+      <div v-else-if="hasGitInfo" class="empty-state" data-panel-content>
         <span class="empty-state-icon" aria-hidden="true"><Icon name="check" size="lg" /></span>
         {{ t('diff.clean') }}
       </div>
 
       <!-- No git info at all -->
-      <div v-else class="empty-state">
+      <div v-else class="empty-state" data-panel-content>
         {{ t('diff.empty') }}
       </div>
     </template>
@@ -435,7 +435,7 @@ function treeRowStyle(depth: number): Record<string, string> {
 }
 
 .ahead {
-  color: var(--color-accent);
+  color: var(--color-link);
   font-size: var(--text-xs);
 }
 
@@ -586,11 +586,11 @@ function treeRowStyle(depth: number): Record<string, string> {
 }
 
 .badge.modified  { background: var(--color-warning-soft); color: var(--color-warning); }
-.badge.added     { background: var(--color-success-soft); color: var(--color-success); }
-.badge.deleted   { background: var(--color-danger-soft); color: var(--color-danger); }
+.badge.added     { background: var(--color-diff-add-bg); color: var(--color-diff-add-fg); }
+.badge.deleted   { background: var(--color-diff-del-bg); color: var(--color-diff-del-fg); }
 .badge.renamed   { background: var(--color-done-soft); color: var(--color-done); }
-.badge.untracked { background: var(--color-success-soft); color: var(--color-success); }
-.badge.conflicted{ background: color-mix(in srgb, var(--color-danger) 10%, var(--color-bg)); color: var(--color-danger); font-size: max(9px, calc(var(--text-base) - 5px)); }
+.badge.untracked { background: var(--color-diff-add-bg); color: var(--color-diff-add-fg); }
+.badge.conflicted{ background: var(--color-diff-del-bg); color: var(--color-diff-del-fg); font-size: max(9px, calc(var(--text-base) - 5px)); }
 .badge.ignored   { background: var(--color-well); color: var(--color-text-quaternary); }
 .badge.clean     { background: transparent; color: var(--color-text-quaternary); }
 .badge.unknown   { background: var(--color-well); color: var(--color-text-faint); }

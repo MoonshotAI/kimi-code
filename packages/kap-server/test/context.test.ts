@@ -1,25 +1,25 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  agentContextOf,
   closeSessionById,
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   getLiveSessionById,
   IAgentLifecycleService,
   IAgentLoopService,
   IEventDispatcher,
-  IModelCatalog,
-  ISessionTokenCountingService,
   IWireService,
   type ContextMessage,
   type IAgentScopeHandle,
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { estimateTokens } from '@moonshot-ai/agent-core-v2/llm-adapter/contract/tokens';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { fakeModelCatalog } from './helpers/fakeModelCatalog';
+import { estimateTextTokens as estimateTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -110,35 +110,27 @@ describe('context routes on restored sessions and dynamic tools', () => {
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-context-'));
-    const modelCatalog: IModelCatalog = {
-      _serviceBrand: undefined,
-      get: (id: string) => ({
-        id,
-        providerName: 'kimi',
-        providerType: 'kimi',
-        protocol: 'openai',
-        maxOutputSize: 8192,
-        spec: {
-          name: id,
-          maxContextSize: 262144,
-          capability: {
-            tool_use: true,
-            thinking: true,
-            dynamically_loaded_tools: true,
-          },
-        },
-      } as never),
-      findByName: () => [],
-      listModels: async () => [],
-      listProviders: async () => [],
-      getProvider: async () => {
-        throw new Error('not implemented');
-      },
-      setDefaultModel: async () => {
-        throw new Error('not implemented');
-      },
-    };
-    const seeds: ScopeSeed = [[IModelCatalog, modelCatalog]];
+    await writeFile(
+      join(home, 'config.toml'),
+      [
+        'default_model = "kimi-code/k3"',
+        '',
+        '[providers.kimi-code]',
+        'type = "kimi"',
+        'api_key = "test-key"',
+        '',
+        '[models."kimi-code/k3"]',
+        'provider = "kimi-code"',
+        'model = "k3"',
+        'protocol = "openai"',
+        'max_context_size = 262144',
+        'max_output_size = 8192',
+        'capabilities = ["tool_use", "thinking", "dynamically_loaded_tools"]',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+    const seeds: ScopeSeed = [[IProviderCatalogService, fakeModelCatalog()]];
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -156,7 +148,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -554,11 +546,17 @@ describe('context routes on restored sessions and dynamic tools', () => {
     const main = await seedMainAgent(sid);
     const before = await getJson<ContextItemsResponse>(`/api/v1/sessions/${sid}/context/items`);
     const measured = before.summary.tokens.used * 3;
-    main.accessor.get(ISessionTokenCountingService).rebase(agentContextOf(main), {
-      length: main.accessor.get(IAgentLoopService).history().length,
-      tokens: measured,
-      measured: true,
-    });
+    const loop = main.accessor.get(IAgentLoopService);
+    loop.remind(
+      historyEntryFromContext({ role: 'user', content: [{ type: 'text', text: 'seed prompt' }] }),
+      historyEntryFromContext({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'seed answer' }],
+        toolCalls: [],
+        usage: { inputOther: measured - 10, output: 10, inputCacheRead: 0, inputCacheCreation: 0 },
+      }),
+    );
+    loop.flushReminders();
     await main.accessor.get(IEventDispatcher).flush();
 
     const after = await getJson<ContextItemsResponse>(`/api/v1/sessions/${sid}/context/items`);

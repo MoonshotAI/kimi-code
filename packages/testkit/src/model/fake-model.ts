@@ -1,21 +1,23 @@
 import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '#/errors';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { deferred } from '#/fixtures/wait';
+import { SentReplies } from '#/model/acceptance/sent';
 import { callProblems, messageProblems } from '#/model/checks';
 import { byteSplitter, validateChunking, type ChunkingOptions } from '#/model/chunking';
 import { resolveUsage } from '#/model/emission';
 import { createFetchTransport } from '#/model/fetch-transport';
 import { HoldRegistry, type Hold } from '#/model/holds';
 import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
-import { builtInLaneOf, LaneState, type Lane, type LaneMatcher } from '#/model/lanes';
+import { builtInLaneOf, LaneState, promptCacheRoleOf, subagentStepOf, type BuiltInLaneName, type Lane, type LaneMatcher, type RoleOf } from '#/model/lanes';
 import { play, type Playback, type PlaybackSink } from '#/model/playback';
+import { PromptCacheLedger, type CacheBreakOptions, type PromptCacheEntry, type PromptDifferenceOptions } from '#/model/prompt-cache';
 import type { EncodeContext, ProtocolCodec } from '#/model/protocols/codec';
 import { codecForPath } from '#/model/protocols/registry';
 import { factsOf, RecordedRequest, type RequestFacts } from '#/model/record';
 import { held, say } from '#/model/steps';
 import type { IncomingRequest } from '#/model/transport';
 import { fileObjectOf, uploadFactsOf, type FileUpload } from '#/model/uploads';
-import type { ErrorSpec, ModelRequest, ScriptedStep, Step, WaitOptions } from '#/model/types';
+import type { ErrorSpec, ModelRequest, ReplyStep, ScriptedStep, Step, WaitOptions } from '#/model/types';
 import { waitForModelEvent } from '#/model/wait';
 
 export interface FakeModelOptions {
@@ -24,8 +26,13 @@ export interface FakeModelOptions {
   readonly models?: readonly string[];
   readonly intervalMs?: number;
   readonly checkMessages?: boolean;
+  readonly checkRequests?: boolean;
   readonly checkCalls?: boolean;
+  readonly checkPromptCache?: boolean;
+  readonly requirePromptCacheKey?: boolean;
+  readonly reportCachedTokens?: boolean;
   readonly sideReply?: string;
+  readonly roleOf?: RoleOf;
 }
 
 export type RequestTarget = number | ((request: ModelRequest) => boolean);
@@ -35,6 +42,7 @@ export interface FakeModel {
   readonly origin: string;
   readonly baseUrl: string;
   listen(): Promise<string>;
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void>;
   script(...steps: readonly Step[]): Lane;
   scriptFor(firstUserTextIncludes: string, ...steps: readonly Step[]): Lane;
   lane(name: string): Lane;
@@ -49,6 +57,11 @@ export interface FakeModel {
   callId(requestIndex: number, callIndex: number): string;
   uploads(): readonly FileUpload[];
   holdUploads(): void;
+  promptCache(): readonly PromptCacheEntry[];
+  expectCacheBreak(reason: string, options?: CacheBreakOptions): void;
+  allowCacheBreak(request: number, reason: string): void;
+  promptCacheProblems(): readonly string[];
+  promptDifference(first: number, second: number, options?: PromptDifferenceOptions): string | undefined;
   problems(): readonly string[];
   verify(): void;
   close(): Promise<void>;
@@ -66,7 +79,7 @@ export async function startFakeModel(options: FakeModelOptions = {}): Promise<Fa
 
 const DEFAULT_MODELS = ['testkit-model'];
 
-class FakeModelImpl implements FakeModel {
+export class FakeModelImpl implements FakeModel {
   readonly fetch: typeof fetch;
   private readonly closing = new AbortController();
   private readonly holds = new HoldRegistry(this.closing.signal);
@@ -74,6 +87,8 @@ class FakeModelImpl implements FakeModel {
   private readonly routes: LaneState[] = [];
   private readonly records: RecordedRequest[] = [];
   private readonly recordedProblems: string[] = [];
+  private readonly sent = new SentReplies();
+  private readonly cache: PromptCacheLedger;
   private readonly arrivalListeners = new Set<() => void>();
   private readonly stateListeners = new Set<() => void>();
   private readonly activeSinks = new Set<PlaybackSink>();
@@ -84,6 +99,7 @@ class FakeModelImpl implements FakeModel {
 
   constructor(private readonly options: FakeModelOptions) {
     if (options.chunking !== undefined) validateChunking(options.chunking);
+    this.cache = new PromptCacheLedger({ requireCacheKey: options.requirePromptCacheKey });
     const onScripted = (step: Step): void => this.claimHold(step);
     const closing = this.closing.signal;
     this.builtIn.set('main', new LaneState('main', 'fail', onScripted, closing));
@@ -109,6 +125,10 @@ class FakeModelImpl implements FakeModel {
     this.starting ??= serveHttp((incoming, sink) => this.handle(incoming, sink));
     this.endpoint = await this.starting;
     return this.baseUrl;
+  }
+
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    return this.handle(incoming, sink);
   }
 
   script(...steps: readonly Step[]): Lane {
@@ -194,6 +214,40 @@ class FakeModelImpl implements FakeModel {
     this.uploadsHeld = true;
   }
 
+  promptCache(): readonly PromptCacheEntry[] {
+    return this.cache.entries();
+  }
+
+  expectCacheBreak(reason: string, options: CacheBreakOptions = {}): void {
+    if (this.options.checkPromptCache === false) {
+      throw new TestkitError('expectCacheBreak() declares a break for the prompt cache check, which this model was created without (checkPromptCache: false)');
+    }
+    this.cache.expect(reason, options);
+  }
+
+  promptCacheProblems(): readonly string[] {
+    return this.options.checkPromptCache === false ? [] : this.cache.problems();
+  }
+
+  promptDifference(first: number, second: number, options?: PromptDifferenceOptions): string | undefined {
+    if (this.options.checkPromptCache === false) {
+      throw new TestkitError('promptDifference() compares the prompts the prompt cache check recorded, which this model was created without (checkPromptCache: false)');
+    }
+    return this.cache.difference(first, second, options);
+  }
+
+  allowCacheBreak(request: number, reason: string): void {
+    this.cache.allow(request, reason);
+  }
+
+  replyToUnscripted(step: Step): () => void {
+    const saved = [...this.builtIn.values(), ...this.routes].map((lane) => [lane, lane.unscriptedPolicy] as const);
+    for (const [lane] of saved) lane.unscripted({ reply: step });
+    return () => {
+      for (const [lane, policy] of saved) lane.unscripted(policy);
+    };
+  }
+
   problems(): readonly string[] {
     return [...this.recordedProblems];
   }
@@ -208,6 +262,7 @@ class FakeModelImpl implements FakeModel {
     for (const { name, request } of this.holds.unsettled()) {
       problems.push(`hold ${JSON.stringify(name)} was reached by request #${request.index} but never released, failed, or cut`);
     }
+    problems.push(...this.promptCacheProblems());
     if (problems.length > 0) throw new FakeModelVerificationError(problems);
   }
 
@@ -234,6 +289,7 @@ class FakeModelImpl implements FakeModel {
   }
 
   private async dispatch(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    const receivedAt = performance.now();
     const path = incoming.path.split('?')[0] ?? incoming.path;
     if (incoming.method === 'GET' && path.endsWith('/models')) {
       this.respondModels(incoming, sink);
@@ -278,25 +334,39 @@ class FakeModelImpl implements FakeModel {
       view,
     });
     let lane: LaneState;
+    let role: BuiltInLaneName;
     try {
       lane = this.classify(facts);
+      role = promptCacheRoleOf(facts, this.options.roleOf);
     } catch (error) {
       this.problem(`could not route ${incoming.method} ${incoming.path} (first user text ${JSON.stringify(facts.firstUserText)}): ${messageOf(error)}`);
       respondEncoded(sink, codec, { status: 400, message: 'testkit could not route this request', type: 'testkit_error' });
       return;
     }
-    const record = new RecordedRequest(this.records.length, lane.name, lane.nextIndex, facts, () => this.notify(this.stateListeners));
+    const record = new RecordedRequest(this.records.length, lane.name, lane.nextIndex, facts, receivedAt, () => this.notify(this.stateListeners));
     this.records.push(record);
     lane.record(record);
+    this.cache.observe(
+      { request: record.index, lane: lane.name, role, protocol: codec.name, ...subagentStepOf(facts) },
+      codec.promptPrefix(body, path),
+    );
     this.notify(this.arrivalListeners);
     if (this.options.checkMessages !== false) {
       for (const problem of messageProblems(view.messages)) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
     }
+    if (this.options.checkRequests !== false) {
+      for (const problem of codec.requestProblems({ body, dialect: facts.metadata === undefined ? 'openai' : 'kimi', model: view.model, sent: this.sent })) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
+    }
     const step = await this.resolveStep(lane, record, codec, sink);
-    if (step === undefined) return;
+    if (step === undefined) {
+      if (record.state === 'failed') this.cache.reject(record.index);
+      return;
+    }
+    if (step.kind === 'error' || step.kind === 'network-error' || (step.kind === 'raw' && step.status >= 400)) this.cache.reject(record.index);
     if (step.kind === 'reply' && this.options.checkCalls !== false) {
       for (const problem of callProblems(step, record.view.tools)) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
     }
+    if (step.kind === 'reply') this.sent.record(record.view.model, step, (callIndex, call) => call.id ?? this.callId(record.index, callIndex));
     record.playing(step);
     try {
       await play(step, this.playbackOf(step, record, codec, sink));
@@ -306,6 +376,7 @@ class FakeModelImpl implements FakeModel {
       throw error;
     }
     if (sink.gone && !record.settled) record.transition('aborted');
+    if (record.state === 'failed' || (record.state === 'cut' && !sink.headSent)) this.cache.reject(record.index);
   }
 
   private async resolveStep(lane: LaneState, record: RecordedRequest, codec: ProtocolCodec, sink: PlaybackSink): Promise<ScriptedStep | undefined> {
@@ -368,7 +439,7 @@ class FakeModelImpl implements FakeModel {
     const context: EncodeContext = {
       responseId: (step.kind === 'reply' ? step.responseId : undefined) ?? `testkit-${record.index}`,
       model: record.view.model ?? DEFAULT_MODELS[0] ?? 'testkit-model',
-      usage: step.kind === 'reply' ? resolveUsage(step, record.rawBody) : null,
+      usage: step.kind === 'reply' ? resolveUsage(step, record.rawBody, this.cachedTokensOf(step, record)) : null,
       callId: (callIndex, call) => call.id ?? this.callId(record.index, callIndex),
     };
     return {
@@ -383,6 +454,11 @@ class FakeModelImpl implements FakeModel {
     };
   }
 
+  private cachedTokensOf(step: ReplyStep, record: RecordedRequest): number {
+    if (this.options.reportCachedTokens !== true || step.usage !== undefined) return 0;
+    return this.cache.reusedTokens(record.index);
+  }
+
   private classify(facts: RequestFacts): LaneState {
     for (const route of this.routes) {
       let matched: boolean;
@@ -393,7 +469,7 @@ class FakeModelImpl implements FakeModel {
       }
       if (matched) return route;
     }
-    const lane = this.builtIn.get(builtInLaneOf(facts));
+    const lane = this.builtIn.get(builtInLaneOf(facts, this.options.roleOf));
     if (lane === undefined) throw new TestkitError('built-in lanes are missing');
     return lane;
   }

@@ -5,15 +5,15 @@ import {
   type CatalogModel,
   type ModelAlias,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { capabilitiesForModel } from '@moonshot-ai/kimi-code-oauth';
+import { capabilitiesForModel } from '@moonshot-ai/kimi-code-account';
 import type {
   ManagedKimiCodeModelInfo,
   OpenPlatformDefinition,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { ApiKeyInputDialogComponent, type ApiKeyInputResult } from '../components/dialogs/api-key-input-dialog';
 import {
@@ -24,7 +24,7 @@ import {
 import { FeedbackInputDialogComponent, type FeedbackInputDialogResult } from '../components/dialogs/feedback-input-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
-import { DOCK_PREVIEW_ROWS } from '../constant/rendering';
+import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import type { SlashCommandHost } from './dispatch';
 
@@ -71,13 +71,21 @@ export function promptLogoutProviderSelection(
 
 export interface FeedbackPromptResult {
   readonly value: string;
+  readonly contact?: string;
 }
 
 export function promptFeedbackInput(host: SlashCommandHost): Promise<FeedbackPromptResult | undefined> {
   return new Promise((resolve) => {
     const dialog = new FeedbackInputDialogComponent(host.state.ui, (result: FeedbackInputDialogResult) => {
       host.restoreEditor();
-      resolve(result.kind === 'ok' ? { value: result.value } : undefined);
+      resolve(
+        result.kind === 'ok'
+          ? {
+              value: result.value,
+              ...(result.contact === undefined ? {} : { contact: result.contact }),
+            }
+          : undefined,
+      );
     });
     host.mountEditorReplacement(dialog);
   });
@@ -321,6 +329,10 @@ export function runModelSelector(
       currentValue: firstAlias,
       currentThinkingEffort: initialThinking ? 'on' : 'off',
       searchable: true,
+      layout:
+        host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
       onSelect: ({ alias, thinking }) => {
         host.restoreEditor();
         resolve({ alias, thinking });

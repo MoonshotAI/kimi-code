@@ -22,9 +22,7 @@ export default {
   fit: 'Fit',
   actual: 'Actual',
   pdfNoPreview: 'This PDF cannot be embedded here. Download it to view.',
-  imageNoPreview: 'Image file · {mime} · {size} · preview unavailable',
-  binaryNoPreview: "Can't preview this file ({mime} · {size}). Open with another app",
-  unknownType: 'unknown type',
+  unsupportedFormat: "This file format can't be previewed yet",
   copyCode: 'Copy code',
   errors: {
     emptyPath: 'File path is empty',

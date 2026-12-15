@@ -17,14 +17,13 @@ import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import {
   DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
   ToolAccesses,
   type ExecutableToolResult,
   type ToolExecution,
 } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import {
   isWithinDirectory,
   resolvePathAccessPath,
@@ -341,12 +340,6 @@ export class GlobTool implements IGlobTool {
   }
 }
 
-registerAgentToolService(IGlobTool, GlobTool, {
-  name: 'Glob',
-  domain: 'os/backends',
-  userConfigurable: true,
-  requiredEnvironmentCapabilities: ['fs', 'process'],
-});
 
 function createRgProbe(processService: IHostProcessService, cwd: string): RgProbe {
   return {

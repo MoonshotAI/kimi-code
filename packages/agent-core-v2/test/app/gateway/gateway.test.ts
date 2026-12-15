@@ -79,7 +79,6 @@ describe('RestGateway', () => {
       get: (agentId: string) => (agentId === 'main' ? agentContext : undefined),
       list: () => [agentContext],
       remove: () => Promise.resolve(),
-      broadcastPermissionMode: () => {},
       handleOf: (agentId: string) => (agentId === 'main' ? agentHandle : undefined),
       adopt: () => agentContext,
     };
@@ -105,6 +104,7 @@ describe('RestGateway', () => {
       onDidArchiveSession: () => ({ dispose: () => {} }),
       onDidForkSession: () => ({ dispose: () => {} }),
       create: () => Promise.resolve(sessionHandle),
+      move: () => Promise.resolve(sessionHandle),
       get: (id: string) => (id === 's1' ? sessionHandle : undefined),
       list: () => [sessionHandle],
       resume: () => Promise.resolve(sessionHandle),

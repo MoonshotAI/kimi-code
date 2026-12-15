@@ -1,5 +1,7 @@
 import type { WireRecord } from './record';
 import { AGENT_SWITCHED_TYPE } from './tree/tree';
+import { WireTurnClock } from './turnClock';
+import { isVisibleWireTurnAppend, matchWireTurnInputRecords } from './turnInput';
 
 export const HUMAN_AGENT_DOMAIN = 'agent';
 
@@ -55,69 +57,70 @@ interface LegacyTurnSegment {
 }
 
 export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]): WireRecord[] {
+  const appendIndexBySteer = new Map<number, number>();
+  if (records.some((record) => record.type === 'turn.steer')) {
+    for (const match of matchWireTurnInputRecords(records, true)) {
+      if (match.inputIndex === undefined || records[match.inputIndex]!.type !== 'turn.steer') continue;
+      appendIndexBySteer.set(match.inputIndex, match.appendIndex);
+    }
+  }
   const normalized: WireRecord[] = [];
   const segments = new Map<number, LegacyTurnSegment>();
-  const cancelledTurnIds = new Set<number>();
+  const clock = new WireTurnClock();
   let active: LegacyTurnSegment | undefined;
-  let nextTurnId = 0;
 
   const recordTurnId = (record: WireRecord): number | undefined => {
     const value = record['turnId'];
     return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
   };
-  const startTurn = (sourceTurnId: number, record: WireRecord): void => {
-    const turnId = Math.max(nextTurnId, recordTurnId(record) ?? 0);
-    nextTurnId = turnId + 1;
-    active = { sourceTurnId, turnId, steps: new Map() };
-    segments.set(sourceTurnId, active);
+  const startTurn = (sourceTurnId: number | undefined, record: WireRecord, turnId: number): void => {
+    const key = sourceTurnId ?? turnId;
+    active = { sourceTurnId: key, turnId, steps: new Map() };
+    segments.set(key, active);
     normalized.push({ ...record, turnId });
   };
 
-  for (const record of records) {
+  const moveLegacySteerBeforeAppend = (index: number, generatedCount: number): void => {
+    const appendIndex = appendIndexBySteer.get(index);
+    if (appendIndex !== index - 1 || !isVisibleWireTurnAppend(records[appendIndex]!)) return;
+    const generated = normalized.splice(-generatedCount, generatedCount);
+    normalized.splice(normalized.length - 1, 0, ...generated);
+  };
+
+  for (const [index, record] of records.entries()) {
     if (record.type === 'turn.prompt') {
-      startTurn(recordTurnId(record) ?? nextTurnId, record);
+      const sourceTurnId = recordTurnId(record);
+      startTurn(sourceTurnId, record, clock.assignPrompt(sourceTurnId));
       continue;
     }
     if (record.type === 'turn.steer') {
       const sourceTurnId = recordTurnId(record) ?? active?.sourceTurnId;
       const current = sourceTurnId === undefined ? active : segments.get(sourceTurnId);
-      if (current === undefined) {
-        const turnId = sourceTurnId ?? nextTurnId;
-        const promptIds = record['promptIds'];
-        const firstPromptId = Array.isArray(promptIds) && typeof promptIds[0] === 'string' ? promptIds[0] : undefined;
-        startTurn(turnId, {
-          type: 'turn.prompt',
+      if (current !== undefined) {
+        const endedTurnId = current.turnId ?? sourceTurnId;
+        normalized.push({
+          type: 'turn.ended',
           agentId: record['agentId'],
-          input: record['input'],
-          origin: record['origin'],
-          promptId: typeof record['messageId'] === 'string' ? record['messageId'] : firstPromptId,
-          turnId,
-          trigger: 'notify',
+          turnId: endedTurnId,
+          reason: 'completed',
           time: record.time,
         });
-        continue;
+        if (endedTurnId !== undefined) clock.observe(endedTurnId);
       }
-      const endedTurnId = current.turnId ?? sourceTurnId;
-      normalized.push({
-        type: 'turn.ended',
-        agentId: record['agentId'],
-        turnId: endedTurnId,
-        reason: 'completed',
-        time: record.time,
-      });
-      if (endedTurnId !== undefined) nextTurnId = Math.max(nextTurnId, endedTurnId + 1);
+      const turnId = current === undefined ? clock.assignPrompt(sourceTurnId) : clock.assignSteer();
       const promptIds = record['promptIds'];
       const firstPromptId = Array.isArray(promptIds) && typeof promptIds[0] === 'string' ? promptIds[0] : undefined;
-      startTurn(sourceTurnId ?? nextTurnId, {
+      startTurn(sourceTurnId ?? turnId, {
         type: 'turn.prompt',
         agentId: record['agentId'],
         input: record['input'],
         origin: record['origin'],
         promptId: typeof record['messageId'] === 'string' ? record['messageId'] : firstPromptId,
-        turnId: nextTurnId,
+        turnId,
         trigger: 'notify',
         time: record.time,
-      });
+      }, turnId);
+      moveLegacySteerBeforeAppend(index, current === undefined ? 1 : 2);
       continue;
     }
     if (record.type === 'turn.ended') {
@@ -125,7 +128,7 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
       const segment = sourceTurnId === undefined ? active : segments.get(sourceTurnId);
       const turnId = segment?.turnId ?? sourceTurnId;
       normalized.push({ ...record, turnId });
-      if (turnId !== undefined) nextTurnId = Math.max(nextTurnId, turnId + 1);
+      if (turnId !== undefined) clock.observe(turnId);
       if (sourceTurnId === undefined || active === segment) active = undefined;
       continue;
     }
@@ -133,10 +136,7 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
       const sourceTurnId = recordTurnId(record);
       const segment = sourceTurnId === undefined ? active : segments.get(sourceTurnId);
       const turnId = segment?.turnId ?? sourceTurnId;
-      if (record['target'] !== undefined && typeof turnId === 'number' && turnId >= nextTurnId) {
-        cancelledTurnIds.add(turnId);
-        while (cancelledTurnIds.delete(nextTurnId)) nextTurnId += 1;
-      }
+      if (record['target'] !== undefined && typeof turnId === 'number') clock.cancelQueued(turnId);
       normalized.push(segment === undefined ? record : { ...record, turnId: segment.turnId });
       continue;
     }
@@ -166,7 +166,7 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
         ...record,
         event: { ...value, turnId: String(segment.turnId), step },
       });
-      nextTurnId = Math.max(nextTurnId, segment.turnId + 1);
+      clock.observe(segment.turnId);
       continue;
     }
     normalized.push(record);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ATTACHMENT_LINK_BASE, rewriteAttachmentLinksForSubmit, serializeAttachment, serializePastedText, serializeQuote } from '@moonshot-ai/app-composer/model';
-import { commandNeedsProjectTrust, decideComposerSubmit, decideSubmitKind, isSessionBoundSubmit, steerHistoryText, type SubmitDecisionInput } from '../src/lib/composerSubmit';
+import { commandNeedsProjectTrust, decideComposerSubmit, decideSubmitKind, isSessionBoundSubmit, type SubmitDecisionInput } from '../src/lib/composerSubmit';
 import type { PromptAttachment } from '../src/client/types';
 
 const FILE_ATT: PromptAttachment = { fileId: 'f_pdf', kind: 'file', name: 'a.pdf' };
@@ -177,55 +177,6 @@ describe('decideComposerSubmit — bare work-mode commands', () => {
       kind: 'mode',
       mode: cmd.slice(1),
     });
-  });
-
-  it.each([
-    { text: '/plan', planEnabled: false },
-    { text: '/swarm', swarmEnabled: false },
-    { text: '/swarm on', swarmEnabled: false, cmd: '/swarm' },
-    { text: '/swarm investigate', swarmEnabled: false, cmd: '/swarm' },
-    { text: '/goal', goalEnabled: false },
-    { text: '/goal resume', goalEnabled: false, cmd: '/goal' },
-    { text: '/tower', towerAvailable: false, cmd: '/tower' },
-    { text: '/tower on', towerAvailable: false, cmd: '/tower' },
-    { text: '/tower main', towerAvailable: false, cmd: '/tower' },
-  ])('does not consume $text locally when its required tool is disabled', (disabled) => {
-    expect(decideComposerSubmit(input({ text: disabled.text, rewritten: disabled.text, ...disabled })))
-      .toMatchObject({ kind: 'disabled-command', cmd: 'cmd' in disabled ? disabled.cmd : disabled.text });
-  });
-
-  it.each(['/goal pause', '/goal cancel'])('keeps %s available when UpdateGoal is disabled', (text) => {
-    expect(decideComposerSubmit(input({ text, rewritten: text, goalEnabled: false })))
-      .toMatchObject({ kind: 'builtin-command', cmd: text });
-  });
-
-  it('keeps /swarm off available when AgentSwarm is disabled', () => {
-    expect(decideComposerSubmit(input({ text: '/swarm off', rewritten: '/swarm off', swarmEnabled: false })))
-      .toMatchObject({ kind: 'builtin-command', cmd: '/swarm off' });
-  });
-
-  it('keeps /tower off available when Tower tools are disabled', () => {
-    expect(decideComposerSubmit(input({ text: '/tower off', rewritten: '/tower off', towerAvailable: false })))
-      .toMatchObject({ kind: 'builtin-command', cmd: '/tower off' });
-  });
-
-  it.each(['/tower status', '/tower teardown'])('keeps %s dispatchable when Tower is degraded', (text) => {
-    expect(decideComposerSubmit(input({ text, rewritten: text, towerActive: true, towerAvailable: false })))
-      .toMatchObject({ kind: 'builtin-command', cmd: text });
-  });
-
-  it('keeps bare /tower as an exit toggle while active, but blocks it as entry when inactive', () => {
-    expect(decideComposerSubmit(input({ text: '/tower', rewritten: '/tower', towerActive: true, towerAvailable: false })))
-      .toMatchObject({ kind: 'builtin-command', cmd: '/tower' });
-    expect(decideComposerSubmit(input({ text: '/tower', rewritten: '/tower', towerActive: false, towerAvailable: false })))
-      .toMatchObject({ kind: 'disabled-command', cmd: '/tower' });
-  });
-
-  it('keeps /tower off recognizable when the Tower experiment is off so persisted Tower state can be released', () => {
-    expect(decideComposerSubmit(input({ text: '/tower off', rewritten: '/tower off', towerEnabled: false, towerAvailable: false })))
-      .toMatchObject({ kind: 'builtin-command', cmd: '/tower off' });
-    expect(decideComposerSubmit(input({ text: '/tower on', rewritten: '/tower on', towerEnabled: false, towerAvailable: false })))
-      .toMatchObject({ kind: 'submit', text: '/tower on' });
   });
 
   it('still matches the bare command when attachment pills ride along (wholesale removal, no fake args)', () => {
@@ -619,16 +570,6 @@ describe('decideComposerSubmit — the gate only covers attachment-carrying bran
     ['a single-pill activation', input({ text: 'go', rewritten: 'go', skillMentions: [{ name: 'deploy' }], skills: [DEPLOY], blocked: true })],
   ])('blocks %s while the gate is closed', (_label, gateInput) => {
     expect(decideComposerSubmit(gateInput).kind).toBe('noop');
-  });
-});
-
-describe('steerHistoryText', () => {
-  it('keeps quote links, degrades attachments to bare names (or nothing)', () => {
-    expect(steerHistoryText(quoteLink('引用'))).toBe(quoteLink('引用'));
-    expect(steerHistoryText(fileLink('abc12345'))).toBe('');
-    expect(steerHistoryText(`看 ${fileLink('abc12345')} 和 ${quoteLink('引用')}`)).toBe(
-      `看 a.pdf 和 ${quoteLink('引用')}`,
-    );
   });
 });
 

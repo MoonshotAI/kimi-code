@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 selfTest('send', {
   positive: {
@@ -23,6 +23,30 @@ selfTest('send', {
         await product.expectReply('收到了。');
       },
     },
+    'delivers a prompt of several lines, with a blank line and indented lines, to the model as typed': {
+      run: async ({ product, model }) => {
+        const prompt = ['Plan the release:', '', '  - tag the build', '  - publish the notes', 'Then report back.'].join('\n');
+        model.script(say('Planned.'));
+        await product.send(prompt);
+        await product.waitIdle();
+        expect(model.requests('main').map((request) => request.firstUserText)).toEqual([prompt]);
+        await product.expectReply('Planned.');
+      },
+    },
+    'tells a repeated long prompt, which the line pinned at the top cuts short, from the earlier one after a long answer': {
+      run: async ({ product, model }) => {
+        const prompt = `Answer me, and ${'take your time over every part of it, '.repeat(5)}then answer.`;
+        const long = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+        model.script(say(long), say('Second answer.'));
+        await product.send(prompt);
+        await product.waitIdle();
+        await product.expectReply('Paragraph number 80.');
+        await product.send(prompt);
+        await product.waitIdle();
+        expect(model.requests('main')).toHaveLength(2);
+        await product.expectReply('Second answer.');
+      },
+    },
     'tells a repeated prompt from the earlier one after a long answer': {
       run: async ({ product, model }) => {
         const long = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
@@ -38,12 +62,24 @@ selfTest('send', {
     },
   },
   negative: {
+    'refuses to type over a prompt already in the input': selfTestCase(
+      { except: { acp: "An editor keeps its own input, so an ACP prompt never lands on top of the user's text." } },
+      async ({ product, model }) => {
+        model.script(say('Answered.'));
+        await product.send('The prompt that undo brings back.');
+        await product.waitIdle();
+        await product.undo();
+        await expect(product.send('A new prompt.')).rejects.toThrow('needs an empty');
+        await product.expectComposer('The prompt that undo brings back.');
+      },
+    ),
     'refuses a prompt that the product would read as a command': {
       run: async ({ product, model }) => {
         await expect(product.send('/help')).rejects.toThrow('cannot take a prompt that starts with');
         await expect(product.send('!ls')).rejects.toThrow('cannot take a prompt that starts with');
         await expect(product.send('@a.txt')).rejects.toThrow('cannot take a prompt that starts with');
-        await expect(product.send('two\nlines')).rejects.toThrow('one line of printable text');
+        await expect(product.send('A line with spaces at its end  \nand a second line')).rejects.toThrow('end without spaces');
+        await expect(product.send('A line ended the Windows way\r\nand a second line')).rejects.toThrow('end without spaces');
         await expect(product.send('Ends with a backslash \\')).rejects.toThrow('cannot end with a backslash');
         model.script(say('Still here.'));
         await product.send('Are you still there?');

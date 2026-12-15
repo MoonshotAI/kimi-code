@@ -143,6 +143,14 @@ export interface PostRouteHost {
   post: RouteMethod<{ id: string; body: unknown; params: unknown; headers: Record<string, unknown> }>;
 }
 
+export interface PatchRouteHost {
+  patch: RouteMethod<{ id: string; body: unknown; params: unknown }>;
+}
+
+export interface DeleteRouteHost {
+  delete: RouteMethod<{ id: string; params: unknown }>;
+}
+
 export function defineRoute<
   TBody extends z.ZodTypeAny | undefined,
   TParams extends z.ZodTypeAny | undefined,

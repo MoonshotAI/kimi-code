@@ -17,7 +17,7 @@ vi.mock('../../../src/main/browser/browser-data', () => ({ getBrowserData: () =>
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { warn: vi.fn() } }));
 
 import { configureBrowserDialogs, resetBrowserDialogsForTest, takeBrowserNotices } from '../../../src/main/browser/browser-dialogs';
-import { browserAutoplayPolicy, onBrowserPermissionUserAnswer, forgetBrowserSiteVisits, getBrowserSites, recordBrowserSiteVisit, waitForBrowserPermissionRequests, getBrowserPermissionRequests, resolveBrowserPermissionRequest, clearBrowserSiteStorage as clearBrowserSiteData, configureBrowserSitePermissions, getBrowserSite, resetBrowserSitesForTest, updateBrowserSiteAutoplay, updateBrowserSitePermission } from '../../../src/main/browser/browser-sites';
+import { browserAutoplayPolicy, onBrowserPermissionUserAnswer, forgetBrowserSiteVisits, getBrowserSites, recordBrowserSiteVisit, getBrowserPermissionRequests, resolveBrowserPermissionRequest, clearBrowserSiteStorage as clearBrowserSiteData, configureBrowserSitePermissions, getBrowserSite, resetBrowserSitesForTest, updateBrowserSiteAutoplay, updateBrowserSitePermission } from '../../../src/main/browser/browser-sites';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -76,18 +76,7 @@ describe('browser site controls', () => {
     const blocked = { preventDefault: vi.fn() };
     first.emit('before-input-event', blocked);
     expect(blocked.preventDefault).toHaveBeenCalledOnce();
-    const controller = new AbortController();
-    const interrupted = waitForBrowserPermissionRequests('browser-1', controller.signal);
-    controller.abort();
-    await expect(interrupted).rejects.toThrow('aborted');
-    expect(getBrowserPermissionRequests()).toHaveLength(2);
-    let resumed = false;
-    const waiting = waitForBrowserPermissionRequests('browser-1').then(() => { resumed = true; });
-    await Promise.resolve();
-    expect(resumed).toBe(false);
     resolveBrowserPermissionRequest({ requestId: getBrowserPermissionRequests()[0]!.requestId, decision: 'allow-once' });
-    await waiting;
-    expect(resumed).toBe(true);
     expect(a).toHaveBeenCalledWith(true);
     first.emit('before-input-event', blocked);
     expect(blocked.preventDefault).toHaveBeenCalledOnce();

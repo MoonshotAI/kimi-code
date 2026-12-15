@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { AppSession, AppSkill, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '@moonshot-ai/app-core/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
+import type { AppSession, AppSkill, ReadRequestOptions, SessionGroupsPage } from '@moonshot-ai/app-core/api';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -9,6 +10,17 @@ function deferred<T>() {
 
 const cleanups: (() => void)[] = [];
 
+vi.mock('../src/composables/useWorkspaceLoader', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/composables/useWorkspaceLoader')>();
+  return {
+    ...actual,
+    useWorkspaceLoader: () => {
+      const { listUnseenWorkspaces, observeUnseenWorkspaces } = actual.useWorkspaceLoader();
+      return { loadWorkspaces: async () => {}, listUnseenWorkspaces, observeUnseenWorkspaces };
+    },
+  };
+});
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.restoreAllMocks();
@@ -17,6 +29,7 @@ afterEach(() => {
 it('restarts same-session and same-workspace observations after boot', async () => {
   vi.resetModules();
   const { setKimiClientDeps, resetKimiClientDeps } = await import('../src/client/deps');
+  const { initClientApi, resetClientApi } = await import('../src/client/api');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { sessionListStore } = await import('../src/stores/sessionList');
   const { sessionViewsStore } = await import('../src/stores/sessionViews');
@@ -24,7 +37,6 @@ it('restarts same-session and same-workspace observations after boot', async () 
   const { modelsStore } = await import('../src/stores/models');
   const { authStore } = await import('../src/stores/auth');
   const { configStore } = await import('../src/stores/config');
-  const { filesStore } = await import('../src/stores/files');
   const { warningsStore } = await import('../src/stores/warnings');
   const { sessionReadScope, workspaceReadScope } = await import('../src/client/observationScope');
   const oldSessionSkills = deferred<AppSkill[]>();
@@ -46,17 +58,21 @@ it('restarts same-session and same-workspace observations after boot', async () 
     })),
     getHealth: vi.fn().mockResolvedValue({ ok: true }),
     getWorkspaceTrust: vi.fn().mockResolvedValue({ trusted: true }),
+    getSessionWarnings: vi.fn().mockResolvedValue([]),
+    getGitStatus: vi.fn().mockResolvedValue({ branch: 'main', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null }),
     listModels: vi.fn().mockResolvedValue([]),
     getSession: vi.fn().mockResolvedValue(session),
     listSessionGroups: vi.fn().mockReturnValue(groups.promise),
     listSkills: vi.fn().mockReturnValueOnce(oldSessionSkills.promise).mockReturnValueOnce(newSessionSkills.promise),
     listSkillsForWorkspace: vi.fn().mockReturnValueOnce(oldWorkspaceSkills.promise).mockReturnValueOnce(newWorkspaceSkills.promise),
   };
-  setKimiClientDeps({ api: () => api as unknown as KimiWebApi, t: key => key });
+  initClientApi(createFakeKimiWebApi(api as never));
+  setKimiClientDeps({ t: key => key });
   cleanups.push(() => {
     sessionsStore().setActiveSessionId(undefined);
     sessionListStore().cancelBackgroundReads();
     sessionViewsStore().stopSessionTimeClock();
+    resetClientApi();
     resetKimiClientDeps();
   });
   sessionsStore().setSessions([session]);
@@ -65,10 +81,9 @@ it('restarts same-session and same-workspace observations after boot', async () 
   vi.spyOn(authStore(), 'checkAuth').mockResolvedValue('proceed');
   vi.spyOn(configStore(), 'refreshServerMeta').mockResolvedValue(undefined);
   vi.spyOn(configStore(), 'loadConfig').mockResolvedValue('committed');
-  vi.spyOn(workspacesStore(), 'loadWorkspaces').mockResolvedValue(undefined);
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
-  const git = vi.spyOn(filesStore(), 'loadGitStatus').mockResolvedValue(undefined);
-  const warnings = vi.spyOn(warningsStore(), 'refreshSessionWarnings').mockImplementation(() => {});
+  const git = api.getGitStatus;
+  const warnings = api.getSessionWarnings;
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const client = useKimiWebClient();
   await client.selectSession('same');
@@ -108,7 +123,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
   expect(newWorkspaceOptions.signal).not.toBe(oldWorkspaceOptions.signal);
   expect(newSessionOptions.signal?.aborted).toBe(false);
   expect(newWorkspaceOptions.signal?.aborted).toBe(false);
-  expect(git).toHaveBeenLastCalledWith('same', newSessionOptions);
+  expect(git).toHaveBeenLastCalledWith('same', undefined, newSessionOptions);
   expect(warnings).toHaveBeenLastCalledWith('same', newSessionOptions);
 
   oldSessionSkills.resolve([{ name: 'obsolete session skill' } as AppSkill]);
@@ -129,6 +144,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
 it('loads workspace skills only for a current trusted workspace', async () => {
   vi.resetModules();
   const { setKimiClientDeps, resetKimiClientDeps } = await import('../src/client/deps');
+  const { initClientApi, resetClientApi } = await import('../src/client/api');
   const { workspacesStore } = await import('../src/stores/workspaces');
   const { sessionListStore } = await import('../src/stores/sessionList');
   const { sessionViewsStore } = await import('../src/stores/sessionViews');
@@ -147,7 +163,8 @@ it('loads workspace skills only for a current trusted workspace', async () => {
     listSkillsForWorkspace,
     trustWorkspace,
   };
-  setKimiClientDeps({ api: () => api as unknown as KimiWebApi, t: key => key });
+  initClientApi(createFakeKimiWebApi(api as never));
+  setKimiClientDeps({ t: key => key });
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
   const store = workspacesStore();
   store.workspaces = ['ws1', 'ws2', 'ws3', 'ws4'].map(id => ({
@@ -161,6 +178,7 @@ it('loads workspace skills only for a current trusted workspace', async () => {
     store.storedActiveWorkspaceId = null;
     sessionListStore().cancelBackgroundReads();
     sessionViewsStore().stopSessionTimeClock();
+    resetClientApi();
     resetKimiClientDeps();
   });
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');

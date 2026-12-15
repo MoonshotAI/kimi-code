@@ -1,4 +1,6 @@
 import { TestkitError } from '#/errors';
+import type { AcceptanceInput } from '#/model/acceptance/shared';
+import type { PromptPrefix } from '#/model/prompt-cache';
 import type { ErrorSpec, ProtocolName, ReplyStep, RequestView, ToolCallSpec } from '#/model/types';
 
 export interface ResolvedUsage {
@@ -37,6 +39,8 @@ export interface ProtocolCodec {
   readonly name: ProtocolName;
   matches(path: string): boolean;
   parseRequest(body: unknown, path: string): RequestView;
+  requestProblems(input: AcceptanceInput): string[];
+  promptPrefix(body: unknown, path: string): PromptPrefix;
   encodeStream(step: ReplyStep, context: EncodeContext): StreamEncoding;
   encodeStreamError(error: ErrorSpec): string;
   encodeJson(step: ReplyStep, context: EncodeContext): EncodedResponse;

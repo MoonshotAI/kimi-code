@@ -1,25 +1,26 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import BlockList from './BlockList.vue';
 import { useHistoryState } from './historyState';
-import { PinScrollKey } from '@moonshot-ai/app-client/contracts';
-import { useActivityRunFolding, useAutoReviewHint } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCall from './ToolCall.vue';
+import ContextCueRow from './ContextCueRow.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
+import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
 import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
-import { formatDuration, toolStackKey } from '@moonshot-ai/app-components';
-import type { ActivityItem } from '@moonshot-ai/app-components';
+import { formatDuration } from '@moonshot-ai/app-core/lib';
+import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
-import { summarizeActivity, summarizeLive } from '@moonshot-ai/app-components';
-import type { SummaryClause, SummaryTone } from '@moonshot-ai/app-components';
+import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
 import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
 
 const props = withDefaults(
@@ -72,36 +73,9 @@ const openKey = `activity:${props.items[0] ? itemKey(props.items[0]) : ''}`;
 const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running'));
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const { activityRunFolding } = useActivityRunFolding();
+const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
-
-const bodyMounted = ref(effectiveOpen.value);
-const bodyOpen = ref(effectiveOpen.value);
-let unmountTimer: ReturnType<typeof setTimeout> | null = null;
-
-watch(effectiveOpen, (now) => {
-  if (now) {
-    if (unmountTimer !== null) {
-      clearTimeout(unmountTimer);
-      unmountTimer = null;
-    }
-    if (bodyMounted.value) {
-      bodyOpen.value = true;
-      return;
-    }
-    bodyMounted.value = true;
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (effectiveOpen.value) bodyOpen.value = true;
-      });
-    });
-    return;
-  }
-  bodyOpen.value = false;
-  unmountTimer = setTimeout(() => {
-    unmountTimer = null;
-    bodyMounted.value = false;
-  }, 200);
-});
+const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -158,12 +132,9 @@ function toggle(): void {
 
 const browserSummary = computed(() => ({ contextOf, recovered: folded.value.recovered }));
 
-const reviewHint = useAutoReviewHint(() => {
-  const item = currentItem.value;
-  return item?.kind === 'tool' && item.tool.autoReviewing === true;
-});
-const live = computed(() => summarizeLive(props.items, currentItem.value, browserSummary.value, reviewHint.value));
-const settled = computed(() => summarizeActivity(props.items, { durationMs: settledDurationMs.value, browser: browserSummary.value }));
+const { t } = useI18n();
+const live = computed(() => summarizeLive(t, props.items, currentItem.value, browserSummary.value));
+const settled = computed(() => summarizeActivity(t, props.items, { durationMs: settledDurationMs.value, browser: browserSummary.value }));
 
 const elapsedLabel = computed(() => {
   if (runStatus.value !== 'running' || startedMs.value === null) return '';
@@ -217,7 +188,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
         <component
           :is="forceOpen ? 'div' : 'button'"
           ref="headEl"
-          class="ar-head"
+          class="ar-head disclosure-head"
           :class="{ 'is-static': forceOpen }"
           v-bind="forceOpen ? {} : { type: 'button', 'aria-expanded': effectiveOpen }"
           @click="toggle"
@@ -258,22 +229,25 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
             @open-media="emit('openMedia', $event)"
             @detach="emit('detach', $event)"
           />
-          <ToolCall
-            v-else
-            :tool="item.tool"
-            :mobile="mobile"
-            :resolve-file-path="props.resolveFilePath"
-            :resolve-image="props.resolveImage"
-            @open-media="emit('openMedia', $event)"
-            @detach="emit('detach', $event)"
-          />
-          <template v-if="item.kind !== 'browser-retry'"><RequestDebugRow v-for="(debug, di) in item.debug ?? []" :key="di" :debug="debug" /></template>
+          <template v-else>
+            <ToolCall
+              :tool="item.tool"
+              :mobile="mobile"
+              :resolve-file-path="props.resolveFilePath"
+              :resolve-image="props.resolveImage"
+              @open-media="emit('openMedia', $event)"
+              @detach="emit('detach', $event)"
+            />
+            <ContextCueRow v-if="showDebugContext && item.tool.note" :cue="toolNoteCue(item.tool)!" />
+          </template>
+          <template v-if="debugModeEnabled && item.kind !== 'browser-retry'"><RequestDebugRow v-for="(debug, di) in item.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
       </div>
     </div>
   </div>
 </template>
 
+<style scoped src="../lib/disclosure-head.css"></style>
 <style scoped>
 .activity-run {
   display: flex;
@@ -289,24 +263,9 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   min-width: 0;
 }
 .ar-head {
-  display: flex;
   flex: 1;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  min-width: 0;
-  min-height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--color-text-muted);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 20px;
-  text-align: left;
-  cursor: pointer;
-  user-select: none;
   transition: color var(--duration-base) var(--ease-out);
 }
 .ar-head:hover {

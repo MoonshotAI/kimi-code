@@ -8,7 +8,7 @@ import type { Cause, StepOutcome, ToolCallOutcome, TurnOutcome } from '../contra
 import type { LoopProfile } from '../contract/profile';
 import type { HookFailure, HookFailureReport } from '#/hook/loop/failure';
 import type { StepEndingRun } from '#/hook/loop/run';
-import type { LoopLlmRequester } from '../request';
+import type { FullLoopLlmRequester, LoopLlmRunObserver } from '../request';
 
 export type TurnMessage = Pick<QueuedItem, 'kind'> & {
   readonly message: Message;
@@ -92,7 +92,8 @@ export interface TurnToolBatchResult {
 }
 
 export interface TurnRuntime {
-  requester(): LoopLlmRequester | undefined;
+  requester(): FullLoopLlmRequester | undefined;
+  readonly llmObserver?: LoopLlmRunObserver;
   readonly policy: PolicyRegistry;
   executeBatch(batch: TurnToolBatch): TurnToolBatchResult | Promise<TurnToolBatchResult>;
   abortBatch(
@@ -140,6 +141,7 @@ export interface Turn {
 }
 
 export interface TurnStep {
+  readonly id: string;
   readonly scope: { readonly signal: AbortSignal; abort(reason?: unknown): void };
   readonly batch: TurnToolBatch;
   steerRequested: boolean;

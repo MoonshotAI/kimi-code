@@ -6,8 +6,7 @@ import { normalizeRemoteCwd } from '#/environment/environmentDefaults';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { Emitter, type Event, type IWaitUntil } from '#/_base/event';
-import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
+import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { Error2, ErrorCodes, isError2, SessionErrors, unwrapErrorCause } from '#/errors';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { IAgentCronService } from '#/features/cron/cronService';
@@ -16,6 +15,9 @@ import { ISessionLockService, type SessionLockLease } from '#/persistence/interf
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { workDirToPin } from '#/session/workspaceContext/workspaceRoots';
+import { locateCheckout } from '#/app/git/workTree';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { normalizeDir, sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import {
   type CreateChildSessionOptions,
   type ForkSessionOptions,
@@ -33,6 +35,7 @@ import { IProjectInstanceManager, type ProjectInstanceLease, type ProjectInstanc
 import {
   ISessionManager,
   type CreateManagedSessionOptions,
+  type MoveManagedSessionOptions,
   type UnguardedSessionLifecycle,
 } from './sessionManager';
 import { unlessProjectGone } from './sessionProject';
@@ -80,6 +83,7 @@ export class SessionManager implements ISessionManager {
     @IEnvironmentService private readonly environments: IEnvironmentService,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {}
 
   async resolveCreationEnvironment(options: CreateManagedSessionOptions) {
@@ -97,6 +101,7 @@ export class SessionManager implements ISessionManager {
     try {
       const effective = {
         ...options,
+        workDir: opened.workDir,
         environmentId: opened.environmentId,
         environmentCwd: opened.environmentCwd,
         ensureMainAgent: options.ensureMainAgent === true || opened.environmentRequested,
@@ -112,6 +117,67 @@ export class SessionManager implements ISessionManager {
     }
   }
 
+  async move(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle> {
+    await this.environments.ready;
+    await this.assertUsableWorkDir(options.workDir);
+    return this.serializeLifecycle(options.sessionId, async () => {
+      const entry = await this.controllerForSession(options.sessionId);
+      if (entry === undefined) {
+        throw new Error2(
+          ErrorCodes.SESSION_NOT_FOUND,
+          `session ${options.sessionId} does not exist`,
+        );
+      }
+      return this.runControllerOperation(entry, async (controller) => {
+        const targetLease = await this.acquireMoveTarget(entry.workspaceId, options.workDir);
+        try {
+          if (targetLease.instance.id !== entry.workspaceId) {
+            this.telemetry
+              .withContext({ session_id: options.sessionId })
+              .track2('worktree_resume_relocated', { outcome: 'rejected_cross_project' });
+            throw new Error2(
+              ErrorCodes.REQUEST_INVALID,
+              `Directory "${options.workDir}" belongs to a different project`,
+              {
+                details: {
+                  sessionId: options.sessionId,
+                  workspaceId: entry.workspaceId,
+                  targetWorkspaceId: targetLease.instance.id,
+                },
+              },
+            );
+          }
+          const canonicalWorkDir = normalizeDir(
+            await this.hostFs.realpath(options.workDir).catch(() => options.workDir),
+          );
+          const environmentCwd = workDirToPin(canonicalWorkDir, targetLease.instance.root);
+          return await controller.move({
+            sessionId: options.sessionId,
+            workDir: canonicalWorkDir,
+            environmentCwd,
+          });
+        } finally {
+          targetLease.dispose();
+        }
+      });
+    });
+  }
+
+  private async acquireMoveTarget(workspaceId: string, workDir: string): Promise<ProjectInstanceLease> {
+    const own = await this.projects.acquire({ workspaceId });
+    if (await this.isCheckoutOf(own.instance.root, workDir)) return own;
+    own.dispose();
+    return this.projects.acquire({ cwd: workDir });
+  }
+
+  private async isCheckoutOf(root: string, workDir: string): Promise<boolean> {
+    const dir = toAbsoluteDir(workDir);
+    if (dir === undefined) return false;
+    const location = await locateCheckout(this.hostFs, dir).catch(() => undefined);
+    if (location?.kind !== 'grouped') return false;
+    return [location.mainDir, location.canonicalMainDir].some((mainDir) => sameDir(mainDir, root));
+  }
+
   private async openCreation(options: CreateManagedSessionOptions) {
     await this.environments.ready;
     const declarations = options.environmentId === LOCAL_ENVIRONMENT_ID
@@ -119,16 +185,21 @@ export class SessionManager implements ISessionManager {
       : await this.environmentDeclarations.declarations();
     const environmentId = options.environmentId ?? declarations?.defaultId;
     const remote = environmentId !== undefined && environmentId !== LOCAL_ENVIRONMENT_ID;
-    if (options.workDir !== undefined && !remote) await this.assertUsableWorkDir(options.workDir);
+    const workDir = remote || options.workDir === undefined ? options.workDir : normalizeDir(options.workDir);
+    if (workDir !== undefined && !remote) await this.assertUsableWorkDir(workDir);
     const lease = await this.projects.acquire(
-      options.workspaceId === undefined ? { cwd: options.workDir } : { workspaceId: options.workspaceId },
+      options.workspaceId === undefined ? { cwd: workDir } : { workspaceId: options.workspaceId },
+      options.clientKind,
     );
     try {
       if (!remote) {
         return {
           workspaceId: lease.instance.id,
+          workDir,
           environmentId,
-          environmentCwd: options.environmentCwd ?? workDirToPin(options.workDir, lease.instance.root),
+          environmentCwd: options.environmentCwd === undefined
+            ? workDirToPin(workDir, lease.instance.root)
+            : normalizeDir(options.environmentCwd),
           environmentRequested: options.environmentCwd !== undefined,
           lease,
         };
@@ -153,6 +224,7 @@ export class SessionManager implements ISessionManager {
       }
       return {
         workspaceId: lease.instance.id,
+        workDir,
         environmentId,
         environmentCwd: declared === undefined ? cwd : normalizeRemoteCwd(cwd),
         environmentRequested: true,
@@ -510,9 +582,7 @@ export class SessionManager implements ISessionManager {
     if (summary === undefined) return undefined;
     await this.environments.ready;
     return unlessProjectGone(
-      this.controllerForWorkspace({ workspaceId: summary.workspaceId, reviveFrom: summary.cwd }),
+      this.controllerForWorkspace({ workspaceId: summary.projectId, reviveFrom: summary.cwd }),
     );
   }
 }
-
-registerScopedService(LifecycleScope.App, ISessionManager, SessionManager, ScopeActivation.OnScopeCreated, 'sessionManager');

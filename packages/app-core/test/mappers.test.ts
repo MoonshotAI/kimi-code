@@ -220,10 +220,6 @@ describe('agent feed frames', () => {
         plan_mode: true,
         swarm_mode: false,
         tower_mode: false,
-        plan_mode_available: false,
-        swarm_mode_available: true,
-        tower_mode_available: false,
-        goal_mode_available: false,
       }),
     ).toEqual({
       status: 'running',
@@ -233,10 +229,6 @@ describe('agent feed frames', () => {
       planMode: true,
       swarmMode: false,
       towerMode: false,
-      planModeAvailable: false,
-      swarmModeAvailable: true,
-      towerModeAvailable: false,
-      goalModeAvailable: false,
     });
   });
 
@@ -252,12 +244,25 @@ describe('agent feed frames', () => {
         plan_mode: false,
         swarm_mode: false,
         tower_mode: false,
-        plan_mode_available: true,
-        swarm_mode_available: true,
-        tower_mode_available: true,
-        goal_mode_available: true,
       }),
     ).toMatchObject({ status: 'running', compacting: true });
+  });
+
+  it('maps the compaction start time of the agent frame to epoch milliseconds', () => {
+    expect(
+      toAppAgentState({
+        type: 'agent',
+        session_id: 's1',
+        agent_id: 'main',
+        event_created_at: '2026-01-01T00:00:05.000Z',
+        status: 'idle',
+        compacting: true,
+        compacting_started_at: '2026-01-01T00:00:00.000Z',
+        plan_mode: false,
+        swarm_mode: false,
+        tower_mode: false,
+      }),
+    ).toMatchObject({ compacting: true, compactingStartedAt: Date.parse('2026-01-01T00:00:00.000Z') });
   });
 
   it('treats a goal frame without a goal as no goal', () => {

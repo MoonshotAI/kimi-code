@@ -8,6 +8,7 @@ import {
   type FsGitStatusBatchResponse,
   type FsBatchError,
   type FsPullRequest,
+  type FsPullRequestLookup,
   type FsPullRequestRequest,
   type FsPullRequestBatchRequest,
   type FsPullRequestBatchResponse,
@@ -42,6 +43,7 @@ const FsWireErrorCode = {
   VALIDATION_FAILED: 40001,
   FS_PATH_NOT_FOUND: 40409,
   ENVIRONMENT_NOT_FOUND: 40420,
+  FS_DIRECTORY_NOT_FOUND: 40422,
   SESSION_BUSY: 40901,
   FS_IS_DIRECTORY: 40906,
   FS_IS_BINARY: 40907,
@@ -73,6 +75,7 @@ import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IProjectGitService } from '#/project/projectGit/projectGit';
+import { isOpenHarmonyEnvironment } from '#/environment/shareBinRg';
 
 import { readStream, runCommand } from './internal/fsProcess';
 import { ensureRgPath, type RgProbe, type RgResolution } from './internal/rgLocator';
@@ -152,6 +155,7 @@ export class ProjectFsService implements IProjectFsService {
   }>();
   private rgResolution: RgResolution | null | undefined = undefined;
   private fdResolution: FdResolution | null | undefined = undefined;
+  private fdDownload: Promise<void> | undefined = undefined;
   private realRootsCache:
     | { readonly key: string; readonly roots: readonly { dir: string; real: string }[] }
     | undefined = undefined;
@@ -787,6 +791,7 @@ export class ProjectFsService implements IProjectFsService {
     const query: SuggestQuery = {
       nameQuery: queryLower,
       pathSegments,
+      rawQuery: req.query.replaceAll('\\', '/'),
       showHidden: req.show_hidden || queryLower.startsWith('.'),
       followGitignore: req.follow_gitignore,
       includeGlobs: req.include_globs,
@@ -1135,56 +1140,9 @@ export class ProjectFsService implements IProjectFsService {
         for (const root of roots) args.push(root.dir);
       }
 
-      const lease = this.resolver.acquire(
-        { environmentId: this.environmentId },
-        ['process'],
-      );
-      const proc = await lease.environment.process!.spawn(rgBinary, args, { cwd: this.workDir });
-      let killed = false;
-      const kill = (): void => {
-        if (killed) return;
-        killed = true;
-        void proc.kill('SIGKILL');
-      };
-      const onAbort = (): void => kill();
-      if (signal.aborted) kill();
-      else signal.addEventListener('abort', onAbort, { once: true });
-
-      let stdoutBuf = '';
-      const drainStdout = async (): Promise<void> => {
-        proc.stdout.setEncoding('utf-8');
-        try {
-          for await (const chunk of proc.stdout) {
-            stdoutBuf += chunk as string;
-            let nl = stdoutBuf.indexOf('\n');
-            while (nl >= 0) {
-              handleLine(stdoutBuf.slice(0, nl), ignored);
-              stdoutBuf = stdoutBuf.slice(nl + 1);
-              nl = stdoutBuf.indexOf('\n');
-            }
-          }
-          if (stdoutBuf.length > 0) handleLine(stdoutBuf, ignored);
-        } catch (error) {
-          if (!(killed && isPrematureCloseError(error))) throw error;
-        }
-      };
-
-      let exitCode: number;
-      try {
-        [, , exitCode] = await Promise.all([
-          drainStdout(),
-          readStream(proc.stderr),
-          proc.wait().catch(() => -1),
-        ]);
-      } finally {
-        signal.removeEventListener('abort', onAbort);
-        try {
-          void proc.dispose();
-        } catch {
-        }
-        lease.dispose();
-      }
-
+      const { exitCode, killed } = await this.runRgLines(rgBinary, args, signal, (line) => {
+        handleLine(line, ignored);
+      });
       if (!killed && exitCode !== 0 && exitCode !== 1) {
         throw new Error(`rg --files exited with code ${exitCode}`);
       }
@@ -1307,20 +1265,40 @@ export class ProjectFsService implements IProjectFsService {
       pathFilter: filter,
       scopeToCwd: req.root !== undefined,
       includePullRequest: req.include_pull_request !== false,
+      ...(req.include_untracked === true ? { includeUntracked: true } : {}),
     });
   }
 
   gitStatusBatch(req: FsGitStatusBatchRequest): Promise<FsGitStatusBatchResponse> {
-    return this.batchGitValues(req.roots, (root) => this.gitStatus({ root, include_pull_request: req.include_pull_request }));
+    return this.batchGitValues(req.roots, (root) =>
+      this.gitStatus({
+        root,
+        include_pull_request: req.include_pull_request,
+        include_untracked: req.include_untracked,
+      }),
+    );
   }
 
-  pullRequestBatch(req: FsPullRequestBatchRequest): Promise<FsPullRequestBatchResponse> {
-    return this.batchGitValues(req.roots, (root) => this.pullRequest({ root }));
+  async pullRequestBatch(req: FsPullRequestBatchRequest): Promise<FsPullRequestBatchResponse> {
+    const { results: lookups, errors } = await this.batchGitValues(req.roots, (root) =>
+      this.pullRequestLookup({ root }),
+    );
+    const results = Object.create(null) as FsPullRequestBatchResponse['results'];
+    const statuses = Object.create(null) as NonNullable<FsPullRequestBatchResponse['statuses']>;
+    for (const [root, lookup] of Object.entries(lookups)) {
+      results[root] = lookup.pullRequest;
+      statuses[root] = { pull_request_status: lookup.status, pull_request_error: lookup.error };
+    }
+    return { results, errors, statuses };
   }
 
   async pullRequest(req: FsPullRequestRequest): Promise<FsPullRequest | null> {
+    return (await this.pullRequestLookup(req)).pullRequest;
+  }
+
+  async pullRequestLookup(req: FsPullRequestRequest): Promise<FsPullRequestLookup> {
     const cwd = await this.resolveGitRoot(req.root);
-    return this.git.pullRequestAt(cwd);
+    return this.git.pullRequestLookupAt(cwd);
   }
 
   private async batchGitValues<T>(
@@ -1359,11 +1337,20 @@ export class ProjectFsService implements IProjectFsService {
   }
 
   private async resolveGitRoot(root?: string): Promise<string> {
-    if (root === undefined) return this.workDir;
-    const cwd = root === '/' && this.isWithinWorkspace(root) ? this.path.resolve(root) : await this.resolveWithin(root);
+    const cwd =
+      root === undefined
+        ? this.workDir
+        : root === '/' && this.isWithinWorkspace(root)
+          ? this.path.resolve(root)
+          : await this.resolveWithin(root);
     const stat = await this.hostFs.stat(cwd).catch(() => undefined);
-    if (stat?.isDirectory !== true) {
-      throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git root is not a directory: ${root}`, {
+    if (stat === undefined) {
+      throw new Error2(ErrorCodes.FS_DIRECTORY_NOT_FOUND, `directory does not exist: ${root ?? cwd}`, {
+        details: { cwd, path: root },
+      });
+    }
+    if (!stat.isDirectory) {
+      throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git root is not a directory: ${root ?? cwd}`, {
         details: { cwd, path: root },
       });
     }
@@ -1398,9 +1385,6 @@ export class ProjectFsService implements IProjectFsService {
     const roots = await this.suggestRoots();
     args.push('.', ...roots.filter((root) => !root.primary).map((root) => root.dir));
 
-    const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
-    const proc = await lease.environment.process!.spawn(rgPath, args, { cwd: this.workDir });
-
     const primary = roots.find((root) => root.primary);
     const acc = new RgJsonAccumulator(req, (path) => {
       if (!this.path.isAbsolute(path) || primary === undefined) return path;
@@ -1408,49 +1392,10 @@ export class ProjectFsService implements IProjectFsService {
         ? this.toRelFrom(primary.dir, path)
         : path;
     });
-    let killed = false;
-    const kill = (): void => {
-      if (killed) return;
-      killed = true;
-      void proc.kill('SIGKILL');
-    };
-    const onAbort = (): void => kill();
-    if (signal.aborted) kill();
-    else signal.addEventListener('abort', onAbort, { once: true });
-
-    let stdoutBuf = '';
-    const drainStdout = async (): Promise<void> => {
-      proc.stdout.setEncoding('utf-8');
-      try {
-        for await (const chunk of proc.stdout) {
-          stdoutBuf += chunk as string;
-          let nl = stdoutBuf.indexOf('\n');
-          while (nl >= 0) {
-            const line = stdoutBuf.slice(0, nl);
-            stdoutBuf = stdoutBuf.slice(nl + 1);
-            if (line.length > 0) {
-              acc.feed(line);
-              if (acc.capped) kill();
-            }
-            nl = stdoutBuf.indexOf('\n');
-          }
-        }
-        if (stdoutBuf.length > 0) acc.feed(stdoutBuf);
-      } catch (error) {
-        if (!(killed && isPrematureCloseError(error))) throw error;
-      }
-    };
-
-    try {
-      await Promise.all([drainStdout(), readStream(proc.stderr), proc.wait().catch(() => -1)]);
-    } finally {
-      signal.removeEventListener('abort', onAbort);
-      try {
-        void proc.dispose();
-      } catch {
-      }
-      lease.dispose();
-    }
+    await this.runRgLines(rgPath, args, signal, (line, stop) => {
+      acc.feed(line);
+      if (acc.capped) stop();
+    });
 
     return acc.finish(signal.aborted, Date.now() - startedAt);
   }
@@ -1596,18 +1541,111 @@ export class ProjectFsService implements IProjectFsService {
 
   private async resolveFd(signal: AbortSignal): Promise<FdResolution | null> {
     if (this.fdResolution !== undefined) return this.fdResolution;
+    if (this.fdDownload !== undefined) return null;
     const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
     try {
       this.fdResolution = await ensureFdPath({
         exec: (args) => runCommand(lease.environment.process!, args, { cwd: this.workDir, signal }),
       }, { environment: lease.environment, signal });
+      return this.fdResolution;
     } catch (error) {
       if (signal.aborted) throw error;
-      this.fdResolution = null;
+      if (!isOpenHarmonyEnvironment(lease.environment)) {
+        this.fdResolution = null;
+        return null;
+      }
     } finally {
       lease.dispose();
     }
-    return this.fdResolution;
+    this.downloadFd();
+    return null;
+  }
+
+  private downloadFd(): void {
+    this.fdDownload ??= (async () => {
+      const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
+      try {
+        return await ensureFdPath({
+          exec: (args) => runCommand(lease.environment.process!, args, { cwd: this.workDir }),
+        }, { environment: lease.environment, allowDownload: true });
+      } finally {
+        lease.dispose();
+      }
+    })()
+      .then(
+        (resolution) => {
+          this.fdResolution = resolution;
+        },
+        () => {
+          this.fdResolution = null;
+        },
+      )
+      .finally(() => {
+        this.fdDownload = undefined;
+      });
+  }
+
+  private async runRgLines(
+    binary: string,
+    args: readonly string[],
+    signal: AbortSignal,
+    onLine: (line: string, stop: () => void) => void,
+  ): Promise<{ readonly exitCode: number; readonly killed: boolean }> {
+    const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
+    const proc = await lease.environment.process!.spawn(binary, args, { cwd: this.workDir }).catch((error: unknown) => {
+      lease.dispose();
+      throw error;
+    });
+    let killed = false;
+    const kill = (): void => {
+      if (killed) return;
+      killed = true;
+      void proc.kill('SIGKILL');
+    };
+    let streaming = true;
+    const stop = (): void => {
+      if (streaming) kill();
+    };
+    const onAbort = (): void => kill();
+    if (signal.aborted) kill();
+    else signal.addEventListener('abort', onAbort, { once: true });
+
+    let stdoutBuf = '';
+    const drainStdout = async (): Promise<void> => {
+      proc.stdout.setEncoding('utf-8');
+      try {
+        for await (const chunk of proc.stdout) {
+          stdoutBuf += chunk as string;
+          let nl = stdoutBuf.indexOf('\n');
+          while (nl >= 0) {
+            const line = stdoutBuf.slice(0, nl);
+            stdoutBuf = stdoutBuf.slice(nl + 1);
+            if (line.length > 0) onLine(line, stop);
+            nl = stdoutBuf.indexOf('\n');
+          }
+        }
+        streaming = false;
+        if (stdoutBuf.length > 0) onLine(stdoutBuf, stop);
+      } catch (error) {
+        if (!(killed && isPrematureCloseError(error))) throw error;
+      }
+    };
+
+    try {
+      const [, , exitCode] = await Promise.all([
+        drainStdout(),
+        readStream(proc.stderr),
+        proc.wait().catch(() => -1),
+      ]);
+      return { exitCode, killed };
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      try {
+        void proc.dispose();
+      } catch {
+      }
+      lease.dispose();
+    }
   }
 
   private async resolveRg(): Promise<RgResolution | null> {
@@ -1971,6 +2009,9 @@ function toGitBatchError(err: unknown): FsBatchError {
   }
   if (err instanceof Error2) {
     if (err.code === ErrorCodes.FS_GIT_UNAVAILABLE) return { code: 40908, msg: err.message };
+    if (err.code === ErrorCodes.FS_DIRECTORY_NOT_FOUND) {
+      return { code: FsWireErrorCode.FS_DIRECTORY_NOT_FOUND, msg: err.message };
+    }
     if (err.code === ErrorCodes.FS_PATH_ESCAPES) {
       return { code: FsWireErrorCode.FS_PATH_ESCAPES_SESSION, msg: err.message };
     }

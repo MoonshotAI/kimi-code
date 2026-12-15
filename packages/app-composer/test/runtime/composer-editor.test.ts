@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EditorState } from 'prosemirror-state';
 import type { Decoration, DecorationSet } from 'prosemirror-view';
-import { attachmentKeyFor, attachmentRegistryKey, createAttachmentRegistryPlugin, type AttachmentEntry } from '../../src/features/attachment/registry';
-import { attachmentErrorDecorations, composerClipboardSerializer, composerPlugins, createLeadingSlashCommandDecorations, leadingSlashCommandDecorations } from '../../src/runtime/plugins';
+import { attachmentKeyFor, type AttachmentEntry } from '../../src/features/attachment/entry';
+import { createAttachmentErrorDecorations, composerClipboardSerializer, composerPlugins, createLeadingSlashCommandDecorations } from '../../src/runtime/plugins';
 import { liveComposerEditorFor, registerLiveComposerEditor } from '../../src/runtime/editorRegistry';
 import type { ComposerEditorApi } from '../../src/runtime/contracts';
 import { composerSchema, docToText, posToTextOffset, quoteNode, removeAttachmentLinks, textToDoc } from '../../src/model';
@@ -27,12 +27,13 @@ function stateWith(entries: AttachmentEntry[]): EditorState {
   return EditorState.create({
     schema: composerSchema,
     doc: textToDoc(WIRE, { reviveMentions: true }),
-    plugins: [createAttachmentRegistryPlugin({ initialEntries: entries }), attachmentErrorDecorations],
+    plugins: [createAttachmentErrorDecorations((attId) => entries.find((entry) => entry.attId === attId))],
   });
 }
 
 function erroredClasses(state: EditorState): { from: number; to: number; class?: string }[] {
-  const decos = attachmentErrorDecorations.props.decorations?.call(null, state) as DecorationSet | null | undefined;
+  const plugin = state.plugins[0]!;
+  const decos = plugin.props.decorations?.call(plugin, state) as DecorationSet | null | undefined;
   if (!decos) return [];
   return decos.find().map((deco: Decoration) => ({ from: deco.from, to: deco.to, class: deco.type.attrs.class as string | undefined }));
 }
@@ -58,7 +59,7 @@ function commandState(text: string, reviveMentions = false, towerEnabled?: boole
     doc: textToDoc(text, { reviveMentions }),
     plugins: [
       towerEnabled === undefined
-        ? leadingSlashCommandDecorations
+        ? createLeadingSlashCommandDecorations()
         : createLeadingSlashCommandDecorations(() => buildSlashItems([], { towerEnabled })),
     ],
   });
@@ -127,7 +128,7 @@ describe('leading slash command decorations', () => {
     const docFor = (recognize: boolean): EditorState => EditorState.create({
       schema: composerSchema,
       doc: textToDoc('/compact tighten it'),
-      plugins: composerPlugins(undefined, undefined, undefined, undefined, recognize),
+      plugins: composerPlugins([], () => undefined, undefined, undefined, recognize),
     });
     const decorationsOf = (state: EditorState): number =>
       state.plugins.reduce((count, plugin) => {
@@ -202,8 +203,8 @@ describe('leading slash command decorations', () => {
   });
 });
 
-describe('attachmentErrorDecorations', () => {
-  it('marks exactly the pills whose registry entry carries an error', () => {
+describe('createAttachmentErrorDecorations', () => {
+  it('marks exactly the pills whose resource entry carries an error', () => {
     const state = stateWith([
       entry({ error: 'upload-failed' }),
       entry({ attId: 'bbbbbbbb', key: attachmentKeyFor({ kind: 'file', attId: 'bbbbbbbb' }), name: 'b.pdf' }),
@@ -221,7 +222,7 @@ describe('attachmentErrorDecorations', () => {
     expect(erroredClasses(stateWith([entry(), entry({ attId: 'bbbbbbbb', key: attachmentKeyFor({ kind: 'file', attId: 'bbbbbbbb' }), name: 'b.pdf' })]))).toEqual([]);
   });
 
-  it('marks an entry-less pill missing immediately (an undo-resurrected pill whose entry the reconcile dropped)', () => {
+  it('marks an entry-less pill missing immediately (an undo-resurrected pill whose resource is unavailable)', () => {
     const decos = erroredClasses(stateWith([]));
     expect(decos).toHaveLength(2);
     expect(decos.every((deco) => deco.class === 'attachment-missing')).toBe(true);
@@ -234,15 +235,15 @@ describe('attachmentErrorDecorations', () => {
 
   it('marks every pill referencing the errored entry (refCount > 1) and unmarks on recovery', () => {
     const twice = 'see [a.pdf](kimi-code-composer://attachments/aaaaaaaa) twice [a.pdf](kimi-code-composer://attachments/aaaaaaaa)';
+    const entries = [entry({ error: 'upload-interrupted' })];
     const errored = EditorState.create({
       schema: composerSchema,
       doc: textToDoc(twice, { reviveMentions: true }),
-      plugins: [createAttachmentRegistryPlugin({ initialEntries: [entry({ error: 'upload-interrupted' })] }), attachmentErrorDecorations],
+      plugins: [createAttachmentErrorDecorations((attId) => entries.find((entry) => entry.attId === attId))],
     });
     expect(erroredClasses(errored)).toHaveLength(2);
-    const recovered = errored.apply(
-      errored.tr.setMeta(attachmentRegistryKey, { type: 'patch', attId: 'aaaaaaaa', patch: { uploading: true, error: undefined } }),
-    );
+    entries[0] = { ...entries[0]!, uploading: true, error: undefined };
+    const recovered = errored.apply(errored.tr);
     expect(erroredClasses(recovered)).toEqual([]);
   });
 });
@@ -253,7 +254,7 @@ describe('composerPlugins inventory rebuild', () => {
     const mounted = EditorState.create({
       schema: composerSchema,
       doc: textToDoc('[a.pdf](kimi-code-composer://attachments/1)', { reviveMentions: true }),
-      plugins: composerPlugins([sessionA]),
+      plugins: composerPlugins([sessionA], (attId) => attId === sessionA.attId ? sessionA : undefined),
     });
     expect(attachmentInventory(mounted).orderedIds).toEqual(['1']);
     expect(attachmentInventory(mounted).refCounts.get('1')).toBe(1);
@@ -262,7 +263,7 @@ describe('composerPlugins inventory rebuild', () => {
     const switched = EditorState.create({
       schema: composerSchema,
       doc: textToDoc('[b.pdf](kimi-code-composer://attachments/1)', { reviveMentions: true }),
-      plugins: composerPlugins([sessionB]),
+      plugins: composerPlugins([sessionB], (attId) => attId === sessionB.attId ? sessionB : undefined),
     });
     expect(attachmentInventory(switched).orderedIds).toEqual(['1']);
   });
@@ -271,16 +272,17 @@ describe('composerPlugins inventory rebuild', () => {
     const cleared = EditorState.create({
       schema: composerSchema,
       doc: textToDoc('[a.pdf](kimi-code-composer://attachments/1)', { reviveMentions: true }),
-      plugins: composerPlugins(),
+      plugins: composerPlugins([], () => undefined),
     });
     expect(attachmentInventory(cleared).orderedIds).toEqual([]);
   });
 
   it('preserves active entries the new doc does not reference', () => {
+    const active = entry({ attId: '1', key: 'blob:1', fileId: 'f_a' });
     const state = EditorState.create({
       schema: composerSchema,
       doc: textToDoc('plain text', { reviveMentions: true }),
-      plugins: composerPlugins([entry({ attId: '1', key: 'blob:1', fileId: 'f_a' })]),
+      plugins: composerPlugins([active], (attId) => attId === active.attId ? active : undefined),
     });
     expect(attachmentInventory(state).orderedIds).toEqual(['1']);
     expect(attachmentInventory(state).refCounts.has('1')).toBe(false);
@@ -291,14 +293,14 @@ describe('composerPlugins inventory rebuild', () => {
     const rebuilt = EditorState.create({
       schema: composerSchema,
       doc: textToDoc('edited @tok [a.pdf](kimi-code-composer://attachments/1)', { reviveMentions: true }),
-      plugins: composerPlugins([current]),
+      plugins: composerPlugins([current], (attId) => attId === current.attId ? current : undefined),
     });
     expect(attachmentInventory(rebuilt).orderedIds).toEqual(['1']);
     expect(attachmentInventory(rebuilt).refCounts.get('1')).toBe(1);
     const cleared = EditorState.create({
       schema: composerSchema,
       doc: textToDoc('', { reviveMentions: true }),
-      plugins: composerPlugins([current]),
+      plugins: composerPlugins([current], (attId) => attId === current.attId ? current : undefined),
     });
     expect(attachmentInventory(cleared).orderedIds).toEqual(['1']);
     expect(attachmentInventory(cleared).refCounts.has('1')).toBe(false);
@@ -310,12 +312,12 @@ describe('composerPlugins inventory rebuild', () => {
     EditorState.create({
       schema: composerSchema,
       doc: textToDoc(draft, { reviveMentions: true }),
-      plugins: composerPlugins([uploaded]),
+      plugins: composerPlugins([uploaded], (attId) => attId === uploaded.attId ? uploaded : undefined),
     });
     const browsing = EditorState.create({
       schema: composerSchema,
       doc: textToDoc('an old message', { reviveMentions: true }),
-      plugins: composerPlugins([uploaded]),
+      plugins: composerPlugins([uploaded], (attId) => attId === uploaded.attId ? uploaded : undefined),
     });
     expect(attachmentInventory(browsing).orderedIds).toEqual(['aaaaaaaa']);
     expect(attachmentInventory(browsing).refCounts.has('aaaaaaaa')).toBe(false);
@@ -323,7 +325,7 @@ describe('composerPlugins inventory rebuild', () => {
     const returned = EditorState.create({
       schema: composerSchema,
       doc: textToDoc(draft, { reviveMentions: true }),
-      plugins: composerPlugins([uploaded]),
+      plugins: composerPlugins([uploaded], (attId) => attId === uploaded.attId ? uploaded : undefined),
     });
     expect(attachmentInventory(returned).orderedIds).toEqual(['aaaaaaaa']);
     expect(attachmentInventory(returned).refCounts.get('aaaaaaaa')).toBe(1);

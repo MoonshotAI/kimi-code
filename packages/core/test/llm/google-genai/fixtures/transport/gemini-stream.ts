@@ -10,6 +10,7 @@ export default {
     headers: { 'x-custom': 'custom' },
   },
   response: {
+    headers: { 'x-request-id': 'req-gemini-stream-header' },
     sse: {
       done: false,
       events: [{
@@ -31,10 +32,15 @@ export default {
     },
     outcome: {
       type: 'done',
+      requestId: 'req-gemini-stream-header',
+      headers: { 'x-request-id': 'req-gemini-stream-header' },
       message: {
         role: 'assistant',
         content: [{ type: 'text', text: 'Gemini 你好' }],
         toolCalls: [],
+        attributes: {
+          headers: { 'x-request-id': 'req-gemini-stream-header' },
+        },
       },
       finish: { finishReason: 'completed', rawFinishReason: 'STOP' },
       messageId: 'resp-gemini-stream',

@@ -1,7 +1,10 @@
+import type { ClientKind } from '@moonshot-ai/kimi-code-sdk';
 
 export const DESKTOP_PRODUCT_NAME = 'kimi-code-desktop';
 
 export const DESKTOP_MSH_PLATFORM = 'kimi_code_desktop';
+
+export const DESKTOP_CLIENT_KIND = 'desktop' satisfies ClientKind;
 
 export const DESKTOP_UI_MODE = 'desktop';
 

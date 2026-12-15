@@ -1,7 +1,6 @@
 import { ScopeActivation } from '#/_base/di/instantiation';
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { IGoalDeadlineScheduler } from './goalDeadlineScheduler';
 import { GoalDeadlineSchedulerService } from './goalDeadlineSchedulerService';
@@ -22,29 +21,23 @@ export class GoalFeature extends Feature {
     super();
     this.contributeAgentService(IAgentGoalService, AgentGoalService);
     this.contributeService(LifecycleScope.App, IGoalDeadlineScheduler, GoalDeadlineSchedulerService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeTool(ICreateGoalTool, CreateGoalTool, {
       name: 'CreateGoal',
       domain: 'goal',
-      userConfigurable: true,
     });
     this.contributeTool(IGetGoalTool, GetGoalTool, {
       name: 'GetGoal',
       domain: 'goal',
-      userConfigurable: true,
     });
     this.contributeTool(ISetGoalBudgetTool, SetGoalBudgetTool, {
       name: 'SetGoalBudget',
       domain: 'goal',
-      userConfigurable: true,
     });
     this.contributeTool(IUpdateGoalTool, UpdateGoalTool, {
       name: 'UpdateGoal',
       domain: 'goal',
-      userConfigurable: true,
     });
   }
 }
-
-registerFeature(GoalFeature);

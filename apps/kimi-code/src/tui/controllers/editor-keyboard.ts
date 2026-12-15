@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
-import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk';
 
 import {
   ClipboardMediaError,
@@ -18,7 +17,7 @@ import {
   EXIT_CONFIRM_WINDOW_MS,
   LLM_NOT_SET_MESSAGE,
 } from '../constant/kimi-tui';
-import { isKeyRelease, isKeyRepeat, Key, matchesKey, TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { isKeyRelease, isKeyRepeat, isViewportTUI, Key, matchesKey } from '@moonshot-ai/pi-tui';
 import { normalizeCapsLockedCtrl } from '../components/editor/custom-editor';
 import { FOLLOW_UP_KEYMAP, resolveFollowUpBehavior, type FollowUpDelivery } from '../config';
 import { MEDIA_STAGING_TTL_SECONDS } from '../constant/media';
@@ -29,23 +28,26 @@ import type {
   VideoAttachment,
 } from '../utils/image-attachment-store';
 import { extractMediaAttachments, imageExtensionForMime } from '../utils/image-placeholder';
-import { resolveUserInput } from '../commands/resolve';
+import { resolveHostUserInput } from '../commands/resolve';
 import type { PendingExit, QueuedMessage } from '../types';
 import type { TUIState } from '../tui-state';
 import type { BtwPanelController } from './btw-panel';
 import type { SurveyController } from './survey-controller';
 import type { ModelMigrationController } from './model-migration';
+import type { WorktreeCreationController } from './worktree-creation';
 
 export interface EditorKeyboardHost {
   state: TUIState;
   session: Session | undefined;
   cancelInFlight: (() => void) | undefined;
   harness?: KimiHarness | undefined;
+  requestCancelBeforeTurn?(): void;
 
   handleUserInput(text: string, delivery?: FollowUpDelivery): void;
   readonly btwPanelController: BtwPanelController;
   readonly surveyController: SurveyController;
   readonly modelMigration?: ModelMigrationController;
+  readonly worktreeCreation?: Pick<WorktreeCreationController, 'busy' | 'cancel'>;
   readonly promptPredictionController?: import('./prompt-prediction').PromptPredictionController;
   readonly skillCommandMap: Map<string, string>;
   readonly pluginCommandMap: Map<string, string>;
@@ -53,7 +55,7 @@ export interface EditorKeyboardHost {
   readonly defaultSkillPathForCommand?: (commandName: string) => string | undefined;
   retainSkillVariantSelection?(text: string): void;
   beginInputHistoryRecall?(): void;
-  restoreInputHistoryEntry?(direction: 1 | -1): void;
+  restoreInputHistoryEntry?(direction: 1 | -1, content?: string): void;
   restoreInputHistoryDraft?(): void;
   steerQueuedMessagesIntoRunningTurn(manual?: boolean): void;
   validateMediaCapabilities(extraction: {
@@ -65,6 +67,7 @@ export interface EditorKeyboardHost {
   recallLastQueued(): QueuedMessage | undefined;
   isSteeringQueuedMessages(): boolean;
   showError(msg: string): void;
+  showStatus?(msg: string): void;
   track(event: string, props?: Record<string, unknown>): void;
   updateEditorBorderHighlight(text?: string): void;
   updateGoalLengthWarning(text: string | undefined): void;
@@ -76,7 +79,7 @@ export interface EditorKeyboardHost {
   cancelRunningShellCommand(): void;
   hideSessionPicker(): void;
   openUndoSelector(): void;
-  stop(exitCode?: number): Promise<void>;
+  requestExit(): Promise<void>;
   ensureSession(): Promise<Session | undefined>;
   handlePlanToggle(next: boolean): void;
   handleInputModeChange(mode: 'prompt' | 'bash'): void;
@@ -151,7 +154,7 @@ export class EditorKeyboardController {
     });
 
     editor.onRecall = (entry: string, direction: 1 | -1) => {
-      host.restoreInputHistoryEntry?.(direction);
+      host.restoreInputHistoryEntry?.(direction, entry);
       if (entry.startsWith('!')) {
         editor.setInputMode('bash');
         return entry.slice(1);
@@ -193,6 +196,14 @@ export class EditorKeyboardController {
         return;
       }
 
+      if (
+        host.worktreeCreation?.busy === true &&
+        (this.clearEditorTextIfPresent() || host.worktreeCreation.cancel())
+      ) {
+        this.clearPendingExit();
+        return;
+      }
+
       if (host.state.appState.isCompacting) {
         this.clearPendingExit();
 
@@ -213,7 +224,7 @@ export class EditorKeyboardController {
 
       if (this.pendingExit?.kind === 'ctrl-c') {
         this.clearPendingExit();
-        void host.stop();
+        void host.requestExit();
         return;
       }
 
@@ -226,7 +237,7 @@ export class EditorKeyboardController {
     editor.onCtrlD = () => {
       if (this.pendingExit?.kind === 'ctrl-d') {
         this.clearPendingExit();
-        void host.stop();
+        void host.requestExit();
         return;
       }
       this.armPendingExit('ctrl-d', CTRL_D_HINT);
@@ -240,6 +251,10 @@ export class EditorKeyboardController {
         return;
       }
       if (host.btwPanelController.closeOrCancel()) {
+        this.clearPendingUndoEsc();
+        return;
+      }
+      if (host.worktreeCreation?.cancel() === true) {
         this.clearPendingUndoEsc();
         return;
       }
@@ -262,6 +277,10 @@ export class EditorKeyboardController {
     };
 
     editor.onShiftTab = () => {
+      if (host.worktreeCreation?.busy === true) {
+        host.showStatus?.('Wait for the worktree to finish setting up.');
+        return;
+      }
       const togglePlan = (): void => {
         const next = !host.state.appState.planMode;
         host.track('shortcut_plan_toggle', { enabled: next });
@@ -333,19 +352,7 @@ export class EditorKeyboardController {
         return;
       }
       if (extraction !== undefined) {
-        const { activations } = resolveUserInput({
-          input: text,
-          skillCommandMap: host.skillCommandMap,
-          pluginCommandMap: host.pluginCommandMap,
-          isStreaming: true,
-          isCompacting: host.state.appState.isCompacting,
-          skillVariantPathForCommand: host.skillVariantPathForCommand === undefined
-            ? undefined
-            : (commandName, tokenStart) => host.skillVariantPathForCommand!(commandName, tokenStart),
-          defaultSkillPathForCommand: host.defaultSkillPathForCommand === undefined
-            ? undefined
-            : (commandName) => host.defaultSkillPathForCommand!(commandName),
-        });
+        const { activations } = resolveHostUserInput(host, text, { isStreaming: true });
         host.state.queuedMessages.push({
           text,
           agentId: host.harness?.interactiveAgentId,
@@ -372,10 +379,9 @@ export class EditorKeyboardController {
       return true;
     };
 
-    const { ui } = host.state;
-    if (ui instanceof TuiAltScreen) {
-      this.disposeSelectionCopy = ui.addInputListener((data) => this.handleSelectionCopyKey(ui, data));
-    }
+    this.disposeSelectionCopy = host.state.ui.addInputListener((data) =>
+      this.handleSelectionCopyKey(data),
+    );
 
     editor.onUndo = () => {
       host.track('undo');
@@ -418,11 +424,22 @@ export class EditorKeyboardController {
   dispose(): void {
     this.disposed = true;
     this.disposeSelectionCopy?.();
+    this.disposeSelectionCopy = undefined;
+    this.copyKeyHeld = false;
     this.clearPendingExit();
     this.clearPendingUndoEsc();
   }
 
-  private handleSelectionCopyKey(ui: TuiAltScreen, data: string): { consume: true } | undefined {
+  resetSelectionCopyState(): void {
+    this.copyKeyHeld = false;
+  }
+
+  private handleSelectionCopyKey(data: string): { consume: true } | undefined {
+    const { ui } = this.host.state;
+    if (!isViewportTUI(ui)) {
+      this.copyKeyHeld = false;
+      return undefined;
+    }
     const key = normalizeCapsLockedCtrl(data);
     if (!SELECTION_COPY_KEYS.some((copyKey) => matchesKey(key, copyKey))) return undefined;
     if (isKeyRelease(key)) {
@@ -487,6 +504,7 @@ export class EditorKeyboardController {
       return;
     }
     this.host.cancelRunningShellCommand();
+    this.host.requestCancelBeforeTurn?.();
     void this.host.session?.cancel();
   }
 
@@ -552,40 +570,17 @@ export class EditorKeyboardController {
 
   private async finishClipboardImagePaste(
     attachment: ImageAttachment,
-    originalBytes: Uint8Array,
-    originalMime: string,
-    originalWidth: number,
-    originalHeight: number,
+    bytes: Uint8Array,
+    mime: string,
+    width: number,
+    height: number,
   ): Promise<void> {
-    const compressed = await compressImageForModel(originalBytes, originalMime, {
-      maxEdge: this.host.harness?.imageLimits?.maxEdgePx(),
-      telemetry: {
-        client: {
-          track: (event, properties) =>
-            this.host.track(event, properties === undefined ? undefined : { ...properties }),
-        },
-        source: 'tui_paste',
-      },
-    });
-    const original = compressed.changed
-      ? {
-          bytes: originalBytes,
-          width: compressed.originalWidth,
-          height: compressed.originalHeight,
-          byteLength: originalBytes.length,
-          mime: originalMime,
-        }
-      : undefined;
-    const uploaded = await this.uploadImageToDaemonFileStore(
-      compressed.changed ? compressed.data : originalBytes,
-      compressed.changed ? compressed.mimeType : originalMime,
-    );
+    const uploaded = await this.uploadImageToDaemonFileStore(bytes, mime);
     const completed = this.imageStore.completeImage(attachment, {
-      bytes: compressed.changed ? compressed.data : originalBytes,
-      mime: compressed.changed ? compressed.mimeType : originalMime,
-      width: compressed.width || originalWidth,
-      height: compressed.height || originalHeight,
-      original,
+      bytes,
+      mime,
+      width,
+      height,
       fileId: uploaded?.id,
       fileExpiresAt: parseExpiry(uploaded),
     });

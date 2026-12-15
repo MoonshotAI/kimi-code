@@ -176,11 +176,11 @@ describe('VSIX verifier CLI (package contract and failure details)', () => {
     expect(result.stderr).toContain('Forbidden package path segment "runtime"');
   });
 
-  it('rejects a persisted state directory inside the package', async () => {
+  it('rejects a leftover better-sqlite3 native binding inside the package', async () => {
     const fixture = await makeVsixFixture('win32-x64');
-    const stateDir = join(fixture, 'extension', 'state');
-    await mkdir(stateDir, { recursive: true });
-    await writeFile(join(stateDir, 'extension.json'), '{}');
+    const sqliteDir = join(fixture, 'extension', 'dist', 'better-sqlite3');
+    await mkdir(sqliteDir, { recursive: true });
+    await writeFile(join(sqliteDir, 'win32-x64.node'), 'unexpected native binding');
 
     const result = runNode(verifierScript, [
       '--target',
@@ -190,7 +190,7 @@ describe('VSIX verifier CLI (package contract and failure details)', () => {
     ]);
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Forbidden package path segment "state"');
+    expect(result.stderr).toContain('Legacy CLI/runtime artifact found');
   });
 });
 

@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import './lib/anchored-menu.css';
 import type { Session } from '@moonshot-ai/app-core/client/types';
-import { copyTextToClipboard, sessionLink, sessionLinksSupported } from '@moonshot-ai/app-core/lib';
-import { Badge, Icon, IconButton, Menu, MenuItem, Spinner, StatusDot, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { copyTextToClipboard, isWorktreeSession, sessionLink, sessionLinksSupported } from '@moonshot-ai/app-core/lib';
+import { Badge, Icon, IconButton, isImeKeyEvent, Menu, MenuItem, Spinner, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
 import { applySessionEmoji, splitSessionEmoji } from '@moonshot-ai/app-core/lib';
 import SessionEmojiPicker from './SessionEmojiPicker.vue';
 import WorkspaceIcon from './WorkspaceIcon.vue';
+import SessionHoverCard from './worktree/SessionHoverCard.vue';
+import SessionWorktreeIcon from './worktree/SessionWorktreeIcon.vue';
+import { pullRequestIcon, pullRequestStateKey } from './worktree/sessionDirectoryDisplay';
+import { useSessionHoverCard } from './sidebar/useSessionHoverCard';
 import { track } from '@moonshot-ai/app-client/contracts';
-import { configStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
-import { useSidebarTabs } from '@moonshot-ai/app-core';
+import { configStore, sessionsStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
+import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 
 const { t } = useI18n();
@@ -91,12 +96,49 @@ const displayStatus = computed(() =>
 const showQuestionBadge = computed(() => displayStatus.value === 'awaiting-question');
 const showApprovalBadge = computed(() => displayStatus.value === 'awaiting-approval');
 const showAbortedBadge = computed(() => displayStatus.value === 'aborted');
-const showBusySpinner = computed(() => displayStatus.value === 'running');
-const showUnreadDot = computed(() => displayStatus.value === 'unread');
-const hasStatus = computed(() => displayStatus.value !== 'idle');
+const environment = computed(() => (renaming.value ? undefined : props.session.environment));
+const settingUp = computed(() => environment.value === 'settingUp');
+const environmentLabel = computed(() => {
+  if (environment.value === 'invalid') return t('worktreeSession.rowInvalid');
+  if (environment.value === 'settingUp') return t('worktreeSession.rowSettingUp');
+  return t('worktreeSession.rowWorktree');
+});
+const showBusySpinner = computed(
+  () =>
+    displayStatus.value === 'running' ||
+    (settingUp.value && (displayStatus.value === 'idle' || displayStatus.value === 'unread')),
+);
+const showUnreadDot = computed(() => displayStatus.value === 'unread' && !showBusySpinner.value);
+const hasStatus = computed(() => displayStatus.value !== 'idle' || showBusySpinner.value);
 const hasBadge = computed(
   () => showQuestionBadge.value || showApprovalBadge.value || showAbortedBadge.value,
 );
+
+const {
+  open: hoverCardOpen,
+  cardStyle: hoverCardStyle,
+  setCardEl: setHoverCardEl,
+  scheduleOpen: scheduleHoverCard,
+  cancelClose: cancelHoverCardClose,
+  scheduleClose: scheduleHoverCardClose,
+  close: closeHoverCard,
+} = useSessionHoverCard();
+
+function onRowEnter(event: MouseEvent): void {
+  onTitleEnter();
+  if (renaming.value || menuOpen.value || pickerOpen.value) return;
+  scheduleHoverCard(event.currentTarget as HTMLElement);
+}
+
+function onRowSelect(): void {
+  closeHoverCard();
+  emit('select', props.session.id);
+}
+
+function onRowDragStart(event: DragEvent): void {
+  closeHoverCard();
+  emit('dragstart', props.session.id, event);
+}
 
 const menuOpen = ref(false);
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
@@ -110,6 +152,7 @@ function onDocClick(e: MouseEvent): void {
 
 async function openMenu(): Promise<void> {
   closePicker();
+  closeHoverCard();
   menuOpen.value = true;
   setTimeout(() => document.addEventListener('mousedown', onDocClick), 0);
   window.addEventListener('resize', closeMenu);
@@ -194,6 +237,7 @@ async function openPicker(
     return;
   }
   closeMenu();
+  closeHoverCard();
   pickerAnchor = anchor ?? null;
   pickerOpen.value = true;
   setTimeout(() => document.addEventListener('mousedown', onPickerDocClick), 0);
@@ -220,7 +264,7 @@ function onPickerDocClick(e: MouseEvent): void {
 
 function onPickerKeydown(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return;
-  if (pickerRef.value?.isComposingKeyEvent(e)) return;
+  if (pickerRef.value?.isImeKeyEvent(e)) return;
   e.preventDefault();
   e.stopPropagation();
   closePicker();
@@ -266,10 +310,10 @@ const renameWrapRef = ref<HTMLElement | null>(null);
 const generatingTitle = ref(false);
 let beforeGenTitle = '';
 let lastGenFilledTitle: string | null = null;
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 async function startRename(): Promise<void> {
   closeMenu();
   closePicker();
+  closeHoverCard();
   renaming.value = true;
   renameValue.value = props.session.title;
   await nextTick();
@@ -293,12 +337,12 @@ function commitRename(): void {
   finishRename();
 }
 function onRenameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (generatingTitle.value) return;
   finishRename();
 }
 function onRenameEscape(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   cancelRename();
 }
 function cancelRename(): void {
@@ -447,6 +491,16 @@ defineExpose({ closeMenu });
 
 function openPullRequest(): void {
   const url = props.session.pullRequest?.url;
+  const record = sessionsStore().sessions.find((item) => item.id === props.session.id);
+  if (isWorktreeSession(record)) {
+    track('worktree_artifact_opened', {
+      target: 'pr',
+      source: 'session_row',
+      outcome: url ? 'ok' : 'error',
+    });
+  } else {
+    track('session_menu_action', { action: 'openPr' });
+  }
   if (url) window.open(url, '_blank', 'noopener');
 }
 </script>
@@ -461,11 +515,13 @@ function openPullRequest(): void {
       'has-sub': showSubRow,
       'has-compact-pr': showCompactPr,
       'has-badge': hasBadge,
+      'env-invalid': environment === 'invalid',
     }"
-    @click="emit('select', session.id)"
+    @click="onRowSelect"
     @contextmenu="onRowContextMenu"
-    @dragstart="emit('dragstart', session.id, $event)"
-    @mouseenter="onTitleEnter"
+    @dragstart="onRowDragStart"
+    @mouseenter="onRowEnter"
+    @mouseleave="scheduleHoverCardClose"
   >
     <div class="row">
       <Tooltip :text="compactWorkspaceTooltip">
@@ -489,8 +545,6 @@ function openPullRequest(): void {
                 :readonly="generatingTitle"
                 @keydown.enter.stop="onRenameEnter"
                 @keydown.esc.stop="onRenameEscape"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
                 @blur="commitRename"
               />
               <span v-if="generatingTitle" class="gen-dots" aria-hidden="true"><i /><i /><i /></span>
@@ -523,11 +577,11 @@ function openPullRequest(): void {
         v-if="showCompactPr && session.pullRequest"
         type="button"
         class="pr compact-pr"
-        :class="`pr--${session.pullRequest.state}`"
+        :class="`pr--${pullRequestStateKey(session.pullRequest.state)}`"
         :aria-label="`PR #${session.pullRequest.number}`"
         @click.stop="openPullRequest"
       >
-        <Icon :name="session.pullRequest.state === 'merged' ? 'git-merge' : 'git-pull-request'" size="sm" />
+        <Icon :name="pullRequestIcon(session.pullRequest.state)" size="sm" />
         <span>#{{ session.pullRequest.number }}</span>
       </button>
 
@@ -559,6 +613,14 @@ function openPullRequest(): void {
             {{ t('workspace.aborted') }}
           </Badge>
         </Tooltip>
+        <SessionWorktreeIcon
+          v-if="environment"
+          class="wt"
+          size="sm"
+          :slashed="environment === 'invalid'"
+          :label="environmentLabel"
+          :data-environment="environment"
+        />
         <span v-if="!hasStatus" class="ts">{{ session.time }}</span>
         <span v-else-if="showBusySpinner || showUnreadDot" class="st">
           <Spinner v-if="showBusySpinner" size="sm" />
@@ -616,11 +678,11 @@ function openPullRequest(): void {
         v-if="session.pullRequest && !(compactPinned && renaming)"
         type="button"
         class="pr"
-        :class="`pr--${session.pullRequest.state}`"
+        :class="`pr--${pullRequestStateKey(session.pullRequest.state)}`"
         :aria-label="`PR #${session.pullRequest.number}`"
         @click.stop="openPullRequest"
       >
-        <Icon :name="session.pullRequest.state === 'merged' ? 'git-merge' : 'git-pull-request'" size="sm" />
+        <Icon :name="pullRequestIcon(session.pullRequest.state)" size="sm" />
         <span>#{{ session.pullRequest.number }}</span>
       </button>
     </div>
@@ -682,6 +744,17 @@ function openPullRequest(): void {
         </MenuItem>
         </Menu>
       </Transition>
+    </Teleport>
+
+    <Teleport to="body">
+      <SessionHoverCard
+        v-if="hoverCardOpen"
+        :ref="setHoverCardEl"
+        :session="session"
+        :style="hoverCardStyle"
+        @mouseenter="cancelHoverCardClose"
+        @mouseleave="scheduleHoverCardClose"
+      />
     </Teleport>
 
     <!-- Emoji picker — teleported like the right-click menu so the collapsing
@@ -758,6 +831,20 @@ function openPullRequest(): void {
 }
 .se.has-compact-pr:hover .act {
   min-width: calc(2 * var(--icon-button-sm) + 2px - (var(--se-pad-x) - var(--sb-action-inset, 3px)));
+}
+.se.env-invalid .t {
+  color: var(--color-text-faint);
+}
+.act .wt {
+  color: var(--color-text-faint);
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.se:hover .act .wt {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    visibility 0s linear var(--duration-fast);
 }
 .ha .complete-btn:hover {
   color: var(--color-success);
@@ -861,15 +948,25 @@ function openPullRequest(): void {
 }
 .pr--open,
 .pr--open:hover {
-  background: var(--color-success-soft);
-  border-color: var(--color-success-bd);
-  color: var(--color-success);
+  background: var(--color-pr-open-soft);
+  border-color: var(--color-pr-open-bd);
+  color: var(--color-pr-open);
 }
 .pr--merged,
 .pr--merged:hover {
-  background: var(--color-done-soft);
-  border-color: var(--color-done-bd);
-  color: var(--color-done);
+  background: var(--color-pr-merged-soft);
+  border-color: var(--color-pr-merged-bd);
+  color: var(--color-pr-merged);
+}
+.pr--closed,
+.pr--closed:hover,
+.pr--draft,
+.pr--draft:hover,
+.pr--unknown,
+.pr--unknown:hover {
+  background: var(--color-pr-draft-soft);
+  border-color: var(--color-pr-draft-bd);
+  color: var(--color-pr-draft);
 }
 .sub-text {
   flex: 1;
@@ -1036,5 +1133,3 @@ function openPullRequest(): void {
 }
 .sessions .se .rename-input { border-radius: var(--radius-sm); font-family: var(--font-ui); }
 </style>
-
-<style src="./lib/anchored-menu.css"></style>

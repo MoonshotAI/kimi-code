@@ -290,6 +290,7 @@ onBeforeUnmount(() => {
   -webkit-line-clamp: var(--tip-lines);
   max-width: 280px;
   line-height: 1.35;
+  white-space: pre-line;
   overflow: hidden;
   pointer-events: none;
   opacity: 0;

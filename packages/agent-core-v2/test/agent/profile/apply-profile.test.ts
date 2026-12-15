@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'pathe';
+import { join as nativeJoin, resolve } from 'node:path';
+import { join, normalize } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +13,7 @@ import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifi
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { Environment, EnvironmentCapability, EnvironmentStatus } from '#/environment/environment';
+import { ENVIRONMENT_PATHS } from '#/environment/environmentDefaults';
 import { stubAgentEnvironment } from '../../environment/stubs';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -29,13 +31,14 @@ import { IProjectInstanceManager } from '#/project/projectInstance/projectInstan
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { hostPathClass } from '../../mcpCore/stubs';
 
 import {
   agentService,
   appService,
-  createTestAgent,
   execEnvServices,
   hostEnvironmentServices,
+  openTestAgent,
   sessionService,
   type TestAgentContext,
   type TestAgentOptions,
@@ -90,8 +93,8 @@ describe('AgentLoopService.applyProfile', () => {
   let workDir: string;
 
   beforeEach(async () => {
-    homeDir = await mkdtemp(join(tmpdir(), 'kimi-apply-home-'));
-    workDir = await mkdtemp(join(tmpdir(), 'kimi-apply-work-'));
+    homeDir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-home-'));
+    workDir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-work-'));
   });
 
   afterEach(async () => {
@@ -100,13 +103,13 @@ describe('AgentLoopService.applyProfile', () => {
     await rm(workDir, { recursive: true, force: true });
   });
 
-  function buildContext(
+  async function buildContext(
     ...extra: readonly (TestAgentServiceOverride | TestAgentOptions)[]
-  ): { ctx: TestAgentContext; profile: IAgentLoopService } {
+  ): Promise<{ ctx: TestAgentContext; profile: IAgentLoopService }> {
     const fs = new HostFileSystem();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       execEnvServices({ hostFs: fs }),
-      hostEnvironmentServices(homeDir),
+      hostEnvironmentServices(homeDir, hostPathClass),
       { cwd: workDir },
       ...extra,
     );
@@ -121,7 +124,7 @@ describe('AgentLoopService.applyProfile', () => {
     });
 
     it('names the agent after the configured identity', async () => {
-      const { profile: svc } = buildContext(
+      const { profile: svc } = await buildContext(
         appService(IAgentIdentity, stubAgentIdentity({ displayName: 'Acme Dev', slug: 'acme' })),
       );
 
@@ -131,7 +134,7 @@ describe('AgentLoopService.applyProfile', () => {
     });
 
     it('keeps the built-in product name when no identity is configured', async () => {
-      const { profile: svc } = buildContext(
+      const { profile: svc } = await buildContext(
         appService(IAgentIdentity, stubAgentIdentity()),
       );
 
@@ -148,7 +151,7 @@ describe('AgentLoopService.applyProfile', () => {
         systemPrompt: (context) => `plan:${context.planModeAvailable === true ? 'yes' : 'no'}`,
         tools,
       });
-    const { profile: svc } = buildContext();
+    const { profile: svc } = await buildContext();
 
     await svc.applyProfile(planAware('with-exit-plan', ['Read', 'ExitPlanMode']));
     expect(svc.data().systemPrompt).toBe('plan:yes');
@@ -159,7 +162,7 @@ describe('AgentLoopService.applyProfile', () => {
 
   it('loads AGENTS.md into the rendered system prompt', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'project instructions', 'utf-8');
-    const { profile: svc } = buildContext();
+    const { profile: svc } = await buildContext();
 
     await svc.applyProfile(profile);
 
@@ -171,11 +174,10 @@ describe('AgentLoopService.applyProfile', () => {
   it('seeds change-notifier beliefs from the applied profile context', async () => {
     const seedBeliefs = vi.fn<IAgentChangeNotifierService['seedBeliefs']>();
     await writeFile(join(workDir, 'AGENTS.md'), 'project instructions', 'utf-8');
-    const { profile: svc } = buildContext(
+    const { profile: svc } = await buildContext(
       agentService(IAgentChangeNotifierService, {
         _serviceBrand: undefined,
         notifyAgentsMdChanges: async () => {},
-        notifySkillChanges: async () => {},
         notifySubagentChanges: async () => {},
         notifyWorkspaceDirsChanges: async () => {},
         notifyAllChanges: async () => {},
@@ -184,6 +186,7 @@ describe('AgentLoopService.applyProfile', () => {
           restoreAfterFailure: async () => {},
         }),
         seedBeliefs,
+        syncAgentsMdSnapshot: async () => {},
         mute: () => {},
         unmute: () => {},
       }),
@@ -199,7 +202,7 @@ describe('AgentLoopService.applyProfile', () => {
 
   it('renders the complete environment context exactly', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'project instructions', 'utf-8');
-    const { profile: svc } = buildContext();
+    const { profile: svc } = await buildContext();
 
     await svc.applyProfile(exactProfile);
 
@@ -207,9 +210,9 @@ describe('AgentLoopService.applyProfile', () => {
   });
 
   it('maps prompt context roots through the bound environment workspace view', async () => {
-    const mappedDir = await mkdtemp(join(tmpdir(), 'kimi-apply-mapped-'));
-    const localExtra = await mkdtemp(join(tmpdir(), 'kimi-apply-extra-local-'));
-    const mappedExtra = await mkdtemp(join(tmpdir(), 'kimi-apply-extra-mapped-'));
+    const mappedDir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-mapped-'));
+    const localExtra = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-extra-local-'));
+    const mappedExtra = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-extra-mapped-'));
     try {
       await writeFile(join(workDir, 'local-only.txt'), 'x', 'utf-8');
       await writeFile(join(mappedDir, 'mapped-only.txt'), 'x', 'utf-8');
@@ -220,7 +223,7 @@ describe('AgentLoopService.applyProfile', () => {
         [localExtra, mappedExtra],
       ]);
       const fs = new HostFileSystem();
-      const { profile: svc } = buildContext(
+      const { profile: svc } = await buildContext(
         agentService(
           IAgentEnvironmentService,
           mappedEnvironmentService(fs, homeDir, (path) => mapping.get(path) ?? path, ['fs'], workDir),
@@ -244,11 +247,11 @@ describe('AgentLoopService.applyProfile', () => {
   });
 
   it('renders the binding-derived workspace workDir instead of the host session cwd', async () => {
-    const bindingDir = await mkdtemp(join(tmpdir(), 'kimi-apply-binding-'));
+    const bindingDir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-binding-'));
     try {
       await writeFile(join(bindingDir, 'binding-only.txt'), 'x', 'utf-8');
       await writeFile(join(workDir, 'host-only.txt'), 'x', 'utf-8');
-      const { profile: svc } = buildContext(
+      const { profile: svc } = await buildContext(
         agentService(ISessionWorkspaceContext, {
           _serviceBrand: undefined,
           workDir: bindingDir,
@@ -274,7 +277,7 @@ describe('AgentLoopService.applyProfile', () => {
 
   it('skips the directory listing when the bound environment has no fs capability', async () => {
     const fs = new HostFileSystem();
-    const { profile: svc } = buildContext(
+    const { profile: svc } = await buildContext(
       agentService(IAgentEnvironmentService, mappedEnvironmentService(fs, homeDir, (path) => path, [], workDir)),
     );
 
@@ -287,7 +290,7 @@ describe('AgentLoopService.applyProfile', () => {
 
   it('keeps the system prompt frozen until an explicit applyProfile rebuild', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'old instructions', 'utf-8');
-    const { profile: svc } = buildContext();
+    const { profile: svc } = await buildContext();
     await svc.applyProfile(exactProfile);
     const before = svc.data().systemPrompt;
     await writeFile(join(workDir, 'AGENTS.md'), 'new instructions', 'utf-8');
@@ -302,7 +305,7 @@ describe('AgentLoopService.applyProfile', () => {
   it('caches an agents-md warning when the content exceeds the 32 KB soft budget', async () => {
     const largeContent = 'x'.repeat(40 * 1024);
     await writeFile(join(workDir, 'AGENTS.md'), largeContent, 'utf-8');
-    const { ctx: context, profile: svc } = buildContext();
+    const { ctx: context, profile: svc } = await buildContext();
 
     await svc.applyProfile(profile);
 
@@ -324,7 +327,7 @@ describe('AgentLoopService.applyProfile', () => {
 
   it('does not cache a warning when the content is within the budget', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'small instructions', 'utf-8');
-    const { profile: svc } = buildContext();
+    const { profile: svc } = await buildContext();
 
     await svc.applyProfile(profile);
 
@@ -335,7 +338,7 @@ describe('AgentLoopService.applyProfile', () => {
     const sections = {
       value: [{ pluginId: 'demo', content: 'Always cite sources.' }] as readonly EnabledPluginSystemPrompt[],
     };
-    const { profile: svc } = buildContext(appService(IPluginService, pluginStub(sections)));
+    const { profile: svc } = await buildContext(appService(IPluginService, pluginStub(sections)));
 
     await svc.applyProfile(pluginProfile);
 
@@ -349,7 +352,7 @@ describe('AgentLoopService.applyProfile', () => {
       value: [{ pluginId: 'demo', content: 'V1' }] as readonly EnabledPluginSystemPrompt[],
     };
     const change = new Emitter<string>();
-    const { profile: svc } = buildContext(
+    const { profile: svc } = await buildContext(
       appService(IPluginService, pluginStub(sections)),
       skillCatalogWithChange(change),
     );
@@ -371,7 +374,7 @@ describe('AgentLoopService.applyProfile', () => {
         { pluginId: 'demo', content: 'Always cite sources.' },
       ] as readonly EnabledPluginSystemPrompt[],
     };
-    const { profile: svc } = buildContext(appService(IPluginService, pluginStub(sections)));
+    const { profile: svc } = await buildContext(appService(IPluginService, pluginStub(sections)));
     await svc.applyProfile(pluginProfile);
     const before = svc.data().systemPrompt;
 
@@ -383,7 +386,7 @@ describe('AgentLoopService.applyProfile', () => {
 
   it('does not change a live agent prompt when a plugin is installed', async () => {
     const sections = { value: [] as readonly EnabledPluginSystemPrompt[] };
-    const { profile: svc } = buildContext(appService(IPluginService, pluginStub(sections)));
+    const { profile: svc } = await buildContext(appService(IPluginService, pluginStub(sections)));
     await svc.applyProfile(pluginProfile);
     const before = svc.data().systemPrompt;
 
@@ -396,7 +399,7 @@ describe('AgentLoopService.applyProfile', () => {
   it('freezes plugin sections only once the plugin snapshot has loaded', async () => {
     const sections = { value: [] as readonly EnabledPluginSystemPrompt[] };
     const loaded = { value: false };
-    const { profile: svc } = buildContext(appService(IPluginService, pluginStub(sections, loaded)));
+    const { profile: svc } = await buildContext(appService(IPluginService, pluginStub(sections, loaded)));
     await svc.applyProfile(pluginProfile);
     expect(svc.data().systemPrompt).toBe('');
 
@@ -411,12 +414,12 @@ describe('AgentLoopService.applyProfile', () => {
     const sections = {
       value: [{ pluginId: 'demo', content: 'V1' }] as readonly EnabledPluginSystemPrompt[],
     };
-    const first = buildContext(appService(IPluginService, pluginStub(sections)));
+    const first = await buildContext(appService(IPluginService, pluginStub(sections)));
     await first.profile.applyProfile(pluginProfile);
     expect(first.profile.data().systemPrompt).toContain('V1');
 
     sections.value = [{ pluginId: 'demo', content: 'V2' }];
-    const second = buildContext(appService(IPluginService, pluginStub(sections)));
+    const second = await buildContext(appService(IPluginService, pluginStub(sections)));
     await second.profile.applyProfile(pluginProfile);
 
     expect(second.profile.data().systemPrompt).toContain('V2');
@@ -428,7 +431,7 @@ describe('AgentLoopService.applyProfile', () => {
     const sections = {
       value: [{ pluginId: 'demo', content: 'cite' }] as readonly EnabledPluginSystemPrompt[],
     };
-    const { profile: svc } = buildContext(appService(IPluginService, pluginStub(sections)));
+    const { profile: svc } = await buildContext(appService(IPluginService, pluginStub(sections)));
     await svc.applyProfile(agentsAndPluginsProfile);
     expect(svc.data().systemPrompt).toContain('old instructions');
     expect(svc.data().systemPrompt).toContain('cite');
@@ -447,7 +450,7 @@ describe('AgentLoopService.applyProfile', () => {
     const catalog = {
       getModelSkillListing: () => listing.value,
     } as unknown as SkillCatalog;
-    const { profile: svc } = buildContext(skillCatalogWithChange(change, catalog));
+    const { profile: svc } = await buildContext(skillCatalogWithChange(change, catalog));
     await svc.applyProfile(skillsProfile);
     expect(svc.data().systemPrompt).toBe('skills:before');
 
@@ -467,7 +470,7 @@ describe('AgentLoopService.applyProfile', () => {
       tools: [],
     });
     const change = new Emitter<string>();
-    const { profile: svc } = buildContext(skillCatalogWithChange(change));
+    const { profile: svc } = await buildContext(skillCatalogWithChange(change));
     await svc.applyProfile(countingProfile);
     expect(svc.data().systemPrompt).toBe('render:1');
 
@@ -486,7 +489,7 @@ describe('AgentLoopService.applyProfile', () => {
       tools: [],
     });
     const change = new Emitter<string>();
-    const { profile: svc } = buildContext(skillCatalogWithChange(change));
+    const { profile: svc } = await buildContext(skillCatalogWithChange(change));
     await svc.applyProfile(countingProfile);
     expect(svc.data().systemPrompt).toBe('render:1');
 
@@ -506,7 +509,7 @@ describe('AgentLoopService.applyProfile', () => {
       ] as readonly EnabledPluginSystemPrompt[],
     };
     const change = new Emitter<string>();
-    const { ctx: context, profile: svc } = buildContext(
+    const { ctx: context, profile: svc } = await buildContext(
       appService(IPluginService, pluginStub(sections)),
       skillCatalogWithChange(change),
     );
@@ -594,19 +597,10 @@ function mappedEnvironmentService(
       osVersion: 'test',
       shellName: 'bash',
       shellPath: '/bin/bash',
-      pathClass: 'posix',
+      pathClass: hostPathClass,
       homeDir,
     },
-    path: {
-      separator: '/',
-      delimiter: ':',
-      isAbsolute: (path) => isAbsolute(path),
-      join: (...paths) => join(...paths),
-      relative: (from, to) => relative(from, to),
-      resolve: (...paths) => resolve(...paths),
-      basename: (path) => basename(path),
-      dirname: (path) => dirname(path),
-    },
+    path: ENVIRONMENT_PATHS[hostPathClass],
     workspace: {
       mapRoots: (roots) => ({
         workDir: map(roots.workDir),

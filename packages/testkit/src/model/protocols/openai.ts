@@ -1,3 +1,4 @@
+import { openaiRequestProblems } from '#/model/acceptance/openai';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
@@ -6,6 +7,7 @@ import {
   type ProtocolCodec,
   type ResolvedUsage,
 } from '#/model/protocols/codec';
+import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
 import { asArray, asRecord, contentPartsOf, optionalString, stringOf } from '#/model/protocols/json';
 import { argumentsText } from '#/model/steps';
 import type { ErrorSpec, FinishSpec, ReplyStep, RequestView, ToolCallSpec, ViewCall, ViewMessage, ViewPart } from '#/model/types';
@@ -15,6 +17,8 @@ export const openaiCodec: ProtocolCodec = {
   name: 'openai',
   matches: (path) => path.endsWith('/chat/completions'),
   parseRequest,
+  requestProblems: openaiRequestProblems,
+  promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf(step, (callIndex, call) => context.callId(callIndex, call));
     const chunk = (delta: Record<string, unknown>, finishReason: string | null, usage?: Record<string, unknown>): string =>
@@ -140,6 +144,30 @@ function errorBody(error: ErrorSpec): Record<string, unknown> {
   return { message: error.message, type: error.type ?? 'testkit_error', code: error.code ?? error.status };
 }
 
+const SYSTEM_ROLES: ReadonlySet<unknown> = new Set(['system', 'developer']);
+
+function promptPrefix(body: unknown): PromptPrefix {
+  const record = asRecord(body);
+  const messages = asArray(record['messages']);
+  const firstConversational = messages.findIndex((message) => !SYSTEM_ROLES.has(asRecord(message)['role']));
+  const systemCount = firstConversational === -1 ? messages.length : firstConversational;
+  const labelOf = (message: unknown, index: number): string => `messages[${index}] ${stringOf(asRecord(message)['role'])}`;
+  return {
+    cacheKey: optionalString(record['prompt_cache_key']),
+    model: optionalString(record['model']),
+    segments: [
+      promptSegment('params', 'params', pickedFields(record, ['model', 'reasoning_effort', 'thinking', 'response_format'])),
+      ...messages.slice(0, systemCount).map((message, index) => promptSegment('system', labelOf(message, index), message)),
+      ...asArray(record['tools']).map((tool, index) =>
+        promptSegment('tools', `tools[${index}] ${stringOf(asRecord(asRecord(tool)['function'])['name'])}`, tool),
+      ),
+      ...messages
+        .slice(systemCount)
+        .map((message, offset) => promptSegment('messages', labelOf(message, systemCount + offset), message, asRecord(message)['role'] === 'assistant')),
+    ],
+  };
+}
+
 function parseRequest(body: unknown): RequestView {
   const record = asRecord(body);
   const system: string[] = [];
@@ -203,6 +231,6 @@ function contentParts(content: unknown): ViewPart[] {
   });
 }
 
-function extrasOf(call: ToolCallSpec): { readonly extras?: Readonly<Record<string, unknown>> } {
-  return call.extras === undefined ? {} : { extras: call.extras };
+function extrasOf(call: ToolCallSpec): Readonly<Record<string, unknown>> {
+  return { ...call.extensions, ...(call.extras === undefined ? {} : { extras: call.extras }) };
 }

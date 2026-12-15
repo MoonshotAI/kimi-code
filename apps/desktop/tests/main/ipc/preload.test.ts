@@ -27,6 +27,12 @@ const WHITELIST = [
   'onBrowserOverlayAction',
   'onBrowserOverlayClosed',
   'canaryImportStableSettings',
+  'cancelPrPreviewDownload',
+  'dismissPrPreviewRollback',
+  'exitPrPreview',
+  'getPrPreviewState',
+  'onPrPreviewProgress',
+  'startPrPreview',
   'browserAutomationUiRespond',
   'browserBack',
   'browserClearData',
@@ -109,12 +115,11 @@ const WHITELIST = [
   'getVibrancy',
   'getPreventSystemSleep',
   'getPreventSleepState',
-  'getRuntimeEnvironmentOverrides',
+  'getRuntimeEnvironmentState',
   'getRemoteControlRestoreState',
   'setRemoteControlRestoreState',
   'onRemoteControlRestoreFinished',
-  'saveRuntimeEnvironmentOverrides',
-  'resetRuntimeEnvironmentOverrides',
+  'saveRuntimeEnvironment',
   'hideWindow',
   'installUpdate',
   'isFullscreen',
@@ -329,12 +334,14 @@ describe('kimiDesktop preload bridge', () => {
       approvals: 2,
       questions: 1,
       items: [{ sessionId: 's1', title: 't', unread: true, approvals: 0, questions: 0 }],
+      recentItems: [{ sessionId: 's2', title: 'r', workspaceName: 'repo', updatedAt: '2026-12-13T00:00:00.000Z' }],
     };
     exposed.setTrayAttention(attention);
     expect(send).toHaveBeenCalledWith('kimi:tray-attention', attention);
-    exposed.setTrayAttention({ unread: -1, approvals: 0, questions: 0, items: [] });
+    exposed.setTrayAttention({ unread: -1, approvals: 0, questions: 0, items: [], recentItems: [] });
     exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0 });
-    exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [{ sessionId: '' }] });
+    exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [{ sessionId: '' }], recentItems: [] });
+    exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [], recentItems: [{ sessionId: 's2' }] });
     exposed.setTrayAttention('3');
     expect(send).toHaveBeenCalledTimes(2);
 
@@ -979,6 +986,12 @@ describe('kimiDesktop preload bridge', () => {
     listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: '' });
     listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: 42 });
     expect(launchCb).toHaveBeenCalledTimes(4);
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: 6054, extra: true });
+    expect(launchCb).toHaveBeenLastCalledWith({ action: 'pr-preview', pr: 6054 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: 0 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: -1 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: '6054' });
+    expect(launchCb).toHaveBeenCalledTimes(5);
 
     const deepLinkAuthCb = vi.fn();
     exposed.onDeepLinkAuth(deepLinkAuthCb);
@@ -1145,6 +1158,18 @@ describe('kimiDesktop preload bridge', () => {
       status: 'error',
       error: 'invalid canary-import-stable-settings response',
     });
+
+    invoke.mockResolvedValueOnce('junk');
+    await expect(exposed.getPrPreviewState()).resolves.toMatchObject({ available: false, active: null });
+    await expect(exposed.startPrPreview(123 as unknown as string)).resolves.toMatchObject({ status: 'error', code: 'invalid-pr' });
+    await expect(exposed.saveRuntimeEnvironment('bad' as never)).resolves.toMatchObject({ status: 'invalid', code: 'invalid-shape' });
+
+    const progressReceived: unknown[] = [];
+    const offProgress = exposed.onPrPreviewProgress((payload: unknown) => progressReceived.push(payload));
+    listeners.get('kimi:pr-preview-progress')?.({}, { pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 });
+    listeners.get('kimi:pr-preview-progress')?.({}, { pr: 'bad', phase: 'unknown' });
+    expect(progressReceived).toEqual([{ pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 }]);
+    offProgress();
   });
 
   it('resolves dropped-file paths via webUtils, mapping failures to null', async () => {

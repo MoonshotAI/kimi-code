@@ -4,7 +4,7 @@ import type {
   FeedbackAvailability,
   FeedbackSubmitInput,
   FeedbackSubmitResult,
-} from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 
@@ -15,7 +15,7 @@ import type {
   Event,
   QuestionHandler,
 } from '#/events';
-import type { ExperimentalFeatureState } from '#/flag';
+import { MASTER_ENV, type BetaMasterSwitchState, type ExperimentalFeatureState } from '#/flag';
 import type {
   ApprovalRequest,
   ApprovalResponse,
@@ -99,8 +99,6 @@ import type {
   CreateWorktreeOptions,
   InspectWorktreeRemovalInput,
   RemoveWorktreeInput,
-  RunSetupScriptInput,
-  RunSetupScriptOptions,
   WorkLocation,
   WorktreeListing,
   WorktreeRemovalCheck,
@@ -123,6 +121,10 @@ export interface SessionIdRpcInput {
   readonly sessionId: string;
 }
 
+export interface CancelRpcInput extends SessionIdRpcInput {
+  readonly promptId?: string;
+}
+
 export interface ImportContextRpcInput extends SessionIdRpcInput {
   readonly content: string;
   readonly source: string;
@@ -130,6 +132,10 @@ export interface ImportContextRpcInput extends SessionIdRpcInput {
 
 export interface ReloadSessionRpcInput extends SessionIdRpcInput {
   readonly forcePluginSessionStartReminder?: boolean;
+}
+
+export interface MoveSessionRpcInput extends SessionIdRpcInput {
+  readonly workDir: string;
 }
 
 export interface SetSessionModelRpcInput extends SessionIdRpcInput {
@@ -225,6 +231,13 @@ export abstract class SDKRpcClientBase {
 
   abstract reloadSession(input: ReloadSessionRpcInput): Promise<ResumedSessionSummary>;
 
+  async moveSession(_input: MoveSessionRpcInput): Promise<ResumedSessionSummary> {
+    throw new KimiError(
+      ErrorCodes.NOT_IMPLEMENTED,
+      'Moving a session is not implemented for this engine',
+    );
+  }
+
   abstract forkSession(input: ForkSessionInput): Promise<SessionSummary>;
 
   abstract closeSession(input: SessionIdRpcInput): Promise<void>;
@@ -283,7 +296,13 @@ export abstract class SDKRpcClientBase {
 
   abstract onConfigSectionChanged(listener: (change: ConfigSectionChange) => void): Unsubscribe;
 
+  abstract onConfigDiagnosticsChanged(listener: (diagnostics: ConfigDiagnostics) => void): Unsubscribe;
+
   abstract getExperimentalFeatures(): Promise<readonly ExperimentalFeatureState[]>;
+
+  async getExperimentalBetaState(): Promise<BetaMasterSwitchState> {
+    return { profile: 'cli', enabled: false, source: 'default', env: MASTER_ENV };
+  }
 
   abstract setConfig(input: KimiConfigPatch): Promise<KimiConfig>;
 
@@ -418,7 +437,7 @@ export abstract class SDKRpcClientBase {
     return false;
   }
 
-  abstract cancel(input: SessionIdRpcInput): Promise<void>;
+  abstract cancel(input: CancelRpcInput): Promise<void>;
 
   abstract clearContext(input: SessionIdRpcInput): Promise<void>;
 
@@ -500,16 +519,6 @@ export abstract class SDKRpcClientBase {
     _input: CreateWorktreeInput,
     _options?: CreateWorktreeOptions,
   ): Promise<CreatedWorktree> {
-    throw new KimiError(
-      ErrorCodes.NOT_IMPLEMENTED,
-      'Worktree operations are not implemented for this engine',
-    );
-  }
-
-  async runWorktreeSetupScript(
-    _input: RunSetupScriptInput,
-    _options?: RunSetupScriptOptions,
-  ): Promise<{ readonly exitCode: number }> {
     throw new KimiError(
       ErrorCodes.NOT_IMPLEMENTED,
       'Worktree operations are not implemented for this engine',

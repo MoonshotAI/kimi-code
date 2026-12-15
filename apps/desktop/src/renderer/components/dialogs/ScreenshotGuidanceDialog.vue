@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import { Button, Dialog } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Link } from '@moonshot-ai/app-ui';
 import type { ScreenshotGuidance, ScreenshotGuidanceAction, ScreenshotGuidanceBridge } from '../../../shared/screenshot-guidance';
 import { screenshotGuidanceCopy } from './screenshot-guidance-copy';
 
@@ -114,14 +114,14 @@ onBeforeUnmount(() => {
         <template v-else-if="helpOpen">
           <template v-if="mac">
             <p>{{ s.settingsPath }}<small>{{ s.olderSettings }}</small></p>
-            <Button v-if="primaryAction !== 'settings'" variant="text" :disabled="busy || checking" @click="act('settings')">{{ s.settings }}</Button>
+            <Link v-if="primaryAction !== 'settings'" :disabled="busy || checking" @click="act('settings')">{{ s.settings }}</Link>
             <div v-if="guide.canRevealApp" class="screenshot-guide__help-section">
               <p>{{ s.addApp }}</p>
-              <Button variant="text" :disabled="busy" @click="act('reveal')">{{ s.reveal }}</Button>
+              <Link :disabled="busy" @click="act('reveal')">{{ s.reveal }}</Link>
             </div>
             <div v-if="!guide.canRequest" class="screenshot-guide__help-section">
               <p>{{ s.macRecovery }}</p>
-              <Button variant="text" :disabled="busy || checking" @click="restartConfirmation = true">{{ s.restart }}</Button>
+              <Link :disabled="busy || checking" @click="restartConfirmation = true">{{ s.restart }}</Link>
             </div>
           </template>
           <p v-else>{{ guide.platform === 'win32' ? s.windowsHelp : s.linuxRecovery }}</p>
@@ -142,13 +142,13 @@ onBeforeUnmount(() => {
     <template #foot>
       <div v-if="guide" class="screenshot-guide__actions">
         <template v-if="restartConfirmation">
-          <Button variant="ghost" @click="restartConfirmation = false">{{ s.back }}</Button>
+          <Button variant="secondary" @click="restartConfirmation = false">{{ s.back }}</Button>
           <Button :disabled="busy" @click="act('restart')">{{ s.restartConfirm }}</Button>
         </template>
         <template v-else>
           <Button v-if="restricted" variant="secondary" @click="act('cancel')">{{ s.close }}</Button>
           <template v-else>
-            <Button v-if="!ready" variant="ghost" :aria-expanded="helpOpen" @click="helpOpen = !helpOpen">{{ helpOpen ? s.back : s.help }}</Button>
+            <Button v-if="!ready" variant="secondary" :aria-expanded="helpOpen" @click="helpOpen = !helpOpen">{{ helpOpen ? s.back : s.help }}</Button>
             <span class="screenshot-guide__spacer" />
             <Button :loading="checking" :disabled="busy" @click="act(primaryAction)">{{ primaryLabel }}</Button>
           </template>

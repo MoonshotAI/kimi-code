@@ -62,10 +62,6 @@ import type {
   SubagentStarted,
   TaskStarted,
   TaskTerminated,
-  TokenCountingMeasured,
-  TokenCountingRebased,
-  TokenCountingTruncated,
-  TokenCountingTurnRecorded,
   ToolSelectInitialized,
   ToolSelectToolsChanged,
   ToolsRegisterUserTool,
@@ -78,12 +74,12 @@ import type {
   ContextClear,
   ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer, ToolsSettled } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type {
-  TurnStepInterrupted,
-  TurnStepRetrying,
+  TurnStepInterruptedPayload,
+  TurnStepRetryingPayload,
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
-import type { UsageRecord } from '@moonshot-ai/agent-core-v2/agent/usage/usageOps';
+import type { UsageRecord } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageOps';
 import type {
   ConfigUpdate,
   ProfileBind,
@@ -94,10 +90,6 @@ import type { ChangeNotifierSnapshotEvent } from '@moonshot-ai/agent-core-v2/age
 import type { PermissionSetMode } from '@moonshot-ai/agent-core-v2/agent/permissionMode/permissionModeOps';
 import type { PermissionRecordApprovalResult } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRulesOps';
 import type { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
-import type {
-  AutoReviewAncestryRecorded,
-  AutoReviewCompleted,
-} from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewEvents';
 import type { SwarmModeEnter, SwarmModeExit } from '@moonshot-ai/agent-core-v2/features/swarm/swarmOps';
 import type { TowerModeEnter, TowerModeExit } from '@moonshot-ai/agent-core-v2/features/tower/towerOps';
 import type { ToolsUpdateStore } from '@moonshot-ai/agent-core-v2/features/todo/todoOps';
@@ -115,6 +107,31 @@ export interface ContextUpdateTokenCountRecord {
   readonly type: 'context.update_token_count';
   readonly tokenCount: number;
   readonly time?: number;
+}
+
+interface TokenCountingSizeRecord {
+  readonly agentId: string;
+  readonly length: number;
+  readonly tokens: number;
+  readonly time?: number;
+}
+
+export interface TokenCountingMeasuredRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.measured';
+}
+
+export interface TokenCountingTruncatedRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.truncated';
+}
+
+export interface TokenCountingRebasedRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.rebased';
+  readonly measured: boolean;
+}
+
+export interface TokenCountingTurnRecordedRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.turn_recorded';
+  readonly turnId: number;
 }
 
 export interface MicroCompactionApplyRecord {
@@ -152,8 +169,6 @@ export interface WireMetadataHeader {
 
 export type AgentRecord =
   | WireMetadataHeader
-  | WireRecordOf<'auto_review.ancestry_recorded', AutoReviewAncestryRecorded>
-  | WireRecordOf<'auto_review.decision', AutoReviewCompleted>
   | WireRecordOf<'changeNotifier.snapshot', ChangeNotifierSnapshotEvent>
   | WireRecordOf<'config.update', ConfigUpdate>
   | WireRecordOf<'context.append_loop_event', ContextAppendLoopEvent>
@@ -207,13 +222,14 @@ export type AgentRecord =
   | WireRecordOf<'task.started', TaskStarted>
   | WireRecordOf<'task.terminated', TaskTerminated>
   | WireRecordOf<'task.waitDelivered', TaskWaitDelivered>
-  | WireRecordOf<'token_counting.measured', TokenCountingMeasured>
-  | WireRecordOf<'token_counting.rebased', TokenCountingRebased>
-  | WireRecordOf<'token_counting.truncated', TokenCountingTruncated>
-  | WireRecordOf<'token_counting.turn_recorded', TokenCountingTurnRecorded>
+  | TokenCountingMeasuredRecord
+  | TokenCountingRebasedRecord
+  | TokenCountingTruncatedRecord
+  | TokenCountingTurnRecordedRecord
   | WireRecordOf<'tools.register_user_tool', ToolsRegisterUserTool>
   | WireRecordOf<'tools.reset_active_tools', ToolsResetActiveTools>
   | WireRecordOf<'tools.set_active_tools', ToolsSetActiveTools>
+  | WireRecordOf<'tools.settled', ToolsSettled>
   | WireRecordOf<'tools.unregister_user_tool', ToolsUnregisterUserTool>
   | WireRecordOf<'tools.update_store', ToolsUpdateStore>
   | WireRecordOf<'tower_mode.enter', TowerModeEnter>
@@ -222,8 +238,8 @@ export type AgentRecord =
   | WireRecordOf<'turn.ended', TurnEnded>
   | WireRecordOf<'turn.prompt', TurnPrompt>
   | WireRecordOf<'turn.steer', TurnSteer>
-  | WireRecordOf<'turn.step.interrupted', TurnStepInterrupted>
-  | WireRecordOf<'turn.step.retrying', TurnStepRetrying>
+  | WireRecordOf<'turn.step.interrupted', TurnStepInterruptedPayload>
+  | WireRecordOf<'turn.step.retrying', TurnStepRetryingPayload>
   | WireRecordOf<'usage.record', UsageRecord>
   | ContextUpdateTokenCountRecord
   | MicroCompactionApplyRecord

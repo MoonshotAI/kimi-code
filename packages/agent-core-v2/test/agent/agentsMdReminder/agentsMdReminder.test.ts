@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, normalize, basename, dirname } from 'pathe';
 
+import { read, say } from '@moonshot-ai/testkit/model';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -50,7 +52,6 @@ import { AgentToolDedupeService } from '#/agent/toolDedupe/toolDedupeService';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderHarness } from '../../features/reminder/stubs';
-import { OrderedHookSlot } from '#/hooks';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
@@ -63,6 +64,7 @@ import { appendContext, compactContext, stubContextMemory, type StubContextMemor
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentContext } from '../agentContext/stubs';
 import { executeLegacyTool } from '../toolExecutor/execute';
+import { testkitAgentFixtures } from '../../harness';
 
 let disposables: DisposableStore;
 let homeDir: string;
@@ -90,7 +92,7 @@ interface Harness {
   readonly ix: TestInstantiationService;
   readonly events: ToolExecutorEventStubs;
   readonly reminder: IAgentAgentsMdReminderService;
-  readonly dispatcher: IEventDispatcher;
+  readonly dispatcher: IEventDispatcher & { runAfterRestore(): Promise<void> };
   readonly loop: StubLoop;
   readonly context: StubContextMemory;
   readonly telemetryEvents: TelemetryRecord[];
@@ -148,11 +150,18 @@ function createHarness(
         agentContext: stubAgentContext('main', 0),
         scope: (sub?: string): string => (sub ? `agents/main/${sub}` : 'agents/main'),
       } satisfies IAgentScopeContext);
-      const dispatcher: IEventDispatcher = {
+      const afterRestoreTasks: Array<() => void | Promise<void>> = [];
+      const dispatcher = {
         _serviceBrand: undefined,
-        hooks: { onDidRestore: new OrderedHookSlot() },
+        afterRestore: (_id: string, task: () => void | Promise<void>) => {
+          afterRestoreTasks.push(task);
+          return { dispose: () => {} };
+        },
+        runAfterRestore: async () => {
+          for (const task of afterRestoreTasks) await task();
+        },
         dispatch: async () => {},
-      } as unknown as IEventDispatcher;
+      } as unknown as IEventDispatcher & { runAfterRestore(): Promise<void> };
       reg.defineInstance(IEventDispatcher, dispatcher);
       reg.defineInstance(IBootstrapService, {
         homeDir,
@@ -249,7 +258,7 @@ function createHarness(
     strict: true,
   });
   const reminder = ix.get(IAgentAgentsMdReminderService);
-  const dispatcher = ix.get(IEventDispatcher);
+  const dispatcher = ix.get(IEventDispatcher) as IEventDispatcher & { runAfterRestore(): Promise<void> };
   const step = (): Promise<void> => runWillBeginStepHooks(loop);
   return {
     ix,
@@ -851,7 +860,7 @@ describe('agentsMdReminder persisted restore provenance', () => {
       },
     });
 
-    await h.dispatcher.hooks.onDidRestore.run({});
+    await h.dispatcher.runAfterRestore();
     const result = await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
 
     expect(outputText(result)).toBe('original result');
@@ -866,7 +875,7 @@ describe('agentsMdReminder persisted restore provenance', () => {
       },
     });
 
-    await h.dispatcher.hooks.onDidRestore.run({});
+    await h.dispatcher.runAfterRestore();
     const result = await fire(h, didCtx('Read', { path: join(workDir, 'index.ts') }));
 
     expect(outputText(result)).toBe('original result');
@@ -1529,6 +1538,29 @@ describe('agentsMdReminder environment degradation', () => {
     expect(h.reminders).toHaveLength(0);
   });
 
+});
+
+describe('agentsMdReminder in a real turn', () => {
+  it('reminds the model of an AGENTS.md in the directory of a file it reads', async (context) => {
+    const pkg = join(workDir, 'pkg');
+    await mkdir(pkg);
+    await writeFile(join(pkg, 'AGENTS.md'), 'Run the pkg tests before committing.\n');
+    await writeFile(join(pkg, 'notes.txt'), 'alpha\n');
+    const fixtures = testkitAgentFixtures({ cwd: workDir });
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        model.script(read(join(pkg, 'notes.txt')), say('Read it.'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Read pkg/notes.txt' }] });
+        await agent.untilTurnEnd();
+
+        const [readRequest, afterRead] = model.requests('main');
+        expect(readRequest!.remindersSinceReply).toEqual([]);
+        expect(afterRead!.remindersSinceReply).toEqual([
+          expect.stringMatching(/AGENTS\.md file\(s\) apply to paths accessed by your recent tool call[\s\S]*\/pkg\/AGENTS\.md\n/),
+        ]);
+      });
+    });
+  });
 });
 
 describe('extractBashTargetDirs', () => {

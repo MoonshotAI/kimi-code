@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { createGitWorktree, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
+import { createGitWorktree, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -14,6 +14,7 @@ import {
   ISessionIndexMirror,
   ISessionManager,
   IProjectService,
+  SESSION_INDEX_STORE_FILE,
 } from '@moonshot-ai/agent-core-v2';
 
 import { createKimiHarness, SDKRpcClientV2 } from '#/index';
@@ -224,7 +225,7 @@ describe('KimiHarness.listSessions', () => {
 
       const [found] = await client.listSessions({ sessionId: 'ses_managed' });
 
-      expect(found).toMatchObject({ id: 'ses_managed', workDir: managedRoot });
+      expect(found).toMatchObject({ id: 'ses_managed', workDir: slashPathOf(managedRoot) });
       expect(await client.listSessions({ workDir: managedRoot })).toEqual([]);
       expect(await client.listSessions({ workDir: elsewhere, sessionId: 'ses_managed' })).toEqual([found]);
       expect(await client.listSessionsPage({ workDir: elsewhere, sessionId: 'ses_managed', limit: 1 })).toEqual({ items: [found] });
@@ -246,7 +247,7 @@ describe('KimiHarness.listSessions', () => {
 
       const projects = await client.engineAccessor.get(IProjectService).list();
       expect((await client.listSessions({ workDir: worktree })).map((item) => [item.id, item.workDir])).toEqual([
-        ['ses_worktree', worktree],
+        ['ses_worktree', slashPathOf(worktree)],
       ]);
       expect((await client.listSessionsPage({ workDir: worktree, limit: 1 })).items.map((item) => item.id)).toEqual(['ses_worktree']);
       expect((await client.listSessions({ workDir: main })).map((item) => item.id)).toEqual(['ses_main']);
@@ -276,8 +277,8 @@ describe('KimiHarness.listSessions', () => {
       await workspaces.setPrimary(workspaceId, moved);
 
       const workDirOf = async (sessionId: string) => (await client.listSessions({ sessionId }))[0]?.workDir;
-      expect(await workDirOf('ses_root')).toBe(moved);
-      expect(await workDirOf('ses_worktree')).toBe(worktree);
+      expect(await workDirOf('ses_root')).toBe(slashPathOf(moved));
+      expect(await workDirOf('ses_worktree')).toBe(slashPathOf(worktree));
     } finally {
       await client.close();
     }
@@ -296,9 +297,9 @@ describe('KimiHarness.listSessions', () => {
       const fromMain = await client.listSessionsPage({ workDir: main, limit: 1 });
       const fromWorktree = await client.listSessionsPage({ workDir: worktree, limit: 1 });
 
-      expect(fromMain.items.map((item) => [item.id, item.workDir])).toEqual([['ses_main', main]]);
+      expect(fromMain.items.map((item) => [item.id, item.workDir])).toEqual([['ses_main', slashPathOf(main)]]);
       expect(fromWorktree.items.map((item) => [item.id, item.workDir])).toEqual([
-        ['ses_worktree_newer', worktree],
+        ['ses_worktree_newer', slashPathOf(worktree)],
       ]);
       expect((await client.listSessions({ workDir: worktree })).map((item) => item.id)).toEqual([
         'ses_worktree_newer',
@@ -324,8 +325,8 @@ describe('KimiHarness.listSessions', () => {
     try {
       const mainSession = await harness.createSession({ id: 'ses_project_main', workDir: main });
       const wtSession = await harness.createSession({ id: 'ses_project_wt', workDir: worktree });
-      expect(mainSession.summary?.projectWorkDir).toBe(main);
-      expect(wtSession.summary?.projectWorkDir).toBe(main);
+      expect(mainSession.summary?.projectWorkDir).toBe(slashPathOf(main));
+      expect(wtSession.summary?.projectWorkDir).toBe(slashPathOf(main));
 
       expect((await harness.listSessions({ workDir: worktree })).map((item) => item.id)).toEqual(['ses_project_wt']);
       expect((await harness.listSessions({ workDir: main })).map((item) => item.id)).toEqual(['ses_project_main']);
@@ -333,8 +334,8 @@ describe('KimiHarness.listSessions', () => {
       const fromWorktree = await harness.listSessions({ workDir: worktree, scope: 'project' });
       const fromMain = await harness.listSessions({ workDir: main, scope: 'project' });
       const expected = [
-        { id: 'ses_project_main', projectWorkDir: main },
-        { id: 'ses_project_wt', projectWorkDir: main },
+        { id: 'ses_project_main', projectWorkDir: slashPathOf(main) },
+        { id: 'ses_project_wt', projectWorkDir: slashPathOf(main) },
       ];
       expect(
         fromWorktree.map(({ id, projectWorkDir }) => ({ id, projectWorkDir })).toSorted((a, b) => a.id.localeCompare(b.id)),
@@ -380,12 +381,12 @@ describe('KimiHarness.listSessions', () => {
 
       const byProject = await client.listSessions({ workDir, scope: 'project' });
       expect(byProject).toEqual([
-        expect.objectContaining({ id: 'ses_legacy_alias', projectWorkDir: workDir }),
+        expect.objectContaining({ id: 'ses_legacy_alias', projectWorkDir: slashPathOf(workDir) }),
       ]);
 
       const globalList = await client.listSessions({});
       expect(globalList).toEqual([
-        expect.objectContaining({ id: 'ses_legacy_alias', projectWorkDir: workDir }),
+        expect.objectContaining({ id: 'ses_legacy_alias', projectWorkDir: slashPathOf(workDir) }),
       ]);
     } finally {
       await client.close();
@@ -439,7 +440,6 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       expect(pagedIds).toEqual(full.map((item) => item.id));
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -459,7 +459,6 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       ).resolves.toEqual({ items: [], nextCursor: undefined });
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -479,7 +478,7 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       await index.prepare();
       client.engineAccessor.get(ISessionIndexMirror).record({
         id: 'ses_ghost',
-        workspaceId: 'ws_missing',
+        projectId: 'ws_missing',
         createdAt: 1,
         updatedAt: Date.now() + 60_000,
         archived: false,
@@ -502,13 +501,12 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       await client.close();
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
-      vi.unstubAllEnvs();
     }
   });
 });
 
-describe('SDKRpcClientV2 search-index separation', () => {
-  it('listSessions / resumeSession never open the global search index (read model off)', async () => {
+describe('SDKRpcClientV2 session index read model', () => {
+  it('listSessions / resumeSession never open the search index or SQLite store (read model off)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
     vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '0');
     const homeDir = await makeTempDir();
@@ -526,13 +524,14 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
       expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(false);
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
-  it('listSessions / resumeSession never open the global search index (read model on)', async () => {
+  it('listSessions / resumeSession use node:sqlite without opening legacy stores (read model on)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
     vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '1');
     const homeDir = await makeTempDir();
@@ -552,13 +551,15 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       const status = await client.engineAccessor.get(ISessionIndex).prepare();
       expect(status.state).toBe('ready');
-      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(true);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(true);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'query-store.sqlite'))).toBe(false);
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
     } finally {
       await client.close();
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
-      vi.unstubAllEnvs();
     }
   });
 });

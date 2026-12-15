@@ -3,16 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 
 import { join } from 'pathe';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { LifecycleScope } from '#/app/scopes';
-
+import { currentProcessLiveness, processStampAlive } from '#/_base/utils/processLiveness';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { processStampAlive } from '#/persistence/backends/node-fs/processLiveness';
 import {
-  ISessionLockService,
   SessionLockHolds,
   sessionOccupiedError,
   type SessionLockHolder,
@@ -65,13 +60,14 @@ export class SessionLockService extends SessionLockHolds {
     this.disabled = parseBooleanEnv(bootstrap.getEnv(SESSION_LOCK_ENV)) === false;
   }
 
-  protected publish(sessionId: string): string {
+  protected publish(sessionId: string, required = false): string {
     const token = `${process.pid}:${randomUUID()}`;
-    if (this.disabled) return token;
+    if (this.disabled && !required) return token;
     let outcome: ClaimOutcome;
     try {
       outcome = this.claim(this.lockPath(sessionId), token);
     } catch (error) {
+      if (required) throw error;
       this.log.warn('session lock unavailable; continuing without lock', {
         sessionId,
         error: error instanceof Error ? error.message : String(error),
@@ -184,6 +180,10 @@ export class SessionLockService extends SessionLockHolds {
     } catch {
       return UNREADABLE_HOLDER;
     }
+    const liveness =
+      typeof parsed.liveness === 'string' && parsed.liveness.length > 0
+        ? parsed.liveness
+        : undefined;
     return {
       version: typeof parsed.version === 'number' ? parsed.version : UNREADABLE_HOLDER.version,
       token: typeof parsed.token === 'string' ? parsed.token : UNREADABLE_HOLDER.token,
@@ -197,6 +197,7 @@ export class SessionLockService extends SessionLockHolds {
           : UNREADABLE_HOLDER.clientIdentity,
       clientDisplayName:
         typeof parsed.clientDisplayName === 'string' ? parsed.clientDisplayName : undefined,
+      ...(liveness === undefined ? {} : { liveness }),
     };
   }
 
@@ -205,6 +206,7 @@ export class SessionLockService extends SessionLockHolds {
   }
 
   private payload(token: string): string {
+    const liveness = currentProcessLiveness();
     return JSON.stringify({
       version: LOCK_FILE_VERSION,
       token,
@@ -213,6 +215,7 @@ export class SessionLockService extends SessionLockHolds {
       startedAt: Date.now(),
       clientIdentity: this.clientIdentity,
       clientDisplayName: this.clientDisplayName,
+      ...(liveness === undefined ? {} : { liveness }),
     } satisfies SessionLockHolder);
   }
 
@@ -234,11 +237,3 @@ export class SessionLockService extends SessionLockHolds {
     return join(this.lockDir, `${sessionId}.lock`);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionLockService,
-  SessionLockService,
-  ScopeActivation.OnScopeCreated,
-  'storage',
-);
