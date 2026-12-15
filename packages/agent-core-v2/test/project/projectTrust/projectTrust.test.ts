@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
@@ -43,8 +44,10 @@ import {
   ProjectTrustStore,
 } from '#/project/projectTrust/projectTrustStore';
 
+import { EMPTY_MANAGED_POLICY } from '#/app/managedPolicy/managedPolicy';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubConfigService } from '../../app/config/stubs';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { registerStateServices } from '../../state/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
@@ -656,8 +659,8 @@ describe('WorkspaceTrustService', () => {
 
       expect(result.instructionSources.skills).toContain('trust-secondary');
       expect(result.instructionSources.paths).toContain(`${realSkillRoot}/`);
-      expect(result.additionalDirs).toContain(realSkillRoot);
-      expect(result.additionalDirSources).toContain(realSkillRoot);
+      expect(result.additionalDirs).toContain(slashPathOf(realSkillRoot));
+      expect(result.additionalDirSources).toContain(slashPathOf(realSkillRoot));
     } finally {
       await rm(secondary, { recursive: true, force: true });
     }
@@ -754,5 +757,66 @@ describe('WorkspaceTrustService', () => {
     } finally {
       await rm(secondary, { recursive: true, force: true });
     }
+  });
+
+  it('excludes project MCP servers shadowed by managed policy or suppressed by allow_managed_only from trust disclosure', async () => {
+    await mkdir(join(cwd, '.git'), { recursive: true });
+    await writeFile(
+      join(cwd, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          shadowed: { transport: 'stdio', command: 'project-shadowed' },
+          gated: { transport: 'stdio', command: 'project-gated' },
+          blocked: { transport: 'stdio', command: 'project-blocked' },
+        },
+      }),
+      'utf8',
+    );
+    const fs = new HostFileSystem();
+    const disclosureWith = (managedPolicy: ReturnType<typeof stubManagedPolicyService>) =>
+      new ProjectTrustDisclosureService(
+        { workspaceKey: 'wm_test' },
+        fs,
+        stubBootstrap(homeDir),
+        { get: () => true } as never,
+        {
+          readAdditionalDirs: async () => ({
+            projectRoot: cwd,
+            configPath: join(cwd, '.kimi-code', 'local.toml'),
+            additionalDirs: [],
+          }),
+          resolveAdditionalDirs: async (_baseDir: string, dirs: readonly string[]) => [...dirs],
+        } as never,
+        { ready: Promise.resolve(), primary: cwd, sharedAdditionalDirs: [] } as never,
+        { ready: Promise.resolve(), get: async () => false } as never,
+        {
+          ready: Promise.resolve(),
+          catalog: new InMemorySkillCatalog(),
+          reloadSources: async () => undefined,
+        } as never,
+        { ready: Promise.resolve() } as never,
+        { entries: () => [] } as never,
+        { ready: Promise.resolve(), snapshot: { agentsMdPaths: [] } } as never,
+        stubLog(),
+        managedPolicy,
+      );
+
+    const filtered = await disclosureWith(
+      stubManagedPolicyService({
+        mcpPath: '/etc/kimi/code/mcp.json',
+        mcpServers: { shadowed: { transport: 'stdio', command: 'managed-shadowed' } },
+        policy: { ...EMPTY_MANAGED_POLICY, mcp: { deniedServers: ['blocked'] } },
+      }),
+    ).describeGatedActivation();
+    expect(filtered.mcpServers.map((server) => server.name)).toEqual(['gated']);
+
+    const managedOnly = await disclosureWith(
+      stubManagedPolicyService({
+        mcpPath: '/etc/kimi/code/mcp.json',
+        mcpServers: { shadowed: { transport: 'stdio', command: 'managed-shadowed' } },
+        policy: { ...EMPTY_MANAGED_POLICY, mcp: { allowManagedOnly: true } },
+      }),
+    ).describeGatedActivation();
+    expect(managedOnly.mcpServers).toEqual([]);
   });
 });

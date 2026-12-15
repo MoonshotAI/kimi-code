@@ -1,8 +1,8 @@
 import { Type } from 'typebox';
-import type { QuickModelMenuPayload } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { defineBrowserValidator } from './browser-validator';
 
-const QuickModel = Type.Object({
+const MenuModel = Type.Object({
   id: Type.String({ minLength: 1, maxLength: 512 }),
   provider: Type.String({ minLength: 1, maxLength: 256 }),
   model: Type.String({ minLength: 1, maxLength: 512 }),
@@ -13,22 +13,33 @@ const QuickModel = Type.Object({
   defaultEffort: Type.Optional(Type.String({ maxLength: 32 })),
 }, { additionalProperties: false });
 
-const QuickModelMenuPayloadSchema = Type.Object({
-  models: Type.Array(QuickModel, { maxItems: 2048 }),
-  recentModels: Type.Array(QuickModel, { maxItems: 3 }),
-  providerModels: Type.Array(QuickModel, { maxItems: 2048 }),
+const MenuOption = Type.Object({
+  id: Type.String({ minLength: 1, maxLength: 256 }),
+  label: Type.String({ maxLength: 512 }),
+  description: Type.Optional(Type.String({ maxLength: 512 })),
+  value: Type.Optional(Type.String({ maxLength: 256 })),
+  selected: Type.Optional(Type.Boolean()),
+  disabled: Type.Optional(Type.Boolean()),
+  placement: Type.Enum(['top', 'actions']),
+}, { additionalProperties: false });
+
+const ModelSelectMenuPayloadSchema = Type.Object({
+  models: Type.Array(MenuModel, { maxItems: 2048 }),
+  recentModels: Type.Array(MenuModel, { maxItems: 3 }),
+  providerModels: Type.Array(MenuModel, { maxItems: 2048 }),
   providers: Type.Array(Type.Object({ id: Type.String({ minLength: 1, maxLength: 256 }), label: Type.String({ maxLength: 256 }) }, { additionalProperties: false }), { maxItems: 256 }),
   activeProvider: Type.String({ maxLength: 256 }),
   activeProviderLabel: Type.String({ maxLength: 256 }),
   currentModelId: Type.Optional(Type.String({ maxLength: 512 })),
   currentEffort: Type.Optional(Type.String({ maxLength: 32 })),
   effortDescriptions: Type.Optional(Type.Record(Type.String({ minLength: 1, maxLength: 32 }), Type.String({ maxLength: 1024 }))),
+  options: Type.Optional(Type.Array(MenuOption, { maxItems: 32 })),
 }, { additionalProperties: false });
 
 export const browserValidators = {
-  QuickModelMenuPayload: defineBrowserValidator(QuickModelMenuPayloadSchema),
+  ModelSelectMenuPayload: defineBrowserValidator(ModelSelectMenuPayloadSchema),
 };
 
-export function asQuickModelMenuPayload(value: unknown): QuickModelMenuPayload | null {
-  return browserValidators.QuickModelMenuPayload.Parse(value);
+export function asModelSelectMenuPayload(value: unknown): ModelSelectMenuPayload | null {
+  return browserValidators.ModelSelectMenuPayload.Parse(value);
 }

@@ -3,6 +3,7 @@ import type {
   SessionSummary,
 } from '@moonshot-ai/agent-core-v2/app/sessionIndex/sessionIndex';
 import type { SessionMeta } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
+import type { ClientKind } from '@moonshot-ai/agent-core-v2/app/clientKind/clientKind';
 import type { Page } from '@moonshot-ai/agent-core-v2/persistence/interface/queryStore';
 import type {
   Project,
@@ -13,12 +14,12 @@ import type {
   ConfigInspectValue,
   ConfigTarget,
 } from '@moonshot-ai/agent-core-v2/app/config/config';
-import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/provider-catalog/provider/provider';
+import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider';
 import type {
   AuthStatus,
   IOAuthService,
   OAuthLoginOptions,
-} from '@moonshot-ai/agent-core-v2/app/auth/auth';
+} from '@moonshot-ai/agent-core-v2/features/auth/auth';
 import type {
   BetaMasterSwitchState,
   ExperimentalFeatureState,
@@ -28,9 +29,9 @@ import type {
   FsHomeResponse,
 } from '@moonshot-ai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
 import type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
-import type { ModelRecord } from '@moonshot-ai/agent-core-v2/provider-catalog/model/model';
-import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
-import type { IModelsDevImportService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevImport';
+import type { ModelRecord } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/model';
+import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
+import type { IModelsDevImportService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevImport';
 
 import type { McpServerConfig } from '../../contract/mcp.js';
 import type { CallOptions } from '../channel.js';
@@ -54,7 +55,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2/app/plugin/types';
 import type { CapabilityInstallOptions, CapabilityStatus } from '@moonshot-ai/agent-core-v2/app/capability/types';
 import type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export type Caller = (
   service: string,
@@ -109,7 +110,7 @@ export type ImportCustomRegistryResult = Awaited<
 export interface GlobalSessionsFacade {
   list(query: SessionListQuery): Promise<Page<SessionSummary>>;
   get(id: string): Promise<SessionSummary | undefined>;
-  countActive(workspaceIds: readonly string[]): Promise<number>;
+  countActive(projectIds: readonly string[]): Promise<number>;
   create(input: {
     workDir: string;
     additionalDirs?: readonly string[];
@@ -122,7 +123,7 @@ export interface GlobalSessionsFacade {
 export interface GlobalWorkspacesFacade {
   list(): Promise<readonly Project[]>;
   get(id: string): Promise<Project | undefined>;
-  resolveImplicit(dir: string): Promise<Project>;
+  resolveImplicit(dir: string, clientKind?: ClientKind): Promise<Project>;
   update(input: { id: string; patch: ProjectUpdate }): Promise<Project | undefined>;
   delete(id: string): Promise<void>;
 }
@@ -326,25 +327,27 @@ export function createGlobalFacade(scoped: ScopedCaller, scopedStream: ScopedStr
       list: (query) =>
         call('sessionIndex', 'listRecent', [query]) as Promise<Page<SessionSummary>>,
       get: (id) => call('sessionIndex', 'get', [id]) as Promise<SessionSummary | undefined>,
-      countActive: (workspaceIds) =>
-        call('sessionIndex', 'count', [{ workspaceIds }]) as Promise<number>,
+      countActive: (projectIds) =>
+        call('sessionIndex', 'count', [{ projectIds }]) as Promise<number>,
       create: async ({ workDir, additionalDirs, title, mcpServers, environmentId }) => {
         const handle = (await scoped({}, 'sessionManager', 'create', [
           { workDir, additionalDirs, mcpServers, environmentId },
         ])) as { id: string };
         const scope = { sessionId: handle.id };
-        if (title !== undefined) {
-          await scoped(scope, 'sessionMetadata', 'setTitle', [title]);
-        }
-        return scoped(scope, 'sessionMetadata', 'read', []) as Promise<SessionMeta>;
+        const meta = (await scoped(scope, 'sessionMetadata', 'read', [])) as SessionMeta;
+        if (title === undefined) return meta;
+        await scoped(scope, 'sessionMetadata', 'update', [
+          { title, titleKind: 'custom', updatedAt: meta.updatedAt },
+        ]);
+        return { ...meta, title, titleKind: 'custom' };
       },
     },
 
     workspaces: {
       list: () => call('workspaceService', 'list', []) as Promise<readonly Project[]>,
       get: (id) => call('workspaceService', 'get', [id]) as Promise<Project | undefined>,
-      resolveImplicit: (dir) =>
-        call('workspaceService', 'resolveImplicit', [dir]) as Promise<Project>,
+      resolveImplicit: (dir, clientKind) =>
+        call('workspaceService', 'resolveImplicit', [dir, clientKind]) as Promise<Project>,
       update: ({ id, patch }) =>
         call('workspaceService', 'update', [id, patch]) as Promise<Project | undefined>,
       delete: (id) => call('workspaceService', 'delete', [id]) as Promise<void>,

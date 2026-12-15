@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { modelSwitchConfirmStore } from '../src/stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../src/stores/effortSwitch';
@@ -20,7 +21,7 @@ const CLOUD_CONFIG = {
 
 function stubApi(impl: (name: string) => Promise<unknown>): ReturnType<typeof vi.fn> {
   const getClientConfig = vi.fn(impl);
-  initClientApi({ getClientConfig } as never);
+  initClientApi(createFakeKimiWebApi({ getClientConfig } as never));
   setKimiClientDeps({
     t: (key) => key,
   });

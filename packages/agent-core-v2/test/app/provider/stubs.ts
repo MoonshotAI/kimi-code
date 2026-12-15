@@ -1,5 +1,5 @@
-import { type ProviderConfig } from '#/provider-catalog/provider/provider';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { type ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export function stubProviderService(
   providers: Readonly<Record<string, ProviderConfig>> = {},

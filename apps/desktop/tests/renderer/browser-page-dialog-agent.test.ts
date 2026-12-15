@@ -259,7 +259,7 @@ describe('page dialog and app dialogs on the shared overlay', () => {
 
 describe('overlay dialog', () => {
   let app: App | null = null;
-  afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ''; vi.unstubAllGlobals(); });
+  afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ''; });
 
   let emit!: (config: BrowserOverlayConfig) => void;
   let shown!: (payload: { requestId: number }) => void;

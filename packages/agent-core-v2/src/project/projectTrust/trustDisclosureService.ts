@@ -10,6 +10,7 @@ import {
 import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
+import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { findGitWorkTree } from '#/app/git/workTree';
 import { loadMcpServersDetailed, resolveMcpJsonPaths } from '#/app/mcpConfig/configLoader';
 import type { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
@@ -66,6 +67,7 @@ export class ProjectTrustDisclosureService implements IProjectTrustDisclosure {
     private readonly agentProfilesRegistry: IAgentProfileRegistry,
     private readonly instructions: IProjectInstructionsService,
     private readonly log: ILogService,
+    private readonly managedPolicy?: IManagedPolicyService,
   ) {}
 
   async describeGatedActivation(
@@ -114,7 +116,17 @@ export class ProjectTrustDisclosureService implements IProjectTrustDisclosure {
     const homeDir = this.bootstrap.homeDir;
     const [paths, loaded] = await Promise.all([
       resolveMcpJsonPaths({ fs: this.fs, cwd, homeDir }),
-      loadMcpServersDetailed({ fs: this.fs, cwd, homeDir, includeProject: true }),
+      loadMcpServersDetailed({
+        fs: this.fs,
+        cwd,
+        homeDir,
+        includeProject: true,
+        managed:
+          this.managedPolicy?.mcpPath === undefined
+            ? undefined
+            : { path: this.managedPolicy.mcpPath, servers: this.managedPolicy.mcpServers },
+        policy: this.managedPolicy?.policy.mcp,
+      }),
     ]);
     const projectPaths = new Set([paths.projectRoot, paths.project]);
     const servers = Object.entries(loaded.servers)

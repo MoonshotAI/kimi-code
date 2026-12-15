@@ -3,6 +3,7 @@ import '@xterm/xterm/css/xterm.css';
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { useTerminalFonts } from '@moonshot-ai/app-client/composables';
+import { readTerminalTheme, TERMINAL_MINIMUM_CONTRAST_RATIO } from '@moonshot-ai/app-ui';
 import type { Terminal } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import { terminalPreviewScreen } from './terminalPreviewScreen';
@@ -14,21 +15,6 @@ let fit: FitAddon | undefined;
 let observer: ResizeObserver | undefined;
 let disposed = false;
 let fitFrame: number | undefined;
-
-function theme() {
-  const style = getComputedStyle(document.documentElement);
-  const token = (name: string) => style.getPropertyValue(name).trim();
-  return {
-    background: token('--color-bg'),
-    foreground: token('--color-text'),
-    cursor: token('--color-accent'),
-    selectionBackground: token('--color-accent-soft'),
-    green: token('--color-success'),
-    blue: token('--color-accent'),
-    brightBlue: token('--color-accent'),
-    brightBlack: token('--color-text-muted'),
-  };
-}
 
 function fitPreview(): void {
   if (fitFrame !== undefined) cancelAnimationFrame(fitFrame);
@@ -60,7 +46,8 @@ onMounted(async () => {
   if (disposed || !host.value) return;
   term = new XTerm({
     ...fonts.readOptions(),
-    theme: theme(),
+    theme: readTerminalTheme(isDark.value),
+    minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
     lineHeight: Number(getComputedStyle(document.documentElement).getPropertyValue('--terminal-line-height')),
     letterSpacing: 0,
     disableStdin: true,
@@ -82,7 +69,7 @@ onMounted(async () => {
 });
 
 watch(isDark, () => {
-  if (term) term.options.theme = theme();
+  if (term) term.options.theme = readTerminalTheme(isDark.value);
 });
 onUnmounted(() => {
   disposed = true;

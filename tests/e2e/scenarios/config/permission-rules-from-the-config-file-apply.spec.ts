@@ -49,8 +49,8 @@ scenario(
     await workspace.expectFile('keep.txt', 'kept\n');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(7);
-    expect(requests[1]?.texts('tool').join('\n')).toContain(DENIAL);
-    expect(requests[4]?.texts('tool').join('\n')).toContain(DENIAL);
+    expect(requests, '各项命令各回传一次结果，重启未重发').toHaveLength(7);
+    expect(requests[1]?.texts('tool').join('\n'), '首次运行时模型收到权限规则的拒绝理由').toContain(DENIAL);
+    expect(requests[4]?.texts('tool').join('\n'), '重启后模型仍收到权限规则的拒绝理由').toContain(DENIAL);
   },
 );

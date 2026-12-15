@@ -5,13 +5,10 @@ import {
   kimiRegionProfile,
   resolveKimiCodeRuntimeAuth,
   type BearerTokenProvider,
-} from '@moonshot-ai/kimi-code-oauth';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+} from '@moonshot-ai/kimi-code-account';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IRegionService } from '#/app/region/region';
-import { LifecycleScope } from '#/app/scopes';
 import { Error2, ErrorCodes, PluginErrors } from '#/errors';
 
 import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from './availability';
@@ -28,7 +25,7 @@ import {
 } from './marketplace';
 import { resolveInstallSource } from './source';
 import type { PluginOrigin } from './types';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const MARKETPLACE_FETCH_TIMEOUT_MS = 10_000;
 
@@ -334,11 +331,3 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
   if (typeof input === 'string') return input;
   return input instanceof URL ? input.href : input.url;
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IPluginMarketplaceService,
-  PluginMarketplaceService,
-  ScopeActivation.OnDemand,
-  'plugin',
-);

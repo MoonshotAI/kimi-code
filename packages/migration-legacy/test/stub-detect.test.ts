@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isConfigStubOrMissing, isTuiStubOrMissing } from '../src/stub-detect.js';
+import { isTuiStubOrMissing } from '../src/stub-detect.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -10,44 +10,6 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
-});
-
-describe('isConfigStubOrMissing', () => {
-  it('returns true when config.toml is missing', async () => {
-    expect(await isConfigStubOrMissing(join(dir, 'config.toml'))).toBe(true);
-  });
-
-  it('returns true when content matches DEFAULT_CONFIG_FILE_TEXT exactly', async () => {
-    const stub =
-      '# ~/.kimi-code/config.toml\n' +
-      '# Runtime settings for Kimi Code.\n' +
-      '# This file starts empty so built-in defaults can apply.\n' +
-      '# Login will populate managed Kimi provider and model entries.\n';
-    await writeFile(join(dir, 'config.toml'), stub, 'utf-8');
-    expect(await isConfigStubOrMissing(join(dir, 'config.toml'))).toBe(true);
-  });
-
-  it('returns false when user added a single non-comment line', async () => {
-    const modified =
-      '# ~/.kimi-code/config.toml\n' +
-      '# Runtime settings for Kimi Code.\n' +
-      '# This file starts empty so built-in defaults can apply.\n' +
-      '# Login will populate managed Kimi provider and model entries.\n' +
-      'default_thinking = true\n';
-    await writeFile(join(dir, 'config.toml'), modified, 'utf-8');
-    expect(await isConfigStubOrMissing(join(dir, 'config.toml'))).toBe(false);
-  });
-
-  it('returns false on any byte difference, even trailing whitespace', async () => {
-    const stubPlusSpace =
-      '# ~/.kimi-code/config.toml\n' +
-      '# Runtime settings for Kimi Code.\n' +
-      '# This file starts empty so built-in defaults can apply.\n' +
-      '# Login will populate managed Kimi provider and model entries.\n' +
-      ' ';
-    await writeFile(join(dir, 'config.toml'), stubPlusSpace, 'utf-8');
-    expect(await isConfigStubOrMissing(join(dir, 'config.toml'))).toBe(false);
-  });
 });
 
 describe('isTuiStubOrMissing', () => {

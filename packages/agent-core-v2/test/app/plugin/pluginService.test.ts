@@ -1,46 +1,48 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair, type ScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IBootstrapService, type HostArgsInput } from '#/app/bootstrap/bootstrap';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import type { MarketplacePluginInstall } from '#/app/plugin/marketplaceService';
 import { IPluginService } from '#/app/plugin/plugin';
 import {
-  installResolvedMarketplacePlugin,
-  PluginService,
+    installResolvedMarketplacePlugin,
+    PluginService,
 } from '#/app/plugin/pluginService';
-import * as pluginStore from '#/app/plugin/store';
 import type { InstalledFile, InstalledRecord } from '#/app/plugin/store';
+import * as pluginStore from '#/app/plugin/store';
 import type { PluginMutationSummary, ReloadSummary } from '#/app/plugin/types';
 import { IRegionService } from '#/app/region/region';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ITelemetryService,
-  noopTelemetryService,
-  type TelemetryAppenderRecord,
+    ITelemetryService,
+    noopTelemetryService,
+    type TelemetryAppenderRecord,
 } from '#/app/telemetry/telemetry';
 import { TelemetryService } from '#/app/telemetry/telemetryService';
+import { type ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
-import { type ProviderConfig } from '#/provider-catalog/provider/provider';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { stubProviderService } from '../provider/stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(IPluginService, PluginService, ScopeActivation.OnDemand, 'plugin'),
+};
 
 vi.mock('#/app/plugin/store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('#/app/plugin/store')>();
@@ -61,9 +63,11 @@ function makeHost(
   providers = stubProviderService(),
   env: NodeJS.ProcessEnv = {},
   telemetry: ITelemetryService = noopTelemetryService,
+  args: HostArgsInput = {},
 ): ScopedTestHost {
   return createScopedTestHost([
-    stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
+    stubPair(IBootstrapService, stubBootstrap(homeDir, env, args)),
+    stubPair(IManagedPolicyService, stubManagedPolicyService()),
     stubPair(IProviderCatalogService, providers),
     stubPair(IRegionService, {
       _serviceBrand: undefined,
@@ -86,7 +90,7 @@ function makeHost(
       invalidateFromConfiguration,
     } as unknown as McpOAuthService),
     stubPair(ILogService, stubLog()),
-  ]);
+  ], scopedTestServices);
 }
 
 async function writeInstalledFile(homeDir: string, contents: string): Promise<void> {
@@ -170,14 +174,6 @@ describe('PluginService (plugin boundary)', () => {
   }
 
   beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IPluginService,
-      PluginService,
-      ScopeActivation.OnDemand,
-      'plugin',
-    );
     readInstalled.mockClear();
     writeInstalled.mockClear();
     cancelAuthorization.mockClear();
@@ -185,7 +181,6 @@ describe('PluginService (plugin boundary)', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     while (createdDirs.length > 0) {
       const dir = createdDirs.pop();
@@ -330,9 +325,7 @@ describe('PluginService (plugin boundary)', () => {
       JSON.stringify({ name: 'resolved-demo', version: '2.0.0' }),
       'utf8',
     );
-    const zipPath = path.join(fixtureDir, 'plugin.zip');
-    execFileSync('zip', ['-qr', zipPath, '.'], { cwd: sourceRoot });
-    const buffer = await readFile(zipPath);
+    const buffer = Buffer.from(await zipDirectory(sourceRoot));
     const artifactFetch = vi.fn(async () => new Response(buffer)) as unknown as typeof fetch;
     const catalogFetch = vi.fn();
     vi.stubGlobal('fetch', catalogFetch);
@@ -1165,6 +1158,80 @@ describe('PluginService (plugin boundary)', () => {
             KIMI_CODE_BASE_URL: 'https://env.example.test',
             KIMI_CODE_OAUTH_HOST: 'https://legacy.example.test',
           }),
+        }),
+      );
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('passes the host identity headers to stdio plugin MCP servers as KIMI_MSH_* env', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const host = makeHost(home, stubProviderService(), {}, noopTelemetryService, {
+      requestHeaders: {
+        'User-Agent': 'kimi-code-desktop/1.6.0',
+        'X-Msh-Platform': 'kimi_code_desktop',
+        'X-Msh-Version': '1.6.0',
+        'X-Msh-Device-Name': 'devbox',
+        'X-Msh-Device-Model': 'macOS 15.0 arm64',
+        'X-Msh-Os-Version': '15.0',
+        'X-Msh-Device-Id': 'device-1',
+      },
+    });
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const pluginRoot = await makePluginDir('demo', {
+        mcpServers: {
+          finance: { command: 'finance-mcp' },
+          docs: { url: 'https://example.test/mcp' },
+        },
+      });
+      createdDirs.push(pluginRoot);
+      await svc.installPlugin({ source: pluginRoot });
+
+      const servers = await svc.enabledMcpServers();
+      expect(servers['plugin-demo:finance']).toEqual(
+        expect.objectContaining({
+          env: expect.objectContaining({
+            KIMI_MSH_PLATFORM: 'kimi_code_desktop',
+            KIMI_MSH_VERSION: '1.6.0',
+            KIMI_MSH_DEVICE_NAME: 'devbox',
+            KIMI_MSH_DEVICE_MODEL: 'macOS 15.0 arm64',
+            KIMI_MSH_OS_VERSION: '15.0',
+            KIMI_MSH_DEVICE_ID: 'device-1',
+          }),
+        }),
+      );
+      expect(JSON.stringify(servers['plugin-demo:finance'])).not.toContain('kimi-code-desktop/1.6.0');
+      expect(JSON.stringify(servers['plugin-demo:docs'])).not.toContain('KIMI_MSH_');
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('prefers explicit KIMI_MSH_* env over the host identity headers', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const host = makeHost(
+      home,
+      stubProviderService(),
+      { KIMI_MSH_PLATFORM: 'custom_platform' },
+      noopTelemetryService,
+      { requestHeaders: { 'X-Msh-Platform': 'kimi_code_cli', 'X-Msh-Version': '2.9.0' } },
+    );
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const pluginRoot = await makePluginDir('demo', {
+        mcpServers: { finance: { command: 'finance-mcp' } },
+      });
+      createdDirs.push(pluginRoot);
+      await svc.installPlugin({ source: pluginRoot });
+
+      const servers = await svc.enabledMcpServers();
+      expect(servers['plugin-demo:finance']).toEqual(
+        expect.objectContaining({
+          env: expect.objectContaining({ KIMI_MSH_PLATFORM: 'custom_platform', KIMI_MSH_VERSION: '2.9.0' }),
         }),
       );
     } finally {

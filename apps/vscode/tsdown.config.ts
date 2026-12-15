@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'tsdown';
 
 import { rawTextPlugin } from '../../build/raw-text-plugin.mjs';
+import { esmEntryAlias } from '../../build/esm-entry-alias.mjs';
 
 const require = createRequire(import.meta.url);
 const pkg = require('./package.json') as { version: string };
@@ -19,14 +20,15 @@ export default defineConfig({
   sourcemap: false,
   plugins: [rawTextPlugin()],
   alias: {
+    ...esmEntryAlias,
     '@moonshot-ai/kimi-code-sdk': resolve(root, '../../packages/node-sdk/src/index.ts'),
     '@moonshot-ai/kimi-telemetry': resolve(root, '../../packages/telemetry/src/index.ts'),
     '@moonshot-ai/migration-legacy': resolve(root, '../../packages/migration-legacy/src/index.ts'),
-    '@moonshot-ai/kimi-code-oauth/provider-credential': resolve(
+    '@moonshot-ai/kimi-code-account/provider-credential': resolve(
       root,
-      '../../packages/oauth/src/provider-credential.ts',
+      '../../packages/account/src/provider-credential.ts',
     ),
-    '@moonshot-ai/kimi-code-oauth': resolve(root, '../../packages/oauth/src/index.ts'),
+    '@moonshot-ai/kimi-code-account': resolve(root, '../../packages/account/src/index.ts'),
   },
   define: {
     __EXTENSION_VERSION__: JSON.stringify(pkg.version),

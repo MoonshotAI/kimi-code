@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { setSessionLifecycleHandlers } from '../src/client/sessionLifecycle';
 import type { ToastEvent } from '../src/client/toast';
@@ -10,7 +11,7 @@ const destroyed = vi.fn();
 
 beforeEach(() => {
   destroyed.mockReset();
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
   setSessionLifecycleHandlers({ onSessionDestroyed: destroyed });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
@@ -27,7 +28,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
   setSessionLifecycleHandlers(null);
@@ -38,7 +38,7 @@ async function freshFacade() {
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
   const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
   const { setSessionLifecycleHandlers: setFreshSessionLifecycleHandlers } = await import('../src/client/sessionLifecycle');
-  initFreshClientApi(clientApiMock as never);
+  initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   setFreshKimiClientDeps({ t: (key) => key });
   setFreshSessionLifecycleHandlers({ onSessionDestroyed: destroyed });
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');

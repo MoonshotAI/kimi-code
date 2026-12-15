@@ -73,7 +73,6 @@ afterEach(() => {
   host?.remove();
   app = undefined;
   host = undefined;
-  vi.unstubAllGlobals();
 });
 
 async function settle(): Promise<void> {

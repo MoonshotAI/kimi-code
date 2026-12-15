@@ -1,12 +1,14 @@
 import { z } from 'zod';
 
-import type { ConfigChangedEvent } from '@moonshot-ai/agent-core-v2/app/config/config';
-import type { ModelsChangedEvent } from '@moonshot-ai/agent-core-v2/provider-catalog/model/model';
-import type { ProvidersChangedEvent } from '@moonshot-ai/agent-core-v2/provider-catalog/provider/provider';
+import type { ConfigChangedEvent, ConfigDiagnostic } from '@moonshot-ai/agent-core-v2/app/config/config';
+import type { ModelsChangedEvent } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/model';
+import type { ProvidersChangedEvent } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider';
 import type { ReloadSummary } from '@moonshot-ai/agent-core-v2/app/plugin/types';
-import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
+import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 
 import { stringDeltaSchema } from '../helpers.js';
+import { configDiagnosticSchema } from './config.js';
+import { refreshProviderModelsResponseSchema } from './providerDiscovery.js';
 import type { EventRegistration } from '../types.js';
 
 export interface SessionArchivedPayload {
@@ -35,6 +37,7 @@ export type CatalogChangedPayload = Awaited<
 export interface KlientEventPayloads {
   'config.changed': ConfigChangedEvent;
   'config.sectionChanged': ConfigChangedEvent;
+  'config.diagnosticsChanged': readonly ConfigDiagnostic[];
   'kosong.providers.changed': ProvidersChangedEvent;
   'kosong.models.changed': ModelsChangedEvent;
   'plugins.reloaded': ReloadSummary;
@@ -70,25 +73,7 @@ const sessionMetaUpdatedSchema = z.object({
   }),
 }) satisfies z.ZodType<SessionMetaUpdatedPayload>;
 
-export const catalogChangedSchema = z.object({
-  changed: z.array(
-    z.object({
-      provider_id: z.string(),
-      provider_name: z.string(),
-      added: z.number(),
-      removed: z.number(),
-    }),
-  ),
-  unchanged: z.array(z.string()),
-  failed: z.array(z.object({ provider: z.string(), reason: z.string() })),
-  retired_default: z
-    .object({
-      from: z.string(),
-      to: z.string(),
-      from_display_name: z.string(),
-    })
-    .optional(),
-});
+export const catalogChangedSchema = refreshProviderModelsResponseSchema;
 
 export const globalEvents = {
   'config.changed': {
@@ -102,6 +87,12 @@ export const globalEvents = {
     service: 'configService',
     event: 'onDidSectionChange',
     schema: configChangedSchema,
+  },
+  'config.diagnosticsChanged': {
+    kind: 'emitter',
+    service: 'configService',
+    event: 'onDidChangeDiagnostics',
+    schema: z.array(configDiagnosticSchema),
   },
   'kosong.providers.changed': {
     kind: 'emitter',

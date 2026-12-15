@@ -1,7 +1,7 @@
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   KimiAuthFacade,
   loadRuntimeConfigSafe,
@@ -10,10 +10,11 @@ import {
   resolveKimiHome,
   type KimiConfig,
   type TelemetryClient,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { PromptHarness } from './prompt-session';
 import {
+  flushTelemetry,
   initializeTelemetry,
   setTelemetryContext,
   track,
@@ -118,6 +119,7 @@ export function initializeServerTelemetry(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
 }
 

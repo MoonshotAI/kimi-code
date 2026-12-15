@@ -7,6 +7,7 @@ import type {
   KimiWebApi,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 const usage = {
@@ -55,7 +56,7 @@ function makeConnection(): KimiEventConnection {
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
 });
 
@@ -135,7 +136,7 @@ describe('sessionRowRefresh on activity moments', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const initial = [session('other'), session('s_1')];
     const connection = makeConnection();
@@ -174,7 +175,7 @@ describe('sessionRowRefresh on activity moments', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const target = { ...session('live-x'), busy: true, mainTurnActive: true };
     const other = session('other', '2026-06-01T00:00:00.000Z');
@@ -220,7 +221,7 @@ describe('sessionRowRefresh on activity moments', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const target = session('live-start');
     const other = session('other', '2026-06-01T00:00:00.000Z');
@@ -251,5 +252,48 @@ describe('sessionRowRefresh on activity moments', () => {
 
     await vi.waitFor(() => expect(getSession).toHaveBeenCalledWith('live-start'));
     await vi.waitFor(() => expect(client.sessions.value.map((s) => s.id)[0]).toBe('live-start'));
+  });
+  it('keeps a title and last prompt that arrive while the turn-end re-pull is in flight', async () => {
+    vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
+
+    const initial = [{ ...session('s_1'), title: 'Describe the parser.', lastPrompt: 'Describe the parser.' }];
+    const connection = makeConnection();
+    const handlersRef: { handlers?: KimiEventHandlers } = {};
+    const stale = Promise.withResolvers<AppSession>();
+    const getSession = vi.fn(async (id: string) => ({ ...session(id), title: 'Describe the parser.', lastPrompt: 'Describe the parser.' }));
+    for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
+    Object.assign(clientApiMock, baseApi(initial, connection, getSession, handlersRef));
+
+    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const client = useKimiWebClient();
+    await client.load();
+    await client.selectSession('s_1');
+    handlersRef.handlers?.onEvent(
+      { type: 'sessionWorkChanged', sessionId: 's_1', busy: true, mainTurnActive: true },
+      { sessionId: 's_1' },
+    );
+    await flush();
+    getSession.mockClear();
+    getSession.mockImplementationOnce(async () => stale.promise);
+
+    handlersRef.handlers?.onEvent(
+      { type: 'sessionWorkChanged', sessionId: 's_1', busy: false, mainTurnActive: false, lastTurnReason: 'completed' },
+      { sessionId: 's_1' },
+    );
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledWith('s_1'));
+    handlersRef.handlers?.onEvent(
+      { type: 'sessionMetaUpdated', sessionId: 's_1', title: 'Parser walkthrough', lastPrompt: 'And the lexer?' },
+      { sessionId: 's_1' },
+    );
+    stale.resolve({ ...session('s_1'), title: 'Describe the parser.', lastPrompt: 'Describe the parser.', messageCount: 2 });
+    await flush();
+
+    const { sessionsStore } = await import('../src/stores/sessions');
+    const row = sessionsStore().sessions.find((s) => s.id === 's_1');
+    expect(row?.title, 'the title the account wrote during the re-pull stays').toBe('Parser walkthrough');
+    expect(row?.lastPrompt, 'the last prompt that arrived during the re-pull stays').toBe('And the lexer?');
+    expect(row?.messageCount, 'the re-pull still brings in the other fields').toBe(2);
   });
 });

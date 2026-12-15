@@ -21,6 +21,6 @@ scenario(
     await product.expectTranscript(prompt);
     await product.resize('normal');
     await product.expectTranscript(reply);
-    expect(model.requests('main')[0]?.userTextsSinceReply).toEqual([prompt]);
+    expect(model.requests('main')[0]?.userTextsSinceReply, '窄窗口中的中文问题完整发给模型').toEqual([prompt]);
   },
 );

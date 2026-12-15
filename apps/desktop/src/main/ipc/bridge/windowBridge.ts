@@ -24,11 +24,18 @@ export type TrayAttentionItem = {
   approvals: number;
   questions: number;
 };
+export type TrayRecentSessionItem = {
+  sessionId: string;
+  title: string;
+  workspaceName: string;
+  updatedAt: string;
+};
 export type TrayAttention = {
   unread: number;
   approvals: number;
   questions: number;
   items: TrayAttentionItem[];
+  recentItems: TrayRecentSessionItem[];
 };
 
 function asCount(value: unknown): boolean {
@@ -56,6 +63,25 @@ function asTrayAttentionItem(value: unknown): value is TrayAttentionItem {
   );
 }
 
+function asTrayRecentSessionItem(value: unknown): value is TrayRecentSessionItem {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const candidate = value as {
+    sessionId?: unknown;
+    title?: unknown;
+    workspaceName?: unknown;
+    updatedAt?: unknown;
+  };
+  return (
+    typeof candidate.sessionId === 'string' &&
+    candidate.sessionId !== '' &&
+    typeof candidate.title === 'string' &&
+    typeof candidate.workspaceName === 'string' &&
+    typeof candidate.updatedAt === 'string'
+  );
+}
+
 function asTrayAttention(value: unknown): value is TrayAttention {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -65,13 +91,16 @@ function asTrayAttention(value: unknown): value is TrayAttention {
     approvals?: unknown;
     questions?: unknown;
     items?: unknown;
+    recentItems?: unknown;
   };
   return (
     asCount(candidate.unread) &&
     asCount(candidate.approvals) &&
     asCount(candidate.questions) &&
     Array.isArray(candidate.items) &&
-    candidate.items.every(asTrayAttentionItem)
+    candidate.items.every(asTrayAttentionItem) &&
+    Array.isArray(candidate.recentItems) &&
+    candidate.recentItems.every(asTrayRecentSessionItem)
   );
 }
 
@@ -94,13 +123,20 @@ function asJumpListWorkspaces(value: unknown): value is JumpListWorkspace[] {
 export type LaunchActionPayload =
   | { action: 'new-chat' }
   | { action: 'open-workspace'; root: string; newChat?: boolean }
-  | { action: 'open-session'; sessionId: string };
+  | { action: 'open-session'; sessionId: string }
+  | { action: 'pr-preview'; pr: number };
 
 function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
   if (typeof value !== 'object' || value === null) {
     return null;
   }
-  const candidate = value as { action?: unknown; root?: unknown; newChat?: unknown; sessionId?: unknown };
+  const candidate = value as {
+    action?: unknown;
+    root?: unknown;
+    newChat?: unknown;
+    sessionId?: unknown;
+    pr?: unknown;
+  };
   if (candidate.action === 'new-chat') {
     return { action: 'new-chat' };
   }
@@ -110,6 +146,14 @@ function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
   if (candidate.action === 'open-workspace' && typeof candidate.root === 'string' && candidate.root !== '') {
     if (candidate.newChat !== undefined && typeof candidate.newChat !== 'boolean') return null;
     return { action: 'open-workspace', root: candidate.root, newChat: candidate.newChat };
+  }
+  if (
+    candidate.action === 'pr-preview' &&
+    typeof candidate.pr === 'number' &&
+    Number.isSafeInteger(candidate.pr) &&
+    candidate.pr > 0
+  ) {
+    return { action: 'pr-preview', pr: candidate.pr };
   }
   return null;
 }

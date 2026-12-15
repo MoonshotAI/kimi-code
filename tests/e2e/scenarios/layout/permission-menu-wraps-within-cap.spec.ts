@@ -17,7 +17,7 @@ scenario(
     await product.send('Confirm the permission mode.');
     await product.waitIdle();
     await product.expectReply('Permission mode updated.');
-    expect(model.requests('main')).toHaveLength(1);
+    expect(model.requests('main'), '量完菜单后输入框照常发消息：主通道只有一个请求').toHaveLength(1);
   },
 );
 
@@ -35,6 +35,6 @@ scenario(
     await product.send('Confirm the font size is back to normal.');
     await product.waitIdle();
     await product.expectReply('Font size restored.');
-    expect(model.requests('main')).toHaveLength(1);
+    expect(model.requests('main'), '字号切回后输入框照常发消息：主通道只有一个请求').toHaveLength(1);
   },
 );

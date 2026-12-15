@@ -11,7 +11,7 @@ import {
   MASTER_ENV,
   type BetaMasterSwitchState,
   type ExperimentalFeatureState,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';

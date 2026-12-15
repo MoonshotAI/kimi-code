@@ -107,20 +107,14 @@ describe('McpConfigStore', () => {
       expect(await readRaw()).toBe(expected);
     });
 
-    it('preserves unknown top-level keys and mcpServers ordering on write', async () => {
+    it('preserves unknown top-level keys, their formatting and mcpServers ordering on write', async () => {
       await seedRaw('{\n  "mcpServers": {},\n  "futureSetting": { "a": 1 }\n}\n');
 
       await store.add(stdioServer('alpha'));
 
-      const expected = `${JSON.stringify(
-        {
-          mcpServers: { alpha: { transport: 'stdio', command: 'npx' } },
-          futureSetting: { a: 1 },
-        },
-        null,
-        2,
-      )}\n`;
-      expect(await readRaw()).toBe(expected);
+      expect(await readRaw()).toBe(
+        '{\n  "mcpServers": {\n    "alpha": {\n      "transport": "stdio",\n      "command": "npx"\n    }\n  },\n  "futureSetting": { "a": 1 }\n}\n',
+      );
     });
 
     it('round-trips an entry byte-identically through update', async () => {
