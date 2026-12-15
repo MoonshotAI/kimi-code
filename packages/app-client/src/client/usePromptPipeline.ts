@@ -44,6 +44,7 @@ import { sessionListStore } from '../stores/sessionList';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
+import { sessionViewsStore } from '../stores/sessionViews';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import { useWarningActions } from '../composables/useWarningActions';
@@ -257,7 +258,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const sid = sessionId ?? sessionsStore().activeSessionId;
     if (sid !== undefined && worktreeBlocksSend(sid)) return false;
     if (sid !== undefined && worktreeGated(sid) && !(await whenWorktreeSettles(sid))) return false;
-    return modelProvider.activateSkill(skillName, args, attachments, sid, opts);
+    const activated = await modelProvider.activateSkill(skillName, args, attachments, sid, opts);
+    if (activated && sid !== undefined) sessionViewsStore().clearUnread(sid);
+    return activated;
   }
 
   function applyWorktreeSession(session: AppSession): void {
@@ -651,6 +654,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       if (opts?.throughWorktreeHold === true) sentToWorktreeHold.set(sid, { promptId, prompt });
 
       outcome = 'ok';
+      sessionViewsStore().clearUnread(sid);
       return outcome;
     } catch (err) {
       const withdrawn = withdraw();
@@ -822,6 +826,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         return steerOutcome;
       } finally {
         permissionsStore().noteSubmitPrepEnd(sid);
+        if (steerOutcome === 'ok') sessionViewsStore().clearUnread(sid);
       }
     } finally {
       promptStore().noteSteerSettled(sid);
@@ -975,6 +980,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
     promptStore().enqueueForSession(sid, prompt, editText);
+    sessionViewsStore().clearUnread(sid);
   }
 
   function flushQueueHead(sid: string): void {
@@ -1112,6 +1118,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       });
       if (result === null) return 'rejected';
       outcome = 'ok';
+      sessionViewsStore().clearUnread(sid);
       if (isMainTurnRunning?.(sid) !== true && lastAgentTurnId?.(sid) === turnIdBefore) {
         promptStore().beginContinueTurnStart(sid);
       }

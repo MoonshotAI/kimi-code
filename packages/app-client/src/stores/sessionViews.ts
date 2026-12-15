@@ -113,13 +113,15 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
   }
 
   function clearAutomaticUnread(sessionId: string): void {
-    unreadState.value[sessionId] = false;
+    if (!unreadState.value[sessionId]) return;
+    delete unreadState.value[sessionId];
     saveUnread({ [sessionId]: false });
   }
 
   function clearUnread(sessionId: string): void {
     clearAutomaticUnread(sessionId);
-    manualUnreadState.value[sessionId] = false;
+    if (!manualUnreadState.value[sessionId]) return;
+    delete manualUnreadState.value[sessionId];
     saveUnread({ [sessionId]: false }, STORAGE_KEYS.manualUnread);
   }
 

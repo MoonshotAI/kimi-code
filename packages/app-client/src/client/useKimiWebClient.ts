@@ -906,7 +906,16 @@ const mainConversations = createConversationPool({
     onTurnEnded: onMainTurnEnded,
     onTurnsRemoved: onMainTurnsRemoved,
     onItem: (entry, item) => {
-      if (item.type === 'user_message') pruneEchoedPrompts(entry.sessionId);
+      if (item.type === 'user_message') {
+        pruneEchoedPrompts(entry.sessionId);
+        if (
+          item.origin.kind === 'user' ||
+          item.origin.kind === 'skill' ||
+          item.origin.kind === 'plugin_command'
+        ) {
+          sessionViewsStore().clearUnread(entry.sessionId);
+        }
+      }
       if (item.type === 'system' && item.kind === 'compaction') settleMainCompaction(entry, false);
     },
     onChange: (entry) => observeMainRating(entry.sessionId),
@@ -1142,8 +1151,24 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   ) {
     return;
   }
-  const wasMainTurnActive = rawState.sessions.find((s) => s.id === meta.sessionId)?.mainTurnActive === true;
+  const previousSession = rawState.sessions.find((s) => s.id === meta.sessionId);
+  const wasMainTurnActive = previousSession?.mainTurnActive === true;
   applyEvent(appEvent, meta.sessionId);
+
+  const nextLastPrompt =
+    appEvent.type === 'sessionWorkChanged'
+      ? appEvent.session?.lastPrompt
+      : appEvent.type === 'sessionMetaUpdated'
+        ? appEvent.lastPrompt
+        : undefined;
+  if (
+    previousSession !== undefined &&
+    nextLastPrompt !== undefined &&
+    nextLastPrompt !== '' &&
+    nextLastPrompt !== previousSession.lastPrompt
+  ) {
+    sessionViewsStore().clearUnread(meta.sessionId);
+  }
 
   if (
     appEvent.type === 'approvalRequested' &&
