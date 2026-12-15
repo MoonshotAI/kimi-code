@@ -216,39 +216,19 @@ export type PluginInstallTrustConfirmResult =
 
 export interface PluginInstallTrustConfirmOptions {
   readonly label: string;
-  readonly official?: boolean;
-  readonly consumesMembershipCredits?: boolean;
   readonly onDone: (result: PluginInstallTrustConfirmResult) => void;
 }
 
-const THIRD_PARTY_PLUGIN_TRUST_NOTICE =
-  '⚠️ This is a third-party plugin that Kimi has not reviewed. It can bundle MCP servers, ' +
-  'skills, or files that run code and access your workspace. Install it only if you ' +
-  'trust the source.';
-
-const MEMBERSHIP_CREDITS_INSTALL_NOTICE = 'This plugin consumes membership credits based on usage.';
-
 export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
   constructor(opts: PluginInstallTrustConfirmOptions) {
-    const official = opts.official === true;
-    const consumesCredits = opts.consumesMembershipCredits === true;
-    const notice = !consumesCredits
-      ? THIRD_PARTY_PLUGIN_TRUST_NOTICE
-      : official
-        ? MEMBERSHIP_CREDITS_INSTALL_NOTICE
-        : {
-            lines: [
-              { text: THIRD_PARTY_PLUGIN_TRUST_NOTICE, tone: 'warning' as const },
-              { text: MEMBERSHIP_CREDITS_INSTALL_NOTICE, tone: 'warning' as const },
-            ],
-          };
     super({
-      title: official
-        ? `Install plugin ${opts.label}?`
-        : `Install third-party plugin ${opts.label}?`,
+      title: `Install third-party plugin ${opts.label}?`,
       hint: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
       formatHint: mutedHintLine,
-      notice,
+      notice:
+        '⚠️ This is a third-party plugin that Kimi has not reviewed. It can bundle MCP servers, ' +
+        'skills, or files that run code and access your workspace. Install it only if you ' +
+        'trust the source.',
       noticeTone: 'warning',
       options: [
         {
@@ -259,10 +239,8 @@ export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
         {
           value: INSTALL_TRUST_TRUST,
           label: 'Trust and install',
-          tone: official ? undefined : 'danger',
-          description: official
-            ? 'Install this plugin.'
-            : 'Install this third-party plugin anyway.',
+          tone: 'danger',
+          description: 'Install this third-party plugin anyway.',
         },
       ],
       onSelect: (value) => {
