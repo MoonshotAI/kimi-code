@@ -2,7 +2,13 @@ import { estimateRequestInputTokens } from '#/llm/context-usage';
 import type { ToolDescription } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
-import type { LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
+import type {
+  LlmErrorMessage,
+  LlmOutcome,
+  LlmRunEvent,
+  LlmRunRequested,
+  LlmRunStarted,
+} from '#/llm/response';
 import { sha256Hex } from '#/utils/hash';
 import { log } from '#/utils/log';
 
@@ -16,6 +22,7 @@ import {
 } from './recovery';
 import type { LlmResolver } from './resolver';
 import {
+  isRetryableError,
   readRetryAfterMs,
   resolveMaxAttempts,
   retryBackoffDelay,
@@ -218,6 +225,36 @@ export async function runLlmRequest(
   return outcome;
 }
 
+function formatRetryWait(ms: number): string {
+  const totalSeconds = Math.ceil(ms / 1000);
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return remainingMinutes === 0 ? `${hours}h` : `${hours}h ${remainingMinutes}m`;
+}
+
+function exhaustedRateLimitError(
+  error: LlmErrorMessage,
+  attempts: number,
+  retryables: readonly LlmRetryable[],
+): LlmErrorMessage {
+  if (error.kind !== 'rate_limit' || attempts <= 1) return error;
+  if (!isRetryableError(error, retryables)) return error;
+
+  const retries = attempts - 1;
+  const summary = `Rate limit persisted after ${attempts} attempts (${retries === 1 ? '1 retry' : `${retries} retries`}).`;
+  const retryAfterMs = readRetryAfterMs(error);
+  const waitHint =
+    retryAfterMs === undefined
+      ? 'Please wait for the provider rate limit window to reset before retrying.'
+      : `Please wait at least ${formatRetryWait(retryAfterMs)} before retrying.`;
+  const hint = `${summary} ${waitHint}`;
+  return { ...error, message: error.message.length > 0 ? `${error.message}\n${hint}` : hint };
+}
+
 /**
  * Drives the attempts of one LLM request.
  *
@@ -363,10 +400,11 @@ async function runAttempts(
       continue;
     }
 
+    const error = exhaustedRateLimitError(result.error, attempt, listOf(policy.retryables));
     log.error(
       {
-        kind: result.error.kind,
-        message: result.error.message,
+        kind: error.kind,
+        message: error.message,
         provider: resolvedRequest.model.spec.provider,
         model: resolvedRequest.model.spec.name,
         attempts: attempt,
@@ -375,7 +413,7 @@ async function runAttempts(
       },
       'llm request failed',
     );
-    return result;
+    return error === result.error ? result : { ...result, error };
   }
 
   return { type: 'aborted', message: null, usage: undefined };

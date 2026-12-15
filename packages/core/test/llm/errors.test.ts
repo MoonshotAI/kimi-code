@@ -46,6 +46,113 @@ describe('OpenAI error decoding', () => {
     });
   });
 
+  it('as a Gemini OpenAI-compatible user, I want 429 RetryInfo and retry-in hints parsed into retryAfterMs', () => {
+    const retryInfoBody = {
+      code: 429,
+      status: 'RESOURCE_EXHAUSTED',
+      message: 'Quota exceeded for input tokens. Please retry in 13.794623391s.',
+      details: [
+        { '@type': 'type.googleapis.com/google.rpc.Help', links: [] },
+        { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '13s' },
+      ],
+    };
+    expect(
+      decodeOpenAIError(new RawOpenAISDKAPIError(429, retryInfoBody, undefined, new Headers())),
+    ).toMatchObject({
+      kind: 'rate_limit',
+      message: retryInfoBody.message,
+      statusCode: 429,
+      retryAfterMs: 13_000,
+      retryable: true,
+    });
+
+    expect(
+      decodeOpenAIError(
+        new RawOpenAISDKAPIError(
+          429,
+          { ...retryInfoBody, details: [{ '@type': 'google.rpc.RetryInfo', retryDelay: '1.5s' }] },
+          undefined,
+          new Headers(),
+        ),
+        'stream',
+      ),
+    ).toMatchObject({ kind: 'rate_limit', retryAfterMs: 1500 });
+
+    expect(
+      decodeOpenAIError(
+        new RawOpenAISDKAPIError(
+          429,
+          {
+            code: 429,
+            status: 'RESOURCE_EXHAUSTED',
+            message: 'Quota exceeded. Please retry in 13.794623391s.',
+          },
+          undefined,
+          new Headers(),
+        ),
+      ),
+    ).toMatchObject({ kind: 'rate_limit', retryAfterMs: 13_795 });
+
+    expect(
+      decodeOpenAIError(
+        new RawOpenAISDKAPIError(429, retryInfoBody, undefined, new Headers({ 'retry-after': '30' })),
+      ),
+    ).toMatchObject({ kind: 'rate_limit', retryAfterMs: 30_000 });
+  });
+
+  it('as a Gemini OpenAI-compatible user, I want nested gateway JSON 429 errors unwrapped for display and retry delay', () => {
+    const upstream = {
+      error: {
+        code: 429,
+        message: 'You exceeded your current quota. Please retry in 13.794623391s.',
+        status: 'RESOURCE_EXHAUSTED',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '13s' }],
+      },
+    };
+    const raw = new RawOpenAISDKAPIError(
+      429,
+      { message: JSON.stringify(upstream), type: 'upstream_error' },
+      undefined,
+      new Headers(),
+    );
+    expect(decodeOpenAIError(raw)).toMatchObject({
+      kind: 'rate_limit',
+      message: upstream.error.message,
+      statusCode: 429,
+      retryAfterMs: 13_000,
+      retryable: true,
+    });
+  });
+
+  it('as an API consumer, I want malformed body retry hints ignored without losing status metadata', () => {
+    for (const retryDelay of ['-3s', 'abc', '']) {
+      const raw = new RawOpenAISDKAPIError(
+        429,
+        {
+          message: 'slow down',
+          details: [{ '@type': 'google.rpc.RetryInfo', retryDelay }],
+        },
+        undefined,
+        new Headers({ 'x-request-id': 'req-malformed' }),
+      );
+      expect(decodeOpenAIError(raw)).toMatchObject({
+        kind: 'rate_limit',
+        message: 'slow down',
+        requestId: 'req-malformed',
+        retryAfterMs: null,
+      });
+    }
+    const serverError = decodeOpenAIError(
+      new RawOpenAISDKAPIError(
+        500,
+        { message: 'backend failed. Please retry in 5s.' },
+        undefined,
+        new Headers(),
+      ),
+    );
+    expect(serverError).toMatchObject({ kind: 'status', statusCode: 500, retryAfterMs: null });
+  });
+
   it('as an API consumer, I want insufficient_quota mapped to quota_exhausted with the backend message', () => {
     const raw = new RawOpenAISDKAPIError(
       429,
