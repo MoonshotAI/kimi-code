@@ -55,7 +55,7 @@ describe('ToolCallComponent', () => {
   });
 
   describe('detach hint for long-running foreground Bash/Agent', () => {
-    it('shows the Ctrl+B hint after 10s for a running Bash call', () => {
+    it('shows the Ctrl+B hint 10s after the foreground Bash task starts', () => {
       vi.useFakeTimers();
       const component = new ToolCallComponent(
         { id: 'call_bash_long', name: 'Bash', args: { command: 'sleep 30' } },
@@ -63,11 +63,18 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      vi.advanceTimersByTime(15_000);
       expect(strip(component.render(100).join('\n'))).not.toContain(
         'Press Ctrl+B to run in background',
       );
 
-      vi.advanceTimersByTime(10_000);
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(9_999);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      vi.advanceTimersByTime(1);
       expect(strip(component.render(100).join('\n'))).toContain(
         'Press Ctrl+B to run in background',
       );
@@ -83,6 +90,11 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.markForegroundTaskRunning();
       expect(strip(component.render(100).join('\n'))).toContain(
         'Press Ctrl+B to run in background',
       );
@@ -98,6 +110,28 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(15_000);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('does not show the hint for background Bash calls', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        {
+          id: 'call_bash_background',
+          name: 'Bash',
+          args: { command: 'sleep 30', run_in_background: true },
+        },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
       vi.advanceTimersByTime(15_000);
       expect(strip(component.render(100).join('\n'))).not.toContain(
         'Press Ctrl+B to run in background',
@@ -114,6 +148,7 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      component.markForegroundTaskRunning();
       vi.advanceTimersByTime(5_000);
       component.setResult({ tool_call_id: 'call_bash_short', output: 'hi', is_error: false }, { known: false });
       vi.advanceTimersByTime(10_000);
@@ -122,6 +157,123 @@ describe('ToolCallComponent', () => {
         'Press Ctrl+B to run in background',
       );
 
+      component.dispose();
+    });
+
+    it('hides the hint when the foreground task stops being detachable', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_bash_cleared', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(10_000);
+      expect(strip(component.render(100).join('\n'))).toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.clearForegroundTaskRunning();
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+
+      component.dispose();
+    });
+
+    it('cancels the pending hint when cleared before 10s', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_bash_cleared_early', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(5_000);
+      component.clearForegroundTaskRunning();
+      vi.advanceTimersByTime(10_000);
+
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('shows the hint immediately when the foreground task started in the past', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(20_000);
+      const component = new ToolCallComponent(
+        { id: 'call_bash_late_component', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning(5_000);
+      expect(strip(component.render(100).join('\n'))).toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('keeps the original 10s timer when marked repeatedly', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_bash_repeated', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(5_000);
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(4_999);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+      vi.advanceTimersByTime(1);
+      expect(strip(component.render(100).join('\n'))).toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('clears foreground state on dispose and backgrounding', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_agent_disposed', name: 'Agent', args: { description: 'explore' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      expect(component.getSubagentSnapshot().foregroundTaskRunning).toBe(true);
+      component.markBackgrounded();
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+      expect(component.getSubagentSnapshot().foregroundTaskRunning).toBe(false);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.markForegroundTaskRunning();
+      component.dispose();
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+    });
+
+    it('does not mark a foreground task running without a TUI', () => {
+      const component = new ToolCallComponent(
+        { id: 'call_bash_no_ui', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+      );
+
+      component.markForegroundTaskRunning();
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+      expect(component.getSubagentSnapshot().foregroundTaskRunning).toBe(false);
       component.dispose();
     });
   });
