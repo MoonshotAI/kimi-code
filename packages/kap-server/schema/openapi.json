@@ -16855,6 +16855,10 @@
                                         "finish_reason": {
                                           "type": "string"
                                         },
+                                        "first_token_ms": {
+                                          "minimum": 0,
+                                          "type": "number"
+                                        },
                                         "index": {
                                           "exclusiveMinimum": true,
                                           "maximum": 9007199254740991,
@@ -16869,6 +16873,10 @@
                                           "type": "string"
                                         },
                                         "started_at": {},
+                                        "stream_ms": {
+                                          "minimum": 0,
+                                          "type": "number"
+                                        },
                                         "usage": {
                                           "$ref": "#/components/schemas/GetSessionsAgentsTurnsResponseOkTurnUsage"
                                         }

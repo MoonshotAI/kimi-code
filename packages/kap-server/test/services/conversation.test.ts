@@ -132,6 +132,7 @@ describe('conversation fold', () => {
         finishReason: 'tool_use',
         usage: { inputOther: 3, output: 2, inputCacheCreation: 1, raw: { provider: 'example' } },
         llmFirstTokenLatencyMs: 40,
+        llmStreamDurationMs: 85,
         llmServerDecodeMs: 7,
       }),
       record('turn.step.retrying', {
@@ -179,9 +180,13 @@ describe('conversation fold', () => {
         ended_at: expect.any(String),
         finish_reason: 'tool_use',
         usage: { input_other: 3, output: 2, input_cache_read: 0, input_cache_creation: 1 },
+        first_token_ms: 40,
+        stream_ms: 85,
       },
       expect.objectContaining({ index: 2, outcome: 'completed', finish_reason: 'end_turn' }),
     ]);
+    expect(turn?.steps[1]).not.toHaveProperty('first_token_ms');
+    expect(turn?.steps[1]).not.toHaveProperty('stream_ms');
     expect(shape(turn)).toEqual(['opener:hello', 'reasoning:plan', 'assistant_message:answer', 'tool:call-1:ended']);
     expect(turn?.items[0]).toEqual({
       type: 'user_message',
