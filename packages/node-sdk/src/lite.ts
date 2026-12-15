@@ -89,7 +89,6 @@ export {
   normalizeImageMime,
   parseImageDataUrl,
 } from '@moonshot-ai/agent-core-v2/agent/media/image-format-policy';
-export { persistOriginalImage, sessionMediaOriginalsDir } from '@moonshot-ai/agent-core-v2/agent/media/image-originals';
 export { compressBase64ForModel, compressImageForModel } from '#/image';
 export type {
   CompressImageOptions,

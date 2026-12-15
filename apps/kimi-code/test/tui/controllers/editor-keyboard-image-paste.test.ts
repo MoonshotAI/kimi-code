@@ -11,7 +11,6 @@ import {
   type EditorKeyboardHost,
 } from '#/tui/controllers/editor-keyboard';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
-import { parseImageMeta } from '#/utils/image/image-mime';
 import { type ImageLimitsReader, type KimiHarness } from '@moonshot-ai/kimi-code-sdk/lite';
 
 const { readClipboardMedia } = vi.hoisted(() => ({ readClipboardMedia: vi.fn() }));
@@ -134,7 +133,7 @@ function withExifOrientation(jpeg: Uint8Array, orientation: number): Uint8Array 
   );
 }
 
-describe('clipboard image paste compression', () => {
+describe('clipboard image paste ingestion', () => {
   let oversized: Uint8Array;
 
   beforeAll(async () => {
@@ -145,123 +144,35 @@ describe('clipboard image paste compression', () => {
     readClipboardMedia.mockReset();
   });
 
-  it('downsamples an oversized pasted image before storing it', async () => {
-    const big = oversized.slice();
-    readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
-
-    const { store, pasteImage } = createPasteHarness();
-    await pasteImage();
-
-    expect(store.size()).toBe(1);
-    const att = store.get(1);
-    expect(att?.kind).toBe('image');
-    if (att?.kind !== 'image') throw new Error('expected image attachment');
-
-    expect(Math.max(att.width, att.height)).toBeLessThanOrEqual(2000);
-    expect(att.placeholder).toContain('2000×1000');
-
-    const dims = parseImageMeta(att.bytes);
-    expect(dims).not.toBeNull();
-    expect(Math.max(dims!.width, dims!.height)).toBeLessThanOrEqual(3000);
-  });
-
-  it('honors the harness [image] max_edge_px when pasting', async () => {
-    const big = oversized.slice();
-    readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
-
-    const { store, pasteImage } = createPasteHarness({
-      imageLimits: { maxEdgePx: () => 800, readByteBudget: () => 256 * 1024 },
-    });
-    await pasteImage();
-
-    const att = store.get(1);
-    if (att?.kind !== 'image') throw new Error('expected image attachment');
-    expect(Math.max(att.width, att.height)).toBe(800);
-    expect(att.placeholder).toContain('800×400');
-    const dims = parseImageMeta(att.bytes);
-    expect(dims).not.toBeNull();
-    expect(Math.max(dims!.width, dims!.height)).toBe(800);
-  });
-
-  it('records the pre-compression original in memory for an oversized paste', async () => {
-    const big = oversized.slice();
-    readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
-
-    const { store, pasteImage } = createPasteHarness();
-    await pasteImage();
-
-    const att = store.get(1);
-    if (att?.kind !== 'image') throw new Error('expected image attachment');
-    expect(att.original).toBeDefined();
-    expect(att.original?.bytes).toEqual(big);
-    expect(att.original?.width).toBe(3600);
-    expect(att.original?.height).toBe(1800);
-    expect(att.original?.byteLength).toBe(big.length);
-    expect(att.original?.mime).toBe('image/png');
-
-    expect(att.original?.path).toBeUndefined();
-  });
-
-  it('does not persist the original at paste time, even with a known session', async () => {
+  it('stores an oversized pasted image byte-for-byte without paste-time compression', async () => {
     const sessionDir = await mkdtemp(join(tmpdir(), 'kimi-paste-session-'));
-    const big = oversized.slice();
-    readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
+    try {
+      const big = oversized.slice();
+      readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
 
-    const { store, pasteImage } = createPasteHarness({ sessionDir });
-    await pasteImage();
-
-    const att = store.get(1);
-    if (att?.kind !== 'image') throw new Error('expected image attachment');
-    expect(att.original?.bytes).toEqual(big);
-    expect(att.original?.path).toBeUndefined();
-    expect(existsSync(join(sessionDir, 'media-originals'))).toBe(false);
-    await rm(sessionDir, { recursive: true, force: true });
-  });
-
-  it('stores a within-budget paste byte-for-byte', async () => {
-    const small = await solidPng(80, 80);
-    readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: small, mimeType: 'image/png' });
-
-    const { store, pasteImage } = createPasteHarness();
-    await pasteImage();
-
-    const att = store.get(1);
-    if (att?.kind !== 'image') throw new Error('expected image attachment');
-    expect(att.width).toBe(80);
-    expect(att.height).toBe(80);
-    expect(att.bytes).toBe(small);
-    expect(att.original).toBeUndefined();
-  });
-
-  it(
-    'records an EXIF-rotated compressed original in display space',
-    async () => {
-      const portrait = withExifOrientation(await solidJpeg(3600, 400), 6);
-      readClipboardMedia.mockResolvedValue({
-        kind: 'image',
-        bytes: portrait,
-        mimeType: 'image/jpeg',
+      const { store, track, pasteImage } = createPasteHarness({
+        sessionDir,
+        imageLimits: { maxEdgePx: () => 800, readByteBudget: () => 256 * 1024 },
       });
-
-      const { store, pasteImage } = createPasteHarness();
       await pasteImage();
 
+      expect(store.size()).toBe(1);
       const att = store.get(1);
       if (att?.kind !== 'image') throw new Error('expected image attachment');
-      expect(att.original?.width).toBe(400);
-      expect(att.original?.height).toBe(3600);
-      expect(att.width).toBeLessThan(att.height);
-    },
-    15_000,
-  );
+      expect(att.bytes).toBe(big);
+      expect(att.width).toBe(3600);
+      expect(att.height).toBe(1800);
+      expect(att.placeholder).toContain('3600×1800');
+      expect(track.mock.calls.filter(([event]) => event === 'image_compress')).toEqual([]);
+      expect(existsSync(join(sessionDir, 'media-originals'))).toBe(false);
+    } finally {
+      await rm(sessionDir, { recursive: true, force: true });
+    }
+  });
 
-  it('stores display-space dimensions for an EXIF-rotated untouched paste', async () => {
+  it('stores display-space dimensions while keeping an EXIF-rotated paste byte-for-byte', async () => {
     const portrait = withExifOrientation(await solidJpeg(120, 80), 6);
-    readClipboardMedia.mockResolvedValue({
-      kind: 'image',
-      bytes: portrait,
-      mimeType: 'image/jpeg',
-    });
+    readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: portrait, mimeType: 'image/jpeg' });
 
     const { store, pasteImage } = createPasteHarness();
     await pasteImage();
@@ -269,29 +180,14 @@ describe('clipboard image paste compression', () => {
     const att = store.get(1);
     if (att?.kind !== 'image') throw new Error('expected image attachment');
     expect(att.bytes).toBe(portrait);
-    expect(att.original).toBeUndefined();
     expect(att.width).toBe(80);
     expect(att.height).toBe(120);
     expect(att.placeholder).toContain('80×120');
   });
 
-  it('emits image_compress telemetry tagged tui_paste through host.track', async () => {
+  it('uploads the original bytes with a crash-recovery TTL while the staging lease owns normal cleanup', async () => {
     const big = oversized.slice();
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
-
-    const { track, pasteImage } = createPasteHarness();
-    await pasteImage();
-
-    const compressCalls = track.mock.calls.filter(([event]) => event === 'image_compress');
-    expect(compressCalls).toHaveLength(1);
-    const props = compressCalls[0]![1] as Record<string, unknown>;
-    expect(props['source']).toBe('tui_paste');
-    expect(props['outcome']).toBe('compressed');
-  });
-
-  it('uploads final bytes with a crash-recovery TTL while the staging lease owns normal cleanup', async () => {
-    const small = await solidPng(80, 80);
-    readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: small, mimeType: 'image/png' });
     const uploadFile = uploadFileMock('file-1');
 
     const { store, pasteImage } = createPasteHarness({ uploadFile });
@@ -303,29 +199,13 @@ describe('clipboard image paste compression', () => {
     expect(att.fileExpiresAt).toBe(Date.parse('2030-01-02T03:04:05.000Z'));
     expect(uploadFile).toHaveBeenCalledTimes(1);
     const [data, opts] = uploadFile.mock.calls[0]!;
-    expect(new Uint8Array(data)).toEqual(small);
+    expect(new Uint8Array(data)).toEqual(big);
     expect(opts).toEqual({
       name: 'pasted-image.png',
       mimeType: 'image/png',
       expiresInSec: 60 * 60,
     });
-    expect(att.bytes).toBe(small);
-  });
-
-  it('uploads the compressed bytes when paste-time compression changed them (v2)', async () => {
-    const big = oversized.slice();
-    readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
-    const uploadFile = uploadFileMock('file-9');
-
-    const { store, pasteImage } = createPasteHarness({ uploadFile });
-    await pasteImage();
-
-    const att = store.get(1);
-    if (att?.kind !== 'image') throw new Error('expected image attachment');
-    expect(att.fileId).toBe('file-9');
-    const [data] = uploadFile.mock.calls[0]!;
-    expect(data).toBe(att.bytes);
-    expect(att.bytes).not.toBe(big);
+    expect(att.bytes).toBe(big);
   });
 
   it('keeps the paste on the inline fallback when the daemon upload fails (v2)', async () => {

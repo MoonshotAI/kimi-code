@@ -8,7 +8,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { onCoreLoopEvent, type ContextMessage, type IEventBus, type IImageLimitsService } from '@moonshot-ai/agent-core-v2';
+import { onCoreLoopEvent, type ContextMessage, type IEventBus, type ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
 import { toLlmMessage } from '@moonshot-ai/agent-core-v2/wire/message';
@@ -41,7 +41,7 @@ import {
   runBuiltinSlashCommand,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
-import { acpBlocksToContentParts, compressPromptImageParts } from './convert';
+import { acpBlocksToContentParts, materializePromptImageParts } from './convert';
 import {
   acpToolCallId,
   answerForTurnEnd,
@@ -182,8 +182,7 @@ export class AcpSession {
     readonly sessionId: string,
     private readonly acpConnection: IAcpConnection,
     elicitationForm: boolean,
-    private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined,
-    private readonly imageLimits: IImageLimitsService,
+    private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined,
     private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
     private readonly hostCommands:
       | ReadonlyArray<AvailableCommand>
@@ -442,10 +441,10 @@ export class AcpSession {
     this.pendingPromptAborts.add(pending);
     let content: readonly ContentPart[];
     try {
-      content = await compressPromptImageParts(acpBlocksToContentParts(blocks), {
-        originalsDir: this.resolveOriginalsDir?.(this.sessionId),
-        maxImageEdgePx: this.imageLimits.maxEdgePx(),
-      });
+      content = await materializePromptImageParts(
+        acpBlocksToContentParts(blocks),
+        this.resolveMediaStore?.(this.sessionId),
+      );
     } finally {
       this.pendingPromptAborts.delete(pending);
     }

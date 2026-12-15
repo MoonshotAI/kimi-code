@@ -67,7 +67,6 @@ import { ReadTool } from '#/agent/tools/os/read/readTool';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
-import { stubImageLimits } from '../media/stubs';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import {
   JsonAtomicDocumentStore,
@@ -1975,7 +1974,6 @@ describe('truncation pipeline', () => {
       mediaEnvironment,
       { workspaceDir: homeDir, additionalDirs: [] },
       attachmentStore,
-      stubImageLimits(),
     ));
     const png = Buffer.from(await new Jimp({ width: 32, height: 32, color: 0x3366ccff }).getBuffer('image/png'));
     const bytes = [png, Buffer.from('%PDF-1.4\nexample\n%%EOF')];
@@ -2059,6 +2057,7 @@ describe('truncation pipeline', () => {
       'mcp__example__rows',
       { name: 'rows', description: 'Example records', parameters: {} },
       client,
+      { attachmentStore },
     ), { source: 'mcp' });
 
     const [result] = await execute([toolCall('call_rows', 'mcp__example__rows', {})]);
