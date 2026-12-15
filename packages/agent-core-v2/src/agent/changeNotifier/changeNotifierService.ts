@@ -673,32 +673,43 @@ function skillsChangeDeltaText(
   previous: Readonly<Record<string, SkillsChangeSnapshotEntry>>,
   current: ReadonlyMap<string, { readonly skill: SkillDefinition; readonly block: string }>,
 ): string | undefined {
-  const added: string[] = [];
+  const added: Array<{ readonly name: string; readonly hash: string; readonly block: string }> = [];
   const updated: string[] = [];
-  const removed: string[] = [];
+  const removed: SkillsChangeSnapshotEntry[] = [];
   for (const [path, { skill, block }] of current) {
+    const hash = hashText(block);
     const before = previous[path];
     if (before === undefined) {
-      added.push(block);
+      added.push({ name: skill.name, hash, block });
     } else if (before.name !== skill.name) {
-      removed.push(formatRemovedSkill(before));
-      added.push(block);
-    } else if (before.hash !== hashText(block)) {
+      removed.push(before);
+      added.push({ name: skill.name, hash, block });
+    } else if (before.hash !== hash) {
       updated.push(block);
     }
   }
   for (const [path, before] of Object.entries(previous)) {
-    if (!current.has(path)) removed.push(formatRemovedSkill(before));
+    if (!current.has(path)) removed.push(before);
   }
-  if (added.length + updated.length + removed.length === 0) return undefined;
+  const addedBlocks: string[] = [];
+  for (const entry of added) {
+    const relocatedIndex = removed.findIndex((candidate) => candidate.name === entry.name);
+    if (relocatedIndex < 0) {
+      addedBlocks.push(entry.block);
+      continue;
+    }
+    const [relocated] = removed.splice(relocatedIndex, 1);
+    if (relocated!.hash !== entry.hash) updated.push(entry.block);
+  }
+  if (addedBlocks.length + updated.length + removed.length === 0) return undefined;
   const sections = [
     current.size === 0
       ? 'The following skills were removed; no skills are currently available:'
       : 'The following skills were added, updated, or removed (all other skills remain unchanged):',
   ];
-  if (added.length > 0) sections.push(`Added:\n${added.join('\n')}`);
+  if (addedBlocks.length > 0) sections.push(`Added:\n${addedBlocks.join('\n')}`);
   if (updated.length > 0) sections.push(`Updated:\n${updated.join('\n')}`);
-  if (removed.length > 0) sections.push(`Removed:\n${removed.join('\n')}`);
+  if (removed.length > 0) sections.push(`Removed:\n${removed.map(formatRemovedSkill).join('\n')}`);
   return sections.join('\n\n');
 }
 

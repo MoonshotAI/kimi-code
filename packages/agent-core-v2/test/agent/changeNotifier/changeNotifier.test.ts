@@ -1131,6 +1131,37 @@ describe('skills_change reminder', () => {
     expect(h.reminders[1]?.content).toContain('Removed:\n- deploy\n  Workspace: /work/a');
   });
 
+  it('reports a relocated skill as updated instead of added and removed', async () => {
+    const skillAt = (dir: string, description: string): SkillDefinition => ({
+      name: 'deploy',
+      description,
+      path: `${dir}/deploy/SKILL.md`,
+      dir: `${dir}/deploy`,
+      content: '',
+      metadata: {},
+      source: 'user',
+    });
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = `${LISTING_AB}\n### Skill roots\n- \`/skills-old\``;
+    h.skillDefs.value = [skillAt('/skills-old', 'old deploy')];
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
+
+    h.skillListing.value = `${LISTING_AB}\n### Skill roots\n- \`/skills-new\``;
+    h.skillDefs.value = [skillAt('/skills-new', 'new deploy')];
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(2);
+    const delta = h.reminders[1]!.content;
+    expect(delta).toContain('Updated:\n- deploy: new deploy');
+    expect(delta).not.toContain('Removed:');
+    expect(delta).not.toContain('Added:');
+  });
+
   it('stays silent when only skill roots change after a reminder snapshot exists', async () => {
     const h = createHarness({
       profile: makeProfileData({
