@@ -528,7 +528,10 @@ if (typeof window !== 'undefined') {
 function setActiveSessionId(id: string | undefined): void {
   sessionReadScope.activate(id);
   consumeDraftPromotionOnSessionChange(id);
-  settleDraftInputHistory(id);
+  settleDraftInputHistory(id, {
+    workspaceId: activeWorkspaceId.value ?? undefined,
+    starting: promptStore().isStartingFirstPrompt.value,
+  });
   if (id === undefined) permissionsStore().enterDraft();
   rawState.activeSessionId = id;
 }

@@ -12,6 +12,7 @@ export interface InputHistoryDeps {
   text: Ref<string>;
   editorRef: Ref<TextFieldLike | null>;
   sessionId: () => string | undefined;
+  workspaceId?: () => string | undefined;
   hasAttachments?: () => boolean;
   getSnapshot?: () => ComposerDocumentSnapshot | undefined;
   onRecall?: (text: string, snapshot: ComposerDocumentSnapshot | undefined, sessionId: string | undefined) => void;
@@ -71,13 +72,32 @@ function appendEntry(list: InputHistoryEntry[], entry: InputHistoryEntry): Input
   return next.length > MAX_HISTORY ? next.slice(-MAX_HISTORY) : next;
 }
 
-let draftEntries: InputHistoryEntry[] = [];
+const DRAFT_WITHOUT_WORKSPACE = '';
+const draftEntriesByWorkspace = new Map<string, InputHistoryEntry[]>();
 
-export function settleDraftInputHistory(activeSessionId: string | undefined): void {
-  if (!activeSessionId || draftEntries.length === 0) return;
-  const entries = draftEntries;
-  draftEntries = [];
-  if (getDraftPromotion()?.sessionId !== activeSessionId) return;
+export function settleDraftInputHistory(
+  activeSessionId: string | undefined,
+  draft?: { workspaceId?: string; starting?: boolean },
+): void {
+  if (!activeSessionId) {
+    if (draft?.starting !== true && draft?.workspaceId !== undefined) {
+      draftEntriesByWorkspace.delete(draft.workspaceId);
+    }
+    return;
+  }
+  if (draftEntriesByWorkspace.size === 0) return;
+  const promotion = getDraftPromotion();
+  if (promotion?.sessionId !== activeSessionId) {
+    if (draft?.starting !== true) draftEntriesByWorkspace.clear();
+    return;
+  }
+  const entries = [
+    ...(draftEntriesByWorkspace.get(DRAFT_WITHOUT_WORKSPACE) ?? []),
+    ...(draftEntriesByWorkspace.get(promotion.workspaceId) ?? []),
+  ];
+  draftEntriesByWorkspace.delete(DRAFT_WITHOUT_WORKSPACE);
+  draftEntriesByWorkspace.delete(promotion.workspaceId);
+  if (entries.length === 0) return;
   const { [activeSessionId]: previous = [], ...others } = loadMap(activeSessionId);
   safeSetJson(STORAGE_KEYS.inputHistory, boundedHistory({ ...others, [activeSessionId]: entries.reduce(appendEntry, previous) }));
 }
@@ -111,7 +131,8 @@ export function useInputHistory(deps: InputHistoryDeps) {
     const parsed = compact === undefined ? null : parseComposerSnapshot(compact);
     const stored: InputHistoryEntry = parsed === null ? trimmed : { text: trimmed, snapshot: parsed };
     if (!sid) {
-      draftEntries = appendEntry(draftEntries, stored);
+      const workspaceId = deps.workspaceId?.() ?? DRAFT_WITHOUT_WORKSPACE;
+      draftEntriesByWorkspace.set(workspaceId, appendEntry(draftEntriesByWorkspace.get(workspaceId) ?? [], stored));
       return;
     }
     const persisted = loadMap(sid);
