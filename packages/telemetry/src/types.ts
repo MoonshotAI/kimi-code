@@ -24,6 +24,10 @@ export interface EnrichedTelemetryEvent extends TelemetryEvent {
   readonly context: TelemetryContext;
 }
 
+export interface TelemetryIdentity {
+  readonly businessId?: string;
+}
+
 export interface TelemetryTransport {
   send(events: readonly EnrichedTelemetryEvent[], signal?: AbortSignal): Promise<void>;
   saveToDisk(events: readonly EnrichedTelemetryEvent[]): void;

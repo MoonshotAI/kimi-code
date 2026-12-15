@@ -10,6 +10,11 @@ export interface TokenInfo {
   readonly revokedReasonCode?: string;
 }
 
+export interface KimiTokenIdentity {
+  readonly userId?: string;
+  readonly businessId?: string;
+}
+
 export interface DeviceAuthorization {
   readonly userCode: string;
   readonly deviceCode: string;
