@@ -1,19 +1,16 @@
 const FENCE_LINE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 
-function maskFencedLines(source: string): { openStart: number; prose: string } {
+function maskFencedLines(source: string): string {
   const lines = source.split('\n');
   const prose: string[] = [];
   let openChar = '';
   let openLen = 0;
-  let openStart = -1;
-  let offset = 0;
   for (const line of lines) {
     const match = FENCE_LINE.exec(line);
     if (openChar === '') {
       if (match !== null && !(match[2][0] === '`' && match[3].includes('`'))) {
         openChar = match[2][0];
         openLen = match[2].length;
-        openStart = offset;
         prose.push(' '.repeat(line.length));
       } else {
         prose.push(line);
@@ -23,12 +20,10 @@ function maskFencedLines(source: string): { openStart: number; prose: string } {
       if (match !== null && match[2][0] === openChar && match[2].length >= openLen && match[3].trim() === '') {
         openChar = '';
         openLen = 0;
-        openStart = -1;
       }
     }
-    offset += line.length + 1;
   }
-  return { openStart, prose: prose.join('\n') };
+  return prose.join('\n');
 }
 
 function isBlankLineAfter(text: string, index: number): boolean {
@@ -36,8 +31,27 @@ function isBlankLineAfter(text: string, index: number): boolean {
   return text.slice(index + 1, next === -1 ? text.length : next).trim() === '';
 }
 
+function findMathClose(text: string, fromIndex: number, runLen: number): number {
+  const n = text.length;
+  let k = fromIndex;
+  while (k < n) {
+    if (text[k] === '$') {
+      let l = k;
+      while (l < n && text[l] === '$') l += 1;
+      const candidateRunLen = l - k;
+      if (candidateRunLen === runLen && k > fromIndex) {
+        return k;
+      }
+      k = l;
+    } else {
+      k += 1;
+    }
+  }
+  return -1;
+}
+
 function firstUnclosedInline(text: string): number {
-  const stack: Array<{ index: number; char: string }> = [];
+  const stack: Array<{ index: number; char: string; len: number }> = [];
   let i = 0;
   const n = text.length;
   while (i < n) {
@@ -75,29 +89,19 @@ function firstUnclosedInline(text: string): number {
       continue;
     }
     if (ch === '$') {
-      if (i + 1 >= n || /\s/u.test(text[i + 1])) {
-        i += 1;
+      let runEnd = i;
+      while (runEnd < n && text[runEnd] === '$') runEnd += 1;
+      const runLen = runEnd - i;
+      if (runEnd >= n || /\s/u.test(text[runEnd])) {
+        i = runEnd;
         continue;
       }
-      const lineEnd = text.indexOf('\n', i);
-      const isLastLine = lineEnd === -1;
-      const limit = isLastLine ? n : lineEnd;
-      let close = -1;
-      let k = i + 1;
-      while (k < limit) {
-        if (text[k] === '$' && text[k - 1] !== '\\' && !/\s/u.test(text[k - 1])) {
-          close = k;
-          break;
-        }
-        k += 1;
-      }
+      const close = findMathClose(text, runEnd, runLen);
       if (close !== -1) {
-        i = close + 1;
+        i = close + runLen;
         continue;
       }
-      if (isLastLine) return i;
-      i += 1;
-      continue;
+      return i;
     }
     if (ch === '*' || ch === '_') {
       let runEnd = i;
@@ -119,20 +123,27 @@ function firstUnclosedInline(text: string): number {
         canOpen = leftFlanking;
         canClose = rightFlanking;
       }
+      let runLen = runEnd - i;
       let closed = false;
       if (canClose) {
         for (let s = stack.length - 1; s >= 0; s -= 1) {
-          if (stack[s].char === ch) {
-            stack.splice(s, 1);
-            closed = true;
-            break;
+          const entry = stack[s];
+          if (entry.char === ch) {
+            const consumed = Math.min(runLen, entry.len);
+            entry.len -= consumed;
+            runLen -= consumed;
+            if (entry.len === 0) stack.splice(s, 1);
+            if (runLen === 0) {
+              closed = true;
+              break;
+            }
           }
         }
       }
-      if (!closed) {
+      if (!closed && runLen > 0) {
         const atTail = runEnd >= n;
         const tailCanOpen = atTail && !beforeSpace && (ch === '*' || !/[\p{L}\p{N}]/u.test(before));
-        if (canOpen || tailCanOpen) stack.push({ index: i, char: ch });
+        if (canOpen || tailCanOpen) stack.push({ index: i, char: ch, len: runLen });
       }
       i = runEnd;
       continue;
@@ -143,8 +154,7 @@ function firstUnclosedInline(text: string): number {
 }
 
 export function streamSafeMarkdown(source: string): string {
-  const { openStart, prose } = maskFencedLines(source);
-  if (openStart !== -1) return source.slice(0, openStart);
+  const prose = maskFencedLines(source);
   const inline = firstUnclosedInline(prose);
   return inline === -1 ? source : source.slice(0, inline);
 }
