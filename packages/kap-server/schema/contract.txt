@@ -1616,6 +1616,7 @@ HEAD /api/v1/hosts/{id}/proxy/{*}: operation
 HEAD /api/v1/hosts/{id}/proxy: operation
 PATCH /api/v1/feedback/{feedback_id} param path:feedback_id: integer maximum=9007199254740991 exclusiveMinimum=0
 PATCH /api/v1/feedback/{feedback_id} request: oneOf
+PATCH /api/v1/feedback/{feedback_id} request<#0>.contact: string minLength=1 maxLength=254 optional
 PATCH /api/v1/feedback/{feedback_id} request<#0>.content: string minLength=1 maxLength=2000 optional
 PATCH /api/v1/feedback/{feedback_id} request<#0>.kind: enum "details"
 PATCH /api/v1/feedback/{feedback_id} request<#0>.reasons: array maxItems=12
@@ -1851,6 +1852,7 @@ POST /api/v1/config: operation
 POST /api/v1/feedback request: oneOf
 POST /api/v1/feedback request<#0>.category: enum "bug"|"other"|"suggestion"
 POST /api/v1/feedback request<#0>.client: enum "desktop"|"web" optional
+POST /api/v1/feedback request<#0>.contact: string minLength=1 maxLength=254 optional
 POST /api/v1/feedback request<#0>.content: string minLength=1 maxLength=2000
 POST /api/v1/feedback request<#0>.kind: enum "global"
 POST /api/v1/feedback request<#0>.session_id: string minLength=1 maxLength=200 optional

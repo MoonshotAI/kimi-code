@@ -7703,6 +7703,11 @@
                         ],
                         "type": "string"
                       },
+                      "contact": {
+                        "maxLength": 254,
+                        "minLength": 1,
+                        "type": "string"
+                      },
                       "content": {
                         "maxLength": 2000,
                         "minLength": 1,
@@ -7965,6 +7970,11 @@
                 "oneOf": [
                   {
                     "properties": {
+                      "contact": {
+                        "maxLength": 254,
+                        "minLength": 1,
+                        "type": "string"
+                      },
                       "content": {
                         "maxLength": 2000,
                         "minLength": 1,
