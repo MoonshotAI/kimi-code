@@ -29,6 +29,7 @@ import { IProjectGitService } from '#/project/projectGit/projectGit';
 import { ProjectGitService } from '#/project/projectGit/projectGitService';
 import { HandshakeError } from '#/remote/client/connection';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import picomatch from 'picomatch';
 import { create as createTar } from 'tar';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 const scopedTestServices: ScopedTestServices = {
@@ -1220,6 +1221,10 @@ describe('WorkspaceFsService.suggest', () => {
       expect(args).not.toContain('--max-results');
       expect(args).not.toContain('--hidden');
       expect(args).not.toContain('--follow');
+      expect(args).toContain('--full-path');
+      expect(args[args.indexOf('--') + 1]).toBe(
+        '(?i)a[^/\\\\]*p[^/\\\\]*p[^/\\\\]*s[^/\\\\]*[/\\\\](?:[^/\\\\]*[/\\\\])*d[^/\\\\]*e[^/\\\\]*s[^/\\\\]*k[^/\\\\]*t[^/\\\\]*o[^/\\\\]*p[^/\\\\]*[/\\\\](?:[^/\\\\]*[/\\\\])*p[^/\\\\]*a[^/\\\\]*c[^/\\\\]*k[^/\\\\]*a[^/\\\\]*g[^/\\\\]*e[^/\\\\]*\\.[^/\\\\]*j[^/\\\\]*s[^/\\\\]*o[^/\\\\]*n',
+      );
     }
     expect(captured.slice(2).every((args) => args.includes('--no-ignore-vcs'))).toBe(true);
 
@@ -1310,7 +1315,11 @@ describe('WorkspaceFsService.suggest', () => {
     const upper = await fdFs.suggest({ query: 'User', limit: 50, follow_gitignore: true, show_hidden: false });
     expect(upper.items.map((item) => item.path)).toEqual(['User.ts', 'user.ts', 'addUser.ts', 'AddUserService.java']);
     expect(captured.length).toBeGreaterThan(0);
-    for (const args of captured) expect(args).toContain('--ignore-case');
+    for (const args of captured) {
+      expect(args).toContain('--ignore-case');
+      expect(args).not.toContain('--full-path');
+      expect(args[args.indexOf('--') + 1]).toBe('(?i)u.*s.*e.*r');
+    }
 
     const lower = await fdFs.suggest({ query: 'user', limit: 50, follow_gitignore: true, show_hidden: false });
     expect(lower.items.map((item) => item.path)).toEqual(['user.ts', 'User.ts', 'addUser.ts', 'AddUserService.java']);
@@ -1407,6 +1416,10 @@ describe('WorkspaceFsService.suggest', () => {
       'apps/desktop/package.json': '',
       'examples/apps/demo.ts': '',
       'zzz_late/a/b/c/d/target.ts': '',
+      'packages/my-src/deep/notes.md': '',
+      'weird(1)[x]+.ts': '',
+      'İndex.ts': '',
+      '-dash.ts': '',
     };
     for (const path of weakTargets) tree[path] = '';
 
@@ -1423,24 +1436,43 @@ describe('WorkspaceFsService.suggest', () => {
       const showHidden = args.includes('--hidden');
       const baseDir = backend === 'fd' ? args[args.indexOf('--base-directory') + 1] ?? WORK_DIR : WORK_DIR;
       const prefix = baseDir === WORK_DIR ? '' : `${baseDir.slice(WORK_DIR.length + 1)}/`;
+      const dashDash = args.indexOf('--');
+      const fdPattern = backend === 'fd' && dashDash >= 0 ? args[dashDash + 1] : undefined;
+      const fdFullPath = backend === 'fd' && args.includes('--full-path');
+      const fdRegex = fdPattern !== undefined ? new RegExp(fdPattern.replace(/^\(\?i\)/, ''), 'i') : null;
+      const rgGlobs: string[] = [];
+      if (backend === 'rg') {
+        for (let i = 0; i < args.length; i++) {
+          if (args[i] === '--iglob' && args[i + 1] !== undefined) rgGlobs.push(args[i + 1]!);
+        }
+      }
 
       const visible = (rel: string): boolean => {
         if (!includeIgnored && isGitignored(rel)) return false;
         if (!showHidden && isDotPath(rel)) return false;
         return true;
       };
+      const passesFilter = (rel: string, isDirectory: boolean): boolean => {
+        if (backend === 'fd') {
+          if (fdRegex === null) return true;
+          const subject = fdFullPath ? `${baseDir}/${rel}${isDirectory ? '/' : ''}` : rel.slice(rel.lastIndexOf('/') + 1);
+          return fdRegex.test(subject);
+        }
+        return rgGlobs.length === 0 || picomatch.isMatch(rel, rgGlobs, { dot: true, nocase: true, nonegate: true });
+      };
       const dirs = new Set<string>();
       const files: string[] = [];
       for (const rel of allFiles) {
         if (!rel.startsWith(prefix) || !visible(rel)) continue;
-        files.push(rel.slice(prefix.length));
+        const local = rel.slice(prefix.length);
+        if (passesFilter(local, false)) files.push(local);
         if (backend !== 'fd') continue;
         const segments = rel.split('/');
         for (let i = 1; i < segments.length; i++) {
           const dir = segments.slice(0, i).join('/');
           if (!dir.startsWith(prefix) || !visible(dir)) continue;
           const localDir = dir.slice(prefix.length);
-          if (localDir !== '') dirs.add(`${localDir}/`);
+          if (localDir !== '' && passesFilter(localDir, true)) dirs.add(`${localDir}/`);
         }
       }
       return { stdout: [...dirs, ...files].map((line) => `${line}\n`).join(''), exitCode: 0 };
@@ -1478,6 +1510,11 @@ describe('WorkspaceFsService.suggest', () => {
       { query: 'ignored', follow_gitignore: true, show_hidden: false },
       { query: 'ignored', follow_gitignore: false, show_hidden: false },
       { query: 'readme', follow_gitignore: false, show_hidden: true },
+      { query: 'src/no', follow_gitignore: true, show_hidden: false },
+      { query: 'weird(1)[x]+', follow_gitignore: true, show_hidden: false },
+      { query: 'index', follow_gitignore: true, show_hidden: false },
+      { query: 'İndex', follow_gitignore: true, show_hidden: false },
+      { query: '-dash', follow_gitignore: true, show_hidden: false },
     ];
 
     for (const input of cases) {
@@ -1496,6 +1533,10 @@ describe('WorkspaceFsService.suggest', () => {
     const mixedCase = await fdFs.suggest({ query: 'Readme', limit: 20, follow_gitignore: false, show_hidden: false });
     expect(mixedCase.items.map((item) => item.path)).toContain('README.md');
     expect(mixedCase.items.some((item) => item.path === 'build/README.gen.ts')).toBe(true);
+    const skippedSegment = await fdFs.suggest({ query: 'src/no', limit: 20, follow_gitignore: true, show_hidden: false });
+    expect(skippedSegment.items.map((item) => item.path)).toEqual(['packages/my-src/deep/notes.md']);
+    const dottedCapital = await fdFs.suggest({ query: 'index', limit: 20, follow_gitignore: true, show_hidden: false });
+    expect(dottedCapital.items.map((item) => item.path)).toEqual(['İndex.ts']);
   });
 
   it('completes absolute and home-relative mention prefixes inside configured roots across backends', async () => {

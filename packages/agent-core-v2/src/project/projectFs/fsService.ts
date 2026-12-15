@@ -160,7 +160,19 @@ function suggestPathKey(root: SuggestRoot, rel: string, multi: boolean): string 
 }
 
 function suggestSubsequenceGlob(query: string): string {
-  const parts = Array.from(query, (char) => {
+  const chars = Array.from(query);
+  const parts: string[] = [];
+  for (let i = 0; i < chars.length; i++) {
+    const char = chars[i]!;
+    if (char === 'i' && chars[i + 1] === '\u0307') {
+      parts.push('{İ,i\u0307}');
+      i += 1;
+      continue;
+    }
+    if (char === 'i') {
+      parts.push('[iİ]');
+      continue;
+    }
     switch (char) {
       case '*':
       case '?':
@@ -170,11 +182,12 @@ function suggestSubsequenceGlob(query: string): string {
       case '}':
       case '!':
       case '\\':
-        return `\\${char}`;
+        parts.push(`\\${char}`);
+        break;
       default:
-        return char;
+        parts.push(char);
     }
-  });
+  }
   return `**/*${parts.join('*')}*`;
 }
 
@@ -1366,6 +1379,7 @@ export class ProjectFsService implements IProjectFsService {
           await enumerateWithFd({
             fdBinary: backend.path,
             targets,
+            query,
             showHidden: query.showHidden,
             includeIgnored: ignored,
             process,
@@ -1420,8 +1434,9 @@ export class ProjectFsService implements IProjectFsService {
     const args = ['--files', '--no-require-git'];
     if (ignored) args.push('--no-ignore');
     if (query.showHidden) args.push('--hidden');
-    if (ignored && query.pathSegments.length === 0) {
-      const glob = suggestSubsequenceGlob(query.nameQuery);
+    const filterSegment = query.pathSegments.length > 0 ? query.pathSegments.at(-1)! : query.nameQuery;
+    if (ignored && filterSegment !== '') {
+      const glob = suggestSubsequenceGlob(filterSegment);
       args.push('-i', '--iglob', glob, '--iglob', `${glob}/**`);
     }
     for (const dir of VCS_METADATA_DIRS) args.push('-g', `!${dir}`, '-g', `!${dir}/**`);
