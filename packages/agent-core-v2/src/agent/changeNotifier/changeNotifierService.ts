@@ -12,6 +12,10 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEventBus } from '#/app/event/eventBus';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import type {
+  ContextInjectionContext,
+  ContextInjectionResult,
+} from '#/features/reminder/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { ProfileData } from '#/agent/profile/profile';
@@ -66,6 +70,11 @@ interface AgentsMdChanges {
   readonly modified: readonly string[];
   readonly deleted: readonly string[];
   readonly added: readonly string[];
+}
+
+interface SkillsChangeDisclosure {
+  readonly kind: 'skills_change';
+  readonly hash: string;
 }
 
 interface ProjectPrimaryChange {
@@ -131,14 +140,17 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         return undefined;
       }),
     );
+    if (this.scopeContext.agentId === MAIN_AGENT_ID) {
+      this._register(
+        this.reminder.register<SkillsChangeDisclosure>(
+          SKILLS_CHANGE_VARIANT,
+          (context) => this.provideSkillsChangeReminder(context),
+        ),
+      );
+    }
     this._register(
       this.instructions.onDidChange(() => {
         void this.notifyAgentsMdChanges();
-      }),
-    );
-    this._register(
-      this.skillCatalog.onDidChange(() => {
-        void this.notifySkillChanges();
       }),
     );
     this._register(
@@ -191,7 +203,6 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
 
   async notifyAllChanges(input?: SubagentChangesInput): Promise<void> {
     await this.notifyAgentsMdChanges();
-    await this.notifySkillChanges();
     await this.notifySubagentChanges(input);
     await this.notifyWorkspaceDirsChanges();
   }
@@ -235,30 +246,33 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     }
   }
 
-  async notifySkillChanges(): Promise<void> {
-    if (this.scopeContext.agentId !== MAIN_AGENT_ID || this.muted) return;
+  private async provideSkillsChangeReminder(
+    context: ContextInjectionContext<SkillsChangeDisclosure>,
+  ): Promise<ContextInjectionResult<SkillsChangeDisclosure> | undefined> {
+    if (this.scopeContext.agentId !== MAIN_AGENT_ID || this.muted) return undefined;
     try {
       const profileData = this.profile.data();
-      if (profileData.profileName === undefined) return;
+      if (profileData.profileName === undefined) return undefined;
       await this.skillCatalog.ready;
+      if (this.muted) return undefined;
       const listing = this.skillCatalog.catalog.getModelSkillListing();
       const hash = hashText(listing);
-      const snapshot = this.snapshot;
-      if (snapshot.skillsHash === hash || this.muted) return;
-      await this.recordSnapshot({ skillsHash: hash });
-      if (snapshot.skillsHash === undefined) {
-        if (listing === '') {
-          if (!profileData.systemPrompt.includes(SKILL_LISTING_MARKER)) return;
-        } else if (
-          profileData.systemPrompt.includes(`${listing}\n\n`) ||
-          profileData.systemPrompt.endsWith(listing)
-        ) {
-          return;
-        }
+      const baselineHash =
+        context.lastDisclosure?.kind === SKILLS_CHANGE_VARIANT
+          ? context.lastDisclosure.hash
+          : this.snapshot.skillsHash;
+      if (baselineHash === hash) return undefined;
+      if (baselineHash === undefined && promptCoversSkillListing(profileData.systemPrompt, listing)) {
+        return undefined;
       }
-      this.reminder.notify(skillsChangeText(listing), { variant: SKILLS_CHANGE_VARIANT });
+      return {
+        content: skillsChangeText(listing),
+        disclosure: { kind: SKILLS_CHANGE_VARIANT, hash },
+      };
     } catch (error) {
+      context.signal?.throwIfAborted();
       this.log.warn('skill change notification failed', { error });
+      return undefined;
     }
   }
 
@@ -579,6 +593,11 @@ function skillsChangeText(listing: string): string {
     return 'The skill catalog changed since your system prompt was rendered; no skills are currently available.';
   }
   return `The skill catalog changed since your system prompt was rendered; the listing below replaces it.\n\n${listing}`;
+}
+
+function promptCoversSkillListing(systemPrompt: string, listing: string): boolean {
+  if (listing === '') return !systemPrompt.includes(SKILL_LISTING_MARKER);
+  return systemPrompt.includes(`${listing}\n\n`) || systemPrompt.endsWith(listing);
 }
 
 function addedProfileLabel(profile: {

@@ -7,6 +7,7 @@ import { Jimp } from 'jimp';
 import { expect, test as base } from 'vitest';
 
 import { READ_IMAGE_BYTE_BUDGET } from '#/agent/media/image-compress';
+import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import {
   configServices,
   permissionModeServices,
@@ -290,3 +291,122 @@ switchTest(
   },
   30_000,
 );
+
+switchTest(
+  'uploads user-attached session images untouched and fits them once when switching to an inline model',
+  async ({ agent, model }) => {
+    const png = await noisePng(700);
+    expect(png.length).toBeGreaterThan(READ_IMAGE_BYTE_BUDGET);
+    const store = agent.get(ISessionMediaStore);
+    const reference = await store.put({ bytes: png, mimeType: 'image/png', filename: 'pasted.png' });
+
+    await agent.rpc.setModel({ model: 'upload-model' });
+    model.script(say('saw attachment'));
+    await agent.rpc.prompt({
+      input: [
+        { type: 'text', text: 'inspect the attached image' },
+        { type: 'image_url', imageUrl: { url: reference, name: 'pasted.png' } },
+      ],
+    });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    expect(model.uploads()).toMatchObject([{ id: 'file-0', fileContentType: 'image/png', state: 'stored' }]);
+    expect(model.requests('main')[0]!.texts('user').join('\n')).not.toContain('Image compressed');
+
+    await agent.rpc.setModel({ model: 'mock-model' });
+    model.script(say('inline now'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'look again' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const inlineTurn = model.requests('main')[1]!;
+    const images = inlineImages(inlineTurn.rawBody);
+    expect(images).toHaveLength(1);
+    expect(images[0]!.mediaType).toBe('image/jpeg');
+    expect(images[0]!.bytes).toBeLessThanOrEqual(READ_IMAGE_BYTE_BUDGET);
+    expect(inlineTurn.texts('user').join('\n')).toContain(
+      `The uncompressed original is saved at "${reference}".`,
+    );
+    expect(model.uploads()).toHaveLength(1);
+  },
+  30_000,
+);
+
+inlineBudgetTest(
+  'fits a plain region crop at request time and omits an over-ceiling full-resolution crop inline',
+  async ({ agent, model }) => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'read-media-region-resolver-'));
+    try {
+      const png = await screenshotPng(2400, 1350);
+      const pngPath = join(tempDir, 'screen.png');
+      writeFileSync(pngPath, png);
+
+      model.script(
+        call('ReadMediaFile', { path: pngPath, region: { x: 0, y: 0, width: 2400, height: 1350 } }),
+        say('region read'),
+      );
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the full-frame region' }] });
+      expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+      const afterCrop = model.requests('main')[1]!;
+      const cropToolText = afterCrop.texts('tool').join('\n');
+      expect(cropToolText).toContain(
+        'Showing region (x=0, y=0, width=2400, height=1350) of the original image.',
+      );
+      expect(cropToolText).not.toContain('at native resolution');
+      expect(cropToolText).toContain('scale by the region size (2400x1350)');
+      expect(cropToolText.match(/Image compressed to fit model limits:/g)).toHaveLength(1);
+      const cropImages = inlineImages(afterCrop.rawBody);
+      expect(cropImages).toHaveLength(1);
+      expect(cropImages[0]!.bytes).toBeLessThanOrEqual(SCREENSHOT_READ_BUDGET);
+
+      const huge = await noisePng(1160);
+      expect(huge.length).toBeGreaterThan(3_932_160);
+      const hugePath = join(tempDir, 'noise.png');
+      writeFileSync(hugePath, huge);
+
+      model.script(
+        call('ReadMediaFile', {
+          path: hugePath,
+          region: { x: 0, y: 0, width: 1160, height: 1160 },
+          full_resolution: true,
+        }),
+        say('native region read'),
+      );
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'inspect noise crop at native resolution' }] });
+      expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+      const afterNativeCrop = model.requests('main')[3]!;
+      expect(afterNativeCrop.texts('tool').join('\n')).toContain(
+        'bytes is over the inline delivery limit (limit 3932160 bytes).',
+      );
+      expect(inlineImages(afterNativeCrop.rawBody)).toHaveLength(1);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test('uploads a full_resolution image above the baseline inline ceiling untouched', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: visionCapabilities });
+  const tempDir = mkdtempSync(join(tmpdir(), 'read-media-full-resolution-upload-'));
+  try {
+    const png = await noisePng(1160);
+    expect(png.length).toBeGreaterThan(3_932_160);
+    const pngPath = join(tempDir, 'large.png');
+    writeFileSync(pngPath, png);
+
+    model.script(call('ReadMediaFile', { path: pngPath, full_resolution: true }), say('image read'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the large image at full resolution' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const afterRead = model.requests('main')[1]!;
+    expect(afterRead.texts('tool').join('\n')).toContain('Shown at native resolution; no downscaling applied.');
+    expect(model.uploads()).toMatchObject([
+      { id: 'file-0', filename: 'large.png', fileContentType: 'image/png', state: 'stored' },
+    ]);
+    expect(afterRead.rawBody).toContain('"url":"ms://file-0"');
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}, 30_000);

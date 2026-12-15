@@ -27,7 +27,6 @@ import { GrepTool } from '#/agent/tools/os/grep/grepTool';
 import { ReadTool } from '#/agent/tools/os/read/readTool';
 import { WriteTool } from '#/agent/tools/os/write/writeTool';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
-import { stubImageLimits } from '../../media/stubs';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
 import { stubConfigService } from '../../../app/config/stubs';
 import { stubToolResultTruncationService } from '../../toolResultTruncation/stubs';
@@ -246,7 +245,7 @@ function toolCases(): readonly ToolCase[] {
       name: 'ReadMediaFile',
       fs: pngFs(),
       resolve: (service) =>
-        new ReadMediaFileTool(service, WORKSPACE, attachmentStore, stubImageLimits(), noopTelemetryService).resolveExecution({
+        new ReadMediaFileTool(service, WORKSPACE, attachmentStore, noopTelemetryService).resolveExecution({
           path: '/workspace/a.png',
         }),
       expectOutcome: () => {},

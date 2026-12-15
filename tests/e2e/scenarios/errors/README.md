@@ -8,6 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `reopened-retry-keeps-only-the-successful-answer` | 流中断后自动重试成功，重开会话并追问，界面和模型历史都只留成功答复，原问题和追问各一份 | 延伸 #5460 的流式重试 | 先在界面确认半截草稿出现，再断流。主动停止时保留半截的行为由 turn 单独验证。ACP 缺少已传文本的重置信号。 |
 | `retryable-error-retries-and-completes` | 503 这类暂时性错误自动重试，第二次请求和第一次一样，回合完成 | #5373 | 契约：503 会重试。造景：`retryAfterSeconds: 1` 只为快 |
 | `rejected-key-fails-without-retrying` | key 被拒（401）时立即失败，不重试 | #5623，迁自旧 Desktop journey | 契约：只发一次请求 |
 | `fatal-error-fails-the-turn-visibly` | 400 让回合失败、界面上看得到原因；下一条消息带着上一句一起发出 | #5373 | 契约：下一次请求的用户消息是失败的那句加新的一句 |
