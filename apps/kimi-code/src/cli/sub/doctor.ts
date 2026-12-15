@@ -229,7 +229,7 @@ function resolveInputPath(input: string, cwd: string): string {
 }
 
 function displayPath(path: string): string {
-  return path.replaceAll('\\', '/');
+  return process.platform === 'win32' ? path.replaceAll('\\', '/') : path;
 }
 
 function formatSuccess(results: readonly CheckResult[]): string {
@@ -266,10 +266,11 @@ function formatResults(results: readonly CheckResult[]): string[] {
 }
 
 function formatErrorMessage(error: unknown, filePath: string): string {
+  const shownPath = displayPath(filePath);
   const validationIssues = findValidationIssues(error);
   if (validationIssues !== undefined) {
     return [
-      `Invalid configuration in ${filePath}.`,
+      `Invalid configuration in ${shownPath}.`,
       'Validation issues:',
       ...validationIssues.map((issue) => `  ${formatIssuePath(issue.path)}: ${issue.message}`),
     ].join('\n');
@@ -278,7 +279,7 @@ function formatErrorMessage(error: unknown, filePath: string): string {
   const zodError = findZodError(error);
   if (zodError !== undefined) {
     return [
-      `Invalid configuration in ${filePath}.`,
+      `Invalid configuration in ${shownPath}.`,
       'Validation issues:',
       ...zodError.issues.map((issue) => `  ${formatIssuePath(issue.path)}: ${issue.message}`),
     ].join('\n');

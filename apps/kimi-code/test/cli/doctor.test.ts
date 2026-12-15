@@ -295,6 +295,17 @@ max_context_size = 0
     expect(err).toContain('editor');
   });
 
+  it('uses forward slashes inside the diagnostic message of the same file', async () => {
+    await writeFile(join(dir, 'tui.toml'), 'editor = 123\n', 'utf-8');
+    const { deps, stderr } = makeDeps();
+
+    const code = await handleDoctor(deps, { target: 'tui' });
+
+    expect(code).toBe(1);
+    const err = stderr.join('');
+    expect(err).toContain(`Invalid configuration in ${forwardSlashes(join(dir, 'tui.toml'))}.`);
+  });
+
   it('formats Zod validation issues with field paths for tui.toml', async () => {
     await writeFile(
       join(dir, 'tui.toml'),
