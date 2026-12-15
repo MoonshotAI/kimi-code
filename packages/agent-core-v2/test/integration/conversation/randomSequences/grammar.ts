@@ -5,6 +5,7 @@ import * as fc from 'fast-check';
 import { createTestHome } from '@moonshot-ai/testkit/fixtures';
 import { batch, call, disconnect, held, read, say, streamError, think, thinkSigned, write, type Hold, type ModelRequest, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
 
+import { toolResultProblems } from './compactedTools';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService } from '#/features/plan/plan';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
@@ -408,10 +409,8 @@ export class ToolResultCommand implements SequenceCommand {
     const observe = (reply: ReplyStep, expected: string) => {
       const step = state.config.provider === 'google-genai' && state.config.thinking ? withFirstCallSigned(reply) : reply;
       const steps = [step, say(`Turn ${String(turn)} is done.`)];
-      return runScriptedTurn(state, conversation, steps, [], 'prompt', this.toString(), (requests) => {
-        const result = requests.flatMap((request) => request.view.messages).find((message) => message.role === 'tool' && message.callId === callId);
-        return result?.text.includes(expected) === true ? [] : [`expected tool result ${callId} to contain ${JSON.stringify(expected)}, got ${JSON.stringify(result?.text)}`];
-      });
+      return runScriptedTurn(state, conversation, steps, [], 'prompt', this.toString(), (requests) =>
+        toolResultProblems(requests, conversation.compactedTools, turn, callId, expected));
     };
     if (this.kind === 'invalid arguments') {
       await observe(call(SHAPE_TOOL, { shape: this.value }, { id: callId, invalid: true }), 'Invalid args for tool');
