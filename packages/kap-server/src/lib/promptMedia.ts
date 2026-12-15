@@ -440,30 +440,6 @@ export async function resolvePromptMediaFiles(
         continue;
       }
 
-      if (part.type === 'video' && part.source.kind === 'path') {
-        const sourcePath = part.source.path;
-        const { resolvedPath } = await statAttachmentFile(sourcePath);
-        const mediaType = pathMediaMime(sourcePath, undefined, 'video');
-        if (!mediaType.startsWith('video/')) {
-          throw new Error2('validation.failed', `${sourcePath} is ${mediaType}, not a video`);
-        }
-        const saved = await store
-          .save(createReadStream(resolvedPath), basename(sourcePath), { mimeType: mediaType })
-          .catch((error: unknown) => {
-            if (isFsError(error)) throw fileNotFoundError(sourcePath);
-            throw error;
-          });
-        ownedFileIds.add(saved.id);
-        referencedFileIds.add(saved.id);
-        content.push({
-          type: 'video',
-          source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
-          name: part.name ?? basename(sourcePath),
-        });
-        changed = true;
-        continue;
-      }
-
       if (part.type === 'audio' && part.source.kind === 'base64') {
         const mediaType = part.source.media_type.split(';')[0]!.trim().toLowerCase();
         if (!mediaType.startsWith('audio/')) {
@@ -486,12 +462,14 @@ export async function resolvePromptMediaFiles(
         continue;
       }
 
-      if (part.type === 'audio' && part.source.kind === 'path') {
+      if ((part.type === 'video' || part.type === 'audio') && part.source.kind === 'path') {
         const sourcePath = part.source.path;
         const { resolvedPath } = await statAttachmentFile(sourcePath);
-        const mediaType = pathMediaMime(sourcePath, undefined, 'audio');
-        if (!mediaType.startsWith('audio/')) {
-          throw new Error2('validation.failed', `${sourcePath} is ${mediaType}, not an audio file`);
+        const kind = part.type;
+        const mediaType = pathMediaMime(sourcePath, undefined, kind);
+        if (!mediaType.startsWith(`${kind}/`)) {
+          const expected = kind === 'video' ? 'a video' : 'an audio file';
+          throw new Error2('validation.failed', `${sourcePath} is ${mediaType}, not ${expected}`);
         }
         const saved = await store
           .save(createReadStream(resolvedPath), basename(sourcePath), { mimeType: mediaType })
@@ -502,7 +480,7 @@ export async function resolvePromptMediaFiles(
         ownedFileIds.add(saved.id);
         referencedFileIds.add(saved.id);
         content.push({
-          type: 'audio',
+          type: kind,
           source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
           name: part.name ?? basename(sourcePath),
         });

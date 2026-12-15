@@ -34,9 +34,6 @@ export const VIDEO_MIME_BY_SUFFIX: Readonly<Record<string, string>> = Object.fre
   '.flv': 'video/x-flv',
   '.3gp': 'video/3gpp',
   '.3g2': 'video/3gpp2',
-  '.ts': 'video/mp2t',
-  '.m2ts': 'video/mp2t',
-  '.mts': 'video/mp2t',
 });
 
 export const AUDIO_MIME_BY_SUFFIX: Readonly<Record<string, string>> = Object.freeze({
@@ -64,6 +61,7 @@ const MEDIA_EXT_BY_MIME_ALIAS: Readonly<Record<string, string>> = Object.freeze(
   'audio/3gpp2': '.3g2',
   'audio/x-m4a': '.m4a',
   'audio/x-flac': '.flac',
+  'video/mp2t': '.ts',
 });
 
 function invertMimeBySuffix(table: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
