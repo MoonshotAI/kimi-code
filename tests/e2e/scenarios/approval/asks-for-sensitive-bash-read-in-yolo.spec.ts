@@ -4,7 +4,10 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'asks before reading a sensitive file through Bash in Ask When Needed mode',
-  { workspace: { '.env': 'DUMMY_TOKEN=placeholder\n', 'notes.txt': 'hello\n' } },
+  {
+    workspace: { '.env': 'DUMMY_TOKEN=placeholder\n', 'notes.txt': 'hello\n' },
+    config: { extra: { permission: { sensitive_file_guard: true } } },
+  },
   async ({ product, model, workspace }) => {
     await product.setPermissionMode('yolo');
 

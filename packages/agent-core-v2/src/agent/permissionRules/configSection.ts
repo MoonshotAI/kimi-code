@@ -61,7 +61,7 @@ export function isDangerousCommandGuardEnabled(config: IConfigService): boolean 
 
 export function isSensitiveFileGuardEnabled(config: IConfigService): boolean {
   if (!isDangerousCommandGuardEnabled(config)) return false;
-  return config.get<PermissionConfig | undefined>(PERMISSION_SECTION)?.sensitiveFileGuard ?? true;
+  return config.get<PermissionConfig | undefined>(PERMISSION_SECTION)?.sensitiveFileGuard ?? false;
 }
 
 registerConfigSection(PERMISSION_SECTION, PermissionConfigSchema, {

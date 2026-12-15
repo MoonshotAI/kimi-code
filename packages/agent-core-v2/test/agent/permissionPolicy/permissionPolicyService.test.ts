@@ -75,7 +75,7 @@ describe('AgentPermissionPolicyService chain', () => {
   let workspace: ReturnType<typeof workspaceStub>;
   let hostArgs: HostArgs;
   let dangerousCommandGuardEnabled: boolean;
-  let sensitiveFileGuardEnabled: boolean;
+  let sensitiveFileGuardEnabled: boolean | undefined;
   let records: TelemetryRecord[];
   let executorEvents: ToolExecutorEventStubs;
 
@@ -103,7 +103,9 @@ describe('AgentPermissionPolicyService chain', () => {
             if (section !== PERMISSION_SECTION) return undefined;
             return {
               ...(!dangerousCommandGuardEnabled ? { dangerousCommandGuard: false } : {}),
-              ...(!sensitiveFileGuardEnabled ? { sensitiveFileGuard: false } : {}),
+              ...(sensitiveFileGuardEnabled !== undefined
+                ? { sensitiveFileGuard: sensitiveFileGuardEnabled }
+                : {}),
             };
           }) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
@@ -973,6 +975,45 @@ describe('AgentPermissionPolicyService chain', () => {
     });
   });
 
+  it('keeps sensitive-file prompts off by default when sensitive_file_guard is unset', async () => {
+    sensitiveFileGuardEnabled = undefined;
+    mode = 'yolo';
+
+    for (const command of ['cat .env', 'cat ~/.ssh/id_rsa', 'echo TOKEN=x > .env']) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.env' },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'shutdown -h now', timeout: 60 },
+    })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.git/config' },
+    })).resolves.toMatchObject({
+      policyName: 'git-control-path-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
   it('disables only the sensitive-file guard when sensitive_file_guard is false', async () => {
     sensitiveFileGuardEnabled = false;
     mode = 'yolo';
@@ -1179,8 +1220,11 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
         });
         reg.definePartialInstance(IConfigService, {
           get: ((section: string) =>
-            section === PERMISSION_SECTION && !dangerousCommandGuardEnabled
-              ? { dangerousCommandGuard: false }
+            section === PERMISSION_SECTION
+              ? {
+                  ...(!dangerousCommandGuardEnabled ? { dangerousCommandGuard: false } : {}),
+                  sensitiveFileGuard: true,
+                }
               : undefined) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
         });
@@ -1692,7 +1736,8 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
           args: { requestHeaders: {}, nonInteractive: false },
         });
         reg.definePartialInstance(IConfigService, {
-          get: (() => undefined) as IConfigService['get'],
+          get: ((section: string) =>
+            section === PERMISSION_SECTION ? { sensitiveFileGuard: true } : undefined) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
         });
         reg.defineInstance(
