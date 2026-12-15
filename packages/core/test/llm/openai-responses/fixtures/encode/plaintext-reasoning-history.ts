@@ -8,9 +8,10 @@ export default {
       {
         role: 'assistant',
         content: [
-          { type: 'think', think: 'first ' },
-          { type: 'think', think: 'second' },
+          { type: 'think', think: 'first ', reasoningKey: 'reasoning_text' },
+          { type: 'think', think: 'second', reasoningKey: 'reasoning_text' },
           { type: 'think', think: 'third', encrypted: 'resp-1-0' },
+          { type: 'think', think: 'legacy summary' },
           { type: 'text', text: 'Answer' },
         ],
         toolCalls: [],
@@ -28,17 +29,18 @@ export default {
             { type: 'reasoning_text', text: 'first ' },
             { type: 'reasoning_text', text: 'second' },
           ],
-          summary: [
-            { type: 'summary_text', text: 'first ' },
-            { type: 'summary_text', text: 'second' },
-          ],
+          summary: [],
           encrypted_content: undefined,
         },
         {
           type: 'reasoning',
-          content: [{ type: 'reasoning_text', text: 'third' }],
           summary: [{ type: 'summary_text', text: 'third' }],
           encrypted_content: 'resp-1-0',
+        },
+        {
+          type: 'reasoning',
+          summary: [{ type: 'summary_text', text: 'legacy summary' }],
+          encrypted_content: undefined,
         },
         {
           type: 'message',

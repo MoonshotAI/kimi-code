@@ -113,18 +113,33 @@ export default {
     },
   ],
   expected: [
-    { type: 'part', part: { type: 'think', think: '' } },
-    { type: 'part', part: { type: 'think', think: 'plain ' } },
-    { type: 'part', part: { type: 'think', think: 'reasoning' } },
-    { type: 'part', part: { type: 'think', think: '', encrypted: 'resp-1-0' } },
-    { type: 'part', part: { type: 'think', think: 'buffered reasoning' } },
-    { type: 'part', part: { type: 'think', think: '', encrypted: undefined } },
+    { type: 'part', part: { type: 'think', think: '', reasoningKey: 'reasoning_text' } },
+    { type: 'part', part: { type: 'think', think: 'plain ', reasoningKey: 'reasoning_text' } },
+    { type: 'part', part: { type: 'think', think: 'reasoning', reasoningKey: 'reasoning_text' } },
+    {
+      type: 'part',
+      part: { type: 'think', think: '', encrypted: 'resp-1-0', reasoningKey: 'reasoning_text' },
+    },
+    { type: 'part', part: { type: 'think', think: 'buffered reasoning', reasoningKey: 'reasoning_text' } },
+    {
+      type: 'part',
+      part: { type: 'think', think: '', encrypted: undefined, reasoningKey: 'reasoning_text' },
+    },
     { type: 'part', part: { type: 'think', think: 'summary wins' } },
     { type: 'part', part: { type: 'think', think: '', encrypted: undefined } },
-    { type: 'part', part: { type: 'think', think: 'partial index' } },
-    { type: 'part', part: { type: 'think', think: '', encrypted: undefined } },
-    { type: 'part', part: { type: 'think', think: 'after empty summary' } },
-    { type: 'part', part: { type: 'think', think: '', encrypted: undefined } },
+    { type: 'part', part: { type: 'think', think: 'partial index', reasoningKey: 'reasoning_text' } },
+    {
+      type: 'part',
+      part: { type: 'think', think: '', encrypted: undefined, reasoningKey: 'reasoning_text' },
+    },
+    {
+      type: 'part',
+      part: { type: 'think', think: 'after empty summary', reasoningKey: 'reasoning_text' },
+    },
+    {
+      type: 'part',
+      part: { type: 'think', think: '', encrypted: undefined, reasoningKey: 'reasoning_text' },
+    },
     { type: 'part', part: { type: 'text', text: 'Hello' } },
     { type: 'messageId', messageId: 'resp-1' },
     {
@@ -180,16 +195,34 @@ export default {
       usage,
     },
     expected: [
-      { type: 'part', part: { type: 'think', think: 'plain reasoning' } },
-      { type: 'part', part: { type: 'think', think: '', encrypted: 'resp-1-0' } },
-      { type: 'part', part: { type: 'think', think: 'buffered reasoning' } },
-      { type: 'part', part: { type: 'think', think: '', encrypted: undefined } },
+      { type: 'part', part: { type: 'think', think: 'plain reasoning', reasoningKey: 'reasoning_text' } },
+      {
+        type: 'part',
+        part: { type: 'think', think: '', encrypted: 'resp-1-0', reasoningKey: 'reasoning_text' },
+      },
+      {
+        type: 'part',
+        part: { type: 'think', think: 'buffered reasoning', reasoningKey: 'reasoning_text' },
+      },
+      {
+        type: 'part',
+        part: { type: 'think', think: '', encrypted: undefined, reasoningKey: 'reasoning_text' },
+      },
       { type: 'part', part: { type: 'think', think: 'summary wins' } },
       { type: 'part', part: { type: 'think', think: '', encrypted: undefined } },
-      { type: 'part', part: { type: 'think', think: 'partial index' } },
-      { type: 'part', part: { type: 'think', think: '', encrypted: undefined } },
-      { type: 'part', part: { type: 'think', think: 'after empty summary' } },
-      { type: 'part', part: { type: 'think', think: '', encrypted: undefined } },
+      { type: 'part', part: { type: 'think', think: 'partial index', reasoningKey: 'reasoning_text' } },
+      {
+        type: 'part',
+        part: { type: 'think', think: '', encrypted: undefined, reasoningKey: 'reasoning_text' },
+      },
+      {
+        type: 'part',
+        part: { type: 'think', think: 'after empty summary', reasoningKey: 'reasoning_text' },
+      },
+      {
+        type: 'part',
+        part: { type: 'think', think: '', encrypted: undefined, reasoningKey: 'reasoning_text' },
+      },
       { type: 'part', part: { type: 'text', text: 'Hello' } },
       { type: 'messageId', messageId: 'resp-1' },
       {

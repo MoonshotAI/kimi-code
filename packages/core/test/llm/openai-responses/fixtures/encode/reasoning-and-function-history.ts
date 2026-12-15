@@ -35,7 +35,6 @@ export default {
         },
         {
           type: 'reasoning',
-          content: [{ type: 'reasoning_text', text: 'reason' }],
           summary: [{ type: 'summary_text', text: 'reason' }],
           encrypted_content: 'encrypted-1',
         },
