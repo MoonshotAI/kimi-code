@@ -452,6 +452,10 @@ export class ReadTool implements IReadTool {
     eventLog: boolean,
     signal?: AbortSignal,
   ): Promise<ToolReturn> {
+    // Zero is not a line number: read from the first line instead.
+    if (args.line_offset === 0) {
+      args = { ...args, line_offset: 1 };
+    }
     try {
       let head: HostFileHead;
       try {

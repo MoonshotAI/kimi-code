@@ -11,9 +11,6 @@ export const DEFAULT_MAX_CHARS_LIMIT = 100_000;
 
 export const TRANSCODE_MAX_BYTES: number = 10 * 1024 * 1024;
 
-const PositiveLineOffsetSchema = z.number().int().min(1);
-const TailLineOffsetSchema = z.number().int().negative();
-
 export const ReadInputSchema = z.object({
   path: z
     .string()
@@ -21,7 +18,8 @@ export const ReadInputSchema = z.object({
       'Path to a text file or a kimi-file:// attachment reference in the current session. Relative filesystem paths resolve against the working directory; a path outside the working directory must be absolute. Directories are not supported; use `ls` via Bash for a known directory, or Glob for pattern search.',
     ),
   line_offset: z
-    .union([PositiveLineOffsetSchema, TailLineOffsetSchema])
+    .number()
+    .int()
     .optional()
     .describe(
       'The line number to start reading from. Omit to start at line 1. Negative values read from the end of the file (for example, -100 reads the last 100 lines).',

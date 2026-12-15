@@ -498,7 +498,7 @@ describe('ReadTool', () => {
       ReadInputSchema.safeParse({ path: '/tmp/test.txt', line_offset: 1, n_lines: 2 }).success,
     ).toBe(true);
     expect(ReadInputSchema.safeParse({ path: '/tmp/test.txt', line_offset: 0 }).success).toBe(
-      false,
+      true,
     );
     expect(
       ReadInputSchema.safeParse({ path: '/tmp/test.txt', max_chars: 0 }).success,
@@ -1689,8 +1689,19 @@ describe('ReadTool', () => {
       true,
     );
     expect(ReadInputSchema.safeParse({ path: '/tmp/a.txt', line_offset: 10_000 }).success).toBe(true);
-    expect(ReadInputSchema.safeParse({ path: '/tmp/a.txt', line_offset: 0 }).success).toBe(false);
+    expect(ReadInputSchema.safeParse({ path: '/tmp/a.txt', line_offset: 0 }).success).toBe(true);
     expect(ReadInputSchema.safeParse({ path: '/tmp/a.txt', line_offset: -1.5 }).success).toBe(false);
+  });
+
+  it('reads from the first line when line_offset is 0', async () => {
+    const tool = toolWithContent('a\nb\nc\nd\ne');
+
+    const result = await execute(tool, { path: '/tmp/a.txt', line_offset: 0, n_lines: 2 });
+
+    expect(result).toMatchObject({
+      output: '1\ta\n2\tb',
+      note: readNote('2 lines read from file starting from line 1. Total lines in file: 5. Requested range complete. Effective max_chars: 100000.'),
+    });
   });
 
   it('reads non-sensitive dotfiles like .gitignore successfully', async () => {
