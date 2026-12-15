@@ -9,7 +9,7 @@ vi.mock('vue', async (importOriginal) => ({
 }));
 
 vi.mock('@moonshot-ai/app-core', () => ({
-  useAppearance: () => ({ setColorScheme: vi.fn(), setFontScale: vi.fn() }),
+  useAppearance: () => ({ followStorageChange: vi.fn() }),
   useFontPrefs: vi.fn(),
 }));
 

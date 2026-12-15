@@ -31,6 +31,10 @@ export function registerExternalMenuSurface(): () => void {
   };
 }
 
+export function openMenuSurfaces(): MenuSurfaceElement[] {
+  return [...surfaces];
+}
+
 export function isInOpenMenuSurface(el: MenuSurfaceElement | null): boolean {
   if (!el) return false;
   for (const surface of surfaces) {

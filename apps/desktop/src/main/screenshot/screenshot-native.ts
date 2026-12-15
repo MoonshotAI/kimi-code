@@ -1,12 +1,19 @@
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { app, screen, type BrowserWindow } from 'electron';
+import { app, screen, type BrowserWindow, type Rectangle } from 'electron';
 import type { DisplayLike, RegionRect } from './controller';
 import { log } from '../diagnostics/log';
 import { resolvePrPreviewNativeResource } from '../release/pr-preview-runtime';
 
-let native: { configure: (handle: Buffer) => string; configurePin: (handle: Buffer) => void } | undefined;
+let native: {
+  configure: (handle: Buffer) => string;
+  configurePin: (handle: Buffer) => void;
+  preventMain: (handle: Buffer) => void;
+  installClickThrough: (handle: Buffer) => void;
+  setClickThroughRegions: (handle: Buffer, regions: Rectangle[]) => void;
+  removeClickThrough: (handle: Buffer) => void;
+} | undefined;
 interface NativeScreenshotFrame { displayId: string; png: Buffer; width: number; height: number }
 let captureNative: { capture: (mode: number) => Promise<NativeScreenshotFrame[]> } | undefined;
 
@@ -90,4 +97,42 @@ function windowNative(): NonNullable<typeof native> {
 
 export function configurePinnedScreenshot(window: BrowserWindow): void {
   if (process.platform === 'darwin') windowNative().configurePin(window.getNativeWindowHandle());
+}
+
+export function preventMainWindow(window: BrowserWindow): void {
+  if (process.platform !== 'darwin') return;
+  try {
+    windowNative().preventMain(window.getNativeWindowHandle());
+  } catch (error) {
+    log.warn(`[kimi-desktop] window cannot be kept from becoming main: ${String(error)}`);
+  }
+}
+
+export function installClickThroughMonitor(window: BrowserWindow): boolean {
+  if (process.platform !== 'darwin') return false;
+  try {
+    windowNative().installClickThrough(window.getNativeWindowHandle());
+    return true;
+  } catch (error) {
+    log.warn(`[kimi-desktop] native click-through monitor unavailable: ${String(error)}`);
+    return false;
+  }
+}
+
+export function setClickThroughRegions(window: BrowserWindow, regions: Rectangle[]): void {
+  if (process.platform !== 'darwin') return;
+  try {
+    windowNative().setClickThroughRegions(window.getNativeWindowHandle(), regions);
+  } catch (error) {
+    log.warn(`[kimi-desktop] native click-through regions update failed: ${String(error)}`);
+  }
+}
+
+export function removeClickThroughMonitor(window: BrowserWindow): void {
+  if (process.platform !== 'darwin') return;
+  try {
+    windowNative().removeClickThrough(window.getNativeWindowHandle());
+  } catch (error) {
+    log.warn(`[kimi-desktop] native click-through monitor cleanup failed: ${String(error)}`);
+  }
 }

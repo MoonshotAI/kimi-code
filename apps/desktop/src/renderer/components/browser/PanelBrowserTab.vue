@@ -4,7 +4,7 @@ import { browserPageDialogPreemptsPermission, browserPageDialogs, useBrowserPage
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
-import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserState } from '../../../shared/browser';
 import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../../shared/browser-device';
@@ -33,15 +33,14 @@ const props = defineProps<{
   browserId: string;
   active: boolean;
   occluded: boolean;
-  expanded?: boolean;
 }>();
+const hostAbove = computed(() => props.occluded || anyMenuOpen.value);
 const emit = defineEmits<{
   titleChange: [title: string];
   stateChange: [state: BrowserState];
   faviconChange: [favicon: string | undefined];
   loadingChange: [loading: boolean];
   openSettings: [section: BrowserSettingsSection];
-  toggleExpanded: [];
 }>();
 
 const EMPTY_TAB_ITEMS = [
@@ -243,11 +242,11 @@ function syncVisibility(): void {
   const shown = pageShown();
   bridge.browserSetVisible(props.browserId, shown);
   const holePainted = hasBrowserSeeThrough(props.browserId);
-  if (!props.occluded) setOccluded(false);
+  if (!hostAbove.value) setOccluded(false);
   syncSeeThrough();
-  if (shown && props.occluded) {
+  if (shown && hostAbove.value) {
     if (holePainted || !hasBrowserSeeThrough(props.browserId)) setOccluded(true);
-    else requestAnimationFrame(() => requestAnimationFrame(() => { if (!unmounted && pageShown() && props.occluded) setOccluded(true); }));
+    else requestAnimationFrame(() => requestAnimationFrame(() => { if (!unmounted && pageShown() && hostAbove.value) setOccluded(true); }));
   }
   if (shown) void nextTick(reportBounds);
 }
@@ -414,7 +413,7 @@ async function navigateTo(url: string): Promise<void> {
 defineExpose({ focusAddress, navigateTo, reload, syncBoundsNow });
 
 watch(
-  () => [props.active, props.occluded] as const,
+  () => [props.active, hostAbove.value] as const,
   () => syncVisibility(),
   { flush: 'post' },
 );
@@ -497,18 +496,6 @@ onUnmounted(() => {
         </IconButton>
       </div>
       <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
-      <Button
-        v-if="expanded"
-        class="pb-restore"
-        variant="secondary"
-        size="xs"
-        icon="collapse"
-        :aria-label="t('panel.collapse')"
-        :title="t('panel.collapse')"
-        @click="emit('toggleExpanded')"
-      >
-        {{ t('panel.collapse') }}
-      </Button>
       <BrowserDownloadButton :browser-id="browserId" :active="active && !occluded" @open-all="emit('openSettings', 'downloads')" />
       <IconButton size="sm" :label="t('browser.openInDefaultBrowser')" :tooltip="t('browser.openInDefaultBrowser')" :disabled="!canOpenInDefaultBrowser" @click="openInDefaultBrowser">
         <Icon name="external-link" />
@@ -618,6 +605,8 @@ onUnmounted(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  box-sizing: border-box;
+  padding-bottom: var(--pfc-host-h, 0px);
   background: var(--color-bg);
 }
 
@@ -677,11 +666,6 @@ onUnmounted(() => {
   min-width: 0;
   box-shadow: none;
 }
-
-.pb-restore {
-  flex: none;
-}
-
 
 .pb-viewport {
   position: relative;

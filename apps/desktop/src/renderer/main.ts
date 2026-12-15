@@ -1,15 +1,11 @@
 import './uiPreferencesBoot';
-import { createApp } from 'vue';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { KimiI18nKey, type KimiI18nApi } from '@moonshot-ai/app-i18n';
+import type { Component } from 'vue';
 import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from '@moonshot-ai/app-components';
-import i18n from './i18n';
-import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers } from '@moonshot-ai/app-client/client';
+import { setKimiClientDeps, setSessionLifecycleHandlers } from '@moonshot-ai/app-client/client';
 import { createKimiToast } from '@moonshot-ai/app-client/client';
 import { AppToasts } from '@moonshot-ai/app-components';
-import { clientPinia } from '@moonshot-ai/app-client/stores';
 import { initVibrancy } from './composables/useVibrancy';
 import { useFontPrefs } from '@moonshot-ai/app-core/composables';
 import { isDesktop, hasCustomTitleBar, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
@@ -18,12 +14,7 @@ import { getNativeBrowserBridge } from './lib/nativeBrowser';
 import { copyBrowserReceipts, deleteBrowserReceipts } from './lib/browserReceipts';
 import { createBrowserId } from '../shared/browser';
 import { clonedBrowserTabPayload } from './lib/browserTabClone';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import {
-  configureTrace,
-  installClientErrorCapture,
-  reportRendererException,
-} from '@moonshot-ai/app-client/trace';
+import { configureTrace, installClientErrorCapture } from '@moonshot-ai/app-client/trace';
 import { isBenignWindowError, reportRendererError } from './debug/rendererErrors';
 import {
   setPluginsShelfEventHandler,
@@ -33,7 +24,7 @@ import {
 import { productTracker } from './lib/track';
 import { setComposerKeymapResolver } from '@moonshot-ai/app-client/contracts';
 import { desktopComposerKeymapResolver } from './lib/composerKeymap';
-import { getKimiWebApi as getDaemonApi } from './api';
+import { createRendererApp, rendererClientDeps } from './lib/rendererApp';
 import { nativeTerminalDraftKey, useNativeTerminal } from './composables/useNativeTerminal';
 import { handlePluginsShelfEvent } from '@moonshot-ai/app-client/composables';
 import { consumeSessionIntent } from './lib/session-intent';
@@ -60,13 +51,10 @@ if (desktopVariant) {
   setComposerKeymapResolver(desktopComposerKeymapResolver);
 }
 
-initClientApi(getDaemonApi());
 setSessionIntentConsumer(consumeSessionIntent);
 setPluginsShelfEventHandler(handlePluginsShelfEvent);
 
-setKimiClientDeps({
-  t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
-});
+setKimiClientDeps(rendererClientDeps);
 
 setSessionLifecycleHandlers({
   onSessionDestroyed: (sessionId) => {
@@ -95,16 +83,9 @@ setSessionLifecycleHandlers({
   },
 });
 
-const app = createApp(App).use(i18n);
-app.config.errorHandler = (err, _instance, info) => reportRendererException(err, info);
-app.use(clientPinia);
-const kimiI18n: KimiI18nApi = {
-  t: (key, params) => i18n.global.t(key, params as never),
-};
-app.provide(KimiI18nKey, kimiI18n);
-app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
-app.provide(FontPreviewBrandKey, BrandLogo);
-app.use(createKimiToast(AppToasts));
+const app = createRendererApp(App as Component);
+app.provide(FontPreviewBrandKey, BrandLogo as Component);
+app.use(createKimiToast(AppToasts as Component));
 
 if (isMacosDesktop) {
   document.documentElement.classList.add('macos-desktop');

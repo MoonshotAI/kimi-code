@@ -4,6 +4,7 @@ import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
 import { logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
+import { sessionUrlRoutingEnabled } from './deps';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
@@ -258,10 +259,11 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
 
       await deps.bindSessionRoute();
-      const deepLinkMainView = typeof window !== 'undefined' ? mainViewFromLocation(routeLocation()) : 'chat';
+      const deepLinkMainView =
+        typeof window !== 'undefined' && sessionUrlRoutingEnabled() ? mainViewFromLocation(routeLocation()) : 'chat';
       rawState.mainView = deepLinkMainView;
       const urlSessionId =
-        typeof window !== 'undefined' ? readSessionIdFromLocation(routeLocation()) : undefined;
+        typeof window !== 'undefined' && sessionUrlRoutingEnabled() ? readSessionIdFromLocation(routeLocation()) : undefined;
       let allowMostRecent = true;
       if (!sessionsStore().activeSessionId && urlSessionId !== undefined) {
         const outcome = sessionsStore().sessions.some((s) => s.id === urlSessionId)

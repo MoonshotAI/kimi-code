@@ -22,5 +22,5 @@ export default {
   stale: 'The original element could not be located. The page may have changed.',
   named: '{kind}: {name}',
   numbered: '{kind} · {number}',
-  kind: { button: 'Button', input: 'Input', image: 'Image', link: 'Link', heading: 'Heading', element: 'Element', region: 'Region' },
+  kind: { button: 'Button', input: 'Input', image: 'Web image', link: 'Link', heading: 'Heading', element: 'Element', region: 'Region' },
 };

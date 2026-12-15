@@ -8,6 +8,7 @@ import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
+import { usePanelExpandTransition } from '../../composables/usePanelExpandTransition';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
 import PanelTabBar from './PanelTabBar.vue';
@@ -45,6 +46,7 @@ const props = defineProps<{
   canOpenBrowser: boolean;
   browserOccluded: boolean;
   onQuoteAction: (payload: SelectionActionPayload) => void;
+  chatTitle?: string;
 }>();
 const emit = defineEmits<{
   openBrowserSettings: [section: BrowserSettingsSection];
@@ -60,6 +62,13 @@ const contentVisible = ref(props.panel.panelVisible.value);
 watch([props.panel.panelVisible, () => props.layoutMoving === true], ([visible, moving]) => {
   if (visible) contentVisible.value = true;
   else if (!moving) contentVisible.value = false;
+});
+usePanelExpandTransition({
+  expanded: props.panel.panelExpanded,
+  enabled: () => !isMobile.value && props.panel.panelVisible.value && !props.panel.panelDragging.value,
+  element: rootEl,
+  shell: shellEl,
+  onGeometryChange: syncActiveBrowserBounds,
 });
 const terminalStore = useNativeTerminal();
 const desktopBridge = hasDesktopBridge();
@@ -418,7 +427,8 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 }
 
 const pfcHostEl = ref<HTMLElement | null>(null);
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl });
+const bodyEl = ref<HTMLElement | null>(null);
+defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, bodyEl });
 const pfcHostH = ref(0);
 let pfcHostRO: ResizeObserver | null = null;
 watch(pfcHostEl, (el, prev) => {
@@ -507,6 +517,7 @@ watch(
         :can-fork-browser="Boolean(client.activeSessionId.value)"
         :browser-states="browserStates"
         :can-open-btw="Boolean(client.activeSessionId.value)"
+        :chat-title="chatTitle"
         @activate="activatePanelTab"
         @move="panel.moveTab"
         @move-to-bottom="moveTerminalToBottom"
@@ -519,7 +530,7 @@ watch(
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
       />
-      <div class="pt-body">
+      <div ref="bodyEl" class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"
           @state-change="state => onBrowserStateChange(binding.tabId, state)"
@@ -529,8 +540,6 @@ watch(
           :browser-id="binding.browserId"
           :active="browserActive(binding.tabId)"
           :occluded="browserOccluded"
-          :expanded="panel.panelExpanded.value"
-          @toggle-expanded="panel.toggleExpanded()"
           @title-change="panel.updateBrowserTabTitle(binding.tabId, $event)"
           @favicon-change="panel.updateBrowserTabFavicon(binding.tabId, $event)"
           @loading-change="panel.updateBrowserTabLoading(binding.tabId, $event)"

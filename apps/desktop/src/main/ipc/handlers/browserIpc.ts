@@ -105,6 +105,14 @@ import {
 import { handleBrowserUiResponse } from '../../browser/browser-automation';
 import { browserValidators as receiptValidators } from '../../../shared/browser-receipt';
 import { copyBrowserReceipts, deleteBrowserReceipts, readBrowserReceipt } from '../../browser/browser-receipts';
+import {
+  forwardBrowserChatLayerEvent,
+  isBrowserChatLayerSender,
+  markBrowserChatLayerReady,
+  sendBrowserChatLayerCommand,
+  setBrowserChatLayer,
+} from '../../browser/browser-chat-layer';
+import { asBrowserChatLayerCommand, asBrowserChatLayerEvent, asBrowserChatLayerUpdate, browserChatLayerFavicons } from '../../../shared/browser-chat-layer';
 
 export function registerBrowserIpc(): void {
   const localPagesAllowed = createLocalPagesPolicy({
@@ -558,6 +566,28 @@ export function registerBrowserIpc(): void {
     if (!isMainRendererSender(event.sender)) return;
     const id = asBrowserOverlayMenuId(dialogId);
     if (id !== null) closeBrowserOverlayDialog(id, 'programmatic');
+  });
+  ipcMain.on(IPC.browserChatLayerSet, (event, payload: unknown) => {
+    if (!isMainRendererSender(event.sender)) return;
+    const update = asBrowserChatLayerUpdate(payload);
+    if (update !== null) setBrowserChatLayer(update);
+  });
+  ipcMain.on(IPC.browserChatLayerCommand, (event, payload: unknown) => {
+    if (!isMainRendererSender(event.sender)) return;
+    const command = asBrowserChatLayerCommand(payload);
+    if (command !== null) sendBrowserChatLayerCommand(command);
+  });
+  ipcMain.handle(IPC.browserChatLayerFavicons, (event) => {
+    if (!isBrowserChatLayerSender(event.sender)) throw new Error('browser-chat-layer-favicons: unknown sender');
+    return browserChatLayerFavicons(getBrowserData().history);
+  });
+  ipcMain.on(IPC.browserChatLayerReady, (event) => {
+    if (isBrowserChatLayerSender(event.sender)) markBrowserChatLayerReady(event.sender);
+  });
+  ipcMain.on(IPC.browserChatLayerEvent, (event, payload: unknown) => {
+    if (!isBrowserChatLayerSender(event.sender)) return;
+    const layerEvent = asBrowserChatLayerEvent(payload);
+    if (layerEvent !== null) forwardBrowserChatLayerEvent(event.sender, layerEvent);
   });
   ipcMain.on(IPC.browserOverlayReady, (event) => {
     if (isBrowserOverlaySender(event.sender)) markBrowserOverlayReady(event.sender);

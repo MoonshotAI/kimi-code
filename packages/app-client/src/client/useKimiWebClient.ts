@@ -3829,6 +3829,7 @@ export function useKimiWebClient() {
     load: workspaceBoot.load,
     selectSession: sessionSelection.selectSession,
     openSessionLink: sessionSelection.openSessionLink,
+    openDraft: sessionRoute.openDraft,
     openSessionAdmin: (workspaceId?: string) => {
       if (workspaceId !== undefined) {
         sessionAdmin.applyFilters({

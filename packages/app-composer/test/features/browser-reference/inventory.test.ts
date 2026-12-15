@@ -97,6 +97,17 @@ describe('browser reference editor inventory', () => {
     expect(browserTargetName({ kind: 'region', bounds })).toEqual({ kind: 'region' });
   });
 
+  it('names an image without an accessible name by its file name when the source has one', () => {
+    const bounds = { x: 0, y: 0, width: 100, height: 30 };
+    const image = (src: string) => browserTargetName({ kind: 'element', tagName: 'img', attributes: { src }, bounds });
+    expect(image('https://example.com/media/feynman%20portrait.jpg?w=640#top')).toEqual({ kind: 'image', name: 'feynman portrait.jpg' });
+    expect(image('/assets/logo.svg')).toEqual({ kind: 'image', name: 'logo.svg' });
+    expect(image('https://example.com/image?id=123')).toEqual({ kind: 'image' });
+    expect(image('data:image/png;base64,AAAA')).toEqual({ kind: 'image' });
+    expect(browserTargetName({ kind: 'element', tagName: 'img', accessibleName: 'Portrait', attributes: { src: '/a.jpg' }, bounds })).toEqual({ kind: 'image', name: 'Portrait' });
+    expect(browserTargetName({ kind: 'element', tagName: 'a', attributes: { src: '/a.jpg' }, bounds })).toEqual({ kind: 'link' });
+  });
+
   it('inserts a rich reference and activates its screenshot in the same undoable action', () => {
     let state = initialState();
     state = state.apply(closeHistory(insertBrowserReferenceTransaction(state, capture, { id: 'ref-a', captureId: capture.id, comment: '改文字' })));

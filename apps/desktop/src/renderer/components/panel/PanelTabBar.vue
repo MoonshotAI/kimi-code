@@ -28,6 +28,7 @@ const props = defineProps<{
   canForkBrowser: boolean;
   browserStates: Record<string, { url: string; muted?: boolean }>;
   canOpenBtw: boolean;
+  chatTitle?: string;
 }>();
 
 const emit = defineEmits<{
@@ -452,6 +453,15 @@ const addMenuItems = computed(() =>
 <template>
   <div ref="rootEl" class="panel-tab-bar" :class="{ 'is-drop-target': externalDropLeft !== null }">
     <PanelContextMenu ref="contextMenuRef" :items="contextMenu.items.value" @select="contextMenu.select" />
+    <div v-if="expanded && chatTitle" class="ptb-chat">
+      <Tooltip :text="t('panel.backToChat')">
+        <button type="button" class="ptb-chat-main" :aria-label="`${t('panel.backToChat')}: ${chatTitle}`" @click="emit('toggleExpanded')">
+          <Icon name="message" size="sm" />
+          <span class="ptb-t">{{ chatTitle }}</span>
+        </button>
+      </Tooltip>
+      <Icon class="ptb-chat-caret" name="chevron-right" size="sm" aria-hidden="true" />
+    </div>
     <div ref="tabsEl" class="ptb-tabs" :class="{ 'is-reordering': drag.draggingId.value !== null }" role="tablist">
       <span v-if="drag.indicatorLeft.value !== null" class="ptb-drop-indicator" :style="{ left: `${drag.indicatorLeft.value}px` }" aria-hidden="true" />
       <span v-if="externalDropLeft !== null" class="ptb-drop-indicator" :style="{ left: `${externalDropLeft}px` }" aria-hidden="true" />
@@ -595,6 +605,45 @@ const addMenuItems = computed(() =>
   gap: var(--space-05);
   padding: 0 var(--space-4) 0 var(--space-2);
   border-bottom: var(--p-hairline) solid var(--color-line);
+}
+.ptb-chat {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: var(--panel-tab-max-w);
+  padding-inline-start: var(--browser-permission-glow-gutter);
+  color: var(--color-text-muted);
+}
+.ptb-chat-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  height: var(--panel-tab-h);
+  padding: 0 var(--panel-tab-pad-x);
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.ptb-chat-main:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.ptb-chat-main:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
+}
+.ptb-chat-caret {
+  flex: none;
+  color: var(--color-text-faint);
 }
 .panel-tab-bar.is-drop-target {
   background: var(--color-hover);
