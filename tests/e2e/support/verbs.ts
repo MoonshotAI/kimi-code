@@ -614,7 +614,7 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
 interface VerbSignatures {
   quoteReply(word: string, text: string): Promise<void>;
   cancelBusySend(): Promise<void>;
-  editPastedText(original: string, edited: string): Promise<void>;
+  editPastedText(original: string, edited: string, preview: string): Promise<void>;
   pasteSessionLink(title: string, text: string): Promise<void>;
   followSessionLink(title: string): Promise<void>;
   send(text: string): Promise<void>;

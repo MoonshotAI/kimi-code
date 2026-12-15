@@ -559,9 +559,11 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     }
     if (feedback.text !== undefined) promptCheck('rateReply')(feedback.text);
   },
-  editPastedText: (original, edited) => {
+  editPastedText: (original, edited, preview) => {
     promptCheck('send')(original);
     promptCheck('send')(edited);
+    promptCheck('send')(preview);
+    if (!edited.startsWith(preview)) throw new Error('editPastedText() expects a preview from the beginning of the saved text.');
   },
   pasteSessionLink: (title, text) => {
     promptCheck('openSession')(title);
@@ -1151,7 +1153,8 @@ class ScenarioSession {
       }
       return;
     }
-    if (verb === 'quoteReply' || verb === 'pasteSessionLink' || verb === 'editPastedText') this.conversation.lastPrompt = String(args[1]);
+    if (verb === 'editPastedText') this.conversation.lastPrompt = String(args[2]);
+    if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;

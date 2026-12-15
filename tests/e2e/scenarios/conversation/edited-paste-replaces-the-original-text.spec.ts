@@ -10,11 +10,13 @@ scenario(
     const original = `Old manifest. ${body}Ship Friday.`;
     const edited = `New manifest. ${body}Ship Monday.`;
     model.script(say('The manifest is saved.'), say('Monday.'));
-    await product.editPastedText(original, edited);
+    const preview = 'New manifest.';
+    await product.editPastedText(original, edited, preview);
     await product.waitIdle();
     await product.expectReply('The manifest is saved.');
     expect(model.requests('main')[0]?.userTextsSinceReply, '模型收到编辑后完整的长文本一次').toEqual([edited]);
     await product.restart();
+    await product.expectTranscript(preview);
     await product.expectReply('The manifest is saved.');
     await product.send('When do we ship?');
     await product.waitIdle();

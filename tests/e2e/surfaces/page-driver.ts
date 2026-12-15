@@ -141,8 +141,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().cancelBusySend();
   }
 
-  editPastedText(original: string, edited: string): Promise<void> {
-    return this.window().editPastedText(original, edited);
+  editPastedText(original: string, edited: string, preview: string): Promise<void> {
+    return this.window().editPastedText(original, edited, preview);
   }
 
   pasteSessionLink(title: string, text: string): Promise<void> {

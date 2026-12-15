@@ -751,7 +751,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait('the paste to reach the message input', async () => (await this.composerText()) !== '' || undefined);
   }
 
-  async editPastedText(original: string, edited: string): Promise<void> {
+  async editPastedText(original: string, edited: string, preview: string): Promise<void> {
     const verb = 'editPastedText()';
     if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
     await this.assertEmptyInput(verb);
@@ -766,11 +766,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await input.fill(edited);
     await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
     await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
-    const label = await block.locator('.quote-pill-name').innerText({ timeout: TIMEOUTS.wait });
+    const label = block.locator('.quote-pill-name');
+    await this.wait('the saved text in the preview', async () => (await label.innerText({ timeout: TIMEOUTS.wait })).startsWith(preview) || undefined);
     await this.focusComposer(verb);
     await this.pressSend();
     await this.wait('the edited pasted text in the conversation', async () =>
-      (await this.userRows().locator('.pasted-text-pill').filter({ hasText: label }).isVisible()) && (await this.composerText()) === '' || undefined);
+      (await this.userRows().locator('.pasted-text-pill').filter({ hasText: preview }).isVisible()) && (await this.composerText()) === '' || undefined);
     this.steered = [];
   }
 
