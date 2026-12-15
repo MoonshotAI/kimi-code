@@ -7,7 +7,7 @@ export interface BriefDisplayBlock {
 
 export interface ReviewDisplayBlock {
   type: 'review';
-  title: string;
+  title?: string;
   detail: string;
 }
 

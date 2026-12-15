@@ -89,7 +89,9 @@ export class ReverseRpcController {
 function approvalPayload(id: string, request: ApprovalRequest) {
   const review = request.approvalDetail;
   const detail = describeToolDisplay(request.display);
-  const reviewSummary = review === undefined ? undefined : `${formatApprovalReviewTitle(review)}: ${review.reason}`;
+  const reviewSummary = review === undefined
+    ? undefined
+    : [formatApprovalReviewTitle(review), review.reason].filter(Boolean).join(': ');
   return {
     id,
     tool_call_id: request.toolCallId,

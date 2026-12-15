@@ -164,7 +164,9 @@ function renderDisplayBlock(
       return lines;
     }
     case 'review':
-      return [s.warning(block.title), ...reviewDetail(block.detail, contentWidth, s.dim)];
+      return block.title === undefined
+        ? reviewDetail(block.detail, contentWidth, s.warning)
+        : [s.warning(block.title), ...reviewDetail(block.detail, contentWidth, s.dim)];
     case 'brief':
       return block.text
         ? block.text.split('\n').map((line) => (line.length > 0 ? s.strong(line) : ''))

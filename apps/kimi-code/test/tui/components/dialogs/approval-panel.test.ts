@@ -126,13 +126,13 @@ describe('ApprovalPanelComponent', () => {
   it.each([
     {
       detail: { outcome: 'escalated', risk: 'medium', reason: 'Creating remote resources was not explicitly specified.' },
-      title: 'Auto Review needs confirmation',
+      title: undefined,
     },
     {
       detail: { outcome: 'failed', reason: 'Review timed out.' },
       title: "Auto Review couldn't finish",
     },
-  ] as const)('renders $title above the pending command', ({ detail, title }) => {
+  ] as const)('renders review $detail.outcome above the pending command', ({ detail, title }) => {
     const data = adaptApprovalRequest({
       toolCallId: 'tool_review',
       toolName: 'Bash',
@@ -142,11 +142,13 @@ describe('ApprovalPanelComponent', () => {
     });
     const rendered = mount(new ApprovalPanelComponent({ data }, () => {})).render(100).join('\n');
     const out = strip(rendered);
-    expect(out).toContain(title);
+    const headline = title ?? detail.reason;
+    expect(out).not.toContain('Auto Review needs confirmation');
+    expect(out).toContain(headline);
     expect(out).toContain(detail.reason);
-    expect(out.indexOf(title)).toBeLessThan(out.indexOf('terraform apply'));
-    const titleLine = rendered.split('\n').find((line) => strip(line).includes(title));
-    expect(titleLine).toContain(currentTheme.fg('warning', title));
+    expect(out.indexOf(headline)).toBeLessThan(out.indexOf('terraform apply'));
+    const headlineLine = rendered.split('\n').find((line) => strip(line).includes(headline));
+    expect(headlineLine).toContain(currentTheme.fg('warning', headline));
   });
 
   it('strips terminal escape sequences from Auto Review escalation reasons', () => {

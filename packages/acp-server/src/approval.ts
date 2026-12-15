@@ -129,7 +129,7 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpd
   const review = req.approvalDetail;
   const prompt = review === undefined
     ? `Requesting approval to ${req.action}`
-    : `${formatApprovalReviewTitle(review)}: ${review.reason}\n\nRequesting approval to ${req.action}`;
+    : `${[formatApprovalReviewTitle(review), review.reason].filter(Boolean).join(': ')}\n\nRequesting approval to ${req.action}`;
   content.push({
     type: 'content',
     content: { type: 'text', text: prompt },

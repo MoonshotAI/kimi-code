@@ -8,10 +8,8 @@ export interface ApprovalReviewDetail {
   readonly reason: string;
 }
 
-export function formatApprovalReviewTitle(review: ApprovalReviewDetail): string {
-  return review.outcome === 'failed'
-    ? "Auto Review couldn't finish"
-    : 'Auto Review needs confirmation';
+export function formatApprovalReviewTitle(review: ApprovalReviewDetail): string | undefined {
+  return review.outcome === 'failed' ? "Auto Review couldn't finish" : undefined;
 }
 
 export interface ApprovalRequest {

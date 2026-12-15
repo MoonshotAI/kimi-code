@@ -352,11 +352,6 @@ onActivated(() => {
     if (document.activeElement === document.body) feedbackRef.value?.el?.focus({ preventScroll: true });
   });
 });
-function reviewTitle(review: NonNullable<ApprovalBlock['review']>): string {
-  if (review.outcome === 'failed') return t('approval.reviewFailed');
-  return t('approval.reviewEscalated');
-}
-
 onUpdated(updateScrollSeams);
 </script>
 
@@ -394,7 +389,7 @@ onUpdated(updateScrollSeams);
     <div v-if="paneMounted" ref="paneEl" class="apane" :inert="minimized">
       <div class="ab" :class="{ 'has-feedback': feedbackOpen }">
         <div v-if="block.review" class="review-detail" :class="{ 'is-failed': block.review.outcome === 'failed' }">
-          <div class="review-title">{{ reviewTitle(block.review) }}</div>
+          <div v-if="block.review.outcome === 'failed'" class="review-title">{{ t('approval.reviewFailed') }}</div>
           <div class="review-body">{{ block.review.reason }}</div>
         </div>
 
