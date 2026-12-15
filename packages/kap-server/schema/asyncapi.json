@@ -3053,6 +3053,26 @@
             },
             {
               "properties": {
+                "name": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "source": {
+                  "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptContentItemImageSource"
+                },
+                "type": {
+                  "const": "audio",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "source"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "file_id": {
                   "minLength": 1,
                   "type": "string"

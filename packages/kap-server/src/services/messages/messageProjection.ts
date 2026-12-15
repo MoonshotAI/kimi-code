@@ -6,8 +6,14 @@ import type { MessageContent } from '../../protocol/message';
 
 export { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
 
-export function projectUserContent(message: SteerMessage): MessageContent[] {
+export function projectUserContent(
+  message: SteerMessage,
+  options?: { readonly includeAudio?: boolean },
+): MessageContent[] {
   const origin = message.origin as { readonly kind: string; readonly name?: unknown } | undefined;
   if (origin?.kind === 'retry' || (origin?.kind === 'system_trigger' && origin.name !== 'subagent')) return [];
-  return projectPromptContentParts(stripBundledSkillBlocks(message).filter((part) => !isUserPromptSubmitHookPart(part)));
+  return projectPromptContentParts(
+    stripBundledSkillBlocks(message).filter((part) => !isUserPromptSubmitHookPart(part)),
+    options,
+  );
 }

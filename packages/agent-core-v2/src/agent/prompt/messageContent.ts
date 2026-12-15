@@ -51,6 +51,12 @@ export interface VideoContent {
   name?: string;
 }
 
+export interface AudioContent {
+  type: 'audio';
+  source: ImageSource;
+  name?: string;
+}
+
 export interface FileContent {
   type: 'file';
   file_id?: string;
@@ -72,15 +78,29 @@ export type MessageContent =
   | ToolResultContent
   | ImageContent
   | VideoContent
+  | AudioContent
   | FileContent
   | ThinkingContent;
 
-export function projectPromptContentParts(content: readonly ContentPart[]): MessageContent[] {
+export function projectPromptContentParts(
+  content: readonly ContentPart[],
+  options?: { readonly includeAudio?: boolean },
+): MessageContent[] {
   const parts: MessageContent[] = [];
+  const includeAudio = options?.includeAudio === true;
   for (const part of content) {
     const daemonRef = daemonFileRefFromPart(part);
     const legacy = fromCorePart(part);
     if (daemonRef !== undefined) {
+      if (daemonRef.kind === 'audio') {
+        if (includeAudio) {
+          parts.push({
+            type: 'audio',
+            source: { kind: 'session_media', file_id: daemonRef.ref.fileId },
+          });
+        }
+        continue;
+      }
       parts.push({
         type: daemonRef.kind,
         source: { kind: 'session_media', file_id: daemonRef.ref.fileId },
@@ -104,6 +124,11 @@ export function projectPromptContentParts(content: readonly ContentPart[]): Mess
       parts.push(match === null
         ? { type: 'video', source: { kind: 'url', url: legacy.videoUrl.url, id: legacy.videoUrl.id }, name: legacy.videoUrl.name }
         : { type: 'video', source: { kind: 'base64', media_type: match[1]!, data: match[2]! }, name: legacy.videoUrl.name });
+    } else if (legacy.type === 'audio_url' && includeAudio) {
+      const match = /^data:([^;,]+)((?:;[^;,]*)*);base64,([\s\S]*)$/i.exec(legacy.audioUrl.url);
+      parts.push(match === null
+        ? { type: 'audio', source: { kind: 'url', url: legacy.audioUrl.url, id: legacy.audioUrl.id } }
+        : { type: 'audio', source: { kind: 'base64', media_type: match[1]!, data: match[3]! } });
     }
   }
   return parts;

@@ -72,3 +72,31 @@ it('continues to load URLs that do not require an authorized blob request', asyn
   expect(api.getFileBlob).not.toHaveBeenCalled();
   expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AAAA');
 });
+
+it('plays session audio through an authenticated blob object URL', async () => {
+  api.getSessionMediaBlob.mockResolvedValue(new Blob(['wav'], { type: 'audio/wav' }));
+  const createObjectURL = vi.fn(() => 'blob:audio-1');
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+
+  app = createApp({
+    render: () => h(AuthMedia, {
+      kind: 'audio',
+      url: '/api/v1/sessions/s_1/media/f_audio',
+      fileId: 'f_audio',
+      sessionId: 's_1',
+      mediaClass: 'media-audio',
+    }),
+  });
+  app.mount(host);
+  await settle();
+
+  expect(api.getSessionMediaBlob).toHaveBeenCalledWith('s_1', 'f_audio');
+  const audio = host.querySelector('audio.media-audio');
+  expect(audio?.getAttribute('src')).toBe('blob:audio-1');
+
+  app.unmount();
+  app = null;
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:audio-1');
+  vi.unstubAllGlobals();
+});

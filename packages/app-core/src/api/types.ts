@@ -544,6 +544,7 @@ export type AppMessageContent =
     }
   | { type: 'image'; source: ImageSource; name?: string }
   | { type: 'video'; source: ImageSource; name?: string }
+  | { type: 'audio'; source: ImageSource; name?: string }
   | { type: 'file'; fileId: string; name: string; mediaType: string; size: number }
   | {
       type: 'thinking';

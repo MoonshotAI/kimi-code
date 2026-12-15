@@ -88,7 +88,14 @@ function openMediaPreview(e: MouseEvent): void {
         </span>
       </button>
     </Tooltip>
-    <audio v-else class="media-audio" :src="media.url" controls />
+    <AuthMedia
+      v-else
+      :url="media.url"
+      kind="audio"
+      :file-id="isLocalUrl ? undefined : media.fileId"
+      :session-id="media.sessionId"
+      media-class="media-audio"
+    />
     <span v-if="mediaDetails" class="media-details">{{ mediaDetails }}</span>
   </div>
 </template>

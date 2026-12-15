@@ -256,9 +256,11 @@ export function seedEntriesForTurnAttachments(atts: readonly TurnAttachment[]): 
   let mediaOrdinal = 0;
   for (const att of atts) {
     const isMedia = att.kind === 'image' || att.kind === 'video';
-    if (!isMedia && att.kind !== 'file') continue;
+    const isFile = att.kind === 'file' || att.kind === 'audio';
+    if (!isMedia && !isFile) continue;
     const attId = isMedia ? `m${++mediaOrdinal}` : String(++fileOrdinal);
-    const kind = isMedia ? att.kind : 'file';
+    const kind: AttachmentEntry['kind'] =
+      att.kind === 'image' || att.kind === 'video' ? att.kind : 'file';
     if (att.fileId === undefined) {
       if (!isMedia) continue;
       entries.push({
@@ -300,7 +302,7 @@ export function unreferencedSeedFiles(
   const unreferenced: { att: TurnAttachment; ordinal: number }[] = [];
   let ordinal = 0;
   for (const att of atts) {
-    if (att.kind !== 'file') continue;
+    if (att.kind !== 'file' && att.kind !== 'audio') continue;
     ordinal += 1;
     if (att.fileId === undefined) continue;
     if (!referencedAttIds.has(String(ordinal))) unreferenced.push({ att, ordinal });

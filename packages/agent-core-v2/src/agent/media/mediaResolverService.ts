@@ -101,6 +101,8 @@ const AUDIO_UNAVAILABLE_TEXT =
   '[audio omitted: the uploaded file is no longer available]';
 const IMAGE_MEMO_MAX_BYTES = 8 * 1024 * 1024;
 const IMAGE_MEMO_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+const AV_MEMO_MAX_BYTES = 8 * 1024 * 1024;
+const AV_MEMO_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_BYTES = 20 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_LOW_BYTES = 10 * 1024 * 1024;
 const REMOTE_IMAGE_UNSUPPORTED_REASON =
@@ -141,6 +143,7 @@ interface MediaBudgetEntry {
   readonly kind: ResolvedMediaKind;
   readonly label: MediaLabel;
   readonly bytes: number;
+  readonly uploaded: boolean;
 }
 
 interface ResolvedMedia {
@@ -223,6 +226,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     { resolved: ResolvedMedia; bytes: number; mimeType: string }
   >();
   private imageMemoBytes = 0;
+  private readonly avMemo = new Map<string, { part: ContentPart; bytes: number }>();
+  private avMemoBytes = 0;
   private readonly imageUploadUnsupported = new Set<string>();
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly inlineOnlyUploads = new Set<string>();
@@ -352,6 +357,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
             kind,
             label,
             bytes: inlinePartBytes(resolved),
+            uploaded: uploadedMediaPart(resolved),
           });
           const media =
             user && resolved.type !== 'text'
@@ -371,6 +377,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           kind,
           label,
           bytes: inlinePartBytes(resolved),
+          uploaded: uploadedMediaPart(resolved),
         });
         const media =
           (user || hydratedBlobRef) && resolved.type !== 'text'
@@ -461,6 +468,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const dropped = this.budgetDropped;
     const pending = new Map<string, number>();
     for (const entry of entries) {
+      if (entry.uploaded) dropped.delete(entry.key);
       if (dropped.has(entry.key)) {
         omit(entry);
         continue;
@@ -584,6 +592,10 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       return model.spec.capability?.audio_in === true ? audioTag(label) : unsupportedMedia('audio', label);
     }
     if (!support.sources.includes('inline')) return audioTag(label);
+    const providerKey = model.providerType ?? model.protocol;
+    const memoKey = `audio\0${ref.fileId}\0${providerKey}\0${model.protocol}`;
+    const memoed = this.memoedAv(memoKey, support);
+    if (memoed !== undefined) return memoed;
     let source: { readonly bytes: Buffer; readonly filename: string };
     try {
       source = await this.readMedia(ref, signal);
@@ -591,16 +603,18 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       signal?.throwIfAborted();
       return audioTag(label);
     }
-    const stored = await this.mediaStore.open(ref.fileId).catch(() => undefined);
+    const suffixMime = AUDIO_MIME_BY_SUFFIX[extname(source.filename).toLowerCase()];
+    const mimeType = suffixMime ?? (await this.storedMediaMime(ref, 'audio'));
     signal?.throwIfAborted();
-    const mimeType = AUDIO_MIME_BY_SUFFIX[extname(source.filename).toLowerCase()] ?? stored?.mediaType;
-    if (mimeType === undefined || !mimeType.startsWith('audio/') || !mediaAcceptsMime(support, mimeType)) {
+    if (mimeType === undefined || !mediaAcceptsMime(support, mimeType)) {
       return audioTag(label);
     }
-    return {
+    const part: ContentPart = {
       type: 'audio_url',
       audioUrl: { url: `data:${mimeType};base64,${source.bytes.toString('base64')}` },
     };
+    this.memoizeAv(memoKey, part, source.bytes.length);
+    return part;
   }
 
   private inlineDataImageSource(
@@ -1135,6 +1149,40 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     }
   }
 
+  private memoedAv(cacheKey: string, support: MediaKindSupport): ContentPart | undefined {
+    const entry = this.avMemo.get(cacheKey);
+    if (entry === undefined) return undefined;
+    if (!mediaAcceptsSource(support, entry.part)) return undefined;
+    this.avMemo.delete(cacheKey);
+    this.avMemo.set(cacheKey, entry);
+    return entry.part;
+  }
+
+  private memoizeAv(cacheKey: string, part: ContentPart, bytes: number): void {
+    if (bytes > AV_MEMO_MAX_BYTES) return;
+    const previous = this.avMemo.get(cacheKey);
+    if (previous !== undefined) {
+      this.avMemo.delete(cacheKey);
+      this.avMemoBytes -= previous.bytes;
+    }
+    this.avMemo.set(cacheKey, { part, bytes });
+    this.avMemoBytes += bytes;
+    for (const [key, entry] of this.avMemo) {
+      if (this.avMemoBytes <= AV_MEMO_MAX_TOTAL_BYTES) return;
+      this.avMemo.delete(key);
+      this.avMemoBytes -= entry.bytes;
+    }
+  }
+
+  private async storedMediaMime(
+    ref: DaemonFileRef,
+    kind: 'audio' | 'video',
+  ): Promise<string | undefined> {
+    const stored = await this.mediaStore.open(ref.fileId).catch(() => undefined);
+    const mimeType = stored?.mediaType.split(';')[0]?.trim().toLowerCase();
+    return mimeType?.startsWith(`${kind}/`) === true ? mimeType : undefined;
+  }
+
   private async resolveVideoPart(
     ref: DaemonFileRef,
     request: LlmRequest,
@@ -1154,11 +1202,11 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       scope: VIDEO_CACHE_SCOPE,
       cacheKey: uploadable
         ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`
-        : `${ref.fileId}\0${providerKey}`,
+        : `${ref.fileId}\0${providerKey}\0${model.protocol}`,
     };
     const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords));
 
-    const memoed = this.resolved.get(coords.cacheKey);
+    const memoed = this.resolved.get(coords.cacheKey) ?? this.memoedAv(coords.cacheKey, support);
     if (memoed !== undefined && (memoed.type === 'text' || mediaAcceptsSource(support, memoed))) {
       if (memoed.type === 'text') return videoTag(label);
       if (memoed.type !== 'video_url') return memoed;
@@ -1176,7 +1224,13 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       signal,
       uploadCache,
     );
-    if (memoize) this.resolved.set(coords.cacheKey, part);
+    if (memoize) {
+      if (part.type === 'video_url' && isDataUrl(part.videoUrl.url)) {
+        this.memoizeAv(coords.cacheKey, part, part.videoUrl.url.length);
+      } else {
+        this.resolved.set(coords.cacheKey, part);
+      }
+    }
     return part;
   }
 
@@ -1213,10 +1267,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
 
     const { bytes, filename } = source;
     const fileType = detectFileType(filename, bytes.subarray(0, MEDIA_SNIFF_BYTES), 'media');
-    if (fileType.kind !== 'video' || !mediaAcceptsMime(support, fileType.mimeType)) {
+    const mimeType =
+      fileType.kind === 'video' ? fileType.mimeType : await this.storedMediaMime(ref, 'video');
+    signal?.throwIfAborted();
+    if (mimeType === undefined || !mediaAcceptsMime(support, mimeType)) {
       return { part: videoTag(label), memoize: true };
     }
-    const mimeType = fileType.mimeType;
     const media = sniffMediaMetadataFromBytes(bytes, 'video');
 
     const inlineSupported =
@@ -1414,7 +1470,19 @@ function inlineMediaBudgetEntry(
   const url = mediaUrlOf(part);
   if (!isDataUrl(url)) return undefined;
   const hash = createHash('sha256').update(kind).update('\0').update(url).digest('hex');
-  return { messageIndex, slotIndex, key: `inline\0${hash}`, kind, label, bytes: url.length };
+  return {
+    messageIndex,
+    slotIndex,
+    key: `inline\0${hash}`,
+    kind,
+    label,
+    bytes: url.length,
+    uploaded: false,
+  };
+}
+
+function uploadedMediaPart(part: ContentPart): boolean {
+  return isMediaPart(part) && !isDataUrl(mediaUrlOf(part));
 }
 
 function inlinePartBytes(part: ContentPart): number {

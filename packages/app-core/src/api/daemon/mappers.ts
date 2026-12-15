@@ -389,6 +389,7 @@ export function toAppPromptContent(wire: WireMessageContent): AppMessageContent 
       return { type: 'text', text: wire.text };
     case 'image':
     case 'video':
+    case 'audio':
       return {
         type: wire.type,
         source: toAppImageSource(wire.source),
@@ -435,7 +436,8 @@ export function toWireMessageContent(app: AppMessageContent): WireMessageContent
         is_error: app.isError,
       };
     case 'image':
-    case 'video': {
+    case 'video':
+    case 'audio': {
       const src = app.source;
       let wireSrc: WireImageSource;
       if (src.kind === 'base64') {
