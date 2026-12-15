@@ -16,12 +16,8 @@ import type {
 } from '#/mcpCore/oauth/service';
 import type { MCPClient, MCPToolDefinition } from '#/mcpCore/types';
 import type { PathClass } from '#/os/interface/hostEnvironment';
-import type {
-  ExecutableTool,
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableToolContext } from '#/tool/toolContract';
+import { runNativeTool, type NativeToolRunResult } from '../tools/fixtures/execute-tool';
 
 export const hostPathClass: PathClass = process.platform === 'win32' ? 'win32' : 'posix';
 export const UNREACHABLE_SERVER_ORIGIN = 'https://127.0.0.1:9';
@@ -236,15 +232,11 @@ export type TestExecutableToolContext<Input> = ExecutableToolContext & {
   readonly args: Input;
 };
 
-export async function executeTool<Input>(
-  tool: ExecutableTool<Input>,
+export function executeTool<Input>(
+  tool: Parameters<typeof runNativeTool>[0],
   context: TestExecutableToolContext<Input>,
-): Promise<ExecutableToolResult> {
-  const { args, ...executionContext } = context;
-  const resolved = tool.resolveExecution(args);
-  const execution: ToolExecution = isPromiseLike(resolved) ? await resolved : resolved;
-  if (execution.isError === true) return execution;
-  return execution.execute(executionContext);
+): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, context);
 }
 
 const HTTP_ECHO = { ...ECHO, description: 'Echoes text' };
@@ -270,10 +262,4 @@ export function startAnonymousDiscoveryHttpMcpServer(opts?: {
       };
     },
   });
-}
-
-function isPromiseLike(
-  value: ToolExecution | Promise<ToolExecution>,
-): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
 }

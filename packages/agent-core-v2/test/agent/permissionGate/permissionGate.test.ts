@@ -49,7 +49,6 @@ function makeContext(
     execution: {
       description: `Approve ${toolName}`,
       approvalRule: toolName,
-      execute: () => Promise.resolve({ output: '' }),
     },
   };
 }

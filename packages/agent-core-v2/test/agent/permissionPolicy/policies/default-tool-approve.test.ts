@@ -21,7 +21,6 @@ function policyContext(toolName: string, args: unknown): PermissionPolicyContext
     execution: {
       accesses: ToolAccesses.none(),
       approvalRule: toolName,
-      execute: async () => ({ output: '' }),
     },
   };
 }

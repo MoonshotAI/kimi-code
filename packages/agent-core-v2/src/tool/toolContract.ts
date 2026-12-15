@@ -1,5 +1,5 @@
 import type { ContentPart, SystemMessage, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { ExternalToolOutput } from '@moonshot-ai/core/tool/types';
+import type { ExecutableTool as CoreExecutableTool, ExternalToolOutput } from '@moonshot-ai/core/tool/types';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -67,7 +67,6 @@ export interface ExecutableToolContext {
   readonly detach?: (text: string, brief?: string) => void;
   readonly onDetach?: (acknowledge: (reason: unknown) => { readonly content: ContentPart[]; readonly brief?: string }) => void;
   readonly onUpdate?: ((update: ToolUpdate) => void) | undefined;
-  readonly onForegroundTaskStart?: ((taskId: string) => void) | undefined;
   readonly taskId?: string;
   readonly write?: (text: string) => number | undefined;
   readonly useOutputFile?: () => ExternalToolOutput | undefined;
@@ -93,6 +92,15 @@ export type ToolExecution = RunnableToolExecution | ExecutableToolErrorResult;
 
 export interface ExecutableTool<Input = unknown> extends Tool {
   resolveExecution(input: Input): ToolExecution | Promise<ToolExecution>;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyNativeExecutableTool = CoreExecutableTool<any, any, any, any>;
+
+export type RegisteredTool = ExecutableTool | AnyNativeExecutableTool;
+
+export function isLegacyExecutableTool(tool: RegisteredTool): tool is ExecutableTool {
+  return 'resolveExecution' in tool && typeof tool.resolveExecution === 'function';
 }
 
 export type ToolSource = 'builtin' | 'user' | 'mcp';

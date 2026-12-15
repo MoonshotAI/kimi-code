@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -21,6 +21,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
+import { startNativeTool } from '../../tools/fixtures/execute-tool';
 import {
   registerTestAgentWire,
   registerTestEventDispatcher,
@@ -317,17 +318,18 @@ describe('AgentUserToolService (wire-backed)', () => {
     execSvc.register(toolA);
 
     const tool = execRegistry.resolve(toolA.name);
-    expect(tool).toBeDefined();
-    const execution = await tool!.resolveExecution({ query: 'x' });
-    if (!('execute' in execution)) throw new Error('expected a runnable execution');
+    if (tool === undefined) throw new Error('expected a registered user tool');
 
-    const resultPromise = execution.execute({
+    const handler = startNativeTool(tool, {
       turnId: 1,
       toolCallId: 'Bash_0',
+      args: { query: 'x' },
       signal: new AbortController().signal,
     });
+    await vi.waitFor(() => {
+      expect(interactions.findAll({ kind: 'user_tool', resolved: false })).toHaveLength(1);
+    });
     const parked = interactions.findAll({ kind: 'user_tool', resolved: false });
-    expect(parked).toHaveLength(1);
     expect(parked[0]!.id).toMatch(/^user_tool_/);
     expect(parked[0]!.payload).toEqual({
       turnId: 1,
@@ -336,16 +338,25 @@ describe('AgentUserToolService (wire-backed)', () => {
       args: { query: 'x' },
     });
     interactions.respond(parked[0]!.id, { output: 'done', isError: false });
-    await expect(resultPromise).resolves.toEqual({ output: 'done', isError: false });
+    const result = await handler.wait();
+    expect(result.outcome).toMatchObject({ type: 'success' });
+    expect(result.content).toEqual([{ type: 'text', text: 'done' }]);
+    expect(handler.fields()['isError']).toBe(false);
 
     const controller = new AbortController();
-    const aborted = execution.execute({
+    const aborted = startNativeTool(tool, {
       turnId: 1,
       toolCallId: 'Bash_0',
+      args: { query: 'x' },
       signal: controller.signal,
     });
+    await vi.waitFor(() => {
+      expect(interactions.findAll({ kind: 'user_tool', resolved: false })).toHaveLength(1);
+    });
     controller.abort();
-    await expect(aborted).rejects.toThrow();
+    await expect(aborted.wait()).resolves.toMatchObject({
+      outcome: { type: 'aborted' },
+    });
     const abortedRecord = interactions
       .findAll({ kind: 'user_tool' })
       .find((record) => record.id !== parked[0]!.id);

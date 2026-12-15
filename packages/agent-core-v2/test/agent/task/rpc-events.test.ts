@@ -32,7 +32,7 @@ import {
   type TestAgentInput,
 } from '../../harness';
 import { submitPromptTurn } from '../loop/stubs';
-import { executeTool } from '../../tools/fixtures/execute-tool';
+import { runNativeTool as executeTool } from '../../tools/fixtures/execute-tool';
 import {
   restoreTaskHistory,
   startAgentTaskInLoop,

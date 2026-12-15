@@ -78,6 +78,21 @@ import { McpConnectionManager, type McpServerEntry } from '#/mcpCore/connection-
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 import { registerStateServices } from '../../state/stubs';
 import { registerToolResultTruncationServices } from '../../agent/toolResultTruncation/stubs';
+import { runNativeTool } from '../../tools/fixtures/execute-tool';
+
+function runSelectTools(
+  tool: SelectToolsTool,
+  names: readonly string[],
+  context: { readonly remind?: (message: ContextMessage) => void } = {},
+) {
+  return runNativeTool(tool, {
+    turnId: 1,
+    toolCallId: 'call-1',
+    args: { names: [...names] },
+    signal: new AbortController().signal,
+    ...context,
+  });
+}
 
 function toolsOf(message: Message | undefined) {
   return message?.role === 'system' ? message.tools : undefined;
@@ -890,17 +905,11 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const execution = selectTools.resolveExecution({ names: [MCP_ALPHA] });
-    expect(execution.isError).toBeUndefined();
-    if (execution.isError === true) throw new Error('expected a runnable execution');
     const reminded: ContextMessage[] = [];
-    const result = await execution.execute({
-      turnId: 1,
-      toolCallId: 'call-1',
-      signal: new AbortController().signal,
+    const result = await runSelectTools(selectTools, [MCP_ALPHA], {
       remind: (message) => reminded.push(message),
     });
-    expect(result).toEqual({ output: `Loaded: ${MCP_ALPHA}` });
+    expect(result).toMatchObject({ output: `Loaded: ${MCP_ALPHA}` });
     expect(reminded).toHaveLength(1);
     expect(toolsOf(reminded[0])?.map((tool) => tool.name)).toEqual([MCP_ALPHA]);
     expect(reminded[0]?.origin).toEqual({ kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT });
@@ -1977,11 +1986,8 @@ describe('AgentToolSelectService.load', () => {
     registerMcp(h, new StubMcpTool(MCP_BETA));
     h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
 
-    const mixed = selectTools.resolveExecution({ names: [MCP_BETA, MCP_ALPHA, MCP_GONE] });
-    if (mixed.isError === true) throw new Error('expected a runnable execution');
-    expect(await mixed.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, [MCP_BETA, MCP_ALPHA, MCP_GONE])).toMatchObject({
       output: [
         `Loaded: ${MCP_BETA}`,
         `Already available: ${MCP_ALPHA}`,
@@ -1993,10 +1999,7 @@ describe('AgentToolSelectService.load', () => {
   it('returns an error when select_tools only receives unknown names', async () => {
     const h = createHarness();
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: [MCP_GONE] });
-    if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await unknownOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, [MCP_GONE])).toMatchObject({
       output:
         `Unknown tool: ${MCP_GONE}. ${UNKNOWN_SELECTION_REASON}` +
         'No additional tools can be loaded right now; use the tools you already have.' + NO_ALIAS_GUIDANCE,
@@ -2009,10 +2012,7 @@ describe('AgentToolSelectService.load', () => {
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     registerMcp(h, new StubMcpTool(MCP_BETA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: [MCP_GONE] });
-    if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await unknownOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, [MCP_GONE])).toMatchObject({
       output: `Unknown tool: ${MCP_GONE}. ${UNKNOWN_SELECTION_REASON}Loadable tools: ${MCP_ALPHA}, ${MCP_BETA}.${NO_ALIAS_GUIDANCE}`,
       isError: true,
     });
@@ -2030,10 +2030,7 @@ describe('AgentToolSelectService.load', () => {
     ];
     for (const name of names) registerMcp(h, new StubMcpTool(name));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: [MCP_GONE] });
-    if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await unknownOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, [MCP_GONE])).toMatchObject({
       output: `Unknown tool: ${MCP_GONE}. ${UNKNOWN_SELECTION_REASON}Select only exact names from the current announcements.${NO_ALIAS_GUIDANCE}`,
       isError: true,
     });
@@ -2042,10 +2039,7 @@ describe('AgentToolSelectService.load', () => {
   it('says so explicitly when nothing is loadable in the session', async () => {
     const h = createHarness();
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: ['some_unavailable_tool'] });
-    if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await unknownOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, ['some_unavailable_tool'])).toMatchObject({
       output:
         `Unknown tool: some_unavailable_tool. ${UNKNOWN_SELECTION_REASON}` +
         'No additional tools can be loaded right now; use the tools you already have.' + NO_ALIAS_GUIDANCE,
@@ -2134,10 +2128,7 @@ describe('AgentToolSelectService.load', () => {
     const h = createHarness();
     registerBuiltin(h, new EchoTool());
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const staticOnly = selectTools.resolveExecution({ names: ['Echo'] });
-    if (staticOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await staticOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, ['Echo'])).toMatchObject({
       output:
         '"Echo" is already available — call it directly; ' +
         'select_tools is only for names in the <tools_added> announcements.',
@@ -2148,10 +2139,7 @@ describe('AgentToolSelectService.load', () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const casingMiss = selectTools.resolveExecution({ names: ['MCP__SRV__ALPHA'] });
-    if (casingMiss.isError === true) throw new Error('expected a runnable execution');
-    expect(await casingMiss.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, ['MCP__SRV__ALPHA'])).toMatchObject({
       output: `Unknown tool: MCP__SRV__ALPHA. ${UNKNOWN_SELECTION_REASON}Did you mean: ${MCP_ALPHA}? Use an exact listed name.`,
       isError: true,
     });
@@ -2195,9 +2183,7 @@ describe('AgentToolSelectService.load', () => {
       schemas: [],
     });
     const tool = h.ix.createInstance(SelectToolsTool);
-    const execution = tool.resolveExecution({ names: [MCP_GONE] });
-    if (execution.isError === true) throw new Error('expected a runnable execution');
-    expect(await execution.execute({ turnId: 1, toolCallId: 'call', signal: new AbortController().signal })).toEqual({
+    expect(await runSelectTools(tool, [MCP_GONE])).toMatchObject({
       output: `${reason}\n"${MCP_GONE}" has already failed selection 2 times. ` +
         'Stop retrying this name until its availability changes.',
       isError: true,
@@ -2239,13 +2225,8 @@ describe('AgentToolSelectService.load', () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
 
-    const variants = selectTools.resolveExecution({
-      names: ['mcp__Ghost__tool', 'mcp__ghost__tool'],
-    });
-    if (variants.isError === true) throw new Error('expected a runnable execution');
-    const result = await variants.execute(ctx);
+    const result = await runSelectTools(selectTools, ['mcp__Ghost__tool', 'mcp__ghost__tool']);
     expect(result.output).not.toContain('has already failed selection 2 times');
     expect(result.output).toContain(`Unknown tool: mcp__Ghost__tool. ${UNKNOWN_SELECTION_REASON}Loadable tools: ${MCP_ALPHA}.${NO_ALIAS_GUIDANCE}`);
     expect(result.output).toContain(`Unknown tool: mcp__ghost__tool. ${UNKNOWN_SELECTION_REASON}Loadable tools: ${MCP_ALPHA}.${NO_ALIAS_GUIDANCE}`);
@@ -2271,9 +2252,7 @@ describe('AgentToolSelectService consecutive failures', () => {
     h.sut.load(['first_guess']);
     h.sut.load(['second_guess']);
     const tool = h.ix.createInstance(SelectToolsTool);
-    const execution = tool.resolveExecution({ names: ['DisabledTool', MCP_GONE, 'third_guess'] });
-    if (execution.isError === true) throw new Error('expected a runnable execution');
-    const result = await execution.execute({ turnId: 1, toolCallId: 'call', signal: new AbortController().signal });
+    const result = await runSelectTools(tool, ['DisabledTool', MCP_GONE, 'third_guess']);
     expect(result.isError).toBe(true);
     expect(result.output).toContain('disabled by the current tool policy');
     expect(result.output).toContain('no longer registered');

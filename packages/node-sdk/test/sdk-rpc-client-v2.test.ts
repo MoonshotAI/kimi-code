@@ -87,6 +87,7 @@ import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/rem
 
 import { McpOAuthService as McpOAuthServiceV2 } from '@moonshot-ai/agent-core-v2/mcpCore/oauth/service';
 import { TowerStore } from '@moonshot-ai/agent-core-v2/features/tower/protocol/store';
+import { prepareNativeTool, runNativeTool } from '../../agent-core-v2/test/tools/fixtures/execute-tool';
 
 import { TEST_IDENTITY } from './test-identity';
 import {
@@ -3147,11 +3148,14 @@ key = "${titleOAuthRef.key}"
           const prompt = agent.accessor.get(IAgentLoopService).getSystemPrompt();
           expect(prompt.includes('When `NotifyUser` is available')).toBe(enabled && panel);
           if (offered) {
-            expect(
-              agent.accessor
-                .get(INotifyUserTool)
-                .resolveExecution({ title: 'Checking', message: 'Checking this subtask.' }),
-            ).toMatchObject({ accesses: [], approvalRule: 'NotifyUser' });
+            await expect(
+              prepareNativeTool(agent.accessor.get(INotifyUserTool), {
+                title: 'Checking',
+                message: 'Checking this subtask.',
+              }),
+            ).resolves.toMatchObject({
+              prepared: { accesses: [], approvalRule: 'NotifyUser' },
+            });
           }
         }
         const main = lifecycle.handleOf('main')!;
@@ -3174,13 +3178,10 @@ key = "${titleOAuthRef.key}"
             originalTools,
           );
           if (enabled && panel) {
-            const execution = currentMain.accessor
-              .get(INotifyUserTool)
-              .resolveExecution({ title: 'Working', message: 'Still working.' });
-            if (!('execute' in execution)) throw new Error('Expected executable notification');
-            expect(
-              await execution.execute({ signal: new AbortController().signal } as never),
-            ).toEqual({
+            const result = await runNativeTool(currentMain.accessor.get(INotifyUserTool), {
+              args: { title: 'Working', message: 'Still working.' },
+            });
+            expect(result).toMatchObject({
               isError: false,
               output: nextEnabled
                 ? 'Update shown to the user.'

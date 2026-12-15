@@ -27,7 +27,12 @@ import {
 } from './stubs';
 import { agentService, homeDirServices, hostEnvironmentServices, openTestAgent, taskServices } from '../../harness';
 import { hostPathClass } from '../../mcpCore/stubs';
-import { executeTool, type TestExecutableToolContext } from '../../tools/fixtures/execute-tool';
+import {
+  executeTool,
+  runNativeTool,
+  toolResultText,
+  type TestExecutableToolContext,
+} from '../../tools/fixtures/execute-tool';
 
 interface TaskServiceFixture {
   readonly channel: TaskChannel;
@@ -138,8 +143,8 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
       const acquire = vi.spyOn(environment, 'acquire').mockImplementation(() => { throw new Error('remote disconnected'); });
       const read = remoteCtx.get(IReadTool);
       const result = await executeTool(read, toolContext('read_local_fallback', { path: snapshot.outputPath! }));
-      expect(result.isError ?? false).toBe(false);
-      expect(outputString(result)).toContain('retained local output');
+      expect(result.outcome.type).toBe('success');
+      expect(toolResultText(result)).toContain('retained local output');
       expect(acquire).not.toHaveBeenCalled();
       acquire.mockRestore();
       const current = remoteCtx.get(ISessionContext).sessionDir;
@@ -154,8 +159,9 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
         await host.writeText(path, 'host secret');
         remoteFiles.set(path, 'remote counterpart');
         const other = await executeTool(read, toolContext('read_not_local', { path }));
-        expect(outputString(other)).toContain('remote counterpart');
-        expect(outputString(other)).not.toContain('host secret');
+        expect(other.outcome.type).toBe('success');
+        expect(toolResultText(other)).toContain('remote counterpart');
+        expect(toolResultText(other)).not.toContain('host secret');
       }
     } finally {
       await remoteCtx.dispose();
@@ -242,7 +248,7 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
 
     const freshFixture = createTaskService(sessionDir);
     const fresh = restoredTaskService(freshFixture.channel, [info]);
-    const result = await executeTool(
+    const result = await runNativeTool(
       new TaskOutputTool(freshFixture.channel.toolExecutor, fresh.history, freshFixture.channel.outputs),
       toolContext('task_output_restored', { task_id: taskId }),
     );

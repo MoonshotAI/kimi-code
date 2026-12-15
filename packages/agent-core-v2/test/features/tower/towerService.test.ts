@@ -81,7 +81,7 @@ import { ToolAccesses } from '#/tool/toolContract';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
 import { stubToolExecutorEvents, vetoOf, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
-import { executeTool } from '../../tools/fixtures/execute-tool';
+import { runNativeTool as executeTool } from '../../tools/fixtures/execute-tool';
 import { stubFlag } from '../../app/flag/stubs';
 import { stubLog } from '../../_base/log/stubs';
 import {
@@ -163,7 +163,7 @@ function hookContext(toolCalls: ToolCall[]): ResolvedToolExecutionHookContext {
     toolCall: toolCalls[0]!,
     toolCalls,
     args: {},
-    execution: { approvalRule: toolCalls[0]!.name, execute: async () => ({ output: '' }) },
+    execution: { approvalRule: toolCalls[0]!.name },
   };
 }
 
@@ -178,7 +178,6 @@ function writeHookContext(toolName: string, paths: readonly string[]): ResolvedT
     execution: {
       approvalRule: toolName,
       accesses: paths.flatMap((path) => ToolAccesses.writeFile(path)),
-      execute: async () => ({ output: '' }),
     },
   };
 }
@@ -1194,7 +1193,7 @@ describe('AgentTowerService', () => {
       toolCall: call,
       toolCalls: [call],
       args,
-      execution: { approvalRule: toolName, execute: async () => ({ output: '' }) },
+      execution: { approvalRule: toolName },
     };
   }
 
@@ -3070,7 +3069,7 @@ describe('AgentTowerService', () => {
             args: { report: 'completed after publish failure' },
             signal,
           }),
-        ).rejects.toThrow('forced publish failure');
+        ).resolves.toMatchObject({ isError: true, output: expect.stringContaining('forced publish failure') });
         const store = new TowerStore(repo);
         expect((await store.load()).missions[0]?.status).toBe('completed');
         expect((await store.readInbox('tower', 20)).filter((item) => item.action === 'complete')).toHaveLength(1);
@@ -4375,7 +4374,7 @@ describe('AgentTowerService', () => {
         toolCall: call,
         toolCalls: [call],
         args,
-        execution: { approvalRule: 'Agent', execute: async () => ({ output: '' }) },
+        execution: { approvalRule: 'Agent' },
       };
     }
 
@@ -4527,7 +4526,7 @@ describe('AgentTowerService', () => {
         toolCall: call,
         toolCalls: [call],
         args: cwd === undefined ? { command } : { command, cwd },
-        execution: { approvalRule: 'Bash', execute: async () => ({ output: '' }) },
+        execution: { approvalRule: 'Bash' },
       };
     }
 

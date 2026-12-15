@@ -16,6 +16,14 @@ import {
   normalizeLegacyResult,
   type LegacyAfterContext,
 } from './legacyHooks';
+import {
+  hasSettledToolResult,
+  isLegacyToolPreparation,
+  isSyntheticToolResult,
+  nativeToolDurationMs,
+  openFieldsFromLegacyResult,
+  writeSettledOpenFields,
+} from './toolPrepared';
 import { IAgentToolResultPipelineService, type AgentToolResultReplacement } from './toolResultPipeline';
 
 export class AgentToolResultPipelineService extends Service implements IAgentToolResultPipelineService {
@@ -24,7 +32,7 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
   private readonly replacements = new Set<AgentToolResultReplacement>();
 
   constructor(
-    @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
+    @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
     @IAgentToolSelectService private readonly toolSelect: IAgentToolSelectService,
     @IAgentToolDedupeService private readonly toolDedupe: IAgentToolDedupeService,
@@ -55,8 +63,10 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
       const text = this.toolSelect.describeMissingTool?.(context.call.name);
       if (text !== undefined) current = legacyRejectedResult(context, text);
     }
+    const snapshot = this.toolExecutor.handler(context.taskId)?.snapshot();
+    const hasResult = hasSettledToolResult(snapshot, current);
     const working: LegacyAfterContext = { ...context, result: current };
-    let result: ExecutableToolResult = legacyResultOf(working);
+    let result: ExecutableToolResult = legacyResultOf(working, hasResult);
     result = await this.toolDedupe.settleResult?.(
       context.call.id,
       context.call.name,
@@ -65,12 +75,12 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
       context.context.trace,
     ) ?? result;
     const replacedOutput = await this.externalHooks.rewriteToolOutput?.(
-      legacyDidExecuteContext(working, result),
+      legacyDidExecuteContext(working, result, isSyntheticToolResult(snapshot, current)),
       context.context.steerSignal,
     );
     if (replacedOutput !== undefined) result = { ...result, output: replacedOutput };
 
-    if (context.prepared?.hasResult === true || replacedOutput !== undefined) {
+    if (hasResult || replacedOutput !== undefined) {
       result = await this.truncation.truncateForModel({
         toolName: context.call.name,
         toolCallId: context.call.id,
@@ -79,13 +89,18 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
       result = normalizeLegacyResult(result);
     }
 
-    if (context.prepared !== undefined) {
+    if (isLegacyToolPreparation(context.prepared)) {
       context.prepared.note = result.note;
       context.prepared.isError = result.isError;
       context.prepared.spill = result.spill;
       context.prepared.spillExempt = result.spillExempt;
       context.prepared.truncated = result.truncated;
+      return this.applyReplacements(context, legacyResultToToolResult(working, result));
     }
-    return this.applyReplacements(context, legacyResultToToolResult(working, result));
+
+    writeSettledOpenFields(context, openFieldsFromLegacyResult(result));
+    const settled = this.applyReplacements(context, legacyResultToToolResult(working, result));
+    const durationMs = nativeToolDurationMs(snapshot, settled);
+    return durationMs === undefined ? settled : { ...settled, durationMs };
   }
 }

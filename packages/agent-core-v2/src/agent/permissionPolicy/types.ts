@@ -2,9 +2,9 @@ import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+import type { AgentToolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import type {
   ExecutableToolResult,
-  RunnableToolExecution,
   ToolExecutionOrigin,
 } from '#/tool/toolContract';
 
@@ -43,7 +43,7 @@ export interface PermissionPolicyContext {
   readonly trace?: LLMRequestTrace;
   readonly toolCall: ToolCall;
   readonly args: unknown;
-  readonly execution: RunnableToolExecution;
+  readonly execution: AgentToolExecutionMetadata;
 }
 
 export type ToolAuthorizationDecision =

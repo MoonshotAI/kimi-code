@@ -5,10 +5,10 @@ import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
-import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
+import { mcpResultToExecutableOutput, mcpResultToToolReturn } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
 import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
 import { IAgentScopeContext } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
-import { IAgentToolExecutorService } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentCoreTool } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultPipelineService } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolResultPipeline';
 import {
   legacyDidExecuteContext,
@@ -27,7 +27,7 @@ import { IAgentReminderService } from '@moonshot-ai/agent-core-v2/features/remin
 import type { ContextInjectionContext } from '@moonshot-ai/agent-core-v2/features/reminder/types';
 import { MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
-import type { ExecutableTool, ExecutableToolResult } from '@moonshot-ai/agent-core-v2/tool/toolContract';
+import type { ExecutableToolResult } from '@moonshot-ai/agent-core-v2/tool/toolContract';
 
 import {
   ISessionHostBrowserService,
@@ -216,19 +216,26 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     return rejectToolExecution(context, await this.toolOutput(host, refusal, context.signal));
   }
 
-  private createTool(host: IHostBrowser): ExecutableTool {
+  private createTool(host: IHostBrowser): AgentCoreTool {
     const { name, description, parameters } = host.tool;
     return {
       name,
       description,
       parameters,
-      resolveExecution: (args) => ({
-        approvalRule: name,
-        execute: async (context) => {
-          const result = await withDeadline(this.toolTimeoutMs(), context.signal, (signal) => host.run(this.browserRequest(args, context.turnId, signal)));
-          return this.toolOutput(host, result, context.signal);
-        },
+      prepare: () => ({
+        type: 'execute',
+        prepared: { approvalRule: name },
       }),
+      execute: async (ctx) => {
+        const { args, signal } = ctx;
+        const result = await withDeadline(this.toolTimeoutMs(), signal, (deadlineSignal) => host.run(this.browserRequest(args, ctx.context.turnId, deadlineSignal)));
+        return mcpResultToToolReturn(ctx, result, name, {
+          signal,
+          attachmentStore: this.attachmentStore,
+          telemetry: this.telemetry,
+          providerType: this.loop.getModelProviderType(),
+        });
+      },
     };
   }
 }

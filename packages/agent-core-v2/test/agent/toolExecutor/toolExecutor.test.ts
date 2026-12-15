@@ -61,6 +61,14 @@ import {
 } from '#/agent/toolExecutor/legacyHooks';
 import { ToolScheduler } from '#/agent/toolExecutor/toolScheduler';
 import {
+  hasSettledToolResult,
+  settledToolIsError,
+  settledToolNote,
+  settledToolOpenFields,
+  telemetryToolDurationMs,
+  toolExecutionMetadata,
+} from '#/agent/toolExecutor/toolPrepared';
+import {
   LegacyExecutableToolAdapter,
   ToolExecutor as HandlerToolExecutor,
   isToolDetachAck,
@@ -2504,14 +2512,10 @@ async function execute(
       const final = await handler.wait();
       const snapshot = handler.snapshot();
       const prepared = snapshot.prepared;
-      const { output, note } = splitSettledToolContent(final, prepared?.note);
-      const openFields = prepared?.hasResult === true
-        ? {
-            ...(prepared.spill === undefined ? {} : { spill: prepared.spill }),
-            ...(prepared.spillExempt === undefined ? {} : { spillExempt: prepared.spillExempt }),
-            ...(prepared.truncated === undefined ? {} : { truncated: prepared.truncated }),
-          }
-        : {};
+      const hasResult = hasSettledToolResult(snapshot, final);
+      const { output, note } = splitSettledToolContent(final, hasResult ? settledToolNote(snapshot) : undefined);
+      const { note: _openNote, brief: _openBrief, isError: _openIsError, ...openFields } = settledToolOpenFields(snapshot, final);
+      const execution = prepared === undefined ? undefined : toolExecutionMetadata(prepared, call.name);
       const result: ToolResult = {
         ...openFields,
         ...(note === undefined ? {} : { note }),
@@ -2520,12 +2524,12 @@ async function execute(
             ? final.content.map((part) => part.type === 'text' ? part.text : '').join('')
             : final.content
           : output,
-        isError: final.outcome.type === 'success' ? prepared?.isError : true,
-        description: prepared?.kind === 'execute' ? prepared.description : undefined,
-        display: prepared?.kind === 'execute' ? prepared.display : undefined,
-        approvalRule: prepared?.kind === 'execute' ? prepared.approvalRule : undefined,
+        isError: final.outcome.type === 'success' ? settledToolIsError(snapshot) : true,
+        description: execution?.description,
+        display: execution?.display,
+        approvalRule: execution?.approvalRule,
       };
-      durations.push(legacyToolDurationMs(snapshot));
+      durations.push(telemetryToolDurationMs(snapshot));
       events.push({ type: 'tool.result', toolCallId: call.id, result });
       return result;
     } finally {

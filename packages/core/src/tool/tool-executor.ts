@@ -618,6 +618,8 @@ class CallControl<TContext> {
   }
 
   update(fields: object): void {
+    const entries = Object.entries(fields);
+    if (entries.every(([key, value]) => Object.is(this.structured[key], value))) return;
     this.change(() => {
       Object.assign(this.structured, fields);
     });

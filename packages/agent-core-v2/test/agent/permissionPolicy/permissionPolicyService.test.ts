@@ -1587,7 +1587,6 @@ function policyContext(input: PolicyContextInput): PermissionPolicyContext {
         subject === undefined
           ? undefined
           : (ruleArgs) => matchesRuleSubject(input.toolName, ruleArgs, subject),
-      execute: async () => ({ output: '' }),
     },
   };
 }

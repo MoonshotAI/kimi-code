@@ -1,7 +1,25 @@
 import { open, stat, type FileHandle } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import type {
+  ToolExecuteContext,
+  ToolPrepareContext,
+  ToolPreparation,
+  ToolReturn,
+  ToolStoppingContext,
+} from '@moonshot-ai/core/tool/types';
+import {
+  type AgentToolContext,
+  type AgentToolFields,
+  IAgentToolExecutorService,
+} from '#/agent/toolExecutor/toolExecutor';
+import {
+  stopPreparedTool,
+  failedToolReturn,
+  timedToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IConfigService } from '#/app/config/config';
@@ -16,14 +34,8 @@ import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
-import {
-  type ToolOutputAccumulatorResult,
-  ToolOutputAccumulator,
-} from '#/tool/output-accumulator';
+import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { renderPrompt } from '#/_base/utils/render-prompt';
@@ -63,7 +75,12 @@ const TIMEOUT_KILLS = 'Set `timeout` for possibly long-running commands. A comma
 
 interface BashStopContext {
   readonly reason: unknown;
-  readonly abandon: (result?: ExecutableToolResult) => void;
+  readonly abandon: (result?: ToolReturn) => void;
+}
+
+export interface BashPrepared extends AgentToolPrepared {
+  readonly expectedGeneration: string | undefined;
+  stop: (context: BashStopContext) => void;
 }
 
 function timeoutCapS(isBackground: boolean): number {
@@ -130,31 +147,35 @@ export class BashTool implements IBashTool {
     });
   }
 
-  resolveExecution(args: BashInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<BashInput>): ToolPreparation<BashPrepared> {
     const expectedGeneration = this.reviewedGeneration();
     const preview = args.command.length > 50 ? `${args.command.slice(0, 50)}…` : args.command;
-    let stop = ({ abandon }: BashStopContext): void => {
-      abandon({ isError: true, output: 'Aborted before command started' });
-    };
     return {
-      description: args.run_in_background
-        ? `Starting background: ${preview}`
-        : `Running: ${preview}`,
-      concurrencySafe: this.isConcurrencySafe(args.command),
-      display: {
-        kind: 'command',
-        command: args.command,
-        cwd: this.executionCwd(args),
-        description: args.description,
-        language: 'bash',
+      type: 'execute',
+      prepared: {
+        expectedGeneration,
+        description: args.run_in_background
+          ? `Starting background: ${preview}`
+          : `Running: ${preview}`,
+        concurrencySafe: this.isConcurrencySafe(args.command),
+        display: {
+          kind: 'command',
+          command: args.command,
+          cwd: this.executionCwd(args),
+          description: args.description,
+          language: 'bash',
+        },
+        approvalRule: literalRulePattern(this.name, args.command),
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
+        stop: ({ abandon }) => {
+          abandon(failedToolReturn('Aborted before command started'));
+        },
       },
-      approvalRule: literalRulePattern(this.name, args.command),
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
-      stopping: (context) => stop?.(context),
-      execute: (ctx) => this.execution(args, ctx, expectedGeneration, (next) => {
-        stop = next;
-      }),
     };
+  }
+
+  stopping(context: ToolStoppingContext<AgentToolFields, BashPrepared>): void {
+    stopPreparedTool(context);
   }
 
   private isConcurrencySafe(command: string): boolean {
@@ -213,22 +234,21 @@ export class BashTool implements IBashTool {
     });
   }
 
-  private async execution(
-    args: BashInput,
-    ctx: ExecutableToolContext,
-    expectedGeneration: string | undefined,
-    setStop: (stop: (context: BashStopContext) => void) => void,
-  ): Promise<ExecutableToolResult> {
-    const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, set, detach, onDetach, useOutputFile } = ctx;
+  async execute(
+    ctx: ToolExecuteContext<BashInput, AgentToolContext, AgentToolFields, BashPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, call, signal, taskId, prepared } = ctx;
+    const toolCallId = call.id;
+    const { expectedGeneration } = prepared;
     const validationError = this.validateRunRequest(args, signal);
-    if (validationError !== undefined) return validationError;
+    if (validationError !== undefined) return timedToolReturn(ctx, validationError);
 
     const startsInBackground = args.run_in_background === true;
     const foregroundTimeoutMs = normalizeTimeoutMs(args.timeout, false);
     const lease = await acquireOrWhenReady(this.environment, ['process']);
     if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
       lease.dispose();
-      return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
+      return timedToolReturn(ctx, failedToolReturn('Environment changed before execution. Retry the tool call.'));
     }
     const view = new EnvironmentWorkspaceView(lease.environment, this.workspaceCtx);
     const command = view.host.osKind === 'Windows' ? rewriteWindowsNullRedirect(args.command) : args.command;
@@ -240,14 +260,14 @@ export class BashTool implements IBashTool {
           ? this.detachTimeoutMs()
           : normalizeTimeoutMs(args.timeout, true)
       : foregroundTimeoutMs;
-    const candidateOutputFile = useOutputFile === undefined || this.taskOutputs.openExternalFile === undefined
+    const candidateOutputFile = this.taskOutputs.openExternalFile === undefined
       ? undefined
       : this.taskOutputs.taskOutputPhysicalPath(taskId);
     const builder = new ToolOutputAccumulator();
     let stopWhileStarting: BashStopContext | undefined;
-    setStop((context) => {
+    prepared.stop = (context) => {
       stopWhileStarting = context;
-    });
+    };
     let proc: IHostProcess;
     try {
       proc = lease.track(
@@ -256,15 +276,12 @@ export class BashTool implements IBashTool {
       );
     } catch (error) {
       lease.dispose();
-      return {
-        isError: true,
-        output: error instanceof Error ? error.message : String(error),
-      };
+      return timedToolReturn(ctx, failedToolReturn(error instanceof Error ? error.message : String(error)));
     }
     closeProcessStdin(proc);
 
     const outputFile = proc.outputFile;
-    const directOutput = outputFile !== undefined ? useOutputFile?.() : undefined;
+    const directOutput = outputFile !== undefined ? ctx.useOutputFile() : undefined;
     let detached = startsInBackground;
     let timedOut = false;
     let stopReason: string | undefined;
@@ -312,7 +329,7 @@ export class BashTool implements IBashTool {
       }
     };
     const setFields = (status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed', exitCode: number | null): void => {
-      set?.({
+      ctx.set({
         task: {
           kind: 'process',
           description,
@@ -340,7 +357,7 @@ export class BashTool implements IBashTool {
             title: 'Command timed out and moved to background',
             brief: `Backgrounded ${taskId} after timeout`,
           }, builder, 'foreground_detached');
-          detach?.(started.output, started.brief);
+          ctx.detach(started.output, { content: textToolContent(started.output), brief: started.brief });
           armTimeout(this.detachTimeoutMs());
           return;
         }
@@ -359,10 +376,13 @@ export class BashTool implements IBashTool {
       detached = true;
       unfollow?.();
       detachScenario = scenario === 'background_started' ? 'foreground_detached_by_user' : scenario;
-      detach?.(output, brief);
+      ctx.detach(output, {
+        content: textToolContent(output),
+        ...(brief === undefined ? {} : { brief }),
+      });
       if (scenario !== 'background_started') armTimeout(this.detachTimeoutMs());
     };
-    onDetach?.(() => {
+    ctx.onDetach(() => {
       if (!detached) armTimeout(this.detachTimeoutMs());
       detached = true;
       unfollow?.();
@@ -378,7 +398,7 @@ export class BashTool implements IBashTool {
         detachScenario,
       );
       return {
-        content: [{ type: 'text', text: started.output }],
+        content: textToolContent(started.output),
         brief: started.brief,
       };
     });
@@ -396,10 +416,9 @@ export class BashTool implements IBashTool {
       }, graceMs);
       forceHandle.unref?.();
     };
-    setStop(stop);
+    prepared.stop = stop;
     if (stopWhileStarting !== undefined) stop(stopWhileStarting);
 
-    if (!startsInBackground) onForegroundTaskStart?.(taskId);
     setFields('running', null);
     armTimeout(startsInBackground ? timeoutMs : foregroundTimeoutMs);
     try {
@@ -412,7 +431,9 @@ export class BashTool implements IBashTool {
       }
       let status: 'completed' | 'failed' | 'timed_out' | 'killed';
       try {
-        const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => write?.(text));
+        const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => {
+          ctx.write(text);
+        });
         status = timedOut ? 'timed_out' : outcome.exitCode === 0 ? 'completed' : 'failed';
       } catch (error) {
         status = timedOut ? 'timed_out' : signal.aborted ? 'killed' : 'failed';
@@ -431,7 +452,8 @@ export class BashTool implements IBashTool {
         ? 0
         : await hydrateBuilderFromFile(outputFile, resultBuilder);
       setFields(status, proc.exitCode);
-      return await this.completionResult(
+      const result = await this.completionResult(
+        ctx,
         taskId,
         proc,
         resultBuilder,
@@ -443,6 +465,7 @@ export class BashTool implements IBashTool {
         },
         Math.max(resultBuilder.totalChars, fileSizeBytes),
       );
+      return timedToolReturn(ctx, result);
     } finally {
       unfollow?.();
       if (sizeHandle !== undefined) clearInterval(sizeHandle);
@@ -452,6 +475,7 @@ export class BashTool implements IBashTool {
   }
 
   private async completionResult(
+    ctx: ToolExecuteContext<BashInput, AgentToolContext, AgentToolFields, BashPrepared>,
     taskId: string,
     proc: IHostProcess,
     builder: ToolOutputAccumulator,
@@ -462,40 +486,55 @@ export class BashTool implements IBashTool {
       readonly exitCode: number | null;
     },
     totalChars = builder.totalChars,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<ToolReturn> {
     const exitCode = current.exitCode;
-    let result: ToolOutputAccumulatorResult;
+    const result = this.buildCompletionReturn(ctx, builder, foregroundTimeoutMs, current, exitCode);
+    return this.addOutputReference(ctx, taskId, result, totalChars);
+  }
+
+  private buildCompletionReturn(
+    ctx: ToolExecuteContext<BashInput, AgentToolContext, AgentToolFields, BashPrepared>,
+    builder: ToolOutputAccumulator,
+    foregroundTimeoutMs: number,
+    current: {
+      readonly status: 'completed' | 'failed' | 'timed_out' | 'killed';
+      readonly stopReason?: string;
+    },
+    exitCode: number | null,
+  ): ToolReturn {
     if (current.status === 'timed_out') {
       const timeoutLabel = formatTimeoutLabel(foregroundTimeoutMs);
-      result = builder.error(`Command killed by timeout (${timeoutLabel})`, {
+      return builder.toErrorToolReturn(ctx, `Command killed by timeout (${timeoutLabel})`, {
         brief: `Killed by timeout (${timeoutLabel})`,
       });
-    } else if (
+    }
+    if (
       current.status === 'killed' &&
       current.stopReason === userCancellationReason().message
     ) {
-      result = builder.error('Interrupted by user', { brief: 'Interrupted by user' });
-    } else if (
+      return builder.toErrorToolReturn(ctx, 'Interrupted by user', { brief: 'Interrupted by user' });
+    }
+    if (
       (current.status === 'failed' || current.status === 'killed') &&
       current.stopReason !== undefined
     ) {
-      result = builder.error(current.stopReason, { brief: current.stopReason });
-    } else if (exitCode === 0) {
-      result = builder.ok('Command executed successfully.');
-    } else {
-      if (builder.nChars === 0) builder.write(`Process exited with code ${String(exitCode)}`);
-      result = builder.error(`Command failed with exit code: ${String(exitCode)}.`, {
-        brief: `Failed with exit code: ${String(exitCode)}`,
-      });
+      return builder.toErrorToolReturn(ctx, current.stopReason, { brief: current.stopReason });
     }
-    return this.addOutputReference(taskId, result, totalChars);
+    if (exitCode === 0) {
+      return builder.toToolReturn(ctx, 'Command executed successfully.');
+    }
+    if (builder.nChars === 0) builder.write(`Process exited with code ${String(exitCode)}`);
+    return builder.toErrorToolReturn(ctx, `Command failed with exit code: ${String(exitCode)}.`, {
+      brief: `Failed with exit code: ${String(exitCode)}`,
+    });
   }
 
   private async addOutputReference(
+    ctx: ToolExecuteContext<BashInput, AgentToolContext, AgentToolFields, BashPrepared>,
     taskId: string,
-    result: ToolOutputAccumulatorResult,
+    result: ToolReturn,
     totalChars: number,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<ToolReturn> {
     if (totalChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) return result;
     const output = await this.taskOutputs.readTaskOutputSnapshot(taskId, 0);
     if (output === undefined || output.outputPath.length === 0) return result;
@@ -504,36 +543,31 @@ export class BashTool implements IBashTool {
       ? `\nnext_step: Use TaskOutput(task_id="${taskId}") to query the task output.`
       : '';
     const taskInfo = `task_id: ${taskId}\noutput_size_bytes: ${String(output.outputSizeBytes)}${taskOutputHint}`;
-    const existingSuffix = result.spill?.suffix;
-    return {
-      ...result,
+    const existingSuffix = ctx.fields().spill?.suffix;
+    ctx.set({
       spill: {
         outputPath: output.outputPath,
         totalChars,
         suffix: existingSuffix !== undefined ? `${existingSuffix}\n${taskInfo}` : taskInfo,
       },
-    };
+    });
+    return result;
   }
 
   private validateRunRequest(
     args: BashInput,
     signal: AbortSignal,
-  ): ExecutableToolResult | undefined {
-    if (signal.aborted) return { isError: true, output: 'Aborted before command started' };
-    if (args.command.length === 0) return { isError: true, output: 'Command cannot be empty.' };
+  ): ToolReturn | undefined {
+    if (signal.aborted) return failedToolReturn('Aborted before command started');
+    if (args.command.length === 0) return failedToolReturn('Command cannot be empty.');
     if (args.run_in_background !== true) return undefined;
     if (!this.allowBackground()) {
-      return {
-        isError: true,
-        output:
-          'Background execution is not available for this agent because TaskOutput and TaskStop are not enabled.',
-      };
+      return failedToolReturn(
+        'Background execution is not available for this agent because TaskOutput and TaskStop are not enabled.',
+      );
     }
     if (!args.description?.trim()) {
-      return {
-        isError: true,
-        output: 'description is required when run_in_background is true.',
-      };
+      return failedToolReturn('description is required when run_in_background is true.');
     }
     return undefined;
   }
@@ -545,7 +579,7 @@ export class BashTool implements IBashTool {
     labels: { title: string; brief: string },
     builder = new ToolOutputAccumulator(),
     scenario: 'background_started' | 'foreground_detached' | 'foreground_detached_by_user' = 'background_started',
-  ): ExecutableToolResult & { readonly output: string; readonly brief: string } {
+  ): { readonly output: string; readonly brief: string } {
     const status = 'running';
     const detachedByUser = scenario === 'foreground_detached_by_user' ? 'detached_by_user: true\n' : '';
     const metadata =
@@ -571,18 +605,13 @@ export class BashTool implements IBashTool {
         `before this task moved to the background; only the first ${String(foregroundOutput.length)} are shown. ` +
         `The task is still running and its output keeps growing — ${fullOutputHint}.]`;
     }
-    const result: ExecutableToolResult & {
-      readonly brief: string;
-      readonly output: string;
-    } = {
-      isError: false,
+    return {
       output:
         foregroundOutput.length === 0
           ? metadata
           : `${metadata}\n\nforeground_output:\n${foregroundOutput}${truncationNotice}`,
       brief: labels.brief,
     };
-    return result;
   }
 
   private nextStepLines(
