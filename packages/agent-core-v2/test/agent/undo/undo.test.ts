@@ -1,4 +1,7 @@
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { httpError, say, type StepFactory } from '@moonshot-ai/testkit/model';
 import { appendContext, compactContext } from '../contextMemory/stubs';
 
 import { type IDisposable } from '#/_base/di/lifecycle';
@@ -13,23 +16,26 @@ import {
   changeNotifierSnapshotKey,
 } from '#/agent/changeNotifier/changeNotifierOps';
 import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
-import { isUndoAnchorTurnPrompt } from '#/agent/undo/turnUndo';
+import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { turnKey, type TurnPrompt } from '#/agent/loop/turnOps';
+import { turnKey, TurnPrompt } from '#/agent/loop/turnOps';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { planKey } from '#/features/plan/planOps';
 import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { installControlledTask, startControlledTaskInLoop } from '../task/stubs';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { ContextUndone } from '#/agent/undo/undoService';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes } from '#/errors';
-import { APIRequestTooLargeError, APIStatusError } from '#/llm-adapter/contract/errors';
+import { APIRequestTooLargeError, APIStatusError } from '#/features/providerCatalog/catalog/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { IAgentTodoService } from '#/features/todo/todoService';
@@ -40,13 +46,15 @@ import type { WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 
 import {
+  InMemoryWireRecordPersistence,
   createTestAgent,
   execEnvServices,
+  openTestAgent,
+  sessionService,
   telemetryServices,
-  InMemoryWireRecordPersistence,
-  requesterFromGenerateFn,
-  type TestAgentOptions,
+  useTestkitModel,
   type TestAgentContext,
+  type TestAgentOptions,
 } from '../../harness';
 import { submitPromptTurn } from '../loop/stubs';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
@@ -56,6 +64,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 describe('AgentConversationUndoService', () => {
   let ctx: TestAgentContext;
   let records: TelemetryRecord[];
+  const model = useTestkitModel();
 
   afterEach(async () => {
     try {
@@ -67,8 +76,8 @@ describe('AgentConversationUndoService', () => {
 
   async function setup(options: TestAgentOptions = {}, beforeStart?: (ctx: TestAgentContext) => void) {
     records = [];
-    ctx = createTestAgent(
-      options,
+    ctx = await openTestAgent(
+      { ...options, model: model() },
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
     );
@@ -180,10 +189,11 @@ describe('AgentConversationUndoService', () => {
       await canFinish;
       await next();
     });
-    ctx.mockNextResponse({ type: 'text', text: 'system result' });
+    model().script(say('system result'));
     const turn = submitPromptTurn(loop, {
-      message: { role: 'user', content: [{ type: 'text', text: 'system work' }] },
-      meta: { origin: { kind: 'system_trigger', name: 'test' } as PromptOrigin },
+      role: 'user',
+      content: [{ type: 'text', text: 'system work' }],
+      attributes: { origin: { kind: 'system_trigger', name: 'test' } as PromptOrigin },
     }).turn;
     await didStart;
     const history = ctx.context.history();
@@ -212,6 +222,7 @@ describe('AgentConversationUndoService', () => {
       promise: new Promise<never>(() => {}),
       trigger: 'manual',
       tokenCount: 2,
+      startedAt: Date.now(),
     });
 
     try {
@@ -326,7 +337,6 @@ describe('AgentConversationUndoService', () => {
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
     );
-    ctx.get(IAgentLoopService);
     await ctx.restorePersisted();
     expect(
       ctx.context.history().map((m) => m.content.map((p) => (p.type === 'text' ? p.text : '')).join('')),
@@ -454,52 +464,50 @@ describe('AgentConversationUndoService', () => {
   it.each(['degraded', 'stripped'] as const)(
     'restores visible media after undoing the turn that triggered %s recovery',
     async (mode) => {
+      const inlineImageUrl = (label: string): string =>
+        `data:image/png;base64,${Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          Buffer.from(label),
+        ]).toString('base64')}`;
       const imageCounts: number[] = [];
-      await setup({
-        generate: requesterFromGenerateFn(async (_provider, _system, _tools, history) => {
-          const images = history
-            .flatMap((message) => message.content)
-            .filter((part) => part.type === 'image_url');
-          imageCounts.push(images.length);
-          if (mode === 'degraded' && images.length > 3) {
-            throw new APIRequestTooLargeError(413, 'Request Entity Too Large');
-          }
-          if (
-            mode === 'stripped' &&
-            images.some((part) => part.imageUrl.url.endsWith('/1-0.png'))
-          ) {
-            throw new APIStatusError(400, 'unsupported image format', false);
-          }
-          return {
-            id: 'media-response',
-            message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
-            usage: { inputOther: 1, output: 1, inputCacheRead: 0, inputCacheCreation: 0 },
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-          };
-        }),
-      });
+      await setup();
+      const isUnsupportedImage = (url: string): boolean =>
+        url === inlineImageUrl('1-0.png') ||
+        model().uploads().some((upload) => url === `ms://${upload.id}` && upload.filename === '1-0.png');
+      const replyByImages: StepFactory = (request) => {
+        const images = request.view.messages
+          .flatMap((message) => message.parts)
+          .filter((part) => part.type === 'image');
+        imageCounts.push(images.length);
+        if (mode === 'degraded' && images.length > 3) {
+          return httpError(413, { message: 'Request Entity Too Large' });
+        }
+        if (mode === 'stripped' && images.some((part) => isUnsupportedImage(part.url))) {
+          return httpError(400, { message: 'unsupported image format' });
+        }
+        return say('ok');
+      };
+      model().script(replyByImages, replyByImages, replyByImages, replyByImages);
       ctx.configure({
         modelCapabilities: {
           image_in: true, video_in: false, audio_in: false,
-          thinking: false, tool_use: true, max_context_tokens: 128_000,
+          thinking: false, tool_use: true, maxContextSize: 128_000,
         },
       });
       const runTurn = async (count: number) => {
         const { turn } = submitPromptTurn(ctx.get(IAgentLoopService), {
-          message: {
-            role: 'user',
-            content: [
-              { type: 'text', text: 'describe the images' },
-              ...Array.from({ length: count }, (_, index) => ({
+          role: 'user',
+          content: [
+            { type: 'text', text: 'describe the images' },
+            ...Array.from({ length: count }, (_, index) => {
+              const name = `${imageCounts.length}-${index}.png`;
+              return {
                 type: 'image_url' as const,
-                imageUrl: {
-                  url: `https://example.test/${imageCounts.length}-${index}.png`,
-                },
-              })),
-            ],
-          },
-          meta: { origin: { kind: 'user' } },
+                imageUrl: { url: inlineImageUrl(name), name },
+              };
+            }),
+          ],
+          attributes: { origin: { kind: 'user' } },
         });
         await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
         return turn.id;
@@ -508,10 +516,12 @@ describe('AgentConversationUndoService', () => {
       const originalCount = mode === 'degraded' ? 3 : 1;
       const recoveredCount = mode === 'degraded' ? 2 : 0;
       expect(await runTurn(originalCount)).toBe(0);
+      model().expectCacheBreak('media recovery replaces the images an earlier turn sent', { at: 'history' });
       expect(await runTurn(1)).toBe(1);
       expect(imageCounts).toEqual([originalCount, originalCount + 1, recoveredCount]);
       expect(ctx.context.historyRevision()).toBe(revision);
 
+      model().expectCacheBreak('undo rewrites the history', { at: 'history' });
       await ctx.get(IAgentConversationUndoService).undo(1);
       expect(await runTurn(0)).toBe(2);
 
@@ -528,10 +538,11 @@ describe('AgentConversationUndoService', () => {
       target: TestAgentContext,
       text: string,
     ): Promise<number | undefined> => {
-      target.mockNextResponse({ type: 'text', text: `answer to ${text}` });
+      model().script(say(`answer to ${text}`));
       const { turn } = submitPromptTurn(target.get(IAgentLoopService), {
-        message: { role: 'user', content: [{ type: 'text', text }] },
-        meta: { origin: { kind: 'user' } },
+        role: 'user',
+        content: [{ type: 'text', text }],
+        attributes: { origin: { kind: 'user' } },
       });
       await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
       return turn.id;
@@ -541,6 +552,7 @@ describe('AgentConversationUndoService', () => {
     await runTurn(ctx, 'u2');
     expect(ctx.agentState.get(turnKey).nextTurnId).toBe(2);
 
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await undo.undo(1);
 
     expect(ctx.agentState.get(turnKey).nextTurnId).toBe(2);
@@ -558,12 +570,11 @@ describe('AgentConversationUndoService', () => {
     ).toEqual([0, 1, 2]);
 
     const resumed = createTestAgent(
-      { autoConfigure: false, persistence: new InMemoryWireRecordPersistence(persisted) },
+      { autoConfigure: false, persistence: new InMemoryWireRecordPersistence(persisted), model: model() },
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
     );
     try {
-      resumed.get(IAgentLoopService);
       await resumed.restorePersisted();
       expect(resumed.agentState.get(turnKey).nextTurnId).toBe(3);
       await expect(runTurn(resumed, 'u4')).resolves.toBe(3);
@@ -583,17 +594,19 @@ describe('AgentConversationUndoService', () => {
     const undo = ctx.get(IAgentConversationUndoService);
     const loop = ctx.get(IAgentLoopService);
 
-    ctx.mockNextResponse({ type: 'text', text: 'a1' });
+    model().script(say('a1'));
     const userTurn = submitPromptTurn(loop, {
-      message: { role: 'user', content: [{ type: 'text', text: 'u1' }] },
-      meta: { origin: { kind: 'user' } },
+      role: 'user',
+      content: [{ type: 'text', text: 'u1' }],
+      attributes: { origin: { kind: 'user' } },
     }).turn;
     await expect(userTurn.result).resolves.toMatchObject({ type: 'completed' });
 
-    ctx.mockNextResponse({ type: 'text', text: 'cron done' });
+    model().script(say('cron done'));
     const cronTurn = submitPromptTurn(loop, {
-      message: { role: 'user', content: [{ type: 'text', text: 'cron work' }] },
-      meta: { origin: {
+      role: 'user',
+      content: [{ type: 'text', text: 'cron work' }],
+      attributes: { origin: {
         kind: 'cron_job',
         jobId: 'j1',
         cron: '0 9 * * *',
@@ -833,14 +846,12 @@ describe('AgentConversationUndoService', () => {
       activePromptId: undefined,
       queue: [
         {
-          message: {
-            role: 'user',
-            content: [
-              userPromptSubmitHookPart('<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>'),
-              { type: 'text', text: 'queued prompt' },
-            ],
-          },
-          meta: {
+          role: 'user',
+          content: [
+            userPromptSubmitHookPart('<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>'),
+            { type: 'text', text: 'queued prompt' },
+          ],
+          attributes: {
             promptId: 'queued',
             origin: { kind: 'user', clientMetadata: displayText === undefined ? undefined : [{ display_text: displayText }] } as PromptOrigin,
             createdAt: new Date(0).toISOString(),
@@ -897,44 +908,66 @@ describe('AgentConversationUndoService', () => {
     }
   });
 
-  it('re-delivers task notifications removed by conversation undo without wait suppression', async () => {
+  it('does not re-deliver task notifications removed by conversation undo without wait suppression', async () => {
     await setup({}, installControlledTask);
     const undo = ctx.get(IAgentConversationUndoService);
     const tasks = ctx.get(IAgentTaskService);
     ctx.appendTurnExchange('u1', 'a1');
 
-    const controlledA = await startControlledTaskInLoop(ctx, { description: 'task A' });
-    const controlledB = await startControlledTaskInLoop(ctx, { description: 'task B' });
-    const controlledC = await startControlledTaskInLoop(ctx, { description: 'task C' });
+    const controlledA = await startControlledTaskInLoop(ctx, model(), { description: 'task A' });
+    const controlledB = await startControlledTaskInLoop(ctx, model(), { description: 'task B' });
+    const controlledC = await startControlledTaskInLoop(ctx, model(), { description: 'task C' });
     const taskA = controlledA.handler.taskId;
     const taskB = controlledB.handler.taskId;
     const taskC = controlledC.handler.taskId;
-    ctx.mockNextResponse({ type: 'text', text: 'completion ack' });
-    controlledA.resolve('a\n');
-    controlledB.resolve('b\n');
-    await tasks.wait(taskA, 1000);
-    await tasks.wait(taskB, 1000);
-    await vi.waitFor(() => {
-      const delivered = ctx.context.history().filter((message) => message.origin?.kind === 'task');
-      expect(delivered.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined).toSorted()).toEqual(
-        [taskA, taskB].toSorted(),
-      );
+
+    const taskOutputs = ctx.get(IAgentTaskOutputService);
+    const createCompletion = taskOutputs.createCompletion.bind(taskOutputs);
+    const pair = new Set([taskA, taskB]);
+    const prepared = new Set<string>();
+    let releasePair!: () => void;
+    const pairReady = new Promise<void>((resolve) => {
+      releasePair = resolve;
+    });
+    const completionSpy = vi.spyOn(taskOutputs, 'createCompletion').mockImplementation(async (info, toolCallId, snapshot) => {
+      const message = await createCompletion(info, toolCallId, snapshot);
+      if (!pair.has(info.taskId)) return message;
+      prepared.add(info.taskId);
+      await pairReady;
+      return message;
     });
 
+    model().script(say('completion ack'));
+    try {
+      controlledA.resolve('a\n');
+      controlledB.resolve('b\n');
+      await tasks.wait(taskA, 1000);
+      await tasks.wait(taskB, 1000);
+      await vi.waitFor(() => {
+        expect(prepared.size).toBe(2);
+      });
+    } finally {
+      releasePair();
+      completionSpy.mockRestore();
+    }
+    await ctx.get(IAgentLoopService).settled();
+    const deliveredBeforeUndo = ctx.context.history().filter((message) => message.origin?.kind === 'task');
+    expect(deliveredBeforeUndo.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined).toSorted()).toEqual(
+      [taskA, taskB].toSorted(),
+    );
+
+    model().script(say('task C ack'));
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     const resetting = undo.undo(1);
     controlledC.resolve('c\n');
     await resetting;
     await tasks.wait(taskC, 1000);
 
     await vi.waitFor(() => {
-      const redelivered = ctx.context.history().filter((message) => message.origin?.kind === 'task');
-      expect(redelivered.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined).toSorted()).toEqual(
-        [taskA, taskB, taskC].toSorted(),
-      );
-      for (const taskId of [taskA, taskB, taskC]) {
-        expect(redelivered.filter((message) => message.origin?.kind === 'task' && message.origin.taskId === taskId)).toHaveLength(1);
-      }
+      const delivered = ctx.context.history().filter((message) => message.origin?.kind === 'task');
+      expect(delivered.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined)).toEqual([taskC]);
     });
+    await ctx.get(IAgentLoopService).settled();
   });
 
   it('registers a participant that late-attaches inside the undo rerun window', async () => {
@@ -967,19 +1000,19 @@ describe('AgentConversationUndoService', () => {
       ctx.appendTurnExchange('u1', 'a1');
       await dispatcher.dispatch(update('doomed'));
 
-      let lateAttach: Promise<IDisposable> | undefined;
+      let lateAttach: IDisposable | undefined;
       let liveDispatch: Promise<void> | undefined;
       const originalRestore = dispatcher.restore.bind(dispatcher);
       const restoreSpy = vi.spyOn(dispatcher, 'restore').mockImplementation(async () => {
         const restored = originalRestore();
-        lateAttach = dispatcher.attachLate(participant);
+        lateAttach = dispatcher.attach(participant);
         liveDispatch = dispatcher.dispatch(update('live'));
         await restored;
       });
       try {
         await ctx.get(IAgentConversationUndoService).undo(1);
 
-        await expect(lateAttach!).resolves.toBeDefined();
+        expect(lateAttach).toBeDefined();
         await liveDispatch;
         expect(folded).toEqual([
           [{ title: 'kept', status: 'pending' }],
@@ -1030,7 +1063,7 @@ describe('AgentConversationUndoService', () => {
   it('keeps terminal state equivalent across a legacy record-level downgrade round trip, and documents the orphan-edge crash window', async () => {
     records = [];
     const persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { persistence },
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
@@ -1104,7 +1137,6 @@ describe('AgentConversationUndoService', () => {
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
     );
     try {
-      reopened.get(IAgentLoopService);
       await reopened.restorePersisted();
       expect(reopened.context.history().map(messageText)).toEqual(legacyFinal.context);
       expect(reopened.get(IAgentTodoService).get().map((item) => item.title)).toEqual(
@@ -1171,7 +1203,6 @@ describe('AgentConversationUndoService', () => {
       telemetryServices(recordingTelemetry([])),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
     );
-    ctx.get(IAgentLoopService);
     await ctx.restorePersisted();
     expect(ctx.context.history().map(messageText)).toEqual(['user:u1', 'assistant:a1']);
   });
@@ -1257,3 +1288,44 @@ function legacyWireFold(records: readonly WireRecord[]): {
     skippedUnknownTypes,
   };
 }
+
+describe('AgentLoopService disposing hold guard', () => {
+  const model = useTestkitModel();
+
+  it('rejects undo and manual compaction once loop close begins during startup', async () => {
+    const mcpReady = deferred();
+    const mcpWaitStarted = deferred();
+    const ctx = await openTestAgent(
+      { autoStart: false },
+      sessionService(ISessionMcpHandle, {
+        _serviceBrand: undefined,
+        get ready() {
+          mcpWaitStarted.resolve();
+          return mcpReady.promise;
+        },
+        connectionManager: new McpConnectionManager(),
+      }),
+      { model: model() },
+    );
+    const loop = ctx.get(IAgentLoopService);
+    await ctx.dispatcher.restore();
+    loop.replaceHistory([
+      { role: 'user', content: [{ type: 'text', text: 'kept' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'answer' }], toolCalls: [] },
+    ], 'fork');
+    const starting = loop.ready();
+    await mcpWaitStarted.promise;
+    const closing = loop.close();
+    try {
+      expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);
+      await expect(ctx.get(IAgentConversationUndoService).undo(1)).rejects.toThrow(/disposed/i);
+      expect(() => ctx.get(IAgentFullCompactionService).begin({ source: 'manual' })).toThrow(/disposed/i);
+      expect(model().requests()).toHaveLength(0);
+    } finally {
+      mcpReady.resolve();
+      await starting;
+      await closing;
+      await ctx.dispose();
+    }
+  });
+});

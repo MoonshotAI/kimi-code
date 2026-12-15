@@ -1,12 +1,18 @@
 import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-oauth';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-account';
+import { normalize } from 'pathe';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { runShell } from '#/cli/run-shell';
+import type { WorktreeExitOutcome } from '#/tui/controllers/worktree-exit';
 import { resetKimiRegionCache } from '#/utils/region';
+import { quoteShellArg } from '#/utils/shell-quote';
 
-import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
+import { captureProcessWrite, ExitCalled, mockProcessExit, restoreProcessListenersAfterTest } from '../helpers/process';
 
 type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
 
@@ -39,6 +45,15 @@ const mocks = vi.hoisted(() => {
       telemetry: true,
     })),
     harnessGetConfigDiagnostics: vi.fn(async () => ({ warnings: [] as readonly string[] })),
+    harnessResolveWorkLocation: vi.fn(
+      async (cwd: string): Promise<{
+        cwd: string;
+        projectRoot: string;
+        isGitRepo: boolean;
+        worktree?: { root: string; name: string; repoRoot: string };
+      }> => ({ cwd, projectRoot: cwd, isGitRepo: false }),
+    ),
+    harnessGetExperimentalFeatures: vi.fn(async (): Promise<{ id: string; enabled: boolean }[]> => []),
     harnessGetCachedAccessToken: vi.fn(),
     harnessClose: vi.fn(),
     detectPendingMigration: vi.fn<() => Promise<unknown>>(async () => null),
@@ -52,6 +67,7 @@ const mocks = vi.hoisted(() => {
     createKimiDeviceId: vi.fn<CreateKimiDeviceId>(() => 'device-1'),
     initializeTelemetry: vi.fn(),
     setCrashPhase: vi.fn(),
+    flushTelemetry: vi.fn(async () => {}),
     shutdownTelemetry: vi.fn(),
     telemetryTrack: vi.fn(),
     setTelemetryContext: vi.fn(),
@@ -82,14 +98,14 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async (importOriginal) => {
       ensureConfigFile: mocks.harnessEnsureConfigFile,
       getConfig: mocks.harnessGetConfig,
       getConfigDiagnostics: mocks.harnessGetConfigDiagnostics,
+      resolveWorkLocation: mocks.harnessResolveWorkLocation,
+      getExperimentalFeatures: mocks.harnessGetExperimentalFeatures,
       close: mocks.harnessClose,
       track: mocks.harnessTrack,
     };
   };
   return {
     ...actual,
-    resolveKimiHome: mocks.resolveKimiHome,
-    flushDiagnosticLogsSync: mocks.flushDiagnosticLogsSync,
     createKimiHarness: (...args: unknown[]) => {
       const options = args[0] as { readonly homeDir?: string } | undefined;
       const homeDir = options?.homeDir ?? '/tmp/kimi-code-test-home';
@@ -102,9 +118,18 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
-  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-oauth')>(
-    '@moonshot-ai/kimi-code-oauth',
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk/lite')>();
+  return {
+    ...actual,
+    resolveKimiHome: mocks.resolveKimiHome,
+    flushDiagnosticLogsSync: mocks.flushDiagnosticLogsSync,
+  };
+});
+
+vi.mock('@moonshot-ai/kimi-code-account', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-account')>(
+    '@moonshot-ai/kimi-code-account',
   );
   return {
     ...actual,
@@ -116,6 +141,7 @@ vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   setCrashPhase: mocks.setCrashPhase,
+  flushTelemetry: mocks.flushTelemetry,
   shutdownTelemetry: mocks.shutdownTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
@@ -133,6 +159,8 @@ vi.mock('../../src/tui/index', () => ({
     onExit?: () => Promise<void>;
 
     readonly state = { ui: { mode: 'regular' as const } };
+
+    readonly worktreeExit: { outcome?: unknown } = {};
 
     constructor(...args: unknown[]) {
       mocks.kimiTuiConstructor(this, ...args);
@@ -156,6 +184,7 @@ vi.mock('../../src/migration/index', async (importOriginal) => ({
 }));
 
 vi.mock('node:child_process', () => ({
+  execFile: vi.fn(),
   execFileSync: mocks.execFileSync,
   spawnSync: mocks.spawnSync,
 }));
@@ -166,11 +195,10 @@ vi.mock('../../src/utils/process/resolve-command', () => ({
 
 describe('runShell', () => {
   beforeEach(() => {
-    // Pin region to cn: the telemetry endpoint assertion below must not
-    // follow the dev machine's own login/marker state.
+    restoreProcessListenersAfterTest('uncaughtException', 'unhandledRejection');
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.com');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
     vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
+    vi.stubEnv('KIMI_CODE_TUI_ANIMATION_FPS', '');
     vi.stubEnv('TERM', 'xterm-256color');
     vi.stubEnv('TERMUX_VERSION', '');
     vi.stubEnv('TMUX', '');
@@ -179,7 +207,6 @@ describe('runShell', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    vi.unstubAllEnvs();
     resetKimiRegionCache();
     mocks.harnessGetConfig.mockResolvedValue({
       providers: {},
@@ -222,27 +249,9 @@ describe('runShell', () => {
     mocks.tuiStart.mockResolvedValue(undefined);
   }
 
-  function withEnv(patch: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
-    const saved: Record<string, string | undefined> = {};
-    for (const key of Object.keys(patch)) {
-      saved[key] = process.env[key];
-      const value = patch[key];
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-    return fn().finally(() => {
-      for (const key of Object.keys(patch)) {
-        const value = saved[key];
-        if (value === undefined) {
-          delete process.env[key];
-        } else {
-          process.env[key] = value;
-        }
-      }
-    });
+  async function withEnv(patch: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
+    for (const [key, value] of Object.entries(patch)) vi.stubEnv(key, value);
+    await fn();
   }
 
   it('builds the harness through the SDK factory', async () => {
@@ -310,9 +319,6 @@ describe('runShell', () => {
     expect(mocks.harnessEnsureConfigFile.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.harnessGetConfig.mock.invocationCallOrder[0]!,
     );
-    // stty is resolved to an absolute path before the trust gate and skipped
-    // entirely on Windows (a bare `stty` name would resolve into the
-    // untrusted cwd).
     if (process.platform !== 'win32') {
       expect(execFileSync).toHaveBeenCalledWith('/bin/stty', ['-ixon'], {
         stdio: ['inherit', 'ignore', 'ignore'],
@@ -341,7 +347,6 @@ describe('runShell', () => {
       getAccessToken: expect.any(Function),
       onUnexpectedError: expect.any(Function),
     });
-    // The endpoint resolver defers to the active region profile at flush time.
     const telemetryOptions = mocks.initializeTelemetry.mock.calls[0]![0] as {
       endpoint: () => string;
     };
@@ -360,7 +365,7 @@ describe('runShell', () => {
       },
       version: '1.2.3-test',
       workDir: process.cwd(),
-      resolvedTuiMode: 'regular',
+      resolvedTuiMode: 'fullscreen',
       telemetryDisabled: false,
     });
     expect(mocks.tuiStart).toHaveBeenCalledOnce();
@@ -374,6 +379,145 @@ describe('runShell', () => {
       tui_mode_config: 'unset',
       tui_mode_fallback: undefined,
     });
+  });
+
+  it('passes resolved worktree location metadata to the TUI when launched inside a Kimi worktree', async () => {
+    stubTuiStartup();
+    const worktree = {
+      root: '/home/me/.kimi-code/worktrees/wd_repo/fix-login',
+      name: 'fix-login',
+      repoRoot: '/home/me/repo',
+    };
+    mocks.harnessResolveWorkLocation.mockResolvedValueOnce({
+      cwd: `${worktree.root}/pkg`,
+      projectRoot: '/home/me/repo',
+      isGitRepo: true,
+      worktree,
+    });
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    expect(mocks.harnessResolveWorkLocation).toHaveBeenCalledExactlyOnceWith(process.cwd());
+    const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
+    expect(startupInput).toMatchObject({
+      workDir: `${worktree.root}/pkg`,
+      projectRoot: '/home/me/repo',
+      isGitRepo: true,
+      worktree,
+    });
+  });
+
+  it('passes -w to the TUI and leaves runs without -w alone', async () => {
+    stubTuiStartup();
+
+    await runShell({ ...minimalCliOptions, worktree: '', worktreeBase: 'v1.2.0' }, '1.2.3-test');
+    const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
+    expect(startupInput).toMatchObject({ cliOptions: { worktree: '', worktreeBase: 'v1.2.0' } });
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+    expect(mocks.kimiTuiConstructor.mock.calls[1]![2]).toHaveProperty('cliOptions', minimalCliOptions);
+  });
+
+  it('tells the TUI whether the tui_dom experimental flag is on', async () => {
+    stubTuiStartup();
+    mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'tui_dom', enabled: true }]);
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    expect(mocks.kimiTuiConstructor.mock.calls.map(([, , startupInput]) => startupInput.tuiDom)).toEqual([true, false]);
+  });
+
+  it('resolves relative --agent-file against the launch directory when -w is set', async () => {
+    stubTuiStartup();
+    const launchDir = await mkdtemp(join(tmpdir(), 'kimi-shell-agent-launch-'));
+    await writeFile(
+      join(launchDir, 'local.md'),
+      '---\nname: local-agent\ndescription: Local.\n---\n\nPrompt.\n',
+    );
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(launchDir);
+    try {
+      await runShell(
+        { ...minimalCliOptions, worktree: 'fix-login', agentFiles: ['./local.md'] },
+        '1.2.3-test',
+      );
+      const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
+      expect(startupInput).toMatchObject({
+        agentProfile: 'local-agent',
+        cliOptions: {
+          worktree: 'fix-login',
+          agentFiles: [normalize(join(launchDir, 'local.md'))],
+        },
+      });
+    } finally {
+      cwdSpy.mockRestore();
+      await rm(launchDir, { recursive: true, force: true });
+    }
+  });
+
+  it('prints the TUI exit error instead of Bye', async () => {
+    stubTuiStartup();
+    const stdout = captureProcessWrite('stdout');
+    const stderr = captureProcessWrite('stderr');
+    const exitSpy = mockProcessExit();
+    try {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [
+        { exitError?: string; onExit: (code?: number) => Promise<void> },
+      ];
+      tui.exitError = 'error: A worktree already exists at /wt/fix-login.';
+      await expect(tui.onExit(1)).rejects.toBeInstanceOf(ExitCalled);
+      expect(stdout.text()).toBe('');
+      expect(stderr.text()).toBe('error: A worktree already exists at /wt/fix-login.\n');
+    } finally {
+      exitSpy.mockRestore();
+      stdout.restore();
+      stderr.restore();
+    }
+  });
+
+  it('prints what happened to the worktree on stderr before Bye', async () => {
+    stubTuiStartup();
+    mocks.tuiGetCurrentSessionId.mockReturnValue('ses-1');
+    mocks.tuiHasSessionContent.mockReturnValue(true);
+    const exitSpy = mockProcessExit();
+    const output: string[] = [];
+    const spies: { mockRestore(): void }[] = [];
+    try {
+      await withEnv({ HOME: '/home/user', USERPROFILE: '/home/user' }, async () => {
+        await runShell(minimalCliOptions, '1.2.3-test');
+        const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [
+          { worktreeExit: { outcome?: WorktreeExitOutcome }; onExit: () => Promise<void> },
+        ];
+        tui.worktreeExit.outcome = {
+          kind: 'kept',
+          name: 'fix-login',
+          path: '/home/user/.kimi-code/worktrees/wd_repo_abc/fix-login',
+          branch: undefined,
+          uniqueCommits: 2,
+          uncommittedFiles: 0,
+        };
+        for (const stream of ['stdout', 'stderr'] as const) {
+          spies.push(
+            vi.spyOn(process[stream], 'write').mockImplementation(((chunk: string) => {
+              output.push(`${stream}:${chunk}`);
+              return true;
+            }) as never),
+          );
+        }
+        await expect(tui.onExit()).rejects.toBeInstanceOf(ExitCalled);
+      });
+      expect(output).toEqual([
+        'stderr: Kept worktree fix-login at ~/.kimi-code/worktrees/wd_repo_abc/fix-login (detached HEAD).\n' +
+          ' 2 commits exist only in this worktree. To keep them on a branch:\n' +
+          `   git -C ${quoteShellArg('/home/user/.kimi-code/worktrees/wd_repo_abc/fix-login')} switch -c <branch-name>\n`,
+        'stdout: Bye!\n',
+        'stderr:\n To resume this session: kimi -r ses-1\n',
+      ]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      exitSpy.mockRestore();
+    }
   });
 
   it('never runs stty on Windows, where it would resolve into the untrusted cwd', async () => {
@@ -441,6 +585,16 @@ describe('runShell', () => {
     expect(startupInput).toMatchObject({ telemetryDisabled: true });
   });
 
+  it('wires flushTelemetry into the harness telemetry client', async () => {
+    stubTuiStartup();
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    const [harnessOptions] = mocks.kimiHarnessConstructor.mock.calls[0]!;
+    await harnessOptions.telemetry.flush();
+    expect(mocks.flushTelemetry).toHaveBeenCalledOnce();
+  });
+
   it('forwards skillsDirs from CLI options to the harness', async () => {
     mocks.loadTuiConfig.mockResolvedValue({
       theme: 'dark',
@@ -469,6 +623,47 @@ describe('runShell', () => {
 
     expect(mocks.kimiHarnessConstructor).toHaveBeenCalledWith(
       expect.objectContaining({ skillDirs: ['/skills'] }),
+    );
+  });
+
+  it('resolves a relative --skills-dir from the directory the command was started in', async () => {
+    mocks.loadTuiConfig.mockResolvedValue({
+      theme: 'dark',
+      editorCommand: null,
+      notifications: { enabled: true, condition: 'unfocused' },
+    });
+    mocks.tuiStart.mockResolvedValue(undefined);
+    const repository = await mkdtemp(join(tmpdir(), 'kimi-launch-paths-'));
+    const launchDir = join(repository, 'src');
+    await mkdir(join(repository, '.git'));
+    await mkdir(launchDir);
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(launchDir);
+
+    try {
+      await runShell(
+        {
+          session: undefined,
+          continue: false,
+          yolo: false,
+          auto: false,
+          plan: false,
+          model: undefined,
+          outputFormat: undefined,
+          prompt: undefined,
+          skillsDirs: ['./local-skills'],
+          agent: undefined,
+          agentFiles: [],
+          environment: undefined,
+        },
+        '1.2.3-test',
+      );
+    } finally {
+      cwd.mockRestore();
+      await rm(repository, { recursive: true, force: true });
+    }
+
+    expect(mocks.kimiHarnessConstructor).toHaveBeenCalledWith(
+      expect.objectContaining({ skillDirs: [normalize(join(repository, 'local-skills'))] }),
     );
   });
 
@@ -697,6 +892,98 @@ describe('runShell', () => {
     });
   });
 
+  it('forwards per-field tui.toml warnings into the startup notice', async () => {
+    mocks.loadTuiConfig.mockImplementationOnce(
+      async (_filePath?: string, warn?: (message: string) => void) => {
+        warn?.(
+          '[tui.toml] ignoring invalid wheel_scroll_lines value: 0.5 (expected "auto" or a positive integer)',
+        );
+        return {
+          theme: 'dark',
+          editorCommand: null,
+          notifications: { enabled: true, condition: 'unfocused' },
+        };
+      },
+    );
+    mocks.tuiStart.mockResolvedValue(undefined);
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
+    expect(startupInput).toMatchObject({
+      startupNotice:
+        '[tui.toml] ignoring invalid wheel_scroll_lines value: 0.5 (expected "auto" or a positive integer)',
+    });
+  });
+
+  it('passes the KIMI_CODE_TUI_ANIMATION_FPS frame rate to the TUI', async () => {
+    vi.stubEnv('KIMI_CODE_TUI_ANIMATION_FPS', '25');
+    mocks.loadTuiConfig.mockResolvedValue({
+      theme: 'dark',
+      editorCommand: null,
+      notifications: { enabled: true, condition: 'unfocused' },
+    });
+    mocks.tuiStart.mockResolvedValue(undefined);
+
+    await runShell(
+      {
+        session: '',
+        continue: false,
+        yolo: false,
+        auto: false,
+        plan: false,
+        model: undefined,
+        outputFormat: undefined,
+        prompt: undefined,
+        skillsDirs: [],
+        agent: undefined,
+        agentFiles: [],
+        environment: undefined,
+      },
+      '1.2.3-test',
+    );
+
+    const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
+    expect(startupInput).toMatchObject({ animationFrameRate: 25, startupNotice: undefined });
+  });
+
+  it('adds an ignored KIMI_CODE_TUI_ANIMATION_FPS to the startup notice after a tui.toml warning', async () => {
+    vi.stubEnv('KIMI_CODE_TUI_ANIMATION_FPS', 'fast');
+    mocks.loadTuiConfig.mockRejectedValue(
+      new mocks.TuiConfigParseError({
+        theme: 'dark',
+        editorCommand: null,
+        notifications: { enabled: true, condition: 'unfocused' },
+      }),
+    );
+    mocks.tuiStart.mockResolvedValue(undefined);
+
+    await runShell(
+      {
+        session: '',
+        continue: false,
+        yolo: false,
+        auto: false,
+        plan: false,
+        model: undefined,
+        outputFormat: undefined,
+        prompt: undefined,
+        skillsDirs: [],
+        agent: undefined,
+        agentFiles: [],
+        environment: undefined,
+      },
+      '1.2.3-test',
+    );
+
+    const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
+    expect(startupInput).toMatchObject({
+      animationFrameRate: undefined,
+      startupNotice: 'Invalid TUI config in ~/.kimi-code/tui.toml; using defaults.\n' +
+        'Ignored KIMI_CODE_TUI_ANIMATION_FPS="fast": expected a whole number from 1 to 60.',
+    });
+  });
+
   it('leaves config.toml diagnostics to the TUI instead of the startup notice', async () => {
     mocks.loadTuiConfig.mockResolvedValue({
       theme: 'dark',
@@ -726,9 +1013,6 @@ describe('runShell', () => {
       '1.2.3-test',
     );
 
-    // Diagnostics render in warning yellow via `showConfigWarningsIfAny` at
-    // `finishStartup`; the (dim) startup notice stays reserved for things like
-    // tui.toml parse errors, so the same warning is not shown twice.
     const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
     expect(startupInput).toMatchObject({
       startupNotice: undefined,
@@ -771,9 +1055,6 @@ describe('runShell', () => {
       )?.[1] as ((error: unknown) => void) | undefined;
       expect(handler).toBeDefined();
 
-      // The async log sink cannot flush before process.exit() runs, so the
-      // crash handler must force a synchronous flush or the crash reason is
-      // lost (regression: uncaughtException logs never reached disk).
       expect(() => handler?.(new Error('boom'))).toThrow(ExitCalled);
       expect(mocks.flushDiagnosticLogsSync).toHaveBeenCalledOnce();
       expect(exitSpy).toHaveBeenCalledWith(1);
@@ -996,8 +1277,6 @@ describe('runShell', () => {
       new Error('Invalid configuration in ~/.kimi-code/config.toml'),
     );
 
-    // A broken config.toml must fail loudly — `kimi migrate` must not swallow
-    // it and proceed, or the user never learns their config is broken.
     await expect(
       runShell(
         {
@@ -1036,11 +1315,9 @@ describe('runShell', () => {
     }
   });
 
-  it('resolves fullscreen by default when KIMI_CODE_EXPERIMENTAL_FLAG is enabled and tui_mode is unset', async () => {
+  it('resolves fullscreen by default when tui_mode is unset', async () => {
     stubTuiStartup();
-    await withEnv({ KIMI_CODE_EXPERIMENTAL_FLAG: '1' }, async () => {
-      await runShell(minimalCliOptions, '1.2.3-test');
-    });
+    await runShell(minimalCliOptions, '1.2.3-test');
 
     const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
     expect(startupInput).toMatchObject({ resolvedTuiMode: 'fullscreen' });
@@ -1053,7 +1330,7 @@ describe('runShell', () => {
     );
   });
 
-  it('keeps explicit regular in tui.toml even when KIMI_CODE_EXPERIMENTAL_FLAG is enabled', async () => {
+  it('keeps explicit regular in tui.toml', async () => {
     mocks.loadTuiConfig.mockResolvedValue({
       theme: 'dark',
       tuiMode: 'regular',
@@ -1062,9 +1339,7 @@ describe('runShell', () => {
     });
     mocks.tuiStart.mockResolvedValue(undefined);
 
-    await withEnv({ KIMI_CODE_EXPERIMENTAL_FLAG: '1' }, async () => {
-      await runShell(minimalCliOptions, '1.2.3-test');
-    });
+    await runShell(minimalCliOptions, '1.2.3-test');
 
     const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
     expect(startupInput).toMatchObject({ resolvedTuiMode: 'regular' });
@@ -1078,6 +1353,11 @@ describe('runShell', () => {
   });
 
   it('records tui_mode_fallback when fullscreen is downgraded by tmux -CC control mode', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+    onTestFinished(() => {
+      Object.defineProperty(process, 'platform', platform);
+    });
     mocks.loadTuiConfig.mockResolvedValue({
       theme: 'dark',
       tuiMode: 'fullscreen',
@@ -1111,5 +1391,25 @@ describe('runShell', () => {
         tui_mode_fallback: 'tmux_cc',
       }),
     );
+  });
+
+  it('forwards programResumeToken to KimiTUI only when provided', async () => {
+    stubTuiStartup();
+    await runShell(minimalCliOptions, '1.2.3-test');
+    const [, , defaultStartupInput] = mocks.kimiTuiConstructor.mock.calls[0]! as [
+      unknown,
+      unknown,
+      Record<string, unknown>,
+    ];
+    expect('programResumeToken' in defaultStartupInput).toBe(false);
+
+    mocks.kimiTuiConstructor.mockClear();
+    await runShell(minimalCliOptions, '1.2.3-test', { programResumeToken: 'shell-token' });
+    const [, , tokenStartupInput] = mocks.kimiTuiConstructor.mock.calls[0]! as [
+      unknown,
+      unknown,
+      Record<string, unknown>,
+    ];
+    expect(tokenStartupInput['programResumeToken']).toBe('shell-token');
   });
 });

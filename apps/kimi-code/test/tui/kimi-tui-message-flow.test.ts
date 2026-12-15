@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
@@ -11,9 +9,12 @@ import {
   deleteAllKittyImages,
   resetCapabilitiesCache,
   setCapabilities,
+  setKittyProtocolActive,
+  type Component,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   createKimiHarness,
   ErrorCodes,
   KimiError,
@@ -23,10 +24,18 @@ import {
   type GoalSnapshot,
   type Session,
 } from '@moonshot-ai/kimi-code-sdk';
+import { call, startFakeModel } from '@moonshot-ai/testkit/model';
+import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import chalk from 'chalk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
+import {
+  isExperimentalFlagEnabled,
+  setExperimentalFeatures,
+} from '#/tui/commands/experimental-flags';
+import { StatusMessageComponent } from '#/tui/components/messages/status-message';
+import { OAUTH_LOGIN_REQUIRED_CODE } from '#/tui/constant/kimi-tui';
 import { CacheHintDialogComponent } from '#/tui/components/dialogs/cache-hint-dialog';
 import * as cacheHintConfig from '#/utils/cache-hint-config';
 import { clientConfigs } from '#/utils/client-configs';
@@ -39,10 +48,17 @@ import { resetEffortSwitchConfigCache } from '#/utils/effort-switch-config';
 import { EffortSelectorComponent } from '#/tui/components/dialogs/effort-selector';
 import { kimiCodePluginMarketplaceUrl } from '#/constant/app';
 import { MOON_SPINNER_FRAMES } from '#/tui/constant/rendering';
-import { promptApiKey, promptPlatformSelection } from '#/tui/commands/prompts';
+import {
+  promptApiKey,
+  promptPlatformSelection,
+  promptFeedbackAttachment,
+  promptFeedbackInput,
+  runModelSelector,
+  type FeedbackPromptResult,
+} from '#/tui/commands/prompts';
 import { applyTranscriptConfigChoice } from '#/tui/commands/config';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
-import type { TranscriptConfig } from '#/tui/config';
+import type { FollowUpBehavior, FollowUpDelivery, TranscriptConfig } from '#/tui/config';
 import { isReadonlyBash } from '#/utils/readonly-bash';
 import {
   AgentSwarmProgressComponent,
@@ -56,8 +72,11 @@ import {
   TRANSCRIPT_KEEP_RECENT_ASSISTANT,
   TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED,
   TRANSCRIPT_KEEP_RECENT_STEPS,
+  TRANSCRIPT_HYSTERESIS,
+  TRANSCRIPT_MAX_TURNS,
 } from '#/tui/utils/transcript-window';
 import { BtwPanelComponent } from '#/tui/components/panes/btw-panel';
+import { ReadGroupComponent } from '#/tui/components/messages/read-group';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { WelcomeComponent } from '#/tui/components/chrome/welcome';
 import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector';
@@ -78,18 +97,8 @@ import type { SurveyController } from '#/tui/controllers/survey-controller';
 import { handleFeedbackCommand } from '#/tui/commands/info';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
-import { createFeedbackArchivePath } from '../../src/feedback/archive';
-import { packageCodebase, scanCodebase } from '../../src/feedback/codebase';
-import { uploadArchive } from '../../src/feedback/upload';
-import {
-  promptFeedbackAttachment,
-  promptFeedbackInput,
-  runModelSelector,
-  type FeedbackPromptResult,
-} from '#/tui/commands/prompts';
 import { isPromptQueuedMessage, type InlineSkillActivation, type QueuedMessage, type TranscriptEntry } from '#/tui/types';
 import type { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
-import { TRANSCRIPT_HYSTERESIS, TRANSCRIPT_MAX_TURNS } from '#/tui/utils/transcript-window';
 import { isToolCallId, monotonicNow, phaseAt, TurnTimeline } from '#/tui/utils/turn-timeline';
 import {
   extractMediaAttachments,
@@ -102,27 +111,6 @@ vi.mock('#/tui/commands/prompts', async (importOriginal) => {
     ...actual,
     promptFeedbackInput: vi.fn(),
     promptFeedbackAttachment: vi.fn(),
-  };
-});
-
-vi.mock('../../src/feedback/codebase', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/feedback/codebase')>();
-  return {
-    ...actual,
-    scanCodebase: vi.fn().mockResolvedValue(undefined),
-    packageCodebase: vi.fn(),
-  };
-});
-
-vi.mock('../../src/feedback/upload', () => ({
-  uploadArchive: vi.fn(),
-}));
-
-vi.mock('../../src/feedback/archive', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/feedback/archive')>();
-  return {
-    ...actual,
-    createFeedbackArchivePath: vi.fn(actual.createFeedbackArchivePath),
   };
 });
 
@@ -183,12 +171,13 @@ interface MessageDriver {
     handleEvent(event: Event, sendQueued: (item: QueuedMessage) => void): void;
   };
   init(): Promise<boolean>;
-  handleUserInput(text: string): void;
+  handleUserInput(text: string, delivery?: FollowUpDelivery): void;
   restoreInputText(text: string, inlineSkillActivations?: readonly InlineSkillActivation[]): void;
   toggleToolOutputExpansion(): void;
   appendTranscriptEntry(entry: TranscriptEntry): void;
   persistInputHistory(text: string): Promise<void>;
   sendQueuedMessage(session: unknown, item: QueuedMessage): void;
+  failSessionRequest(message: string): void;
   drainQueueIfIdle(): void;
   enqueueModelSwitch: KimiTUI['enqueueModelSwitch'];
   completedCompactionSerial: number;
@@ -198,10 +187,12 @@ interface MessageDriver {
   skillVariantPathForCommand(commandName: string, tokenStart: number): string | undefined;
   clearQueuedMessages(): void;
   closeSession(reason: string): Promise<void>;
+  deferUserMessages: boolean;
   setSession(session: unknown): Promise<void>;
   switchToSession(session: Session, statusMessage: string): Promise<void>;
   reloadCurrentSessionView(session: Session, statusMessage: string): Promise<void>;
   createNewSession(): Promise<void>;
+  waitForSessionAssembly(): Promise<void>;
   syncRuntimeState(session?: unknown): Promise<void>;
   refreshEnvironmentSlot(session?: unknown): Promise<void>;
   getCurrentSessionId(): string;
@@ -262,10 +253,11 @@ function makeSession(overrides: Record<string, unknown> = {}) {
   let thinkingEffort = 'off';
   return {
     id: 'ses-1',
+    workDir: '/tmp/proj-a',
     model: 'k2',
     summary: { title: null },
     prompt: vi.fn(async (_input: unknown) => {}),
-    compact: vi.fn(async () => {}),
+    compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'compact' as const })),
     steer: vi.fn(async () => {}),
     init: vi.fn(async () => {}),
     startBtw: vi.fn(async () => 'agent-btw'),
@@ -282,6 +274,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
       contextUsage: 0,
     })),
     getGoal: vi.fn(async () => ({ goal: null })),
+    getCronTasks: vi.fn(async () => ({ tasks: [] })),
     getEnvironment: vi.fn(async () => ({ environmentId: 'local' })),
     listEnvironments: vi.fn(async () => ({ environments: [] })),
     getEnvironmentState: vi.fn(async () => ({ environmentId: 'local', type: 'local', status: 'ready' })),
@@ -383,7 +376,12 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     })),
     setConfig: vi.fn(async () => ({ providers: {} })),
     resolveSessionEnvironment: vi.fn(async (options: { environmentId?: string; environmentCwd?: string }) => ({ environmentId: options.environmentId ?? 'local', cwd: options.environmentCwd })),
+    resolveWorkLocation: vi.fn(async (cwd: string) => ({ cwd, projectRoot: '/tmp/proj-a', isGitRepo: true })),
+    getWorkspaceAdditionalDirs: vi.fn(async () => []),
+    getGitStatus: vi.fn(async () => null),
+    getGitPullRequest: vi.fn(async () => null),
     onConfigSectionChanged: vi.fn(() => vi.fn()),
+    onConfigDiagnosticsChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(async () => session),
     resumeSession: vi.fn(async () => session),
     forkSession: vi.fn(async () => session),
@@ -407,6 +405,23 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
       return interactiveAgentScope.run(agentId, fn);
     }),
     getExperimentalFeatures: vi.fn(async () => []),
+    feedbackAvailability: vi.fn(
+      async (): Promise<
+        | { kind: 'ready'; session?: { sessionId: string; sessionDir: string; files: readonly string[] } }
+        | { kind: 'needs-login' }
+        | { kind: 'error'; message: string }
+      > => ({ kind: 'ready' }),
+    ),
+    submitFeedback: vi.fn(
+      async (): Promise<
+        | { kind: 'ok'; feedbackId: number; attachmentFailed?: boolean }
+        | { kind: 'error'; message: string }
+        | { kind: 'needs-login' }
+      > => ({
+        kind: 'ok',
+        feedbackId: 3,
+      }),
+    ),
     auth: {
       status: vi.fn(async () => ({
         providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
@@ -414,14 +429,6 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
       login: vi.fn(),
       logout: vi.fn(),
       getManagedUsage: vi.fn(),
-      submitFeedback: vi.fn(
-        async (): Promise<
-          { kind: 'ok'; feedbackId: number } | { kind: 'error'; status?: number; message: string }
-        > => ({
-          kind: 'ok',
-          feedbackId: 3,
-        }),
-      ),
     },
     ...overrides,
   };
@@ -579,10 +586,6 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 const tempDirs: string[] = [];
-const originalKimiCodeHome = process.env['KIMI_CODE_HOME'];
-const originalPluginMarketplaceUrl = process.env['KIMI_CODE_PLUGIN_MARKETPLACE_URL'];
-const originalVisual = process.env['VISUAL'];
-const originalEditor = process.env['EDITOR'];
 
 const childRecordEnvironmentKeys = [
   'TMUX',
@@ -593,19 +596,8 @@ const childRecordEnvironmentKeys = [
 ];
 
 async function withChildRecordEnvironment(run: () => Promise<void>): Promise<void> {
-  const previous = Object.fromEntries(
-    childRecordEnvironmentKeys.map((key) => [key, process.env[key]]),
-  );
-  for (const key of childRecordEnvironmentKeys) delete process.env[key];
-  try {
-    await run();
-  } finally {
-    for (const key of childRecordEnvironmentKeys) {
-      const value = previous[key];
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
+  for (const key of childRecordEnvironmentKeys) vi.stubEnv(key, undefined);
+  await run();
 }
 
 async function makeTempHome(): Promise<string> {
@@ -615,13 +607,9 @@ async function makeTempHome(): Promise<string> {
 }
 
 function stagedImage(imageStore: ImageAttachmentStore, fileId: string) {
-  return imageStore.addImage(new Uint8Array([0xaa, 0xbb]), 'image/png', 1, 1, undefined, fileId);
+  return imageStore.addImage(new Uint8Array([0xaa, 0xbb]), 'image/png', 1, 1, fileId);
 }
 
-/**
- * Emits the turn.started/turn.ended pair that claims and then releases a
- * staged-media lease; `between` runs assertions after the claim.
- */
 function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): void {
   driver.sessionEventHandler.handleEvent(
     { type: 'turn.started', agentId: 'main', turnId, origin: { kind: 'user' } } as Event,
@@ -634,14 +622,6 @@ function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): 
   );
 }
 
-async function makeExportedSessionZip(content = 'session zip'): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'kimi-code-feedback-export-'));
-  tempDirs.push(dir);
-  const zipPath = join(dir, 'session.zip');
-  await writeFile(zipPath, content);
-  return zipPath;
-}
-
 afterEach(async () => {
   resetCapabilitiesCache();
   resetModelSwitchConfirmConfigCache();
@@ -649,27 +629,9 @@ afterEach(async () => {
   for (const dir of tempDirs.splice(0)) {
     await rm(dir, { recursive: true, force: true });
   }
-  if (originalKimiCodeHome === undefined) {
-    delete process.env['KIMI_CODE_HOME'];
-  } else {
-    process.env['KIMI_CODE_HOME'] = originalKimiCodeHome;
-  }
-  if (originalVisual === undefined) {
-    delete process.env['VISUAL'];
-  } else {
-    process.env['VISUAL'] = originalVisual;
-  }
-  if (originalPluginMarketplaceUrl === undefined) {
-    delete process.env['KIMI_CODE_PLUGIN_MARKETPLACE_URL'];
-  } else {
-    process.env['KIMI_CODE_PLUGIN_MARKETPLACE_URL'] = originalPluginMarketplaceUrl;
-  }
-  if (originalEditor === undefined) {
-    delete process.env['EDITOR'];
-  } else {
-    process.env['EDITOR'] = originalEditor;
-  }
 });
+
+const kimiServices = useKimiServices();
 
 describe('KimiTUI message flow', () => {
   it('tracks editor shortcut and paste hooks', async () => {
@@ -677,8 +639,8 @@ describe('KimiTUI message flow', () => {
     harness.track.mockClear();
 
     driver.state.editor.handleInput('\u001F');
-    delete process.env['VISUAL'];
-    delete process.env['EDITOR'];
+    vi.stubEnv('VISUAL', undefined);
+    vi.stubEnv('EDITOR', undefined);
     driver.state.editor.onOpenExternalEditor?.();
     driver.state.editor.onToggleToolExpand?.();
     driver.state.editor.onTextPaste?.();
@@ -704,7 +666,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledTimes(1);
     expect(harness.createSession).toHaveBeenCalledWith({
@@ -769,6 +731,7 @@ describe('KimiTUI message flow', () => {
       expect(session.promptWithSkills).toHaveBeenCalledWith(
         '/skill:my-skill src/app.ts',
         [{ name: 'my-skill', args: 'src/app.ts' }],
+        { promptId: expect.any(String) },
       );
       expect(driver.state.transcriptEntries.filter((entry) => entry.kind === 'user')).toMatchObject([
         { content: '/skill:my-skill src/app.ts' },
@@ -806,6 +769,7 @@ describe('KimiTUI message flow', () => {
       expect(session.promptWithSkills).toHaveBeenCalledWith(
         'please /skill:review and /skill:security this change',
         [{ name: 'review' }, { name: 'security' }],
+        { promptId: expect.any(String) },
       );
     });
     expect(session.prompt).not.toHaveBeenCalled();
@@ -829,7 +793,7 @@ describe('KimiTUI message flow', () => {
     await vi.waitFor(() => {
       expect(session.promptWithSkills).toHaveBeenCalledWith('/skill:review', [
         expect.objectContaining({ name: 'review', path }),
-      ]);
+      ], { promptId: expect.any(String) });
     });
   });
 
@@ -852,7 +816,7 @@ describe('KimiTUI message flow', () => {
     await vi.waitFor(() => {
       expect(session.promptWithSkills).toHaveBeenCalledWith(command, [
         expect.objectContaining({ path }),
-      ]);
+      ], { promptId: expect.any(String) });
     });
   });
 
@@ -929,7 +893,7 @@ describe('KimiTUI message flow', () => {
     await vi.waitFor(() => {
       expect(session.promptWithSkills).toHaveBeenCalledWith('/skill:review', [
         expect.objectContaining({ name: 'review', path }),
-      ]);
+      ], { promptId: expect.any(String) });
     });
     const entry = driver.state.transcriptEntries.find((item) => item.kind === 'user' && item.content === '/skill:review');
     expect(entry?.inlineSkillActivations).toEqual([
@@ -1003,8 +967,7 @@ describe('KimiTUI message flow', () => {
     const { tmpdir } = await import('node:os');
     const { join } = await import('pathe');
     const home = await mkdtemp(join(tmpdir(), 'kimi-skill-history-variants-'));
-    const previousHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = home;
+    vi.stubEnv('KIMI_CODE_HOME', home);
     const file = getInputHistoryFile(driver.state.appState.workDir);
     const text = '/skill:review';
     const entries = driver as unknown as {
@@ -1025,8 +988,6 @@ describe('KimiTUI message flow', () => {
       await (driver as unknown as { loadPersistedInputHistory(): Promise<void> }).loadPersistedInputHistory();
       expect(paths()).toEqual([pathB, pathA]);
     } finally {
-      if (previousHome === undefined) delete process.env['KIMI_CODE_HOME'];
-      else process.env['KIMI_CODE_HOME'] = previousHome;
       await rm(home, { recursive: true, force: true });
     }
   });
@@ -1048,8 +1009,7 @@ describe('KimiTUI message flow', () => {
     const { tmpdir } = await import('node:os');
     const { join } = await import('pathe');
     const home = await mkdtemp(join(tmpdir(), 'kimi-skill-input-history-'));
-    const previousHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = home;
+    vi.stubEnv('KIMI_CODE_HOME', home);
     const file = getInputHistoryFile(driver.state.appState.workDir);
     const pathA = '/work/A/review/SKILL.md';
     const pathB = '/work/B/review/SKILL.md';
@@ -1110,8 +1070,61 @@ describe('KimiTUI message flow', () => {
       expect(driver.skillVariantPathForCommand('skill:review', 0)).toBe(pathB);
       expect(driver.skillVariantPathForCommand('skill:review', 14)).toBe(pathB);
     } finally {
-      if (previousHome === undefined) delete process.env['KIMI_CODE_HOME'];
-      else process.env['KIMI_CODE_HOME'] = previousHome;
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps skill variants aligned with editor recall when non-adjacent prompts repeat', async () => {
+    const session = makeSession({ id: 'ses-lazy' });
+    const pathA = '/work/A/review/SKILL.md';
+    const pathB = '/work/B/review/SKILL.md';
+    const { driver } = await makeDriver(session, {
+      listWorkspaceSkills: vi.fn(async () => [
+        { name: 'review', description: 'Review skill', path: pathA, source: 'project', workspaceDir: '/work/A' },
+        { name: 'review', description: 'Review skill', path: pathB, source: 'project', workspaceDir: '/work/B' },
+      ]),
+      listPluginCommands: vi.fn(async () => []),
+    });
+    await (driver as unknown as { refreshSkillCommands(): Promise<void> }).refreshSkillCommands();
+    driver.persistInputHistory = Object.getPrototypeOf(driver).persistInputHistory;
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('pathe');
+    const home = await mkdtemp(join(tmpdir(), 'kimi-skill-history-dedupe-'));
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    try {
+      driver.restoreInputText('/skill:review alpha', [{ skillName: 'review', path: pathA, start: 0 }]);
+      await driver.persistInputHistory('/skill:review alpha');
+      await driver.persistInputHistory('repeat me');
+      driver.restoreInputText('/skill:review beta', [{ skillName: 'review', path: pathB, start: 0 }]);
+      await driver.persistInputHistory('/skill:review beta');
+      await driver.persistInputHistory('repeat me');
+
+      driver.state.editor.clearHistory();
+      (driver as unknown as { inputHistoryEntries: unknown[] }).inputHistoryEntries = [];
+      driver.restoreInputText('');
+      await (driver as unknown as { loadPersistedInputHistory(): Promise<void> }).loadPersistedInputHistory();
+
+      driver.state.editor.handleInput('\u001B[A');
+      expect(driver.state.editor.getText()).toBe('repeat me');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBeUndefined();
+
+      driver.state.editor.handleInput('\u001B[A');
+      expect(driver.state.editor.getText()).toBe('/skill:review beta');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBe(pathB);
+
+      driver.state.editor.handleInput('\u001B[A');
+      expect(driver.state.editor.getText()).toBe('/skill:review alpha');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBe(pathA);
+
+      driver.state.editor.handleInput('\u001B[B');
+      expect(driver.state.editor.getText()).toBe('/skill:review beta');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBe(pathB);
+
+      driver.state.editor.handleInput('\u001B[B');
+      expect(driver.state.editor.getText()).toBe('repeat me');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBeUndefined();
+    } finally {
       await rm(home, { recursive: true, force: true });
     }
   });
@@ -1193,6 +1206,7 @@ describe('KimiTUI message flow', () => {
       expect(session.promptWithSkills).toHaveBeenCalledWith(
         '/skill:review check this /skill:security',
         [{ name: 'review' }, { name: 'security' }],
+        { promptId: expect.any(String) },
       );
     });
     expect(session.activateSkill).not.toHaveBeenCalled();
@@ -1223,7 +1237,7 @@ describe('KimiTUI message flow', () => {
     await vi.waitFor(() => {
       expect(session.promptWithSkills).toHaveBeenCalledWith('/skill:review check /skill:review', [
         { name: 'review' },
-      ]);
+      ], { promptId: expect.any(String) });
     });
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
@@ -1261,6 +1275,7 @@ describe('KimiTUI message flow', () => {
           { type: 'text', text: ' /skill:security' },
         ],
         [{ name: 'review' }, { name: 'security' }],
+        { promptId: expect.any(String) },
       );
     });
   });
@@ -1292,6 +1307,7 @@ describe('KimiTUI message flow', () => {
       expect(session.promptWithSkills).toHaveBeenCalledWith(
         '/skill:review\ncheck this /skill:security',
         [{ name: 'review' }, { name: 'security' }],
+        { promptId: expect.any(String) },
       );
     });
     expect(session.prompt).not.toHaveBeenCalled();
@@ -1323,6 +1339,7 @@ describe('KimiTUI message flow', () => {
       expect(session.promptWithSkills).toHaveBeenCalledWith(
         '/dance please use /skill:review',
         [{ name: 'review' }],
+        { promptId: expect.any(String) },
       );
     });
     expect(session.prompt).not.toHaveBeenCalled();
@@ -1363,7 +1380,7 @@ describe('KimiTUI message flow', () => {
     driver.state.editor.handleInput('\r');
 
     await vi.waitFor(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith(input, skills);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(input, skills, { promptId: expect.any(String) });
     });
     expect(driver.state.queuedMessages).toEqual([]);
     expect(driver.state.appState.goal?.status).toBe('active');
@@ -1486,6 +1503,40 @@ describe('KimiTUI message flow', () => {
     releasePrompt();
   });
 
+  it('applies the relocated work location when a stale reload moves the session into a worktree', async () => {
+    let staleReload!: () => Promise<void>;
+    const movedDir = await mkdtemp(join(tmpdir(), 'kimi-stale-wt-'));
+    try {
+      const session = makeSession({
+        id: 'ses-moved',
+        setStaleReloadHandler: vi.fn((handler: () => Promise<void>) => {
+          staleReload = handler;
+        }),
+      });
+      const { driver, harness } = await makeDriver(session, {
+        resolveWorkLocation: vi.fn(async (cwd: string) => ({
+          cwd,
+          projectRoot: '/tmp/proj-a',
+          isGitRepo: true,
+          worktree: { root: cwd, name: 'wt-moved', repoRoot: '/tmp/proj-a' },
+        })),
+      });
+
+      session.workDir = movedDir;
+      await staleReload();
+
+      expect(driver.state.appState.workDir).toBe(movedDir);
+      expect(driver.state.appState.worktree).toEqual({
+        root: movedDir,
+        name: 'wt-moved',
+        repoRoot: '/tmp/proj-a',
+      });
+      expect(harness.resolveWorkLocation).toHaveBeenCalledWith(movedDir);
+    } finally {
+      await rm(movedDir, { recursive: true, force: true });
+    }
+  });
+
   it('asks to rerun /undo after the SDK reloaded a stale session (v2 engine)', async () => {
     const session = makeSession({
       id: 'ses-1',
@@ -1529,7 +1580,7 @@ describe('KimiTUI message flow', () => {
     });
     const picker = driver.state.editorContainer.children[0] as {
       handleInput(data: string): void;
-      render(width: number): string[];
+      render(width: number): readonly string[];
     };
     const output = stripSgr(picker.render(40).join(' ')).replaceAll(/\s+/g, ' ');
     expect(output).toContain('Session in use');
@@ -1551,7 +1602,7 @@ describe('KimiTUI message flow', () => {
     const takeOverLock = vi.fn(async () => {});
     const session = makeSession({ prompt, takeOverLock });
     const { driver } = await makeDriver(session);
-    type Picker = { handleInput(data: string): void; render(width: number): string[] };
+    type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
     const picker = (): Picker => driver.state.editorContainer.children[0] as Picker;
 
     driver.handleUserInput('hello');
@@ -1600,7 +1651,7 @@ describe('KimiTUI message flow', () => {
     await (
       driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }
     ).refreshSkillCommands(session);
-    type Picker = { handleInput(data: string): void; render(width: number): string[] };
+    type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
     const picker = (): Picker => driver.state.editorContainer.children[0] as Picker;
 
     (
@@ -1750,6 +1801,77 @@ describe('KimiTUI message flow', () => {
     expect(stripSgr(renderTranscript(driver))).not.toContain('skill card');
   });
 
+  it('surfaces a warning when replay preserved history around corrupt records', async () => {
+    const session = makeSession({
+      getResumeState: vi.fn(() => ({
+        sessionMetadata: {},
+        agents: {
+          main: {
+            config: { modelCapabilities: { max_context_tokens: 100 }, modelAlias: 'k2' },
+            plan: null,
+            permission: { mode: 'manual' },
+            swarmMode: false,
+            context: { history: [], tokenCount: 0 },
+            background: [],
+            toolStore: {},
+            replayWarning: 'Skipped 1 corrupt record while replaying session history (line 3).',
+            replay: [
+              {
+                type: 'message',
+                time: 1,
+                message: {
+                  role: 'user',
+                  content: [{ type: 'text', text: 'preserved question' }],
+                  toolCalls: [],
+                  origin: { kind: 'user' },
+                },
+              },
+            ],
+          },
+        },
+      })),
+    });
+    const { driver } = await makeDriver(session);
+
+    const replayed = await driver.sessionReplay.hydrateFromReplay(session as unknown as Session);
+
+    expect(replayed).toBe(true);
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).toContain('preserved question');
+    expect(transcript).toContain(
+      'Warning: Skipped 1 corrupt record while replaying session history (line 3).',
+    );
+  });
+
+  it('reports a replay error instead of treating a failed wire fold as empty history', async () => {
+    const session = makeSession({
+      getResumeState: vi.fn(() => ({
+        sessionMetadata: {},
+        agents: {
+          main: {
+            config: { modelCapabilities: { max_context_tokens: 100 }, modelAlias: 'k2' },
+            plan: null,
+            permission: { mode: 'manual' },
+            swarmMode: false,
+            context: { history: [], tokenCount: 0 },
+            background: [],
+            toolStore: {},
+            replayError: 'Agent wire metadata is malformed',
+            replay: [],
+          },
+        },
+      })),
+    });
+    const { driver } = await makeDriver(session);
+
+    const replayed = await driver.sessionReplay.hydrateFromReplay(session as unknown as Session);
+
+    expect(replayed).toBe(false);
+    expect(stripSgr(renderTranscript(driver))).toContain(
+      'Error: Failed to replay session history: Agent wire metadata is malformed',
+    );
+  });
+
   it('focuses Updates with Ctrl+N, pages with Shift+arrows, and returns focus to the editor on Esc', async () => {
     const { driver } = await makeDriver(makeSession());
     const notifications = driver.sessionEventHandler.notifications;
@@ -1760,8 +1882,8 @@ describe('KimiTUI message flow', () => {
       ['n2', 'second update'],
       ['n3', 'third update'],
     ] as const) {
-      notifications.handleEvent({ type: 'tool.call.started', agentId: 'main', sessionId: 's1', turnId: 1, toolCallId, name: 'NotifyUser', args: { message } });
-      notifications.handleEvent({ type: 'tool.result', agentId: 'main', sessionId: 's1', turnId: 1, toolCallId, output: 'Update shown to the user.' });
+      notifications.handleEvent({ type: 'tool.call.started', agentId: 'main', sessionId: 's1', origin: 'loop', turnId: 1, toolCallId, name: 'NotifyUser', args: { message } });
+      notifications.handleEvent({ type: 'tool.result', agentId: 'main', sessionId: 's1', origin: 'loop', turnId: 1, toolCallId, output: 'Update shown to the user.' });
     }
     driver.state.editor.setText('unsent follow-up');
     const cursor = driver.state.editor.getCursor();
@@ -1963,8 +2085,6 @@ describe('KimiTUI message flow', () => {
     const replayed = await driver.sessionReplay.hydrateFromReplay(session as unknown as Session);
     expect(replayed).toBe(true);
 
-    // Live, the cron fire's turn.started closes the panel; replay folds the
-    // cron turn into the previous one for grouping but must close it too.
     expect(driver.state.notifyPanel.isEmpty()).toBe(true);
     expect(driver.state.notifyPanelContainer.children).toHaveLength(0);
   });
@@ -2281,7 +2401,7 @@ describe('KimiTUI message flow', () => {
 
     resolveCreate(lazySession);
     await vi.waitFor(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
       expect(stripSgr(renderTranscript(driver))).toContain('Cannot /new while streaming');
     });
     expect(harness.createSession).toHaveBeenCalledTimes(1);
@@ -2328,7 +2448,7 @@ describe('KimiTUI message flow', () => {
 
     resolveCreate(lazySession);
     await vi.waitFor(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
       expect(lazySession.setThinking).toHaveBeenCalledWith('low');
       expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to low.');
       expect(stripSgr(renderTranscript(driver))).not.toContain('Takes effect from the next turn.');
@@ -2464,7 +2584,7 @@ describe('KimiTUI message flow', () => {
 
     resolveCreate(lazySession);
     await vi.waitFor(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
       expect(stripSgr(renderTranscript(driver))).toContain('Cannot switch sessions while streaming');
     });
     expect(harness.resumeSession).not.toHaveBeenCalled();
@@ -2488,7 +2608,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ model: 'k2', thinking: 'high' }),
@@ -2519,7 +2639,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ planMode: undefined }),
@@ -2537,7 +2657,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ planMode: true }),
@@ -2559,7 +2679,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('ls');
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(runShellCommand).not.toHaveBeenCalled();
     expect(driver.state.queuedMessages).toEqual([
@@ -2571,8 +2691,6 @@ describe('KimiTUI message flow', () => {
     const session = makeSession({ id: 'ses-lazy' });
     const startupInput: KimiTUIStartupInput = {
       ...makeStartupInput(),
-      // No model configured: /settings must still open so the user can fix
-      // local editor/theme/update settings before picking a model.
       cliOptions: { ...makeStartupInput().cliOptions },
     };
     const { driver, harness } = await makeDriver(session, {}, startupInput);
@@ -2612,7 +2730,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('/skill:my-skill');
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(session.activateSkill).not.toHaveBeenCalled();
     expect(harness.createSession).toHaveBeenCalledTimes(1);
@@ -2623,7 +2741,6 @@ describe('KimiTUI message flow', () => {
     const listPlugins = vi.fn(async () => []);
     const startupInput: KimiTUIStartupInput = {
       ...makeStartupInput(),
-      // No model configured: /plugins must still work via the app-global API.
       cliOptions: { ...makeStartupInput().cliOptions },
     };
     const { driver, harness } = await makeDriver(session, { listPlugins }, startupInput);
@@ -2639,7 +2756,7 @@ describe('KimiTUI message flow', () => {
 
   it('mentions files from persisted workspace directories before the lazy session', async () => {
     const root = await makeTempHome();
-    process.env['KIMI_CODE_HOME'] = join(root, 'home');
+    vi.stubEnv('KIMI_CODE_HOME', join(root, 'home'));
     const workDir = join(root, 'primary');
     const extraDir = join(root, 'extra');
     await mkdir(join(extraDir, 'src'), { recursive: true });
@@ -2684,7 +2801,6 @@ describe('KimiTUI message flow', () => {
     const session = makeSession({ id: 'ses-lazy' });
     const startupInput: KimiTUIStartupInput = {
       ...makeStartupInput(),
-      // No model configured: the read-only form must still work.
       cliOptions: { ...makeStartupInput().cliOptions },
     };
     const { driver, harness } = await makeDriver(session, {}, startupInput);
@@ -2765,7 +2881,7 @@ describe('KimiTUI message flow', () => {
 
   it('hydrates lazy config defaults on a sessionless /reload (v2 engine)', async () => {
     const homeDir = await makeTempHome();
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     const session = makeSession({ id: 'ses-lazy' });
     const getConfig = vi.fn(
       async (): Promise<{ models: Record<string, unknown>; defaultModel?: string }> => ({
@@ -2793,7 +2909,7 @@ describe('KimiTUI message flow', () => {
 
   it('clears stale lazy defaults when the default model is removed (v2 engine)', async () => {
     const homeDir = await makeTempHome();
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     const session = makeSession({ id: 'ses-lazy' });
     const getConfig = vi.fn(
       async (): Promise<{ models: Record<string, unknown>; defaultModel?: string }> => ({
@@ -2858,9 +2974,36 @@ describe('KimiTUI message flow', () => {
     expect(driver.state.appState.planMode).toBe(true);
   });
 
+  it('clears tower state when /plan on enables plan mode', async () => {
+    const session = makeSession({
+      getPlan: vi.fn(async () => null),
+      getStatus: vi.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: 'off',
+        permission: 'auto',
+        planMode: false,
+        swarmMode: false,
+        towerMode: true,
+        contextTokens: 0,
+        maxContextTokens: 100,
+        contextUsage: 0,
+      })),
+    });
+    const { driver } = await makeDriver(session);
+    expect(driver.state.appState.towerMode).toBe(true);
+
+    driver.handleUserInput('/plan on');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.planMode).toBe(true);
+    });
+    expect(session.setPlanMode).toHaveBeenCalledWith(true);
+    expect(driver.state.appState.towerMode).toBe(false);
+  });
+
   it('clears the stale permission default when it is removed from config (v2 engine)', async () => {
     const homeDir = await makeTempHome();
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     const session = makeSession({ id: 'ses-lazy' });
     const getConfig = vi.fn(
       async (): Promise<{
@@ -2923,7 +3066,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ planMode: undefined }),
@@ -2935,7 +3078,6 @@ describe('KimiTUI message flow', () => {
     const session = makeSession({ id: 'ses-lazy' });
     const startupInput: KimiTUIStartupInput = {
       ...makeStartupInput(),
-      // No model configured: read-only views must still open.
       cliOptions: { ...makeStartupInput().cliOptions },
     };
     const { driver, harness } = await makeDriver(session, {}, startupInput);
@@ -2973,7 +3115,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ permission: 'yolo' }),
@@ -3013,14 +3155,21 @@ describe('KimiTUI message flow', () => {
     expect(harness.createSession).toHaveBeenCalledTimes(1);
   });
 
-  it('lists MCP servers before the lazy session via the workspace view (v2 engine)', async () => {
+  it.each([
+    ['the project directory', {}, undefined],
+    [
+      'the directory of --environment-cwd',
+      { environment: 'local', environmentCwd: '/tmp/proj-a/src' },
+      { environmentId: 'local', environmentCwd: '/tmp/proj-a/src' },
+    ],
+  ])('lists MCP servers of %s before the lazy session via the workspace view (v2 engine)', async (_label, startupOptions, environment) => {
     const session = makeSession({ id: 'ses-lazy' });
     const listWorkspaceMcpServers = vi.fn(async () => [
       { name: 'my-mcp', status: 'connected', transport: 'stdio', tools: [] },
     ]);
     const startupInput: KimiTUIStartupInput = {
       ...makeStartupInput(),
-      cliOptions: { ...makeStartupInput().cliOptions },
+      cliOptions: { ...makeStartupInput().cliOptions, ...startupOptions },
     };
     const { driver, harness } = await makeDriver(
       session,
@@ -3031,7 +3180,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('/mcp');
 
     await vi.waitFor(() => {
-      expect(listWorkspaceMcpServers).toHaveBeenCalledWith('/tmp/proj-a');
+      expect(listWorkspaceMcpServers).toHaveBeenCalledWith('/tmp/proj-a', environment);
     });
     expect(harness.createSession).not.toHaveBeenCalled();
     expect(session.listMcpServers).not.toHaveBeenCalled();
@@ -3053,7 +3202,7 @@ describe('KimiTUI message flow', () => {
   });
 
   it('tracks theme changes from slash commands', async () => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     const { driver, harness } = await makeDriver();
     harness.track.mockClear();
 
@@ -3068,7 +3217,7 @@ describe('KimiTUI message flow', () => {
 
   it('dispatches /reload-tui without reloading the active session', async () => {
     const homeDir = await makeTempHome();
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     await writeFile(
       join(homeDir, 'tui.toml'),
       `
@@ -3095,7 +3244,7 @@ command = "vim"
 
   it('dispatches /reload through session reload and applies tui.toml', async () => {
     const homeDir = await makeTempHome();
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     await writeFile(join(homeDir, 'tui.toml'), 'theme = "light"\n', 'utf-8');
     const { driver, session, harness } = await makeDriver();
     harness.track.mockClear();
@@ -3123,9 +3272,7 @@ command = "vim"
 
   it('prints the sign-up page and GitHub Issues links when not signed in', async () => {
     const { driver, harness } = await makeDriver(makeSession());
-    harness.auth.status.mockResolvedValueOnce({
-      providers: [{ providerName: 'managed:kimi-code', hasToken: false }],
-    });
+    harness.feedbackAvailability.mockResolvedValueOnce({ kind: 'needs-login' });
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
     vi.mocked(openUrl).mockClear();
@@ -3134,7 +3281,7 @@ command = "vim"
 
     expect(openUrl).not.toHaveBeenCalled();
     expect(promptFeedbackInput).not.toHaveBeenCalled();
-    expect(harness.auth.submitFeedback).not.toHaveBeenCalled();
+    expect(harness.submitFeedback).not.toHaveBeenCalled();
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain("You're not signed in");
     expect(transcript).toContain('https://www.kimi.com/code');
@@ -3143,7 +3290,7 @@ command = "vim"
 
   it('falls back to GitHub Issues when the sign-in status cannot be read', async () => {
     const { driver, harness } = await makeDriver(makeSession());
-    harness.auth.status.mockRejectedValueOnce(new Error('token storage unavailable'));
+    harness.feedbackAvailability.mockRejectedValueOnce(new Error('token storage unavailable'));
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockClear();
     vi.mocked(openUrl).mockClear();
@@ -3153,7 +3300,7 @@ command = "vim"
     expect(openUrl).toHaveBeenCalledTimes(1);
     expect(openUrl).toHaveBeenCalledWith('https://github.com/MoonshotAI/kimi-code/issues');
     expect(promptFeedbackInput).not.toHaveBeenCalled();
-    expect(harness.auth.submitFeedback).not.toHaveBeenCalled();
+    expect(harness.submitFeedback).not.toHaveBeenCalled();
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('Opening GitHub Issues as fallback');
   });
@@ -3171,12 +3318,12 @@ command = "vim"
     };
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'none');
-    harness.auth.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 7 });
+    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
+    harness.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 7 });
 
     await handleFeedbackCommand(feedbackDriver as any);
 
-    expect(harness.auth.submitFeedback).toHaveBeenCalledOnce();
+    expect(harness.submitFeedback).toHaveBeenCalledOnce();
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('Feedback ID: 7');
   });
@@ -3186,12 +3333,12 @@ command = "vim"
     driver.state.appState.environment = { environmentId: 'dev-box', type: 'ssh', status: 'ready' };
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'none');
-    harness.auth.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 9 });
+    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
+    harness.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 9 });
 
     await handleFeedbackCommand(feedbackDriver as any);
 
-    expect(promptFeedbackAttachment).toHaveBeenCalledWith(expect.anything(), true);
+    expect(promptFeedbackAttachment).toHaveBeenCalledWith(expect.anything(), true, undefined);
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('Codebase attachment is not supported for remote sessions');
   });
@@ -3200,276 +3347,85 @@ command = "vim"
     const { driver, harness } = await makeDriver(makeSession());
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'none');
-    harness.auth.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 3 });
+    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
+    harness.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 3 });
     harness.track.mockClear();
 
     await handleFeedbackCommand(feedbackDriver as any);
 
-    expect(harness.auth.submitFeedback).toHaveBeenCalledWith(
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
       expect.objectContaining({
         content: 'useful feedback',
         sessionId: 'ses-1',
         version: 'kimi-code-0.0.0-test',
         model: 'k2',
       }),
+      'k2',
+    );
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.not.objectContaining({ contact: expect.anything() }),
+      'k2',
     );
     expect(harness.track).toHaveBeenCalledWith('feedback_submitted', undefined);
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('Feedback ID: 3');
   });
 
-  it('submits text feedback before preparing requested attachments', async () => {
+  it('forwards optional contact email from promptFeedbackInput to submitFeedback', async () => {
     const { driver, harness } = await makeDriver(makeSession());
     const feedbackDriver = driver as unknown as FeedbackDriver;
-    vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
+    vi.mocked(promptFeedbackInput).mockImplementation(async () => ({
+      value: 'useful feedback',
+      contact: 'user@example.com',
+    }));
     vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
-    harness.auth.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 3 });
-    harness.listSessions.mockResolvedValueOnce([{ id: 'ses-1', sessionDir: '/tmp/session-a' }] as never);
-
-    const zipPath = await makeExportedSessionZip();
-    let resolveExport!: () => void;
-    const exportBlocked = new Promise<{
-      zipPath: string;
-      entries: string[];
-      sessionDir: string;
-      manifest: Record<string, never>;
-    }>((resolve) => {
-      resolveExport = () => {
-        resolve({
-          zipPath,
-          entries: ['manifest.json', 'state.json'],
-          sessionDir: '/tmp/session-a',
-          manifest: {},
-        });
-      };
-    });
-    harness.exportSession.mockImplementationOnce(() => exportBlocked);
-
-    let settled = false;
-    const command = handleFeedbackCommand(feedbackDriver as any).then(() => {
-      settled = true;
-    });
-
-    await vi.waitFor(() => {
-      expect(harness.exportSession).toHaveBeenCalledWith(
-        expect.objectContaining({
-          id: 'ses-1',
-          includeGlobalLog: true,
-          version: '0.0.0-test',
-        }),
-      );
-    });
-    expect(harness.auth.submitFeedback).toHaveBeenCalledWith(
-      expect.objectContaining({ content: 'useful feedback' }),
-    );
-    expect(harness.auth.submitFeedback.mock.invocationCallOrder[0]).toBeLessThan(
-      harness.exportSession.mock.invocationCallOrder[0]!,
-    );
-    expect(settled).toBe(false);
-
-    resolveExport();
-    await command;
-  });
-
-  it('waits for the codebase upload to finish before returning', async () => {
-    const { driver, harness } = await makeDriver(makeSession());
-    const feedbackDriver = driver as unknown as FeedbackDriver;
-    vi.mocked(scanCodebase).mockReset();
-    harness.exportSession.mockReset();
-    vi.mocked(packageCodebase).mockReset();
-    vi.mocked(uploadArchive).mockReset();
-    vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs+codebase');
-    harness.auth.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 3 });
-    harness.listSessions.mockResolvedValueOnce([
-      { id: 'ses-1', sessionDir: '/tmp/session-a' },
-    ] as never);
-
-    vi.mocked(scanCodebase).mockResolvedValueOnce({
-      root: '/tmp/proj-a',
-      files: [{ path: 'keep.ts', size: 4 }],
-      fingerprint: 'fp-123',
-      usedGitIgnore: false,
-    } as any);
-    const sessionZipPath = await makeExportedSessionZip();
-    harness.exportSession.mockResolvedValueOnce({
-      zipPath: sessionZipPath,
-      entries: ['manifest.json', 'state.json'],
-      sessionDir: '/tmp/session-a',
-      manifest: {},
-    });
-    vi.mocked(packageCodebase).mockResolvedValueOnce({
-      path: '/tmp/fake-codebase.zip',
-      size: 4,
-      sha256: 'hash-123',
-      fingerprint: 'fp-123',
-      fileCount: 1,
-    });
-
-    let resolveCodebaseUpload!: () => void;
-    const codebaseUploadBlocked = new Promise<void>((resolve) => {
-      resolveCodebaseUpload = resolve;
-    });
-    vi.mocked(uploadArchive).mockImplementation((_api, archive) => {
-      if (archive.path === sessionZipPath) return Promise.resolve();
-      return codebaseUploadBlocked;
-    });
-
-    let settled = false;
-    const command = handleFeedbackCommand(feedbackDriver as any).then(() => {
-      settled = true;
-    });
-
-    await vi.waitFor(() => {
-      expect(uploadArchive).toHaveBeenCalledTimes(2);
-    });
-    expect(settled).toBe(false);
-
-    resolveCodebaseUpload();
-    await command;
-    expect(settled).toBe(true);
-    expect(uploadArchive).toHaveBeenCalledWith(
-      expect.any(Object),
-      expect.objectContaining({ path: sessionZipPath }),
-      3,
-      { filename: 'session.zip' },
-    );
-    expect(uploadArchive).toHaveBeenCalledWith(
-      expect.any(Object),
-      expect.objectContaining({ path: '/tmp/fake-codebase.zip' }),
-      3,
-      { filename: 'repo.zip' },
-    );
-    expect(harness.auth.submitFeedback).toHaveBeenCalledWith(
-      expect.not.objectContaining({ info: expect.anything() }),
-    );
-  });
-
-  it('uploads session logs when codebase scanning fails but the session directory is available', async () => {
-    const { driver, harness } = await makeDriver(makeSession());
-    const feedbackDriver = driver as unknown as FeedbackDriver;
-    vi.mocked(scanCodebase).mockReset();
-    harness.exportSession.mockReset();
-    vi.mocked(packageCodebase).mockReset();
-    vi.mocked(uploadArchive).mockReset();
-    vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs+codebase');
-    harness.auth.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 3 });
-    harness.listSessions.mockResolvedValueOnce([{ id: 'ses-1', sessionDir: '/tmp/session-a' }] as never);
-    const sessionZipPath = await makeExportedSessionZip();
-    vi.mocked(scanCodebase).mockRejectedValueOnce(new Error('scan failed'));
-    harness.exportSession.mockResolvedValueOnce({
-      zipPath: sessionZipPath,
-      entries: ['manifest.json', 'state.json'],
-      sessionDir: '/tmp/session-a',
-      manifest: {},
-    });
+    harness.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 8 });
 
     await handleFeedbackCommand(feedbackDriver as any);
 
-    expect(harness.exportSession).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'ses-1', includeGlobalLog: true }),
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'useful feedback',
+        contact: 'user@example.com',
+      }),
+      'k2',
     );
-    expect(packageCodebase).not.toHaveBeenCalled();
-    expect(uploadArchive).toHaveBeenCalledWith(
-      expect.any(Object),
-      expect.objectContaining({ path: sessionZipPath }),
-      3,
-      { filename: 'session.zip' },
-    );
-    const transcript = stripSgr(renderTranscript(driver));
-    expect(transcript).toContain('Feedback ID: 3');
-    expect(transcript).toContain('attachment upload failed');
   });
 
-  it('keeps archive-path creation failures as partial failures without the GitHub fallback', async () => {
+  it('forwards the session file preview from feedbackAvailability to the picker and submitFeedback', async () => {
     const { driver, harness } = await makeDriver(makeSession());
+    const preview = {
+      sessionId: 'ses-1',
+      sessionDir: '/tmp/sessions/ses-1',
+      files: ['agents/main/wire.jsonl', 'state.json'],
+    };
+    harness.feedbackAvailability.mockResolvedValueOnce({ kind: 'ready', session: preview });
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
-    harness.auth.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 3 });
-    harness.listSessions.mockResolvedValueOnce([{ id: 'ses-1', sessionDir: '/tmp/session-a' }] as never);
-    vi.mocked(createFeedbackArchivePath).mockRejectedValueOnce(new Error('cache dir not writable'));
+    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs+codebase');
+    harness.submitFeedback.mockResolvedValueOnce({
+      kind: 'ok',
+      feedbackId: 3,
+      attachmentFailed: true,
+    });
     vi.mocked(openUrl).mockClear();
 
     await handleFeedbackCommand(feedbackDriver as any);
 
     expect(openUrl).not.toHaveBeenCalled();
-    const transcript = stripSgr(renderTranscript(driver));
-    expect(transcript).toContain('Feedback submitted, thank you!');
-    expect(transcript).toContain('Feedback ID: 3');
-    expect(transcript).toContain('attachment upload failed');
-  });
-
-  it('tells the user when feedback is sent but codebase packaging fails', async () => {
-    const { driver, harness } = await makeDriver(makeSession());
-    const feedbackDriver = driver as unknown as FeedbackDriver;
-    vi.mocked(scanCodebase).mockReset();
-    vi.mocked(packageCodebase).mockReset();
-    harness.exportSession.mockReset();
-    vi.mocked(uploadArchive).mockReset();
-    vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs+codebase');
-    harness.auth.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 3 });
-    harness.listSessions.mockResolvedValueOnce([{ id: 'ses-1', sessionDir: '/tmp/session-a' }] as never);
-    const sessionZipPath = await makeExportedSessionZip();
-
-    vi.mocked(scanCodebase).mockResolvedValueOnce({
-      root: '/tmp/proj-a',
-      files: [{ path: 'keep.ts', size: 4 }],
-      fingerprint: 'fp-123',
-      usedGitIgnore: false,
-    } as any);
-    harness.exportSession.mockResolvedValueOnce({
-      zipPath: sessionZipPath,
-      entries: ['manifest.json', 'state.json'],
-      sessionDir: '/tmp/session-a',
-      manifest: {},
-    });
-    vi.mocked(packageCodebase).mockRejectedValueOnce(new Error('zip failed'));
-
-    await handleFeedbackCommand(feedbackDriver as any);
-
-    const calls = harness.auth.submitFeedback.mock.calls as unknown as Array<[Record<string, unknown>]>;
-    expect(calls[0]?.[0]?.['info']).toBeUndefined();
-    expect(uploadArchive).toHaveBeenCalledWith(
-      expect.any(Object),
-      expect.objectContaining({ path: sessionZipPath }),
-      3,
-      { filename: 'session.zip' },
+    expect(harness.feedbackAvailability).toHaveBeenCalledWith('k2', 'ses-1');
+    expect(promptFeedbackAttachment).toHaveBeenCalledWith(expect.anything(), false, preview);
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'useful feedback',
+        sessionId: 'ses-1',
+        attachmentLevel: 'logs+codebase',
+        workDir: '/tmp/proj-a',
+      }),
+      'k2',
     );
     const transcript = stripSgr(renderTranscript(driver));
-    expect(transcript).toContain('Feedback ID: 3');
-    expect(transcript).toContain('attachment upload failed');
-  });
-
-  it('tells the user when the codebase upload fails', async () => {
-    const { driver, harness } = await makeDriver(makeSession());
-    const feedbackDriver = driver as unknown as FeedbackDriver;
-    vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs+codebase');
-    harness.auth.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 3 });
-
-    vi.mocked(scanCodebase).mockResolvedValueOnce({
-      root: '/tmp/proj-a',
-      files: [{ path: 'keep.ts', size: 4 }],
-      fingerprint: 'fp-123',
-      usedGitIgnore: false,
-    } as any);
-    vi.mocked(packageCodebase).mockResolvedValueOnce({
-      path: '/tmp/fake-codebase.zip',
-      size: 4,
-      sha256: 'hash-123',
-      fingerprint: 'fp-123',
-      fileCount: 1,
-    });
-    vi.mocked(uploadArchive).mockRejectedValueOnce(new Error('upload failed'));
-
-    await handleFeedbackCommand(feedbackDriver as any);
-
-    expect(harness.auth.submitFeedback).toHaveBeenCalledOnce();
-    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).toContain("Thanks for taking the time to write this. It'll help us make Kimi better");
     expect(transcript).toContain('Feedback ID: 3');
     expect(transcript).toContain('attachment upload failed');
   });
@@ -3478,10 +3434,9 @@ command = "vim"
     const { driver, harness } = await makeDriver(makeSession());
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'none');
-    harness.auth.submitFeedback.mockResolvedValueOnce({
+    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
+    harness.submitFeedback.mockResolvedValueOnce({
       kind: 'error',
-      status: 500,
       message: 'backend says no',
     });
 
@@ -3497,8 +3452,8 @@ command = "vim"
     const { driver, harness } = await makeDriver(makeSession());
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'none');
-    harness.auth.submitFeedback.mockRejectedValueOnce(new Error('socket hangup'));
+    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
+    harness.submitFeedback.mockRejectedValueOnce(new Error('socket hangup'));
     vi.mocked(openUrl).mockClear();
 
     await expect(handleFeedbackCommand(feedbackDriver as any)).rejects.toThrow('socket hangup');
@@ -3516,8 +3471,31 @@ command = "vim"
 
     await handleFeedbackCommand(feedbackDriver as any);
 
-    expect(harness.auth.submitFeedback).not.toHaveBeenCalled();
+    expect(harness.submitFeedback).not.toHaveBeenCalled();
     expect(harness.track).not.toHaveBeenCalledWith('feedback_submitted', undefined);
+  });
+
+  it('submits feedback through the engine when it reports the channel is ready', async () => {
+    const { driver, harness } = await makeDriver(makeSession());
+    harness.feedbackAvailability.mockResolvedValueOnce({ kind: 'ready' });
+    driver.state.appState.model = 'registry_kimi/k3';
+    const feedbackDriver = driver as unknown as FeedbackDriver;
+    vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'custom feedback' }));
+    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
+    harness.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 11 });
+
+    await handleFeedbackCommand(feedbackDriver as any);
+
+    expect(harness.auth.status).not.toHaveBeenCalled();
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'custom feedback',
+        model: 'registry_kimi/k3',
+      }),
+      'registry_kimi/k3',
+    );
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).toContain('Feedback ID: 11');
   });
 
   it('tracks blocked slash commands as invalid without counting them as executed commands', async () => {
@@ -3781,7 +3759,7 @@ command = "vim"
 
     driver.handleUserInput('hello');
 
-    expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+    expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     expect(driver.state.appState.streamingPhase).not.toBe('idle');
     expect(driver.state.appState.streamingPhase).toBe('waiting');
     expect(driver.state.livePane.mode).toBe('waiting');
@@ -4066,6 +4044,226 @@ command = "vim"
     expect(facts(`call_${turns}`)?.settle?.kind).toBe('result');
   });
 
+  it('keeps mixed normal, worker and cron turns aligned through live trimming', async () => {
+    const { driver } = await makeDriver();
+    const emit = (event: Record<string, unknown>): void => {
+      driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', ...event } as Event, () => {});
+    };
+    let turnId = 0;
+    let countableTurns = 0;
+    let entryId = 0;
+    let boundaryWorkerCard: TranscriptEntry | undefined;
+    const append = (
+      kind: TranscriptEntry['kind'],
+      content: string,
+      entryTurnId?: string,
+    ): TranscriptEntry => {
+      const entry: TranscriptEntry = {
+        id: `mixed-${++entryId}`,
+        kind,
+        turnId: entryTurnId,
+        renderMode: kind === 'assistant' ? 'markdown' : 'plain',
+        content,
+      };
+      driver.appendTranscriptEntry(entry);
+      return entry;
+    };
+    const streamReply = (text: string) => {
+      emit({ type: 'assistant.delta', turnId, delta: text });
+      emit({ type: 'turn.ended', turnId, reason: 'completed' });
+    };
+    const normalTurn = (withSkill = false) => {
+      turnId++;
+      countableTurns++;
+      append('user', `question ${turnId}`);
+      if (withSkill) append('skill_activation', 'review');
+      emit({ type: 'turn.started', turnId, origin: { kind: 'user' } });
+      streamReply(`NORMAL-ANSWER-${turnId}`);
+    };
+    const workerTurn = (captureBoundary = false) => {
+      const previousTurnId = String(turnId);
+      const workerNumber = turnId + 1;
+      emit({
+        type: 'background.task.started',
+        info: {
+          taskId: `task-${workerNumber}`,
+          kind: 'agent',
+          agentId: `agent-${workerNumber}`,
+          description: 'worker',
+          status: 'running',
+          startedAt: 0,
+        },
+      });
+      const card: TranscriptEntry = {
+        id: `mixed-${++entryId}`,
+        kind: 'status',
+        turnId: previousTurnId,
+        renderMode: 'plain',
+        content: `WORKER-CARD-${workerNumber}`,
+        backgroundAgentStatus: {
+          phase: 'completed',
+          headline: `WORKER-CARD-${workerNumber}`,
+          agentId: `agent-${workerNumber}`,
+        },
+      };
+      driver.appendTranscriptEntry(card);
+      if (captureBoundary) boundaryWorkerCard = card;
+      turnId++;
+      emit({
+        type: 'turn.started',
+        turnId,
+        origin: {
+          kind: 'task',
+          taskId: `task-${workerNumber}`,
+          status: 'completed',
+          notificationId: `notification-${workerNumber}`,
+        },
+      });
+      emit({ type: 'tool.call.started', turnId, toolCallId: `worker_call_${turnId}`, name: 'Bash', args: { command: 'echo ok' } });
+      emit({ type: 'tool.result', turnId, toolCallId: `worker_call_${turnId}`, output: 'ok' });
+      streamReply(`WORKER-ANSWER-${turnId}`);
+    };
+    const cronTurn = () => {
+      turnId++;
+      countableTurns++;
+      const origin = {
+        kind: 'cron_job',
+        jobId: `job-${turnId}`,
+        cron: '*/5 * * * *',
+        recurring: true,
+        coalescedCount: 1,
+        stale: false,
+      };
+      emit({ type: 'turn.started', turnId, origin });
+      emit({ type: 'cron.fired', origin, prompt: `cron ${turnId}` });
+      streamReply(`CRON-ANSWER-${turnId}`);
+    };
+
+    normalTurn(true);
+    for (let index = 0; index < 5; index++) normalTurn();
+    workerTurn(true);
+    cronTurn();
+    while (countableTurns < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS) {
+      normalTurn();
+      workerTurn();
+      if (countableTurns < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS) cronTurn();
+    }
+    normalTurn();
+
+    const transcript = stripSgr(renderTranscript(driver));
+    const retainedWorkerTurnId = turnId - 1;
+    expect(boundaryWorkerCard?.turnId).toBe('7');
+    expect(transcript).not.toContain('WORKER-CARD-7');
+    expect(transcript).not.toContain('WORKER-ANSWER-7');
+    expect(transcript).not.toContain('NORMAL-ANSWER-6');
+    expect(transcript).not.toContain('question 1\n');
+    expect(transcript).toContain('CRON-ANSWER-8');
+    expect(transcript).toContain(`WORKER-CARD-${retainedWorkerTurnId}`);
+    expect(transcript).toContain(`WORKER-ANSWER-${retainedWorkerTurnId}`);
+    const workerCallFacts = (id: string) => (isToolCallId(id) ? driver.streamingUI.timeline.call(id) : undefined);
+    expect(workerCallFacts('worker_call_7')).toBeUndefined();
+    expect(workerCallFacts(`worker_call_${retainedWorkerTurnId}`)?.settle?.kind).toBe('result');
+    expect(driver.streamingUI.backgroundNotificationTurnIds.has('7')).toBe(false);
+    expect(driver.streamingUI.backgroundNotificationTurnIds.has(String(retainedWorkerTurnId))).toBe(true);
+    for (const entry of driver.state.transcriptEntries) {
+      if (entry.kind === 'assistant') expect(transcript).toContain(entry.content);
+    }
+  });
+
+  it('keeps the original user prompt and all replies across many background task notifications', async () => {
+    const { driver } = await makeDriver();
+    const emit = (event: Record<string, unknown>): void => {
+      driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', ...event } as Event, () => {});
+    };
+    driver.appendTranscriptEntry({
+      id: 'bg-user-origin',
+      kind: 'user',
+      renderMode: 'plain',
+      content: 'original user question',
+    });
+    emit({ type: 'turn.started', turnId: 1, origin: { kind: 'user' } });
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      emit({
+        type: 'subagent.spawned',
+        subagentId: `agent-${label}`,
+        subagentName: 'explore',
+        parentToolCallId: `tc-${label}`,
+        description: `scout ${label}`,
+        runInBackground: true,
+      });
+      emit({
+        type: 'background.task.started',
+        info: {
+          taskId: `task-${label}`,
+          kind: 'agent',
+          agentId: `agent-${label}`,
+          description: `scout ${label}`,
+          status: 'running',
+          startedAt: 0,
+        },
+      });
+      emit({
+        type: 'subagent.completed',
+        subagentId: `agent-${label}`,
+        parentToolCallId: `tc-${label}`,
+        resultSummary: `done ${label}`,
+      });
+      emit({
+        type: 'background.task.terminated',
+        info: {
+          taskId: `task-${label}`,
+          kind: 'agent',
+          agentId: `agent-${label}`,
+          description: `scout ${label}`,
+          status: 'completed',
+          startedAt: 0,
+          endedAt: 1,
+        },
+      });
+    }
+    emit({ type: 'assistant.delta', turnId: 1, delta: 'MAIN-ANSWER' });
+    emit({ type: 'turn.ended', turnId: 1, reason: 'completed' });
+
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      const notificationTurnId = index + 1;
+      emit({
+        type: 'turn.started',
+        turnId: notificationTurnId,
+        origin: {
+          kind: 'task',
+          taskId: `task-${label}`,
+          status: 'completed',
+          notificationId: `ntf-${label}`,
+        },
+      });
+      emit({ type: 'thinking.delta', turnId: notificationTurnId, delta: `reasoning ${label}` });
+      emit({ type: 'assistant.delta', turnId: notificationTurnId, delta: `NOTIFICATION-ANSWER-${label}` });
+      emit({ type: 'turn.ended', turnId: notificationTurnId, reason: 'completed' });
+    }
+
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).toContain('original user question');
+    expect(transcript).toContain('MAIN-ANSWER');
+    const terminalCards = driver.state.transcriptEntries.filter(
+      (entry) => entry.backgroundAgentStatus?.phase === 'completed',
+    );
+    expect(terminalCards).toHaveLength(25);
+    let previousCardPos = -1;
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      const card = terminalCards[index - 1]!;
+      expect(card.turnId).toBe(String(index + 1));
+      expect(card.backgroundAgentStatus?.detail).toBe(`scout ${label}`);
+      const cardPos = transcript.indexOf(`explore agent completed in background (scout ${label})`);
+      const answerPos = transcript.indexOf(`NOTIFICATION-ANSWER-${label}`);
+      expect(cardPos).toBeGreaterThan(previousCardPos);
+      expect(answerPos).toBeGreaterThan(cardPos);
+      previousCardPos = cardPos;
+    }
+  });
+
   it.each(['new', 'switch'] as const)('forgets recorded turns when the session changes (%s)', async (action) => {
     const nextSession = makeSession({ id: 'ses-next' });
     const { driver } = await makeDriver(makeSession(), { createSession: vi.fn(async () => nextSession) });
@@ -4129,45 +4327,36 @@ command = "vim"
 
   it('removes debug timing status from undone turns', async () => {
     const { driver, session } = await makeDriver();
-    const previousDebug = process.env['KIMI_CODE_DEBUG'];
-    process.env['KIMI_CODE_DEBUG'] = '1';
-    try {
-      driver.handleUserInput('hello');
-      driver.sessionEventHandler.handleEvent(
-        {
-          type: 'turn.step.completed',
-          agentId: 'main',
-          sessionId: 'ses-1',
-          turnId: 1,
-          step: 1,
-          llmFirstTokenLatencyMs: 120,
-          llmStreamDurationMs: 800,
-        } as Event,
-        () => {},
-      );
+    vi.stubEnv('KIMI_CODE_DEBUG', '1');
+    driver.handleUserInput('hello');
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'turn.step.completed',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        turnId: 1,
+        step: 1,
+        llmFirstTokenLatencyMs: 120,
+        llmStreamDurationMs: 800,
+      } as Event,
+      () => {},
+    );
 
-      await vi.waitFor(() => {
-        expect(stripSgr(renderTranscript(driver))).toContain('[Debug]');
-      });
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('[Debug]');
+    });
 
-      driver.state.appState.streamingPhase = 'idle';
-      driver.handleUserInput('/undo');
-      await confirmUndoSelection(driver);
+    driver.state.appState.streamingPhase = 'idle';
+    driver.handleUserInput('/undo');
+    await confirmUndoSelection(driver);
 
-      await vi.waitFor(() => {
-        expect(session.undoHistory).toHaveBeenCalledWith(1);
-      });
+    await vi.waitFor(() => {
+      expect(session.undoHistory).toHaveBeenCalledWith(1);
+    });
 
-      const transcript = stripSgr(renderTranscript(driver));
-      expect(transcript).not.toContain('hello');
-      expect(transcript).not.toContain('[Debug]');
-    } finally {
-      if (previousDebug === undefined) {
-        delete process.env['KIMI_CODE_DEBUG'];
-      } else {
-        process.env['KIMI_CODE_DEBUG'] = previousDebug;
-      }
-    }
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).not.toContain('hello');
+    expect(transcript).not.toContain('[Debug]');
   });
 
   it('undoes multiple turns when a count is provided', async () => {
@@ -4359,7 +4548,6 @@ command = "vim"
       'image/png',
       1,
       1,
-      undefined,
       'file-expired',
       1,
     );
@@ -4378,41 +4566,20 @@ command = "vim"
     );
   });
 
-  it.each([false, true])('registers pasted originals before dispatch (goal=%s)', async (goalActive) => {
+  it.each([false, true])('dispatches pasted images without registering separate originals (goal=%s)', async (goalActive) => {
     const attachFile = vi.fn(async () => 'kimi-file://f_original');
     const { driver, session } = await makeDriver(makeSession({ attachFile }));
     const store = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1, {
-      bytes: new Uint8Array([9]), width: 2, height: 2, byteLength: 1, mime: 'image/png',
-    });
+    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1);
     if (goalActive) driver.state.appState.goal = makeActiveGoalSnapshot();
     driver.handleUserInput(attachment.placeholder);
     const dispatch = goalActive ? session.steer : session.prompt;
     await vi.waitFor(() => { expect(dispatch).toHaveBeenCalled(); });
-    expect(attachFile).toHaveBeenCalledWith(expect.any(Uint8Array), { name: 'original.png', mimeType: 'image/png' });
-    expect(dispatch).toHaveBeenCalledWith(expect.arrayContaining([
-      expect.objectContaining({ type: 'text', text: expect.stringContaining('kimi-file://f_original') }),
-    ]), ...(goalActive ? [] : [expect.anything()]));
-  });
-
-  it.each([false, true])('cancels pending original registration before dispatch (goal=%s)', async (goalActive) => {
-    let finish!: (reference: string) => void;
-    const attachFile = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
-    const { driver, session } = await makeDriver(makeSession({ attachFile }));
-    const store = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1, {
-      bytes: new Uint8Array([9]), width: 2, height: 2, byteLength: 1, mime: 'image/png',
-    });
-    if (goalActive) driver.state.appState.goal = makeActiveGoalSnapshot();
-    driver.handleUserInput(attachment.placeholder);
-    await vi.waitFor(() => { expect(attachFile).toHaveBeenCalled(); });
-    driver.state.editor.handleInput(goalActive ? '\u001B' : '\u0003');
-    await vi.waitFor(() => { expect(driver.state.appState.streamingPhase).toBe('idle'); });
-    finish('kimi-file://f_original');
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(session.prompt).not.toHaveBeenCalled();
-    expect(session.steer).not.toHaveBeenCalled();
-    expect(session.cancel).toHaveBeenCalled();
+    expect(attachFile).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith(
+      [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AQ==' } }],
+      ...(goalActive ? [] : [expect.anything()]),
+    );
   });
 
   it('sends pasted image placeholders as image content parts', async () => {
@@ -4534,6 +4701,7 @@ command = "vim"
   });
 
   it.each(['enter', 'steer'])('preserves literal leading multiline input and editor tab normalization (%s)', async (delivery) => {
+    const anyPromptId = expect.any(String);
     for (const separator of ['\n', '\t']) {
       const session = makeSession({
         listSkills: vi.fn(async () => [
@@ -4559,19 +4727,22 @@ command = "vim"
         await vi.waitFor(() => {
           expect(session.promptWithSkills).toHaveBeenCalled();
         });
-        if (delivery === 'enter') expect(session.promptWithSkills).toHaveBeenCalledWith(
-          '/skill:review    explain this', [{ name: 'review', args: 'explain this' }],
-        );
-        else expect(session.promptWithSkills).toHaveBeenCalledWith(
-          '/skill:review    explain this', [{ name: 'review', args: 'explain this' }], { steerIfActive: true },
+        const options = delivery === 'enter'
+          ? { promptId: anyPromptId }
+          : { steerIfActive: true, promptId: anyPromptId };
+        expect(session.promptWithSkills).toHaveBeenCalledWith(
+          '/skill:review    explain this',
+          [{ name: 'review', args: 'explain this' }],
+          options,
         );
       }
     }
   });
 
   it('keeps a pending skill video when another input creates the first session', async () => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
-    const sourcePath = join(process.env['KIMI_CODE_HOME'], 'example.mp4');
+    const home = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const sourcePath = join(home, 'example.mp4');
     await writeFile(sourcePath, 'example video');
     const session = makeSession({
       listSkills: vi.fn(async () => [
@@ -4612,11 +4783,11 @@ command = "vim"
   });
 
   it('keeps queued image parts aligned when one stashed skill attachment was removed', async () => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     const { driver, session } = await makeDriver();
     const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const first = imageStore.addImage(new Uint8Array([1]), 'image/png', 1, 1, undefined, 'file-first');
-    const second = imageStore.addImage(new Uint8Array([2]), 'image/png', 1, 1, undefined, 'file-second');
+    const first = imageStore.addImage(new Uint8Array([1]), 'image/png', 1, 1, 'file-first');
+    const second = imageStore.addImage(new Uint8Array([2]), 'image/png', 1, 1, 'file-second');
     const input = `/skill:review ${first.placeholder} ${second.placeholder}`;
     const extraction = extractMediaAttachments(input, imageStore);
     imageStore.remove(first.id);
@@ -4689,8 +4860,9 @@ command = "vim"
   });
 
   it.each(['drain', 'steer'])('uses the cached skill video argument instead of an expired queued video part (%s)', async (delivery) => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
-    const sourcePath = join(process.env['KIMI_CODE_HOME'], 'example.mp4');
+    const home = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const sourcePath = join(home, 'example.mp4');
     await writeFile(sourcePath, 'example video');
     const session = makeSession({
       listSkills: vi.fn(async () => [
@@ -4729,7 +4901,7 @@ command = "vim"
       type: 'video_url', videoUrl: { url: 'kimi-file://file-expiring-video' },
     });
     const args = (skills as Array<{ args: string }>)[0]!.args;
-    const path = args.match(/Attached video file: (.+?) \(open it with ReadMediaFile\)/)?.[1];
+    const path = args.match(/Attached video file: (.+)$/)?.[1];
     expect(path).toBeDefined();
     expect(await readFile(path!)).toEqual(Buffer.from('example video'));
     expect(driver.state.transcriptEntries).toContainEqual(expect.objectContaining({
@@ -4742,7 +4914,8 @@ command = "vim"
   });
 
   it.each(['image', 'video'])('preserves skill media arguments when the cache hint starts a new session (%s)', async (kind) => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
+    const home = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', home);
     const listSkills = vi.fn(async () => [
       { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
     ]);
@@ -4773,7 +4946,7 @@ command = "vim"
     const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
     const attachment = kind === 'image'
       ? stagedImage(imageStore, 'file-cached-skill')
-      : imageStore.addVideo('video/mp4', join(process.env['KIMI_CODE_HOME'], 'example.mp4'));
+      : imageStore.addVideo('video/mp4', join(home, 'example.mp4'));
     if (attachment.kind === 'video') {
       await writeFile(attachment.sourcePath, 'example video');
       imageStore.completeVideo(attachment, {
@@ -4803,7 +4976,7 @@ command = "vim"
       expect(skills).toEqual([{ name: 'review', args: expect.stringContaining(`Attached ${kind} file:`) }]);
       const args = (skills as Array<{ args: string }>)[0]!.args;
       expect(args).not.toContain(attachment.placeholder);
-      const path = args.match(/Attached (?:image|video) file: (.+?) \(open it with ReadMediaFile\)/)?.[1];
+      const path = args.match(/Attached (?:image|video) file: (.+)$/)?.[1];
       expect(path).toBeDefined();
       expect(await readFile(path!)).toEqual(kind === 'image' ? Buffer.from([0xaa, 0xbb]) : Buffer.from('example video'));
       expect(driver.state.transcriptEntries).toContainEqual(expect.objectContaining({
@@ -4824,8 +4997,9 @@ command = "vim"
     { prefix: 'watch /skill:review', skills: [{ name: 'review' }] },
     { prefix: '/skill:review /skill:security', skills: [{ name: 'review' }, { name: 'security' }] },
   ])('waits for a pending video before submitting a skill prompt ($prefix)', async ({ prefix, skills }) => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
-    const sourcePath = join(process.env['KIMI_CODE_HOME'], 'example.mp4');
+    const home = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const sourcePath = join(home, 'example.mp4');
     await writeFile(sourcePath, 'example video');
     const session = makeSession({
       listSkills: vi.fn(async () => [
@@ -4862,6 +5036,7 @@ command = "vim"
           { type: 'video_url', videoUrl: { url: 'kimi-file://file-skill-video' } },
         ],
         skills,
+        { promptId: expect.any(String) },
       );
     });
     expect(driver.state.transcriptEntries).toContainEqual(expect.objectContaining({
@@ -5033,7 +5208,7 @@ command = "vim"
   });
 
   it('releases every queued use of shared media when the queue is discarded', async () => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     const { driver, harness } = await makeDriver();
     const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
     const attachment = stagedImage(imageStore, 'file-queued');
@@ -5099,7 +5274,7 @@ command = "vim"
       expect(session.promptWithSkills).toHaveBeenCalledWith(
         '/skill:review src/app.ts',
         [{ name: 'review', args: 'src/app.ts' }],
-        { steerIfActive: true },
+        { steerIfActive: true, promptId: expect.any(String) },
       );
       expect(driver.state.queuedMessages).toEqual([]);
     });
@@ -5129,7 +5304,7 @@ command = "vim"
     await vi.waitFor(() => {
       expect(session.promptWithSkills).toHaveBeenCalledWith('/skill:review', [
         expect.objectContaining({ name: 'review', path }),
-      ], { steerIfActive: true });
+      ], { steerIfActive: true, promptId: expect.any(String) });
     });
     const entry = driver.state.transcriptEntries.find((item) => item.kind === 'user' && item.content === '/skill:review');
     expect(entry?.inlineSkillActivations).toEqual([
@@ -5140,8 +5315,9 @@ command = "vim"
   it.each(['/skill:review', 'check /skill:review'])(
     'retries a failed skill video from input history (%s)',
     async (prefix) => {
-      process.env['KIMI_CODE_HOME'] = await makeTempHome();
-      const sourcePath = join(process.env['KIMI_CODE_HOME'], 'example.mp4');
+      const home = await makeTempHome();
+      vi.stubEnv('KIMI_CODE_HOME', home);
+      const sourcePath = join(home, 'example.mp4');
       await writeFile(sourcePath, 'example video');
       const promptWithSkills = vi.fn(async (_input: unknown) => {})
         .mockRejectedValueOnce(new Error('Skill dispatch failed'))
@@ -5213,7 +5389,7 @@ command = "vim"
       expect(session.promptWithSkills).toHaveBeenCalledWith([
         { type: 'text', text: 'watch /skill:review ' },
         { type: 'video_url', videoUrl: { url: 'kimi-file://file-retried-skill' } },
-      ], [{ name: 'review' }]);
+      ], [{ name: 'review' }], { promptId: expect.any(String) });
     });
     emitTurn(driver, 1);
     await vi.waitFor(() => { expect(harness.deleteFile).toHaveBeenCalledWith('file-retried-skill'); });
@@ -5253,7 +5429,7 @@ command = "vim"
       const skills = input.startsWith('/skill:')
         ? [{ name: 'security', args: 'file.ts' }]
         : [{ name: 'security' }];
-      expect(session.promptWithSkills).toHaveBeenLastCalledWith(edited, skills);
+      expect(session.promptWithSkills).toHaveBeenLastCalledWith(edited, skills, { promptId: expect.any(String) });
       expect(driver.state.queuedMessages).toEqual([]);
     },
   );
@@ -5415,7 +5591,7 @@ command = "vim"
       (item) => { driver.sendQueuedMessage(session, item); },
     );
     await vi.waitFor(() => { expect(session.prompt).toHaveBeenCalledTimes(2); });
-    expect(session.prompt).toHaveBeenLastCalledWith('QUEUED_TAIL', { promptId: undefined });
+    expect(session.prompt).toHaveBeenLastCalledWith('QUEUED_TAIL', { promptId: expect.any(String) });
     expect(driver.state.queuedMessages.map((item) => item.text)).toEqual(['OUTSIDE']);
     expect(promptWithSkills).toHaveBeenCalledOnce();
   });
@@ -5502,7 +5678,7 @@ command = "vim"
   });
 
   it('keeps a skill steer media lease unclaimed by the previous turn until the consuming turn handoff', async () => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     const session = makeSession({
       listSkills: vi.fn(async () => [
         { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
@@ -5569,7 +5745,7 @@ command = "vim"
     expect(driver.state.livePane.mode).toBe('idle');
     expect(driver.state.queuedMessages).toEqual([]);
     expect(session.steer).toHaveBeenCalledTimes(2);
-    expect(session.steer).toHaveBeenLastCalledWith('later');
+    expect(session.steer).toHaveBeenLastCalledWith('later', { promptId: expect.any(String) });
     expect(session.promptWithSkills).not.toHaveBeenCalled();
     expect(session.prompt).not.toHaveBeenCalled();
   });
@@ -5612,8 +5788,12 @@ command = "vim"
       kind: 'user', content: 'later',
     }));
     expect(session.steer).toHaveBeenCalledTimes(2);
-    expect(session.steer).toHaveBeenLastCalledWith('later');
+    expect(session.steer).toHaveBeenLastCalledWith('later', { promptId: expect.any(String) });
     expect(session.promptWithSkills).toHaveBeenCalledOnce();
+    expect(session.promptWithSkills).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+      steerIfActive: true,
+      promptId: expect.any(String),
+    });
     expect(session.prompt).not.toHaveBeenCalled();
   });
 
@@ -5631,7 +5811,7 @@ command = "vim"
     await vi.waitFor(() => {
       expect(stripSgr(renderTranscript(driver))).toContain('Input unavailable');
     });
-    expect(session.steer).toHaveBeenCalledWith('keep this input');
+    expect(session.steer).toHaveBeenCalledWith('keep this input', { promptId: expect.any(String) });
     expect(driver.state.queuedMessages).toEqual([]);
     expect(driver.state.transcriptEntries).toContainEqual(expect.objectContaining({
       kind: 'user', content: 'keep this input',
@@ -6086,7 +6266,7 @@ command = "vim"
       (item) => { driver.sendQueuedMessage(session, item); },
     );
     await vi.waitFor(() => { expect(session.prompt).toHaveBeenCalledOnce(); });
-    expect(session.prompt).toHaveBeenCalledWith('newer', { promptId: undefined });
+    expect(session.prompt).toHaveBeenCalledWith('newer', { promptId: expect.any(String) });
     expect(promptWithSkills).toHaveBeenCalledTimes(2);
     expect(driver.state.queuedMessages).toEqual([]);
   });
@@ -6127,7 +6307,7 @@ command = "vim"
       { type: 'image_url', imageUrl: { url: 'kimi-file://file-skill-media' } },
     ]);
     expect(skills[0]?.name).toBe('review');
-    expect(skills[0]?.args).toMatch(/^look Attached image file: .+\.png \(open it with ReadMediaFile\)$/);
+    expect(skills[0]?.args).toMatch(/^look Attached image file: .+\.png$/);
     expect(skills[0]?.args).not.toContain(attachment.placeholder);
     expect(driver.state.transcriptEntries).toContainEqual(
       expect.objectContaining({ kind: 'user', content: text, skillNames: ['review'] }),
@@ -6192,13 +6372,13 @@ command = "vim"
     driver.sendQueuedMessage(session, queued);
 
     expect(session.promptWithSkills).toHaveBeenCalledWith(
-      '/demo refactor auth and ui', [{ name: 'demo', args: 'refactor auth and ui' }],
+      '/demo refactor auth and ui', [{ name: 'demo', args: 'refactor auth and ui' }], { promptId: expect.any(String) },
     );
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
 
   it('uses the existing media queue policy after the selected model changes', async () => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     const session = makeSession({
       listSkills: vi.fn(async () => [
         { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
@@ -6221,7 +6401,7 @@ command = "vim"
     driver.sendQueuedMessage(session, queued);
 
     await vi.waitFor(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith(expect.any(Array), [{ name: 'review' }]);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(expect.any(Array), [{ name: 'review' }], { promptId: expect.any(String) });
     });
     expect(driver.state.queuedMessages).toEqual([]);
   });
@@ -6264,75 +6444,100 @@ command = "vim"
     driver.sendQueuedMessage(session, queued);
 
     expect(session.promptWithSkills).toHaveBeenCalledWith(
-      '/demo refactor auth and ui', [{ name: 'demo', args: 'refactor auth and ui' }],
+      '/demo refactor auth and ui', [{ name: 'demo', args: 'refactor auth and ui' }], { promptId: expect.any(String) },
     );
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
 
-  it('queues /compact while streaming and fires it when the queued turn ends', async () => {
-    const { driver, session, harness } = await makeDriver();
+  it('schedules /compact via the SDK while streaming and holds local queued prompts until it completes', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver, harness } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
     harness.track.mockClear();
 
     driver.handleUserInput('/compact focus on src');
-
-    expect(session.compact).not.toHaveBeenCalled();
-    expect(driver.state.queuedMessages).toEqual([
-      {
-        text: '/compact focus on src',
-        agentId: 'main',
-        mode: 'compact',
-        compactInstruction: 'focus on src',
-        queuedAfterAutoSerial: 0,
-      },
-    ]);
-    expect(harness.track).toHaveBeenCalledWith('input_queue', undefined);
-    expect(stripSgr(renderTranscript(driver))).not.toContain('Cannot /compact');
-
-    driver.sessionEventHandler.handleEvent(
-      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed' } as Event,
-      (item) => { driver.sendQueuedMessage(session, item); },
-    );
+    driver.handleUserInput('after compact');
 
     await vi.waitFor(() => {
       expect(session.compact).toHaveBeenCalledWith({ instruction: 'focus on src' });
     });
+    expect(driver.state.queuedMessages.map((m) => m.text)).toEqual(['after compact']);
+    expect(harness.track).toHaveBeenCalledWith('input_command', { command: 'compact' });
+    expect(stripSgr(renderTranscript(driver))).toContain('Scheduled /compact after current turn.');
+
+    const sendQueued = (item: QueuedMessage) => { driver.sendQueuedMessage(session, item); };
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact', instruction: 'focus on src' } as Event,
+      sendQueued,
+    );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 1, reason: 'completed', continuation: 'none' } as Event,
+      sendQueued,
+    );
+    expect(driver.streamingUI.hasHeldContinuation()).toBe(true);
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(driver.state.queuedMessages.map((m) => m.text)).toEqual(['after compact']);
+    expect(driver.state.scheduledCompaction).toEqual({ promptId: 'p_compact', instruction: 'focus on src' });
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1' } as Event,
+      sendQueued,
+    );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.started', agentId: 'main', sessionId: 'ses-1', trigger: 'manual' } as Event,
+      sendQueued,
+    );
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'compaction.completed',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        result: { summary: 's', compactedCount: 1, tokensBefore: 10, tokensAfter: 5 },
+      } as Event,
+      sendQueued,
+    );
+
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledWith('after compact', { promptId: expect.any(String) });
+    });
     expect(driver.state.queuedMessages).toEqual([]);
+    expect(driver.state.scheduledCompaction).toBeUndefined();
   });
 
-  it('runs a queued /compact in FIFO order between queued prompts', async () => {
-    const { driver, session } = await makeDriver();
+  it('runs a scheduled /compact at the current turn boundary ahead of all locally queued prompts', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
 
     driver.handleUserInput('first');
     driver.handleUserInput('/compact tidy up');
     driver.handleUserInput('second');
 
-    expect(driver.state.queuedMessages.map((m) => m.text)).toEqual([
-      'first',
-      '/compact tidy up',
-      'second',
-    ]);
-
-    const sendQueued = (item: QueuedMessage) => { driver.sendQueuedMessage(session, item); };
-    driver.sessionEventHandler.handleEvent(
-      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed' } as Event,
-      sendQueued,
-    );
-    await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('first', { promptId: undefined });
-    });
-    expect(session.compact).not.toHaveBeenCalled();
-
-    driver.sessionEventHandler.handleEvent(
-      { type: 'turn.ended', agentId: 'main', turnId: 2, reason: 'completed' } as Event,
-      sendQueued,
-    );
     await vi.waitFor(() => {
       expect(session.compact).toHaveBeenCalledWith({ instruction: 'tidy up' });
     });
-    expect(session.prompt).not.toHaveBeenCalledWith('second', { promptId: undefined });
+    expect(driver.state.queuedMessages.map((m) => m.text)).toEqual(['first', 'second']);
 
+    const sendQueued = (item: QueuedMessage) => { driver.sendQueuedMessage(session, item); };
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact', instruction: 'tidy up' } as Event,
+      sendQueued,
+    );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 1, reason: 'completed' } as Event,
+      sendQueued,
+    );
+    expect(driver.streamingUI.hasHeldContinuation()).toBe(true);
+    expect(session.prompt).not.toHaveBeenCalled();
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1' } as Event,
+      sendQueued,
+    );
     driver.sessionEventHandler.handleEvent(
       { type: 'compaction.started', agentId: 'main', sessionId: 'ses-1', trigger: 'manual' } as Event,
       sendQueued,
@@ -6347,9 +6552,34 @@ command = "vim"
       sendQueued,
     );
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('second', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('first', { promptId: expect.any(String) });
     });
-    expect(driver.state.queuedMessages).toEqual([]);
+    expect(driver.state.queuedMessages.map((m) => m.text)).toEqual(['second']);
+
+    const compacting = await makeDriver();
+    compacting.driver.state.appState.loopLifecycleEvents = true;
+    compacting.driver.state.appState.streamingPhase = 'waiting';
+    compacting.driver.state.appState.isCompacting = true;
+    const compactingSend = vi.fn();
+    compacting.driver.handleUserInput('held for compaction');
+    compacting.driver.sessionEventHandler.handleEvent(
+      { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 4, reason: 'completed', continuation: 'none' } as Event,
+      compactingSend,
+    );
+    expect(compactingSend).not.toHaveBeenCalled();
+    expect(compacting.driver.state.queuedMessages.map((item) => item.text)).toEqual(['held for compaction']);
+
+    compacting.driver.sessionEventHandler.handleEvent(
+      {
+        type: 'compaction.completed',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        result: { summary: 's', compactedCount: 1, tokensBefore: 10, tokensAfter: 5 },
+      } as Event,
+      compactingSend,
+    );
+    await vi.waitFor(() => expect(compactingSend).toHaveBeenCalledOnce());
+    expect(compacting.driver.state.queuedMessages).toEqual([]);
   });
 
   it('compacts and switches before sending the next queued prompt', async () => {
@@ -6359,6 +6589,7 @@ command = "vim"
     const calls: string[] = [];
     session.compact.mockImplementation(async () => {
       calls.push('compact');
+      return { promptId: 'p_compact', acceptedAs: 'compact' as const };
     });
     const originalSetModel = session.setModel.getMockImplementation();
     const originalSetThinking = session.setThinking.getMockImplementation();
@@ -6430,7 +6661,7 @@ command = "vim"
 
     resolveSetModel();
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: expect.any(String) });
     });
     expect(calls).toEqual([
       'compact',
@@ -6449,7 +6680,7 @@ command = "vim"
       sendQueued,
     );
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('typed during switch', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('typed during switch', { promptId: expect.any(String) });
     });
   });
 
@@ -6674,7 +6905,7 @@ command = "vim"
     );
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('after failed compaction', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('after failed compaction', { promptId: expect.any(String) });
     });
     expect(session.setModel).not.toHaveBeenCalled();
     expect(driver.state.queuedMessageDispatchPending).toBe(false);
@@ -6703,7 +6934,7 @@ command = "vim"
     );
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('after unable compaction', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('after unable compaction', { promptId: expect.any(String) });
     });
     expect(session.setModel).not.toHaveBeenCalled();
     const transcript = stripSgr(renderTranscript(driver)).replaceAll(/\s+/g, ' ');
@@ -6714,7 +6945,14 @@ command = "vim"
   });
 
   it('steers only messages ahead of a queued model switch on Ctrl-S', async () => {
-    const { driver, session } = await makeDriver();
+    let resolveSteer!: () => void;
+    const steer = vi.fn((_input: unknown, _options?: { promptId?: string }) =>
+      new Promise<void>((resolve) => {
+        resolveSteer = resolve;
+      }),
+    );
+    const session = makeSession({ steer });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
     driver.streamingUI.setTurnId('1');
     driver.handleUserInput('msg1');
@@ -6722,13 +6960,41 @@ command = "vim"
     driver.handleUserInput('msg2');
 
     driver.state.editor.onCtrlS?.();
-    await new Promise((resolve) => setImmediate(resolve));
 
-    expect(session.steer).toHaveBeenCalledWith('msg1');
+    const promptId = steer.mock.calls[0]?.[1]?.promptId;
+    expect(promptId).toEqual(expect.any(String));
+    expect(steer).toHaveBeenCalledWith('msg1', { promptId });
+    const emitQueued = (id: string) => {
+      driver.sessionEventHandler.handleEvent(
+        {
+          type: 'prompt.queued',
+          agentId: 'main',
+          sessionId: 'ses-1',
+          promptId: id,
+          content: [{ type: 'text', text: 'msg1' }],
+          queueLength: 1,
+        } as unknown as Event,
+        () => {},
+      );
+    };
+    emitQueued('another-client-prompt');
+    expect(driver.state.queuedMessages).toHaveLength(3);
+
+    vi.mocked(driver.state.ui.requestRender).mockClear();
+    emitQueued(promptId!);
+
     expect(driver.state.queuedMessages.map((item) => item.text)).toEqual([
       '/model model-b',
       'msg2',
     ]);
+    expect(driver.state.ui.requestRender).toHaveBeenCalled();
+    expect(driver.state.transcriptEntries).toContainEqual(expect.objectContaining({
+      kind: 'user',
+      content: 'msg1',
+      steerPending: true,
+    }));
+    resolveSteer();
+    await new Promise((resolve) => setImmediate(resolve));
   });
 
   it('recalls a queued model switch into the editor on up arrow', async () => {
@@ -6745,24 +7011,21 @@ command = "vim"
     expect(session.compact).not.toHaveBeenCalled();
   });
 
-  it('rejects a second /compact while one is already queued', async () => {
-    const { driver, session, harness } = await makeDriver();
+  it('sends a second /compact to the SDK to update the scheduled instruction without queueing a message', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
     driver.handleUserInput('/compact one');
-    harness.track.mockClear();
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(1));
 
     driver.handleUserInput('/compact two');
 
-    expect(session.compact).not.toHaveBeenCalled();
-    expect(driver.state.queuedMessages).toEqual([
-      expect.objectContaining({ mode: 'compact', compactInstruction: 'one' }),
-    ]);
-    expect(harness.track).toHaveBeenCalledWith('input_command_invalid', {
-      reason: 'duplicate-compact',
-      command: 'compact',
-    });
-    expect(stripSgr(renderTranscript(driver))).toContain('A /compact is already queued.');
-    expect(driver.state.editor.getText()).toBe('/compact two');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(2));
+    expect(session.compact).toHaveBeenNthCalledWith(2, { instruction: 'two' });
+    expect(driver.state.queuedMessages).toEqual([]);
+    expect(driver.state.editor.getText()).toBe('');
   });
 
   it('keeps /compact blocked while compacting', async () => {
@@ -6800,8 +7063,11 @@ command = "vim"
     expect(driver.state.editor.getText()).toBe('/compact');
   });
 
-  it('queues /compact submitted while the lazy session creation was in flight', async () => {
-    const lazySession = makeSession({ id: 'ses-lazy' });
+  it('schedules /compact through the SDK after lazy session creation finishes while streaming', async () => {
+    const lazySession = makeSession({
+      id: 'ses-lazy',
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
     const startupInput: KimiTUIStartupInput = {
       ...makeStartupInput(),
       cliOptions: { ...makeStartupInput().cliOptions, model: 'k2' },
@@ -6821,17 +7087,20 @@ command = "vim"
 
     resolveCreate(lazySession);
     await vi.waitFor(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
+      expect(lazySession.compact).toHaveBeenCalledWith({ instruction: undefined });
     });
-    expect(driver.state.queuedMessages).toEqual([
-      expect.objectContaining({ mode: 'compact', text: '/compact' }),
-    ]);
-    expect(lazySession.compact).not.toHaveBeenCalled();
+    expect(driver.state.queuedMessages).toEqual([]);
     expect(stripSgr(renderTranscript(driver))).not.toContain('Cannot /compact');
   });
 
-  it('restores the input when a second /compact is refused during lazy session creation', async () => {
-    const lazySession = makeSession({ id: 'ses-lazy' });
+  it('reports a /compact failure after lazy session creation without resetting the streaming turn', async () => {
+    const lazySession = makeSession({
+      id: 'ses-lazy',
+      compact: vi.fn(async () => {
+        throw new Error('compaction unavailable');
+      }),
+    });
     const startupInput: KimiTUIStartupInput = {
       ...makeStartupInput(),
       cliOptions: { ...makeStartupInput().cliOptions, model: 'k2' },
@@ -6848,31 +7117,101 @@ command = "vim"
       expect(harness.createSession).toHaveBeenCalledTimes(1);
     });
     driver.handleUserInput('/compact');
-    driver.handleUserInput('/compact');
 
     resolveCreate(lazySession);
     await vi.waitFor(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
-      expect(stripSgr(renderTranscript(driver))).toContain('A /compact is already queued.');
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
+      expect(stripSgr(renderTranscript(driver))).toContain('compaction unavailable');
     });
-    expect(driver.state.editor.getText()).toBe('/compact');
-    expect(driver.state.queuedMessages).toEqual([
-      expect.objectContaining({ mode: 'compact', text: '/compact' }),
-    ]);
-    expect(lazySession.compact).not.toHaveBeenCalled();
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+    expect(driver.state.queuedMessages).toEqual([]);
   });
 
-  it('skips a queued /compact when an auto compaction completed while it waited', async () => {
-    const { driver, session } = await makeDriver();
+  it('drains locally queued prompts when a scheduled /compact is cleared without starting', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
     driver.handleUserInput('/compact');
     driver.handleUserInput('after compact');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(1));
 
     const sendQueued = (item: QueuedMessage) => { driver.sendQueuedMessage(session, item); };
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact' } as Event,
+      sendQueued,
+    );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 1, reason: 'completed' } as Event,
+      sendQueued,
+    );
+    expect(driver.streamingUI.hasHeldContinuation()).toBe(true);
+    expect(session.prompt).not.toHaveBeenCalled();
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1' } as Event,
+      sendQueued,
+    );
+
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledWith('after compact', { promptId: expect.any(String) });
+    });
+    expect(driver.state.scheduledCompaction).toBeUndefined();
+    expect(driver.state.queuedMessages).toEqual([]);
+  });
+
+  it('keeps locally queued prompts held across a cancelled auto compaction while /compact is scheduled', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.streamingPhase = 'waiting';
+    driver.handleUserInput('/compact');
+    driver.handleUserInput('after compact');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledWith({ instruction: undefined }));
+
+    const sendQueued = (item: QueuedMessage) => { driver.sendQueuedMessage(session, item); };
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact' } as Event,
+      sendQueued,
+    );
     driver.sessionEventHandler.handleEvent(
       { type: 'compaction.started', agentId: 'main', sessionId: 'ses-1', trigger: 'auto' } as Event,
       sendQueued,
     );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.cancelled', agentId: 'main', sessionId: 'ses-1' } as Event,
+      sendQueued,
+    );
+    expect(driver.state.queuedMessageDispatchPending).toBe(false);
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(driver.state.queuedMessages.map((m) => m.text)).toEqual(['after compact']);
+  });
+
+  it('keeps manual compaction independent of turn state and drains queued input', async () => {
+    const { driver, session } = await makeDriver();
+    const sendQueued = (item: QueuedMessage) => { driver.sendQueuedMessage(session, item); };
+    driver.sessionEventHandler.handleEvent(
+      { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 41, reason: 'completed' } as Event,
+      sendQueued,
+    );
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.started', agentId: 'main', sessionId: 'ses-1', trigger: 'manual' } as Event,
+      sendQueued,
+    );
+
+    expect(driver.state.appState.isCompacting).toBe(true);
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.livePane.mode).toBe('idle');
+
+    driver.handleUserInput('after compact');
+
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(driver.state.queuedMessages).toEqual([{ text: 'after compact', agentId: 'main' }]);
+
     driver.sessionEventHandler.handleEvent(
       {
         type: 'compaction.completed',
@@ -6883,35 +7222,99 @@ command = "vim"
       sendQueued,
     );
 
+    expect(driver.streamingUI.getTurnContext().turnId).toBeUndefined();
+    expect(driver.state.appState.isCompacting).toBe(false);
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.livePane.mode).toBe('idle');
+
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('after compact', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('after compact', { promptId: expect.any(String) });
     });
-    expect(session.compact).not.toHaveBeenCalled();
-    expect(stripSgr(renderTranscript(driver))).toContain(
-      'Skipped queued /compact — context was already auto-compacted.',
-    );
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
     expect(driver.state.queuedMessages).toEqual([]);
   });
 
-  it('still fires a queued /compact when the intervening auto compaction is cancelled', async () => {
+  it('preserves the active turn across auto compaction', async () => {
     const { driver, session } = await makeDriver();
-    driver.state.appState.streamingPhase = 'waiting';
-    driver.handleUserInput('/compact');
-
     const sendQueued = (item: QueuedMessage) => { driver.sendQueuedMessage(session, item); };
+    driver.streamingUI.setTurnId('7');
+    driver.state.appState.streamingPhase = 'composing';
+    driver.state.livePane.mode = 'idle';
+
     driver.sessionEventHandler.handleEvent(
       { type: 'compaction.started', agentId: 'main', sessionId: 'ses-1', trigger: 'auto' } as Event,
       sendQueued,
     );
+
+    expect(driver.state.appState.isCompacting).toBe(true);
+    expect(driver.state.appState.streamingPhase).toBe('composing');
+    expect(driver.state.livePane.mode).toBe('idle');
+
+    driver.handleUserInput('queued during auto compaction');
+
     driver.sessionEventHandler.handleEvent(
-      { type: 'compaction.cancelled', agentId: 'main', sessionId: 'ses-1' } as Event,
+      {
+        type: 'compaction.completed',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        result: { summary: 's', compactedCount: 1, tokensBefore: 10, tokensAfter: 5 },
+      } as Event,
       sendQueued,
     );
 
+    expect(driver.state.appState.isCompacting).toBe(false);
+    expect(driver.state.appState.streamingPhase).toBe('composing');
+    expect(driver.streamingUI.getTurnContext().turnId).toBe('7');
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(driver.state.queuedMessages).toEqual([
+      { text: 'queued during auto compaction', agentId: 'main' },
+    ]);
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 7, reason: 'completed' } as Event,
+      sendQueued,
+    );
+
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.livePane.mode).toBe('idle');
+    expect(driver.streamingUI.getTurnContext().turnId).toBeUndefined();
+
     await vi.waitFor(() => {
-      expect(session.compact).toHaveBeenCalledWith({ instruction: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('queued during auto compaction', { promptId: expect.any(String) });
     });
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
     expect(driver.state.queuedMessages).toEqual([]);
+  });
+
+  it('clears a stale turn id when a session request fails locally', async () => {
+    const { driver } = await makeDriver();
+    driver.streamingUI.setTurnId('stale');
+    driver.state.appState.streamingPhase = 'waiting';
+
+    driver.failSessionRequest('request failed');
+
+    expect(driver.streamingUI.getTurnContext().turnId).toBeUndefined();
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.livePane.mode).toBe('idle');
+  });
+
+  it('clears a stale turn id when prompt occupancy recovery opens', async () => {
+    const session = makeSession({
+      prompt: vi.fn(async () => {
+        throw new KimiError(ErrorCodes.SESSION_OCCUPIED, 'in use');
+      }),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('hello');
+    driver.streamingUI.setTurnId('stale');
+
+    await vi.waitFor(() => {
+      expect(driver.state.editorReplacementMounted).toBe(true);
+    });
+    expect(driver.streamingUI.getTurnContext().turnId).toBeUndefined();
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.livePane.mode).toBe('idle');
   });
 
   it('reports a failed compact request as an error instead of staying busy', async () => {
@@ -6977,20 +7380,23 @@ command = "vim"
     });
   });
 
-  it('steers only the messages ahead of a queued /compact on Ctrl-S', async () => {
-    const { driver, session } = await makeDriver();
+  it('steers all locally queued prompts on Ctrl-S even when a /compact is scheduled', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
     driver.streamingUI.setTurnId('1');
     driver.handleUserInput('msg1');
     driver.handleUserInput('/compact foo');
     driver.handleUserInput('msg2');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(1));
 
     driver.state.editor.onCtrlS?.();
-    await new Promise((resolve) => setImmediate(resolve));
+    await vi.waitFor(() => expect(session.steer).toHaveBeenCalledTimes(1));
 
-    expect(session.steer).toHaveBeenCalledTimes(1);
-    expect(session.steer).toHaveBeenCalledWith('msg1');
-    expect(driver.state.queuedMessages.map((m) => m.text)).toEqual(['/compact foo', 'msg2']);
+    expect(session.steer).toHaveBeenCalledWith('msg1\n\nmsg2', { promptId: expect.any(String) });
+    await vi.waitFor(() => expect(driver.state.queuedMessages).toEqual([]));
   });
 
   it('clears settled background records after the steered turn ends', async () => {
@@ -7023,7 +7429,7 @@ command = "vim"
       driver.state.editor.onCtrlS?.();
       await new Promise((resolve) => setImmediate(resolve));
 
-      expect(session.steer).toHaveBeenCalledWith('msg1');
+      expect(session.steer).toHaveBeenCalledWith('msg1', { promptId: expect.any(String) });
       expect(setProgramStatus).not.toHaveBeenCalledWith({ state: 'clear', id: expect.any(String) });
 
       driver.sessionEventHandler.handleEvent(
@@ -7034,179 +7440,231 @@ command = "vim"
     });
   });
 
-  it('steers nothing on Ctrl-S when only /compact items are queued', async () => {
-    const { driver, session } = await makeDriver();
+  it('steers nothing on Ctrl-S when only a /compact is scheduled', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
     driver.streamingUI.setTurnId('1');
     driver.handleUserInput('/compact');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(1));
 
     driver.state.editor.onCtrlS?.();
-    await new Promise((resolve) => setImmediate(resolve));
 
     expect(session.steer).not.toHaveBeenCalled();
-    expect(driver.state.queuedMessages).toEqual([
-      expect.objectContaining({ mode: 'compact', text: '/compact' }),
-    ]);
+    expect(driver.state.queuedMessages).toEqual([]);
   });
 
-  it('auto-steers messages ahead of a queued /compact when a WaitFor starts', async () => {
-    const { driver, session } = await makeDriver();
+  it('auto-steers all locally queued prompts when a WaitFor starts even with a scheduled /compact', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
     driver.handleUserInput('msg1');
     driver.handleUserInput('/compact foo');
     driver.handleUserInput('msg2');
-    expect(driver.state.queuedMessages).toHaveLength(3);
+    expect(driver.state.queuedMessages).toHaveLength(2);
 
     startWaitFor(driver);
 
-    expect(session.steer).toHaveBeenCalledTimes(1);
-    expect(session.steer).toHaveBeenCalledWith('msg1');
-    await vi.waitFor(() => {
-      expect(driver.state.queuedMessages.map((m) => m.text)).toEqual(['/compact foo', 'msg2']);
-    });
+    await vi.waitFor(() => expect(session.steer).toHaveBeenCalledTimes(1));
+    expect(session.steer).toHaveBeenCalledWith('msg1\n\nmsg2', { promptId: expect.any(String) });
+    await vi.waitFor(() => expect(driver.state.queuedMessages).toEqual([]));
   });
 
-  it('omits the steer hint when only /compact items are queued', async () => {
-    const { driver } = await makeDriver();
+  it('shows the scheduled /compact status row without a steer hint when no prompts are queued', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
 
     driver.handleUserInput('/compact');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(1));
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact' } as Event,
+      () => {},
+    );
+
     const compactOnlyPane = driver.state.queueContainer.render(120).map(stripSgr).join('\n');
-    expect(compactOnlyPane).toContain('/compact');
+    expect(compactOnlyPane).toContain('Scheduled /compact after current turn');
     expect(compactOnlyPane).not.toContain('ctrl-s to steer immediately');
   });
 
-  it('omits the steer hint when every steerable message sits behind a queued /compact', async () => {
-    const { driver } = await makeDriver();
+  it('renders the scheduled /compact above steerable queued prompts', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
 
     driver.handleUserInput('/compact');
     driver.handleUserInput('plain note');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(1));
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact' } as Event,
+      () => {},
+    );
 
     const pane = driver.state.queueContainer.render(120).map(stripSgr).join('\n');
-    expect(pane).not.toContain('ctrl-s to steer immediately');
-  });
-
-  it('shows the steer hint when a steerable message sits ahead of a queued /compact', async () => {
-    const { driver } = await makeDriver();
-    driver.state.appState.streamingPhase = 'waiting';
-
-    driver.handleUserInput('plain note');
-    driver.handleUserInput('/compact');
-
-    const pane = driver.state.queueContainer.render(120).map(stripSgr).join('\n');
+    expect(pane.indexOf('Scheduled /compact after current turn')).toBeLessThan(pane.indexOf('plain note'));
     expect(pane).toContain('ctrl-s to steer immediately');
   });
 
-  it('recalls a queued /compact into the editor on up arrow', async () => {
-    const { driver } = await makeDriver();
+  it('cancels only the scheduled /compact on ESC once the turn is idle', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.streamingPhase = 'waiting';
+    driver.handleUserInput('/compact');
+    driver.handleUserInput('plain note');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(1));
+
+    const sendQueued = (item: QueuedMessage) => { driver.sendQueuedMessage(session, item); };
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact' } as Event,
+      sendQueued,
+    );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 1, reason: 'completed' } as Event,
+      sendQueued,
+    );
+    expect(driver.streamingUI.hasHeldContinuation()).toBe(true);
+
+    driver.state.editor.onEscape?.();
+    await vi.waitFor(() => expect(session.cancelCompaction).toHaveBeenCalledTimes(1));
+    expect(session.cancel).not.toHaveBeenCalled();
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1' } as Event,
+      sendQueued,
+    );
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledWith('plain note', { promptId: expect.any(String) });
+    });
+  });
+
+  it('recalls a scheduled /compact into the editor on up arrow and cancels it on the engine', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';
     driver.handleUserInput('/compact bring it back');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(1));
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact', instruction: 'bring it back' } as Event,
+      () => {},
+    );
 
     expect(driver.state.editor.onUpArrowEmpty?.()).toBe(true);
 
     expect(driver.state.editor.getText()).toBe('/compact bring it back');
+    expect(driver.state.scheduledCompaction).toBeUndefined();
     expect(driver.state.queuedMessages).toEqual([]);
+    expect(session.cancelCompaction).toHaveBeenCalledTimes(1);
   });
 
-  it('attempts a failed queued /compact fire three times, then drops it and drains on', async () => {
-    vi.useFakeTimers();
-    try {
-      const session = makeSession({
-        compact: vi.fn(async () => {
-          throw new Error('COMPACTION_UNABLE');
-        }),
-      });
-      const { driver } = await makeDriver(session);
-      driver.state.queuedMessages = [
-        { text: '/compact', agentId: 'main', mode: 'compact', queuedAfterAutoSerial: 0 },
-        { text: 'next', agentId: 'main' },
-      ];
+  it('keeps the streaming turn state intact when /compact fails while busy', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => {
+        throw new Error('COMPACTION_UNABLE');
+      }),
+    });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.streamingPhase = 'waiting';
+    driver.handleUserInput('next');
+    driver.handleUserInput('/compact');
 
-      driver.sendQueuedMessage(session, driver.state.queuedMessages.shift()!);
-      await vi.advanceTimersByTimeAsync(0);
-      const requeuedPane = driver.state.queueContainer.render(120).map(stripSgr).join('\n');
-      expect(requeuedPane).toContain('/compact');
-      await vi.advanceTimersByTimeAsync(1000);
-      await vi.advanceTimersByTimeAsync(1000);
-      await vi.advanceTimersByTimeAsync(1000);
-
-      expect(session.compact).toHaveBeenCalledTimes(3);
-      expect(session.prompt).toHaveBeenCalledWith('next', { promptId: undefined });
-      expect(driver.state.queuedMessages).toEqual([]);
-      expect(stripSgr(renderTranscript(driver))).toContain('Failed to run queued /compact');
-    } finally {
-      vi.useRealTimers();
-    }
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('COMPACTION_UNABLE');
+    });
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+    expect(driver.state.queuedMessages.map((m) => m.text)).toEqual(['next']);
   });
 
-  it('waits for idle before retrying a failed queued /compact fire', async () => {
-    vi.useFakeTimers();
-    try {
-      const session = makeSession({
-        compact: vi.fn(async () => {
-          throw new Error('COMPACTION_UNABLE');
-        }),
-      });
-      const { driver } = await makeDriver(session);
-      driver.state.queuedMessages = [
-        { text: '/compact', agentId: 'main', mode: 'compact', queuedAfterAutoSerial: 0 },
-      ];
+  it('defers terminal completion notification until a scheduled /compact finishes when no prompts are queued', async () => {
+    const session = makeSession({
+      compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'queue' as const })),
+    });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.loopLifecycleEvents = true;
+    driver.state.appState.notifications = { ...driver.state.appState.notifications, enabled: true };
+    driver.state.appState.streamingPhase = 'waiting';
+    driver.streamingUI.setTurnId('1');
+    driver.handleUserInput('/compact');
+    await vi.waitFor(() => expect(session.compact).toHaveBeenCalledTimes(1));
 
-      driver.sendQueuedMessage(session, driver.state.queuedMessages.shift()!);
-      expect(session.compact).toHaveBeenCalledTimes(1);
+    const sendQueued = (item: QueuedMessage) => { driver.sendQueuedMessage(session, item); };
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact' } as Event,
+      sendQueued,
+    );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 1, reason: 'completed', continuation: 'none' } as Event,
+      sendQueued,
+    );
+    expect(driver.state.terminalState.notificationKeys.size).toBe(0);
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
 
-      driver.state.appState.streamingPhase = 'waiting';
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(session.compact).toHaveBeenCalledTimes(1);
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1' } as Event,
+      sendQueued,
+    );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.started', agentId: 'main', sessionId: 'ses-1', trigger: 'manual' } as Event,
+      sendQueued,
+    );
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'compaction.completed',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        result: { summary: 's', compactedCount: 1, tokensBefore: 10, tokensAfter: 5 },
+      } as Event,
+      sendQueued,
+    );
 
-      driver.state.appState.streamingPhase = 'idle';
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(session.compact).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    expect([...driver.state.terminalState.notificationKeys].some((key) => key.startsWith('turn-complete:'))).toBe(true);
+    expect(driver.state.appState.streamingPhase).toBe('idle');
   });
 
-  it('requeues a queued /compact without firing when another compaction is already running', async () => {
-    vi.useFakeTimers();
-    try {
-      const { driver, session } = await makeDriver();
-      driver.state.queuedMessages = [
-        { text: '/compact', agentId: 'main', mode: 'compact', queuedAfterAutoSerial: 0 },
-      ];
-      driver.state.appState.isCompacting = true;
+  it('updates the scheduled /compact row when the engine publishes a new instruction', async () => {
+    const { driver } = await makeDriver();
+    driver.state.appState.streamingPhase = 'waiting';
 
-      driver.sendQueuedMessage(session, driver.state.queuedMessages.shift()!);
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact', instruction: 'first' } as Event,
+      () => {},
+    );
+    expect(driver.state.queueContainer.render(120).map(stripSgr).join('\n')).toContain('Scheduled /compact after current turn: first');
 
-      expect(session.compact).not.toHaveBeenCalled();
-      expect(driver.state.queuedMessages).toEqual([
-        { text: '/compact', agentId: 'main', mode: 'compact', queuedAfterAutoSerial: 0 },
-      ]);
-
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(session.compact).not.toHaveBeenCalled();
-
-      driver.state.appState.isCompacting = false;
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(session.compact).toHaveBeenCalledWith({ instruction: undefined });
-    } finally {
-      vi.useRealTimers();
-    }
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact', instruction: 'second' } as Event,
+      () => {},
+    );
+    expect(driver.state.queueContainer.render(120).map(stripSgr).join('\n')).toContain('Scheduled /compact after current turn: second');
   });
 
-  it('clears a queued /compact when starting a new session', async () => {
+  it('clears a scheduled /compact when starting a new session', async () => {
     const { driver, session } = await makeDriver();
     driver.state.appState.streamingPhase = 'waiting';
-    driver.handleUserInput('/compact');
-    expect(driver.state.queuedMessages).toHaveLength(1);
+    driver.sessionEventHandler.handleEvent(
+      { type: 'compaction.schedule_changed', agentId: 'main', sessionId: 'ses-1', promptId: 'p_compact' } as Event,
+      () => {},
+    );
+    expect(driver.state.scheduledCompaction).toEqual({ promptId: 'p_compact' });
 
     driver.state.appState.streamingPhase = 'idle';
     driver.handleUserInput('/new');
 
     await vi.waitFor(() => {
-      expect(driver.state.queuedMessages).toEqual([]);
+      expect(driver.state.scheduledCompaction).toBeUndefined();
     });
+    expect(driver.state.queueContainer.render(120)).toEqual([]);
     expect(session.compact).not.toHaveBeenCalled();
   });
 
@@ -7311,7 +7769,7 @@ command = "vim"
 
     driver.handleUserInput('second objective');
 
-    expect(session.steer).toHaveBeenCalledWith('second objective');
+    expect(session.steer).toHaveBeenCalledWith('second objective', { promptId: expect.any(String) });
     expect(session.prompt).not.toHaveBeenCalled();
     await vi.waitFor(() => {
       expect(driver.state.queuedMessages).toEqual([]);
@@ -7325,7 +7783,7 @@ command = "vim"
     type: 'tool.call.started' | 'tool.updated' | 'tool.result',
     extra: Record<string, unknown> = {},
   ): Event {
-    const base = { agentId: 'main', sessionId: 'ses-1', turnId: 1, toolCallId: 'call_wait' };
+    const base = { agentId: 'main', sessionId: 'ses-1', origin: 'loop', turnId: 1, toolCallId: 'call_wait' };
     if (type === 'tool.call.started') {
       return { type, ...base, name: 'WaitFor', args: { timeout: 60 }, ...extra } as Event;
     }
@@ -7374,7 +7832,7 @@ command = "vim"
 
     driver.handleUserInput('stop waiting and check this');
 
-    expect(session.steer).toHaveBeenCalledWith('stop waiting and check this');
+    expect(session.steer).toHaveBeenCalledWith('stop waiting and check this', { promptId: expect.any(String) });
     expect(session.prompt).not.toHaveBeenCalled();
     await vi.waitFor(() => {
       expect(driver.state.queuedMessages).toEqual([]);
@@ -7391,7 +7849,7 @@ command = "vim"
     startWaitFor(driver);
 
     expect(session.steer).toHaveBeenCalledTimes(1);
-    expect(session.steer).toHaveBeenCalledWith('first note\n\nsecond note');
+    expect(session.steer).toHaveBeenCalledWith('first note\n\nsecond note', { promptId: expect.any(String) });
     await vi.waitFor(() => {
       expect(driver.state.queuedMessages).toEqual([]);
     });
@@ -7405,7 +7863,6 @@ command = "vim"
       'image/png',
       1,
       1,
-      undefined,
       'file-expired',
       1,
     );
@@ -7468,6 +7925,20 @@ command = "vim"
     driver.handleUserInput(`describe ${attachment.placeholder}`);
 
     startWaitFor(driver);
+    const promptId = (steer.session.steer.mock.calls[0] as [unknown, { promptId: string }] | undefined)?.[1].promptId;
+    expect(promptId).toEqual(expect.any(String));
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'prompt.queued',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        promptId,
+        content: [{ type: 'text', text: 'describe this video' }],
+        queueLength: 1,
+      } as unknown as Event,
+      () => {},
+    );
+    expect(driver.state.queuedMessages).toEqual([]);
     steer.reject(new Error('session closed'));
     await (driver as unknown as { staging: { drain(): Promise<void> } }).staging.drain();
     driver.sessionEventHandler.handleEvent(
@@ -7512,7 +7983,7 @@ command = "vim"
     await vi.waitFor(() => {
       expect(steer.session.steer).toHaveBeenCalledTimes(2);
     });
-    expect(steer.session.steer).toHaveBeenNthCalledWith(2, 'second');
+    expect(steer.session.steer).toHaveBeenNthCalledWith(2, 'second', { promptId: expect.any(String) });
     expect(driver.state.queuedMessages).toEqual([{ text: 'second', agentId: 'main' }]);
   });
 
@@ -7606,6 +8077,538 @@ command = "vim"
     expect(driver.state.queuedMessages).toEqual([]);
   });
 
+  describe('steer-draft delivery', () => {
+    const occupied = (): KimiError => new KimiError(ErrorCodes.SESSION_OCCUPIED, 'in use');
+    type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
+    const picker = (driver: MessageDriver): Picker => driver.state.editorContainer.children[0] as Picker;
+    const userEntries = (driver: MessageDriver) =>
+      driver.state.transcriptEntries.filter((entry) => entry.kind === 'user');
+
+    async function reviewSkillDriver(overrides: Record<string, unknown> = {}) {
+      const session = makeSession({
+        listSkills: vi.fn(async () => [
+          { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
+        ]),
+        ...overrides,
+      });
+      const made = await makeDriver(session);
+      await (
+        made.driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }
+      ).refreshSkillCommands(session);
+      return made;
+    }
+
+    it('steers only the draft and leaves queued messages in place', async () => {
+      const { driver, session } = await makeDriver();
+      driver.state.appState.streamingPhase = 'waiting';
+      driver.handleUserInput('queued note');
+
+      driver.handleUserInput('look at the failing test first', 'steer-draft');
+
+      expect(session.steer).toHaveBeenCalledExactlyOnceWith('look at the failing test first');
+      await vi.waitFor(() => {
+        expect(userEntries(driver)).toEqual([
+          expect.objectContaining({ content: 'look at the failing test first' }),
+        ]);
+      });
+      expect(driver.state.queuedMessages).toEqual([{ text: 'queued note', agentId: 'main' }]);
+      expect(session.prompt).not.toHaveBeenCalled();
+    });
+
+    it('steers only the draft in tower mode instead of the whole queue', async () => {
+      const steer = pendingSteer();
+      const { driver } = await makeDriver(steer.session);
+      driver.state.appState.towerMode = true;
+      driver.state.appState.streamingPhase = 'waiting';
+      driver.state.queuedMessages = [{ text: 'queued objective', agentId: 'main' }];
+
+      driver.handleUserInput('draft objective', 'steer-draft');
+      steer.resolve();
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(steer.session.steer).toHaveBeenCalledExactlyOnceWith('draft objective');
+      expect(driver.state.queuedMessages).toEqual([{ text: 'queued objective', agentId: 'main' }]);
+    });
+
+    it('steers draft media and releases the upload when the turn ends', async () => {
+      const { driver, session, harness } = await makeDriver();
+      const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+      const attachment = stagedImage(imageStore, 'file-draft');
+      driver.state.appState.streamingPhase = 'waiting';
+      driver.streamingUI.setTurnId('7');
+
+      driver.handleUserInput(`check ${attachment.placeholder}`, 'steer-draft');
+
+      expect(session.steer).toHaveBeenCalledWith([
+        { type: 'text', text: 'check ' },
+        { type: 'image_url', imageUrl: { url: 'kimi-file://file-draft' } },
+      ]);
+      expect(harness.deleteFile).not.toHaveBeenCalled();
+      driver.sessionEventHandler.handleEvent(
+        { type: 'turn.ended', agentId: 'main', turnId: 7, reason: 'completed' } as Event,
+        () => {},
+      );
+      await vi.waitFor(() => {
+        expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-draft');
+      });
+      expect(driver.state.queuedMessages).toEqual([]);
+    });
+
+    it('steers a skill draft through promptWithSkills', async () => {
+      const { driver, session } = await reviewSkillDriver();
+      driver.state.appState.streamingPhase = 'waiting';
+
+      driver.handleUserInput('/skill:review src/app.ts', 'steer-draft');
+
+      await vi.waitFor(() => {
+        expect(session.promptWithSkills).toHaveBeenCalledWith(
+          '/skill:review src/app.ts',
+          [{ name: 'review', args: 'src/app.ts' }],
+          { steerIfActive: true, promptId: expect.any(String) },
+        );
+      });
+      expect(session.steer).not.toHaveBeenCalled();
+      expect(driver.state.queuedMessages).toEqual([]);
+    });
+
+    it('steers an unknown slash command as a plain message', async () => {
+      const { driver, session } = await makeDriver();
+      driver.state.appState.streamingPhase = 'waiting';
+
+      driver.handleUserInput('/foo bar', 'steer-draft');
+
+      await vi.waitFor(() => {
+        expect(session.steer).toHaveBeenCalledExactlyOnceWith('/foo bar');
+      });
+      expect(driver.state.queuedMessages).toEqual([]);
+    });
+
+    it('queues the draft with an error when the steer fails', async () => {
+      const session = makeSession({
+        steer: vi.fn(async () => {
+          throw new Error('network down');
+        }),
+      });
+      const { driver } = await makeDriver(session);
+      driver.state.appState.streamingPhase = 'waiting';
+      driver.streamingUI.setTurnId('1');
+
+      driver.handleUserInput('look here', 'steer-draft');
+
+      await vi.waitFor(() => {
+        expect(driver.state.queuedMessages).toEqual([{ text: 'look here', agentId: 'main' }]);
+      });
+      expect(stripSgr(renderTranscript(driver))).toContain('Failed to steer: network down');
+      expect(userEntries(driver)).toEqual([]);
+    });
+
+    it('keeps submission order when a draft steer fails after later input was queued', async () => {
+      const steer = pendingSteer();
+      const { driver } = await makeDriver(steer.session);
+      driver.state.appState.streamingPhase = 'waiting';
+      driver.streamingUI.setTurnId('1');
+      driver.handleUserInput('queued before');
+
+      driver.handleUserInput('first draft', 'steer-draft');
+      driver.handleUserInput('second draft', 'steer-draft');
+      expect(steer.session.steer).toHaveBeenCalledOnce();
+      steer.reject(new Error('network down'));
+
+      await vi.waitFor(() => {
+        expect(driver.state.queuedMessages).toEqual([
+          { text: 'queued before', agentId: 'main' },
+          { text: 'first draft', agentId: 'main' },
+          { text: 'second draft', agentId: 'main' },
+        ]);
+      });
+    });
+
+    it('shows a failed skill draft once after it is requeued and dispatched with its media', async () => {
+      vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
+      const promptWithSkills = vi
+        .fn(async (_input: unknown, _skills: unknown, _options?: unknown) => {})
+        .mockRejectedValueOnce(new Error('network down'));
+      const { driver, session } = await reviewSkillDriver({ promptWithSkills });
+      const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+      const attachment = imageStore.addImage(new Uint8Array([0xaa, 0xbb]), 'image/png', 1, 1);
+      driver.state.appState.streamingPhase = 'waiting';
+      driver.streamingUI.setTurnId('1');
+      const text = `/skill:review ${attachment.placeholder}`;
+
+      driver.handleUserInput(text, 'steer-draft');
+
+      await vi.waitFor(() => {
+        expect(driver.state.queuedMessages).toHaveLength(1);
+      });
+      expect(userEntries(driver)).toEqual([]);
+      driver.sessionEventHandler.handleEvent(
+        { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed' } as Event,
+        (item) => {
+          driver.sendQueuedMessage(session, item);
+        },
+      );
+
+      await vi.waitFor(() => {
+        expect(promptWithSkills).toHaveBeenCalledTimes(2);
+      });
+      const skills = promptWithSkills.mock.calls[1]?.[1] as Array<{ args?: string }>;
+      const staged = /Attached image file: (.+)$/.exec(skills[0]?.args ?? '')?.[1];
+      expect(staged !== undefined && existsSync(staged)).toBe(true);
+      expect(userEntries(driver)).toEqual([expect.objectContaining({ content: text })]);
+    });
+
+    it('gives an occupied draft back to the editor without queueing it', async () => {
+      const session = makeSession({ steer: vi.fn(async () => {}).mockRejectedValueOnce(occupied()) });
+      const { driver } = await makeDriver(session);
+      driver.state.appState.streamingPhase = 'waiting';
+      driver.streamingUI.setTurnId('1');
+
+      driver.handleUserInput('look here', 'steer-draft');
+      await vi.waitFor(() => {
+        expect(stripSgr(picker(driver).render(80).join(' '))).toContain('Session in use');
+      });
+      picker(driver).handleInput('\u001B[B');
+      picker(driver).handleInput('\r');
+
+      await vi.waitFor(() => {
+        expect(driver.state.editor.getText()).toBe('look here');
+      });
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(userEntries(driver)).toEqual([]);
+      expect(session.steer).toHaveBeenCalledOnce();
+    });
+
+    it('retries an occupied draft steer', async () => {
+      const session = makeSession({ steer: vi.fn(async () => {}).mockRejectedValueOnce(occupied()) });
+      const { driver } = await makeDriver(session);
+      driver.state.appState.streamingPhase = 'waiting';
+      driver.streamingUI.setTurnId('1');
+
+      driver.handleUserInput('look here', 'steer-draft');
+      await vi.waitFor(() => {
+        expect(stripSgr(picker(driver).render(80).join(' '))).toContain('Session in use');
+      });
+      picker(driver).handleInput('\r');
+
+      await vi.waitFor(() => {
+        expect(session.steer).toHaveBeenCalledTimes(2);
+      });
+      expect(session.steer).toHaveBeenLastCalledWith('look here');
+      await vi.waitFor(() => {
+        expect(userEntries(driver)).toEqual([expect.objectContaining({ content: 'look here' })]);
+      });
+      expect(driver.state.queuedMessages).toEqual([]);
+    });
+
+    it('steers input queued in tower mode while the draft was in flight once it lands', async () => {
+      const steer = pendingSteer();
+      const { driver } = await makeDriver(steer.session);
+      driver.state.appState.towerMode = true;
+      driver.state.appState.streamingPhase = 'waiting';
+
+      driver.handleUserInput('draft objective', 'steer-draft');
+      driver.handleUserInput('next objective');
+      expect(driver.state.queuedMessages).toEqual([{ text: 'next objective', agentId: 'main' }]);
+      steer.resolve();
+
+      await vi.waitFor(() => {
+        expect(steer.session.steer).toHaveBeenCalledTimes(2);
+      });
+      expect(steer.session.steer).toHaveBeenNthCalledWith(2, 'next objective', { promptId: expect.any(String) });
+    });
+
+    it('lets the /btw panel take the draft instead of steering', async () => {
+      const { driver, session } = await makeDriver();
+      driver.handleUserInput('/btw');
+      await vi.waitFor(() => {
+        expect(session.startBtw).toHaveBeenCalledWith();
+      });
+      driver.state.appState.streamingPhase = 'waiting';
+
+      driver.handleUserInput('what are you doing?', 'steer-draft');
+
+      await vi.waitFor(() => {
+        expect(session.prompt).toHaveBeenCalledWith('what are you doing?');
+      });
+      expect(session.steer).not.toHaveBeenCalled();
+      expect(driver.state.queuedMessages).toEqual([]);
+    });
+
+    it('lets the idle cache hint intercept the draft instead of steering', async () => {
+      const { driver, session } = await makeDriver();
+      driver.state.appState.availableModels = {
+        k2: { model: 'example-model', provider: 'example-provider', maxContextSize: 100 },
+      };
+      driver.state.appState.availableProviders = {
+        'example-provider': { type: 'kimi', oauth: { key: 'kimi-code', storage: 'file' } },
+      };
+      driver.state.appState.contextTokens = 150000;
+      const peek = vi.spyOn(cacheHintConfig, 'peekCacheHintConfig').mockReturnValue({
+        version: 1,
+        config: { 'example-model': { min_tokens_to_hint: 100000, cache_duration: 600 } },
+      });
+      (driver as unknown as { cacheHint: { recordActivity(): void } }).cacheHint.recordActivity();
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1200_000);
+      try {
+        driver.handleUserInput('hello again', 'steer-draft');
+
+        expect(driver.state.editorContainer.children[0]).toBeInstanceOf(CacheHintDialogComponent);
+        expect(session.steer).not.toHaveBeenCalled();
+        expect(session.prompt).not.toHaveBeenCalled();
+      } finally {
+        now.mockRestore();
+        peek.mockRestore();
+      }
+    });
+
+    describe('through the editor keys', () => {
+      const CTRL_ENTER = '\u001B[13;5u';
+      const CTRL_Q = '\u0011';
+
+      async function busyDriver(followUpBehavior: FollowUpBehavior | undefined) {
+        const made = await makeDriver();
+        made.driver.state.appState.followUpBehavior = followUpBehavior;
+        made.driver.state.appState.streamingPhase = 'waiting';
+        made.driver.handleUserInput('queued note');
+        return made;
+      }
+
+      function press(driver: MessageDriver, text: string, key: string): void {
+        driver.state.editor.setText(text);
+        driver.state.editor.handleInput(key);
+      }
+
+      it.each([
+        [undefined, '\r'],
+        ['queue', '\r'],
+        ['queue', CTRL_Q],
+        ['steer', CTRL_ENTER],
+        ['steer', CTRL_Q],
+      ] as const)('with follow_up_behavior %s, %j queues behind the running turn', async (followUpBehavior, key) => {
+        const { driver, session } = await busyDriver(followUpBehavior);
+
+        press(driver, 'next step', key);
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(session.steer).not.toHaveBeenCalled();
+        expect(driver.state.queuedMessages.map((message) => message.text)).toEqual(['queued note', 'next step']);
+      });
+
+      it.each([
+        [undefined, CTRL_ENTER],
+        ['queue', CTRL_ENTER],
+        ['steer', '\r'],
+      ] as const)('with follow_up_behavior %s, %j steers only the draft', async (followUpBehavior, key) => {
+        const { driver, session } = await busyDriver(followUpBehavior);
+
+        press(driver, 'next step', key);
+
+        expect(session.steer).toHaveBeenCalledExactlyOnceWith('next step');
+        await Promise.resolve();
+        expect(driver.state.queuedMessages).toEqual([{ text: 'queued note', agentId: 'main' }]);
+      });
+
+      it.each([
+        ['queue', CTRL_Q],
+        ['steer', CTRL_Q],
+        ['steer', CTRL_ENTER],
+      ] as const)('with follow_up_behavior %s, %j queues in tower mode instead of steering', async (followUpBehavior, key) => {
+        const { driver, session } = await makeDriver();
+        driver.state.appState.followUpBehavior = followUpBehavior;
+        driver.state.appState.towerMode = true;
+        driver.state.appState.streamingPhase = 'waiting';
+
+        press(driver, 'after this turn', key);
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(session.steer).not.toHaveBeenCalled();
+        expect(driver.state.queuedMessages.map((message) => message.text)).toEqual(['after this turn']);
+      });
+
+      it('queues tower Enter behind a message queued with Ctrl-Q', async () => {
+        const { driver, session } = await makeDriver();
+        driver.state.appState.towerMode = true;
+        driver.state.appState.streamingPhase = 'waiting';
+
+        press(driver, 'after this turn', CTRL_Q);
+        press(driver, 'next objective', '\r');
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(session.steer).not.toHaveBeenCalled();
+        expect(driver.state.queuedMessages.map((message) => message.text)).toEqual(['after this turn', 'next objective']);
+      });
+
+      it('keeps a message queued with Ctrl-Q in tower mode once an in-flight draft steer lands', async () => {
+        const steer = pendingSteer();
+        const { driver } = await makeDriver(steer.session);
+        driver.state.appState.towerMode = true;
+        driver.state.appState.streamingPhase = 'waiting';
+
+        press(driver, 'draft objective', CTRL_ENTER);
+        press(driver, 'after this turn', CTRL_Q);
+        steer.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(steer.session.steer).toHaveBeenCalledExactlyOnceWith('draft objective');
+        expect(driver.state.queuedMessages.map((message) => message.text)).toEqual(['after this turn']);
+      });
+
+      it('steers a message queued with Ctrl-Q when Ctrl-S is pressed in tower mode', async () => {
+        const { driver, session } = await makeDriver();
+        driver.state.appState.towerMode = true;
+        driver.state.appState.streamingPhase = 'waiting';
+
+        press(driver, 'after this turn', CTRL_Q);
+        driver.state.editor.handleInput('\u0013');
+
+        expect(session.steer).toHaveBeenCalledExactlyOnceWith('after this turn', { promptId: expect.any(String) });
+      });
+
+      it.each([undefined, 'queue'] as const)('keeps tower Enter steering the queue with follow_up_behavior %s', async (followUpBehavior) => {
+        const { driver, session } = await makeDriver();
+        driver.state.appState.followUpBehavior = followUpBehavior;
+        driver.state.appState.towerMode = true;
+        driver.state.appState.streamingPhase = 'waiting';
+        driver.state.queuedMessages = [{ text: 'queued objective', agentId: 'main' }];
+
+        press(driver, 'next objective', '\r');
+
+        expect(session.steer).toHaveBeenCalledExactlyOnceWith('queued objective\n\nnext objective', { promptId: expect.any(String) });
+        await vi.waitFor(() => {
+          expect(driver.state.queuedMessages).toEqual([]);
+        });
+      });
+
+      it.each(['\r', CTRL_ENTER, CTRL_Q])('sends %j straight away while idle in steer mode', async (key) => {
+        const { driver, session } = await makeDriver();
+        driver.state.appState.followUpBehavior = 'steer';
+
+        press(driver, 'hello', key);
+
+        expect(session.prompt).toHaveBeenCalledOnce();
+        expect(session.prompt.mock.calls[0]?.[0]).toBe('hello');
+        expect(session.steer).not.toHaveBeenCalled();
+      });
+
+      it.each([true, false])(
+        'describes the submit keys in /help after the chosen behavior (Ctrl-Enter recognized: %s)',
+        async (ctrlEnterRecognized) => {
+          const { driver } = await makeDriver();
+          driver.state.appState.followUpBehavior = 'steer';
+          setKittyProtocolActive(ctrlEnterRecognized);
+
+          try {
+            driver.handleUserInput('/help');
+
+            await vi.waitFor(() => {
+              expect(driver.state.editorContainer.render(120).map(stripSgr)).toContainEqual(
+                expect.stringMatching(/^\s+Enter\s+Submit; steers into the running turn$/),
+              );
+            });
+            const lines = driver.state.editorContainer.render(120).map(stripSgr);
+            expect(lines).toContainEqual(expect.stringMatching(/^\s+Ctrl-Q\s+Submit; queues while Kimi is working$/));
+            expect(lines.some((line) => /^\s+Ctrl-Enter\s+Submit; queues while Kimi is working$/.test(line))).toBe(
+              ctrlEnterRecognized,
+            );
+          } finally {
+            setKittyProtocolActive(false);
+          }
+        },
+      );
+    });
+
+    describe('falls back to the plain Enter path', () => {
+      type Setup = (driver: MessageDriver) => void;
+      const busy: Setup = (driver) => {
+        driver.state.appState.streamingPhase = 'waiting';
+      };
+      const cases: ReadonlyArray<readonly [string, Setup, string]> = [
+        ['while a shell command runs', (driver) => { driver.state.appState.streamingPhase = 'shell'; }, 'note'],
+        ['while compacting', (driver) => { busy(driver); driver.state.appState.isCompacting = true; }, 'note'],
+      ];
+
+      it.each(cases)('%s', async (_label, setup, text) => {
+        const run = async (delivery: FollowUpDelivery) => {
+          const { driver, session } = await makeDriver();
+          setup(driver);
+          driver.handleUserInput(text, delivery);
+          await new Promise((resolve) => setImmediate(resolve));
+          return {
+            queued: driver.state.queuedMessages,
+            steer: session.steer.mock.calls,
+            prompt: session.prompt.mock.calls,
+          };
+        };
+
+        const steered = await run('steer-draft');
+        expect(steered).toEqual(await run('default'));
+        expect(steered.steer).toEqual([]);
+        expect(steered.queued).toHaveLength(1);
+      });
+
+      it('for /compact while streaming', async () => {
+        const run = async (delivery: FollowUpDelivery) => {
+          const { driver, session } = await makeDriver();
+          busy(driver);
+          driver.handleUserInput('/compact', delivery);
+          await new Promise((resolve) => setImmediate(resolve));
+          return {
+            queued: driver.state.queuedMessages,
+            steer: session.steer.mock.calls,
+            prompt: session.prompt.mock.calls,
+            compact: session.compact.mock.calls,
+          };
+        };
+
+        const steered = await run('steer-draft');
+        expect(steered).toEqual(await run('default'));
+        expect(steered.steer).toEqual([]);
+        expect(steered.prompt).toEqual([]);
+        expect(steered.queued).toEqual([]);
+        expect(steered.compact).toEqual([[{ instruction: undefined }]]);
+      });
+
+      it('in bash mode', async () => {
+        const { driver, session } = await makeDriver();
+        busy(driver);
+        driver.state.appState.inputMode = 'bash';
+        driver.state.editor.inputMode = 'bash';
+
+        driver.handleUserInput('ls', 'steer-draft');
+
+        expect(session.steer).not.toHaveBeenCalled();
+        expect(driver.state.queuedMessages).toEqual([{ text: 'ls', agentId: 'main', mode: 'bash' }]);
+      });
+
+      it('while an earlier draft steer is in flight', async () => {
+        const steer = pendingSteer();
+        const { driver } = await makeDriver(steer.session);
+        busy(driver);
+
+        driver.handleUserInput('first', 'steer-draft');
+        driver.handleUserInput('second', 'steer-draft');
+
+        expect(steer.session.steer).toHaveBeenCalledExactlyOnceWith('first');
+        expect(driver.state.queuedMessages).toEqual([{ text: 'second', agentId: 'main' }]);
+        steer.resolve();
+        await vi.waitFor(() => {
+          expect(userEntries(driver)).toEqual([expect.objectContaining({ content: 'first' })]);
+        });
+        expect(driver.state.queuedMessages).toEqual([{ text: 'second', agentId: 'main' }]);
+      });
+
+      it('while idle', async () => {
+        const { driver, session } = await makeDriver();
+
+        driver.handleUserInput('hello', 'steer-draft');
+
+        expect(session.prompt).toHaveBeenCalledOnce();
+        expect(session.prompt.mock.calls[0]?.[0]).toBe('hello');
+        expect(session.steer).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   it('drops failed WaitFor input when the session changed meanwhile', async () => {
     const steer = pendingSteer();
     const { driver } = await makeDriver(steer.session);
@@ -7677,7 +8680,7 @@ command = "vim"
 
     driver.handleUserInput('first objective');
 
-    expect(session.prompt).toHaveBeenCalledWith('first objective', { promptId: undefined });
+    expect(session.prompt).toHaveBeenCalledWith('first objective', { promptId: expect.any(String) });
     expect(session.steer).not.toHaveBeenCalled();
   });
 
@@ -7721,7 +8724,7 @@ command = "vim"
     driver.state.appState.isCompacting = false;
     driver.handleUserInput('objective two');
 
-    expect(session.steer).toHaveBeenCalledWith('objective one\n\nobjective two');
+    expect(session.steer).toHaveBeenCalledWith('objective one\n\nobjective two', { promptId: expect.any(String) });
     expect(session.prompt).not.toHaveBeenCalled();
     await vi.waitFor(() => {
       expect(driver.state.queuedMessages).toEqual([]);
@@ -7808,7 +8811,7 @@ command = "vim"
     );
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('after the turn', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('after the turn', { promptId: expect.any(String) });
     });
     expect(session.steer).not.toHaveBeenCalled();
   });
@@ -7829,6 +8832,203 @@ command = "vim"
     driver.state.editor.onCtrlC?.();
 
     expect(session.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('resends a stop pressed before the engine accepted the prompt for that prompt only', async () => {
+    const { driver, session } = await makeDriver();
+    session.cancel.mockResolvedValueOnce(undefined).mockRejectedValueOnce(
+      Object.assign(new Error('prompt not found'), { code: 'prompt.not_found' }),
+    );
+
+    driver.handleUserInput('stop this prompt');
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+    driver.state.editor.onEscape?.();
+    expect(session.cancel).toHaveBeenCalledTimes(1);
+    expect(session.cancel).toHaveBeenLastCalledWith();
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId: 'other-prompt' } as unknown as Event,
+      () => {},
+    );
+    expect(session.cancel).toHaveBeenCalledTimes(1);
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+
+    expect(session.cancel).toHaveBeenCalledTimes(2);
+    expect(session.cancel).toHaveBeenLastCalledWith({ promptId });
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).not.toContain('prompt not found');
+    });
+  });
+
+  it('resends a pre-turn stop for an inline skill prompt and settles on prompt.aborted', async () => {
+    const session = makeSession({
+      listSkills: vi.fn(async () => [
+        { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
+      ]),
+    });
+    const { driver } = await makeDriver(session);
+    await (driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }).refreshSkillCommands(session);
+
+    driver.handleUserInput('/skill:review src/app.ts');
+    await vi.waitFor(() => {
+      expect(session.promptWithSkills).toHaveBeenCalledTimes(1);
+    });
+    const promptId = (session.promptWithSkills.mock.calls[0] as unknown as [unknown, unknown, { promptId: string }])[2].promptId;
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+
+    driver.state.editor.onEscape?.();
+    expect(session.cancel).toHaveBeenCalledTimes(1);
+    expect(session.cancel).toHaveBeenLastCalledWith();
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+    expect(session.cancel).toHaveBeenCalledTimes(2);
+    expect(session.cancel).toHaveBeenLastCalledWith({ promptId });
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.aborted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(stripSgr(renderTranscript(driver))).toContain('Interrupted by user');
+  });
+
+  it('resends a pre-turn stop for an idle skill steer and clears its pending marker on prompt.aborted', async () => {
+    const session = makeSession({
+      promptWithSkills: vi.fn(async (_input: unknown, _skills: unknown, options?: { promptId?: string }) => ({
+        promptId: options!.promptId!,
+        createdAt: new Date().toISOString(),
+        state: 'queued' as const,
+        steered: false,
+      })),
+      listSkills: vi.fn(async () => [
+        { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
+      ]),
+    });
+    const { driver } = await makeDriver(session);
+    await (driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }).refreshSkillCommands(session);
+
+    (
+      driver as unknown as {
+        steerMessage(
+          session: unknown,
+          input: ReadonlyArray<{
+            text: string;
+            inlineSkillActivations?: ReadonlyArray<{ skillName: string; start: number; args?: string }>;
+          }>,
+        ): void;
+      }
+    ).steerMessage(session, [
+      { text: '/skill:review src/app.ts', inlineSkillActivations: [{ skillName: 'review', start: 0, args: 'src/app.ts' }] },
+    ]);
+    await vi.waitFor(() => {
+      expect(session.promptWithSkills).toHaveBeenCalledTimes(1);
+      expect(driver.state.transcriptEntries.find((entry) => entry.kind === 'user')?.steerPending).toBe(true);
+    });
+    const promptId = (session.promptWithSkills.mock.calls[0] as unknown as [unknown, unknown, { promptId: string }])[2].promptId;
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+
+    driver.state.editor.onEscape?.();
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+    expect(session.cancel).toHaveBeenLastCalledWith({ promptId });
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.aborted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.transcriptEntries.find((entry) => entry.kind === 'user')?.steerPending).toBeUndefined();
+    expect(stripSgr(renderTranscript(driver))).toContain('Interrupted by user');
+  });
+
+  it('does not resend a pre-turn stop once turn.started has arrived', async () => {
+    const { driver, session } = await makeDriver();
+
+    driver.handleUserInput('already started');
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+    driver.state.editor.onEscape?.();
+    driver.sessionEventHandler.handleEvent(
+      { type: 'turn.started', agentId: 'main', sessionId: 'ses-1', turnId: 0, promptId, origin: { kind: 'user' } } as Event,
+      () => {},
+    );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+
+    expect(session.cancel).toHaveBeenCalledTimes(1);
+    expect(session.cancel).toHaveBeenLastCalledWith();
+  });
+
+  it('keeps pre-turn cancellation armed when another turn starts before this prompt is submitted', async () => {
+    const { driver, session } = await makeDriver();
+
+    driver.handleUserInput('queued behind notification turn');
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'turn.started',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        turnId: 0,
+        promptId: 'task-notification',
+        origin: { kind: 'task' },
+      } as unknown as Event,
+      () => {},
+    );
+    driver.state.editor.onEscape?.();
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+
+    expect(session.cancel).toHaveBeenCalledWith({ promptId });
+  });
+
+  it('shows Interrupted by user and returns to idle when the sent prompt is aborted before its turn starts', async () => {
+    const { driver, session } = await makeDriver();
+
+    driver.handleUserInput('stop before starting');
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.aborted', agentId: 'main', sessionId: 'ses-1', promptId: 'another-client' } as unknown as Event,
+      () => {},
+    );
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.aborted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.livePane.mode).toBe('idle');
+    expect(stripSgr(renderTranscript(driver))).toContain('Interrupted by user');
   });
 
   it('returns to idle and allows /clear after cancelling ReadMediaFile', async () => {
@@ -7922,68 +9122,12 @@ command = "vim"
       Buffer.from('00000020667479706d703432000000006d70343269736f6d', 'hex'),
     );
 
-    let notifyUploadStarted!: () => void;
-    const uploadStarted = new Promise<void>((resolve) => {
-      notifyUploadStarted = resolve;
-    });
-    let uploadAborted = false;
-    const server = createServer((req, res) => {
-      void (async () => {
-        for await (const _chunk of req) {
-        }
-        if (req.url === '/v1/files') {
-          notifyUploadStarted();
-          res.on('close', () => {
-            if (!res.writableEnded) uploadAborted = true;
-          });
-          return;
-        }
-        if (req.url === '/v1/chat/completions') {
-          const chunks = [
-            {
-              id: 'chatcmpl-mock',
-              object: 'chat.completion.chunk',
-              created: 1,
-              model: 'mock',
-              choices: [
-                {
-                  index: 0,
-                  delta: {
-                    role: 'assistant',
-                    tool_calls: [
-                      {
-                        index: 0,
-                        id: 'call_video_1',
-                        type: 'function',
-                        function: { name: 'ReadMediaFile', arguments: '{"path":"clip.mp4"}' },
-                      },
-                    ],
-                  },
-                  finish_reason: null,
-                },
-              ],
-            },
-            {
-              id: 'chatcmpl-mock',
-              object: 'chat.completion.chunk',
-              created: 1,
-              model: 'mock',
-              choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
-              usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
-            },
-          ];
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(`${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('')}data: [DONE]\n\n`);
-          return;
-        }
-        res.writeHead(404);
-        res.end();
-      })().catch(() => {
-        res.destroy();
-      });
-    });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+    const model = await startFakeModel();
+    model.holdUploads();
+    model
+      .route('video-upload', () => true)
+      .script(call('ReadMediaFile', { path: 'clip.mp4' }, { id: 'call_video_1' }));
+    const baseUrl = model.baseUrl;
     await writeFile(
       join(homeDir, 'config.toml'),
       `
@@ -8023,15 +9167,17 @@ capabilities = ["image_in", "video_in"]
       driver.sessionEventHandler.startSubscription();
 
       driver.handleUserInput('watch clip.mp4');
-      await uploadStarted;
+      await vi.waitFor(() => {
+        expect(model.uploads()).toHaveLength(1);
+      }, { timeout: 10_000 });
       driver.state.editor.onEscape?.();
 
       await vi.waitFor(() => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
-      });
+      }, { timeout: 10_000 });
       await vi.waitFor(() => {
-        expect(uploadAborted).toBe(true);
-      });
+        expect(model.uploads()[0]?.state).toBe('aborted');
+      }, { timeout: 10_000 });
       expect(driver.state.activitySpinner).toBeNull();
       const previousSessionId = driver.getCurrentSessionId();
 
@@ -8039,20 +9185,18 @@ capabilities = ["image_in", "video_in"]
 
       await vi.waitFor(() => {
         expect(driver!.getCurrentSessionId()).not.toBe(previousSessionId);
-      });
+      }, { timeout: 10_000 });
+      await driver.waitForSessionAssembly();
       expect(driver.state.appState.streamingPhase).toBe('idle');
       expect(driver.state.livePane.mode).toBe('idle');
       expect(driver.state.activitySpinner).toBeNull();
+      model.verify();
     } finally {
       driver?.state.activitySpinner?.instance.stop();
+      await driver?.waitForSessionAssembly().catch(() => {});
       await driver?.closeSession('test').catch(() => {});
       await harness?.close();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve();
-        });
-      });
+      await model.close();
     }
   }, 20_000);
 
@@ -8076,7 +9220,7 @@ capabilities = ["image_in", "video_in"]
   it('dispatches the next queued message after the active turn ends', async () => {
     vi.useFakeTimers();
     try {
-      const { driver } = await makeDriver();
+      const { driver, session } = await makeDriver();
       const sendQueued = vi.fn();
       driver.state.appState.streamingPhase = 'waiting';
       driver.state.appState.streamingStartTime = 1;
@@ -8098,6 +9242,146 @@ capabilities = ["image_in", "video_in"]
       expect(sendQueued).toHaveBeenCalledWith({ text: 'next' });
       expect(driver.state.queuedMessages).toEqual([]);
       expect(driver.state.appState.streamingPhase).toBe('idle');
+
+      const main = { agentId: 'main', sessionId: 'ses-1' };
+      const handoffQueued = vi.fn();
+      driver.state.appState.streamingPhase = 'waiting';
+      driver.state.appState.loopLifecycleEvents = true;
+      driver.state.appState.notifications = { enabled: true, condition: 'always' };
+      driver.handleUserInput('first');
+
+      driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'turn' } as Event,
+        handoffQueued,
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      driver.handleUserInput('second');
+
+      expect(driver.state.queuedMessages.map((item) => item.text)).toEqual(['first', 'second']);
+      expect(session.prompt).not.toHaveBeenCalled();
+      expect(session.steer).not.toHaveBeenCalled();
+      expect(handoffQueued).not.toHaveBeenCalled();
+      expect(driver.state.terminalState.notificationKeys.has('turn-complete:2')).toBe(false);
+
+      driver.sessionEventHandler.handleEvent(
+        {
+          ...main, type: 'turn.started', turnId: 3,
+          origin: { kind: 'task', taskId: 'bash-demo', status: 'killed', notificationId: 'task:bash-demo:killed' },
+        } as Event,
+        handoffQueued,
+      );
+      driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 3, reason: 'completed', stopReason: 'notify', continuation: 'none' } as Event,
+        handoffQueued,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(handoffQueued).toHaveBeenCalledOnce();
+      expect(handoffQueued).toHaveBeenCalledWith(expect.objectContaining({ text: 'first' }));
+      expect(driver.state.queuedMessages.map((item) => item.text)).toEqual(['second']);
+      expect(driver.state.terminalState.notificationKeys.has('turn-complete:3')).toBe(false);
+
+      driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.started', turnId: 4, origin: { kind: 'user' } } as Event,
+        handoffQueued,
+      );
+      driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 4, reason: 'completed', continuation: 'none' } as Event,
+        handoffQueued,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handoffQueued).toHaveBeenCalledTimes(2);
+      expect(handoffQueued).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'second' }));
+      expect(driver.state.terminalState.notificationKeys.has('turn-complete:4')).toBe(false);
+
+      driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.started', turnId: 5, origin: { kind: 'user' } } as Event,
+        handoffQueued,
+      );
+      driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 5, reason: 'completed', continuation: 'none' } as Event,
+        handoffQueued,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handoffQueued).toHaveBeenCalledTimes(2);
+      expect(driver.state.terminalState.notificationKeys.has('turn-complete:5')).toBe(true);
+
+      const raced = await makeDriver();
+      raced.driver.state.appState.loopLifecycleEvents = true;
+      raced.driver.state.appState.streamingPhase = 'waiting';
+      const racedSend = vi.fn();
+      raced.driver.handleUserInput('requeue for compaction');
+      raced.driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' } as Event,
+        racedSend,
+      );
+      raced.driver.state.appState.isCompacting = true;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(racedSend).not.toHaveBeenCalled();
+      expect(raced.driver.state.queuedMessages.map((item) => item.text)).toEqual(['requeue for compaction']);
+      raced.driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'compaction.cancelled' } as Event,
+        racedSend,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(racedSend).toHaveBeenCalledWith(expect.objectContaining({ text: 'requeue for compaction' }));
+
+      const stale = await makeDriver();
+      stale.driver.state.appState.loopLifecycleEvents = true;
+      stale.driver.state.appState.streamingPhase = 'waiting';
+      const staleSend = vi.fn();
+      stale.driver.handleUserInput('new work');
+      stale.driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' } as Event,
+        staleSend,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(staleSend).toHaveBeenCalledOnce();
+      stale.driver.state.appState.streamingPhase = 'waiting';
+      stale.driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' } as Event,
+        staleSend,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(staleSend).toHaveBeenCalledOnce();
+      expect(stale.driver.state.appState.streamingPhase).toBe('waiting');
+
+      const versioned = await makeDriver();
+      versioned.driver.state.appState.loopLifecycleEvents = true;
+      versioned.driver.state.appState.streamingPhase = 'waiting';
+      versioned.driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 7, reason: 'completed', continuation: 'background' } as Event,
+        vi.fn(),
+      );
+      expect(versioned.driver.state.appState.streamingPhase).toBe('idle');
+      versioned.driver.state.appState.streamingPhase = 'waiting';
+      versioned.driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 6, reason: 'completed', continuation: 'none' } as Event,
+        vi.fn(),
+      );
+      expect(versioned.driver.state.appState.streamingPhase).toBe('waiting');
+      versioned.driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 8, reason: 'completed', continuation: 'none' } as Event,
+        vi.fn(),
+      );
+      expect(versioned.driver.state.appState.streamingPhase).toBe('idle');
+
+      const switched = await makeDriver();
+      switched.driver.state.appState.loopLifecycleEvents = true;
+      switched.driver.state.appState.streamingPhase = 'waiting';
+      switched.driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 7, reason: 'completed', continuation: 'none' } as Event,
+        vi.fn(),
+      );
+      expect(switched.driver.state.appState.streamingPhase).toBe('idle');
+      (switched.driver as unknown as { resetSessionRuntime(): void }).resetSessionRuntime();
+      switched.driver.state.appState.loopLifecycleEvents = true;
+      switched.driver.state.appState.streamingPhase = 'waiting';
+      switched.driver.sessionEventHandler.handleEvent(
+        { ...main, type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' } as Event,
+        vi.fn(),
+      );
+      expect(switched.driver.state.appState.streamingPhase).toBe('idle');
     } finally {
       vi.useRealTimers();
     }
@@ -8115,6 +9399,38 @@ capabilities = ["image_in", "video_in"]
     expect(driver.state.queuedMessages).toEqual([
       { text: 'ls', agentId: 'main', mode: 'bash' },
     ]);
+  });
+
+  it('queues bash input while compaction is running from idle and drains it afterward', async () => {
+    const runShellCommand = vi.fn(async () => ({ stdout: '', stderr: '', isError: false }));
+    const session = makeSession({ runShellCommand });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.streamingPhase = 'idle';
+    driver.state.appState.isCompacting = true;
+    driver.state.appState.inputMode = 'bash';
+    driver.state.editor.inputMode = 'bash';
+
+    driver.handleUserInput('ls');
+
+    expect(runShellCommand).not.toHaveBeenCalled();
+    expect(driver.state.queuedMessages).toEqual([
+      { text: 'ls', agentId: 'main', mode: 'bash' },
+    ]);
+
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'compaction.completed',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        result: { summary: 's', compactedCount: 1, tokensBefore: 10, tokensAfter: 5 },
+      } as Event,
+      (item) => { driver.sendQueuedMessage(session, item); },
+    );
+
+    await vi.waitFor(() => {
+      expect(runShellCommand).toHaveBeenCalledWith('ls', expect.objectContaining({ commandId: expect.any(String) }));
+    });
+    expect(driver.state.queuedMessages).toEqual([]);
   });
 
   it('dispatches a queued bash item to runShellCommand instead of prompt', async () => {
@@ -8163,7 +9479,7 @@ capabilities = ["image_in", "video_in"]
 
     driver.state.editor.onCtrlS?.();
 
-    expect(session.steer).toHaveBeenCalledWith('focus on tests');
+    expect(session.steer).toHaveBeenCalledWith('focus on tests', { promptId: expect.any(String) });
     await vi.waitFor(() => {
       expect(driver.state.queuedMessages).toEqual([
         { text: 'ls', agentId: 'main', mode: 'bash' },
@@ -8243,7 +9559,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.steer).toHaveBeenCalledWith([
       { type: 'text', text: 'check ' },
       { type: 'image_url', imageUrl: { url: 'data:image/png;base64,qrs=' } },
-    ]);
+    ], { promptId: expect.any(String) });
   });
 
   it('steers queued image messages with their media parts', async () => {
@@ -8271,7 +9587,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.steer).toHaveBeenCalledWith([
       { type: 'text', text: 'look ' },
       { type: 'image_url', imageUrl: { url: 'data:image/png;base64,qrs=' } },
-    ]);
+    ], { promptId: expect.any(String) });
     await vi.waitFor(() => { expect(driver.state.queuedMessages).toEqual([]); });
   });
 
@@ -8414,7 +9730,10 @@ capabilities = ["image_in", "video_in"]
 
     driver.state.editor.onCtrlS?.();
 
-    expect(session.steer).toHaveBeenCalledWith([imagePart(first.bytes), imagePart(second.bytes)]);
+    expect(session.steer).toHaveBeenCalledWith(
+      [imagePart(first.bytes), imagePart(second.bytes)],
+      { promptId: expect.any(String) },
+    );
   });
 
   it('steers a media item followed by plain text with a blank-line separator', async () => {
@@ -8444,7 +9763,7 @@ capabilities = ["image_in", "video_in"]
       { type: 'text', text: 'look ' },
       { type: 'image_url', imageUrl: { url: 'data:image/png;base64,qrs=' } },
       { type: 'text', text: '\n\nfocus on tests' },
-    ]);
+    ], { promptId: expect.any(String) });
   });
 
   it('steers plain text followed by a media item with a blank-line separator', async () => {
@@ -8470,7 +9789,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.steer).toHaveBeenCalledWith([
       { type: 'text', text: 'hello\n\n' },
       { type: 'image_url', imageUrl: { url: 'data:image/png;base64,qrs=' } },
-    ]);
+    ], { promptId: expect.any(String) });
   });
 
   it('reports failed skill media argument materialization without requeuing', async () => {
@@ -8563,21 +9882,68 @@ capabilities = ["image_in", "video_in"]
     expect(driver.state.queuedMessages).toEqual([]);
   });
 
-  it('echoes a bash command with a $ prompt in the transcript', async () => {
-    const runShellCommand = vi.fn(async () => ({ stdout: '', stderr: '', isError: false }));
+  it('echoes a foreground bash command once and settles its activity state', async () => {
+    let resolveCommand!: (result: { stdout: string; stderr: string; isError: boolean }) => void;
+    const runShellCommand = vi.fn(() => new Promise<{ stdout: string; stderr: string; isError: boolean }>((resolve) => {
+      resolveCommand = resolve;
+    }));
     const session = makeSession({ runShellCommand });
     const { driver, harness } = await makeDriver(session);
     driver.state.appState.inputMode = 'bash';
     driver.state.editor.inputMode = 'bash';
 
     driver.handleUserInput('ls');
-    await Promise.resolve();
+    const commandId = driver.state.transcriptEntries.at(-1)!.id;
+    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, vi.fn());
+    emit({
+      type: 'tool.call.started',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      origin: 'shellCommand',
+      turnId: -1,
+      toolCallId: commandId,
+      name: 'Bash',
+      args: { command: 'ls' },
+    } as Event);
+    emit({
+      type: 'tool.updated',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      origin: 'shellCommand',
+      turnId: -1,
+      toolCallId: commandId,
+      taskId: 'bash-task-1',
+      status: 'running',
+      detached: false,
+      fields: {},
+      output: { offset: 0, text: 'hello' },
+    } as Event);
+    emit({
+      type: 'shell.output',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      commandId,
+      update: { kind: 'stdout', text: 'hello' },
+    } as Event);
+    emit({
+      type: 'tool.result',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      origin: 'shellCommand',
+      turnId: -1,
+      toolCallId: commandId,
+      output: 'hello',
+    } as Event);
+    resolveCommand({ stdout: 'hello', stderr: '', isError: false });
+    await vi.waitFor(() => expect(driver.state.appState.streamingPhase).toBe('idle'));
 
     expect(harness.track).toHaveBeenCalledWith('shell_command', undefined);
-
     const transcript = stripSgr(driver.state.transcriptContainer.render(120).join('\n'));
-    expect(transcript).toContain('$ ls');
+    expect(transcript.match(/\$ ls/g)).toHaveLength(1);
+    expect(transcript.match(/hello/g)).toHaveLength(1);
     expect(transcript).not.toContain('! ls');
+    expect(driver.state.livePane.mode).toBe('idle');
+    expect(driver.state.activitySpinner).toBeNull();
   });
 
   it('collapses long ! output to its first 10 rows and expands it with ctrl+o', async () => {
@@ -8956,9 +10322,6 @@ capabilities = ["image_in", "video_in"]
     entry('assistant', 'USER-FINAL', '1');
     emit({ type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed' } as Event);
 
-    // task 1 terminates while idle; its notification turn opens and starts
-    // answering, then task 2 terminates mid-turn and its terminal card lands
-    // inside turn 2's output.
     terminate('task-1');
     emit({ type: 'turn.started', agentId: 'main', turnId: 2, origin: taskOrigin('task-1') } as Event);
     entry('assistant', 'report one intro', '2');
@@ -8966,9 +10329,6 @@ capabilities = ["image_in", "video_in"]
     entry('assistant', 'REPORT-ONE-FINAL', '2');
     emit({ type: 'turn.ended', agentId: 'main', turnId: 2, reason: 'completed' } as Event);
 
-    // task 2's notification missed turn 2's last drain, so it opens its own
-    // turn. When that turn ends, the fold must start at this turn's boundary —
-    // not at task 2's card mounted mid-turn-2 — or REPORT-ONE-FINAL folds away.
     emit({ type: 'turn.started', agentId: 'main', turnId: 3, origin: taskOrigin('task-2') } as Event);
     entry('assistant', 'report two intro', '3');
     entry('assistant', 'report two middle', '3');
@@ -9003,9 +10363,6 @@ capabilities = ["image_in", "video_in"]
 
     expect(stripSgr(renderTranscript(driver))).toContain('FINAL-ANSWER');
 
-    // The agent timed out without any subagent lifecycle event, so no
-    // terminal card was ever mounted for it — agent-kind task terminations
-    // mount none of their own.
     emit({
       type: 'background.task.terminated',
       agentId: 'main',
@@ -9025,8 +10382,6 @@ capabilities = ["image_in", "video_in"]
       ),
     ).toHaveLength(0);
 
-    // The notification turn anchors its fold boundary by mounting the missing
-    // terminal card at the turn's start.
     emit({
       type: 'turn.started',
       agentId: 'main',
@@ -9095,6 +10450,174 @@ capabilities = ["image_in", "video_in"]
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('when a step stream is cut and retried', () => {
+    async function makeStreamingDriver() {
+      const { driver } = await makeDriver();
+      const emit = (event: Record<string, unknown>): void => {
+        driver.sessionEventHandler.handleEvent(
+          { agentId: 'main', sessionId: 'ses-1', turnId: 1, ...event } as Event,
+          vi.fn(),
+        );
+      };
+      const transcript = (): string => stripSgr(renderTranscript(driver));
+      const count = (type: abstract new (...args: never[]) => unknown): number =>
+        driver.state.transcriptContainer.children.filter((child) => child instanceof type).length;
+      const replies = (): string[] =>
+        driver.state.transcriptEntries.filter((entry) => entry.kind === 'assistant').map((entry) => entry.content);
+      return { driver, emit, transcript, count, replies };
+    }
+
+    function retryStep(emit: (event: Record<string, unknown>) => void, step: number, stepId: string): void {
+      emit({ type: 'turn.step.stream_reset', step, stepId });
+      emit({
+        type: 'turn.step.retrying',
+        step,
+        failedAttempt: 1,
+        nextAttempt: 2,
+        maxAttempts: 3,
+        delayMs: 0,
+        errorName: 'APIConnectionError',
+        errorMessage: 'stream ended early',
+      });
+      emit({ type: 'turn.step.started', step, stepId });
+    }
+
+    it('keeps only the retried reply', async () => {
+      vi.useFakeTimers();
+      try {
+        const { emit, transcript, count, replies } = await makeStreamingDriver();
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        emit({ type: 'turn.step.started', step: 1, stepId: 'step-1' });
+        emit({ type: 'thinking.delta', delta: 'Planning the draft.' });
+        emit({ type: 'assistant.delta', delta: 'Draft answer ' });
+        emit({ type: 'assistant.delta', delta: 'that gets cut' });
+        await vi.runOnlyPendingTimersAsync();
+        expect(transcript()).toContain('Draft answer that gets cut');
+        expect(count(ThinkingComponent)).toBe(1);
+
+        retryStep(emit, 1, 'step-1');
+        emit({ type: 'assistant.delta', delta: 'Final answer after the retry.' });
+        emit({ type: 'turn.step.completed', step: 1, stepId: 'step-1' });
+        emit({ type: 'turn.ended', reason: 'completed' });
+
+        expect(transcript()).toContain('Final answer after the retry.');
+        expect(transcript()).not.toContain('Draft answer');
+        expect(count(ThinkingComponent)).toBe(0);
+        expect(count(AssistantMessageComponent)).toBe(1);
+        expect(replies()).toEqual(['Final answer after the retry.']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('drops a tool call the cut stream was still writing', async () => {
+      vi.useFakeTimers();
+      try {
+        const { driver, emit, transcript, count } = await makeStreamingDriver();
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        emit({ type: 'turn.step.started', step: 1, stepId: 'step-1' });
+        emit({ type: 'assistant.delta', delta: 'Writing the notes.' });
+        const cutCall = 'call_cut';
+        assert(isToolCallId(cutCall));
+        emit({ type: 'tool.call.delta', toolCallId: cutCall, name: 'Write', argumentsPart: '{"path":"notes.md"' });
+        await vi.runOnlyPendingTimersAsync();
+        expect(count(ToolCallComponent)).toBe(1);
+        expect(driver.streamingUI.timeline.call(cutCall)).toBeDefined();
+
+        retryStep(emit, 1, 'step-1');
+        emit({ type: 'assistant.delta', delta: 'Nothing to write after all.' });
+        emit({ type: 'turn.step.completed', step: 1, stepId: 'step-1' });
+        emit({ type: 'turn.ended', reason: 'completed' });
+
+        expect(transcript()).toContain('Nothing to write after all.');
+        expect(transcript()).not.toContain('Writing the notes.');
+        expect(transcript()).not.toContain('notes.md');
+        expect(count(ToolCallComponent)).toBe(0);
+        expect(driver.streamingUI.timeline.call(cutCall)).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('drops reads the cut stream had already grouped', async () => {
+      vi.useFakeTimers();
+      try {
+        const { emit, transcript, count } = await makeStreamingDriver();
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        emit({ type: 'turn.step.started', step: 1, stepId: 'step-1' });
+        emit({ type: 'tool.call.delta', toolCallId: 'call_read_a', name: 'Read', argumentsPart: '{"path":"first.txt"}' });
+        await vi.runOnlyPendingTimersAsync();
+        emit({ type: 'tool.call.delta', toolCallId: 'call_read_b', name: 'Read', argumentsPart: '{"path":"second.txt"}' });
+        await vi.runOnlyPendingTimersAsync();
+        expect(count(ReadGroupComponent)).toBe(1);
+
+        retryStep(emit, 1, 'step-1');
+        emit({ type: 'assistant.delta', delta: 'No files needed.' });
+        emit({ type: 'turn.step.completed', step: 1, stepId: 'step-1' });
+        emit({ type: 'turn.ended', reason: 'completed' });
+
+        expect(transcript()).toContain('No files needed.');
+        expect(transcript()).not.toContain('first.txt');
+        expect(transcript()).not.toContain('second.txt');
+        expect(count(ReadGroupComponent)).toBe(0);
+        expect(count(ToolCallComponent)).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps what earlier steps showed', async () => {
+      vi.useFakeTimers();
+      try {
+        const { emit, transcript, count, replies } = await makeStreamingDriver();
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        emit({ type: 'turn.step.started', step: 1, stepId: 'step-1' });
+        emit({ type: 'thinking.delta', delta: 'Look at the file first.' });
+        emit({ type: 'assistant.delta', delta: 'Checking the file.' });
+        emit({ type: 'tool.call.delta', toolCallId: 'call_read', name: 'Read', argumentsPart: '{"path":"a.txt"}' });
+        emit({ type: 'tool.call.started', toolCallId: 'call_read', name: 'Read', args: { path: 'a.txt' } });
+        emit({ type: 'tool.result', toolCallId: 'call_read', output: 'hello' });
+        emit({ type: 'turn.step.completed', step: 1, stepId: 'step-1' });
+        emit({ type: 'turn.step.started', step: 2, stepId: 'step-2' });
+        emit({ type: 'assistant.delta', delta: 'It says hel' });
+        await vi.runOnlyPendingTimersAsync();
+
+        retryStep(emit, 2, 'step-2');
+        emit({ type: 'assistant.delta', delta: 'It says hello.' });
+        emit({ type: 'turn.step.completed', step: 2, stepId: 'step-2' });
+        emit({ type: 'turn.ended', reason: 'completed' });
+
+        expect(transcript()).toContain('Checking the file.');
+        expect(transcript()).toContain('It says hello.');
+        expect(replies()).toEqual(['Checking the file.', 'It says hello.']);
+        expect(count(ThinkingComponent)).toBe(1);
+        expect(count(ToolCallComponent)).toBe(1);
+        expect(count(AssistantMessageComponent)).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ignores a reset for another step', async () => {
+      vi.useFakeTimers();
+      try {
+        const { emit, transcript, replies } = await makeStreamingDriver();
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        emit({ type: 'turn.step.started', step: 2, stepId: 'step-2' });
+        emit({ type: 'assistant.delta', delta: 'Still streaming.' });
+        await vi.runOnlyPendingTimersAsync();
+
+        emit({ type: 'turn.step.stream_reset', step: 1, stepId: 'step-1' });
+        await vi.runOnlyPendingTimersAsync();
+
+        expect(transcript()).toContain('Still streaming.');
+        expect(replies()).toEqual(['Still streaming.']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('flushes pending assistant deltas before turn completion', async () => {
@@ -9377,6 +10900,64 @@ capabilities = ["image_in", "video_in"]
     expect(harness.track).toHaveBeenCalledWith('init_complete', undefined);
   });
 
+  it('clears busy state after /init completes, though no main turn reports how it ended (v2 engine)', async () => {
+    let resolveInit: (() => void) | undefined;
+    const session = makeSession({
+      init: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveInit = resolve;
+          }),
+      ),
+    });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.loopLifecycleEvents = true;
+
+    driver.handleUserInput('/init');
+
+    await vi.waitFor(() => {
+      expect(session.init).toHaveBeenCalledTimes(1);
+    });
+    expect(driver.state.livePane.mode).toBe('waiting');
+
+    resolveInit?.();
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.streamingPhase).toBe('idle');
+    });
+    expect(driver.state.livePane.mode).toBe('idle');
+    expect(session.prompt).not.toHaveBeenCalled();
+  });
+
+  it('sends a message typed while /init runs once /init completes (v2 engine)', async () => {
+    let resolveInit: (() => void) | undefined;
+    const session = makeSession({
+      init: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveInit = resolve;
+          }),
+      ),
+    });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.loopLifecycleEvents = true;
+
+    driver.handleUserInput('/init');
+    await vi.waitFor(() => {
+      expect(session.init).toHaveBeenCalledTimes(1);
+    });
+    driver.handleUserInput('What does AGENTS.md say?');
+    expect(driver.state.queuedMessages.map((item) => item.text)).toEqual(['What does AGENTS.md say?']);
+    expect(session.prompt).not.toHaveBeenCalled();
+
+    resolveInit?.();
+
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+    expect(driver.state.queuedMessages).toEqual([]);
+  });
+
   it('starts /btw through a forked side agent without changing the main busy state', async () => {
     const session = makeSession();
     const { driver, harness } = await makeDriver(session);
@@ -9509,8 +11090,9 @@ capabilities = ["image_in", "video_in"]
   });
 
   it.each(['ready', 'timeout', 'closed'] as const)('keeps a pending BTW skill video with its intended recipient (%s)', async (outcome) => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
-    const sourcePath = join(process.env['KIMI_CODE_HOME'], 'example.mp4');
+    const home = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const sourcePath = join(home, 'example.mp4');
     await writeFile(sourcePath, 'example video');
     const session = makeSession({
       listSkills: vi.fn(async () => [
@@ -9690,35 +11272,37 @@ capabilities = ["image_in", "video_in"]
     expect(harness.createSession).toHaveBeenCalledTimes(2);
   });
 
-  it('cancels a BTW skill prompt during original registration and releases its media', async () => {
-    let finish!: (reference: string) => void;
-    const attachFile = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
+  it('cancels a BTW skill prompt while its image upload is pending', async () => {
+    let finish!: () => void;
     const session = makeSession({
-      attachFile,
       listSkills: vi.fn(async () => [
         { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
       ]),
     });
-    const { driver, harness } = await makeDriver(session);
+    const { driver } = await makeDriver(session);
     await (driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }).refreshSkillCommands(session);
     await openBtwPanel(driver, session);
     getMountedBtwPanel(driver).markDone();
     const store = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1, {
-      bytes: new Uint8Array([9]), width: 2, height: 2, byteLength: 1, mime: 'image/png',
-    }, 'file-btw-original');
+    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1);
+    attachment.pending = new Promise<void>((resolve) => {
+      finish = () => {
+        attachment.fileId = 'file-btw-upload';
+        attachment.pending = undefined;
+        resolve();
+      };
+    });
     driver.handleUserInput(`inspect /skill:review ${attachment.placeholder}`);
-    await vi.waitFor(() => { expect(attachFile).toHaveBeenCalled(); });
     expect(driver.btwPanelController.cancelRunning()).toBe(true);
-    finish('kimi-file://f_original');
+    finish!();
     await vi.waitFor(() => { expect(getMountedBtwPanel(driver).isRunning()).toBe(false); });
     expect(session.promptWithSkills).not.toHaveBeenCalled();
-    await vi.waitFor(() => { expect(harness.deleteFile).toHaveBeenCalledWith('file-btw-original'); });
   });
 
   it('cancels a BTW skill prompt still waiting for media ingestion', async () => {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
-    const sourcePath = join(process.env['KIMI_CODE_HOME'], 'example.mp4');
+    const home = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const sourcePath = join(home, 'example.mp4');
     await writeFile(sourcePath, 'example video');
     const session = makeSession({
       listSkills: vi.fn(async () => [
@@ -10451,6 +12035,90 @@ capabilities = ["image_in", "video_in"]
     expect(stripSgr(renderTranscript(driver))).toContain('LLM not set');
   });
 
+  it('blocks prompts, inline skills, and plugin commands when the session model is not configured', async () => {
+    const activatePluginCommand = vi.fn(async () => {});
+    const session = makeSession({ activatePluginCommand });
+    const { driver } = await makeDriver(session);
+    const skillDriver = driver as unknown as { skillCommandMap: Map<string, string> };
+    skillDriver.skillCommandMap.set('review', 'review');
+    driver.pluginCommandMap.set('demo:run', 'demo');
+    driver.state.appState.model = 'removed-model';
+
+    driver.handleUserInput('hello after removal');
+    driver.handleUserInput('/review');
+    driver.handleUserInput('/demo:run');
+    driver.handleUserInput('/btw side question');
+    driver.handleUserInput('/init');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain(
+        'Error: Model "removed-model" is not configured in config.toml. Use /model to select an available model.',
+      );
+    });
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(session.promptWithSkills).not.toHaveBeenCalled();
+    expect(activatePluginCommand).not.toHaveBeenCalled();
+    expect(session.startBtw).not.toHaveBeenCalled();
+    expect(driver.state.btwPanelContainer.children).toHaveLength(0);
+    expect(session.init).not.toHaveBeenCalled();
+    expect(driver.deferUserMessages).toBe(false);
+
+    driver.state.appState.availableModels['removed-model'] = {
+      provider: 'test',
+      model: 'removed-wire',
+      maxContextSize: 100,
+    };
+    driver.handleUserInput('hello after re-adding');
+
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('blocks input routed to an open /btw panel when the session model becomes unavailable', async () => {
+    const { driver, session } = await makeDriver();
+    await openBtwPanel(driver, session);
+    session.prompt.mockClear();
+    driver.state.appState.model = 'removed-model';
+
+    driver.handleUserInput('follow up in btw');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain(
+        'Error: Model "removed-model" is not configured in config.toml. Use /model to select an available model.',
+      );
+    });
+    expect(session.prompt).not.toHaveBeenCalled();
+  });
+
+  it('does not close the active session when switching to the same session instance', async () => {
+    const { driver, session } = await makeDriver();
+
+    await driver.setSession(session);
+
+    expect(session.close).not.toHaveBeenCalled();
+  });
+
+  it('shows the resume warning when switching to a session whose model is unavailable', async () => {
+    const { driver } = await makeDriver();
+    const resumed = makeSession({
+      id: 'ses-removed',
+      getResumeState: vi.fn(() => ({
+        sessionMetadata: {},
+        agents: {},
+        warning:
+          'Session model "removed-model" is not configured in config.toml. Use /model to select an available model.',
+      })),
+    });
+
+    await driver.switchToSession(resumed as unknown as Session, 'Resumed session (ses-removed).');
+
+    expect(stripSgr(renderTranscript(driver))).toContain(
+      'Warning: Session model "removed-model" is not configured in config.toml. Use /model to select an available model.',
+    );
+    expect(stripSgr(renderTranscript(driver))).toContain('Resumed session (ses-removed).');
+  });
+
   it('recomputes contextUsage when a status update carries contextTokens without it', async () => {
     const { driver } = await makeDriver();
     driver.state.appState.contextTokens = 0;
@@ -10766,7 +12434,7 @@ capabilities = ["image_in", "video_in"]
     resolveInit?.();
 
     await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('apply after init', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('apply after init', { promptId: expect.any(String) });
     });
     expect(driver.state.queuedMessages).toEqual([]);
   });
@@ -11228,8 +12896,6 @@ capabilities = ["image_in", "video_in"]
       } as Event,
       sendQueued,
     );
-    // Swarm child events are batched onto the swarm's own frame timer instead
-    // of rendering the whole tree per event.
     expect(driver.state.ui.requestRender).not.toHaveBeenCalled();
 
     driver.sessionEventHandler.handleEvent(
@@ -11292,8 +12958,6 @@ capabilities = ["image_in", "video_in"]
       } as Event,
       sendQueued,
     );
-    // A child turn end changes no swarm state, so it stays on the batched
-    // frame timer like the deltas above.
     expect(driver.state.ui.requestRender).not.toHaveBeenCalled();
 
     transcript = stripSgr(renderTranscript(driver));
@@ -12220,7 +13884,7 @@ capabilities = ["image_in", "video_in"]
       );
     });
     const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-    confirm.handleInput('\u001B[B'); // switch from "Exit" to "Trust and install"
+    confirm.handleInput('\u001B[B');
     confirm.handleInput('\r');
 
     await vi.waitFor(() => {
@@ -12255,7 +13919,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).toContain('Note: This plugin consumes your quota.');
+      expect(transcript).toContain('Note: This plugin consumes membership credits based on usage.');
     });
   });
 
@@ -12284,7 +13948,7 @@ capabilities = ["image_in", "video_in"]
       );
     });
     const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-    confirm.handleInput('\u001B[B'); // switch from "Exit" to "Trust and install"
+    confirm.handleInput('\u001B[B');
     confirm.handleInput('\r');
 
     await vi.waitFor(() => {
@@ -12292,7 +13956,7 @@ capabilities = ["image_in", "video_in"]
       expect(transcript).toContain('Installed Kimi Datasource');
     });
     expect(stripSgr(renderTranscript(driver))).not.toContain(
-      'Note: This plugin consumes your quota.',
+      'Note: This plugin consumes membership credits based on usage.',
     );
   });
 
@@ -12308,7 +13972,7 @@ capabilities = ["image_in", "video_in"]
       );
     });
     const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-    confirm.handleInput('\r'); // default option is "Exit"
+    confirm.handleInput('\r');
 
     await vi.waitFor(() => {
       expect(driver.state.editorContainer.children[0]).toBe(driver.state.editor);
@@ -12337,7 +14001,7 @@ capabilities = ["image_in", "video_in"]
       }),
       'utf8',
     );
-    process.env['KIMI_CODE_PLUGIN_MARKETPLACE_URL'] = marketplacePath;
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', marketplacePath);
     const session = makeSession();
     const { driver } = await makeDriver(session);
 
@@ -12366,7 +14030,7 @@ capabilities = ["image_in", "video_in"]
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Installed Demo');
       expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).not.toContain('Note: This plugin consumes your quota.');
+      expect(transcript).not.toContain('Note: This plugin consumes membership credits based on usage.');
     });
     await vi.waitFor(() => {
       expect(driver.state.editorContainer.children[0]).toBe(driver.state.editor);
@@ -12393,7 +14057,7 @@ capabilities = ["image_in", "video_in"]
       }),
       'utf8',
     );
-    process.env['KIMI_CODE_PLUGIN_MARKETPLACE_URL'] = marketplacePath;
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', marketplacePath);
     const installPlugin = vi.fn(async () => {
       throw new Error('install failed');
     });
@@ -12461,7 +14125,7 @@ capabilities = ["image_in", "video_in"]
       );
     });
     const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-    confirm.handleInput('\u001B[B'); // switch from "Exit" to "Trust and install"
+    confirm.handleInput('\u001B[B');
     confirm.handleInput('\r');
 
     await vi.waitFor(() => {
@@ -12518,7 +14182,7 @@ capabilities = ["image_in", "video_in"]
       );
     });
     const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-    confirm.handleInput('\u001B[B'); // switch from "Exit" to "Trust and install"
+    confirm.handleInput('\u001B[B');
     confirm.handleInput('\r');
 
     await vi.waitFor(() => {
@@ -12547,36 +14211,30 @@ capabilities = ["image_in", "video_in"]
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
 
-  it('installs default marketplace entries through plain install', async () => {
-    const originalFetch = globalThis.fetch;
-    const originalBaseUrl = process.env['KIMI_CODE_BASE_URL'];
-    process.env['KIMI_CODE_BASE_URL'] = 'https://api.kimi.com/coding/v1';
-    const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-oauth');
+  it('installs default marketplace entries after confirming membership credits', async () => {
+    const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-account');
     const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              plugins: [
-                {
-                  id: 'kimi-datasource',
-                  version: '1.0.0',
-                  sha256sum: 'a'.repeat(64),
-                  platforms: ['macos', 'windows', 'linux'],
-                  distribution: { category: 'official' },
-                  displayName: 'Kimi Datasource',
-                  description: 'Datasource plugin',
-                  source: 'https://code.kimi.com/kimi-code/plugins/official/kimi-datasource.zip',
-                },
-              ],
-            }),
-          ),
-      ),
-    );
+    const cachedToken = vi
+      .spyOn(KimiOAuthToolkit.prototype, 'ensureFresh')
+      .mockResolvedValue('managed-token');
+    const services = kimiServices();
+    const earlierCatalogRequests = services.requests('plugin-marketplace').length;
+    services.pluginMarketplace({
+      plugins: [
+        {
+          id: 'kimi-datasource',
+          version: '1.0.0',
+          sha256sum: 'a'.repeat(64),
+          platforms: ['macos', 'windows', 'linux'],
+          distribution: { category: 'official' },
+          displayName: 'Kimi Datasource',
+          description: 'Datasource plugin',
+          source: 'https://code.kimi.com/kimi-code/plugins/official/kimi-datasource.zip',
+        },
+      ],
+    });
     const session = makeSession();
     const { driver } = await makeDriver(session);
 
@@ -12594,6 +14252,15 @@ capabilities = ["image_in", "video_in"]
       panel.handleInput('\r');
 
       await vi.waitFor(() => {
+        expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
+          PluginInstallTrustConfirmComponent,
+        );
+      });
+      const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
+      confirm.handleInput('\u001B[B');
+      confirm.handleInput('\r');
+
+      await vi.waitFor(() => {
         expect(session.installPlugin).toHaveBeenCalledWith({
           marketplaceId: 'kimi-datasource',
           expectedVersion: '1.0.0',
@@ -12602,24 +14269,21 @@ capabilities = ["image_in", "video_in"]
           marketplaceSource: undefined,
         });
       });
-      expect(globalThis.fetch).toHaveBeenCalledWith(
-        kimiCodePluginMarketplaceUrl(),
-        expect.objectContaining({ headers: expect.any(Headers) }),
-      );
-    } finally {
-      tokenProvider.mockRestore();
-      if (originalBaseUrl === undefined) {
-        delete process.env['KIMI_CODE_BASE_URL'];
-      } else {
-        process.env['KIMI_CODE_BASE_URL'] = originalBaseUrl;
+      const catalogRequests = services.requests('plugin-marketplace').slice(earlierCatalogRequests);
+      expect(catalogRequests.length).toBeGreaterThan(0);
+      for (const request of catalogRequests) {
+        expect(`${services.origin}${request.path}`).toBe(kimiCodePluginMarketplaceUrl());
+        expect(request.authorization).toBe('Bearer managed-token');
       }
-      vi.stubGlobal('fetch', originalFetch);
+    } finally {
+      cachedToken.mockRestore();
+      tokenProvider.mockRestore();
     }
   });
 
   it('shows an inline Official error when the marketplace is unreachable, keeping the panel open', async () => {
     const originalFetch = globalThis.fetch;
-    process.env['KIMI_CODE_PLUGIN_MARKETPLACE_URL'] = 'https://example.test/marketplace.json';
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', 'https://example.test/marketplace.json');
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -12636,7 +14300,7 @@ capabilities = ["image_in", "video_in"]
         expect(driver.state.editorContainer.children[0]).toBeInstanceOf(PluginsPanelComponent);
       });
       const panel = driver.state.editorContainer.children[0] as PluginsPanelComponent;
-      panel.handleInput('\t'); // → Official, which lazily (and unsuccessfully) loads
+      panel.handleInput('\t');
 
       await vi.waitFor(() => {
         expect(stripSgr(panel.render(120).join('\n'))).toContain(
@@ -13149,7 +14813,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 
-  it('does not write config when re-confirming the current effort in the picker', async () => {
+  it('does not write config when re-confirming the effort the config already holds', async () => {
     const session = makeSession({
       getStatus: vi.fn(async () => ({
         model: 'k2',
@@ -13176,7 +14840,7 @@ capabilities = ["image_in", "video_in"]
           },
         },
         defaultModel: 'k2',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'high' },
       })),
       setConfig,
     });
@@ -13195,7 +14859,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 
-  it('persists only the model when a switch keeps the same effort', async () => {
+  it('persists the effort together with the model when a switch keeps the same effort', async () => {
     let switched = false;
     const session = makeSession({
       getStatus: vi.fn(async () => ({
@@ -13250,7 +14914,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'turbo',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'high' },
       });
     });
   });
@@ -13305,7 +14969,57 @@ capabilities = ["image_in", "video_in"]
     expect(driver.state.appState.thinkingEffort).toBe('max');
   });
 
-  it('keeps an xhigh pick session-only for a Claude model via the profile inference', async () => {
+  it('persists the model default for a pick above it on a Kimi subscription model while the session keeps the pick', async () => {
+    let switched = false;
+    const session = makeSession({
+      getStatus: vi.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: switched ? 'max' : 'low',
+        permission: 'manual',
+        planMode: false,
+        contextTokens: 0,
+        maxContextTokens: 100,
+        contextUsage: 0,
+      })),
+      setThinking: vi.fn(async () => {
+        switched = true;
+      }),
+    });
+    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'high',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'low' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort max');
+
+    await vi.waitFor(() => {
+      expect(session.setThinking).toHaveBeenCalledWith('max');
+    });
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledWith({
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'high' },
+      });
+    });
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+  });
+
+  it('persists an xhigh pick as picked for a Claude model via the profile inference', async () => {
     let switched = false;
     const session = makeSession({
       getStatus: vi.fn(async () => ({
@@ -13348,7 +15062,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'opus',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'xhigh' },
       });
     });
     expect(driver.state.appState.thinkingEffort).toBe('xhigh');
@@ -13524,6 +15238,9 @@ capabilities = ["image_in", "video_in"]
   });
 
   it('forks the active session and stays in the source session', async () => {
+    const resumeCommand = process.platform === 'win32'
+      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
+      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
     const originalTitle = process.title;
     const source = makeSession({
       id: 'ses-source',
@@ -13547,12 +15264,10 @@ capabilities = ["image_in", "video_in"]
           'Session forked (ses-fork). Still in the original session; switch to the fork via /sessions.',
         );
       });
-      expect(copyTextToClipboard).toHaveBeenCalledWith(
-        "cd '/tmp/proj-a' && kimi --resume 'ses-fork'",
-      );
+      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand);
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
       expect(transcript).toContain(
-        "To enter the fork in a new process, run: cd '/tmp/proj-a' && kimi --resume 'ses-fork'",
+        `To enter the fork in a new process, run: ${resumeCommand}`,
       );
       expect(transcript).toContain('Command copied to clipboard');
       expect(driver.getCurrentSessionId()).toBe('ses-source');
@@ -13568,6 +15283,9 @@ capabilities = ["image_in", "video_in"]
   });
 
   it('still prints the fork resume command when the clipboard copy fails', async () => {
+    const resumeCommand = process.platform === 'win32'
+      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
+      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
     vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('no clipboard'));
     const source = makeSession({ id: 'ses-source' });
     const forked = makeSession({ id: 'ses-fork' });
@@ -13579,7 +15297,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
       expect(transcript).toContain(
-        "To enter the fork in a new process, run: cd '/tmp/proj-a' && kimi --resume 'ses-fork'",
+        `To enter the fork in a new process, run: ${resumeCommand}`,
       );
       expect(transcript).toContain('Failed to copy command to clipboard');
     });
@@ -14376,6 +16094,46 @@ describe('transcript step and assistant folding', () => {
     expect(children.filter((child) => child instanceof StepSummaryComponent)).toHaveLength(0);
   });
 
+  it('keeps AskUserQuestion mounted after more than thirty later tool calls', async () => {
+    const { driver } = await makeDriver();
+    driver.handleUserInput('keep the question');
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'tool.call.started',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        turnId: 1,
+        toolCallId: 'call_question',
+        name: 'AskUserQuestion',
+        args: { questions: [{ question: 'Which option?', options: ['A', 'B'] }] },
+      } as Event,
+      vi.fn(),
+    );
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'tool.result',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        turnId: 1,
+        toolCallId: 'call_question',
+        output: JSON.stringify({ answers: { 'Which option?': 'Option A' } }),
+        isError: false,
+      } as Event,
+      vi.fn(),
+    );
+
+    driveSteps(driver, TRANSCRIPT_KEEP_RECENT_STEPS + 5);
+
+    const question = driver.state.transcriptContainer.children.find(
+      (child) => child instanceof ToolCallComponent && child.toolCallView.id === 'call_question',
+    );
+    expect(question).toBeInstanceOf(ToolCallComponent);
+    const rendered = stripSgr(question!.render(120).join('\n'));
+    expect(rendered).toContain('Collected your answers');
+    expect(rendered).toContain('Which option?');
+    expect(rendered).toContain('Option A');
+  });
+
   it('folds a completed turn down to its conclusion tail on turn end', async () => {
     const { driver } = await makeDriver();
     driver.handleUserInput('round one');
@@ -14472,8 +16230,6 @@ describe('footer ctrl+o hint', () => {
     driver.toggleToolOutputExpansion();
     expect(renderFooterLine1(driver)).toContain('ctrl+o collapse');
 
-    // Four later user turns move the expanded card before the three-turn
-    // cutoff; nothing collapses it, and ctrl+o would still visibly collapse it.
     for (let i = 0; i < 4; i++) {
       driver.appendTranscriptEntry({
         id: `later-${String(i)}`,
@@ -14736,7 +16492,7 @@ describe('activity bar Ctrl+B hint', () => {
     check: (driver: MessageDriver) => Promise<void> | void,
     opening: 'started' | 'preview' = 'started',
   ): Promise<void> {
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     const base = makeStartupInput();
     const { driver, session } = await makeDriver(makeSession(), {}, {
       ...base,
@@ -15073,13 +16829,41 @@ describe('activity bar', () => {
       expect(activityRows()).toEqual(['']);
     });
   });
+
+  it.each(['fullscreen', 'regular'] as const)(
+    'shows the finished turn summary again after /sessions closes, even if the session was named while it was open (%s)',
+    async (tuiMode) => {
+      await withFixedClock(async () => {
+        const { driver, emit, activityRows } = await makeActivityDriver(tuiMode);
+        driver.handleUserInput('hello');
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        vi.advanceTimersByTime(3_000);
+        emit({ type: 'turn.ended', reason: 'completed' });
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+
+        await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
+        emit({ type: 'session.meta.updated', title: 'Parser walkthrough' });
+        const { sessionPickerComponent: picker } = driver as unknown as {
+          sessionPickerComponent: { handleInput(data: string): void };
+        };
+        picker.handleInput('\u001B');
+
+        expect(driver.state.activeDialog).toBeNull();
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+      });
+    },
+  );
 });
 
 describe('KimiTUI session rating survey', () => {
+  beforeEach(() => {
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
+  });
+
   it.each(['startup', 'switch', 'reload'] as const)(
     'reports cumulative user turns after a %s mount',
     async (mount) => {
-      process.env['KIMI_CODE_HOME'] = await makeTempHome();
+      vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
       vi.spyOn(Math, 'random').mockReturnValue(0);
       try {
         const session = makeSession();
@@ -15125,7 +16909,7 @@ describe('KimiTUI session rating survey', () => {
   it.each(['lazy', 'new-command'] as const)(
     'starts from zero when a new session is created through %s',
     async (creation) => {
-      process.env['KIMI_CODE_HOME'] = await makeTempHome();
+      vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
       vi.spyOn(Math, 'random').mockReturnValue(0);
       try {
         const session = makeSession({ getResumeState: vi.fn(() => undefined) });
@@ -15165,7 +16949,7 @@ describe('KimiTUI session rating survey', () => {
   it('runs the end-to-end rating flow after five user turns', async () => {
     vi.useFakeTimers();
     const homeDir = await makeTempHome();
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       const { driver, harness } = await makeDriver();
@@ -15307,7 +17091,7 @@ describe('KimiTUI session rating survey', () => {
   it('shows the long-context survey once the context window crosses the threshold', async () => {
     vi.useFakeTimers();
     const homeDir = await makeTempHome();
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       const { driver, harness } = await makeDriver();
@@ -15377,7 +17161,7 @@ describe('KimiTUI session rating survey', () => {
 
   it('ignores non-user turns for the survey warmup', async () => {
     vi.useFakeTimers();
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       const { driver } = await makeDriver();
@@ -15424,7 +17208,7 @@ describe('KimiTUI session rating survey', () => {
 
   it('counts user-slash skill and plugin command turns toward the survey warmup', async () => {
     vi.useFakeTimers();
-    process.env['KIMI_CODE_HOME'] = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       const { driver } = await makeDriver();
@@ -15519,6 +17303,121 @@ describe('KimiTUI session rating survey', () => {
     listener?.({ domain: 'telemetry', value: false });
     expect(driver.state.appState.disableFeedbackSurvey).toBeUndefined();
   });
+
+  it('keeps showing config warnings that change after startup when reading them at startup failed', async () => {
+    let listener: ((diagnostics: { warnings: readonly string[] }) => void) | undefined;
+    const { driver } = await makeDriver(makeSession(), {
+      getConfigDiagnostics: vi.fn(async () => {
+        throw new Error('config service unavailable');
+      }),
+      onConfigDiagnosticsChanged: vi.fn((fn: (diagnostics: { warnings: readonly string[] }) => void) => {
+        listener = fn;
+        return vi.fn();
+      }),
+    });
+    const tui = driver as unknown as {
+      showStatus: (message: string, level?: string) => void;
+      showConfigWarningsIfAny: () => Promise<void>;
+    };
+    const showStatus = vi.spyOn(tui, 'showStatus');
+
+    await tui.showConfigWarningsIfAny();
+    listener?.({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] });
+
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [permission]: rules[0]: bad', 'warning'],
+    ]);
+  });
+
+  it('shows each config warning that appears after startup once, and again after it was fixed and broken again', async () => {
+    let listener: ((diagnostics: { warnings: readonly string[] }) => void) | undefined;
+    const unsubscribe = vi.fn();
+    const { driver } = await makeDriver(makeSession(), {
+      getConfigDiagnostics: vi.fn(async () => ({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] })),
+      onConfigDiagnosticsChanged: vi.fn((fn: (diagnostics: { warnings: readonly string[] }) => void) => {
+        listener = fn;
+        return unsubscribe;
+      }),
+    });
+    const tui = driver as unknown as {
+      showStatus: (message: string, level?: string) => void;
+      showConfigWarningsIfAny: () => Promise<void>;
+    };
+    const showStatus = vi.spyOn(tui, 'showStatus');
+
+    listener?.({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] });
+    expect(showStatus).not.toHaveBeenCalled();
+
+    await tui.showConfigWarningsIfAny();
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [permission]: rules[0]: bad', 'warning'],
+    ]);
+
+    showStatus.mockClear();
+    listener?.({
+      warnings: [
+        'Ignored invalid config section [permission]: rules[0]: bad',
+        'Ignored invalid config section [loop_control]: max_steps_per_turn: bad',
+      ],
+    });
+    listener?.({
+      warnings: [
+        'Ignored invalid config section [permission]: rules[0]: bad',
+        'Ignored invalid config section [loop_control]: max_steps_per_turn: bad',
+      ],
+    });
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad', 'warning'],
+    ]);
+
+    showStatus.mockClear();
+    listener?.({ warnings: [] });
+    listener?.({ warnings: ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad'] });
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad', 'warning'],
+    ]);
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('refreshes experimental feature snapshot when the experimental config section changes', async () => {
+    let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
+    let promptPredictionEnabled = false;
+    const getExperimentalFeatures = vi.fn(async () => [
+      {
+        id: 'prompt_prediction',
+        title: 'Prompt prediction',
+        description: 'Predict the next prompt.',
+        stage: 'experimental' as const,
+        effectTiming: 'immediate' as const,
+        env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
+        enabled: promptPredictionEnabled,
+        active: promptPredictionEnabled,
+        source: promptPredictionEnabled ? ('config' as const) : ('default' as const),
+      },
+    ]);
+    try {
+      await makeDriver(makeSession(), {
+        getExperimentalFeatures,
+        onConfigSectionChanged: vi.fn(
+          (fn: (change: { domain: string; value: unknown }) => void) => {
+            listener = fn;
+            return vi.fn();
+          },
+        ),
+      });
+      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false);
+
+      promptPredictionEnabled = true;
+      listener?.({ domain: 'experimental', value: { prompt_prediction: true } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(true));
+
+      promptPredictionEnabled = false;
+      listener?.({ domain: 'experimental', value: { prompt_prediction: false } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false));
+    } finally {
+      setExperimentalFeatures([]);
+    }
+  });
 });
 
 describe('KimiTUI environment slot', () => {
@@ -15595,7 +17494,6 @@ describe('KimiTUI environment slot', () => {
       startupInput,
     );
 
-    // The background pre-create kicked off at init already failed once.
     await vi.waitFor(() => {
       expect(stripSgr(renderTranscript(driver))).toContain('Failed to start a session: connect failed');
     });
@@ -15609,7 +17507,6 @@ describe('KimiTUI environment slot', () => {
       expect(driver.state.appState.environment).toBeUndefined();
     });
     expect(stripSgr(renderTranscript(driver))).toContain('Failed to start a session: connect failed');
-    // The failed lazy creation does not append the prompt: the user resubmits it.
     expect(stripSgr(renderTranscript(driver))).not.toContain('hello-remote-world');
     expect(driver.state.appState.streamingPhase).toBe('idle');
   });
@@ -15944,5 +17841,230 @@ describe('transcript fold block clicks', () => {
     expect(closed).not.toContain('wide-tail');
     expect(closed).toContain('wide-head');
     expect(driver.state.transcriptContainer.toolOutputExpanded).toBe(true);
+  });
+});
+
+describe('restoring how a turn ended after resume', () => {
+  interface Ending {
+    readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
+    readonly error?: {
+      readonly code: string;
+      readonly message: string;
+      readonly retryable: boolean;
+      readonly details?: Record<string, unknown>;
+    };
+  }
+
+  const refusal = {
+    code: 'provider.api_error',
+    message: 'The example service refused this request.',
+    retryable: false,
+  };
+  const stepLimit = {
+    code: 'loop.max_steps_exceeded',
+    message: 'Turn exceeded maxSteps=3.',
+    retryable: false,
+  };
+  const filtered = {
+    code: 'provider.filtered',
+    message: 'Provider safety policy blocked the response.',
+    details: { finishReason: 'filtered' },
+    retryable: false,
+  };
+  const loginRequired = {
+    code: OAUTH_LOGIN_REQUIRED_CODE,
+    message: 'The login expired.',
+    retryable: false,
+  };
+  const membershipRevokedByCode = {
+    code: 'provider.auth',
+    message: 'Upstream 401 unauthorized',
+    details: { providerErrorCode: 'REASON_BUSINESS_MEMBER_REMOVED' },
+    retryable: false,
+  };
+  const membershipRevokedBySentinel = {
+    code: 'provider.auth',
+    message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+    retryable: false,
+  };
+  const hint = expect.stringContaining('If this persists, run `/export-debug-zip`');
+
+  function liveTurnEndEvents({ reason, error }: Ending): Event[] {
+    const base = { agentId: 'main', sessionId: 'ses-1', turnId: 1 };
+    const events: Event[] = [];
+    if (reason === 'cancelled') {
+      events.push({ ...base, type: 'turn.step.interrupted', step: 1, reason: 'aborted' } as Event);
+    }
+    const failedInsideAStep =
+      reason === 'failed' && error?.code !== stepLimit.code && error?.code !== filtered.code;
+    if (failedInsideAStep) {
+      events.push({
+        ...base,
+        type: 'turn.step.interrupted',
+        step: 1,
+        reason: 'error',
+        message: error?.message,
+      } as Event);
+    }
+    events.push({ ...base, type: 'turn.ended', reason, ...(error === undefined ? {} : { error }) } as Event);
+    if (error !== undefined) events.push({ ...base, type: 'error', ...error } as Event);
+    return events;
+  }
+
+  function statusLines(children: readonly Component[]): string[] {
+    return children
+      .filter((child) => child instanceof StatusMessageComponent)
+      .map((child) => child.render(120).join('\n'));
+  }
+
+  function visible(lines: readonly string[]): string[] {
+    return lines.map((line) => stripSgr(line).trim());
+  }
+
+  async function shownLive(ending: Ending): Promise<string[]> {
+    const { driver } = await makeDriver();
+    const before = driver.state.transcriptContainer.children.length;
+    for (const event of liveTurnEndEvents(ending)) {
+      driver.sessionEventHandler.handleEvent(event, vi.fn());
+    }
+    return statusLines(driver.state.transcriptContainer.children.slice(before));
+  }
+
+  async function resumeWith(replay: readonly Record<string, unknown>[]) {
+    const session = makeSession();
+    const { driver } = await makeDriver(session);
+    (session.getResumeState as ReturnType<typeof vi.fn>).mockReturnValue({
+      sessionMetadata: {},
+      agents: {
+        main: {
+          config: { modelCapabilities: { max_context_tokens: 100 }, modelAlias: 'k2' },
+          plan: null,
+          permission: { mode: 'manual' },
+          swarmMode: false,
+          context: { history: [], tokenCount: 0 },
+          background: [],
+          toolStore: {},
+          replay,
+        },
+      },
+    });
+    const before = driver.state.transcriptContainer.children.length;
+    expect(await driver.sessionReplay.hydrateFromReplay(session as unknown as Session)).toBe(true);
+    return { driver, lines: statusLines(driver.state.transcriptContainer.children.slice(before)) };
+  }
+
+  function prompt(text: string, time: number): Record<string, unknown> {
+    return {
+      type: 'message',
+      time,
+      message: { role: 'user', content: [{ type: 'text', text }], toolCalls: [], origin: { kind: 'user' } },
+    };
+  }
+
+  function reply(text: string, time: number): Record<string, unknown> {
+    return {
+      type: 'message',
+      time,
+      message: { role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] },
+    };
+  }
+
+  function ended(turnId: number, { reason, error }: Ending, time: number): Record<string, unknown> {
+    return { type: 'turn_ended', time, turnId, reason, ...(error === undefined ? {} : { error }) };
+  }
+
+  it.each<[string, Ending, unknown[]]>([
+    [
+      'a turn the model service refused',
+      { reason: 'failed', error: refusal },
+      ['Error: [provider.api_error] The example service refused this request.', hint],
+    ],
+    [
+      'a turn that reached the step limit',
+      { reason: 'failed', error: stepLimit },
+      ['Error: [loop.max_steps_exceeded] Turn exceeded maxSteps=3.', hint],
+    ],
+    [
+      'a turn the provider safety policy stopped',
+      { reason: 'failed', error: filtered },
+      [
+        'Turn stopped: provider safety policy blocked the response.',
+        expect.stringMatching(/^Error: \[provider\.filtered\] /),
+        hint,
+      ],
+    ],
+    [
+      'a turn that needed a new login',
+      { reason: 'failed', error: loginRequired },
+      ['Error: OAuth login expired. Send /login to login.'],
+    ],
+    [
+      'a turn stopped by revoked business membership code',
+      { reason: 'failed', error: membershipRevokedByCode },
+      [
+        expect.stringMatching(
+          /^Error: You have been removed from your business workspace\. Run \/login to sign in to another workspace, or contact your\s+workspace administrator\.$/,
+        ),
+      ],
+    ],
+    [
+      'a turn stopped by revoked business membership sentinel',
+      { reason: 'failed', error: membershipRevokedBySentinel },
+      [
+        expect.stringMatching(
+          /^Error: You have been removed from your business workspace\. Run \/login to sign in to another workspace, or contact your\s+workspace administrator\.$/,
+        ),
+      ],
+    ],
+    ['a turn the user stopped', { reason: 'cancelled' }, ['Interrupted by user']],
+    [
+      'a turn a prompt hook blocked',
+      { reason: 'blocked' },
+      ['Turn stopped: prompt hook blocked the request.'],
+    ],
+    ['a turn that completed', { reason: 'completed' }, []],
+  ])('shows %s as it was shown live', async (_name, ending, expected) => {
+    const live = await shownLive(ending);
+    const { lines } = await resumeWith([
+      prompt('Summarise the deployment status.', 1),
+      reply('Checking the deployment.', 2),
+      ended(0, ending, 3),
+    ]);
+
+    expect(visible(live)).toEqual(expected);
+    expect(lines).toEqual(live);
+  });
+
+  it('shows each failed or stopped turn under that turn, also when later turns completed', async () => {
+    const { driver } = await resumeWith([
+      prompt('Summarise the deployment status.', 1),
+      ended(0, { reason: 'failed', error: refusal }, 2),
+      prompt('Estimate the downtime.', 3),
+      reply('Downtime is about five', 4),
+      ended(1, { reason: 'cancelled' }, 5),
+      prompt('Check the build.', 6),
+      reply('The build passed.', 7),
+      ended(2, { reason: 'completed' }, 8),
+    ]);
+
+    const transcript = stripSgr(renderTranscript(driver));
+    const order = [
+      'Summarise the deployment status.',
+      'Error: [provider.api_error] The example service refused this request.',
+      'Estimate the downtime.',
+      'Downtime is about five',
+      'Interrupted by user',
+      'Check the build.',
+      'The build passed.',
+    ].map((text) => transcript.indexOf(text));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect(order).toEqual(order.toSorted((a, b) => a - b));
+    expect(transcript.split('Error: [provider.api_error]')).toHaveLength(2);
+
+    const entries = driver.state.transcriptEntries;
+    const turnOf = (text: string) => entries.find((entry) => entry.content.startsWith(text))?.turnId;
+    expect(turnOf('Error: [provider.api_error]')).toBe(turnOf('Summarise the deployment status.'));
+    expect(turnOf('Interrupted by user')).toBe(turnOf('Estimate the downtime.'));
+    expect(turnOf('Summarise the deployment status.')).not.toBe(turnOf('Estimate the downtime.'));
   });
 });

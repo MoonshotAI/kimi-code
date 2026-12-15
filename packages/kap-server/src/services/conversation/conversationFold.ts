@@ -7,21 +7,24 @@ import {
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import { LoopErrors } from '@moonshot-ai/agent-core-v2/agent/loop/errors';
-import { isUndoAnchorOrigin } from '@moonshot-ai/agent-core-v2/agent/undo/turnUndo';
-import { stripBundledSkillBlocks } from '@moonshot-ai/agent-core-v2/human/agent/origin';
-import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/llm/message';
+import { turnModelStepSchema, type TurnModelStep, type TurnReplyModel } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { isUndoAnchorOrigin, isValidUndoCount } from '@moonshot-ai/agent-core-v2/agent/undo/undoAnchor';
+import { annotateBundledSkillParts, isSkillActivationPart, stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 
-import type {
-  CompactionItem,
-  ConversationItem,
-  ConversationOutcome,
-  ConversationTurn,
-  ErrorInfo,
-  NotificationItem,
-  ToolCallItem,
-  TurnEndReason,
-  UserMessageItem,
+import {
+  conversationContinuationSchema,
+  type CompactionItem,
+  type ConversationItem,
+  type ConversationOutcome,
+  type ConversationTurn,
+  type ErrorInfo,
+  type NotificationItem,
+  type RetryState,
+  type ToolCallItem,
+  type TurnEndReason,
+  type UserMessageItem,
 } from '../../protocol/conversation';
 import {
   agentRefOf,
@@ -42,6 +45,12 @@ import {
   userMessageItem,
   type ToolInteraction,
 } from './conversationItems';
+import {
+  modelContextToolsOf,
+  type ModelContextEntry,
+  type ModelContextItem,
+  type ModelContextSnapshot,
+} from './modelContext';
 import { parseTaskNotifications, plainTaskNotification } from './taskNotifications';
 
 export interface TurnEnd {
@@ -60,6 +69,7 @@ export interface StepTrack {
   readonly index: number;
   readonly startedAt: number;
   ended: boolean;
+  failed?: boolean;
   interruptReason?: string;
 }
 
@@ -84,7 +94,16 @@ interface UndoAnchor {
   readonly turnId: string;
   readonly itemCount: number;
   readonly stepCount: number;
+  readonly contextCount: number;
 }
+
+export interface FeedbackTurnAttribution {
+  readonly requestId?: string;
+  readonly replyModel?: TurnReplyModel & { readonly isKfc?: boolean };
+  readonly modelSteps?: readonly TurnModelStep[];
+}
+
+const modelStepsSchema = turnModelStepSchema.array();
 
 export interface ConversationState {
   readonly agentId: string;
@@ -93,6 +112,7 @@ export interface ConversationState {
   inheriting: boolean;
   clock: number;
   turns: ConversationTurn[];
+  readonly feedbackAttribution: Map<string, FeedbackTurnAttribution>;
   steps: Record<string, StepTrack[]>;
   tools: Record<string, ToolTrack>;
   interactions: Record<string, string>;
@@ -104,8 +124,16 @@ export interface ConversationState {
   implicitlyEnded: Record<string, true>;
   provisionalEnds: Record<string, TurnEnd>;
   recordsTurnEnds: boolean;
+  trailingRejectedPrompt: boolean;
+  awaitingContinuationTurnNumber?: number;
+  latestPromptId?: string;
   stepParts: Record<string, number>;
+  stepNextBlock: Record<string, number>;
   compaction?: CompactionDetails;
+  modelContext: Record<string, ModelContextEntry[]>;
+  pendingModelContext: ModelContextItem[];
+  modelContextSeq: number;
+  modelContextSnapshot: ModelContextSnapshot;
 }
 
 export function createConversationState(agentId: string, fork?: ConversationFork, debug = false): ConversationState {
@@ -116,6 +144,7 @@ export function createConversationState(agentId: string, fork?: ConversationFork
     inheriting: fork !== undefined,
     clock: 0,
     turns: [],
+    feedbackAttribution: new Map(),
     steps: {},
     tools: {},
     interactions: {},
@@ -125,16 +154,22 @@ export function createConversationState(agentId: string, fork?: ConversationFork
     implicitlyEnded: {},
     provisionalEnds: {},
     recordsTurnEnds: false,
+    trailingRejectedPrompt: false,
     stepParts: {},
+    stepNextBlock: {},
+    modelContext: {},
+    pendingModelContext: [],
+    modelContextSeq: 0,
+    modelContextSnapshot: {},
   };
 }
 
 const COMPLETED: TurnEnd = { outcome: 'completed' };
-const HIDDEN_ORIGIN_KINDS: ReadonlySet<string> = new Set(['injection']);
 const TASK_ORIGIN_KINDS: ReadonlySet<string> = new Set(['task', 'background_task', 'task_notification']);
 const TURN_OPENING_SYSTEM_TRIGGERS: ReadonlySet<string> = new Set(['goal_continuation', 'subagent']);
 
 export function applyConversationRecord(state: ConversationState, record: WireRecord): void {
+  if (applyModelContextSnapshot(state, record)) return;
   const time = numberField(record.time) ?? state.clock;
   state.clock = time;
   if (state.fork !== undefined) {
@@ -146,13 +181,21 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
     state.inheriting = false;
   }
   switch (record.type) {
-    case 'turn.prompt':
+    case 'turn.prompt': {
+      if (typeof record['trigger'] === 'string') state.recordsTurnEnds = true;
+      state.trailingRejectedPrompt = false;
+      const promptId = stringField(record['promptId']);
+      const turnNumber = numberField(record['turnId']);
+      state.awaitingContinuationTurnNumber =
+        record['trigger'] === 'continue' && promptId === undefined ? (turnNumber ?? -1) : undefined;
+      if (promptId !== undefined) state.latestPromptId = promptId;
       state.pendingPrompt = {
-        turnNumber: numberField(record['turnId']),
-        promptId: stringField(record['promptId']),
+        turnNumber,
+        promptId,
         originKind: stringField((record['origin'] as { kind?: unknown } | undefined)?.kind),
       };
       return;
+    }
     case 'context.append_message':
       applyMessage(state, record['message'] as ContextMessage | undefined, time);
       return;
@@ -183,7 +226,19 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
       applyTurnEnded(state, record, time);
       return;
     case 'prompt.completed':
-      if (record['reason'] === 'blocked') applyPromptBlocked(state, stringField(record['promptId']), time);
+      if (record['reason'] === 'blocked' || record['reason'] === 'failed') {
+        applyPromptRejected(
+          state,
+          stringField(record['promptId']),
+          record['reason'] === 'blocked',
+          time,
+        );
+      } else {
+        state.awaitingContinuationTurnNumber = undefined;
+      }
+      return;
+    case 'prompt.aborted':
+      state.awaitingContinuationTurnNumber = undefined;
       return;
     case 'interaction.request':
       applyInteractionRequest(state, record, time);
@@ -210,11 +265,36 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
       completeCompaction(state, time);
       return;
     case 'full_compaction.cancel':
-      state.compaction = undefined;
+      cancelCompaction(state, record, time);
       return;
     case 'context.clear':
       clearConversation(state);
       return;
+    case 'context.undo': {
+      const count = record['count'];
+      if (typeof count === 'number' && isValidUndoCount(count)) undoConversationTurns(state, count);
+      return;
+    }
+  }
+}
+
+function applyModelContextSnapshot(state: ConversationState, record: WireRecord): boolean {
+  switch (record.type) {
+    case 'profile.bind':
+    case 'config.update': {
+      const systemPrompt = record['systemPrompt'];
+      if (typeof systemPrompt === 'string' && systemPrompt !== state.modelContextSnapshot.system_prompt) {
+        state.modelContextSnapshot = { ...state.modelContextSnapshot, system_prompt: systemPrompt };
+      }
+      return true;
+    }
+    case 'llm.tools_snapshot': {
+      const tools = modelContextToolsOf(record['tools']);
+      if (tools !== undefined) state.modelContextSnapshot = { ...state.modelContextSnapshot, tools };
+      return true;
+    }
+    default:
+      return false;
   }
 }
 
@@ -222,15 +302,52 @@ export interface RunningWork {
   readonly turnNumber?: number;
 }
 
+export function withConversationRetry(
+  state: ConversationState,
+  turnNumber: number,
+  retry: RetryState,
+): ConversationState {
+  const index = state.turns.findLastIndex(
+    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
+  );
+  if (index === -1) return state;
+  const turn = state.turns[index]!;
+  if (turn.retry !== undefined) return state;
+  const turns = [...state.turns];
+  turns[index] = { ...turn, retry };
+  return { ...state, turns };
+}
+
+export function clearConversationRetry(
+  state: ConversationState,
+  turnNumber: number,
+): ConversationState {
+  const index = state.turns.findLastIndex(
+    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
+  );
+  if (index === -1) return state;
+  const turn = state.turns[index]!;
+  if (turn.retry === undefined) return state;
+  const turns = [...state.turns];
+  turns[index] = { ...turn, retry: undefined };
+  return { ...state, turns };
+}
+
 export function settleOrphanTurns(state: ConversationState, running: RunningWork = {}): ConversationState {
   const orphaned = (turn: ConversationTurn): boolean =>
     turn.status === 'running' && (turn.turn_number === undefined || turn.turn_number !== running.turnNumber);
-  if (!state.turns.some(orphaned)) return state;
+  const staleContinuation =
+    state.awaitingContinuationTurnNumber !== undefined &&
+    (running.turnNumber === undefined || state.awaitingContinuationTurnNumber !== running.turnNumber);
+  if (!state.turns.some(orphaned)) {
+    return staleContinuation ? { ...state, awaitingContinuationTurnNumber: undefined } : state;
+  }
   const next: ConversationState = {
     ...state,
     turns: [...state.turns],
     tools: { ...state.tools },
     provisionalEnds: { ...state.provisionalEnds },
+    awaitingContinuationTurnNumber: staleContinuation ? undefined : state.awaitingContinuationTurnNumber,
   };
   next.turns.forEach((turn, index) => {
     if (!orphaned(turn)) return;
@@ -255,14 +372,26 @@ export function undoConversationTurns(state: ConversationState, count: number): 
     const turn = state.turns[anchorIndex]!;
     const steps = state.steps[turn.turn_id] ?? [];
     turn.items.splice(anchor.itemCount);
+    state.modelContext[turn.turn_id]?.splice(anchor.contextCount);
     steps.splice(anchor.stepCount);
     turn.steps = turn.steps.filter((summary) => steps.some((step) => step.ended && step.index === summary.index));
     turn.usage = totalUsage(turn.steps);
+    const modelSteps = state.feedbackAttribution.get(turn.turn_id)?.modelSteps;
+    if (modelSteps === undefined) {
+      state.feedbackAttribution.delete(turn.turn_id);
+    } else {
+      const retained = new Set(steps.map(step => step.index));
+      state.feedbackAttribution.set(turn.turn_id, { modelSteps: modelSteps.filter(entry => retained.has(entry.step)) });
+    }
   }
   const cutIndex = anchor.itemCount > 0 ? anchorIndex + 1 : anchorIndex;
   const removed = new Set(state.turns.splice(cutIndex).map((turn) => turn.turn_id));
   state.nextOrdinal = (state.turns.at(-1)?.ordinal ?? -1) + 1;
-  for (const turnId of removed) delete state.steps[turnId];
+  for (const turnId of removed) {
+    delete state.steps[turnId];
+    delete state.modelContext[turnId];
+    state.feedbackAttribution.delete(turnId);
+  }
   for (const toolCallId of Object.keys(state.tools)) {
     if (findToolCall(state, toolCallId) === undefined) delete state.tools[toolCallId];
   }
@@ -271,7 +400,11 @@ export function undoConversationTurns(state: ConversationState, count: number): 
   }
   if (state.openTurnId !== undefined && removed.has(state.openTurnId)) state.openTurnId = undefined;
   state.pendingPrompt = undefined;
+  state.latestPromptId = undefined;
   state.pendingSteers = 0;
+  state.trailingRejectedPrompt = false;
+  state.awaitingContinuationTurnNumber = undefined;
+  state.pendingModelContext = [];
   return state;
 }
 
@@ -285,10 +418,17 @@ function applyMessage(state: ConversationState, message: ContextMessage | undefi
     applyLegacyToolResult(state, message, time);
     return;
   }
-  if (message.role !== 'user') return;
+  if (message.role !== 'user') {
+    const tools = modelContextToolsOf(message.tools);
+    if (tools !== undefined) recordModelContext(state, time, { source: 'tool_schema', text: textOf(message.content, '\n'), tools });
+    return;
+  }
   const origin = message.origin;
   const kind: string | undefined = origin?.kind;
-  if (kind !== undefined && HIDDEN_ORIGIN_KINDS.has(kind)) return;
+  if (origin?.kind === 'injection') {
+    recordModelContext(state, time, { source: 'reminder', name: origin.variant, text: textOf(message.content, '\n') });
+    return;
+  }
   const pending = state.pendingPrompt;
   if (
     pending !== undefined &&
@@ -303,7 +443,10 @@ function applyMessage(state: ConversationState, message: ContextMessage | undefi
   }
   const steered = state.pendingSteers > 0;
   if (steered) state.pendingSteers -= 1;
-  if ((origin?.kind === 'skill_activation' || origin?.kind === 'plugin_command') && origin.trigger !== 'user-slash') return;
+  if ((origin?.kind === 'skill_activation' || origin?.kind === 'plugin_command') && origin.trigger !== 'user-slash') {
+    recordModelContext(state, time, { source: 'skill', name: origin.skillName, path: origin.skillPath, text: textOf(message.content, '\n') });
+    return;
+  }
   const notification = kind !== undefined && TASK_ORIGIN_KINDS.has(kind);
   const open = openTurn(state);
   if (notification && (state.pendingPrompt === undefined || steered)) {
@@ -316,23 +459,78 @@ function applyMessage(state: ConversationState, message: ContextMessage | undefi
   if (inTurn || (steered && state.pendingPrompt === undefined && open !== undefined)) {
     const turn = open ?? addTurn(state, time);
     if (isUndoAnchorOrigin(message.origin)) {
-      state.anchors.push({ turnId: turn.turn_id, itemCount: turn.items.length, stepCount: state.steps[turn.turn_id]?.length ?? 0 });
+      state.anchors.push({
+        turnId: turn.turn_id,
+        itemCount: turn.items.length,
+        stepCount: state.steps[turn.turn_id]?.length ?? 0,
+        contextCount: state.modelContext[turn.turn_id]?.length ?? 0,
+      });
     }
     turn.items.push(userMessage(message.id ?? nextItemId(turn), 'steer', message.id, message, time));
+    recordUserMessageContext(state, turn, message, time);
     if (open === undefined) endTurn(state, turn, COMPLETED, time);
     return;
   }
   if ((kind === 'system_trigger' || kind === 'retry') && state.pendingPrompt === undefined) {
     const name = (origin as { name?: unknown } | undefined)?.name;
-    if (typeof name !== 'string' || !TURN_OPENING_SYSTEM_TRIGGERS.has(name)) return;
+    if (typeof name !== 'string' || !TURN_OPENING_SYSTEM_TRIGGERS.has(name)) {
+      recordModelContext(state, time, { source: 'trigger', name: typeof name === 'string' ? name : kind, text: textOf(message.content, '\n') });
+      return;
+    }
   }
   const owned = state.pendingPrompt !== undefined;
   const promptId = message.id ?? state.pendingPrompt?.promptId;
   const turn = owned ? startTurn(state, time) : addTurn(state, time);
-  if (isUndoAnchorOrigin(message.origin)) state.anchors.push({ turnId: turn.turn_id, itemCount: 0, stepCount: 0 });
-  if (notification) turn.items.push(...notificationItems(turn, message, time));
-  else turn.items.push(userMessage(promptId ?? nextItemId(turn), 'opener', promptId, message, time));
+  if (isUndoAnchorOrigin(message.origin)) state.anchors.push({ turnId: turn.turn_id, itemCount: 0, stepCount: 0, contextCount: 0 });
+  if (notification) {
+    turn.items.push(...notificationItems(turn, message, time));
+  } else {
+    turn.items.push(userMessage(promptId ?? nextItemId(turn), 'opener', promptId, message, time));
+    recordUserMessageContext(state, turn, message, time);
+  }
   if (!owned) endTurn(state, turn, COMPLETED, time);
+}
+
+function recordUserMessageContext(state: ConversationState, turn: ConversationTurn, message: ContextMessage, time: number): void {
+  const origin = message.origin;
+  if (origin?.kind === 'retry' || (origin?.kind === 'system_trigger' && origin.name !== 'subagent')) {
+    const name = origin.kind === 'retry' ? 'retry' : origin.name;
+    recordModelContext(state, time, { source: 'trigger', name, text: textOf(message.content, '\n') }, turn);
+    return;
+  }
+  const bundled = origin?.kind === 'user' ? origin.skillActivations ?? [] : [];
+  for (const part of annotateBundledSkillParts(message.content, bundled)) {
+    if (part.type !== 'text') continue;
+    if (isSkillActivationPart(part)) {
+      const activation = bundled.find((entry) => entry.activationId === part.meta?.['activationId']);
+      recordModelContext(state, time, { source: 'skill', name: activation?.skillName, path: activation?.skillPath, text: part.text }, turn);
+    } else if (isUserPromptSubmitHookPart(part)) {
+      recordModelContext(state, time, { source: 'hook', name: 'UserPromptSubmit', text: part.text }, turn);
+    }
+  }
+}
+
+function recordModelContext(
+  state: ConversationState,
+  time: number,
+  fields: Pick<ModelContextItem, 'source' | 'name' | 'path' | 'text' | 'tools'>,
+  turn: ConversationTurn | undefined = openTurn(state),
+): void {
+  if (fields.text.trim().length === 0 && fields.tools === undefined) return;
+  const item: ModelContextItem = {
+    type: 'model_context',
+    item_id: `ctx_${state.modelContextSeq++}`,
+    status: 'ended',
+    created_at: isoTime(time),
+    ...fields,
+  };
+  if (turn === undefined) {
+    state.pendingModelContext.push(item);
+    return;
+  }
+  const entries = state.modelContext[turn.turn_id] ?? [];
+  entries.push({ at: turn.items.length, item });
+  state.modelContext[turn.turn_id] = entries;
 }
 
 function userMessage(
@@ -399,16 +597,29 @@ function applyLoopEvent(state: ConversationState, event: LoopRecordedEvent | und
       const turn = turnForNumber(state, numberField(event.turnId), time);
       turn.retry = undefined;
       const steps = (state.steps[turn.turn_id] ??= []);
-      steps.push({ id: event.uuid, index: event.step ?? steps.length + 1, startedAt: time, ended: false });
+      const index = event.step ?? steps.length + 1;
+      const previous = steps.at(-1);
+      if (previous?.failed === true && previous.index === index) {
+        turn.items = turn.items.filter((item) => !item.item_id.startsWith(`${previous.id}:`));
+      }
+      steps.push({ id: event.uuid, index, startedAt: time, ended: false });
+      if (
+        state.stepNextBlock[event.uuid] === undefined &&
+        !turn.items.some((item) => item.item_id.startsWith(`${event.uuid}:`))
+      ) {
+        state.stepNextBlock[event.uuid] = 0;
+      }
       return;
     }
     case 'step.end': {
       delete state.stepParts[event.uuid];
+      delete state.stepNextBlock[event.uuid];
       const found = findStep(state, event.uuid);
       if (found === undefined) return;
       const { turn, step } = found;
       turn.retry = undefined;
       step.ended = true;
+      step.failed = event.finishReason === 'error';
       const summary = stepSummary(step.index, step.startedAt, time, step.interruptReason, event);
       turn.steps = [...turn.steps.filter((existing) => existing.index !== step.index), summary].toSorted(
         (a, b) => a.index - b.index,
@@ -425,14 +636,16 @@ function applyLoopEvent(state: ConversationState, event: LoopRecordedEvent | und
       const position = state.stepParts[event.stepUuid] ?? 0;
       state.stepParts[event.stepUuid] = position + 1;
       const startedAt = event.startedAt ?? findStep(state, event.stepUuid)?.step.startedAt ?? time;
-      const item = contentItem(
-        event.part,
-        `${event.stepUuid}:${event.block ?? position}`,
-        event.step,
-        startedAt,
-        event.durationMs,
-      );
-      if (item !== undefined) upsertItem(turn, item);
+      const block = event.block ?? position;
+      const item = contentItem(event.part, `${event.stepUuid}:${block}`, event.step, startedAt, event.durationMs);
+      if (item === undefined) return;
+      const nextBlock = state.stepNextBlock[event.stepUuid];
+      if (nextBlock !== undefined && block >= nextBlock) {
+        turn.items.push(item);
+        state.stepNextBlock[event.stepUuid] = block + 1;
+      } else {
+        upsertItem(turn, item);
+      }
       return;
     }
     case 'tool.call': {
@@ -510,16 +723,33 @@ function applyStepRetrying(state: ConversationState, record: WireRecord): void {
 
 function applyTurnEnded(state: ConversationState, record: WireRecord, time: number): void {
   state.recordsTurnEnds = true;
+  if (record['reason'] !== 'failed' && record['reason'] !== 'blocked') {
+    state.awaitingContinuationTurnNumber = undefined;
+  }
   const turnNumber = numberField(record['turnId']);
   if (turnNumber !== undefined && state.pendingPrompt?.turnNumber === turnNumber) state.pendingPrompt = undefined;
   const turn = findTurnByNumber(state, turnNumber) ?? unnumberedOpenTurn(state);
   if (turn === undefined) return;
   if (turn.turn_number === undefined && turnNumber !== undefined) turn.turn_number = turnNumber;
-  const error = errorInfoOf(record['error'], stringField(record['requestId']));
+  const requestId = stringField(record['requestId']);
+  const replyModel = feedbackReplyModel(record['replyModel']);
+  const modelSteps = record['modelSteps'] === undefined ? undefined : modelStepsSchema.safeParse(record['modelSteps']).data;
+  if (requestId !== undefined || replyModel !== undefined || modelSteps !== undefined) {
+    state.feedbackAttribution.set(turn.turn_id, { requestId, replyModel, modelSteps });
+  }
+  const error = errorInfoOf(record['error'], requestId);
   endTurn(state, turn, turnEndOf(record['reason'], error, state.provisionalEnds[turn.turn_id]), time);
+  turn.continuation = conversationContinuationSchema.safeParse(record['continuation']).data;
   delete state.implicitlyEnded[turn.turn_id];
   const durationMs = numberField(record['durationMs']);
   if (durationMs !== undefined) turn.duration_ms = durationMs;
+}
+
+function feedbackReplyModel(value: unknown): TurnReplyModel | undefined {
+  if (typeof value !== 'object' || value === null || !('model' in value) || !('provider' in value)) return undefined;
+  const model = stringField(value.model);
+  const provider = stringField(value.provider);
+  return model === undefined || provider === undefined ? undefined : { model, provider };
 }
 
 function turnEndOf(reason: unknown, error: ErrorInfo | undefined, provisional: TurnEnd | undefined): TurnEnd {
@@ -541,15 +771,33 @@ function failureReasonOf(error: ErrorInfo | undefined): TurnEndReason {
   return 'error';
 }
 
-function applyPromptBlocked(state: ConversationState, promptId: string | undefined, time: number): void {
+function applyPromptRejected(
+  state: ConversationState,
+  promptId: string | undefined,
+  blocked: boolean,
+  time: number,
+): void {
   if (promptId === undefined) return;
   for (let index = state.turns.length - 1; index >= 0; index--) {
     const turn = state.turns[index]!;
-    const opener = turn.items[0];
-    if (opener?.type !== 'user_message' || opener.item_id !== promptId) continue;
-    endTurn(state, turn, { outcome: 'failed', reason: 'blocked' }, time);
+    const hasPrompt = turn.items.some(
+      (item) =>
+        (item.type === 'user_message' &&
+          (item.item_id === promptId || item.prompt_ids.includes(promptId))) ||
+        (item.type === 'notification' &&
+          (item.item_id === promptId || item.item_id.startsWith(`${promptId}:`))),
+    );
+    if (!hasPrompt) continue;
+    if (blocked && turn.items[0]?.type === 'user_message' && turn.items[0].item_id === promptId) {
+      endTurn(state, turn, { outcome: 'failed', reason: 'blocked' }, time);
+    }
     return;
   }
+  if (!blocked && state.awaitingContinuationTurnNumber !== undefined) {
+    state.awaitingContinuationTurnNumber = undefined;
+    return;
+  }
+  state.trailingRejectedPrompt = true;
 }
 
 function applyInteractionRequest(state: ConversationState, record: WireRecord, time: number): void {
@@ -622,7 +870,8 @@ function applyCompactionSummary(state: ConversationState, record: WireRecord, ti
   }
   const last = state.turns.at(-1);
   const completed = last?.items.at(-1);
-  if (last !== undefined && completed?.type === 'system' && completed.kind === 'compaction' && completed.summary === undefined) {
+  if (last !== undefined && completed?.type === 'system' && completed.kind === 'compaction' &&
+    completed.summary === undefined && completed.error === undefined) {
     upsertItem(last, { ...completed, ...details });
     return;
   }
@@ -636,7 +885,38 @@ function completeCompaction(state: ConversationState, time: number): void {
   appendCompaction(state, compaction, time);
 }
 
-function appendCompaction(state: ConversationState, compaction: CompactionDetails, time: number): void {
+function cancelCompaction(state: ConversationState, record: WireRecord, time: number): void {
+  const compaction = state.compaction;
+  state.compaction = undefined;
+  const error = errorInfoOf(record['error'], undefined);
+  if (compaction === undefined || error === undefined) return;
+  appendCompaction(state, { trigger: compaction.trigger, instruction: compaction.instruction }, time, withCauseDiagnostics(error, record['error']));
+}
+
+function withCauseDiagnostics(error: ErrorInfo, payload: unknown): ErrorInfo {
+  let statusCode = error.status_code;
+  let requestId = error.request_id;
+  let cause = causeOf(payload);
+  while (cause !== undefined && (statusCode === undefined || requestId === undefined)) {
+    const info = errorInfoOf(cause, undefined);
+    statusCode ??= info?.status_code;
+    requestId ??= info?.request_id;
+    cause = causeOf(cause);
+  }
+  return { ...error, status_code: statusCode, request_id: requestId };
+}
+
+function causeOf(payload: unknown): unknown {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  return (payload as { cause?: unknown }).cause;
+}
+
+function appendCompaction(
+  state: ConversationState,
+  compaction: CompactionDetails,
+  time: number,
+  error?: ErrorInfo,
+): void {
   const open = openTurn(state);
   const turn = open ?? addTurn(state, time, 'system');
   turn.items.push({
@@ -644,9 +924,10 @@ function appendCompaction(state: ConversationState, compaction: CompactionDetail
     kind: 'compaction',
     item_id: nextItemId(turn),
     status: 'ended',
-    outcome: 'completed',
+    outcome: error === undefined ? 'completed' : 'failed',
     created_at: isoTime(time),
     ...compaction,
+    ...(error === undefined ? {} : { error }),
   });
   if (open === undefined) endTurn(state, turn, COMPLETED, time);
 }
@@ -668,6 +949,7 @@ function addForkBoundary(state: ConversationState, fork: ConversationFork, time:
 
 function clearConversation(state: ConversationState): void {
   state.turns = [];
+  state.feedbackAttribution.clear();
   state.nextOrdinal = 0;
   state.steps = {};
   state.tools = {};
@@ -678,11 +960,17 @@ function clearConversation(state: ConversationState): void {
   state.anchors = [];
   state.implicitlyEnded = {};
   state.provisionalEnds = {};
+  state.trailingRejectedPrompt = false;
+  state.awaitingContinuationTurnNumber = undefined;
   state.stepParts = {};
+  state.stepNextBlock = {};
   state.compaction = undefined;
+  state.modelContext = {};
+  state.pendingModelContext = [];
 }
 
 function startTurn(state: ConversationState, time: number): ConversationTurn {
+  state.trailingRejectedPrompt = false;
   const previous = openTurn(state);
   if (previous !== undefined) {
     endTurn(state, previous, state.provisionalEnds[previous.turn_id] ?? COMPLETED, time);
@@ -712,6 +1000,10 @@ function addTurn(
     items: [],
   };
   state.turns.push(turn);
+  if (state.pendingModelContext.length > 0) {
+    state.modelContext[turn.turn_id] = state.pendingModelContext.map((item) => ({ at: 0, item }));
+    state.pendingModelContext = [];
+  }
   return turn;
 }
 
@@ -763,6 +1055,7 @@ function turnForNumber(state: ConversationState, turnNumber: number | undefined,
       known.status = 'running';
       known.outcome = undefined;
       known.end_reason = undefined;
+      known.continuation = undefined;
       known.error = undefined;
       known.ended_at = undefined;
       known.duration_ms = undefined;
@@ -797,7 +1090,8 @@ function findTurnByNumber(state: ConversationState, turnNumber: number | undefin
   return state.turns.findLast((turn) => turn.turn_number === turnNumber);
 }
 
-function findStep(state: ConversationState, stepId: string): { turn: ConversationTurn; step: StepTrack } | undefined {
+function findStep(state: ConversationState, stepId: string | undefined): { turn: ConversationTurn; step: StepTrack } | undefined {
+  if (stepId === undefined) return undefined;
   for (let index = state.turns.length - 1; index >= 0; index--) {
     const turn = state.turns[index]!;
     const step = state.steps[turn.turn_id]?.findLast((candidate) => candidate.id === stepId);

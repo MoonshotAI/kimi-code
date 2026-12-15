@@ -1,4 +1,3 @@
-/* eslint-disable import/first -- vi.mock setup must run before the imports it stubs out. */
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,7 +50,12 @@ vi.mock('chokidar', () => {
 
 import type { GitPullRequest, GitStatusSummary } from '@moonshot-ai/kimi-code-sdk';
 
-import { createGitStatusCache, formatGitBadge, type GitStatusSource } from '#/utils/git/git-status';
+import {
+  createGitStatusCache,
+  formatGitBadgeBase,
+  formatPullRequestBadge,
+  type GitStatusSource,
+} from '#/utils/git/git-status';
 
 beforeEach(() => {
   mocks.resolveCommandPath.mockImplementation((command: string) => `/usr/bin/${command}`);
@@ -170,7 +174,7 @@ describe('git status cache', () => {
     cache.dispose();
   });
 
-  it('returns null outside a git repo and on a detached HEAD', async () => {
+  it('returns null outside a git repo and an empty branch on a detached HEAD', async () => {
     const notRepo = fakeSource(async () => null);
     const outside = createGitStatusCache(notRepo);
     outside.getStatus();
@@ -178,18 +182,26 @@ describe('git status cache', () => {
     expect(outside.getStatus()).toBeNull();
     outside.dispose();
 
-    const detachedSource = fakeSource(async () => summary({ branch: '' }));
+    const detachedSource = fakeSource(async () => summary({ branch: '', dirty: true, additions: 2 }));
     const detached = createGitStatusCache(detachedSource);
     detached.getStatus();
     await drain();
-    expect(detached.getStatus()).toBeNull();
+    expect(detached.getStatus()).toEqual({
+      branch: '',
+      dirty: true,
+      ahead: 0,
+      behind: 0,
+      diffAdded: 2,
+      diffDeleted: 0,
+      pullRequest: null,
+    });
     expect(detachedSource.pullRequest).not.toHaveBeenCalled();
     detached.dispose();
   });
 
   it('formats badges', () => {
     expect(
-      formatGitBadge({
+      formatGitBadgeBase({
         branch: 'main',
         dirty: true,
         ahead: 2,
@@ -200,7 +212,7 @@ describe('git status cache', () => {
       }),
     ).toBe('main [+12 -3 ↑2↓1]');
     expect(
-      formatGitBadge({
+      formatGitBadgeBase({
         branch: 'main',
         dirty: true,
         ahead: 0,
@@ -281,18 +293,10 @@ describe('git status cache', () => {
   });
 
   it('formats pull request badges as terminal hyperlinks when requested', () => {
-    const linked = formatGitBadge(
+    const linked = formatPullRequestBadge(
       {
-        branch: 'feature/footer',
-        dirty: false,
-        ahead: 0,
-        behind: 0,
-        diffAdded: 0,
-        diffDeleted: 0,
-        pullRequest: {
-          number: 12,
-          url: 'https://github.com/acme/repo/pull/12',
-        },
+        number: 12,
+        url: 'https://github.com/acme/repo/pull/12',
       },
       { linkPullRequest: true },
     );

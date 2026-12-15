@@ -1,13 +1,17 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Jimp } from 'jimp';
 
 import type { ToolCall } from '#human/message';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { setClock } from '@moonshot-ai/core/utils/clock';
+import { setNow } from '@moonshot-ai/core/utils/now';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -24,7 +28,7 @@ import {
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { createMcpTool } from '#/agent/mcp/tools/mcp';
 import type { MCPClient } from '#/mcpCore/types';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import type {
   BeforeToolExecuteEvent,
   ToolDidExecuteContext,
@@ -42,11 +46,10 @@ import {
   runLegacyStarting,
   runLegacyBeforeExecute,
 } from '#/agent/toolExecutor/legacyHooks';
+import { toolExecutorHook } from '../../harness/toolHooks';
 import {
   LegacyExecutableToolAdapter,
   ToolExecutor as HandlerToolExecutor,
-  composeToolExecutorHooks,
-  fileOutputStore,
   isToolDetachAck,
   legacyToolDurationMs,
   memoryOutputStore,
@@ -65,13 +68,17 @@ import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
-import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
+import {
+  JsonAtomicDocumentStore,
+  TomlAtomicDocumentStore,
+} from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { GlobTool } from '#/agent/tools/os/glob/globTool';
 import { ReadInputSchema, type ReadInput } from '#/agent/tools/os/read/read';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import type { RgResolution } from '#/os/backends/node-local/tools/rgLocator';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
@@ -80,22 +87,30 @@ import { stubAgentEnvironment } from '../../environment/stubs';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { ILogService } from '#/_base/log/log';
 import { makeAgentScopeContext, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IEventBus } from '#/app/event/eventBus';
-import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
+import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { registerLogServices, stubLog } from '../../_base/log/stubs';
+import { hostPathClass } from '../../mcpCore/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { registerStateServices } from '../../state/stubs';
 import { registerTestAgentWireServices } from '../../wire/stubs';
+
+vi.mock('#/os/backends/node-local/tools/rgLocator', async (importOriginal) => {
+  const original = await importOriginal<typeof import('#/os/backends/node-local/tools/rgLocator')>();
+  return {
+    ...original,
+    ensureRgPath: vi.fn(async (): Promise<RgResolution> => ({ path: 'rg', source: 'system-path' })),
+  };
+});
 
 type ToolExecutorEvent =
   | { readonly type: 'tool.result'; readonly toolCallId: string; readonly result: ToolResult };
@@ -194,6 +209,7 @@ describe('AgentToolExecutorService', () => {
       expect(detach).toHaveBeenCalledWith('call_echo', 'background task_id=task-echo');
       expect(tool.calls).toEqual([
         expect.objectContaining({
+          origin: 'loop',
           toolCallId: 'call_echo',
           turnId: 0,
           args: { text: 'hi' },
@@ -208,6 +224,7 @@ describe('AgentToolExecutorService', () => {
         'tool.updated',
         'tool.result',
       ]);
+      expect(protocolEvents[0]).toMatchObject({ origin: 'loop' });
       expect(telemetryEvents).toContainEqual({
         event: 'tool_call',
         properties: expect.objectContaining({
@@ -242,8 +259,8 @@ describe('AgentToolExecutorService', () => {
       });
       registry.register(firstTool);
       registry.register(secondTool);
-      const first = executor.executor.execute(toolCall('lease-first-1', 'lease-first', {}), { turnId: 1, step: 0 });
-      const second = executor.executor.execute(toolCall('lease-second-1', 'lease-second', {}), { turnId: 1, step: 0 });
+      const first = executor.executor.execute(toolCall('lease-first-1', 'lease-first', {}), { origin: 'loop', turnId: 1, step: 0 });
+      const second = executor.executor.execute(toolCall('lease-second-1', 'lease-second', {}), { origin: 'loop', turnId: 1, step: 0 });
       await firstStarted.promise;
       expect(secondTool.calls).toEqual([]);
       await vi.advanceTimersByTimeAsync(200);
@@ -371,6 +388,10 @@ describe('AgentToolExecutorService', () => {
       (event): event is ToolCallStarted => event.type === 'tool.call.started',
     );
     expect(toolCallEvent?.args).toEqual({ x: 1 });
+    const missingResult = protocolEvents.find(
+      (event): event is ToolResultEvent => event.type === 'tool.result',
+    );
+    expect(missingResult?.output).toBe('Tool "missing" not found');
     expect(telemetryEvents).toContainEqual({
       event: 'tool_call',
       properties: expect.objectContaining({
@@ -522,6 +543,135 @@ describe('AgentToolExecutorService', () => {
     });
   });
 
+  it('rejects argumentsError before all hooks and schema-invalid arguments before preparation and execution', async () => {
+    const tool = new TestTool('list_tasks', {
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    });
+    registry.register(tool);
+    const validating = vi.fn();
+    const starting = vi.fn();
+    const permitting = vi.fn();
+    const beforeExecute = vi.fn();
+    disposables.add(executor.registerHook({ validating, starting, permitting, beforeExecute }));
+
+    const results = await execute([
+      {
+        type: 'function',
+        id: 'call_non_object',
+        name: 'list_tasks',
+        arguments: '{}',
+        argumentsError: 'Tool arguments must be a JSON object.\n\nReceived arguments:\n42',
+      },
+      toolCall('call_extra_key', 'list_tasks', { unexpected: 1 }),
+    ]);
+
+    expect(results[0]).toEqual(expect.objectContaining({
+      isError: true,
+      output: 'Invalid args for tool "list_tasks": Tool arguments must be a JSON object.\n\nReceived arguments:\n42\n\nUpdate the arguments and call the tool again.',
+    }));
+    expect(results[1]).toEqual(expect.objectContaining({
+      isError: true,
+      output: expect.stringContaining('Invalid args for tool "list_tasks":'),
+    }));
+    expect(tool.calls).toEqual([]);
+    expect(validating).toHaveBeenCalledTimes(1);
+    expect(validating).toHaveBeenCalledWith(expect.objectContaining({
+      call: expect.objectContaining({ id: 'call_extra_key' }),
+    }));
+    expect(starting).not.toHaveBeenCalled();
+    expect(permitting).not.toHaveBeenCalled();
+    expect(beforeExecute).not.toHaveBeenCalled();
+    const startedEvents = protocolEvents.filter((event): event is ToolCallStarted => event.type === 'tool.call.started');
+    expect(startedEvents.map((event) => event.args)).toEqual([{}, { unexpected: 1 }]);
+    const resultEvents = protocolEvents.filter((event): event is ToolResultEvent => event.type === 'tool.result');
+    expect(resultEvents).toHaveLength(2);
+    expect(resultEvents[0]?.output).toBe(results[0]?.output);
+    expect(typeof resultEvents[1]?.output).toBe('string');
+    expect(resultEvents[1]?.output).toBe(results[1]?.output);
+  });
+
+  it('allows validating hooks to rewrite schema-invalid arguments before schema validation', async () => {
+    const tool = new TestTool('list_tasks', {
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    });
+    registry.register(tool);
+    disposables.add(executor.registerHook({
+      validating: (context) => context.call.id === 'call_rewrite' ? { args: {} } : undefined,
+    }));
+
+    const results = await execute([toolCall('call_rewrite', 'list_tasks', { unexpected: 1 })]);
+
+    expect(results).toEqual([expect.objectContaining({ output: 'list_tasks result' })]);
+    expect(results[0]?.isError).not.toBe(true);
+    expect(tool.calls).toHaveLength(1);
+    expect(tool.calls[0]?.args).toEqual({});
+  });
+
+  it('emits the final post-afterExecute text in ToolResultEvent for pre-prepare failures', async () => {
+    const tool = new TestTool('list_tasks', {
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    });
+    registry.register(tool);
+    disposables.add(executor.registerHook({
+      afterExecute: (context) => ({
+        toolCallId: context.call.id,
+        content: [{ type: 'text', text: 'rewritten by afterExecute' }],
+        outcome: context.result.outcome,
+      }),
+    }));
+
+    const results = await execute([toolCall('call_after_rewrite', 'list_tasks', { unexpected: 1 })]);
+
+    expect(results[0]?.output).toBe('rewritten by afterExecute');
+    expect(results[0]?.isError).toBe(true);
+    const resultEvent = protocolEvents.find((event): event is ToolResultEvent => event.type === 'tool.result');
+    expect(resultEvent?.output).toBe('rewritten by afterExecute');
+  });
+
+  it('includes bounded received arguments and correction guidance in schema validation errors', async () => {
+    const tool = new TestTool('strict', {
+      parameters: {
+        type: 'object',
+        properties: { value: { type: 'number' } },
+        required: ['value'],
+        additionalProperties: false,
+      },
+    });
+    registry.register(tool);
+
+    const results = await execute([
+      toolCall('call_schema_detail', 'strict', { value: 'bad', extra: 'x'.repeat(2100) }),
+    ]);
+
+    const output = results[0]?.output;
+    expect(results[0]?.isError).toBe(true);
+    expect(output).toBeTypeOf('string');
+    if (typeof output !== 'string') return;
+    expect(output).toContain('Invalid args for tool "strict": ');
+    expect(output).toContain('/value must be number');
+    expect(output).toContain("must NOT have additional property 'extra'");
+    expect(output).toContain('Received arguments:\n{\n  "value": "bad",');
+    expect(output).toContain('[truncated ');
+    expect(output).toContain('Update the arguments and call the tool again.');
+    expect(output.length).toBeLessThan(2400);
+    expect(tool.calls).toEqual([]);
+  });
+
+  it('returns an error tool.result instead of throwing when a tool parameter schema cannot compile', async () => {
+    const tool = new TestTool('broken', {
+      parameters: { $ref: '#/definitions/missing' },
+    });
+    registry.register(tool);
+
+    const results = await execute([toolCall('call_broken_schema', 'broken', {})]);
+
+    expect(results).toEqual([expect.objectContaining({
+      isError: true,
+      output: expect.stringMatching(/^Invalid args for tool "broken": .+Update the arguments and call the tool again\.$/s),
+    })]);
+    expect(tool.calls).toEqual([]);
+  });
+
   it('onBeforeExecuteTool veto bypasses execute with synthetic results while hook errors emit no tool events', async () => {
     vi.useFakeTimers();
     const first = new TestTool('first');
@@ -617,8 +767,8 @@ describe('AgentToolExecutorService', () => {
     registry.register(slow);
     registry.register(fast);
 
-    const slowHandler = executor.executor.execute(toolCall('call_slow', 'slow', {}), { turnId: 0 });
-    const fastHandler = executor.executor.execute(toolCall('call_fast', 'fast', {}), { turnId: 0 });
+    const slowHandler = executor.executor.execute(toolCall('call_slow', 'slow', {}), { origin: 'loop', turnId: 0 });
+    const fastHandler = executor.executor.execute(toolCall('call_fast', 'fast', {}), { origin: 'loop', turnId: 0 });
     const yielded: string[] = [];
     const slowResult = slowHandler.wait().then(() => {
       yielded.push('slow');
@@ -678,9 +828,9 @@ describe('AgentToolExecutorService', () => {
       }
       return input.result;
     };
-    const detached = executor.executor.execute(toolCall('call_detached', 'detached', {}), { turnId: 1, step: 0 });
-    const conflicting = executor.executor.execute(toolCall('call_conflicting', 'conflicting', {}), { turnId: 1, step: 0 });
-    const nextBatch = executor.executor.execute(toolCall('call_next_batch', 'next-batch', {}), { turnId: 1, step: 1 });
+    const detached = executor.executor.execute(toolCall('call_detached', 'detached', {}), { origin: 'loop', turnId: 1, step: 0 });
+    const conflicting = executor.executor.execute(toolCall('call_conflicting', 'conflicting', {}), { origin: 'loop', turnId: 1, step: 0 });
+    const nextBatch = executor.executor.execute(toolCall('call_next_batch', 'next-batch', {}), { origin: 'loop', turnId: 1, step: 1 });
     await detachedStarted.promise;
     expect(detached.detach('background')).toBeDefined();
     await Promise.all([conflictingStarted.promise, nextBatchStarted.promise]);
@@ -839,7 +989,7 @@ describe('AgentToolExecutorService', () => {
         expect.objectContaining({ output: 'Tool "first" was aborted', isError: true }),
         expect.objectContaining({ output: 'Tool "second" was aborted', isError: true }),
       ]);
-      expect([...durations].sort((a, b) => a - b)).toEqual([0, 25]);
+      expect([...durations].toSorted((a, b) => a - b)).toEqual([0, 25]);
     } finally {
       vi.useRealTimers();
     }
@@ -918,8 +1068,8 @@ describe('AgentToolExecutorService', () => {
     const second = new ControlledTool('second', ToolAccesses.readFile('/repo/second.ts'));
     registry.register(first);
     registry.register(second);
-    const firstHandler = executor.executor.execute(toolCall('call_first', 'first', {}), { turnId: 0 });
-    const secondHandler = executor.executor.execute(toolCall('call_second', 'second', {}), { turnId: 0 });
+    const firstHandler = executor.executor.execute(toolCall('call_first', 'first', {}), { origin: 'loop', turnId: 0 });
+    const secondHandler = executor.executor.execute(toolCall('call_second', 'second', {}), { origin: 'loop', turnId: 0 });
     await Promise.all([first.started, second.started]);
 
     const stopped = await firstHandler.stop('cancel first');
@@ -953,6 +1103,423 @@ describe('AgentToolExecutorService', () => {
         isError: true,
       }),
     });
+  });
+});
+
+describe('same-batch tool ordering', () => {
+  function gatedTool(
+    name: string,
+    options: {
+      readonly accesses: ToolAccesses;
+      readonly concurrencySafe?: boolean;
+      readonly prepare?: () => Promise<unknown>;
+      readonly run?: (ctx: ExecutableToolContext) => Promise<ExecutableToolResult>;
+    },
+  ): ExecutableTool<Record<string, unknown>> {
+    return {
+      name,
+      description: name,
+      parameters: { type: 'object', additionalProperties: true },
+      async resolveExecution() {
+        await options.prepare?.();
+        return {
+          approvalRule: name,
+          accesses: options.accesses,
+          concurrencySafe: options.concurrencySafe,
+          execute: (ctx) => options.run?.(ctx) ?? Promise.resolve({ output: name }),
+        };
+      },
+    };
+  }
+
+  function runBatch<T extends ReadonlyArray<readonly [string, string]>>(
+    ...calls: T
+  ): { [K in keyof T]: AgentToolExecutionHandler } {
+    return calls.map(([id, name]) =>
+      executor.executor.execute(toolCall(id, name, {}), { origin: 'loop', turnId: 7, step: 0 }),
+    ) as { [K in keyof T]: AgentToolExecutionHandler };
+  }
+
+  async function flushMicrotasks(): Promise<void> {
+    for (let index = 0; index < 8; index += 1) await Promise.resolve();
+  }
+
+  it('runs a slow-preparing writer before a same-batch exclusive tool', async () => {
+    const writeGate = deferred();
+    const exclusiveReady = deferred();
+    const order: string[] = [];
+    registry.register(gatedTool('writer', {
+      accesses: ToolAccesses.writeFile('/repo/a.ts'),
+      prepare: () => writeGate.promise,
+      run: async () => {
+        order.push('write');
+        return { output: 'written' };
+      },
+    }));
+    registry.register(gatedTool('exclusive', {
+      accesses: ToolAccesses.all(),
+      run: async () => {
+        order.push('exclusive');
+        return { output: 'ran' };
+      },
+    }));
+    executor.registerHook({
+      beforeExecute: (context) => {
+        if (context.call.name === 'exclusive') exclusiveReady.resolve();
+      },
+    });
+
+    const [writer, exclusive] = runBatch(['call_write', 'writer'], ['call_exclusive', 'exclusive']);
+    await exclusiveReady.promise;
+    await flushMicrotasks();
+    expect(order).toEqual([]);
+
+    writeGate.resolve();
+    await Promise.all([writer.wait(), exclusive.wait()]);
+    expect(order).toEqual(['write', 'exclusive']);
+    executor.release(writer.taskId);
+    executor.release(exclusive.taskId);
+  });
+
+  it('serializes same-file edits and write-then-read in message order', async () => {
+    const firstGate = deferred();
+    const order: string[] = [];
+    registry.register(gatedTool('edit-first', {
+      accesses: ToolAccesses.readWriteFile('/repo/a.ts'),
+      prepare: () => firstGate.promise,
+      run: async () => {
+        order.push('edit-first');
+        return { output: 'first' };
+      },
+    }));
+    registry.register(gatedTool('edit-second', {
+      accesses: ToolAccesses.readWriteFile('/repo/a.ts'),
+      run: async () => {
+        order.push('edit-second');
+        return { output: 'second' };
+      },
+    }));
+    registry.register(gatedTool('reader', {
+      accesses: ToolAccesses.readFile('/repo/a.ts'),
+      run: async () => {
+        order.push('read');
+        return { output: 'read' };
+      },
+    }));
+
+    const handlers = runBatch(['c1', 'edit-first'], ['c2', 'edit-second'], ['c3', 'reader']);
+    firstGate.resolve();
+    await Promise.all(handlers.map((handler) => handler.wait()));
+    expect(order).toEqual(['edit-first', 'edit-second', 'read']);
+    for (const handler of handlers) executor.release(handler.taskId);
+  });
+
+  it('holds later same-batch calls while an earlier call awaits approval, then runs them in order', async () => {
+    const approvalEntered = deferred();
+    const approvalGate = deferred();
+    const laterReady = deferred();
+    const order: string[] = [];
+    registry.register(gatedTool('needs-approval', {
+      accesses: ToolAccesses.writeFile('/repo/a.ts'),
+      run: async () => {
+        order.push('approved');
+        return { output: 'approved' };
+      },
+    }));
+    registry.register(gatedTool('later-reader', {
+      accesses: ToolAccesses.readFile('/repo/b.ts'),
+      run: async () => {
+        order.push('later');
+        return { output: 'later' };
+      },
+    }));
+    executor.registerHook({
+      permitting: async (context) => {
+        if (context.call.name !== 'needs-approval') return;
+        approvalEntered.resolve();
+        await approvalGate.promise;
+      },
+      beforeExecute: (context) => {
+        if (context.call.name === 'later-reader') laterReady.resolve();
+      },
+    });
+
+    const [first, later] = runBatch(['c1', 'needs-approval'], ['c2', 'later-reader']);
+    await Promise.all([approvalEntered.promise, laterReady.promise]);
+    await flushMicrotasks();
+    expect(order).toEqual([]);
+
+    approvalGate.resolve();
+    await Promise.all([first.wait(), later.wait()]);
+    expect(order).toEqual(['approved', 'later']);
+    executor.release(first.taskId);
+    executor.release(later.taskId);
+  });
+
+  it('continues the batch in order when an earlier approval rejects or starting vetoes', async () => {
+    const approvalGate = deferred<{ reject: string }>();
+    const laterReady = deferred();
+    const order: string[] = [];
+    registry.register(gatedTool('needs-approval', { accesses: ToolAccesses.all() }));
+    registry.register(gatedTool('vetoed', { accesses: ToolAccesses.all() }));
+    registry.register(gatedTool('exclusive', {
+      accesses: ToolAccesses.all(),
+      run: async () => {
+        order.push('exclusive');
+        return { output: 'ran' };
+      },
+    }));
+    executor.registerHook({
+      starting: (context) => context.call.name === 'vetoed' ? { reject: 'vetoed by hook' } : undefined,
+      permitting: (context) => context.call.name === 'needs-approval' ? approvalGate.promise : undefined,
+      beforeExecute: (context) => {
+        if (context.call.name === 'exclusive') laterReady.resolve();
+      },
+    });
+
+    const [denied, vetoed, exclusive] = runBatch(
+      ['c1', 'needs-approval'],
+      ['c2', 'vetoed'],
+      ['c3', 'exclusive'],
+    );
+    await laterReady.promise;
+    await flushMicrotasks();
+    expect(order).toEqual([]);
+
+    approvalGate.resolve({ reject: 'denied by user' });
+    const results = await Promise.all([denied.wait(), vetoed.wait(), exclusive.wait()]);
+    expect(results[0]!.outcome.type).toBe('failed');
+    expect(results[1]!.outcome.type).toBe('failed');
+    expect(results[2]!.outcome.type).toBe('success');
+    expect(order).toEqual(['exclusive']);
+    executor.release(denied.taskId);
+    executor.release(vetoed.taskId);
+    executor.release(exclusive.taskId);
+  });
+
+  it('continues the batch when an earlier starting hook throws', async () => {
+    const startingEntered = deferred();
+    const startingGate = deferred();
+    const laterReady = deferred();
+    const order: string[] = [];
+    registry.register(gatedTool('throwing', { accesses: ToolAccesses.writeFile('/repo/a.ts') }));
+    registry.register(gatedTool('exclusive', {
+      accesses: ToolAccesses.all(),
+      run: async () => {
+        order.push('exclusive');
+        return { output: 'ran' };
+      },
+    }));
+    executor.registerHook({
+      starting: async (context) => {
+        if (context.call.name !== 'throwing') return;
+        startingEntered.resolve();
+        await startingGate.promise;
+        throw new Error('starting boom');
+      },
+      beforeExecute: (context) => {
+        if (context.call.name === 'exclusive') laterReady.resolve();
+      },
+    });
+
+    const [throwing, exclusive] = runBatch(['c1', 'throwing'], ['c2', 'exclusive']);
+    await Promise.all([startingEntered.promise, laterReady.promise]);
+    await flushMicrotasks();
+    expect(order).toEqual([]);
+
+    startingGate.resolve();
+    await expect(throwing).rejects.toThrow('starting boom');
+    expect((await exclusive.wait()).outcome.type).toBe('success');
+    expect(order).toEqual(['exclusive']);
+    executor.release(throwing.taskId);
+    executor.release(exclusive.taskId);
+  });
+
+  it('continues the batch when an earlier call fails or is aborted during prepare', async () => {
+    const prepareEntered = deferred();
+    const prepareGate = deferred();
+    const order: string[] = [];
+    registry.register(gatedTool('failing-prepare', {
+      accesses: ToolAccesses.writeFile('/repo/a.ts'),
+      prepare: async () => {
+        throw new Error('prepare boom');
+      },
+    }));
+    registry.register(gatedTool('aborted-prepare', {
+      accesses: ToolAccesses.writeFile('/repo/a.ts'),
+      prepare: async () => {
+        prepareEntered.resolve();
+        await prepareGate.promise;
+      },
+    }));
+    registry.register(gatedTool('exclusive', {
+      accesses: ToolAccesses.all(),
+      run: async () => {
+        order.push('exclusive');
+        return { output: 'ran' };
+      },
+    }));
+
+    const [failing, aborted, exclusive] = runBatch(
+      ['c1', 'failing-prepare'],
+      ['c2', 'aborted-prepare'],
+      ['c3', 'exclusive'],
+    );
+    await prepareEntered.promise;
+    await flushMicrotasks();
+    expect(order).toEqual([]);
+
+    const stopping = aborted.stop('cancel');
+    prepareGate.resolve();
+    const results = await Promise.all([failing.wait(), stopping, exclusive.wait()]);
+    expect(results[0]!.outcome.type).toBe('failed');
+    expect(results[1]!.outcome.type).toBe('aborted');
+    expect(results[2]!.outcome.type).toBe('success');
+    expect(order).toEqual(['exclusive']);
+    executor.release(failing.taskId);
+    executor.release(aborted.taskId);
+    executor.release(exclusive.taskId);
+  });
+
+  it('serializes exclusive writes across different paths and runs following safe reads concurrently after the barrier', async () => {
+    const firstPrepareGate = deferred();
+    const firstRunGate = deferred();
+    const secondRunGate = deferred();
+    const firstStarted = deferred();
+    const secondStarted = deferred();
+    const readsStarted = deferred();
+    const order: string[] = [];
+    let activeReads = 0;
+    registry.register(gatedTool('writer-a', {
+      accesses: ToolAccesses.writeFile('/repo/a.ts'),
+      prepare: () => firstPrepareGate.promise,
+      run: async () => {
+        order.push('write-a');
+        firstStarted.resolve();
+        await firstRunGate.promise;
+        return { output: 'written' };
+      },
+    }));
+    registry.register(gatedTool('writer-b', {
+      accesses: ToolAccesses.writeFile('/repo/b.ts'),
+      run: async () => {
+        order.push('write-b');
+        secondStarted.resolve();
+        await secondRunGate.promise;
+        return { output: 'written' };
+      },
+    }));
+    const reader = (name: string) => gatedTool(name, {
+      accesses: ToolAccesses.readFile('/repo/c.ts'),
+      run: async () => {
+        activeReads += 1;
+        order.push(name);
+        if (activeReads === 2) readsStarted.resolve();
+        return { output: name };
+      },
+    });
+    registry.register(reader('read-c1'));
+    registry.register(reader('read-c2'));
+
+    const handlers = runBatch(
+      ['c1', 'writer-a'],
+      ['c2', 'writer-b'],
+      ['c3', 'read-c1'],
+      ['c4', 'read-c2'],
+    );
+    firstPrepareGate.resolve();
+    await firstStarted.promise;
+    await flushMicrotasks();
+    expect(order).toEqual(['write-a']);
+
+    firstRunGate.resolve();
+    await secondStarted.promise;
+    await flushMicrotasks();
+    expect(order).toEqual(['write-a', 'write-b']);
+
+    secondRunGate.resolve();
+    await readsStarted.promise;
+    await Promise.all(handlers.map((handler) => handler.wait()));
+    expect(order).toEqual(['write-a', 'write-b', 'read-c1', 'read-c2']);
+    for (const handler of handlers) executor.release(handler.taskId);
+  });
+
+  it('honors an explicit concurrencySafe override after an exclusive barrier', async () => {
+    const barrierRunGate = deferred();
+    const barrierStarted = deferred();
+    const safeStarted = deferred();
+    const order: string[] = [];
+    let activeSafe = 0;
+    registry.register(gatedTool('barrier', {
+      accesses: ToolAccesses.all(),
+      run: async () => {
+        order.push('barrier');
+        barrierStarted.resolve();
+        await barrierRunGate.promise;
+        return { output: 'barrier' };
+      },
+    }));
+    const readOnlyCommand = (name: string) => gatedTool(name, {
+      accesses: ToolAccesses.all(),
+      concurrencySafe: true,
+      run: async () => {
+        activeSafe += 1;
+        order.push(name);
+        if (activeSafe === 2) safeStarted.resolve();
+        return { output: name };
+      },
+    });
+    registry.register(readOnlyCommand('read-only-1'));
+    registry.register(readOnlyCommand('read-only-2'));
+
+    const handlers = runBatch(
+      ['c1', 'barrier'],
+      ['c2', 'read-only-1'],
+      ['c3', 'read-only-2'],
+    );
+    await barrierStarted.promise;
+    await flushMicrotasks();
+    expect(order).toEqual(['barrier']);
+
+    barrierRunGate.resolve();
+    await safeStarted.promise;
+    await Promise.all(handlers.map((handler) => handler.wait()));
+    expect(order).toEqual(['barrier', 'read-only-1', 'read-only-2']);
+    for (const handler of handlers) executor.release(handler.taskId);
+  });
+
+  it('keeps other steps and shell commands isolated from a blocked batch', async () => {
+    const gate = deferred();
+    const independentStarted = deferred();
+    const order: string[] = [];
+    registry.register(gatedTool('blocked', {
+      accesses: ToolAccesses.writeFile('/repo/a.ts'),
+      prepare: () => gate.promise,
+      run: async () => {
+        order.push('blocked');
+        return { output: 'blocked' };
+      },
+    }));
+    registry.register(gatedTool('exclusive', {
+      accesses: ToolAccesses.all(),
+      run: async (ctx) => {
+        order.push(ctx.origin === 'shellCommand' ? 'shell' : `step-${String(ctx.turnId)}`);
+        if (order.filter((item) => item !== 'blocked').length === 2) independentStarted.resolve();
+        return { output: 'ran' };
+      },
+    }));
+
+    const [blocked] = runBatch(['c1', 'blocked']);
+    const nextStep = executor.executor.execute(toolCall('c2', 'exclusive', {}), { origin: 'loop', turnId: 7, step: 1 });
+    const shell = executor.executor.execute(toolCall('c3', 'exclusive', {}), { origin: 'shellCommand', turnId: -1 });
+    await independentStarted.promise;
+    expect(order).toEqual(expect.arrayContaining(['step-7', 'shell']));
+
+    gate.resolve();
+    await Promise.all([blocked.wait(), nextStep.wait(), shell.wait()]);
+    executor.release(blocked.taskId);
+    executor.release(nextStep.taskId);
+    executor.release(shell.taskId);
   });
 });
 
@@ -1083,7 +1650,7 @@ describe('onWillExecuteTool', () => {
   it('awaits waitUntil work and lets calls through when it returns undefined', async () => {
     const tool = new TestTool('echo');
     registry.register(tool);
-    const gate = deferred<void>();
+    const gate = deferred();
     registerLegacyWill(executor, (event) => {
       event.waitUntil(gate.promise);
     });
@@ -1182,7 +1749,7 @@ describe('truncation pipeline', () => {
     globProcess = new HostProcessService();
     const environment = Object.assign(new FakeEnvironment(
       { environmentId: 'local', generation: 'test' },
-      { capabilities: ['fs', 'process'] },
+      { capabilities: ['fs', 'process'], pathClass: hostPathClass },
     ), { fs: new HostFileSystem(), process: globProcess });
     const binding = stubAgentEnvironment(environment);
     mediaEnvironment = binding;
@@ -1203,8 +1770,22 @@ describe('truncation pipeline', () => {
   });
 
   afterEach(async () => {
-    await rm(homeDir, { recursive: true, force: true });
+    await removeDirectory(homeDir);
   });
+
+  function stubGlobStdout(stdout: string): void {
+    vi.spyOn(globProcess, 'spawn').mockImplementation(async () => ({
+      _serviceBrand: undefined,
+      pid: 123,
+      exitCode: 0,
+      stdin: new PassThrough(),
+      stdout: Readable.from([stdout]),
+      stderr: Readable.from([]),
+      wait: async () => 0,
+      kill: async () => {},
+      dispose: () => {},
+    }));
+  }
 
   it('spills oversized output to disk and renders a pointer for the model', async () => {
     const line = `${'x'.repeat(100)}\n`;
@@ -1237,7 +1818,7 @@ describe('truncation pipeline', () => {
 
     const outputPath = renderedOutputPath(rendered);
     expect(outputPath).toContain(
-      join(homeDir, 'sessions/workspace/session/agents/main/tool-results/noisy-call_noisy-'),
+      slashPathOf(join(homeDir, 'sessions/workspace/session/agents/main/tool-results/noisy-call_noisy-')),
     );
     expect(readFileSync(outputPath, 'utf8')).toBe(fullOutput);
   });
@@ -1246,7 +1827,7 @@ describe('truncation pipeline', () => {
     const expected = Array.from({ length: 500 }, (_, index) =>
       `file-${String(index).padStart(3, '0')}-${'x'.repeat(100)}.ts`,
     );
-    await Promise.all(expected.map((name) => writeFile(join(homeDir, name), '')));
+    stubGlobStdout(expected.map((name) => `./${name}`).join('\n') + '\n');
 
     const [result] = await execute([toolCall('glob_all', 'Glob', { pattern: '*.ts', head_limit: 0 })]);
 
@@ -1276,18 +1857,7 @@ describe('truncation pipeline', () => {
     const root = await mkdtemp(join(tmpdir(), 'r'.repeat(180)));
     try {
       const names = Array.from({ length: 60_000 }, (_, i) => `file-${String(i).padStart(6, '0')}.ts`);
-      const stdout = names.map((name) => `./${name}`).join('\n') + '\n';
-      vi.spyOn(globProcess, 'spawn').mockImplementation(async () => ({
-        _serviceBrand: undefined,
-        pid: 123,
-        exitCode: 0,
-        stdin: new PassThrough(),
-        stdout: Readable.from([stdout]),
-        stderr: Readable.from([]),
-        wait: async () => 0,
-        kill: async () => {},
-        dispose: () => {},
-      }));
+      stubGlobStdout(names.map((name) => `./${name}`).join('\n') + '\n');
       const recovered: string[] = [];
       let offset = 0;
       let globPages = 0;
@@ -1307,7 +1877,7 @@ describe('truncation pipeline', () => {
           const [read] = await execute([toolCall(`read_large_${String(globPages)}_${String(reads++)}`, 'Read', args)]);
           expect(read?.isError).not.toBe(true);
           if (typeof read?.output !== 'string') throw new Error('expected Read output');
-          recovered.push(...read.output.replaceAll(/^\d+\t/gm, '').split('\n').filter((line) => line.startsWith(root + '/')));
+          recovered.push(...read.output.replaceAll(/^\d+\t/gm, '').split('\n').filter((line) => line.startsWith(slashPathOf(root) + '/')));
           const next = /Next Read: (\{[^\n]*\})/.exec(read.note ?? '')?.[1];
           args = next === undefined ? undefined : ReadInputSchema.parse(JSON.parse(next));
         }
@@ -1315,9 +1885,9 @@ describe('truncation pipeline', () => {
       } while (offset > 0 && globPages < 5);
       expect(offset).toBe(0);
       expect(globPages).toBe(2);
-      expect(recovered).toEqual(names.map((name) => `${root}/${name}`));
+      expect(recovered).toEqual(names.map((name) => `${slashPathOf(root)}/${name}`));
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeDirectory(root);
     }
   });
 
@@ -1400,7 +1970,11 @@ describe('truncation pipeline', () => {
     vi.spyOn(environmentFs, 'readLines').mockImplementation(() => {
       throw new Error('client cannot access daemon storage');
     });
-    registry.register(new ReadMediaFileTool(mediaEnvironment, { workspaceDir: homeDir, additionalDirs: [] }, attachmentStore));
+    registry.register(new ReadMediaFileTool(
+      mediaEnvironment,
+      { workspaceDir: homeDir, additionalDirs: [] },
+      attachmentStore,
+    ));
     const png = Buffer.from(await new Jimp({ width: 32, height: 32, color: 0x3366ccff }).getBuffer('image/png'));
     const bytes = [png, Buffer.from('%PDF-1.4\nexample\n%%EOF')];
     const client: MCPClient = {
@@ -1483,6 +2057,7 @@ describe('truncation pipeline', () => {
       'mcp__example__rows',
       { name: 'rows', description: 'Example records', parameters: {} },
       client,
+      { attachmentStore },
     ), { source: 'mcp' });
 
     const [result] = await execute([toolCall('call_rows', 'mcp__example__rows', {})]);
@@ -1767,7 +2342,7 @@ async function execute(
   detach?: (toolCallId: string, text: string) => void,
 ): Promise<ToolResult[]> {
   return Promise.all(calls.map(async (call) => {
-    const handler = executor.executor.execute(call, { turnId: 0, step: 0, trace });
+    const handler = executor.executor.execute(call, { origin: 'loop', turnId: 0, step: 0, trace });
     const onAbort = (): void => {
       void handler.stop(signal?.reason);
     };
@@ -1944,9 +2519,16 @@ class ControlledTool implements ExecutableTool<Record<string, unknown>> {
 }
 
 describe('ToolExecutor handler kernel', () => {
+  afterEach(() => {
+    setNow();
+    setClock();
+  });
+
   it('settles success, business failure and invalid args with distinct outcomes and clocks', async () => {
     let wall = 1_000;
     let monotonic = 100;
+    setNow(() => (wall += 1_000));
+    setClock(() => (monotonic += 5));
     const invalidExecute = vi.fn(() => ({ content: textToolContent('must not run') }));
     const executor = new HandlerToolExecutor([
       {
@@ -1977,10 +2559,7 @@ describe('ToolExecutor handler kernel', () => {
         },
         execute: invalidExecute,
       },
-    ], {
-      now: () => (wall += 1_000),
-      tick: () => (monotonic += 5),
-    });
+    ]);
 
     const succeeded = executor.execute(toolCall('success-1', 'success', {}), undefined);
     const successResult = await succeeded.wait();
@@ -2014,8 +2593,8 @@ describe('ToolExecutor handler kernel', () => {
   });
 
   it('returns a detach ack while wait continues to the real final result', async () => {
-    const started = deferred<void>();
-    const release = deferred<void>();
+    const started = deferred();
+    const release = deferred();
     const executor = new HandlerToolExecutor([{
       name: 'background',
       description: 'background',
@@ -2073,9 +2652,9 @@ describe('ToolExecutor handler kernel', () => {
   });
 
   it('stops one execution through its internal signal without aborting another', async () => {
-    const firstStarted = deferred<void>();
-    const secondStarted = deferred<void>();
-    const secondRelease = deferred<void>();
+    const firstStarted = deferred();
+    const secondStarted = deferred();
+    const secondRelease = deferred();
     let secondSignal: AbortSignal | undefined;
     const executor = new HandlerToolExecutor([
       {
@@ -2121,8 +2700,8 @@ describe('ToolExecutor handler kernel', () => {
   });
 
   it('calls stopping once and uses asynchronous abandon as its final fallback', async () => {
-    const started = deferred<void>();
-    const abandon = deferred<void>();
+    const started = deferred();
+    const abandon = deferred();
     let stoppingCalls = 0;
     const executor = new HandlerToolExecutor([{
       name: 'hanging',
@@ -2172,10 +2751,15 @@ describe('ToolExecutor handler kernel', () => {
 
   it('composes hooks in order and seals responses after execute settles', async () => {
     const events: string[] = [];
-    const afterEntered = deferred<void>();
-    const afterRelease = deferred<void>();
+    let prepareCalls = 0;
+    const afterEntered = deferred();
+    const afterRelease = deferred();
     const first = {
       label: 'first',
+      validating() {
+        events.push(`${this.label}:validating`);
+        return { args: { rewritten: true } };
+      },
       starting() {
         events.push(`${this.label}:starting`);
         return { skipPermitting: true as const };
@@ -2193,6 +2777,9 @@ describe('ToolExecutor handler kernel', () => {
     };
     const second = {
       label: 'second',
+      validating() {
+        events.push(`${this.label}:validating`);
+      },
       starting() {
         events.push(`${this.label}:starting`);
       },
@@ -2218,12 +2805,16 @@ describe('ToolExecutor handler kernel', () => {
       name: 'hooked',
       description: 'hooked',
       parameters: { type: 'object' },
+      prepare: () => {
+        prepareCalls += 1;
+        return { type: 'execute' as const, prepared: {} };
+      },
       execute: (context) => {
         executionSignal = context.signal;
         events.push('execute');
         return { content: textToolContent('raw') };
       },
-    }], { hook: composeToolExecutorHooks([first, second]) });
+    }], { hook: toolExecutorHook([first, second]) });
 
     const handler = executor.execute(toolCall('hooked-1', 'hooked', {}), undefined);
     const response = Promise.resolve(handler);
@@ -2244,6 +2835,8 @@ describe('ToolExecutor handler kernel', () => {
       outcome: { type: 'success' },
     });
     expect(events).toEqual([
+      'first:validating',
+      'second:validating',
       'first:observe',
       'second:observe',
       'first:starting',
@@ -2253,51 +2846,43 @@ describe('ToolExecutor handler kernel', () => {
       'first:after',
       'second:after',
     ]);
+    expect(prepareCalls).toBe(1);
 
-    const entered = deferred<void>();
-    const release = deferred<void>();
     const preHookEvents: string[] = [];
     const execute = vi.fn(() => ({ content: textToolContent('must not run') }));
     const rawHook = {
       label: 'raw-hook',
-      starting: async function () {
+      validating() {
         expect(this.label).toBe('raw-hook');
-        preHookEvents.push('starting');
-        entered.resolve();
-        await release.promise;
+        preHookEvents.push('validating');
       },
       afterExecute: () => {
         preHookEvents.push('after');
       },
     };
+    const prepare = vi.fn(() => ({ type: 'execute' as const, prepared: {} }));
     const stoppedExecutor = new HandlerToolExecutor([{
       name: 'pre-hook-stop',
       description: 'pre-hook-stop',
       parameters: { type: 'object' },
+      prepare,
       execute,
     }], { hook: rawHook });
     const stoppedHandler = stoppedExecutor.execute(
       toolCall('pre-hook-stop-1', 'pre-hook-stop', {}),
       undefined,
     );
-    await entered.promise;
     const stopping = stoppedHandler.stop('stop before execute');
-    let stopped = false;
-    void stopping.then(() => {
-      stopped = true;
-    });
-    await Promise.resolve();
-    expect(stopped).toBe(false);
-    expect(preHookEvents).toEqual(['starting']);
-    release.resolve();
+    expect(preHookEvents).toEqual(['validating']);
     expect((await stopping).outcome.type).toBe('aborted');
-    expect(preHookEvents).toEqual(['starting', 'after']);
+    expect(preHookEvents).toEqual(['validating', 'after']);
+    expect(prepare).toHaveBeenCalledTimes(1);
     expect(execute).not.toHaveBeenCalled();
   });
 
   it('reads fields and output mid-run and surfaces flush and close errors', async () => {
-    const started = deferred<void>();
-    const release = deferred<void>();
+    const started = deferred();
+    const release = deferred();
     const store = memoryOutputStore();
     const outputStore = {
       open(taskId: string) {
@@ -2354,37 +2939,9 @@ describe('ToolExecutor handler kernel', () => {
     expect(offsets).toEqual([0, 3]);
   });
 
-  it('reopens file output after close with restored bytes, offsets, preview and reads', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'tool-output-store-'));
-    try {
-      const initial = fileOutputStore(directory).open('restart-task');
-      expect(initial.append('hello ')).toBe(0);
-      expect(initial.append('世界')).toBe(6);
-      await initial.close();
-
-      const reopened = fileOutputStore(directory).open('restart-task');
-      expect(reopened.preview()).toMatchObject({
-        totalBytes: 12,
-        preview: 'hello 世界',
-        path: join(directory, 'restart-task.log'),
-      });
-      expect(await reopened.read(0, 5)).toBe('hello');
-      expect(reopened.append('!')).toBe(12);
-      await reopened.close();
-
-      const reader = fileOutputStore(directory).open('restart-task');
-      expect(reader.preview()).toMatchObject({ totalBytes: 13, preview: 'hello 世界!' });
-      expect(await reader.read(6, 6)).toBe('世界');
-      expect(await reader.read(12, 1)).toBe('!');
-      await reader.close();
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-
   it('runs legacy preparation, finalization, synthetic short-circuiting and updates', async () => {
-    const started = deferred<void>();
-    const release = deferred<void>();
+    const started = deferred();
+    const release = deferred();
     const steerSignal = new AbortController().signal;
     const remind = vi.fn();
     const legacy: ExecutableTool<Record<string, unknown>> = {
@@ -2477,6 +3034,7 @@ describe('ToolExecutor handler kernel', () => {
       },
     });
     const agentContext = {
+      origin: 'loop' as const,
       turnId: 9,
       trace: { requestId: 'trace-legacy' },
       metadata: { source: 'test' },
@@ -2516,6 +3074,8 @@ describe('ToolExecutor handler kernel', () => {
       ],
       outcome: { type: 'success' },
     });
+    expect(final.durationMs).toBeTypeOf('number');
+    expect(final.durationMs).toBe(legacyToolDurationMs(handler.snapshot()));
     expect(final).not.toHaveProperty('stopTurn');
     expect(final).not.toHaveProperty('note');
     expect(final).not.toHaveProperty('spill');
@@ -2530,6 +3090,7 @@ describe('ToolExecutor handler kernel', () => {
         ...textToolContent('finalized note'),
       ],
       outcome: { type: 'failed', error: { type: 'error' } },
+      durationMs: 0,
     });
     const successfulSynthetic = executor.execute(
       toolCall('legacy-3', 'legacy', { synthetic: 'success' }),
@@ -2541,6 +3102,7 @@ describe('ToolExecutor handler kernel', () => {
         ...textToolContent('success note'),
       ],
       outcome: { type: 'success' },
+      durationMs: 0,
     });
     expect(startingCalls).toBe(1);
     expect(permittingCalls).toBe(1);
@@ -2555,9 +3117,9 @@ describe('ToolExecutor handler kernel', () => {
     expect(executor.removeExecute(replacement)).toBe(true);
     expect(executor.list()).toEqual([]);
 
-    const slowResolve = deferred<void>();
-    const slowFinalize = deferred<void>();
-    const slowFinalizerEntered = deferred<void>();
+    const slowResolve = deferred();
+    const slowFinalize = deferred();
+    const slowFinalizerEntered = deferred();
     let syntheticNow = 0;
     const slowSyntheticExecutor = new HandlerToolExecutor([
       new LegacyExecutableToolAdapter({
@@ -2594,13 +3156,13 @@ describe('ToolExecutor handler kernel', () => {
       await vi.advanceTimersByTimeAsync(ms);
     };
     try {
-      const cooperativeStarted = deferred<void>();
-      const cooperativeFinalizerStarted = deferred<void>();
-      const hangingStarted = deferred<void>();
-      const slowExecutionStarted = deferred<void>();
-      const slowFinalizerStarted = deferred<void>();
-      const finalizerRelease = deferred<void>();
-      const slowFinalizerRelease = deferred<void>();
+      const cooperativeStarted = deferred();
+      const cooperativeFinalizerStarted = deferred();
+      const hangingStarted = deferred();
+      const slowExecutionStarted = deferred();
+      const slowFinalizerStarted = deferred();
+      const finalizerRelease = deferred();
+      const slowFinalizerRelease = deferred();
       const cancellable: ExecutableTool<Record<string, unknown>> = {
         name: 'cancellable',
         description: 'cancellable',
@@ -2679,14 +3241,18 @@ describe('ToolExecutor handler kernel', () => {
       await expect(stopping).resolves.toMatchObject({
         content: textToolContent('finalized cooperative output'),
         outcome: { type: 'aborted', error: { type: 'stopped', reason: 'stop cooperative' } },
+        durationMs: 0,
       });
       expect(finalizerCalls).toEqual(['cooperative-1']);
       expect(legacyToolDurationMs(cooperative.snapshot())).toBe(0);
 
       await advance(1);
-      await expect(hangingStop).resolves.toMatchObject({
+      const hangingResult = await hangingStop;
+      expect(hangingResult).toMatchObject({
         outcome: { type: 'aborted', error: { type: 'abandoned', reason: 'stop hanging' } },
+        durationMs: 2_000,
       });
+      expect(hangingResult.durationMs).toBe(legacyToolDurationMs(hanging.snapshot()));
       expect(cooperative.snapshot().error).toMatchObject({ type: 'stopped' });
       expect(hanging.snapshot().error).toMatchObject({ type: 'abandoned' });
       expect(legacyToolDurationMs(hanging.snapshot())).toBe(2_000);
@@ -2718,6 +3284,7 @@ describe('ToolExecutor handler kernel', () => {
       await advance(1);
       await expect(slowSettled).resolves.toMatchObject({
         outcome: { type: 'aborted', error: { type: 'abandoned', reason: 'stop slow finalizer' } },
+        durationMs: 100,
       });
       await expect(slowStopping).resolves.toMatchObject({
         outcome: { type: 'aborted', error: { type: 'abandoned' } },
@@ -2736,5 +3303,53 @@ describe('ToolExecutor handler kernel', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('fills returned durations from the injected preparation clock', async () => {
+    let now = 0;
+    const timed: ExecutableTool<Record<string, unknown>> = {
+      name: 'timed',
+      description: 'timed',
+      parameters: { type: 'object', additionalProperties: true },
+      resolveExecution: (args) => {
+        if (args['synthetic'] === true) {
+          return { output: 'synthetic output' } as unknown as ToolExecution;
+        }
+        return {
+          approvalRule: 'timed',
+          execute: async () => {
+            now = 40;
+            if (args['fail'] === true) return { output: 'timed failure', isError: true };
+            return { output: 'timed output' };
+          },
+        };
+      },
+    };
+    const executor = new HandlerToolExecutor([
+      new LegacyExecutableToolAdapter(timed, undefined, () => now),
+    ]);
+    const agentContext = {
+      origin: 'loop' as const,
+      turnId: 3,
+      trace: { requestId: 'trace-timed' },
+      metadata: { source: 'test' },
+      steerSignal: new AbortController().signal,
+      remind: vi.fn(),
+    };
+
+    const ran = executor.execute(toolCall('timed-1', 'timed', {}), agentContext);
+    expect(await ran.wait()).toMatchObject({ outcome: { type: 'success' }, durationMs: 40 });
+    expect(ran.snapshot().prepared?.durationMs).toBe(40);
+
+    now = 0;
+    const failed = executor.execute(toolCall('timed-2', 'timed', { fail: true }), agentContext);
+    expect(await failed.wait()).toMatchObject({
+      outcome: { type: 'failed', error: { type: 'error' } },
+      durationMs: 40,
+    });
+
+    const synthetic = executor.execute(toolCall('timed-3', 'timed', { synthetic: true }), agentContext);
+    expect(await synthetic.wait()).toMatchObject({ outcome: { type: 'success' }, durationMs: 0 });
+    expect(legacyToolDurationMs(synthetic.snapshot())).toBe(0);
   });
 });

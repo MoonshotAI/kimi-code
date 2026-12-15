@@ -3,6 +3,21 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
+import { ILogService } from '#/_base/log/log';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IPluginService } from '#/app/plugin/plugin';
+import { ISessionNotify } from '#/features/notify/sessionNotify';
+import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { stubLog } from '../../_base/log/stubs';
+import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
+import { stubPluginService } from '../../app/plugin/stubs';
+import { fakeEnvironment, stubAgentEnvironment } from '../../environment/stubs';
 import { Event } from '#/_base/event';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import type {
@@ -28,11 +43,11 @@ import {
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
-import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
-import { IProtocolAdapterRegistry, type Protocol } from '#/llm-adapter/protocol/protocol';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -51,7 +66,6 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
-
 import {
   registerTestAgentWire,
   registerTestEventDispatcher,
@@ -59,12 +73,17 @@ import {
 } from '../../wire/stubs';
 import { stubProviderDiscovery, type StubProviderDiscovery } from '../../stubs';
 import {
-  agentService,
+  InMemoryWireRecordPersistence,
   appService,
   createTestAgent,
   hostEnvironmentServices,
-  InMemoryWireRecordPersistence,
+  modelProviderServices,
+  openTestAgent,
 } from '../../harness';
+import {
+  IProviderCatalogService,
+  ProviderCatalogService,
+} from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const SCOPE = 'wire';
 const KEY = 'profile-test';
@@ -96,78 +115,45 @@ function createTestModel(
   const providerType = options.providerType;
   return {
     id: options.id ?? 'kimi-code',
-    name: 'kimi-for-coding',
     aliases: [],
     protocol: options.protocol ?? 'openai',
-    baseUrl: 'https://example.test/v1',
-    headers: {},
-    capabilities: {
-      image_in: false,
-      video_in: false,
-      audio_in: false,
-      thinking: true,
-      tool_use: false,
-      max_context_tokens: 1000,
+    spec: {
+      provider: providerType ?? options.protocol ?? 'openai',
+      name: 'kimi-for-coding',
+      capability: {
+        image_in: false,
+        video_in: false,
+        audio_in: false,
+        thinking: true,
+        tool_use: false,
+      },
+      thinking: {
+        supportEfforts: providerType === 'kimi' ? ['low', 'medium', 'high', 'max'] : undefined,
+        defaultEffort: providerType === 'kimi' ? 'high' : undefined,
+        alwaysThinking: false,
+      },
+      maxContextSize: 1000,
     },
-    maxContextSize: 1000,
-    supportEfforts: providerType === 'kimi' ? ['low', 'medium', 'high', 'max'] : undefined,
-    defaultEffort: providerType === 'kimi' ? 'high' : undefined,
-    alwaysThinking: false,
+    endpoint: { baseUrl: 'https://example.test/v1', headers: {} },
     providerType,
     providerName: 'kimi',
   };
 }
 
-function createModelCatalogStub(models: Readonly<Record<string, Model>> = {}): IModelCatalog {
-  return {
-    _serviceBrand: undefined,
-    get: (id) => {
-      const model = models[id];
-      if (model === undefined) throw new Error(`Unknown model: ${id}`);
-      return model;
-    },
-    findByName: () => [],
-    listModels: () => {
-      throw new Error('not exercised');
-    },
-    listProviders: () => {
-      throw new Error('not exercised');
-    },
-    getProvider: () => {
-      throw new Error('not exercised');
-    },
-    setDefaultModel: () => {
-      throw new Error('not exercised');
-    },
-  };
+class TestProviderCatalog extends ProviderCatalogService {
+  constructor(private readonly models: Readonly<Record<string, Model>>) {
+    super();
+  }
+
+  override get(id: string): Model {
+    const model = this.models[id];
+    if (model === undefined) throw new Error(`Unknown model: ${id}`);
+    return model;
+  }
 }
 
-function createProtocolRegistryStub(): IProtocolAdapterRegistry {
-  return {
-    _serviceBrand: undefined,
-    supportedProtocols: () => ['anthropic', 'openai', 'openai_responses', 'google-genai'],
-    resolveAdapterIdentity: (protocol: Protocol, providerType?: string) => ({
-      baseId: protocol,
-      traits:
-        providerType === 'kimi' && protocol === 'openai'
-          ? [
-              {
-                trait: { withThinking: () => undefined, strictThinkingValidation: true },
-                context: {},
-              },
-            ]
-          : providerType === 'kimi' && protocol === 'anthropic'
-            ? [{ trait: { withThinking: () => undefined }, context: {} }]
-            : [],
-    }),
-    resolveProviderBaseId: (protocol: Protocol) => protocol,
-    resolveCapability: () => {
-      throw new Error('not exercised');
-    },
-    createChatProvider: () => {
-      throw new Error('not exercised');
-    },
-  } as unknown as IProtocolAdapterRegistry;
+function createModelCatalogStub(models: Readonly<Record<string, Model>> = {}): IProviderCatalogService {
+  return new TestProviderCatalog(models);
 }
 
 function stubUnused<T>(): T {
@@ -273,6 +259,7 @@ class TestLoopProfileReader implements EffectiveProfileReader {
   getSystemPrompt() { return this.profile.getSystemPrompt(this.snapshot.profile); }
   getActiveToolNames() { return this.data().activeToolNames; }
   getAgentsMdWarning() { return this.profile.getAgentsMdWarning(); }
+  getManagedFallbackWarnings() { return this.profile.getManagedFallbackWarnings(); }
   republishStatus(): void { this.profile.republishStatus(this.snapshot.profile); }
 }
 
@@ -286,7 +273,7 @@ let dispatcher: IEventDispatcher;
 let agentState: IAgentStateService;
 let svc: TestLoopProfileReader;
 let configValues: Record<string, unknown>;
-let modelCatalog: IModelCatalog;
+let modelCatalog: IProviderCatalogService;
 let discovery: StubProviderDiscovery;
 
 function buildHost(key: string): {
@@ -297,13 +284,20 @@ function buildHost(key: string): {
   agentState: IAgentStateService;
 } {
   const host = disposables.add(new TestInstantiationService());
+  host.set(ILogService, stubLog());
+  host.set(IManagedPolicyService, stubManagedPolicyService());
+  host.set(IAgentIdentity, stubAgentIdentity());
+  host.set(IPluginService, stubPluginService({ sessionStarts: [] }));
+  host.set(ISessionNotify, { _serviceBrand: undefined, ready: Promise.resolve(), enabled: false });
+  host.set(ISessionToolPolicyGate, { _serviceBrand: undefined, disabledTools: [], onDidChange: Event.None as Event<void> });
+  host.set(IAgentToolRegistryService, new AgentToolRegistryService());
+  host.set(IAgentEnvironmentService, stubAgentEnvironment(fakeEnvironment('local', 'profile')));
   host.stub(IFileSystemStorageService, new InMemoryStorageService());
   host.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
   host.stub(ITelemetryService, createTelemetryStub());
   host.stub(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: '' }));
   host.stub(IConfigService, createConfigStub());
-  host.stub(IModelCatalog, modelCatalog);
-  host.stub(IProtocolAdapterRegistry, createProtocolRegistryStub());
+  host.stub(IProviderCatalogService, modelCatalog);
   host.stub(IHostEnvironment, stubUnused());
   host.stub(IHostFileSystem, stubUnused());
   host.stub(IBootstrapService, stubUnused());
@@ -321,6 +315,7 @@ function buildHost(key: string): {
     reload: async () => {},
     onDidChange: () => ({ dispose: () => {} }),
   });
+  host.set(IBuiltinAgentProfileLoader, host.get(ISessionAgentProfileCatalog));
   host.stub(ISessionSkillCatalog, {
     _serviceBrand: undefined,
     onDidChange: () => ({ dispose: () => {} }),
@@ -343,6 +338,12 @@ function buildHost(key: string): {
     onDidChange: () => ({ dispose: () => {} }),
     disabledTools: () => [],
     setDisabledTools: () => Promise.resolve(),
+  });
+  host.stub(ISessionSnapshotService, {
+    _serviceBrand: undefined,
+    ready: Promise.resolve(),
+    get: async () => undefined,
+    initializeOnce: async (_key, initializer) => initializer(),
   });
   host.stub(IProviderDiscoveryService, discovery);
   host.set(IAgentStateService, new AgentStateService());
@@ -634,10 +635,10 @@ describe('AgentProfileService (wire-backed config.update)', () => {
   });
 
   describe('when a refresh retires the default model', () => {
-    function createRetiredAgent(persistence = new InMemoryWireRecordPersistence()) {
-      const ctx = createTestAgent(
+    async function createRetiredAgent(persistence = new InMemoryWireRecordPersistence()) {
+      const ctx = await openTestAgent(
         { persistence, autoConfigure: false, initialConfig: { defaultModel: 'acme/current' } },
-        agentService(IModelCatalog, modelCatalog),
+        modelProviderServices(modelCatalog),
         appService(IProviderDiscoveryService, discovery),
       );
       realAgents.push(ctx);
@@ -653,7 +654,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
 
     it('moves an agent bound to it onto the declared replacement, keeping the effort', async () => {
-      const loop = createRetiredAgent().get(IAgentLoopService);
+      const loop = (await createRetiredAgent()).get(IAgentLoopService);
       await loop.setProfile({
         modelAlias: 'acme/current',
         profileName: DEFAULT_AGENT_PROFILE_NAME,
@@ -669,7 +670,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
 
     it('leaves an agent bound to another model alone', async () => {
-      const loop = createRetiredAgent().get(IAgentLoopService);
+      const loop = (await createRetiredAgent()).get(IAgentLoopService);
       await loop.setModel('acme/other');
 
       discovery.retire({ from: 'acme/current', to: 'acme/next' });
@@ -679,7 +680,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     it('moves an agent restored onto it after the refresh', async () => {
       const persistence = new InMemoryWireRecordPersistence();
-      const initial = createRetiredAgent(persistence);
+      const initial = await createRetiredAgent(persistence);
       await initial.get(IAgentLoopService).setProfile({
         modelAlias: 'acme/current',
         profileName: DEFAULT_AGENT_PROFILE_NAME,
@@ -690,7 +691,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       await initial.get(IWireService).flush();
       await initial.dispose();
       discovery.retired['acme/current'] = 'acme/next';
-      const restored = createRetiredAgent(persistence);
+      const restored = await createRetiredAgent(persistence);
 
       await restored.restorePersisted();
 
@@ -725,10 +726,11 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      cacheKey: 'session-test',
-      sampling: { temperature: 0.3 },
-      thinkingEffort: 'high',
-      thinkingKeep: 'all',
+      model: {
+        cacheKey: 'session-test',
+        sampling: { temperature: 0.3 },
+        thinking: { effort: 'high', keep: 'all' },
+      },
     });
   });
 
@@ -803,9 +805,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      cacheKey: 'session-test',
-      thinkingEffort: 'high',
-      thinkingKeep: 'all',
+      model: { cacheKey: 'session-test', thinking: { effort: 'high', keep: 'all' } },
     });
   });
 
@@ -823,9 +823,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     expect(host.svc.resolveModelContext().thinkingLevel).toBe('max');
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      cacheKey: 'session-test',
-      thinkingEffort: 'max',
-      thinkingKeep: 'all',
+      model: { cacheKey: 'session-test', thinking: { effort: 'max', keep: 'all' } },
     });
   });
 
@@ -841,12 +839,12 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
     expect(host.svc.data().thinkingLevel).toBe('high');
     expect(host.svc.resolveModelContext().thinkingLevel).toBe('max');
-    expect(host.svc.resolveRequestParams().thinkingEffort).toBe('max');
+    expect(host.svc.resolveRequestParams().model?.thinking?.effort).toBe('max');
 
     host.svc.update({ modelAlias: 'other-code' });
     expect(host.svc.data().thinkingLevel).toBe('high');
     expect(host.svc.resolveModelContext().thinkingLevel).toBe('high');
-    expect(host.svc.resolveRequestParams().thinkingEffort).toBe('high');
+    expect(host.svc.resolveRequestParams().model?.thinking?.effort).toBe('high');
   });
 
   it('applies thinking.keep model override on the Anthropic path', () => {
@@ -860,10 +858,11 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'claude-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      cacheKey: 'session-test',
-      sampling: { temperature: 0.3 },
-      thinkingEffort: 'high',
-      thinkingKeep: 'all',
+      model: {
+        cacheKey: 'session-test',
+        sampling: { temperature: 0.3 },
+        thinking: { effort: 'high', keep: 'all' },
+      },
     });
   });
 
@@ -879,9 +878,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     expect(host.svc.resolveModelContext().thinkingLevel).toBe('max');
     expect(host.svc.resolveRequestParams()).toEqual({
-      cacheKey: 'session-test',
-      thinkingEffort: 'max',
-      thinkingKeep: 'all',
+      model: { cacheKey: 'session-test', thinking: { effort: 'max', keep: 'all' } },
     });
   });
 
@@ -895,9 +892,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      cacheKey: 'session-test',
-      thinkingEffort: 'high',
-      thinkingKeep: 'all',
+      model: { cacheKey: 'session-test', thinking: { effort: 'high', keep: 'all' } },
     });
   });
 
@@ -912,9 +907,9 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     const params = host.svc.resolveRequestParams();
-    expect(params.cacheKey).toBe('session-test');
-    expect(params.thinkingEffort).toBe('high');
-    expect(params.thinkingKeep).toBeUndefined();
+    expect(params.model?.cacheKey).toBe('session-test');
+    expect(params.model?.thinking?.effort).toBe('high');
+    expect(params.model?.thinking?.keep).toBeUndefined();
   });
 
   it('applies config thinking.keep on the Anthropic path', () => {
@@ -928,9 +923,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'claude-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      cacheKey: 'session-test',
-      thinkingEffort: 'high',
-      thinkingKeep: 'config-keep',
+      model: { cacheKey: 'session-test', thinking: { effort: 'high', keep: 'config-keep' } },
     });
   });
 
@@ -947,10 +940,11 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     expect(host.svc.resolveModelContext().thinkingLevel).toBe('off');
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      cacheKey: 'session-test',
-      sampling: { temperature: 0.3 },
-      thinkingEffort: 'off',
-      thinkingKeep: undefined,
+      model: {
+        cacheKey: 'session-test',
+        sampling: { temperature: 0.3 },
+        thinking: { effort: 'off', keep: undefined },
+      },
     });
   });
 
@@ -964,9 +958,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      cacheKey: 'session-test',
-      thinkingEffort: 'high',
-      thinkingKeep: 'all',
+      model: { cacheKey: 'session-test', thinking: { effort: 'high', keep: 'all' } },
     });
   });
 
@@ -979,6 +971,6 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     host.svc.update({ modelAlias: 'claude-sonnet', thinkingLevel: 'high' });
 
-    expect(host.svc.resolveRequestParams().cacheKey).toBe('session-test');
+    expect(host.svc.resolveRequestParams().model?.cacheKey).toBe('session-test');
   });
 });

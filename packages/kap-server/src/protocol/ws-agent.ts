@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
+
+import { messageContentSchema } from './message';
+import { promptSkillActivationSchema } from './rest-prompt';
 
 const agentFrameFields = {
   session_id: z.string().min(1),
@@ -8,15 +11,25 @@ const agentFrameFields = {
   event_created_at: isoDateTimeSchema,
 };
 
+export const pendingCompactionSchema = z.object({
+  prompt_id: z.string().min(1),
+  instruction: z.string().optional(),
+});
+export type PendingCompactionState = z.infer<typeof pendingCompactionSchema>;
+
 export const agentStateSchema = z.object({
-  status: z.enum(['idle', 'running']),
+  status: z.enum(['idle', 'running', 'ended']),
   compacting: z.boolean(),
+  compacting_started_at: isoDateTimeSchema.optional(),
+  pending_compaction: pendingCompactionSchema.optional(),
   model: z.string().optional(),
+  missing_model: z.string().optional(),
   thinking: z.string().optional(),
   permission_mode: z.enum(['manual', 'yolo', 'auto']).optional(),
   plan_mode: z.boolean(),
   swarm_mode: z.boolean(),
   tower_mode: z.boolean(),
+  profile_revision: z.number().int().nonnegative().optional(),
 });
 export type AgentState = z.infer<typeof agentStateSchema>;
 
@@ -26,17 +39,17 @@ export const agentEventMessageSchema = agentStateSchema.extend({
 });
 export type AgentEventMessage = z.infer<typeof agentEventMessageSchema>;
 
-export const usageStateSchema = z.object({
+export const contextStateSchema = z.object({
   context_tokens: z.number().int().nonnegative(),
   max_context_tokens: z.number().int().positive().optional(),
 });
-export type UsageState = z.infer<typeof usageStateSchema>;
+export type ContextState = z.infer<typeof contextStateSchema>;
 
-export const usageEventMessageSchema = usageStateSchema.extend({
-  type: z.literal('usage'),
+export const contextEventMessageSchema = contextStateSchema.extend({
+  type: z.literal('context'),
   ...agentFrameFields,
 });
-export type UsageEventMessage = z.infer<typeof usageEventMessageSchema>;
+export type ContextEventMessage = z.infer<typeof contextEventMessageSchema>;
 
 export const goalStateSchema = z.object({
   objective: z.string(),
@@ -68,8 +81,27 @@ export const todoEventMessageSchema = z.object({
 });
 export type TodoEventMessage = z.infer<typeof todoEventMessageSchema>;
 
+export const queuedInputSchema = z.object({
+  prompt_id: z.string().min(1),
+  user_message_id: z.string().min(1).optional(),
+  content: z.array(messageContentSchema).optional(),
+  skills: z.array(promptSkillActivationSchema).optional(),
+  client_metadata: z.record(z.string(), z.unknown()).optional(),
+  created_at: isoDateTimeSchema,
+});
+export type QueuedInput = z.infer<typeof queuedInputSchema>;
+
+export const queueEventMessageSchema = z.object({
+  type: z.literal('queue'),
+  ...agentFrameFields,
+  inputs: z.array(queuedInputSchema),
+  canceled_prompt_ids: z.array(z.string().min(1)).optional(),
+});
+export type QueueEventMessage = z.infer<typeof queueEventMessageSchema>;
+
 export type AgentFeedMessage =
   | AgentEventMessage
-  | UsageEventMessage
+  | ContextEventMessage
   | GoalEventMessage
-  | TodoEventMessage;
+  | TodoEventMessage
+  | QueueEventMessage;

@@ -5,11 +5,9 @@ import { join } from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
 import { ZipFile } from 'yazl';
 
-import { importSessionZip, isImportId, listImportedIds, readImportMeta, deleteImported } from '../../src/lib/import-store';
+import { importSessionZip, isImportId, listImportedIds, readImportMeta } from '../../src/lib/import-store';
 import { resolveSafeTarget } from '../../src/lib/zip-import';
 
-/** Build an in-memory zip from a {path: contents} map (yazl refuses to emit
- *  `..` entries, so traversal is tested via resolveSafeTarget directly). */
 function buildZip(entries: Record<string, string>): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const zip = new ZipFile();
@@ -63,7 +61,6 @@ describe('import-store', () => {
     expect(meta.manifest?.desktopVersion).toBe('1.2.3');
     expect(meta.manifest?.shellEnv).toEqual({ shell: '/bin/zsh', term: 'xterm-256color' });
 
-    // Extracted to imported/<id>/ with the session shape intact.
     const dir = join(home, 'imported', meta.importId);
     expect((await stat(join(dir, 'agents', 'main', 'wire.jsonl'))).isFile()).toBe(true);
     expect((await stat(join(dir, 'logs', 'kimi-code.log'))).isFile()).toBe(true);
@@ -78,16 +75,7 @@ describe('import-store', () => {
     home = await mkdtemp(join(tmpdir(), 'vis-import-'));
     const zip = await buildZip({ 'manifest.json': '{}', 'state.json': '{}' });
     await expect(importSessionZip(home, zip, null, new Date())).rejects.toThrow(/session bundle/);
-    // No partial directory left behind.
     expect(await listImportedIds(home)).toEqual([]);
-  });
-
-  it('deletes an imported bundle', async () => {
-    home = await mkdtemp(join(tmpdir(), 'vis-import-'));
-    const meta = await importSessionZip(home, await buildZip(validBundle()), null, new Date());
-    expect(await deleteImported(home, meta.importId)).toBe(true);
-    expect(await listImportedIds(home)).toEqual([]);
-    expect(await deleteImported(home, meta.importId)).toBe(false);
   });
 
   it('isImportId only matches the imp_ scheme', () => {
@@ -99,10 +87,10 @@ describe('import-store', () => {
 });
 
 describe('resolveSafeTarget (zip-slip guard)', () => {
-  const root = '/tmp/imp/abc';
+  const root = join(tmpdir(), 'imp', 'abc');
   it('accepts in-tree paths', () => {
-    expect(resolveSafeTarget(root, 'state.json')).toBe('/tmp/imp/abc/state.json');
-    expect(resolveSafeTarget(root, 'agents/main/wire.jsonl')).toBe('/tmp/imp/abc/agents/main/wire.jsonl');
+    expect(resolveSafeTarget(root, 'state.json')).toBe(join(root, 'state.json'));
+    expect(resolveSafeTarget(root, 'agents/main/wire.jsonl')).toBe(join(root, 'agents', 'main', 'wire.jsonl'));
   });
   it('rejects traversal and absolute escapes', () => {
     expect(resolveSafeTarget(root, '../evil')).toBeNull();

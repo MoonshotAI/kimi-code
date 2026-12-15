@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
-
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IEventService } from '#/app/event/event';
 import { ErrorCodes, Error2 } from '#/errors';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { expandCommandArguments } from '#/app/plugin/commands';
 import { IPluginService } from '#/app/plugin/plugin';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { promptMetadataTextFromText } from '#/agent/prompt/promptMetadataText';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -32,6 +31,7 @@ export class AgentPluginCommandService implements IAgentPluginCommandService {
     @IEventService private readonly eventService: IEventService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) { }
 
   async activate(payload: ActivatePluginCommandPayload): Promise<void> {
@@ -66,8 +66,9 @@ export class AgentPluginCommandService implements IAgentPluginCommandService {
       }),
     );
     this.loop.submit({
-      message: { role: 'user', content: [{ type: 'text', text: expanded }] },
-      meta: { origin },
+      role: 'user',
+      content: [{ type: 'text', text: expanded }],
+      attributes: { origin },
     });
     if (this.scopeContext.agentId === MAIN_AGENT_ID) {
       await applyPromptMetadataUpdate(
@@ -75,6 +76,7 @@ export class AgentPluginCommandService implements IAgentPluginCommandService {
           metadata: this.metadata,
           eventService: this.eventService,
           sessionId: this.sessionContext.sessionId,
+          clientKind: visibilityClientKind(this.bootstrap.clientKind),
         },
         promptMetadataTextFromPluginCommand(payload),
       );
@@ -91,11 +93,3 @@ function promptMetadataTextFromPluginCommand(
     args === undefined || args.length === 0 ? command : `${command} ${args}`,
   );
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPluginCommandService,
-  AgentPluginCommandService,
-  ScopeActivation.OnScopeCreated,
-  'pluginCommand',
-);

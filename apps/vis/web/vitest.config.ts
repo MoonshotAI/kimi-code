@@ -5,5 +5,6 @@ export default defineConfig({
     name: 'vis-web',
     include: ['test/**/*.test.ts', 'src/**/*.test.ts'],
     environment: 'node',
+    setupFiles: ['test/setup.ts'],
   },
 });

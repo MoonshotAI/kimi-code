@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket as WsWebSocket } from 'ws';
 
 import {
@@ -181,21 +181,8 @@ describe('server-e2e report', () => {
             title: 'New Session',
             created_at: '2026-06-09T00:00:00.000Z',
             updated_at: '2026-06-09T00:00:00.000Z',
-            busy: false,
-            metadata: { cwd: '/tmp/workspace' },
-            agent_config: { model: '' },
-            usage: {
-              input_tokens: 0,
-              output_tokens: 0,
-              cache_read_tokens: 0,
-              cache_creation_tokens: 0,
-              total_cost_usd: 0,
-              context_tokens: 0,
-              context_limit: 0,
-              turn_count: 0,
-            },
-            permission_rules: [],
-            message_count: 0,
+            cwd: '/tmp/workspace',
+            activity: 'idle',
           },
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
@@ -314,26 +301,17 @@ describe('server-e2e report', () => {
   it('records createCaseLogger entries under the active case', () => {
     const reportDir = tmpReportDir();
     resetReportDir(reportDir);
-    const previousReportDir = process.env['KIMI_SERVER_E2E_REPORT_DIR'];
-    process.env['KIMI_SERVER_E2E_REPORT_DIR'] = reportDir;
-    try {
-      const log = createCaseLogger('refresh: auth');
-      log('http envelope', { method: 'GET', path: '/auth', code: 0 });
+    vi.stubEnv('KIMI_SERVER_E2E_REPORT_DIR', reportDir);
+    const log = createCaseLogger('refresh: auth');
+    log('http envelope', { method: 'GET', path: '/auth', code: 0 });
 
-      const event = readReportEvents(reportDir).find((entry) => entry.kind === 'log');
-      expect(event).toMatchObject({
-        kind: 'log',
-        caseName: 'refresh: auth',
-        label: 'http envelope',
-        value: { method: 'GET', path: '/auth', code: 0 },
-      });
-    } finally {
-      if (previousReportDir === undefined) {
-        delete process.env['KIMI_SERVER_E2E_REPORT_DIR'];
-      } else {
-        process.env['KIMI_SERVER_E2E_REPORT_DIR'] = previousReportDir;
-      }
-    }
+    const event = readReportEvents(reportDir).find((entry) => entry.kind === 'log');
+    expect(event).toMatchObject({
+      kind: 'log',
+      caseName: 'refresh: auth',
+      label: 'http envelope',
+      value: { method: 'GET', path: '/auth', code: 0 },
+    });
   });
 
   it('keeps active report cases isolated across overlapping async flows', async () => {
@@ -416,21 +394,8 @@ describe('server-e2e report', () => {
             title: 'New Session',
             created_at: '2026-06-09T00:00:00.000Z',
             updated_at: '2026-06-09T00:00:00.000Z',
-            busy: false,
-            metadata: { cwd: '/tmp/workspace' },
-            agent_config: { model: '' },
-            usage: {
-              input_tokens: 0,
-              output_tokens: 0,
-              cache_read_tokens: 0,
-              cache_creation_tokens: 0,
-              total_cost_usd: 0,
-              context_tokens: 0,
-              context_limit: 0,
-              turn_count: 0,
-            },
-            permission_rules: [],
-            message_count: 0,
+            cwd: '/tmp/workspace',
+            activity: 'idle',
           },
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },

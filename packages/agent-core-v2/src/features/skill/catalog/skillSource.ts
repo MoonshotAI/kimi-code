@@ -15,9 +15,11 @@ export const SKILL_SOURCE_PRIORITY = {
   extra: 10,
   user: 20,
   workspace: 30,
+  managedPlugin: 40,
 } as const;
 
 export const PLUGIN_SKILL_SOURCE_ID = 'plugin';
+export const MANAGED_PLUGIN_SKILL_SOURCE_ID = 'managed-plugin';
 export const BUILTIN_SKILL_SOURCE_ID = 'builtin';
 
 export interface ISkillSource {

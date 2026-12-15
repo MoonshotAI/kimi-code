@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 
 import {
   itemDeltaMessageSchema,
@@ -18,9 +18,10 @@ import { pushEventSchema } from './events-zod';
 import { interactionEventMessageSchema } from './interaction';
 import {
   agentEventMessageSchema,
+  contextEventMessageSchema,
   goalEventMessageSchema,
+  queueEventMessageSchema,
   todoEventMessageSchema,
-  usageEventMessageSchema,
 } from './ws-agent';
 import {
   taskBackgroundMessageSchema,
@@ -73,7 +74,7 @@ export const pongMessageSchema = z.object({
   type: z.literal('pong'),
 });
 
-export const sessionEventMessageSchema = wsEventEnvelopeSchema(pushEventSchema);
+export const sessionEventMessageSchema = pushEventSchema;
 
 export type WsOperationDirection = 'client_to_server' | 'server_to_client';
 
@@ -168,7 +169,7 @@ export const sessionEventOperation = {
   kind: 'event',
   messageSchema: sessionEventMessageSchema,
   description:
-    'Global push event envelope sent to every connection; frame type is the payload event type.',
+    'Flat global event sent to every connection with event_created_at and its full state.',
 } as const satisfies WsOperationDefinition;
 
 export const interactionEventOperation = {
@@ -213,14 +214,14 @@ export const agentEventOperation = {
   kind: 'event',
   messageSchema: agentEventMessageSchema,
   description:
-    'Status (idle, running or compacting), model, thinking effort, permission mode and plan / swarm / tower mode switches of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client copy. Request retries ride on the running turn.',
+    'Status (idle, running or compacting), pending manual compaction (scheduled after the active turn), model, thinking effort, permission mode and plan / swarm / tower mode switches of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client copy. Request retries ride on the running turn.',
 } as const satisfies WsOperationDefinition;
 
-export const usageEventOperation = {
-  type: 'usage',
+export const contextEventOperation = {
+  type: 'context',
   direction: 'server_to_client',
   kind: 'event',
-  messageSchema: usageEventMessageSchema,
+  messageSchema: contextEventMessageSchema,
   description:
     'Context window usage of one subscribed agent, sent when a connection starts receiving that agent and then at most a few times per second while it changes; only the latest value matters.',
 } as const satisfies WsOperationDefinition;
@@ -241,6 +242,15 @@ export const todoEventOperation = {
   messageSchema: todoEventMessageSchema,
   description:
     'Todo list of one subscribed agent, sent when a connection starts receiving that agent and on every change, including undo; it replaces the client list.',
+} as const satisfies WsOperationDefinition;
+
+export const queueEventOperation = {
+  type: 'queue',
+  direction: 'server_to_client',
+  kind: 'event',
+  messageSchema: queueEventMessageSchema,
+  description:
+    'Waiting prompt queue of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client list. Manual compactions are scheduled at the turn boundary and reported on the agent frame as pending_compaction instead of queue items. Live updates also carry canceled_prompt_ids for prompts withdrawn since the previous frame (distinct from prompts that left the queue to start a turn).',
 } as const satisfies WsOperationDefinition;
 
 export const conversationEventOperations = [
@@ -334,8 +344,9 @@ export const wsOperations = [
   taskEventOperation,
   taskOutputEventOperation,
   agentEventOperation,
-  usageEventOperation,
+  contextEventOperation,
   goalEventOperation,
   todoEventOperation,
+  queueEventOperation,
   ...conversationEventOperations,
 ] as const satisfies readonly WsOperationDefinition[];

@@ -10,7 +10,6 @@ import {
   nativeBinPath,
   nativeBlobPath,
   nativeJsBundlePath,
-  nativeManifestKey,
   nativeSeaConfigPath,
   targetTriple,
   nativeDistRoot,
@@ -20,8 +19,6 @@ import {
   SEA_SENTINEL_FUSE,
 } from '../../../scripts/native/paths.mjs';
 
-// paths.mjs builds every path with node:path.resolve (backslashes on Windows).
-// Build expectations the same way so they match on every platform.
 const p = (...segments: string[]): string => resolve(appRoot, ...segments);
 
 describe('targetTriple', () => {
@@ -77,10 +74,6 @@ describe('path helpers', () => {
     expect(nativeSeaConfigPath()).toBe(
       p('dist-native/intermediates/sea-config.json'),
     );
-  });
-
-  it('returns manifest key for target', () => {
-    expect(nativeManifestKey('darwin-arm64')).toBe('native/darwin-arm64/manifest.json');
   });
 
   it('returns native dist root', () => {

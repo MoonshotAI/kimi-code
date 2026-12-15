@@ -1,16 +1,11 @@
-import { IEnvironmentService } from '@moonshot-ai/agent-core-v2';
-import { environmentBindingKey } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
-import { chmod, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { deflateSync } from 'node:zlib';
-
 import {
+  IEnvironmentService,
   agentContextOf,
   IAgentTitlePromptSource,
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentLoopService,
+  IAgentSkillService,
   IAgentStateService,
   IAgentSwarmService,
   IAgentToolPolicyService,
@@ -21,18 +16,41 @@ import {
   IFileService,
   ISessionContext,
   ISessionMetadata,
-  IWorkspaceInstanceManager,
+  IProjectInstanceManager,
+  ISessionManager,
   MAX_IMAGE_DECODE_BYTES,
+  CoreLoopEvent,
   Error2,
   ErrorCodes,
   closeSessionById,
   getLiveSessionById,
   resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
+import {
+  environmentBindingKey,
+} from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, sep } from 'node:path';
+import { deflateSync } from 'node:zlib';
+
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
+import { replaceFile } from '@moonshot-ai/core/utils/fs';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
+import { normalize, removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -61,7 +79,10 @@ type PromptContentPart =
   | { type: 'text'; text: string }
   | {
       type: 'image';
-      source: { kind: 'base64'; media_type: string; data: string };
+      source:
+        | { kind: 'base64'; media_type: string; data: string }
+        | { kind: 'session_media'; file_id: string };
+      name?: string;
     };
 
 const PROMPT_TOML = [
@@ -217,7 +238,7 @@ async function writeConfigToml(dir: string, content: string): Promise<void> {
   configTomlSeq += 1;
   const tmpPath = join(dir, `config.toml.${process.pid}.${configTomlSeq}.tmp`);
   await writeFile(tmpPath, content, 'utf-8');
-  await rename(tmpPath, join(dir, 'config.toml'));
+  await replaceFile(tmpPath, join(dir, 'config.toml'));
 }
 
 describe('server-v2 /api/v1 prompts', () => {
@@ -244,7 +265,7 @@ describe('server-v2 /api/v1 prompts', () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -325,11 +346,12 @@ describe('server-v2 /api/v1 prompts', () => {
       const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const loop = agent.accessor.get(IAgentLoopService);
       await loop.settled();
-      const quiescence = loop.tryAcquireQuiescence();
+      const quiescence = loop.loop.tryAcquireHold('quiescence');
       expect(quiescence).toBeDefined();
       loop.submit({
-        message: { role: 'user', content: [{ type: 'text', text: 'goal continuation' }] },
-        meta: {
+        role: 'user',
+        content: [{ type: 'text', text: 'goal continuation' }],
+        attributes: {
           promptId: 'goal-queued',
           origin: { kind: 'system_trigger', name: 'goal_continuation' } as PromptOrigin,
         },
@@ -423,6 +445,7 @@ describe('server-v2 /api/v1 prompts', () => {
 
   it('accepts the prompt and fails the turn at runtime when no model resolves', async () => {
     await writeConfigToml(home as string, PROMPT_TOML_NO_DEFAULT);
+    await server!.core.accessor.get(IConfigService).reload();
     const id = await createSession(home as string);
     await createMainAgent(id);
 
@@ -431,7 +454,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event.type === 'turn.ended') ended.push(event as (typeof ended)[number]);
+      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -450,34 +473,6 @@ describe('server-v2 /api/v1 prompts', () => {
     });
   });
 
-  it('rejects a bound profile switch with 40001 even when the session model is stale', async () => {
-    await mkdir(join(home as string, 'agents'), { recursive: true });
-    await writeFile(
-      join(home as string, 'agents', 'route-reviewer.md'),
-      [
-        '---',
-        'name: route-reviewer',
-        'description: reviewer defined by a user-level agent file',
-        '---',
-        '',
-        'You are a route-test reviewer.',
-        '',
-      ].join('\n'),
-      'utf-8',
-    );
-    const id = await createSession(home as string);
-    await createMainAgent(id);
-    await setSessionModel(id, 'stub');
-    await writeConfigToml(home as string, PROMPT_TOML_OTHER_DEFAULT);
-
-    const submitted = await call<null>('POST', `/api/v1/sessions/${id}/prompts`, {
-      content: [{ type: 'text', text: 'hello' }],
-      profile: 'route-reviewer',
-    });
-    expect(submitted.body.code).toBe(40001);
-    expect(submitted.body.msg).toContain('already bound');
-  });
-
   it('accepts the prompt and fails the turn at runtime when the session model is stale', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
@@ -490,7 +485,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event.type === 'turn.ended') ended.push(event as (typeof ended)[number]);
+      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -668,7 +663,7 @@ describe('server-v2 /api/v1 prompts', () => {
         prompt_id: 'submission-1',
       });
       await vi.waitFor(() => expect(sendNow).toHaveBeenCalledWith(
-        expect.objectContaining({ message: expect.objectContaining({ content: [{ type: 'text', text: 'direct steer message' }] }) }),
+        expect.objectContaining({ content: [{ type: 'text', text: 'direct steer message' }] }),
       ));
       releaseGate();
       const steered = await pending;
@@ -706,6 +701,123 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.data.prompt_id).toBe('submission-1');
     expect(submit).toHaveBeenCalledTimes(1);
     expect(getLiveSessionById(server!.core.accessor, id)).not.toBe(handle);
+  });
+
+  it.each([false, true])('answers an abort sent while the prompt is still being prepared at once and retracts the prompt (skills=%s)', async (withSkills) => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const loop = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
+    let preparing: () => void = () => {};
+    const prepareStarted = new Promise<void>((started) => { preparing = started; });
+    let releasePrepare: () => void = () => {};
+    const prepareGate = new Promise<void>((release) => { releasePrepare = release; });
+    vi.spyOn(loop, 'setModel').mockImplementationOnce(async (model) => {
+      preparing();
+      await prepareGate;
+      return { model };
+    });
+
+    try {
+      const submitted = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'stopped while it is prepared' }],
+        model: 'example-model',
+        skills: withSkills ? [{ name: 'update-config' }] : undefined,
+        prompt_id: 'submission-early-stop',
+      });
+      await prepareStarted;
+      const aborted = await call<{ aborted: boolean }>('POST', `/api/v1/sessions/${id}/prompts/submission-early-stop:abort`);
+      expect(aborted.body.code).toBe(0);
+      expect(aborted.body.data).toEqual({ aborted: true });
+      releasePrepare();
+
+      expect((await submitted).body.code).toBe(0);
+      expect(loop.promptSnapshot('submission-early-stop')?.state).toBe('cancelled');
+      expect(JSON.stringify(loop.history())).not.toContain('stopped while it is prepared');
+    } finally {
+      releasePrepare();
+    }
+  });
+
+  it('answers 40402 to an abort sent while a direct steer is still being prepared', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const loop = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
+    let preparing: () => void = () => {};
+    const prepareStarted = new Promise<void>((started) => { preparing = started; });
+    let releasePrepare: () => void = () => {};
+    const prepareGate = new Promise<void>((release) => { releasePrepare = release; });
+    vi.spyOn(loop, 'setModel').mockImplementationOnce(async (model) => {
+      preparing();
+      await prepareGate;
+      return { model };
+    });
+
+    try {
+      const steered = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/steer`, {
+        content: [{ type: 'text', text: 'a steer that is not stoppable early' }],
+        model: 'example-model',
+        prompt_id: 'steer-early-stop',
+      });
+      await prepareStarted;
+      const aborted = await call('POST', `/api/v1/sessions/${id}/prompts/steer-early-stop:abort`);
+      expect(aborted.body.code).toBe(40402);
+      releasePrepare();
+      expect((await steered).body.code).toBe(0);
+      loop.cancel();
+    } finally {
+      releasePrepare();
+    }
+  });
+
+  it('keeps a stop that arrives while a stale session reloads, and retracts the resubmitted prompt with a skill', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const handle = getLiveSessionById(server!.core.accessor, id)!;
+    const staleSkill = handle.accessor
+      .get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentSkillService);
+    vi.spyOn(staleSkill, 'promptWithSkills').mockRejectedValueOnce(new Error2(ErrorCodes.SESSION_STALE, 'stale'));
+    const sessions = server!.core.accessor.get(ISessionManager);
+    const close = sessions.close.bind(sessions);
+    let reloading: () => void = () => {};
+    const reloadStarted = new Promise<void>((started) => { reloading = started; });
+    let releaseReload: () => void = () => {};
+    const reloadGate = new Promise<void>((release) => { releaseReload = release; });
+    const closeSpy = vi.spyOn(sessions, 'close').mockImplementationOnce(async (sessionId) => {
+      reloading();
+      await reloadGate;
+      return close(sessionId);
+    });
+
+    try {
+      const submitted = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'stopped while the session reloads' }],
+        skills: [{ name: 'update-config' }],
+        prompt_id: 'submission-stale-stop',
+      });
+      await reloadStarted;
+      const aborted = await call<{ aborted: boolean }>('POST', `/api/v1/sessions/${id}/prompts/submission-stale-stop:abort`);
+      releaseReload();
+
+      expect(aborted.body.code).toBe(0);
+      expect(aborted.body.data).toEqual({ aborted: true });
+      expect((await submitted).body.code).toBe(0);
+      const reloaded = getLiveSessionById(server!.core.accessor, id)!;
+      expect(reloaded).not.toBe(handle);
+      const loop = reloaded.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+      expect(loop.promptSnapshot('submission-stale-stop')?.state).toBe('cancelled');
+      expect(JSON.stringify(loop.history())).not.toContain('stopped while the session reloads');
+    } finally {
+      releaseReload();
+      closeSpy.mockRestore();
+    }
   });
 
   it.each([false, true])('preserves client metadata through submission and cold resume (skills=%s)', async (withSkills) => {
@@ -814,7 +926,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const session = getLiveSessionById(server!.core.accessor, id)!;
     const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.promptHandle('submission-2')!.launched;
+    await loop.waitPrompt('submission-2', 'launched');
     await agent.accessor.get(IEventDispatcher).flush();
     const turns = await call<{ turns: { items: { type: string }[] }[] }>('GET', `/api/v1/sessions/${id}/agents/main/turns`);
     expect(turns.body.data.turns.flatMap((turn) => turn.items).filter((item) => item.type === 'user_message')).toHaveLength(1);
@@ -855,6 +967,8 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it('rejects an unknown bundled skill without materializing the main agent', async () => {
+    await writeConfigToml(home as string, PROMPT_TOML_NO_DEFAULT);
+    await server!.core.accessor.get(IConfigService).reload();
     const id = await createSession(home as string);
 
     const submitted = await call<null>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -957,6 +1071,8 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it('rejects a stale file reference without creating the agent or mutating the model', async () => {
+    await writeConfigToml(home as string, PROMPT_TOML_NO_DEFAULT);
+    await server!.core.accessor.get(IConfigService).reload();
     const id = await createSession(home as string);
     const session = getLiveSessionById(server!.core.accessor, id);
 
@@ -973,6 +1089,8 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it('rejects a mis-kinded file reference without creating the agent', async () => {
+    await writeConfigToml(home as string, PROMPT_TOML_NO_DEFAULT);
+    await server!.core.accessor.get(IConfigService).reload();
     const id = await createSession(home as string);
     const session = getLiveSessionById(server!.core.accessor, id);
 
@@ -1031,7 +1149,7 @@ describe('server-v2 /api/v1 prompts', () => {
     await expectSessionMedia(server!, id, `${uploaded.data.id}.mp4`, videoBytes);
   });
 
-  it('carries a compressed uploaded image into the prompt as an internal kimi-file reference', async () => {
+  it('carries an oversized uploaded image into the prompt as a lossless session media reference', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const bigPng = solidPng(3600, 1800);
@@ -1044,80 +1162,56 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.code).toBe(0);
 
     const content = submitted.body.data.content as Array<Record<string, unknown>>;
-    expect(content).toHaveLength(2);
-    const caption = content[0] as { type: string; text: string };
-    expect(caption.type).toBe('text');
-    expect(caption.text).toContain('Image compressed');
-    expect(caption.text).toContain('3600x1800');
-    const pathMatch = /saved at "([^"]+)"/.exec(caption.text);
-    expect(pathMatch).not.toBeNull();
-    expect(pathMatch![1]!).toContain('/media-originals/');
-    expect(await readFile(pathMatch![1]!)).toEqual(bigPng);
+    expect(content).toEqual([
+      { type: 'image', source: { kind: 'session_media', file_id: uploaded.id }, name: 'big.png' },
+    ]);
 
-    const image = content[1] as { type: string; source: { kind: string; file_id: string } };
-    expect(image.type).toBe('image');
-    expect(image.source.kind).toBe('session_media');
-    const finalFileId = image.source.file_id;
-    expect(finalFileId).not.toBe(uploaded.id);
-
-    const mediaPath = join(sessionMediaDir(server!, id), `${finalFileId}.png`);
-    expect(pngDimensions(await readFileEventually(mediaPath))).toEqual({ width: 2000, height: 1000 });
-    expect(JSON.stringify(content)).not.toContain(mediaPath);
-
-    const original = await server!.core.accessor.get(IFileService).get(uploaded.id);
-    expect(original.meta.size).toBe(bigPng.length);
-
-    const files = server!.core.accessor.get(IFileService);
-    await vi.waitFor(async () => {
-      const result = await files.get(finalFileId).catch((error: unknown) => error);
-      expect(result).toMatchObject({ code: 'file.not_found' });
-    });
-
+    const mediaPath = join(sessionMediaDir(server!, id), `${uploaded.id}.png`);
+    expect(await readFileEventually(mediaPath)).toEqual(bigPng);
+    expect(pngDimensions(await readFile(mediaPath))).toEqual({ width: 3600, height: 1800 });
+    expect(JSON.stringify(normalize(content, { paths: { '<session-media>': mediaPath } }))).not.toContain('<session-media>');
     expect(JSON.stringify(content)).not.toContain('kimi-file://');
 
     const session = getLiveSessionById(server!.core.accessor, id);
-    const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
-    const memory = main.accessor.get(IAgentLoopService).history();
-    const promptMessage = memory.find((m) => m.origin?.kind === 'user');
-    const captionPart = promptMessage?.content[0];
-    expect(captionPart?.type).toBe('text');
-    expect((captionPart as { type: 'text'; text: string }).text).toContain('Image compressed');
+    const originalsDir = join(session!.accessor.get(ISessionContext).sessionDir, 'media-originals');
+    await expect(readdir(originalsDir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('rolls back a compressed upload when a later prompt part fails to resolve', async () => {
+  it('rolls back a staged prompt image when a later prompt part fails to resolve', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
-    const first = await uploadFile(solidPng(3600, 1800), 'image/png', 'big.png');
     const second = await uploadFile(solidPng(10, 10), 'image/png', 'small.png');
     const files = server!.core.accessor.get(IFileService);
     const originalGet = files.get.bind(files);
     const originalSave = files.save.bind(files);
-    let secondGets = 0;
-    let compressedFileId: string | undefined;
+    let stagedFileId: string | undefined;
     const getSpy = vi.spyOn(files, 'get').mockImplementation(async (fileId) => {
-      if (fileId === second.id && ++secondGets === 2) {
+      if (stagedFileId !== undefined && fileId === second.id) {
         throw new Error('injected second-part failure');
       }
       return originalGet(fileId);
     });
     const saveSpy = vi.spyOn(files, 'save').mockImplementation(async (...args) => {
       const saved = await originalSave(...args);
-      compressedFileId = saved.id;
+      stagedFileId = saved.id;
       return saved;
     });
 
     try {
       const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
         content: [
-          { type: 'image', source: { kind: 'file', file_id: first.id } },
+          {
+            type: 'image',
+            source: { kind: 'base64', media_type: 'image/png', data: solidPng(3600, 1800).toString('base64') },
+          },
           { type: 'image', source: { kind: 'file', file_id: second.id } },
         ],
       });
 
       expect(submitted.body.code).not.toBe(0);
-      expect(compressedFileId).toBeDefined();
-      if (compressedFileId === undefined) throw new Error('expected a compressed upload');
-      await expect(originalGet(compressedFileId)).rejects.toMatchObject({
+      expect(stagedFileId).toBeDefined();
+      if (stagedFileId === undefined) throw new Error('expected a staged upload');
+      await expect(originalGet(stagedFileId)).rejects.toMatchObject({
         code: 'file.not_found',
       });
     } finally {
@@ -1143,12 +1237,14 @@ describe('server-v2 /api/v1 prompts', () => {
     ]);
 
     const mediaPath = await expectSessionMedia(server!, id, `${uploaded.id}.png`, smallPng);
-    expect(JSON.stringify(content)).not.toContain(mediaPath);
+    expect(JSON.stringify(normalize(content, { paths: { '<session-media>': mediaPath } }))).not.toContain('<session-media>');
 
     expect(JSON.stringify(content)).not.toContain('kimi-file://');
   });
 
   it('accepts a stored session-media reference after the transient upload is deleted', async () => {
+    await writeConfigToml(home as string, PROMPT_TOML_NO_DEFAULT);
+    await server!.core.accessor.get(IConfigService).reload();
     const id = await createSession(home as string);
     await createMainAgent(id);
     const smallPng = solidPng(10, 10);
@@ -1232,7 +1328,7 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
-  it('compresses inline base64 image prompts into session media-originals', async () => {
+  it('stores inline base64 image prompts losslessly in session media', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const bigPng = solidPng(3600, 1800);
@@ -1252,23 +1348,39 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.code).toBe(0);
 
     const content = submitted.body.data.content as PromptContentPart[];
-    expect(content).toHaveLength(2);
-    const caption = content[0];
-    if (caption?.type !== 'text') throw new Error('expected compression caption');
-    const pathMatch = /saved at "([^"]+)"/.exec(caption.text);
-    expect(pathMatch).not.toBeNull();
-    expect(pathMatch![1]!).toContain('/media-originals/');
-    expect((await realpath(pathMatch![1]!)).startsWith(await realpath(home as string))).toBe(true);
-    expect(await readFile(pathMatch![1]!)).toEqual(bigPng);
-
-    const image = content[1];
-    if (image?.type !== 'image' || image.source.kind !== 'base64') {
-      throw new Error('expected resolved base64 image');
+    expect(content).toHaveLength(1);
+    const image = content[0];
+    if (image?.type !== 'image' || image.source.kind !== 'session_media') {
+      throw new Error('expected session media image');
     }
-    expect(pngDimensions(Buffer.from(image.source.data, 'base64'))).toEqual({
-      width: 2000,
-      height: 1000,
+    const mediaPath = join(sessionMediaDir(server!, id), `${image.source.file_id}.png`);
+    expect(await readFileEventually(mediaPath)).toEqual(bigPng);
+    expect(pngDimensions(await readFile(mediaPath))).toEqual({ width: 3600, height: 1800 });
+  });
+
+  it('keeps the original prompt image in session media even when [image] max_edge_px is smaller', async () => {
+    await writeConfigToml(home as string, `${PROMPT_TOML}\n[image]\nmax_edge_px = 1200\n`);
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const bigPng = solidPng(3600, 1800);
+
+    const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+      content: [
+        {
+          type: 'image',
+          source: { kind: 'base64', media_type: 'image/png', data: bigPng.toString('base64') },
+        },
+      ],
     });
+    expect(submitted.body.code).toBe(0);
+
+    const image = (submitted.body.data.content as PromptContentPart[])[0];
+    if (image?.type !== 'image' || image.source.kind !== 'session_media') {
+      throw new Error('expected session media image');
+    }
+    const mediaPath = join(sessionMediaDir(server!, id), `${image.source.file_id}.png`);
+    expect(await readFileEventually(mediaPath)).toEqual(bigPng);
   });
 
   function avifBytes(): Buffer {
@@ -1392,14 +1504,12 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(content[0]?.type).toBe('image');
   });
 
-  it('gates media against the default model a same-request profile selection binds', async () => {
+  it('gates media against the default model bound when the session was created', async () => {
     await writeConfigToml(home as string, PROMPT_TOML_KIMI_VISION_DEFAULT);
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
     const id = await createSession(home as string);
-    await createMainAgent(id);
 
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
-      profile: 'agent',
       content: [
         {
           type: 'image',
@@ -1508,7 +1618,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(notice?.text).toContain('application/pdf');
     expect(notice?.text).toContain(`${pdfBytes.length} bytes`);
     const attachedPath = attachedPathFrom(notice?.text ?? '');
-    expect(attachedPath).toContain('/attachments/');
+    expect(attachedPath).toContain(`${sep}attachments${sep}`);
     expect(attachedPath.endsWith(`${uploaded.id}-report.pdf`)).toBe(true);
     expect((await realpath(attachedPath)).startsWith(await realpath(home as string))).toBe(true);
     expect(await readFile(attachedPath)).toEqual(pdfBytes);
@@ -1533,7 +1643,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(notice?.text).toContain('"vector.svg"');
     expect(notice?.text).toContain('image/svg+xml');
     const attachedPath = attachedPathFrom(notice?.text ?? '');
-    expect(attachedPath).toContain('/attachments/');
+    expect(attachedPath).toContain(`${sep}attachments${sep}`);
     expect(attachedPath.endsWith(`${uploaded.id}-vector.svg`)).toBe(true);
     expect(await readFile(attachedPath)).toEqual(svgBytes);
   });
@@ -1566,7 +1676,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(notice?.text).toContain('"scan.avif"');
     expect(notice?.text).toContain('image/avif');
     const attachedPath = attachedPathFrom(notice?.text ?? '');
-    expect(attachedPath).toContain('/attachments/');
+    expect(attachedPath).toContain(`${sep}attachments${sep}`);
     expect(attachedPath.endsWith('-scan.avif')).toBe(true);
     expect(await readFile(attachedPath)).toEqual(data);
   });
@@ -1587,7 +1697,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const content = submitted.body.data.content as Array<{ type: string; text?: string }>;
     expect(content).toHaveLength(1);
     const attachedPath = attachedPathFrom(content[0]?.text ?? '');
-    expect(dirname(attachedPath).endsWith('/attachments')).toBe(true);
+    expect(dirname(attachedPath).endsWith(`${sep}attachments`)).toBe(true);
     expect((await realpath(attachedPath)).startsWith(await realpath(home as string))).toBe(true);
     expect(await readFile(attachedPath)).toEqual(scriptBytes);
   });
@@ -1710,10 +1820,10 @@ describe('server-v2 /api/v1 prompts', () => {
 
     const remoteRoot = await realpath(await mkdtemp(join(tmpdir(), 'kimi-prompt-fake-remote-')));
     try {
-      const instance = server!.core.accessor.get(IWorkspaceInstanceManager).get(workspaceId);
+      const instance = server!.core.accessor.get(IProjectInstanceManager).get(workspaceId);
       const fake = new FakeEnvironment(
         { environmentId: 'fake-remote', generation: 'fake-generation' },
-        { capabilities: ['fs'] },
+        { capabilities: ['fs'], pathClass: process.platform === 'win32' ? 'win32' : 'posix' },
       );
       server!.core.accessor.get(IEnvironmentService).register(Object.assign(fake, {
         fs: new HostFileSystem(),
@@ -1751,7 +1861,7 @@ describe('server-v2 /api/v1 prompts', () => {
       attach: async (host) => {
         const fake = new FakeEnvironment(
           { environmentId: 'remote-test', generation: 'remote-generation' },
-          { capabilities: ['fs', 'process'] },
+          { capabilities: ['fs', 'process'], pathClass: process.platform === 'win32' ? 'win32' : 'posix' },
         );
         const environment = Object.assign(fake, {
           fs: new HostFileSystem(),
@@ -1762,18 +1872,20 @@ describe('server-v2 /api/v1 prompts', () => {
         return { dispose: () => registration.remove() };
       },
     });
-    const created = await call<{ id: string }>('POST', '/api/v1/sessions', {
-      metadata: { cwd: remoteRoot },
-      environment_id: 'remote-test',
-      environment_cwd: remoteRoot,
-    });
-    if (created.body.code !== 0) {
+    let handle;
+    try {
+      handle = await server!.core.accessor.get(ISessionManager).create({
+        workDir: remoteRoot,
+        environmentId: 'remote-test',
+        environmentCwd: remoteRoot,
+      });
+    } catch (error) {
       await provider.dispose();
       await rm(remoteRoot, { recursive: true, force: true });
+      throw error;
     }
-    expect(created.body.code).toBe(0);
     return {
-      id: created.body.data.id,
+      id: handle.accessor.get(ISessionContext).sessionId,
       remoteTempDir,
       dispose: async () => {
         await provider.dispose();
@@ -1822,7 +1934,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const session = getLiveSessionById(server!.core.accessor, id);
     const workspaceId = session!.accessor.get(ISessionContext).workspaceId;
     try {
-      const instance = server!.core.accessor.get(IWorkspaceInstanceManager).get(workspaceId);
+      const instance = server!.core.accessor.get(IProjectInstanceManager).get(workspaceId);
       const fake = new FakeEnvironment(
         { environmentId: 'broken-remote', generation: 'broken-generation' },
         { capabilities: ['fs'] },
@@ -1909,13 +2021,13 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(image.source.kind).toBe('session_media');
       await expectSessionMedia(server!, id, `${image.source.file_id}.png`, smallPng);
       expect(JSON.stringify(content)).not.toContain('kimi-file://');
-      expect(JSON.stringify(content)).not.toContain(sourcePath);
+      expect(JSON.stringify(normalize(content, { paths: { '<source>': sourcePath } }))).not.toContain('<source>');
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
   });
 
-  it('compresses a server-local image by path and captions the original path', async () => {
+  it('stores a server-local image by path losslessly in session media', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const outside = await mkdtemp(join(tmpdir(), 'kimi-attach-big-'));
@@ -1930,18 +2042,13 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(submitted.body.code).toBe(0);
 
       const content = submitted.body.data.content as Array<Record<string, unknown>>;
-      expect(content).toHaveLength(2);
-      const caption = content[0] as { type: string; text: string };
-      expect(caption.type).toBe('text');
-      expect(caption.text).toContain('Image compressed');
-      expect(caption.text).toContain(`saved at "${sourcePath}"`);
-      expect(await readFile(sourcePath)).toEqual(bigPng);
-
-      const image = content[1] as { type: string; source: { kind: string; file_id: string } };
+      expect(content).toHaveLength(1);
+      const image = content[0] as { type: string; source: { kind: string; file_id: string } };
       expect(image.type).toBe('image');
       expect(image.source.kind).toBe('session_media');
       const mediaPath = join(sessionMediaDir(server!, id), `${image.source.file_id}.png`);
-      expect(pngDimensions(await readFileEventually(mediaPath))).toEqual({ width: 2000, height: 1000 });
+      expect(await readFileEventually(mediaPath)).toEqual(bigPng);
+      expect(pngDimensions(await readFile(mediaPath))).toEqual({ width: 3600, height: 1800 });
 
       const session = getLiveSessionById(server!.core.accessor, id);
       const originalsDir = join(session!.accessor.get(ISessionContext).sessionDir, 'media-originals');
@@ -2015,7 +2122,7 @@ describe('server-v2 /api/v1 prompts', () => {
       const session = getLiveSessionById(server!.core.accessor, id)!;
       const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const loop = agent.accessor.get(IAgentLoopService);
-      await loop.promptHandle(promptId)!.completion;
+      await loop.waitPrompt(promptId, 'settled');
 
       const aborted = await call<{ aborted: boolean }>(
         'POST',
@@ -2141,86 +2248,24 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(hasText).toBe(true);
   });
 
-  it('rejects an unknown agent profile with 40001', async () => {
+  it('rejects a profile on a prompt and points to session creation', async () => {
     const id = await createSession(home as string);
-    await createMainAgent(id);
 
     const { body } = await call<null>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'hello' }],
-      profile: 'agent_does_not_exist',
-      model: 'stub',
+      profile: 'agent',
     });
+
     expect(body.code).toBe(40001);
-    expect(body.msg).toContain('agent_does_not_exist');
+    expect(JSON.stringify(body)).toContain('agent_config.profile');
   });
 
-  it('binds a discovered custom agent profile on the first prompt', async () => {
-    const work = await mkdtemp(join(tmpdir(), 'kimi-server-v2-prompts-profile-'));
-    try {
-      await mkdir(join(home as string, 'agents'), { recursive: true });
-      await writeFile(
-        join(home as string, 'agents', 'route-reviewer.md'),
-        [
-          '---',
-          'name: route-reviewer',
-          'description: reviewer defined by a user-level agent file',
-          '---',
-          '',
-          'You are a route-test reviewer.',
-          '',
-        ].join('\n'),
-        'utf-8',
-      );
-      const id = await createSession(work);
-      await createMainAgent(id);
-
-      const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
-        content: [{ type: 'text', text: 'hello' }],
-        profile: 'route-reviewer',
-      });
-      expect(submitted.body.code).toBe(0);
-
-      const session = getLiveSessionById(server!.core.accessor, id);
-      if (session === undefined) throw new Error(`session ${id} not found`);
-      const main = session.accessor.get(IAgentLifecycleService).handleOf('main');
-      expect(main?.accessor.get(IAgentLoopService).data().profileName).toBe('route-reviewer');
-
-      const again = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
-        content: [{ type: 'text', text: 'again' }],
-        profile: 'route-reviewer',
-      });
-      expect(again.body.code).toBe(0);
-    } finally {
-      await rm(work, { recursive: true, force: true });
-    }
-  });
-
-  it('rejects switching to a different profile once bound', async () => {
-    const id = await createSession(home as string);
-    await createMainAgent(id);
-
-    const first = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
-      content: [{ type: 'text', text: 'hello' }],
-      model: 'stub',
-    });
-    expect(first.body.code).toBe(0);
-
-    const { body } = await call<null>('POST', `/api/v1/sessions/${id}/prompts`, {
-      content: [{ type: 'text', text: 'again' }],
-      profile: 'some-other-agent',
-      model: 'stub',
-    });
-    expect(body.code).toBe(40001);
-    expect(body.msg).toContain('already bound');
-  });
-
-  it('applies a requested thinking effort together with the profile bind', async () => {
+  it('applies a requested model and thinking effort before the prompt starts', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
 
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'hello' }],
-      profile: 'agent',
       model: 'stub',
       thinking: 'high',
     });
@@ -2297,6 +2342,8 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it('rejects disabled_tools before the agent profile is bound', async () => {
+    await writeConfigToml(home as string, PROMPT_TOML_NO_DEFAULT);
+    await server!.core.accessor.get(IConfigService).reload();
     const id = await createSession(home as string);
     await createMainAgent(id);
 

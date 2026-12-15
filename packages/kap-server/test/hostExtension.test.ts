@@ -80,11 +80,11 @@ it('exposes session and agent capabilities without leaking engine scopes', async
   expect(hostAgent.meta?.type).toBe('main');
   expect(hostAgent.state()).toMatchObject({ running: false });
   expect(await hostSession.agents()).toHaveProperty('main');
-  await new Promise((resolve) => setImmediate(resolve));
+  const loop = main.accessor.get(IAgentLoopService);
+  await loop.ready();
   expect(createdAgents.filter((agent) => agent.id === 'main')).toHaveLength(1);
 
   hostAgent.registerReminder('host-test', (context) => context.isNewTurn ? { content: 'host reminder', disclosure: { seen: true } } : undefined);
-  const loop = main.accessor.get(IAgentLoopService);
   await loop.hooks.onWillBeginStep.run({ turnId: 1, step: 1, firstStepOfTurn: true, signal: new AbortController().signal });
   loop.flushReminders();
   expect(JSON.stringify(await hostSession.readAgentHistory('main'))).toContain('host reminder');
@@ -124,12 +124,12 @@ it('exposes session and agent capabilities without leaking engine scopes', async
   const skip = main.accessor.get(IAgentToolExecutorService).registerHook({ starting: () => ({ skipPermitting: true }) });
   const executor = main.accessor.get(IAgentToolExecutorService);
   const call = { type: 'function' as const, id: 'host-call', name: 'HostEcho', arguments: JSON.stringify({ value: 'ok' }) };
-  const result = await executor.executor.execute(call, { turnId: 7 });
+  const result = await executor.executor.execute(call, { origin: 'loop', turnId: 7 });
   expect(result.content).toEqual([{ type: 'text', text: 'host tool intercepted' }]);
   expect(resolve).toHaveBeenCalledWith({ value: 'ok', injectedTurn: 7 });
   skip.dispose();
   interception.dispose();
-  const invalid = await executor.executor.execute({ ...call, id: 'host-invalid', arguments: JSON.stringify({ invalid: true }) }, { turnId: 8 });
+  const invalid = await executor.executor.execute({ ...call, id: 'host-invalid', arguments: JSON.stringify({ invalid: true }) }, { origin: 'loop', turnId: 8 });
   if ('detached' in invalid) throw new Error('unexpected detached tool result');
   expect(invalid.outcome.type).toBe('failed');
   expect(execute).toHaveBeenCalledOnce();

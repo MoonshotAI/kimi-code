@@ -7,35 +7,77 @@ import {
   IAgentSwarmService,
   IAgentTodoService,
   IAgentTowerService,
+  MAIN_AGENT_ID,
+  missingConfiguredModelAlias,
   planKey,
   type IAgentScopeHandle,
+  type PromptOrigin,
   type ServiceIdentifier,
 } from '@moonshot-ai/agent-core-v2';
 
 import type {
   AgentState,
+  ContextState,
   GoalState,
+  QueuedInput,
   TodoItemState,
-  UsageState,
 } from '../../../protocol/ws-agent';
 import { readLegacyStatus } from '../../../services/legacyStatus/legacyStatus';
+import { projectPromptContentParts } from '../../../services/messages/messageProjection';
 
-export function readAgentState(handle: IAgentScopeHandle, running: boolean): AgentState {
+interface ProfileSnapshot {
+  readonly key: string;
+  readonly revision: number;
+}
+
+const profileSnapshots = new WeakMap<IAgentScopeHandle, ProfileSnapshot>();
+let lastProfileRevision = 0;
+
+export function readAgentState(handle: IAgentScopeHandle | undefined, running: boolean): AgentState {
+  if (handle === undefined) {
+    return {
+      status: running ? 'running' : 'idle',
+      compacting: false,
+      plan_mode: false,
+      swarm_mode: false,
+      tower_mode: false,
+    };
+  }
   const profile = optionalService(handle, IAgentLoopService);
-  const model = profile?.getModel() ?? '';
-  return {
-    status: running ? 'running' : 'idle',
-    compacting: (optionalService(handle, IAgentFullCompactionService)?.compacting ?? null) !== null,
+  let model = profile?.getModel() ?? '';
+  const isMain = handle.id === MAIN_AGENT_ID;
+  const missingModel = isMain && model !== '' ? missingConfiguredModelAlias(handle) : undefined;
+  if (missingModel !== undefined) model = '';
+  const settings = {
     model: text(model),
+    missing_model: missingModel,
     thinking: model === '' ? undefined : text(profile?.getEffectiveThinkingLevel()),
     permission_mode: optionalService(handle, IAgentPermissionModeService)?.mode,
     plan_mode: planActive(handle),
     swarm_mode: optionalService(handle, IAgentSwarmService)?.isActive === true,
     tower_mode: optionalService(handle, IAgentTowerService)?.isActive === true,
   };
+  const compaction = optionalService(handle, IAgentFullCompactionService);
+  const compacting = compaction?.compacting ?? null;
+  const pendingManual = compaction?.pendingManual ?? null;
+  return {
+    status: running ? 'running' : 'idle',
+    compacting: compacting !== null,
+    ...(compacting === null ? {} : { compacting_started_at: new Date(compacting.startedAt).toISOString() }),
+    ...(pendingManual === null
+      ? {}
+      : {
+          pending_compaction: {
+            prompt_id: pendingManual.promptId,
+            ...(pendingManual.instruction === undefined ? {} : { instruction: pendingManual.instruction }),
+          },
+        }),
+    ...settings,
+    profile_revision: profileRevision(handle, JSON.stringify(settings)),
+  };
 }
 
-export function readUsageState(handle: IAgentScopeHandle): UsageState | undefined {
+export function readContextState(handle: IAgentScopeHandle): ContextState | undefined {
   const status = readLegacyStatus(handle);
   if (status === undefined) return undefined;
   return {
@@ -61,6 +103,41 @@ export function readGoalState(handle: IAgentScopeHandle): GoalState | undefined 
 export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
   const todos = optionalService(handle, IAgentTodoService)?.get() ?? [];
   return todos.map((todo) => ({ title: todo.title, status: todo.status }));
+}
+
+export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
+  const loop = optionalService(handle, IAgentLoopService)?.loop;
+  if (loop === undefined) return [];
+  return loop.state.inbox.normal.flatMap((message): QueuedInput[] => {
+    const promptId = text(message.attributes?.promptId);
+    if (promptId === undefined) return [];
+    const origin = message.attributes?.origin as PromptOrigin | undefined;
+    const user = origin?.kind === 'user' ? origin : undefined;
+    const skills = user?.skillActivations?.map((activation) => ({
+      name: activation.skillName,
+      ...(activation.skillPath === undefined ? {} : { path: activation.skillPath }),
+      ...(activation.skillArgs === undefined ? {} : { args: activation.skillArgs }),
+    }));
+    const clientMetadata = user?.clientMetadata?.[0];
+    const userMessageId = text(typeof message.attributes?.userMessageId === 'string' ? message.attributes.userMessageId : undefined);
+    const createdAt = text(typeof message.attributes?.createdAt === 'string' ? message.attributes.createdAt : undefined);
+    return [{
+      prompt_id: promptId,
+      user_message_id: userMessageId ?? promptId,
+      content: projectPromptContentParts(message.content),
+      ...(skills === undefined || skills.length === 0 ? {} : { skills }),
+      ...(clientMetadata === undefined ? {} : { client_metadata: clientMetadata }),
+      created_at: createdAt ?? new Date().toISOString(),
+    }];
+  });
+}
+
+function profileRevision(handle: IAgentScopeHandle, key: string): number {
+  const previous = profileSnapshots.get(handle);
+  if (previous?.key === key) return previous.revision;
+  lastProfileRevision = Math.max(lastProfileRevision + 1, Date.now());
+  profileSnapshots.set(handle, { key, revision: lastProfileRevision });
+  return lastProfileRevision;
 }
 
 function planActive(handle: IAgentScopeHandle): boolean {

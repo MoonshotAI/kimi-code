@@ -11,14 +11,23 @@ export interface WireRestoreChains {
   readonly journal: readonly WireRecord[];
 }
 
+export interface WireTaskRestore {
+  readonly restorable: readonly WireRecord[];
+  readonly journal: readonly WireRecord[];
+}
+
 export interface IWireService extends IAgentJournal {
   readonly _serviceBrand: undefined;
 
   seal(): Promise<void>;
+  open(): Promise<void>;
+  ensureOpened(): Promise<void>;
   appendRecord(record: WireRecord, dehydrate?: RecordDehydrator): void;
   readJournal(): AsyncIterable<WireRecord>;
-  readRestorable(): AsyncIterable<WireRecord>;
-  readRestoreChains(): Promise<WireRestoreChains>;
+  readRestoreChains(): WireRestoreChains;
+  readRestorableChain(): readonly WireRecord[];
+  readJournalChain(): readonly WireRecord[];
+  readTaskRestore(): Promise<WireTaskRestore>;
   readHumanChain(): readonly WireLine[];
   readLoopChain(): readonly WireLine[];
   readHumanJournal(): readonly WireLine[];

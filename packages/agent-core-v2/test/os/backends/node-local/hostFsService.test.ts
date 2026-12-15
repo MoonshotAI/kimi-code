@@ -1,5 +1,6 @@
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join as nativeJoin } from 'node:path';
 import { join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -91,14 +92,14 @@ describe('HostFileSystem walk', () => {
         { name: 'node_modules', isFile: false, isDirectory: true },
         { name: 'src', isFile: false, isDirectory: true },
       ]],
-      ['/root/src', [{ name: 'app.ts', isFile: true, isDirectory: false }]],
+      [nativeJoin('/root', 'src'), [{ name: 'app.ts', isFile: true, isDirectory: false }]],
     ]);
     const readdir = vi.fn(async (path: string) => tree.get(path) ?? []);
 
     const { entries } = await collect((visit) => walkDirectoryTree({ readdir }, '/root', { ignore: ['node_modules/'] }, visit));
 
     expect(entries.map((entry) => entry.path)).toEqual(['src', 'src/app.ts']);
-    expect(readdir.mock.calls.map(([path]) => path)).toEqual(['/root', '/root/src']);
+    expect(readdir.mock.calls.map(([path]) => path)).toEqual(['/root', nativeJoin('/root', 'src')]);
   });
 
   it('skips unreadable directories', async () => {

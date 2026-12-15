@@ -1,10 +1,8 @@
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IConfigService } from '#/app/config/config';
-import { IModelCatalog } from '#/llm-adapter/model/catalog';
 
 import { assertValidSubagentModelConfig } from './configSection';
 import { ISessionSubagentModelsValidationService } from './subagentModelsValidation';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export class SessionSubagentModelsValidationService
   implements ISessionSubagentModelsValidationService
@@ -13,16 +11,8 @@ export class SessionSubagentModelsValidationService
 
   constructor(
     @IConfigService config: IConfigService,
-    @IModelCatalog modelCatalog: IModelCatalog,
+    @IProviderCatalogService modelCatalog: IProviderCatalogService,
   ) {
     assertValidSubagentModelConfig(config, modelCatalog);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionSubagentModelsValidationService,
-  SessionSubagentModelsValidationService,
-  ScopeActivation.OnScopeCreated,
-  'subagent',
-);

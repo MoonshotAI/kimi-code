@@ -1,0 +1,26 @@
+diff --git a/lib/coreBundle.js b/lib/coreBundle.js
+index 8ed8bb5de1b12c7c050191123b22a119298826bb..8940b2c500bd6f5e681b6a32fac0eb9198ce7256 100644
+--- a/lib/coreBundle.js
++++ b/lib/coreBundle.js
+@@ -34842,6 +34842,8 @@ var init_chromiumSwitches = __esm({
+       "Translate",
+       // See https://issues.chromium.org/u/1/issues/435410220
+       "AutoDeElevate",
++      // Avoids intermittent ERR_NO_BUFFER_SPACE failures on Windows (https://crbug.com/572515601).
++      "TcpPortRandomizationWin",
+       // Prevents downloading optimization hints on startup.
+       "OptimizationHints",
+       // Disables forced sign-in in Edge.
+diff --git a/lib/server/electron/loader.js b/lib/server/electron/loader.js
+index 68b3565cbc6610339c47c1034c11747b77a71126..75895b866a919f030fc5e8e0f1c08a6efb964454 100644
+--- a/lib/server/electron/loader.js
++++ b/lib/server/electron/loader.js
+@@ -28,6 +28,8 @@ var disabledFeatures = [
+   "Translate",
+   // See https://issues.chromium.org/u/1/issues/435410220
+   "AutoDeElevate",
++  // Avoids intermittent ERR_NO_BUFFER_SPACE failures on Windows (https://crbug.com/572515601).
++  "TcpPortRandomizationWin",
+   // Prevents downloading optimization hints on startup.
+   "OptimizationHints",
+   // Disables forced sign-in in Edge.

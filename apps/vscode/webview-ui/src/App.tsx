@@ -1,4 +1,3 @@
-// node/vscode_extension/webview-ui/src/App.tsx
 import { useEffect, useState, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Header } from "./components/Header";
@@ -8,6 +7,7 @@ import { MCPServersModal } from "./components/MCPServersModal";
 import { WorkDirModal } from "./components/WorkDirModal";
 import { ConfigErrorScreen } from "./components/ConfigErrorScreen";
 import { LoginScreen } from "./components/LoginScreen";
+import { BusinessMembershipRevokedDialog } from "./components/BusinessMembershipRevokedDialog";
 import { Toaster, toast } from "./components/ui/sonner";
 import { useChatStore, useSettingsStore } from "./stores";
 import { bridge, Events } from "./services";
@@ -23,7 +23,6 @@ function MainContent({ onAuthAction }: { onAuthAction: () => void }) {
 
   useEffect(() => {
     return bridge.on(Events.StreamEvent, (event: UIStreamEvent) => {
-      // 只有当前已有 session 时才过滤，确保 session_start 能正常处理
       if (sessionId && "_sessionId" in event && event._sessionId && event._sessionId !== sessionId) {
         console.log("Ignored stream event from another session:", event._sessionId);
         return;
@@ -109,18 +108,17 @@ export default function App() {
 
   const resolution = resolveAppView({ status, modelsCount, skippedLogin, showLogin });
 
-  // 登录界面：未登录且未跳过，或用户从其他界面主动选择登录
   if (resolution.view === "login") {
     return (
       <div className="flex flex-col h-screen text-foreground overflow-hidden">
         <Header />
         <LoginScreen onLoginSuccess={handleLoginSuccess} onSkip={handleSkip} />
+        <BusinessMembershipRevokedDialog onConfirm={handleShowLogin} />
         <Toaster position="top-center" />
       </div>
     );
   }
 
-  // 错误与设置状态界面；no-models 必须保留回到登录界面的入口
   if (resolution.view === "status") {
     return (
       <div className="flex flex-col h-screen text-foreground overflow-hidden">
@@ -131,16 +129,17 @@ export default function App() {
           onRefresh={refresh}
           onBackToLogin={resolution.canGoToLogin ? handleShowLogin : undefined}
         />
+        <BusinessMembershipRevokedDialog onConfirm={handleShowLogin} />
         <Toaster position="top-center" />
       </div>
     );
   }
 
-  // 正常状态
   return (
     <div className="flex flex-col h-screen text-foreground overflow-hidden">
       <Header />
       <MainContent onAuthAction={handleAuthAction} />
+      <BusinessMembershipRevokedDialog onConfirm={handleShowLogin} />
       <Toaster position="top-center" />
     </div>
   );

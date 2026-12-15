@@ -1,11 +1,7 @@
-/**
- * `sessionSkillCatalog` — the session-merged skill catalog. Mirrors
- * `agent-core-v2/features/skill/session/skillCatalog.ts` (the thin
- * `list()` method; the `catalog` / `ready` properties and the sink interface
- * are not wire methods). `SkillSummary` mirrors
- * `agent-core-v2/features/skill/catalog/types.ts`.
- */
-
+import type {
+  Camelize,
+  SkillDescriptor as KapSkillDescriptor,
+} from '@moonshot-ai/kap-server/contract';
 import { z } from 'zod';
 
 import type { ServiceContract } from '../types.js';
@@ -20,7 +16,7 @@ export const skillSummarySchema = z.object({
   disableModelInvocation: z.boolean().optional(),
   isSubSkill: z.boolean().optional(),
   scopes: z.array(z.enum(['tui', 'web'])).optional(),
-});
+}) satisfies z.ZodType<Camelize<KapSkillDescriptor>>;
 
 export const sessionSkillCatalogContract = {
   list: { input: z.tuple([]), output: z.array(skillSummarySchema) },
