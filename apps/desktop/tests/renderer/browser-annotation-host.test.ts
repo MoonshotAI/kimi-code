@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ref } from 'vue';
 import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import type { BrowserReferenceComposerTarget } from '@moonshot-ai/app-components';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
@@ -39,8 +40,14 @@ describe('browser annotation pill editing and locating', () => {
     const editorHost = host();
     const anchor = { x: 80, y: 660, width: 140, height: 24 };
     const withScreenshot = { ...capture, screenshot: { attachmentId: 'shot', crop: { x: 0, y: 0, width: 800, height: 600 }, pixelWidth: 800, pixelHeight: 600 } };
-    const editing = editorHost.edit(reference, withScreenshot, undefined, false, undefined, anchor);
-    expect(dialogs.show).toHaveBeenCalledWith(expect.objectContaining({
+    const reactiveCapture = ref<BrowserCapture[]>([withScreenshot]).value[0]!;
+    const editing = editorHost.edit(reference, reactiveCapture, undefined, false, undefined, anchor);
+    const shown = dialogs.show.mock.lastCall?.[0];
+    expect(() => structuredClone(shown)).not.toThrow();
+    expect(structuredClone(shown)).toEqual(shown);
+    expect(shown).toEqual(expect.objectContaining({
+      title: withScreenshot.label,
+      annotation: expect.objectContaining({ capture: withScreenshot }),
       placementSource: 'anchor',
       anchor,
       input: expect.objectContaining({ value: 'Original comment' }),

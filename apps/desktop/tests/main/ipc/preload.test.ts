@@ -1,5 +1,6 @@
 import { BROWSER_DEVICE_PROFILES } from '../../../src/shared/browser-device';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { isProxy, reactive } from 'vue';
 
 const expose = vi.fn();
 const send = vi.fn();
@@ -876,8 +877,11 @@ describe('kimiDesktop preload bridge', () => {
       variant: 'danger',
       viewport: { width: 1200, height: 800 },
     };
-    exposed.browserOverlayOpenDialog(request);
+    exposed.browserOverlayOpenDialog(reactive(request));
     expect(send).toHaveBeenCalledWith('kimi:browser-overlay-dialog-open', request);
+    expect(isProxy(send.mock.lastCall?.[1])).toBe(false);
+    expect(isProxy(send.mock.lastCall?.[1].checkbox)).toBe(false);
+    expect(() => structuredClone(send.mock.lastCall?.[1])).not.toThrow();
     exposed.browserOverlayOpenDialog({ ...request, action: 'bad' });
     exposed.browserOverlayOpenDialog({ ...request, checkbox: { label: 'Include screenshot', checked: 'false' } });
     exposed.browserOverlayCloseDialog('global-confirm');

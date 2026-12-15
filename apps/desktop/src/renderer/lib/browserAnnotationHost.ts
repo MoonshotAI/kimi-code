@@ -50,6 +50,9 @@ export function createBrowserAnnotationHost(options: {
 
   function dialog(capture: BrowserCapture, comment: string, existing: boolean, readOnly = false, screenshotState?: BrowserReferenceScreenshotState, includeScreenshot = true, anchor?: BrowserOverlayAnchor, placementSource: 'page' | 'anchor' = 'page'): Promise<BrowserReferenceEditResult | null> {
     cancelDialog?.();
+    const plainCapture = parseBrowserCapture(capture);
+    if (plainCapture === null) return Promise.resolve(null);
+    capture = plainCapture;
     return new Promise((resolve) => {
       let settled = false;
       const releaseSurface = registerExternalMenuSurface();
