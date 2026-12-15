@@ -13,6 +13,7 @@ import {
   IFileSystemStorageService,
   StorageError,
   StorageErrors,
+  toStorageLockError,
 } from '#/persistence/interface/storage';
 import { watch } from '#human/utils/watch';
 import { parseClientKind, parseVisibility } from '#/app/clientKind/clientKind';
@@ -32,8 +33,12 @@ const PROJECT_CATALOG_SCOPE = '';
 const LEGACY_WORKSPACES_KEY = 'workspaces.json';
 const PROJECTS_KEY = 'projects.json';
 const PROJECTS_LOCK_KEY = '.projects-write-lock';
+const PROJECTS_LOCK_RETRIES = 120;
+const PROJECTS_LOCK_STALE_MS = 5_000;
+const MAX_UPDATE_ATTEMPTS = 16;
 const WATCH_DEBOUNCE_MS = 150;
 const textDecoder = new TextDecoder();
+const inProcessLockTails = new Map<string, Promise<void>>();
 
 interface LegacySnapshot {
   readonly bytes: Uint8Array;
@@ -90,47 +95,26 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
   async update(mutator: ProjectCatalogMutator): Promise<void> {
     await this.ensureMigrated();
     await this.watchReady.catch(() => undefined);
-    await this.withLock(async () => {
-      const { file, catalog } = await this.readProjectsState();
-      const next = await mutator(catalog);
-      if (next === catalog) return;
-      const record: Record<string, PersistedProjectEntry> = {};
-      for (const ws of next.workspaces) {
-        const rawEntry = file.projects[ws.id];
-        const merged: Record<string, unknown> =
-          typeof rawEntry === 'object' && rawEntry !== null ? { ...rawEntry } : {};
-        if (ws.additionalDirs.length > 0) {
-          merged['additional_dirs'] = [...ws.additionalDirs];
-        } else {
-          delete merged['additional_dirs'];
-        }
-        merged['root'] = ws.root;
-        merged['name'] = ws.name;
-        merged['kind'] = ws.kind;
-        merged['created_at'] = new Date(ws.createdAt).toISOString();
-        merged['last_opened_at'] = new Date(ws.lastOpenedAt).toISOString();
-        if (ws.clientKind !== undefined) {
-          merged['client_kind'] = ws.clientKind;
-        } else {
-          delete merged['client_kind'];
-        }
-        if (ws.visibility !== undefined) {
-          merged['visibility'] = [...ws.visibility];
-        } else {
-          delete merged['visibility'];
-        }
-        record[ws.id] = merged as unknown as PersistedProjectEntry;
+    await this.runSerialized(async () => {
+      for (let attempt = 0; attempt < MAX_UPDATE_ATTEMPTS; attempt += 1) {
+        const snapshot = await this.readVersionedProjectsState();
+        const next = await mutator(snapshot.catalog);
+        if (next === snapshot.catalog) return;
+        const committed = await this.withFileLock('update', async () => {
+          if (snapshot.version !== (await this.catalogVersion())) return false;
+          const nextFile = buildProjectsFile(snapshot.file, next);
+          this.catalogCache = undefined;
+          await this.docs.set(PROJECT_CATALOG_SCOPE, PROJECTS_KEY, nextFile);
+          this.changeEmitter.fire();
+          return true;
+        });
+        if (committed) return;
       }
-      const nextFile: PersistedProjectsFile = {
-        ...file,
-        schema_version: PROJECTS_SCHEMA_VERSION,
-        projects: record,
-        deleted_project_ids: [...next.deletedIds],
-        idempotency_keys: { ...(next.idempotencyKeys ?? file.idempotency_keys) },
-      };
-      this.catalogCache = undefined;
-      await this.docs.set(PROJECT_CATALOG_SCOPE, PROJECTS_KEY, nextFile);
-      this.changeEmitter.fire();
+      throw new StorageError(
+        StorageErrors.codes.STORAGE_LOCKED,
+        `${PROJECTS_KEY} changed concurrently after ${MAX_UPDATE_ATTEMPTS} attempts`,
+        { details: { op: 'update', key: PROJECTS_KEY, attempts: MAX_UPDATE_ATTEMPTS } },
+      );
     });
   }
 
@@ -143,31 +127,33 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
   }
 
   private async migrate(): Promise<void> {
-    await this.withLock(async () => {
-      const existingSize = await this.storage.size(PROJECT_CATALOG_SCOPE, PROJECTS_KEY);
-      if (existingSize !== undefined) return;
-      const snapshot = await this.readLegacySnapshot();
-      if (snapshot === undefined) {
-        await this.docs.set(PROJECT_CATALOG_SCOPE, PROJECTS_KEY, {
-          schema_version: PROJECTS_SCHEMA_VERSION,
-          projects: {},
-          deleted_project_ids: [],
-          idempotency_keys: {},
+    if ((await this.storage.size(PROJECT_CATALOG_SCOPE, PROJECTS_KEY)) !== undefined) return;
+    const snapshot = await this.readLegacySnapshot();
+    await this.runSerialized(() =>
+      this.withFileLock('migrate', async () => {
+        if ((await this.storage.size(PROJECT_CATALOG_SCOPE, PROJECTS_KEY)) !== undefined) return;
+        if (snapshot === undefined) {
+          await this.docs.set(PROJECT_CATALOG_SCOPE, PROJECTS_KEY, {
+            schema_version: PROJECTS_SCHEMA_VERSION,
+            projects: {},
+            deleted_project_ids: [],
+            idempotency_keys: {},
+          });
+          return;
+        }
+        const backupKey = `${LEGACY_WORKSPACES_KEY}.pre-projects-migration-${new Date()
+          .toISOString()
+          .replaceAll(':', '-')}.bak`;
+        await this.storage.write(PROJECT_CATALOG_SCOPE, backupKey, snapshot.bytes, {
+          atomic: true,
         });
-        return;
-      }
-      const backupKey = `${LEGACY_WORKSPACES_KEY}.pre-projects-migration-${new Date()
-        .toISOString()
-        .replaceAll(':', '-')}.bak`;
-      await this.storage.write(PROJECT_CATALOG_SCOPE, backupKey, snapshot.bytes, {
-        atomic: true,
-      });
-      await this.docs.set(
-        PROJECT_CATALOG_SCOPE,
-        PROJECTS_KEY,
-        migrateLegacyDocument(snapshot.file, snapshot.hash),
-      );
-    });
+        await this.docs.set(
+          PROJECT_CATALOG_SCOPE,
+          PROJECTS_KEY,
+          migrateLegacyDocument(snapshot.file, snapshot.hash),
+        );
+      }),
+    );
   }
 
   private async readLegacySnapshot(): Promise<LegacySnapshot | undefined> {
@@ -213,6 +199,24 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
     return parseProjectsDocument(raw);
   }
 
+  private async readVersionedProjectsState(): Promise<{
+    readonly version: string;
+    readonly file: PersistedProjectsFile;
+    readonly catalog: ProjectCatalog;
+  }> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const before = await this.catalogVersion();
+      const state = await this.readProjectsState();
+      const after = await this.catalogVersion();
+      if (after !== undefined && before === after) return { version: after, ...state };
+    }
+    throw new StorageError(
+      StorageErrors.codes.STORAGE_IO_FAILED,
+      `${PROJECTS_KEY} changed repeatedly while reading`,
+      { details: { op: 'read', key: PROJECTS_KEY } },
+    );
+  }
+
   private async catalogVersion(): Promise<string | undefined> {
     const path = this.storage.pathFor(PROJECT_CATALOG_SCOPE, PROJECTS_KEY);
     if (path === undefined) return undefined;
@@ -224,24 +228,109 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
     }
   }
 
-  private async withLock<T>(operation: () => Promise<T>): Promise<T> {
+  private lockTarget(): { readonly path: string; readonly key: string } {
+    const path = normalize(
+      this.storage.pathFor(PROJECT_CATALOG_SCOPE, PROJECTS_LOCK_KEY) ??
+        join(this.bootstrap.homeDir, PROJECTS_LOCK_KEY),
+    );
+    return { path, key: process.platform === 'win32' ? path.toLowerCase() : path };
+  }
+
+  private async runSerialized<T>(operation: () => Promise<T>): Promise<T> {
+    const { key } = this.lockTarget();
+    const prior = inProcessLockTails.get(key) ?? Promise.resolve();
+    const next = prior.then(operation, operation);
+    const tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    inProcessLockTails.set(key, tail);
+    try {
+      return await next;
+    } finally {
+      if (inProcessLockTails.get(key) === tail) inProcessLockTails.delete(key);
+    }
+  }
+
+  private withFileLock<T>(op: string, operation: () => Promise<T>): Promise<T> {
+    return this.acquireAndRun(op, this.lockTarget().path, operation);
+  }
+
+  private async acquireAndRun<T>(
+    op: string,
+    target: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
     await this.storage.append(PROJECT_CATALOG_SCOPE, PROJECTS_LOCK_KEY, new Uint8Array(), {
       durable: false,
     });
-    const target =
-      this.storage.pathFor(PROJECT_CATALOG_SCOPE, PROJECTS_LOCK_KEY) ??
-      join(this.bootstrap.homeDir, PROJECTS_LOCK_KEY);
-    const release = await lockfile.lock(target, {
-      retries: { retries: 120, factor: 1, minTimeout: 50, maxTimeout: 200 },
-      stale: 5_000,
-      realpath: false,
-    });
+    const startedAt = Date.now();
+    let release: () => Promise<void>;
+    try {
+      release = await lockfile.lock(target, {
+        retries: {
+          retries: PROJECTS_LOCK_RETRIES,
+          factor: 1,
+          minTimeout: 50,
+          maxTimeout: 200,
+        },
+        stale: PROJECTS_LOCK_STALE_MS,
+        realpath: false,
+      });
+    } catch (error) {
+      throw toStorageLockError(error, {
+        op,
+        path: target,
+        waitedMs: Date.now() - startedAt,
+        retries: PROJECTS_LOCK_RETRIES,
+      });
+    }
     try {
       return await operation();
     } finally {
       await release();
     }
   }
+}
+
+function buildProjectsFile(
+  file: PersistedProjectsFile,
+  next: ProjectCatalog,
+): PersistedProjectsFile {
+  const record: Record<string, PersistedProjectEntry> = {};
+  for (const ws of next.workspaces) {
+    const rawEntry = file.projects[ws.id];
+    const merged: Record<string, unknown> =
+      typeof rawEntry === 'object' && rawEntry !== null ? { ...rawEntry } : {};
+    if (ws.additionalDirs.length > 0) {
+      merged['additional_dirs'] = [...ws.additionalDirs];
+    } else {
+      delete merged['additional_dirs'];
+    }
+    merged['root'] = ws.root;
+    merged['name'] = ws.name;
+    merged['kind'] = ws.kind;
+    merged['created_at'] = new Date(ws.createdAt).toISOString();
+    merged['last_opened_at'] = new Date(ws.lastOpenedAt).toISOString();
+    if (ws.clientKind !== undefined) {
+      merged['client_kind'] = ws.clientKind;
+    } else {
+      delete merged['client_kind'];
+    }
+    if (ws.visibility !== undefined) {
+      merged['visibility'] = [...ws.visibility];
+    } else {
+      delete merged['visibility'];
+    }
+    record[ws.id] = merged as unknown as PersistedProjectEntry;
+  }
+  return {
+    ...file,
+    schema_version: PROJECTS_SCHEMA_VERSION,
+    projects: record,
+    deleted_project_ids: [...next.deletedIds],
+    idempotency_keys: { ...(next.idempotencyKeys ?? file.idempotency_keys) },
+  };
 }
 
 function parseProjectsDocument(value: unknown): {

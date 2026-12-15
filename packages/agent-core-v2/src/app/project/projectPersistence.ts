@@ -43,6 +43,11 @@ export interface ProjectCatalog {
   readonly idempotencyKeys?: Readonly<Record<string, string>>;
 }
 
+/**
+ * Computes the next catalog from a snapshot. Implementations may re-invoke the
+ * mutator on a newer snapshot when a concurrent writer commits first, so the
+ * mutator must not publish events or perform external writes.
+ */
 export type ProjectCatalogMutator = (
   current: ProjectCatalog,
 ) => ProjectCatalog | Promise<ProjectCatalog>;
