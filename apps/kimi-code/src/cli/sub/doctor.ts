@@ -228,6 +228,10 @@ function resolveInputPath(input: string, cwd: string): string {
   return isAbsolute(input) ? input : resolve(cwd, input);
 }
 
+function displayPath(path: string): string {
+  return path.replaceAll('\\', '/');
+}
+
 function formatSuccess(results: readonly CheckResult[]): string {
   return [
     'Kimi doctor',
@@ -251,7 +255,7 @@ function formatFailure(results: readonly CheckResult[], issueCount: number): str
 function formatResults(results: readonly CheckResult[]): string[] {
   const lines: string[] = [];
   for (const result of results) {
-    lines.push(`${result.status} ${result.label.padEnd(12)} ${result.path}`);
+    lines.push(`${result.status} ${result.label.padEnd(12)} ${displayPath(result.path)}`);
     if (result.message !== undefined) {
       for (const line of result.message.split('\n')) {
         lines.push(`  ${line}`);
