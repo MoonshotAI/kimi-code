@@ -53,7 +53,7 @@ export function submitPromptTurn(
   };
 }
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { BeforeToolExecuteEvent, ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
+import type { ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
 import { OrderedHookSlot, createHooks } from '#/hooks';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { IWireService } from '#/wire/wire';
@@ -349,7 +349,9 @@ export function stubToolExecutor(): IAgentToolExecutorService {
     _serviceBrand: undefined,
     executor: new ToolExecutor([]),
     registerHook: () => toDisposable(() => {}),
-    registerLegacyStarting: () => toDisposable(() => {}),
+    registerArgumentRewriter: () => toDisposable(() => {}),
+    registerPermitting: () => toDisposable(() => {}),
+    registerResultSettler: () => toDisposable(() => {}),
     handlers: () => [],
     handler: () => undefined,
     handlerForCall: () => undefined,

@@ -2,6 +2,7 @@ import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecuto
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import type { ToolResult } from '#/tool/toolContract';
+import { splitSettledToolContent } from '#/agent/toolExecutor/legacyHooks';
 import { isToolDetachAck, legacyToolDurationMs } from '#/tool/executor';
 
 export interface LegacyExecutionResult {
@@ -43,18 +44,22 @@ export async function executeLegacyTool(
       const final = await handler.wait();
       const snapshot = handler.snapshot();
       const prepared = snapshot.prepared;
-      const legacy = prepared?.kind === 'execute' || prepared?.kind === 'synthetic'
-        ? prepared.result
-        : undefined;
+      const { output, note } = splitSettledToolContent(final, prepared?.note);
+      const openFields = prepared?.hasResult === true
+        ? {
+            ...(prepared.spill === undefined ? {} : { spill: prepared.spill }),
+            ...(prepared.spillExempt === undefined ? {} : { spillExempt: prepared.spillExempt }),
+            ...(prepared.truncated === undefined ? {} : { truncated: prepared.truncated }),
+          }
+        : {};
       const content = (value: typeof final.content) => value.every((part) => part.type === 'text')
         ? value.map((part) => part.type === 'text' ? part.text : '').join('')
         : value;
       const result: ToolResult = {
-        ...legacy,
-        output: final.outcome.type !== 'success'
-          ? content(final.content)
-          : (legacy?.output ?? content(final.content)),
-        isError: final.outcome.type === 'success' ? legacy?.isError : true,
+        ...openFields,
+        ...(note === undefined ? {} : { note }),
+        output: final.outcome.type !== 'success' ? content(final.content) : output,
+        isError: final.outcome.type === 'success' ? prepared?.isError : true,
         description: prepared?.kind === 'execute' ? prepared.description : undefined,
         display: prepared?.kind === 'execute' ? prepared.display : undefined,
         approvalRule: prepared?.kind === 'execute' ? prepared.approvalRule : undefined,

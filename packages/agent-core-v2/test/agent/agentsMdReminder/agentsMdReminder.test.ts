@@ -33,7 +33,12 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolExecution } from '#/agent/toolExecutor/legacyHooks';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { memoryOutputStore } from '#/tool/executor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -140,6 +145,10 @@ function createHarness(
           write: async () => {},
         });
         reg.define(IAgentToolResultTruncationService, ToolResultTruncationService);
+        reg.definePartialInstance(IAgentToolSelectService, {});
+        reg.definePartialInstance(IAgentExternalHooksService, {});
+        if (options.withDedupe !== true) reg.definePartialInstance(IAgentToolDedupeService, {});
+        reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);
       } else {
         reg.defineInstance(IAgentToolExecutorService, events.executor);
       }
@@ -258,6 +267,7 @@ function createHarness(
     strict: true,
   });
   const reminder = ix.get(IAgentAgentsMdReminderService);
+  if (options.withRealExecutor === true) ix.get(IAgentToolResultPipelineService);
   const dispatcher = ix.get(IEventDispatcher) as IEventDispatcher & { runAfterRestore(): Promise<void> };
   const step = (): Promise<void> => runWillBeginStepHooks(loop);
   return {
@@ -319,7 +329,7 @@ function testAccesses(name: string, args: unknown): ToolAccessesType | undefined
 }
 
 async function fire(h: Harness, ctx: ToolDidExecuteContext): Promise<ExecutableToolResult> {
-  await h.events.didExecuteSlot.run(ctx);
+  h.events.fireDidExecute(ctx);
   await h.step();
   return ctx.result;
 }
@@ -962,13 +972,14 @@ describe('agentsMdReminder probing boundaries', () => {
     const subDir = join(workDir, 'packages', 'kap-server');
     await writeAgentsMd(subDir);
 
-    const [first, second] = await Promise.all([
-      fire(h, didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' })),
-      fire(h, didCtx('Read', { path: join(subDir, 'b.ts') }, { id: 'call-b' })),
-    ]);
+    const first = didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' });
+    const second = didCtx('Read', { path: join(subDir, 'b.ts') }, { id: 'call-b' });
+    h.events.fireDidExecute(first);
+    h.events.fireDidExecute(second);
+    await h.step();
 
-    expect(outputText(first)).toBe('original result');
-    expect(outputText(second)).toBe('original result');
+    expect(outputText(first.result)).toBe('original result');
+    expect(outputText(second.result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(1);
   });
 
@@ -978,10 +989,10 @@ describe('agentsMdReminder probing boundaries', () => {
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
 
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' }),
     );
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'b.ts') }, { id: 'call-b' }),
     );
     await h.step();
@@ -997,10 +1008,10 @@ describe('agentsMdReminder probing boundaries', () => {
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
 
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' }),
     );
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: subAgentsMd }, { id: 'call-b' }),
     );
     await h.step();
@@ -1014,10 +1025,10 @@ describe('agentsMdReminder probing boundaries', () => {
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
 
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: subAgentsMd }, { id: 'call-read' }),
     );
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-access' }),
     );
     await h.step();
@@ -1035,9 +1046,10 @@ describe('agentsMdReminder probing boundaries', () => {
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
 
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' }),
     );
+    await h.reminder.settled();
     h.instructionsChange.fire([{ path: subAgentsMd, action: 'deleted', kind: 'file' }]);
     await h.step();
 
@@ -1283,8 +1295,8 @@ describe('agentsMdReminder round-2 hardening', () => {
       }
     }
     h.ix.get(IAgentToolRegistryService).register(new ReadTool());
-    h.ix.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
-      event.veto({ output: 'permission denied', isError: true });
+    h.ix.get(IAgentToolExecutorService).registerHook({
+      starting: (context) => rejectToolExecution(context, { output: 'permission denied', isError: true }),
     });
 
     const results = await executeLegacyTool(h.ix.get(IAgentToolExecutorService), [

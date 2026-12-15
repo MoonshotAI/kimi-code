@@ -361,9 +361,7 @@ describe('IExternalHooksRunnerService integration', () => {
       const gates: Array<() => void> = [];
       let blockReload = false;
       let hooks: HookDef[] = [];
-      type ValidatingHook = NonNullable<
-        Parameters<IAgentToolExecutorService['registerHook']>[0]['validating']
-      >;
+      type ValidatingHook = Parameters<IAgentToolExecutorService['registerArgumentRewriter']>[0];
       let validating: ValidatingHook | undefined;
       const toolExecutor = stubToolExecutor();
 
@@ -395,8 +393,8 @@ describe('IExternalHooksRunnerService integration', () => {
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, {
             ...toolExecutor,
-            registerHook: (hook: Parameters<IAgentToolExecutorService['registerHook']>[0]) => {
-              validating = hook.validating;
+            registerArgumentRewriter: (hook: ValidatingHook) => {
+              validating = hook;
               return { dispose: () => {} };
             },
           });

@@ -383,13 +383,9 @@ describe('AgentLifecycleService', () => {
         return { dispose: () => {} };
       },
       onWillExecuteTool: () => ({ dispose: () => {} }),
-      registerLegacyStarting: () => {
+      registerHook: (hook: { observe?: unknown }) => {
         beforeExecuteListeners += 1;
-        return { dispose: () => {} };
-      },
-      registerHook: (hook: { afterExecute?: unknown }) => {
-        beforeExecuteListeners += 1;
-        if (hook.afterExecute !== undefined) didExecuteHookIds.push('toolDedupe');
+        if (hook.observe !== undefined) didExecuteHookIds.push('toolDedupe');
         return { dispose: () => {} };
       },
       handlers: () => [{ snapshot: () => ({ status: 'success' }), stop: stopAllOnExit }],

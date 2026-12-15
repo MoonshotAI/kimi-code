@@ -11,7 +11,6 @@ import type {
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { legacyDidExecuteContext, legacyResultToToolResult } from '#/agent/toolExecutor/legacyHooks';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -189,20 +188,6 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
           event.context.trace,
         );
       },
-      afterExecute: async (context) => {
-        const legacy = legacyDidExecuteContext(context);
-        legacy.result = await this.finalizeResult(
-          legacy.toolCall.id,
-          legacy.toolCall.name,
-          legacy.args,
-          legacy.result,
-          legacy.trace,
-        );
-        if (context.prepared?.kind === 'execute' || context.prepared?.kind === 'synthetic') {
-          context.prepared.result = legacy.result;
-        }
-        return legacyResultToToolResult(context, legacy.result);
-      },
     });
   }
 
@@ -371,7 +356,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.telemetry.track2('tool_call_dedup_detected', properties);
   }
 
-  private async finalizeResult(
+  async settleResult(
     toolCallId: string,
     toolName: string,
     args: unknown,

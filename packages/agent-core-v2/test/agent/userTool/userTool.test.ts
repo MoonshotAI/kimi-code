@@ -6,6 +6,7 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentUserToolService, type UserToolRegistration } from '#/agent/userTool/userTool';
@@ -75,6 +76,7 @@ let agentState: IAgentStateService;
 let registry: IAgentToolRegistryService;
 let profile: IAgentLoopService & ProfileStub;
 let svc: IAgentUserToolService;
+let builtinSupported: (name: string) => boolean;
 
 beforeEach(() => {
   disposables = new DisposableStore();
@@ -85,7 +87,11 @@ beforeEach(() => {
   ix.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
   profile = createProfileStub();
   ix.stub(IAgentLoopService, profile);
-  
+  builtinSupported = () => true;
+  ix.stub(IAgentToolPolicyService, {
+    isToolSupported: (name: string) => builtinSupported(name),
+  } as unknown as IAgentToolPolicyService);
+
   ix.set(IAgentUserToolService, new SyncDescriptor(AgentUserToolService));
   log = ix.get(IAppendLogStore);
   registerTestAgentWire(ix, testWireScope(SCOPE, KEY), { log });
@@ -187,6 +193,7 @@ describe('AgentUserToolService (wire-backed)', () => {
     ixChild.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     const childProfile = createProfileStub();
     ixChild.stub(IAgentLoopService, childProfile);
+    ixChild.stub(IAgentToolPolicyService, { isToolSupported: () => true } as unknown as IAgentToolPolicyService);
     ixChild.set(IAgentUserToolService, new SyncDescriptor(AgentUserToolService));
 
     registerTestAgentWire(ixChild, testWireScope(SCOPE, 'user-tool-child'), {
@@ -231,6 +238,7 @@ describe('AgentUserToolService (wire-backed)', () => {
     ixChild.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     const childProfile = createProfileStub([]);
     ixChild.stub(IAgentLoopService, childProfile);
+    ixChild.stub(IAgentToolPolicyService, { isToolSupported: () => true } as unknown as IAgentToolPolicyService);
     ixChild.set(IAgentUserToolService, new SyncDescriptor(AgentUserToolService));
     registerTestAgentWire(ixChild, testWireScope(SCOPE, 'inactive-user-tool-child'), {
       log: ixChild.get(IAppendLogStore),
@@ -265,6 +273,31 @@ describe('AgentUserToolService (wire-backed)', () => {
     expect(registry.unregister(toolA.name)).toBe(false);
   });
 
+  it('overrides an unsupported builtin registration while rejecting a supported builtin', () => {
+    const makeBuiltin = (name: string) => ({
+      name,
+      description: name,
+      parameters: { type: 'object', properties: {} },
+      resolveExecution: () => ({ approvalRule: name, execute: async () => ({ output: 'builtin' }) }),
+    });
+    registry.register(makeBuiltin('UnavailableBuiltin'), { source: 'builtin' });
+    registry.register(makeBuiltin('AvailableBuiltin'), { source: 'builtin' });
+    builtinSupported = (name) => name !== 'UnavailableBuiltin';
+
+    svc.register({
+      name: 'UnavailableBuiltin',
+      description: 'User-provided replacement.',
+      parameters: { type: 'object', properties: {} },
+    });
+
+    expect(registry.listReferences()).toContainEqual({ name: 'UnavailableBuiltin', source: 'user' });
+    expect(() => svc.register({
+      name: 'AvailableBuiltin',
+      description: 'Duplicate of an available builtin.',
+      parameters: { type: 'object', properties: {} },
+    })).toThrow('Tool "AvailableBuiltin" is already registered; unregister it before registering again');
+  });
+
   it('execute parks under a minted interaction id and keeps the provider toolCallId on the payload', async () => {
     const ixExec = disposables.add(new TestInstantiationService());
     ixExec.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -272,6 +305,7 @@ describe('AgentUserToolService (wire-backed)', () => {
     ixExec.set(IAgentStateService, new AgentStateService());
     ixExec.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     ixExec.stub(IAgentLoopService, createProfileStub());
+    ixExec.stub(IAgentToolPolicyService, { isToolSupported: () => true } as unknown as IAgentToolPolicyService);
     ixExec.stub(ISessionContext, { sessionId: EXEC_SESSION_ID });
     ixExec.set(IAgentUserToolService, new SyncDescriptor(AgentUserToolService));
     registerTestAgentWire(ixExec, testWireScope(SCOPE, 'user-tool-exec'), {
@@ -347,6 +381,7 @@ describe('AgentUserToolService (wire-backed)', () => {
     ix2.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     const profile2 = createProfileStub();
     ix2.stub(IAgentLoopService, profile2);
+    ix2.stub(IAgentToolPolicyService, { isToolSupported: () => true } as unknown as IAgentToolPolicyService);
     ix2.set(IAgentUserToolService, new SyncDescriptor(AgentUserToolService));
 
     registerTestAgentWire(ix2, testWireScope(SCOPE, 'user-tool-replay'), {

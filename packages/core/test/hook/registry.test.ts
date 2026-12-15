@@ -382,10 +382,10 @@ describe('read-only hook point contracts', () => {
     const invalidPermit: ToolPermitHook = () =>
       // @ts-expect-error permitting implementers only reject or allow, never rewrite args
       ({ args: { rewritten: true } });
-    const invalidSkip: ToolPermitHook = () =>
-      // @ts-expect-error permitting implementers cannot skip permitting
-      ({ skipPermitting: true });
+    const invalidFinal: ToolPermitHook = () =>
+      // @ts-expect-error permitting implementers cannot return authorization bypass decisions
+      ({ final: true });
     void invalidPermit;
-    void invalidSkip;
+    void invalidFinal;
   });
 });

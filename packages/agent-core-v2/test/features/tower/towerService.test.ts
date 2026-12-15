@@ -27,10 +27,8 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+import type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
+import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { STATE_FILE, TowerStore, type TowerState } from '#/features/tower/protocol/index';
 import { TowerCompleteOp, TowerReviewOp, TowerSendOp } from '#/features/tower/sandbox/ops/messaging';
 import {
@@ -82,7 +80,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ToolAccesses } from '#/tool/toolContract';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
-import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
+import { stubToolExecutorEvents, vetoOf, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { executeTool } from '../../tools/fixtures/execute-tool';
 import { stubFlag } from '../../app/flag/stubs';
 import { stubLog } from '../../_base/log/stubs';
@@ -206,6 +204,9 @@ describe('AgentTowerService', () => {
     ix.set(IEventBus, new SyncDescriptor(EventBusService));
     executorEvents = stubToolExecutorEvents();
     permissionGateRan = false;
+    disposables.add(executorEvents.executor.registerPermitting(() => {
+      permissionGateRan = true;
+    }));
     ix.stub(IAgentToolExecutorService, executorEvents.executor);
     formatDenyMessage = vi.fn((message: string) => message);
     ix.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -292,12 +293,7 @@ describe('AgentTowerService', () => {
 
   async function fire(
     ctx: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
-    disposables.add(
-      executorEvents.executor.registerLegacyStarting(() => {
-        permissionGateRan = true;
-      }),
-    );
+  ): Promise<ToolAuthorizationDecision | undefined> {
     return executorEvents.fireBeforeExecute(ctx);
   }
 
@@ -1126,7 +1122,8 @@ describe('AgentTowerService', () => {
     const decision = await fire(hookContext([toolCall('TodoList', 'call_todo')]));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('TodoList is not available while tower mode is active'),
         isError: true,
       },
@@ -1152,14 +1149,15 @@ describe('AgentTowerService', () => {
     const decision = await fire(hookContext([toolCall('AgentSwarm', 'call_swarm')]));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('AgentSwarm is not available while tower mode is active'),
         isError: true,
       },
     });
-    expect(decision?.veto?.output).toContain('tower.spawn');
-    expect(decision?.veto?.output).toContain('mutually exclusive');
-    expect(decision?.veto?.output).toContain('exit tower mode first');
+    expect(vetoOf(decision)?.output).toContain('tower.spawn');
+    expect(vetoOf(decision)?.output).toContain('mutually exclusive');
+    expect(vetoOf(decision)?.output).toContain('exit tower mode first');
     expect(permissionGateRan).toBe(false);
     expect(formatDenyMessage).toHaveBeenCalledTimes(1);
   });
@@ -1207,13 +1205,14 @@ describe('AgentTowerService', () => {
     const decision = await fire(goalHookContext('CreateGoal', { objective: 'x' }));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('CreateGoal is not available while tower mode is active'),
         isError: true,
       },
     });
-    expect(decision?.veto?.output).toContain('mutually exclusive');
-    expect(decision?.veto?.output).toContain('exit tower mode first');
+    expect(vetoOf(decision)?.output).toContain('mutually exclusive');
+    expect(vetoOf(decision)?.output).toContain('exit tower mode first');
     expect(permissionGateRan).toBe(false);
     expect(formatDenyMessage).toHaveBeenCalledTimes(1);
   });
@@ -1235,14 +1234,15 @@ describe('AgentTowerService', () => {
     const decision = await fire(goalHookContext('UpdateGoal', { status: 'active' }));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining(
           'Resuming a goal is not available while tower mode is active',
         ),
         isError: true,
       },
     });
-    expect(decision?.veto?.output).toContain('exit tower mode first');
+    expect(vetoOf(decision)?.output).toContain('exit tower mode first');
     expect(permissionGateRan).toBe(false);
     expect(formatDenyMessage).toHaveBeenCalledTimes(1);
   });
@@ -1267,7 +1267,8 @@ describe('AgentTowerService', () => {
     const decision = await fire(hookContext([toolCall('TowerExec', 'call_td')]));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('The tower experiment is disabled'),
         isError: true,
       },
@@ -2744,8 +2745,8 @@ describe('AgentTowerService', () => {
         writeHookContext('Edit', [`${repo}/src/gemm.cpp`, `${repo}/.tower/worktrees/wt-2/x.ts`]),
       );
 
-      expect(decision?.veto?.isError).toBe(true);
-      const output = decision?.veto?.output;
+      expect(vetoOf(decision)?.isError).toBe(true);
+      const output = vetoOf(decision)?.output;
       expect(output).toContain(`tower workers may only write inside their own worktree (${worktree})`);
       expect(output).toContain(`${repo}/src/gemm.cpp`);
       expect(output).toContain(`${repo}/.tower/worktrees/wt-2/x.ts`);
@@ -2771,8 +2772,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(writeHookContext('Write', [`${repo}/src/gemm.cpp`]));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain(
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain(
         'tower workers may only write inside their own worktree',
       );
       expect(permissionGateRan).toBe(false);
@@ -4384,8 +4385,8 @@ describe('AgentTowerService', () => {
         agentHookContext({ resume: 'agent-w1', prompt: 'keep going', description: 'resume w1' }),
       );
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('run_in_background');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('run_in_background');
       expect(permissionGateRan).toBe(false);
       expect(formatDenyMessage).toHaveBeenCalledTimes(1);
     });
@@ -4398,8 +4399,8 @@ describe('AgentTowerService', () => {
         agentHookContext({ resume: '  agent-w1\n', prompt: 'keep going', description: 'resume w1' }),
       );
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('run_in_background');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('run_in_background');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4434,9 +4435,9 @@ describe('AgentTowerService', () => {
             description: 'resume w1',
           }),
         );
-        expect(decision?.veto?.isError).toBe(true);
-        expect(decision?.veto?.output).toContain('leased by a merge/rebase');
-        expect(decision?.veto?.output).toContain('no agent was started');
+        expect(vetoOf(decision)?.isError).toBe(true);
+        expect(vetoOf(decision)?.output).toContain('leased by a merge/rebase');
+        expect(vetoOf(decision)?.output).toContain('no agent was started');
       });
 
       expect(permissionGateRan).toBe(false);
@@ -4544,9 +4545,9 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(command));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('.tower/comms');
-      expect(decision?.veto?.output).toContain('worktree');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/comms');
+      expect(vetoOf(decision)?.output).toContain('worktree');
       expect(permissionGateRan).toBe(false);
       expect(formatDenyMessage).toHaveBeenCalledTimes(1);
     });
@@ -4557,8 +4558,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext('git clean -fdx'));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('.tower/comms');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/comms');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4580,7 +4581,7 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(`git -C '${slashPathOf(repo)}' clean -fdx`, tmpdir()));
 
-      expect(decision?.veto?.isError).toBe(true);
+      expect(vetoOf(decision)?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4650,7 +4651,7 @@ describe('AgentTowerService', () => {
       ]) {
         const decision = await fire(bashHookContext(command));
 
-        expect(decision?.veto?.isError, command).toBe(true);
+        expect(vetoOf(decision)?.isError, command).toBe(true);
       }
     });
 
@@ -4659,8 +4660,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(`cd '${slashPathOf(slot)}' && git clean -fdx ../../comms`));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('.tower/comms');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/comms');
     });
 
     it.each([
@@ -4672,9 +4673,9 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(command));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('git reset --hard');
-      expect(decision?.veto?.output).toContain('worktree');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('git reset --hard');
+      expect(vetoOf(decision)?.output).toContain('worktree');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4695,7 +4696,7 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(`git -C '${slashPathOf(repo)}' reset --hard`, slot));
 
-      expect(decision?.veto?.isError).toBe(true);
+      expect(vetoOf(decision)?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4710,8 +4711,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(command));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('.tower/comms');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/comms');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4720,7 +4721,7 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(`rm -rf '${slashPathOf(repo)}'`));
 
-      expect(decision?.veto?.isError).toBe(true);
+      expect(vetoOf(decision)?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4753,7 +4754,7 @@ describe('AgentTowerService', () => {
       const vetoed = await fire(bashHookContext('cd packages && cd .. && git clean -fdx'));
 
       expect(allowed).toBeUndefined();
-      expect(vetoed?.veto?.isError).toBe(true);
+      expect(vetoOf(vetoed)?.isError).toBe(true);
     });
 
     it.each([
@@ -4766,7 +4767,7 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(command));
 
-      expect(decision?.veto?.isError).toBe(true);
+      expect(vetoOf(decision)?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4817,8 +4818,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext('git clean -fdx'));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('could not parse');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('could not parse');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4837,8 +4838,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext('git clean -fdx'));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('could not parse');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('could not parse');
     });
   });
 });

@@ -18,7 +18,7 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import type { ExecutableTool, ExecutableToolContext, ExecutableToolResult, ToolExecution, ToolResult } from '#/tool/toolContract';
-import type { ToolDidExecuteContext, ResolvedToolExecutionHookContext, BeforeExecuteDecision } from '#/agent/toolExecutor/toolHooks';
+import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
 import { IAgentToolDedupeService, type ToolDedupeResult } from '#/agent/toolDedupe/toolDedupe';
 import {
   AgentToolDedupeService,
@@ -27,6 +27,10 @@ import {
 } from '#/agent/toolDedupe/toolDedupeService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { memoryOutputStore } from '#/tool/executor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -105,11 +109,15 @@ function createHarness(
       reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
       registerToolResultTruncationServices(reg);
       reg.define(IAgentToolDedupeService, AgentToolDedupeService);
+      reg.definePartialInstance(IAgentToolSelectService, {});
+      reg.definePartialInstance(IAgentExternalHooksService, {});
+      reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);
       registerLogServices(reg);
     },
     strict: true,
   });
   ix.get(IAgentToolDedupeService);
+  ix.get(IAgentToolResultPipelineService);
   const executor = ix.get(IAgentToolExecutorService);
   const registry = ix.get(IAgentToolRegistryService);
   return { ix, loop, executor, registry, steps, bus, agent };

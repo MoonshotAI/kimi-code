@@ -8,22 +8,28 @@ import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { Error2, ErrorCodes } from '#/errors';
 import { generateHeroSlug } from '#/_base/utils/hero-slug';
+import type { ToolStartingDecision } from '@moonshot-ai/core/tool/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
+import {
+  IAgentPermissionGate,
+  type ToolAuthorizationDecision,
+} from '#/agent/permissionGate/permissionGate';
+import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { PlanModeInjection } from '#/features/plan/injection/planModeInjection';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
+import {
+  denyToolExecution,
+  IAgentToolApprovalService,
+} from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import {
-  legacyExecutionContext,
-  legacyStartingDecision,
+  rejectToolExecution,
   type LegacyDecisionContext,
 } from '#/agent/toolExecutor/legacyHooks';
-import type { ToolStartingDecision } from '#/tool/executor';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -66,6 +72,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
     @ISessionContext private readonly sessionCtx: ISessionContext,
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
+    @IAgentPermissionGate permissionGate: IAgentPermissionGate,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly agentState: IAgentStateService,
@@ -92,6 +99,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
 
     this._register(new PlanModeInjection(reminder, this, this.context, agentState));
     this._register(this.registerPlanGuard(toolExecutor));
+    this._register(permissionGate.registerAuthorization((decisionContext) => this.authorizeToolExecution(decisionContext)));
     this._register(this.context.hooks.onDidFinishStep.register('plan-rejection-stop', (context, next) => {
       for (const tool of context.tools) {
         if (tool.toolCall.name !== 'ExitPlanMode') continue;
@@ -116,56 +124,65 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   private async guardToolExecution(
     context: LegacyDecisionContext,
   ): Promise<ToolStartingDecision | void> {
-    const toolName = context.call.name;
     const plan = await this.status();
-
-    if (toolName === 'ExitPlanMode') {
-      if (plan === null) return undefined;
-      const decision = await this.review.requestApproval(legacyExecutionContext(context));
-      if (decision?.veto !== undefined || decision?.allow === true) {
-        return legacyStartingDecision(context, decision);
-      }
-      if (decision?.executionMetadata !== undefined) {
-        (context.context as { metadata?: unknown }).metadata = decision.executionMetadata;
-        return { skipPermitting: true };
-      }
-      return undefined;
-    }
-
     if (plan === null) return undefined;
+    const toolName = context.call.name;
 
     if (toolName === 'Write' || toolName === 'Edit') {
       const target = this.planFileTarget(plan.id);
-      if (target !== undefined && (await this.writesOnlyPlanFile(context, target))) {
-        return { skipPermitting: true };
-      }
-      return legacyStartingDecision(context, {
-        veto: denyToolExecution(
-          this.toolApproval.formatDenyMessage(planModeWriteDeniedMessage(plan.path)),
-        ),
-      });
+      if (target !== undefined && (await this.writesOnlyPlanFile(context, target))) return undefined;
+      return rejectToolExecution(
+        context,
+        denyToolExecution(this.toolApproval.formatDenyMessage(planModeWriteDeniedMessage(plan.path))),
+      );
     }
 
     if (toolName === 'TaskStop') {
-      return legacyStartingDecision(context, {
-        veto: denyToolExecution(
+      return rejectToolExecution(
+        context,
+        denyToolExecution(
           this.toolApproval.formatDenyMessage(
             'TaskStop is not available in plan mode. Call ExitPlanMode to exit plan mode before stopping a background task.',
           ),
         ),
-      });
+      );
     }
 
     if (toolName === 'CronCreate' || toolName === 'CronDelete') {
-      return legacyStartingDecision(context, {
-        veto: denyToolExecution(
+      return rejectToolExecution(
+        context,
+        denyToolExecution(
           this.toolApproval.formatDenyMessage(
             `${toolName} is not available in plan mode because it would mutate scheduled work that runs after plan exit. Call ExitPlanMode first.`,
           ),
         ),
-      });
+      );
     }
 
+    return undefined;
+  }
+
+  private async authorizeToolExecution(
+    context: LegacyDecisionContext,
+  ): Promise<ToolAuthorizationDecision | void> {
+    const plan = await this.status();
+    if (plan === null) return undefined;
+    const toolName = context.call.name;
+
+    if (toolName === 'ExitPlanMode') {
+      const decision = await this.review.requestApproval(toPermissionPolicyContext(context));
+      if (decision?.kind === 'deny') return decision;
+      if (decision?.executionMetadata !== undefined) {
+        return { kind: 'approve', final: true, executionMetadata: decision.executionMetadata };
+      }
+      return undefined;
+    }
+
+    if (toolName !== 'Write' && toolName !== 'Edit') return undefined;
+    const target = this.planFileTarget(plan.id);
+    if (target !== undefined && (await this.writesOnlyPlanFile(context, target))) {
+      return { kind: 'approve', final: true };
+    }
     return undefined;
   }
 

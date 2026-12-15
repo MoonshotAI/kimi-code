@@ -487,8 +487,17 @@ it('tells every agent why the built-in browser is blocked and allows other avail
 
     const approval = approver!.accessor.get(IAgentToolApprovalService);
     let vetoOutput = approval.formatApprovalRejectionMessage(NAME, { decision: 'rejected' });
-    approver!.accessor.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
-      event.veto({ output: vetoOutput, isError: true });
+    approver!.accessor.get(IAgentToolExecutorService).registerHook({
+      starting: (context) => context.call.name === NAME
+        ? {
+            reject: vetoOutput,
+            result: {
+              content: [{ type: 'text', text: vetoOutput }],
+              outcome: 'failed',
+              reason: vetoOutput,
+            },
+          }
+        : undefined,
     });
     const rejected = outputText(await call(approver!));
     expect(rejected).toContain(vetoOutput);

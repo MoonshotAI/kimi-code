@@ -3133,8 +3133,8 @@ key = "${titleOAuthRef.key}"
           const agent = lifecycle.handleOf(id)!;
           await agent.accessor.get(IAgentToolActivationService).activate();
           const offered = agent.accessor
-            .get(IAgentToolRegistryService)
-            .list()
+            .get(IAgentToolActivationService)
+            .activeToolDescriptions()
             .some((tool) => tool.name === 'NotifyUser');
           expect(offered).toBe(enabled && panel);
           if (profile === 'agent') {
@@ -3160,7 +3160,9 @@ key = "${titleOAuthRef.key}"
         expect(
           lifecycle.handleOf(fork.agentId)!.accessor.get(IAgentLoopService).getSystemPrompt(),
         ).toBe(originalPrompt);
-        const originalTools = structuredClone(main.accessor.get(IAgentToolRegistryService).list());
+        const originalTools = structuredClone(
+          main.accessor.get(IAgentToolActivationService).activeToolDescriptions(),
+        );
         for (const [index, nextEnabled] of [!enabled, enabled, !enabled].entries()) {
           await client.setConfig({ experimental: { cli: { notify_user: nextEnabled } } });
           let current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
@@ -3168,7 +3170,9 @@ key = "${titleOAuthRef.key}"
           expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(
             originalPrompt,
           );
-          expect(currentMain.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
+          expect(currentMain.accessor.get(IAgentToolActivationService).activeToolDescriptions()).toEqual(
+            originalTools,
+          );
           if (enabled && panel) {
             const execution = currentMain.accessor
               .get(INotifyUserTool)
@@ -3192,8 +3196,8 @@ key = "${titleOAuthRef.key}"
             .handleOf(`late-worker-${index}`)!;
           expect(
             child.accessor
-              .get(IAgentToolRegistryService)
-              .list()
+              .get(IAgentToolActivationService)
+              .activeToolDescriptions()
               .some((tool) => tool.name === 'NotifyUser'),
           ).toBe(enabled && panel);
           expect(
@@ -3205,7 +3209,9 @@ key = "${titleOAuthRef.key}"
           await client.reloadSession({ sessionId: 'ses_notify' });
           current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
           currentMain = current.accessor.get(IAgentLifecycleService).handleOf('main')!;
-          expect(currentMain.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
+          expect(currentMain.accessor.get(IAgentToolActivationService).activeToolDescriptions()).toEqual(
+            originalTools,
+          );
           expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(
             originalPrompt,
           );
@@ -3218,8 +3224,8 @@ key = "${titleOAuthRef.key}"
           .handleOf('main')!;
         expect(
           fresh.accessor
-            .get(IAgentToolRegistryService)
-            .list()
+            .get(IAgentToolActivationService)
+            .activeToolDescriptions()
             .some((tool) => tool.name === 'NotifyUser'),
         ).toBe(!enabled && panel);
         expect(
@@ -3233,7 +3239,7 @@ key = "${titleOAuthRef.key}"
             'NotifyUser',
           );
           expect(
-            JSON.stringify(fresh.accessor.get(IAgentToolRegistryService).list()),
+            JSON.stringify(fresh.accessor.get(IAgentToolActivationService).activeToolDescriptions()),
           ).not.toContain('NotifyUser');
         }
         await client.setConfig({ experimental: { cli: { notify_user: !enabled } } });
@@ -3246,7 +3252,9 @@ key = "${titleOAuthRef.key}"
           .accessor.get(IAgentLifecycleService)
           .handleOf('main')!;
         expect(migrated.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(originalPrompt);
-        expect(migrated.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
+        expect(migrated.accessor.get(IAgentToolActivationService).activeToolDescriptions()).toEqual(
+          originalTools,
+        );
       } finally {
         await client.close();
       }
@@ -3287,8 +3295,8 @@ key = "${titleOAuthRef.key}"
       await main.accessor.get(IAgentToolActivationService).activate();
       expect(
         main.accessor
-          .get(IAgentToolRegistryService)
-          .list()
+          .get(IAgentToolActivationService)
+          .activeToolDescriptions()
           .some((tool) => tool.name === 'NotifyUser'),
       ).toBe(true);
     } finally {
@@ -3311,8 +3319,8 @@ key = "${titleOAuthRef.key}"
       await main.accessor.get(IAgentToolActivationService).activate();
       expect(
         main.accessor
-          .get(IAgentToolRegistryService)
-          .list()
+          .get(IAgentToolActivationService)
+          .activeToolDescriptions()
           .some((tool) => tool.name === 'NotifyUser'),
       ).toBe(false);
     } finally {

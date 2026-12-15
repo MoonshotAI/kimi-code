@@ -1,28 +1,44 @@
 import { type IWaitUntilData } from '#/_base/event';
 import { toDisposable } from '#/_base/di/lifecycle';
-import type { IAgentToolExecutorService, AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
+import { BugIndicatingError } from '@moonshot-ai/core/hook';
 import type {
-  BeforeExecuteDecision,
+  PermissionPolicyContext,
+  ToolAuthorizationDecision,
+} from '#/agent/permissionPolicy/types';
+import type {
+  IAgentToolExecutorService,
+  AgentToolArgsRewriteHook,
+  AgentToolHook,
+  AgentToolPermitHook,
+  AgentToolResultSettleHook,
+} from '#/agent/toolExecutor/toolExecutor';
+import type {
   ResolvedToolExecutionHookContext,
   ToolDidExecuteContext,
   WillExecuteToolEvent,
 } from '#/agent/toolExecutor/toolHooks';
-import type { LegacyAfterContext, LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
-import { OrderedHookSlot } from '#/hooks';
-import { BeforeToolExecuteEmitter } from '#/agent/toolExecutor/beforeToolExecuteEvent';
+import type { LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
 import { toolExecutorHook } from '../../harness/toolHooks';
 import {
-  textToolContent,
+  toLegacyToolReturn,
   ToolExecutor,
+  type ToolResult,
   type ToolReturn,
 } from '#/tool/executor';
+import type { ExecutableToolResult } from '#/tool/toolContract';
+
+export function vetoOf(
+  decision: ToolAuthorizationDecision | undefined,
+): ExecutableToolResult | undefined {
+  return decision?.kind === 'deny' ? decision.result : undefined;
+}
 
 export interface ToolExecutorEventStubs {
   readonly executor: IAgentToolExecutorService;
-  readonly didExecuteSlot: OrderedHookSlot<ToolDidExecuteContext>;
   fireBeforeExecute(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined>;
+    context: ResolvedToolExecutionHookContext | PermissionPolicyContext,
+  ): Promise<ToolAuthorizationDecision | undefined>;
+  fireDidExecute(context: ToolDidExecuteContext): void;
   fireWillExecute(
     data: IWaitUntilData<WillExecuteToolEvent>,
     signal: AbortSignal,
@@ -30,27 +46,30 @@ export interface ToolExecutorEventStubs {
 }
 
 export function stubToolExecutorEvents(): ToolExecutorEventStubs {
-  const didExecuteSlot = new OrderedHookSlot<ToolDidExecuteContext>();
-  const beforeEmitter = new BeforeToolExecuteEmitter();
   const hooks: AgentToolHook[] = [];
+  const implementers = new Map<string, unknown>();
+  const registerImplementer = <T>(point: string, hook: T): { dispose: () => void } => {
+    if (implementers.has(point)) {
+      throw new BugIndicatingError(`hook point "${point}" already has an active implementer`);
+    }
+    implementers.set(point, hook);
+    return toDisposable(() => {
+      if (implementers.get(point) === hook) implementers.delete(point);
+    });
+  };
   const executor: IAgentToolExecutorService = {
     _serviceBrand: undefined,
     executor: new ToolExecutor([]),
-    registerLegacyStarting: (listener) => beforeEmitter.event(listener),
     registerHook(hook) {
       hooks.push(hook);
-      const afterExecute = hook.afterExecute;
-      if (afterExecute !== undefined) {
-        didExecuteSlot.register(`hook-${String(hooks.length)}`, async (context, next) => {
-          await afterExecute(afterContext(context));
-          await next();
-        });
-      }
       return toDisposable(() => {
         const index = hooks.indexOf(hook);
         if (index >= 0) hooks.splice(index, 1);
       });
     },
+    registerArgumentRewriter: (hook: AgentToolArgsRewriteHook) => registerImplementer('validating', hook),
+    registerPermitting: (hook: AgentToolPermitHook) => registerImplementer('permitting', hook),
+    registerResultSettler: (hook: AgentToolResultSettleHook) => registerImplementer('afterExecute', hook),
     handlers: () => [],
     handler: () => undefined,
     handlerForCall: () => undefined,
@@ -59,26 +78,76 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
   };
   return {
     executor,
-    didExecuteSlot,
     fireBeforeExecute: async (context) => {
-      const beforeDecision = await beforeEmitter.fireBeforeExecute(context);
-      if (beforeDecision !== undefined) return beforeDecision;
       const decisionContext = decisionContextOf(context);
       const starting = await toolExecutorHook(hooks).starting?.(decisionContext);
-      if (starting !== undefined && 'skipPermitting' in starting) {
-        const metadata = decisionContext.context.metadata;
-        return metadata === undefined ? { allow: true } : { allow: true, executionMetadata: metadata };
+      if (starting?.result !== undefined) {
+        return { kind: 'deny', result: oldResult(starting.result) };
       }
-      if (starting !== undefined && 'reject' in starting && starting.result !== undefined) {
-        return { veto: oldResult(starting.result) };
-      }
-      const permitting = await toolExecutorHook(hooks).permitting?.(decisionContext);
-      if (permitting !== undefined && 'reject' in permitting && permitting.result !== undefined) {
-        return { veto: oldResult(permitting.result) };
+      const permitted = await (implementers.get('permitting') as AgentToolPermitHook | undefined)?.(decisionContext);
+      if (permitted?.result !== undefined) {
+        return { kind: 'deny', result: oldResult(permitted.result) };
       }
       return decisionContext.context.metadata === undefined
         ? undefined
-        : { executionMetadata: decisionContext.context.metadata };
+        : { kind: 'approve', executionMetadata: decisionContext.context.metadata };
+    },
+    fireDidExecute: (context) => {
+      const converted = toLegacyToolReturn(context.result, context.toolCall.name);
+      const outcome: ToolResult['outcome'] = context.outcome === 'aborted'
+        ? {
+            type: 'aborted',
+            error: { outcome: 'aborted', type: 'stopped', phase: 'execute', reason: 'aborted' },
+          }
+        : context.result.isError === true
+          ? {
+              type: 'failed',
+              error: {
+                outcome: 'failed',
+                type: context.outcome === 'preflight-rejected' ? 'invalid' : 'error',
+                phase: context.outcome === 'preflight-rejected' ? 'validate' : 'execute',
+                reason: converted.outcome === 'failed' ? converted.reason : 'failed',
+              },
+            }
+          : { type: 'success' };
+      const result: ToolResult = {
+        toolCallId: context.toolCall.id,
+        content: converted.content,
+        outcome,
+      };
+      const snapshot = {
+        id: context.toolCall.id,
+        taskId: 'stub-task',
+        name: context.toolCall.name,
+        status: outcome.type === 'success' ? 'success' as const : outcome.type === 'aborted' ? 'aborted' as const : 'failed' as const,
+        phase: 'after-execute' as const,
+        args: context.args,
+        timing: { total: { startedAt: 0, endedAt: 0, elapsedMs: 0 }, execute: null },
+        detached: false,
+        fields: {},
+        prepared: {
+          kind: 'execute' as const,
+          approvalRule: context.toolCall.name,
+          execution: {
+            approvalRule: context.toolCall.name,
+            accesses: context.accesses,
+            execute: async () => context.result,
+          },
+          accesses: context.accesses,
+          hasResult: true as const,
+          note: context.result.note,
+          isError: context.result.isError,
+        },
+        result,
+      };
+      toolExecutorHook(hooks).observe?.({
+        call: context.toolCall,
+        context: { origin: 'loop', turnId: context.turnId, trace: context.trace },
+        handler: { taskId: 'stub-task', snapshot: () => snapshot } as never,
+        type: 'change',
+        previous: snapshot,
+        snapshot,
+      });
     },
     fireWillExecute: async (data, signal) => {
       await toolExecutorHook(hooks).beforeExecute?.(decisionContextOf({
@@ -90,12 +159,18 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
   };
 }
 
-function decisionContextOf(context: ResolvedToolExecutionHookContext): LegacyDecisionContext {
+function decisionContextOf(
+  context: ResolvedToolExecutionHookContext | PermissionPolicyContext,
+): LegacyDecisionContext {
   return {
     ...context,
     call: context.toolCall,
     taskId: 'stub-task',
-    context: { origin: 'loop', turnId: context.turnId, trace: context.trace },
+    context: {
+      origin: 'origin' in context ? context.origin : 'loop',
+      turnId: context.turnId,
+      trace: context.trace,
+    },
     prepared: {
       kind: 'execute',
       execution: context.execution,
@@ -103,44 +178,6 @@ function decisionContextOf(context: ResolvedToolExecutionHookContext): LegacyDec
       accesses: context.execution.accesses,
       display: context.execution.display,
       description: context.execution.description,
-    },
-  };
-}
-
-function afterContext(context: ToolDidExecuteContext): LegacyAfterContext {
-  const result = context.result;
-  const output = typeof result.output === 'string' ? textToolContent(result.output) : result.output;
-  const fields: Record<string, unknown> = {};
-  const resolved = decisionContextOf({
-    ...context,
-    execution: {
-      approvalRule: context.toolCall.name,
-      accesses: context.accesses,
-      execute: async () => context.result,
-    },
-  });
-  if (resolved.prepared.kind === 'execute') resolved.prepared.result = result;
-  return {
-    ...resolved,
-    prepared: context.outcome === 'executed' || context.outcome === 'aborted'
-      ? resolved.prepared
-      : { kind: 'synthetic', result, durationMs: 0 },
-    fields,
-    set: (update) => Object.assign(fields, update),
-    result: {
-      toolCallId: context.toolCall.id,
-      content: output,
-      outcome: result.isError === true
-        ? {
-            type: 'failed',
-            error: {
-              outcome: 'failed',
-              type: 'error',
-              phase: 'execute',
-              reason: output.map((part) => part.type === 'text' ? part.text : '').join('\n'),
-            },
-          }
-        : { type: 'success' },
     },
   };
 }

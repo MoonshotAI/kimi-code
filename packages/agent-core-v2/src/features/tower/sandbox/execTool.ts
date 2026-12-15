@@ -6,7 +6,6 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { agentTaskInfo } from '#/agent/task/handler';
 import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { IAgentTowerService, TOWER_SANDBOX_OP_METADATA, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -170,7 +169,6 @@ export class TowerExecTool implements ITowerExecTool {
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @ITowerRateLimitService private readonly rateLimit: ITowerRateLimitService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
-    @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IInstantiationService instantiation: IInstantiationService,
@@ -181,10 +179,7 @@ export class TowerExecTool implements ITowerExecTool {
     const actionDefs = worker ? WORKER_ACTIONS : MAIN_ACTIONS;
     for (const { method, toolName, schema, create } of actionDefs) {
       this.actions.set(method, { toolName, schema });
-      const adapter = new LegacyExecutableToolAdapter(create(instantiation), (input) =>
-        this.truncation.truncateForModel(input),
-      );
-      this.toolExecutor.executor.addExecute(adapter);
+      this.toolExecutor.executor.addExecute(new LegacyExecutableToolAdapter(create(instantiation)));
     }
     this.methods = [...this.readMethods, ...this.actions.keys()];
   }

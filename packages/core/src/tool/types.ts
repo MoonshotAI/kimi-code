@@ -44,6 +44,8 @@ export interface ToolResult {
   readonly content: ContentPart[];
   readonly outcome: ToolOutcome;
   readonly durationMs?: number;
+  readonly stopTurn?: boolean;
+  readonly stopTurnReason?: string;
 }
 
 export type ToolReturn =
@@ -55,6 +57,8 @@ export type ToolReturn =
       readonly reason: string;
       readonly data?: unknown;
       readonly durationMs?: number;
+      readonly stopTurn?: boolean;
+      readonly stopTurnReason?: string;
     };
 
 export interface ToolAcknowledgement {
@@ -218,7 +222,7 @@ export interface ToolExecutorHook<TContext = unknown, TPrepared = unknown> {
   ): ToolStartingDecision | void | Promise<ToolStartingDecision | void>;
   permitting?(
     context: Readonly<ToolDecisionContext<any, TContext, TPrepared>>,
-  ): ToolDecision | void | Promise<ToolDecision | void>;
+  ): ToolCallRejection | void | Promise<ToolCallRejection | void>;
   beforeExecute?(context: Readonly<ToolDecisionContext<any, TContext, TPrepared>>): void | Promise<void>;
   afterExecute?(
     context: Readonly<AfterExecuteHookContext<any, TContext, TPrepared>>,
@@ -248,12 +252,7 @@ export interface ToolCallRejection {
 
 export type ToolDecision = ToolCallRewrite | ToolCallRejection;
 
-export interface ToolPermitSkip {
-  readonly skipPermitting: true;
-  readonly args?: unknown;
-}
-
-export type ToolStartingDecision = ToolDecision | ToolPermitSkip;
+export type ToolStartingDecision = ToolCallRejection;
 
 export interface ToolExecutorPolicy<TContext = unknown, TPrepared = unknown> {
   readonly outputStore?: ToolOutputStore;

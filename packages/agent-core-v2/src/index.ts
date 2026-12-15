@@ -712,6 +712,8 @@ export * from '#/tool/toolContract';
 export * from '#/agent/toolExecutor/toolHooks';
 export * from '#/agent/toolExecutor/toolExecutor';
 export * from '#/agent/toolExecutor/toolExecutorService';
+export * from '#/agent/toolExecutor/toolResultPipeline';
+export * from '#/agent/toolExecutor/toolResultPipelineService';
 export * from '#/agent/toolResultTruncation/toolResultTruncation';
 export { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 export { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';

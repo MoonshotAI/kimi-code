@@ -1618,7 +1618,8 @@ class LoopActor implements Loop {
       if (options?.force === true) {
         for (const [index, call] of active.calls.entries()) {
           if (active.outcomes[index] !== undefined) continue;
-          const slot = this.tools.get(call.key)!;
+          const slot = this.tools.get(call.key);
+          if (slot === undefined || slot.done) continue;
           this.announceTool(slot);
           slot.responded = true;
           slot.done = true;
@@ -1760,6 +1761,10 @@ class LoopActor implements Loop {
       outcome,
       detached: slot.detached,
     });
+    if (!slot.detached) {
+      this.tools.delete(slot.key);
+      this.notifyTool(slot);
+    }
     this.settleToolBatch(slot, outcome);
   }
 
@@ -1810,8 +1815,6 @@ class LoopActor implements Loop {
       }
       return;
     }
-    this.tools.delete(slot.key);
-    this.notifyTool(slot);
   }
 
   private completeDetached(slot: LiveTool, outcome: AsyncToolOutcome, message: UserMessage): void {

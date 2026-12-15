@@ -9,6 +9,7 @@ import type {
   ExecutableToolContext,
   ExecutableToolResult,
 } from '#/tool/toolContract';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
 import {
@@ -45,6 +46,7 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentToolRegistryService private readonly registry: IAgentToolRegistryService,
+    @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @ISessionContext private readonly session: ISessionContext,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
@@ -103,6 +105,10 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
   private applyRegister(input: UserToolRegistration, options?: { readonly activate?: boolean }): void {
     const { name, description, parameters } = input;
     this.applyUnregister(name);
+    const existing = this.registry.listReferences().find((ref) => ref.name === name);
+    if (existing?.source === 'builtin' && !this.toolPolicy.isToolSupported(name, 'builtin')) {
+      this.registry.unregister(name);
+    }
     const tool: ExecutableTool = {
       name,
       description,

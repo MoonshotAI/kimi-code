@@ -2,6 +2,7 @@ import { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE, createMcpAuthTool } from '#/ag
 import { describe, expect, it } from 'vitest';
 
 import { AlreadyAuthorizedError, type BeginAuthorizationResult, type McpOAuthService } from '#/mcpCore/oauth/service';
+import { splitSettledToolContent } from '#/agent/toolExecutor/legacyHooks';
 import { LegacyExecutableToolAdapter, ToolExecutor } from '#/tool/executor';
 import { executeTool } from '../../../mcpCore/stubs';
 
@@ -37,11 +38,15 @@ function runTool(opts: {
   handler.observe((event) => {
     if (event.type === 'change') snapshots.push(event.snapshot.fields);
   });
-  const result = handler.wait().then(() => {
+  const result = handler.wait().then((final) => {
     const prepared = handler.snapshot().prepared;
-    if (prepared?.kind === 'execute' && prepared.result !== undefined) return prepared.result;
-    if (prepared?.kind === 'synthetic') return prepared.result;
-    throw new Error('missing legacy result');
+    if (prepared?.hasResult !== true) throw new Error('missing legacy result');
+    const { output, note } = splitSettledToolContent(final, prepared.note);
+    return {
+      output,
+      ...(note === undefined ? {} : { note }),
+      ...(prepared.isError === undefined ? {} : { isError: prepared.isError }),
+    };
   });
   return { result, snapshots, handler, tool };
 }

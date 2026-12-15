@@ -292,7 +292,9 @@ class CallControl<TContext> {
             return fields();
           },
           result,
-          set: (fields) => this.update(fields),
+          set: (fields) => {
+            Object.assign(this.structured, fields);
+          },
         };
         const replaced = await this.host.hook?.afterExecute?.(hookContext);
         if (replaced !== undefined) result = reconcile(result, replaced, this.call.id);
@@ -363,21 +365,8 @@ class CallControl<TContext> {
           'resolve',
         ));
       }
-      const starting = await this.decide('starting', (ctx) => this.host.hook?.starting?.(ctx));
-      if (starting !== undefined && 'args' in starting) {
-        const rewritten = await this.prepare(tool);
-        if (rewritten !== undefined) return this.returned(rewritten);
-      }
-      if (starting !== undefined && 'skipPermitting' in starting) {
-        log.debug(this.logContext('tool.permitting_skipped'), 'tool event');
-      }
-      if (starting === undefined || !('skipPermitting' in starting)) {
-        const permitting = await this.decide('permitting', (ctx) => this.host.hook?.permitting?.(ctx));
-        if (permitting !== undefined && 'args' in permitting) {
-          const rewritten = await this.prepare(tool);
-          if (rewritten !== undefined) return this.returned(rewritten);
-        }
-      }
+      await this.decide('starting', (ctx) => this.host.hook?.starting?.(ctx));
+      await this.decide('permitting', (ctx) => this.host.hook?.permitting?.(ctx));
       this.enter('before-execute');
       await this.host.hook?.beforeExecute?.(this.decisionContext());
       this.signal.throwIfAborted();
@@ -705,15 +694,16 @@ class CallControl<TContext> {
   }
 
   returned(value: ToolReturn, cause?: ToolError): ToolResult {
+    const stop = stopTurnPart(value);
     if (this.stopped !== undefined) {
       const outcome: ToolOutcome = {
         type: 'aborted',
         error: abortedError(this.call, this.currentPhase, 'stopped', this.stopped.reason),
       };
-      return { toolCallId: this.call.id, content: value.content, outcome, ...durationPart(value.durationMs) };
+      return { toolCallId: this.call.id, content: value.content, outcome, ...durationPart(value.durationMs), ...stop };
     }
     if (cause !== undefined) {
-      return { ...this.errorResult(cause, value.content), ...durationPart(value.durationMs) };
+      return { ...this.errorResult(cause, value.content), ...durationPart(value.durationMs), ...stop };
     }
     if (value.outcome === 'failed') {
       const error: ToolError = {
@@ -728,9 +718,16 @@ class CallControl<TContext> {
         content: value.content,
         outcome: { type: 'failed', error },
         ...durationPart(value.durationMs),
+        ...stop,
       };
     }
-    return { toolCallId: this.call.id, content: value.content, outcome: { type: 'success' }, ...durationPart(value.durationMs) };
+    return {
+      toolCallId: this.call.id,
+      content: value.content,
+      outcome: { type: 'success' },
+      ...durationPart(value.durationMs),
+      ...stop,
+    };
   }
 
   errorResult(error: ToolError, content: ContentPart[]): ToolResult {
@@ -801,6 +798,7 @@ class CallControl<TContext> {
           content: value.content,
           outcome: { type: 'aborted', error } as ToolOutcome,
           ...durationPart(measured),
+          ...stopTurnPart(value),
         };
     this.release(result);
   }
@@ -991,6 +989,14 @@ function reconcile(previous: ToolResult, replacement: ToolResult, toolCallId: st
 
 function durationPart(durationMs: number | undefined): { readonly durationMs?: number } {
   return durationMs === undefined ? {} : { durationMs };
+}
+
+function stopTurnPart(value: ToolReturn): { readonly stopTurn?: true; readonly stopTurnReason?: string } {
+  if (value.stopTurn !== true) return {};
+  return {
+    stopTurn: true,
+    ...(value.stopTurnReason === undefined ? {} : { stopTurnReason: value.stopTurnReason }),
+  };
 }
 
 function describeAbort(call: ToolCall, reason: unknown): string {
