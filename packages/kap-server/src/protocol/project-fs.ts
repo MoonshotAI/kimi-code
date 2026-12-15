@@ -30,11 +30,98 @@ export const fsPullRequestLookupStatusSchema = z.object({
 });
 export type FsPullRequestLookupStatus = z.infer<typeof fsPullRequestLookupStatusSchema>;
 
+export const fsGitChangeScopeSchema = z.enum(['uncommitted', 'staged', 'unstaged', 'commit', 'branch']);
+export type FsGitChangeScope = z.infer<typeof fsGitChangeScopeSchema>;
+
+export const fsGitFileStatusCodeSchema = z.enum([
+  'modified',
+  'added',
+  'deleted',
+  'renamed',
+  'copied',
+  'typechange',
+  'untracked',
+  'conflicted',
+  'unchanged',
+]);
+export type FsGitFileStatusCode = z.infer<typeof fsGitFileStatusCodeSchema>;
+
+export const fsGitLineStatsSchema = z.object({
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  binary: z.boolean().optional(),
+});
+export type FsGitLineStats = z.infer<typeof fsGitLineStatsSchema>;
+
+export const fsGitFileChangeSchema = z.object({
+  path: z.string(),
+  index_status: fsGitFileStatusCodeSchema,
+  worktree_status: fsGitFileStatusCodeSchema,
+  renamed_from: z.string().optional(),
+  staged_stats: fsGitLineStatsSchema.optional(),
+  unstaged_stats: fsGitLineStatsSchema.optional(),
+  uncommitted_stats: fsGitLineStatsSchema.optional(),
+});
+export type FsGitFileChange = z.infer<typeof fsGitFileChangeSchema>;
+
+export const fsGitRepoOperationSchema = z.object({
+  kind: z.enum(['rebase', 'merge', 'cherry-pick', 'revert', 'bisect']),
+  step: z.number().int().positive().optional(),
+  total: z.number().int().positive().optional(),
+  onto: z.string().optional(),
+});
+export type FsGitRepoOperation = z.infer<typeof fsGitRepoOperationSchema>;
+
+export const fsGitCommitSummarySchema = z.object({
+  sha: z.string(),
+  short_sha: z.string(),
+  parents: z.array(z.string()),
+  author: z.string(),
+  email: z.string(),
+  date: z.string(),
+  subject: z.string(),
+  body: z.string(),
+  local: z.boolean(),
+});
+export type FsGitCommitSummary = z.infer<typeof fsGitCommitSummarySchema>;
+
+export const fsGitRefSummarySchema = z.object({
+  name: z.string(),
+  full_name: z.string(),
+  kind: z.enum(['local', 'remote']),
+  sha: z.string(),
+  upstream: z.string().optional(),
+  is_head: z.boolean().optional(),
+});
+export type FsGitRefSummary = z.infer<typeof fsGitRefSummarySchema>;
+
+export const fsGitRevisionRequestSchema = z.object({
+  scope: z.enum(['commit', 'branch']),
+  ref: z.string().min(1).optional(),
+  base: z.string().min(1).optional(),
+});
+export type FsGitRevisionRequest = z.infer<typeof fsGitRevisionRequestSchema>;
+
+export const fsGitRevisionResponseSchema = z.object({
+  files: z.array(fsGitFileChangeSchema),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  commit: fsGitCommitSummarySchema.optional(),
+  merge_base: z.string().optional(),
+  base: z.string().optional(),
+});
+export type FsGitRevisionResponse = z.infer<typeof fsGitRevisionResponseSchema>;
+
 export const fsGitStatusRequestSchema = z.object({
   root: z.string().min(1).optional(),
   paths: z.array(z.string().min(1)).optional(),
   include_pull_request: z.boolean().optional(),
   include_untracked: z.boolean().optional(),
+  include_file_details: z.boolean().optional(),
+  include_repo_operation: z.boolean().optional(),
+  commit_limit: z.number().int().min(1).max(200).optional(),
+  include_refs: z.boolean().optional(),
+  revision: fsGitRevisionRequestSchema.optional(),
 });
 export type FsGitStatusRequest = z.infer<typeof fsGitStatusRequestSchema>;
 
@@ -57,6 +144,12 @@ export const fsGitStatusResponseSchema = z.object({
   stats_error: z.string().optional(),
   pull_request_status: fsPullRequestStatusSchema.optional(),
   pull_request_error: z.string().optional(),
+  files: z.array(fsGitFileChangeSchema).optional(),
+  operation: fsGitRepoOperationSchema.nullable().optional(),
+  commits: z.array(fsGitCommitSummarySchema).optional(),
+  refs: z.array(fsGitRefSummarySchema).optional(),
+  default_branch: z.string().optional(),
+  revision: fsGitRevisionResponseSchema.optional(),
 });
 export type FsGitStatusResponse = z.infer<typeof fsGitStatusResponseSchema>;
 
@@ -94,6 +187,11 @@ export type FsPullRequestBatchResponse = z.infer<typeof fsPullRequestBatchRespon
 export const fsDiffRequestSchema = z.object({
   path: z.string().min(1),
   root: z.string().min(1).optional(),
+  scope: fsGitChangeScopeSchema.optional(),
+  ref: z.string().min(1).optional(),
+  base: z.string().min(1).optional(),
+  context_lines: z.number().int().min(0).max(2000).optional(),
+  original_path: z.string().min(1).optional(),
 });
 export type FsDiffRequest = z.infer<typeof fsDiffRequestSchema>;
 
@@ -101,6 +199,7 @@ export const fsDiffResponseSchema = z.object({
   path: z.string(),
   diff: z.string(),
   truncated: z.boolean(),
+  binary: z.boolean().optional(),
 });
 export type FsDiffResponse = z.infer<typeof fsDiffResponseSchema>;
 
