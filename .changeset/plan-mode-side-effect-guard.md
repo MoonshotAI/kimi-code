@@ -4,4 +4,4 @@
 "kimi-code": patch
 ---
 
-Block non-read-only Bash commands and MCP tools without `readOnlyHint: true` in Plan mode before plan approval, even in Never Ask mode.
+Block file-writing Bash commands and side-effecting MCP tools in Plan mode until the plan is approved.
