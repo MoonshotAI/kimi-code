@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { KIMI_REGION_PROFILES, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_REGION_PROFILES, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
 import { gt, valid } from 'semver';
 
 export function isMissingMarketplaceTokenError(error: unknown): boolean {
@@ -129,8 +129,7 @@ export function pluginMarketplaceUrl(baseUrl: string): string {
 }
 
 const TRUSTED_PLUGIN_MARKETPLACE_URLS = new Set(
-  [...Object.values(KIMI_REGION_PROFILES).map((profile) => profile.baseUrl), 'https://coding.deva.msh.team/coding/v1']
-    .map(pluginMarketplaceUrl),
+  Object.values(KIMI_REGION_PROFILES).map((profile) => pluginMarketplaceUrl(profile.baseUrl)),
 );
 
 export function isTrustedPluginMarketplaceUrl(source: string): boolean {

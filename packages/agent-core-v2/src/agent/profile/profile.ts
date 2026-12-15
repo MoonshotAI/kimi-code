@@ -3,9 +3,9 @@ import type {
   AgentProfileContext,
   EnvironmentDisclosureSnapshot,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import type { ModelCapability } from '#/llm-adapter/contract/capability';
-import type { ThinkingEffort } from '#human/llm-requester/thinking';
-import type { ModelRequestParams } from '#/llm-adapter/model/generate';
+import type { LlmModelSpec, ThinkingEffort } from '@moonshot-ai/core/llm/request';
+import type { ModelCapability } from '#/features/providerCatalog/catalog/capability';
+import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 
 import { createDecorator } from "#/_base/di/instantiation";
 import type { ErrorCode } from '#/errors';
@@ -89,7 +89,7 @@ export interface ApplyProfileOptions {
 
 export interface ProfileModelContext {
   readonly modelAlias: string;
-  readonly modelCapabilities: ModelCapability;
+  readonly model: LlmModelSpec;
   readonly maxOutputSize: number | undefined;
   readonly alwaysThinking: boolean | undefined;
   readonly thinkingLevel: ThinkingEffort;
@@ -114,7 +114,7 @@ export interface EffectiveProfileReader {
   data(): ProfileData;
   getEffectiveThinkingLevel(): ThinkingEffort;
   resolveModelContext(): ProfileModelContext;
-  resolveRequestParams(): ModelRequestParams;
+  resolveRequestParams(): InitializedLlmRequestPart;
   getModelCapabilities(): ModelCapability;
   getModelProviderType(alias?: string): string | undefined;
   getMaxOutputSize(): number | undefined;
@@ -125,6 +125,7 @@ export interface EffectiveProfileReader {
   getSystemPrompt(): string;
   getActiveToolNames(): readonly string[] | undefined;
   getAgentsMdWarning(): string | undefined;
+  getManagedFallbackWarnings(): readonly string[];
   republishStatus(): void;
 }
 
@@ -145,15 +146,18 @@ export interface IAgentProfileService extends EffectiveProfileReader {
   ): import('./profileOps').ProfileUpdatePlan;
   afterConfigDispatch(changed: Omit<ProfileUpdateData, 'activeToolNames'>, current?: ProfileBindingSnapshot): void;
   resolveModel(model: string): ProfileSetModelResult;
+  alignRestoredModel(alias: string): { readonly modelAlias: string; readonly violation?: string };
   resolveThinkingLevel(level: string, current?: ProfileBindingSnapshot): string;
   republishStatus(current?: ProfileBindingSnapshot): void;
   useProfile(profile: ResolvedAgentProfile, context: SystemPromptContext): ProfileUpdateData;
   applyProfile(profile: ResolvedAgentProfile, options?: ApplyProfileOptions): Promise<ProfileUpdateData>;
   getAgentsMdWarning(): string | undefined;
+  getManagedFallbackWarnings(): readonly string[];
+  warnManagedFallback(message: string): void;
   data(snapshot?: ProfileBindingSnapshot): ProfileData;
   getEffectiveThinkingLevel(snapshot?: ProfileBindingSnapshot): ThinkingEffort;
   resolveModelContext(snapshot?: ProfileBindingSnapshot): ProfileModelContext;
-  resolveRequestParams(snapshot?: ProfileBindingSnapshot): ModelRequestParams;
+  resolveRequestParams(snapshot?: ProfileBindingSnapshot): InitializedLlmRequestPart;
   getModelCapabilities(snapshot?: ProfileBindingSnapshot): ModelCapability;
   getModelProviderType(alias?: string, snapshot?: ProfileBindingSnapshot): string | undefined;
   getMaxOutputSize(snapshot?: ProfileBindingSnapshot): number | undefined;

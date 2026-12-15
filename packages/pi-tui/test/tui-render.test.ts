@@ -170,7 +170,7 @@ class ManualClock implements AnimationClock {
 	}
 }
 
-function animatedTui(): { clock: ManualClock; tui: TUI } {
+function animatedTui(): { clock: ManualClock; tui: TuiMainScreen } {
 	const clock = new ManualClock();
 	return { clock, tui: new TuiMainScreen(new VirtualTerminal(40, 10), undefined, undefined, clock) };
 }
@@ -276,6 +276,59 @@ describe("TUI animation frames", () => {
 		clock.advance(1);
 		assert.deepStrictEqual(times, [120, 1200]);
 		tui.stop();
+	});
+
+	it("runs frames at the rate the host sets", () => {
+		const { clock, tui } = animatedTui();
+		const times: number[] = [];
+		const step = (time: number): void => {
+			times.push(time);
+			if (times.length < 3) tui.requestAnimationFrame(step);
+		};
+		tui.requestAnimationFrame(step);
+		tui.setAnimationFrameRate(20);
+
+		clock.advance(49);
+		assert.deepStrictEqual(times, []);
+		clock.advance(1);
+		assert.deepStrictEqual(times, [50]);
+		clock.advance(100);
+		assert.deepStrictEqual(times, [50, 100, 150]);
+		assert.strictEqual(clock.pendingTimers, 0);
+	});
+
+	it("waits one new interval after the last frame when the rate changes, however often it changes", () => {
+		const { clock, tui } = animatedTui();
+		const times: number[] = [];
+		const step = (time: number): void => {
+			times.push(time);
+			if (times.length < 3) tui.requestAnimationFrame(step);
+		};
+		tui.requestAnimationFrame(step);
+		clock.advance(130);
+		assert.deepStrictEqual(times, [120]);
+
+		for (const fps of [1, 2, 1, 20]) tui.setAnimationFrameRate(fps);
+		clock.advance(39);
+		assert.deepStrictEqual(times, [120]);
+		clock.advance(1);
+		assert.deepStrictEqual(times, [120, 170]);
+		clock.advance(50);
+		assert.deepStrictEqual(times, [120, 170, 220]);
+		assert.strictEqual(clock.pendingTimers, 0);
+	});
+
+	it("accepts whole frame rates from 1 to 60 and rejects the rest without changing the current one", () => {
+		const { clock, tui } = animatedTui();
+		tui.setAnimationFrameRate(60);
+		tui.setAnimationFrameRate(1);
+		for (const fps of [0, 61, 0.5, 30.5, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+			assert.throws(() => tui.setAnimationFrameRate(fps), RangeError, `accepted ${fps}`);
+		}
+		const times: number[] = [];
+		tui.requestAnimationFrame((time) => times.push(time));
+		clock.advance(1000);
+		assert.deepStrictEqual(times, [1000]);
 	});
 
 	it("runs the other callbacks and later frames when a callback throws, then rethrows the first error", (t) => {
@@ -388,6 +441,40 @@ describe("TUI debug logging", () => {
 });
 
 describe("TUI bounded render output", () => {
+	it("does not write duplicate cursor markers to the terminal", () => {
+		const terminal = new BoundedWriteTerminal();
+		const tui = new TuiMainScreen(terminal);
+		const component = new TestComponent();
+		// Regression for #9257: terminals may render the payload of a leaked APC marker.
+		component.lines = [`\x1b[31m界🙂\x1b[0m${CURSOR_MARKER} world${CURSOR_MARKER}`];
+		tui.addChild(component);
+
+		tui.renderNow();
+
+		const output = terminal.writes.join("");
+		assert.ok(output.includes("\x1b[31m界🙂\x1b[0m world"), "visible styled text should be preserved");
+		assert.ok(!output.includes(CURSOR_MARKER), "internal cursor markers must not reach the terminal");
+		assert.ok(output.includes("\x1b[5G"), "the first marker should keep the cursor at visible column 4");
+	});
+
+	it("does not write cursor markers from other visible or scrollback lines", () => {
+		const terminal = new BoundedWriteTerminal();
+		terminal.rows = 2;
+		const tui = new TuiMainScreen(terminal);
+		const component = new TestComponent();
+		// Regression for #9257: cursor extraction must not leave markers on other rendered lines.
+		component.lines = [`offscreen${CURSOR_MARKER}`, `a${CURSOR_MARKER}`, `visible-b${CURSOR_MARKER}`];
+		tui.addChild(component);
+
+		tui.renderNow();
+
+		const output = terminal.writes.join("");
+		assert.ok(output.includes("offscreen"), "full renders should preserve scrollback content");
+		assert.ok(output.includes("a"), "full renders should preserve other visible lines");
+		assert.ok(!output.includes(CURSOR_MARKER), "internal cursor markers must not reach the terminal");
+		assert.ok(output.includes("\x1b[10G"), "the bottom visible marker should determine the cursor column");
+	});
+
 	it("splits a large full render without changing its output", () => {
 		const terminal = new BoundedWriteTerminal();
 		const tui = new TuiMainScreen(terminal);
@@ -429,6 +516,24 @@ describe("TUI bounded render output", () => {
 		assert.ok(output.startsWith("\x1b[?2026h"));
 		assert.ok(output.endsWith("\x1b[?2026l"));
 		assert.ok(!output.includes("\x1b[2J"), "the update should stay on the differential render path");
+	});
+});
+
+describe("TUI OSC 133 markers", () => {
+	it("does not write OSC 133 prompt markers to the terminal", () => {
+		// Terminals read 133;A as a new shell prompt and drop the OSC 7501 program status.
+		const terminal = new BoundedWriteTerminal();
+		const tui = new TuiMainScreen(terminal);
+		const component = new TestComponent();
+		tui.addChild(component);
+		component.lines = ["\x1b]133;A\x07prompt", "\x1b]133;B\x07\x1b]133;C\x07output"];
+		tui.renderNow();
+		component.lines = [...component.lines, "\x1b]133;A\x1b\\reply", "\x1b]133;B\x1b\\\x1b]133;C\x1b\\done"];
+		tui.renderNow();
+
+		const output = terminal.writes.join("");
+		assert.ok(!output.includes("\x1b]133;"), "regular mode must not emit OSC 133 markers");
+		for (const text of ["prompt", "output", "reply", "done"]) assert.ok(output.includes(text));
 	});
 });
 

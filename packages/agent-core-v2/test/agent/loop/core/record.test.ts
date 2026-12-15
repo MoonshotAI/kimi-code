@@ -1,34 +1,27 @@
 import { describe, expect, it } from 'vitest';
 
-import { createUserEntry } from '#human/agent/turn';
-import { createAssistantMessage, createUserMessage, extractText, type ToolCall } from '#human/llm/message';
-import type { LlmRequest } from '#human/llm/request';
-import type { LlmOutcome } from '#human/llm/response';
+import { createUserMessage, extractText } from '@moonshot-ai/core/llm/message';
+import { batch, call, httpError, say, type Step } from '@moonshot-ai/testkit/model';
+import type { LoopToolExecutor } from '@moonshot-ai/core/loop/create-loop';
 import {
   loopProjection,
   toLoopRecord,
   type Loop,
   type LoopEmitted,
-  type LoopLlmRequester,
+  type FullLoopLlmRequester,
   type LoopRecord,
-} from '#/agent/loop/core/index';
+} from '@moonshot-ai/core/loop/index';
+import { testkitRequester, useTestkitModels } from '../../../harness';
 import { createTestLoop as createLoop } from './factory';
-import type { ToolExecuteInput, ToolResult } from '#human/tool/executor';
+import { textToolContent, type ToolReturn } from '#/tool/executor';
 import { executorFrom, successfulExecutor } from './executor';
 
-function requester(outcomes: (() => LlmOutcome)[]): LoopLlmRequester {
-  const self: LoopLlmRequester = {
-    with: () => self,
-    request: (part) => part as unknown as LlmRequest,
-    generate: async (_rest, control) => {
-      const next = outcomes.shift();
-      if (next === undefined) throw new Error('boom');
-      const outcome = next();
-      control.onEvent?.({ type: 'llm.streaming.part', part: { type: 'text', text: 'hi' } });
-      return outcome;
-    },
-  };
-  return self;
+const newModel = useTestkitModels({ checkCalls: false });
+
+function requester(...steps: readonly Step[]): FullLoopLlmRequester {
+  const model = newModel();
+  model.script(...steps);
+  return testkitRequester(model);
 }
 
 function record(loop: Loop): LoopRecord[] {
@@ -58,25 +51,21 @@ function once(loop: Loop, match: (event: LoopEmitted) => boolean): Promise<void>
   });
 }
 
-const prompt = (text: string) => createUserEntry(createUserMessage(text));
-const done = (text: string, toolCalls: ToolCall[] = []): (() => LlmOutcome) => () => ({
-  type: 'done',
-  message: createAssistantMessage([{ type: 'text', text }], toolCalls),
-});
-const call = (id: string, name: string): ToolCall => ({ type: 'function', id, name, arguments: '{}' });
+const prompt = (text: string) => createUserMessage(text);
+const callTool = (id: string, name: string) => call(name, {}, { id });
 
 describe('loop record', () => {
   it('folds durable loop events back into the loop history and recovers interrupted turns', async () => {
-    const scripted = requester([done('hi')]);
+    const scripted = requester(say('hi'), httpError(500, { message: 'boom' }));
     const loop = createLoop({
-      createTurnExecution: ({ profile }) => ({ profile, requester: scripted }),
+      requester: scripted,
       executor: successfulExecutor(['lookup', 'bg', 'slow'], ''),
     });
     const records = record(loop);
     expect((await loop.runTurn(prompt('hello'))).type).toBe('done');
     expect((await loop.runTurn(prompt('again'))).type).toBe('failed');
     const types = records.map((item) => item.type);
-    expect(types).not.toContain('llm.streaming.part');
+    expect(types).not.toContain('llm.delta.part');
     expect(types).not.toContain('prompt.submitted');
     const ended = records.findLast((item) => item.type === 'turn.ended');
     expect(ended).toMatchObject({ outcome: { type: 'failed', error: { message: 'boom' } } });
@@ -89,29 +78,30 @@ describe('loop record', () => {
       [1, 'failed'],
     ]);
     const restored = createLoop({
-      createTurnExecution: ({ profile }) => ({ profile, requester: requester([]) }),
+      requester: requester(),
       executor: successfulExecutor(['lookup', 'bg', 'slow'], ''),
       input: { messages: state.messages, nextTurnId: state.nextTurnId },
     });
     expect(restored.state.messages).toEqual(loop.state.messages);
 
-    let settleBackground: ((result: ToolResult) => void) | undefined;
-    let settleSlow: ((result: ToolResult) => void) | undefined;
-    const executor = executorFrom(['bg', 'slow'], ({ toolCall, detach }: ToolExecuteInput) => {
-        if (toolCall.name === 'bg') {
-          detach?.('bg ack');
-          return new Promise<ToolResult>((resolve) => {
+    let settleBackground: ((result: ToolReturn) => void) | undefined;
+    let settleSlow: ((result: ToolReturn) => void) | undefined;
+    const executor = executorFrom(['bg', 'slow'], (context) => {
+        if (context.call.name === 'bg') {
+          context.onDetach(() => ({ content: textToolContent('bg ack') }));
+          context.detach('bg ack');
+          return new Promise<ToolReturn>((resolve) => {
             settleBackground = resolve;
           });
         }
-        return new Promise<ToolResult>((resolve) => {
+        return new Promise<ToolReturn>((resolve) => {
           settleSlow = resolve;
         });
       },
     );
-    const acting = requester([done('', [call('call-slow', 'slow'), call('call-bg', 'bg')])]);
+    const acting = requester(batch(callTool('call-slow', 'slow'), callTool('call-bg', 'bg')));
     const working = createLoop({
-      createTurnExecution: ({ profile }) => ({ profile, requester: acting }),
+      requester: acting,
       executor,
       input: { messages: state.messages, nextTurnId: state.nextTurnId },
     });
@@ -124,10 +114,16 @@ describe('loop record', () => {
     expect(crashed.unfinished).toEqual({ turnId: 2, trigger: 'normal', step: 1, stepUnfinished: true, appended: true });
     expect(crashed.nextTurnId).toBe(3);
 
+    const turnEndEvents: Extract<LoopEmitted, { type: 'turn.ended' }>[] = [];
+    working.subscribe((event) => {
+      if (event.type === 'turn.ended') turnEndEvents.push(event);
+    });
+    let closingIdle: Promise<void> | undefined;
     let closes: { first: Promise<void>; second: Promise<void> } | undefined;
     const stop = working.subscribe((event) => {
       if (event.type !== 'prompt.reminded') return;
       stop();
+      closingIdle = working.waitForIdle();
       closes = { first: working.close(), second: working.close() };
     });
     working.remind(prompt('reentrant close'));
@@ -136,12 +132,21 @@ describe('loop record', () => {
     settleSlow?.({ content: [{ type: 'text', text: 'slow stopped' }] });
     settleBackground?.({ content: [{ type: 'text', text: 'background stopped' }] });
     await first;
+    await closingIdle;
+    expect(live.filter((item) => item.type === 'tool.ended').map((item) => [item.turnId, item.step, item.toolCallId, item.detached])).toEqual([
+      [2, 1, 'call-bg', true],
+      [2, 1, 'call-slow', false],
+    ]);
+    expect(live.filter((item) => item.type === 'tool.async_ended').map((item) => [item.turnId, item.step, item.toolCallId])).toEqual([
+      [2, 1, 'call-bg'],
+    ]);
+    expect(turnEndEvents.every((ended) => ended.continuation === undefined)).toBe(true);
     const closed = fold([...records, ...live]);
     expect(closed.unfinished).toBeUndefined();
     expect(closed.turns.at(-1)).toMatchObject({ turnId: 2, outcome: { type: 'aborted', reason: { reason: 'closed' } } });
-    expect(closed.messages.slice(-3).map((entry) => entry.message.role)).toEqual(['tool', 'tool', 'user']);
-    expect(extractText(closed.messages.at(-1)!.message)).toBe('reentrant close');
-    expect(closed.notify.map((entry) => extractText(entry.message))).toEqual([
+    expect(closed.messages.slice(-3).map((entry) => entry.role)).toEqual(['tool', 'tool', 'user']);
+    expect(extractText(closed.messages.at(-1)!)).toBe('reentrant close');
+    expect(closed.notify.map((entry) => extractText(entry))).toEqual([
       '[async tool aborted] bg (tool_call_id=call-bg)',
     ]);
     const recordsAtClose = live.length;
@@ -149,13 +154,21 @@ describe('loop record', () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(live).toHaveLength(recordsAtClose);
 
-    const answering = requester([done('next')]);
+    const answering = requester(say('next'));
     const recovered = createLoop({
-      createTurnExecution: ({ profile }) => ({ profile, requester: answering }),
+      requester: answering,
       executor,
-      input: { messages: crashed.messages, nextTurnId: crashed.nextTurnId, unfinished: crashed.unfinished },
+      input: {
+        messages: crashed.messages,
+        nextTurnId: crashed.nextTurnId,
+        unfinished: crashed.unfinished,
+      },
     });
     expect(recovered.state).toMatchObject({ status: 'interrupted', turn: { id: 2, step: 1 } });
+    const recoveredEnds: Extract<LoopEmitted, { type: 'turn.ended' }>[] = [];
+    recovered.subscribe((event) => {
+      if (event.type === 'turn.ended') recoveredEnds.push(event);
+    });
     const after = record(recovered);
     expect((await recovered.runTurn(prompt('next'))).type).toBe('done');
     expect(after.slice(0, 7).map((item) => item.type)).toEqual([
@@ -167,8 +180,15 @@ describe('loop record', () => {
       'turn.ended',
       'turn.started',
     ]);
+    expect(after[0]).toMatchObject({ type: 'tool.ended', turnId: 2, step: 1, toolCallId: 'call-slow' });
+    expect(after[2]).toMatchObject({ type: 'tool.ended', turnId: 2, step: 1, toolCallId: 'call-bg' });
     expect(after[4]).toMatchObject({ turnId: 2, outcome: { type: 'aborted', reason: { reason: 'crashed' } } });
     expect(after[6]).toMatchObject({ type: 'turn.started' });
+    await recovered.waitForIdle();
+    expect(recoveredEnds.map((ended) => [ended.turnId, ended.continuation])).toEqual([
+      [2, 'turn'],
+      [3, 'none'],
+    ]);
     const resumed = fold([...prefix, ...after]);
     expect(resumed.unfinished).toBeUndefined();
     expect(resumed.nextTurnId).toBe(4);
@@ -179,5 +199,75 @@ describe('loop record', () => {
       [2, 'aborted'],
       [3, 'done'],
     ]);
+  });
+
+  it('force abort settles only unfinished foreground tool calls and ignores late results', async () => {
+    let settleStuck!: (result: ToolReturn) => void;
+    let stuckCompletion: Promise<unknown> | undefined;
+    const delegated = executorFrom(['fast', 'stuck'], (context) => {
+      if (context.call.name === 'fast') {
+        return Promise.resolve({ content: textToolContent('fast ok') });
+      }
+      return new Promise<ToolReturn>((resolve) => {
+        settleStuck = resolve;
+      });
+    });
+    const executor: LoopToolExecutor = {
+      execute: (toolCall, context) => {
+        const handler = delegated.execute(toolCall, context);
+        if (toolCall.name === 'stuck') stuckCompletion = handler.wait();
+        return handler;
+      },
+    };
+    const loop = createLoop({
+      requester: requester(batch(callTool('call-fast', 'fast'), callTool('call-stuck', 'stuck'))),
+      executor,
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    const fastEnded = once(loop, (event) => event.type === 'tool.ended' && event.toolCallId === 'call-fast');
+    const stuckStarted = once(loop, (event) => event.type === 'tool.started' && event.toolCall.id === 'call-stuck');
+    const running = loop.runTurn(prompt('work'));
+    await Promise.all([fastEnded, stuckStarted]);
+
+    loop.abort('graceful');
+    loop.abort('force');
+
+    await expect(running).resolves.toMatchObject({ type: 'aborted', reason: 'graceful' });
+    await loop.waitForIdle();
+    expect(events.filter((event) => event.type === 'tool.ended' && event.toolCallId === 'call-fast')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'tool.ended' && event.toolCallId === 'call-stuck')).toHaveLength(1);
+    expect(events.find((event) => event.type === 'tool.ended' && event.toolCallId === 'call-fast')).toMatchObject({
+      turnId: 0,
+      step: 1,
+      outcome: { type: 'succeeded' },
+    });
+    expect(events.find((event) => event.type === 'tool.ended' && event.toolCallId === 'call-stuck')).toMatchObject({
+      turnId: 0,
+      step: 1,
+      outcome: { type: 'aborted', reason: 'graceful' },
+    });
+    expect(events.filter((event) => event.type === 'turn.ended')).toHaveLength(1);
+    const toolMessages = loop.state.messages.filter((message) => message.role === 'tool');
+    expect(toolMessages.map((message) => extractText(message))).toEqual(['fast ok', 'Tool "stuck" was aborted']);
+
+    const terminalEventCount = events.filter((event) =>
+      event.type === 'tool.started' ||
+      event.type === 'tool.ended' ||
+      event.type === 'message.appended' ||
+      event.type === 'step.ended' ||
+      event.type === 'turn.ended'
+    ).length;
+    settleStuck({ content: textToolContent('late result') });
+    await stuckCompletion;
+    await Promise.resolve();
+    expect(events.filter((event) =>
+      event.type === 'tool.started' ||
+      event.type === 'tool.ended' ||
+      event.type === 'message.appended' ||
+      event.type === 'step.ended' ||
+      event.type === 'turn.ended'
+    )).toHaveLength(terminalEventCount);
+    await loop.close();
   });
 });

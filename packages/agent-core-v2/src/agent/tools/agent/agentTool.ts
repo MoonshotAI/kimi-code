@@ -14,30 +14,29 @@ import { toInputJsonSchema } from '#/tool/input-schema';
 import { matchesGlobRuleSubject } from '#/tool/rule-match';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
-import { IModelCatalog } from '#/llm-adapter/model/catalog';
-import type { ModelCapability } from '#/llm-adapter/contract/capability';
+import type { ModelCapability } from '@moonshot-ai/core/llm/request';
 import {
   isToolActive as evaluateToolActive,
   resolveActiveToolNames,
 } from '#/agent/toolPolicy/evaluate';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { TOOL_SELECT_FLAG_ID } from '#/agent/toolSelect/flag';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import {
   ToolAccesses,
   isMcpToolName,
   type ExecutableToolContext,
+  type ExecutableToolErrorResult,
   type ExecutableToolResult,
   type ToolExecution,
 } from '#/tool/toolContract';
 import {
   AgentToolContribution,
-  registerAgentToolService,
-} from '#/agent/toolRegistry/toolContribution';
+  } from '#/agent/toolRegistry/toolContribution';
 import { isToolAvailable } from '#/agent/toolActivation/toolAvailability';
 import { IAgentToolRegistryService, type ToolReference } from '#/agent/toolRegistry/toolRegistry';
 import { type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
@@ -65,24 +64,16 @@ import { emitAgentRunSpawned, mirrorAgentRun, SubagentStarted } from '#/session/
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 import {
-  FORK_EXPERIMENTAL_UNAVAILABLE,
-  forkIncompatibility,
-} from '#/session/subagent/spawn';
-import { SUBAGENT_FORK_FLAG_ID } from '#/session/subagent/flag';
-import {
-  buildSubagentModelDescriptions,
-  exposesSubagentModelChoice,
   formatSubagentTimeoutDescription,
   resolveSubagentModelPool,
   resolveSubagentTimeoutMs,
-  stripSubagentForkParameter,
-  stripSubagentModelParameter,
   type SubagentModelSource,
 } from '#/session/subagent/configSection';
 import {
   BACKGROUND_AGENT_UNAVAILABLE,
   DEFAULT_PROFILE_NAME,
   ISubagentTool,
+  RESUME_WITH_MODEL_UNAVAILABLE,
   RESUME_WITH_TYPE_UNAVAILABLE,
   RESUMED_LABEL,
   SUBAGENT_STOPPED_MESSAGE,
@@ -90,7 +81,7 @@ import {
   USER_INTERRUPTED_SUBAGENT_MESSAGE,
   type SubagentToolInput,
 } from './agent';
-import type { TokenUsage } from '#human/llm-requester/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 export const PARTIAL_OUTPUT_NOTICE =
   '[partial output] The subagent did not finish this run. Below is the text it wrote before it ended; it is incomplete and unverified.';
@@ -116,10 +107,9 @@ export type SubagentHandle = {
 import AGENT_BACKGROUND_DISABLED_DESCRIPTION from './agent-background-disabled.md?raw';
 import AGENT_BACKGROUND_DESCRIPTION from './agent-background-enabled.md?raw';
 import AGENT_DESCRIPTION_BASE from './agent.md?raw';
-import AGENT_FORK_DESCRIPTION from './agent-fork.md?raw';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const SUBAGENT_TOOL_PARAMETERS = toInputJsonSchema(SubagentToolInputSchema);
-const SUBAGENT_TOOL_PARAMETERS_NO_MODEL = stripSubagentModelParameter(SUBAGENT_TOOL_PARAMETERS);
 const READ_MEDIA_FILE_TOOL_NAME = 'ReadMediaFile';
 const MCP_GLOB_MAGIC = /[*?[\]{}!@+()]/;
 
@@ -132,12 +122,7 @@ export class SubagentTool implements ISubagentTool {
   readonly name: string = 'Agent';
 
   get parameters(): Record<string, unknown> {
-    const parameters = exposesSubagentModelChoice(this.config)
-      ? SUBAGENT_TOOL_PARAMETERS
-      : SUBAGENT_TOOL_PARAMETERS_NO_MODEL;
-    return this.flags.enabled(SUBAGENT_FORK_FLAG_ID)
-      ? parameters
-      : stripSubagentForkParameter(parameters);
+    return SUBAGENT_TOOL_PARAMETERS;
   }
 
   private readonly callerAgentId: string;
@@ -154,7 +139,7 @@ export class SubagentTool implements ISubagentTool {
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
-    @IModelCatalog private readonly modelCatalog: IModelCatalog,
+    @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
@@ -163,6 +148,7 @@ export class SubagentTool implements ISubagentTool {
     @IConfigService private readonly config: IConfigService,
     @IFlagService private readonly flags: IFlagService,
     @AgentToolContribution private readonly contributions: CollectionView<AgentToolContribution>,
+    @IAgentReadMediaModeService private readonly readMediaMode: IAgentReadMediaModeService,
   ) {
     this.callerAgentId = scopeContext.agentId;
     this.canRunInBackground = () =>
@@ -179,9 +165,6 @@ export class SubagentTool implements ISubagentTool {
       ? AGENT_BACKGROUND_DESCRIPTION
       : AGENT_BACKGROUND_DISABLED_DESCRIPTION;
     let description = `${AGENT_DESCRIPTION_BASE}\n\n${backgroundDescription}`;
-    if (this.flags.enabled(SUBAGENT_FORK_FLAG_ID)) {
-      description += `\n\n${AGENT_FORK_DESCRIPTION}`;
-    }
     const own = this.loop.data();
     const catalogProfiles = this.catalogProfiles();
     const allowlist = this.effectiveAllowlist(own);
@@ -204,10 +187,6 @@ export class SubagentTool implements ISubagentTool {
     );
     if (typeLines) {
       description += `\n\nAvailable agent types (pass via subagent_type):\n${typeLines}`;
-    }
-    const modelLines = buildSubagentModelDescriptions(this.config);
-    if (modelLines !== undefined) {
-      description += `\n\n${modelLines}`;
     }
     return description;
   }
@@ -245,16 +224,18 @@ export class SubagentTool implements ISubagentTool {
       }
     });
     if (refs.get(READ_MEDIA_FILE_TOOL_NAME)?.source !== 'user') {
-      if (this.anySubagentModelSupports((capabilities) => capabilities.image_in || capabilities.video_in)) {
+      if (
+        !this.readMediaMode.merged() &&
+        this.anySubagentModelSupports((capabilities) => capabilities?.image_in === true || capabilities?.video_in === true)
+      ) {
         refs.set(READ_MEDIA_FILE_TOOL_NAME, { name: READ_MEDIA_FILE_TOOL_NAME, source: 'builtin' });
       } else {
         refs.delete(READ_MEDIA_FILE_TOOL_NAME);
       }
     }
     if (
-      !this.flags.enabled(TOOL_SELECT_FLAG_ID) ||
       !this.anySubagentModelSupports((capabilities) =>
-        capabilities.dynamically_loaded_tools === true && capabilities.tool_use,
+        capabilities?.dynamically_loaded_tools === true && capabilities.tool_use === true,
       )
     ) {
       refs.delete(SELECT_TOOLS_TOOL_NAME);
@@ -262,12 +243,14 @@ export class SubagentTool implements ISubagentTool {
     return [...refs.values()];
   }
 
-  private anySubagentModelSupports(supports: (capabilities: ModelCapability) => boolean): boolean {
+  private anySubagentModelSupports(
+    supports: (capabilities: ModelCapability | undefined) => boolean,
+  ): boolean {
     const pool = resolveSubagentModelPool(this.config);
     if (pool === undefined) return supports(this.loop.getModelCapabilities());
     for (const alias of Object.keys(pool.models)) {
       try {
-        const capabilities = this.modelCatalog.get(alias).capabilities;
+        const capabilities = this.modelCatalog.get(alias).spec.capability;
         if (supports(capabilities)) return true;
       } catch {
       }
@@ -275,35 +258,33 @@ export class SubagentTool implements ISubagentTool {
     return false;
   }
 
-  async resolveExecution(args: SubagentToolInput): Promise<ToolExecution> {
+  private parseSubagentInput(
+    args: SubagentToolInput,
+  ):
+    | ExecutableToolErrorResult
+    | {
+        readonly requestedProfileName: string | undefined;
+        readonly resumeAgentId: string | undefined;
+      } {
     const requestedProfileName = args.subagent_type?.length ? args.subagent_type : undefined;
-    const resumeAgentId = args.resume?.trim();
-
-    if (
-      resumeAgentId !== undefined &&
-      resumeAgentId.length > 0 &&
-      requestedProfileName !== undefined
-    ) {
+    const resumeAgentId = args.resume?.trim() || undefined;
+    if (resumeAgentId !== undefined && requestedProfileName !== undefined) {
       return { output: RESUME_WITH_TYPE_UNAVAILABLE, isError: true };
     }
-
-    if (args.fork === true) {
-      if (!this.flags.enabled(SUBAGENT_FORK_FLAG_ID)) {
-        return { output: FORK_EXPERIMENTAL_UNAVAILABLE, isError: true };
-      }
-      const forkError = forkIncompatibility(args, this.loop.data());
-      if (forkError !== undefined) {
-        return { output: forkError, isError: true };
-      }
+    if (resumeAgentId !== undefined && args.model !== undefined) {
+      return { output: RESUME_WITH_MODEL_UNAVAILABLE, isError: true };
     }
+    return { requestedProfileName, resumeAgentId };
+  }
 
-    const profileNameForDisplay =
-      resumeAgentId !== undefined && resumeAgentId.length > 0
-        ? (await this.resumeProfileName(resumeAgentId)) ?? RESUMED_LABEL
-        : (requestedProfileName ??
-            (args.fork === true
-              ? (this.loop.data().profileName ?? DEFAULT_PROFILE_NAME)
-              : DEFAULT_PROFILE_NAME));
+  async resolveExecution(args: SubagentToolInput): Promise<ToolExecution> {
+    const parsed = this.parseSubagentInput(args);
+    if ('isError' in parsed) return parsed;
+    const { requestedProfileName, resumeAgentId } = parsed;
+
+    const profileNameForDisplay = resumeAgentId !== undefined
+      ? (await this.resumeProfileName(resumeAgentId)) ?? RESUMED_LABEL
+      : requestedProfileName ?? DEFAULT_PROFILE_NAME;
     const prefix = args.run_in_background === true ? 'Launching background' : 'Launching';
     let stop: ((context: {
       readonly reason: unknown;
@@ -366,7 +347,6 @@ export class SubagentTool implements ISubagentTool {
         callerAgentId: this.callerAgentId,
         profileName: args.subagent_type,
         model: args.model,
-        fork: args.fork === true,
       });
       const spawned = await this.subagents.spawn({
         callerAgentId: this.callerAgentId,
@@ -484,23 +464,9 @@ export class SubagentTool implements ISubagentTool {
     try {
       signal.throwIfAborted();
       const runInBackground = args.run_in_background === true;
-      const requestedProfileName = args.subagent_type?.length ? args.subagent_type : undefined;
-      const resumeAgentId = args.resume?.trim();
-      const isResume = resumeAgentId !== undefined && resumeAgentId.length > 0;
-
-      if (isResume && requestedProfileName !== undefined) {
-        return { output: RESUME_WITH_TYPE_UNAVAILABLE, isError: true };
-      }
-
-      if (args.fork === true) {
-        if (!this.flags.enabled(SUBAGENT_FORK_FLAG_ID)) {
-          return { output: FORK_EXPERIMENTAL_UNAVAILABLE, isError: true };
-        }
-        const forkError = forkIncompatibility(args, this.loop.data());
-        if (forkError !== undefined) {
-          return { output: forkError, isError: true };
-        }
-      }
+      const parsed = this.parseSubagentInput(args);
+      if ('isError' in parsed) return parsed;
+      const { requestedProfileName, resumeAgentId } = parsed;
 
       const allowBackground = this.canRunInBackground();
       if (runInBackground && !allowBackground) {
@@ -521,9 +487,9 @@ export class SubagentTool implements ISubagentTool {
         this.log.warn('subagent launch failed', {
           toolCallId,
           runInBackground,
-          operation: isResume ? 'resume' : 'spawn',
+          operation: resumeAgentId !== undefined ? 'resume' : 'spawn',
           subagentType: requestedProfileName ?? DEFAULT_PROFILE_NAME,
-          resumeAgentId: isResume ? resumeAgentId : undefined,
+          resumeAgentId,
           error,
         });
         throw error;
@@ -569,7 +535,6 @@ export class SubagentTool implements ISubagentTool {
           parentToolCallId: toolCallId,
           description: args.description,
           runInBackground,
-          fork: args.fork === true,
           model: handle.model,
           modelSource: handle.modelSource,
           taskId,
@@ -593,20 +558,25 @@ export class SubagentTool implements ISubagentTool {
         detach?.(formatBackgroundAgentResult(taskId, handle, args.description, allowBackground, false));
       }
       let rejectDeadline: (error: Error) => void = () => {};
-      const deadline = new Promise<never>((_resolve, reject) => {
-        rejectDeadline = reject;
-      });
-      timeoutHandle = setTimeout(() => {
-        timedOut = true;
-        controller.abort('Timed out');
-        const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
-        forceHandle = setTimeout(() => {
-          writePartialOutput();
-          rejectDeadline(new Error('Timed out'));
-        }, graceMs);
-        forceHandle.unref?.();
-      }, timeoutMs);
-      timeoutHandle.unref?.();
+      const deadline =
+        timeoutMs > 0
+          ? new Promise<never>((_resolve, reject) => {
+              rejectDeadline = reject;
+            })
+          : undefined;
+      if (timeoutMs > 0) {
+        timeoutHandle = setTimeout(() => {
+          timedOut = true;
+          controller.abort('Timed out');
+          const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
+          forceHandle = setTimeout(() => {
+            writePartialOutput();
+            rejectDeadline(new Error('Timed out'));
+          }, graceMs);
+          forceHandle.unref?.();
+        }, timeoutMs);
+        timeoutHandle.unref?.();
+      }
       setStop(({ reason, abandon }) => {
         controller.abort(reason);
         const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
@@ -625,7 +595,10 @@ export class SubagentTool implements ISubagentTool {
       if (signal.aborted) requestAbort();
       else signal.addEventListener('abort', requestAbort, { once: true });
       try {
-        const outcome = await Promise.race([handle.completion, deadline]);
+        const outcome =
+          deadline === undefined
+            ? await handle.completion
+            : await Promise.race([handle.completion, deadline]);
         write?.(outcome.result);
         stopCode = outcome.stopReason;
         status = 'completed';
@@ -634,12 +607,7 @@ export class SubagentTool implements ISubagentTool {
         if (signal.aborted && (isAbortError(error) || error === signal.reason)) {
           writePartialOutput();
           status = 'killed';
-          const reason = signal.reason;
-          stopReason = typeof reason === 'string'
-            ? reason
-            : reason instanceof Error
-              ? reason.message
-              : String(reason);
+          stopReason = errorMessage(signal.reason);
         } else {
           stopCode = stopCodeOf(error);
           writePartialOutput();
@@ -792,11 +760,6 @@ function truncateReason(reason: string): string {
   return `${sliceOnCodePointBoundary(reason, REASON_MAX_CHARS)}… [truncated]`;
 }
 
-registerAgentToolService(ISubagentTool, SubagentTool, {
-  name: 'Agent',
-  domain: 'subagent',
-  requiredEnvironmentCapabilities: ['process'],
-});
 
 function buildProfileDescriptions(
   profiles: readonly AgentProfile[],

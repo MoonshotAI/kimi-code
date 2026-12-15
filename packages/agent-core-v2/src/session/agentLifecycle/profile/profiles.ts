@@ -5,6 +5,7 @@ import {
   skillActiveFor,
   TASK_AGENT_ROLE_PREFIX,
 } from '#/app/agentProfileCatalog/profile-shared';
+import { TOWER_MAIN_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
 
 import EXPLORE_ROLE from './explore-overlay.md?raw';
 
@@ -36,9 +37,7 @@ const AGENT_TOOLS = [
   'GetGoal',
   'SetGoalBudget',
   'UpdateGoal',
-  'TowerInit',
-  'TowerStatus',
-  'TowerTeardown',
+  ...TOWER_MAIN_EXECUTION_TOOL_NAMES,
   'mcp__*',
 ] as const;
 

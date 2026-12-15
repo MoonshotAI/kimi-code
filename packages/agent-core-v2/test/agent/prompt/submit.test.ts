@@ -1,33 +1,25 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { say } from '@moonshot-ai/testkit/model';
+import { describe, expect, it as base } from 'vitest';
 
 import { IEventService } from '#/app/event/event';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+
+const it = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
 describe('prompt submit', () => {
-  let ctx: TestAgentContext;
-
-  afterEach(async () => {
-    try {
-      await ctx.expectResumeMatches();
-    } finally {
-      await ctx.dispose();
-    }
-  });
-
-  it('submits a prompt and returns the turn id', async () => {
-    ctx = createTestAgent();
-    ctx.mockNextResponse({ type: 'text', text: 'hi' });
+  it('submits a prompt and returns the turn id', async ({ agent: ctx, model }) => {
+    model.script(say('hi'));
 
     const launched = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
     expect(launched?.turn_id).toBe(0);
     await ctx.untilTurnEnd();
+    await ctx.expectResumeMatches();
   });
 
-  it('derives the session title and lastPrompt from the first prompt', async () => {
-    ctx = createTestAgent();
-    ctx.mockNextResponse({ type: 'text', text: 'hi' });
+  it('derives the session title and lastPrompt from the first prompt', async ({ agent: ctx, model }) => {
+    model.script(say('hi'));
 
     const events: { type: string; payload?: unknown }[] = [];
     const sub = ctx.get(IEventService).subscribe((event) => events.push(event));
@@ -49,11 +41,11 @@ describe('prompt submit', () => {
     expect(payload?.patch?.lastPrompt).toBe('hello title');
 
     await ctx.untilTurnEnd();
+    await ctx.expectResumeMatches();
   });
 
-  it('keeps a custom title and only refreshes lastPrompt on a later prompt', async () => {
-    ctx = createTestAgent();
-    ctx.mockNextResponse({ type: 'text', text: 'hi' });
+  it('keeps a custom title and only refreshes lastPrompt on a later prompt', async ({ agent: ctx, model }) => {
+    model.script(say('hi'));
 
     await ctx.get(ISessionMetadata).setTitle('keep-me');
 
@@ -67,5 +59,6 @@ describe('prompt submit', () => {
     expect(metadata.lastPrompt).toBe('should not become the title');
 
     await ctx.untilTurnEnd();
+    await ctx.expectResumeMatches();
   });
 });

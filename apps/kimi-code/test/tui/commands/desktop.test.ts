@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { KimiRegionProfile } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiRegionProfile } from '@moonshot-ai/kimi-code-account';
 
 import { handleDesktopCommand } from '#/tui/commands/desktop';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +12,10 @@ function ctrl(): AbortSignal {
 }
 
 const NO_FD = null;
+
+function quotedMention(path: string): string {
+  return `@"${path.replaceAll('\\', '/')}"`;
+}
 
 function resolveFdPath(): string | null {
   const command = process.platform === 'win32' ? 'where' : 'which';
@@ -194,7 +198,12 @@ describe('FileMentionProvider', () => {
     const all = await provider.getSuggestions(['/'], 0, 1, { signal: ctrl() });
     const suggestions = await provider.getSuggestions(['/la'], 0, 3, { signal: ctrl() });
 
-    expect(all?.items.map((item) => item.value)).toEqual(expected);
+    expect(all?.items.map((item) => item.value)).toEqual([
+      'plan',
+      'skill:lark-approval',
+      'skill:lark-calendar',
+      'skill:lark-vc',
+    ]);
     expect(suggestions?.items.map((item) => item.value)).toEqual(expected);
     expect(suggestions?.items[0]?.data?.['group']).toBeUndefined();
     expect(suggestions?.items.slice(1).every((item) => item.data?.['group'] === 'skill')).toBe(true);
@@ -210,9 +219,6 @@ describe('FileMentionProvider', () => {
   it('opens @ file mention when typed in the middle of a slash command argument', async () => {
     writeFileSync(join(workDir, 'README.md'), 'readme');
     const provider = new FileMentionProvider([GOAL_COMMAND], workDir, NO_FD);
-    // Cursor sits in the middle of the /goal argument text, right after a
-    // freshly typed `@`. The slash-argument guard must not suppress the @
-    // file list here.
     const line = '/goal Fix the @checkout docs';
     const result = await provider.getSuggestions([line], 0, '/goal Fix the @'.length, {
       signal: ctrl(),
@@ -321,8 +327,6 @@ describe('FileMentionProvider', () => {
 
   it('joins multiple aliases with an ASCII comma in the label', async () => {
     const provider = new FileMentionProvider([HELP_FULL_COMMAND], workDir, NO_FD);
-    // '?' only matches the alias, not the primary name, so the label must
-    // list the aliases.
     const result = await provider.getSuggestions(['/?'], 0, 2, { signal: ctrl() });
 
     expect(result).not.toBeNull();
@@ -505,7 +509,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
   });
 
@@ -523,7 +527,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'target-needle.ts')),
     );
   });
 
@@ -558,16 +562,13 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
     );
   });
 
   it.runIf(IS_FD_INSTALLED)(
     'uses fd for additionalDirs even when cwd is large enough to exhaust the fallback scanner',
     async () => {
-      // Fill cwd with enough entries to push the filesystem fallback past its
-      // 2000-entry scan cap, so it would never reach the additional root. fd
-      // searches each root independently and still finds the deep target.
       for (let i = 0; i < 2000; i++) {
         writeFileSync(join(workDir, `filler-${i}.ts`), 'export {};');
       }
@@ -582,7 +583,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -590,9 +591,6 @@ describe('FileMentionProvider', () => {
   it.runIf(IS_FD_INSTALLED)(
     'treats a bare fd command name as executable and resolves it via PATH',
     async () => {
-      // A bare "fd" (system PATH lookup) must not be mistaken for unavailable;
-      // otherwise the large cwd would push the fallback scanner past its cap
-      // and hide the deep target in the additional root.
       for (let i = 0; i < 2000; i++) {
         writeFileSync(join(workDir, `filler-${i}.ts`), 'export {};');
       }
@@ -607,7 +605,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -627,8 +625,23 @@ describe('FileMentionProvider', () => {
     const additionalResult = await provider.getSuggestions(['@add'], 0, 4, { signal: ctrl() });
     expect(additionalResult).not.toBeNull();
     expect(additionalResult!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
+  });
+
+  it('describes filesystem fallback @ mentions by the path they insert: relative in cwd, absolute in additionalDirs', async () => {
+    mkdirSync(join(workDir, 'src'), { recursive: true });
+    writeFileSync(join(workDir, 'src', 'beta.ts'), 'export {};');
+    const extraDir = createExtraDir();
+    writeFileSync(join(extraDir, 'beta-extra.ts'), 'export {};');
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir]);
+
+    const result = await provider.getSuggestions(['@beta'], 0, 5, { signal: ctrl() });
+
+    expect(result).not.toBeNull();
+    const described = result!.items.map((item) => [item.label, item.description]);
+    expect(described).toContainEqual(['beta.ts', 'src/beta.ts']);
+    expect(described).toContainEqual(['beta-extra.ts', join(extraDir, 'beta-extra.ts').replaceAll('\\', '/')]);
   });
 
   it('deduplicates cwd and additionalDir candidates by absolute path', async () => {
@@ -640,9 +653,7 @@ describe('FileMentionProvider', () => {
     const result = await provider.getSuggestions(['@overlap'], 0, 8, { signal: ctrl() });
 
     expect(result).not.toBeNull();
-    const overlapItems = result!.items.filter(
-      (item) => item.description === join(extraDir, 'src', 'Overlap.ts').replaceAll('\\', '/'),
-    );
+    const overlapItems = result!.items.filter((item) => item.label === 'Overlap.ts');
     expect(overlapItems).toHaveLength(1);
     expect(overlapItems[0]?.value).toBe('@extra/src/Overlap.ts');
   });
@@ -660,6 +671,38 @@ describe('FileMentionProvider', () => {
       expect(result).toBeNull();
     },
   );
+
+  it('matches @ file mentions regardless of query case and prefers exact-case matches within the same tier', async () => {
+    for (const name of [
+      'addUser.ts',
+      'AddUserService.java',
+      'UserController.java',
+      'UserAccount.ts',
+      'userAccountHelper.ts',
+    ]) {
+      writeFileSync(join(workDir, name), '');
+    }
+
+    const fdPaths = IS_FD_INSTALLED ? [FD_PATH!, NO_FD] : [NO_FD];
+    for (const fdPath of fdPaths) {
+      const provider = new FileMentionProvider([], workDir, fdPath);
+      const add = await provider.getSuggestions(['@Add'], 0, 4, { signal: ctrl() });
+      const addValues = add?.items.map((item) => item.value) ?? [];
+      expect(addValues).toContain('@addUser.ts');
+      expect(addValues).toContain('@AddUserService.java');
+      expect(addValues.indexOf('@AddUserService.java')).toBeLessThan(addValues.indexOf('@addUser.ts'));
+
+      const upper = await provider.getSuggestions(['@User'], 0, 5, { signal: ctrl() });
+      const upperValues = upper?.items.map((item) => item.value) ?? [];
+      expect(upperValues).toContain('@UserAccount.ts');
+      expect(upperValues).toContain('@userAccountHelper.ts');
+      expect(upperValues.indexOf('@UserAccount.ts')).toBeLessThan(upperValues.indexOf('@userAccountHelper.ts'));
+
+      const lower = await provider.getSuggestions(['@user'], 0, 5, { signal: ctrl() });
+      const lowerValues = lower?.items.map((item) => item.value) ?? [];
+      expect(lowerValues.indexOf('@userAccountHelper.ts')).toBeLessThan(lowerValues.indexOf('@UserAccount.ts'));
+    }
+  });
 
   it('filesystem fallback ranks match quality before gitignored status and excludes .git', async () => {
     expect(spawnSync('git', ['init', '--quiet'], { cwd: workDir }).status).toBe(0);
@@ -940,7 +983,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, 'normal.txt'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'bash');
-      const text = `cd ${workDir}/`;
+      const text = `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -959,7 +1002,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, '.dotfile'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt');
-      const text = `cd ${workDir}/`;
+      const text = `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -970,6 +1013,33 @@ describe('FileMentionProvider', () => {
       expect(labels).toContain('.hidden/');
       expect(labels).toContain('.dotfile');
     });
+  });
+
+  describe('native absolute path completion', () => {
+    it.each(['bash', 'prompt'] as const)(
+      'completes absolute paths written with native separators or forward slashes in %s mode',
+      async (mode) => {
+        mkdirSync(join(workDir, 'visible'));
+        writeFileSync(join(workDir, 'visible', 'notes.md'), '');
+        const slashWorkDir = workDir.replaceAll('\\', '/');
+        const provider = new FileMentionProvider([], workDir, NO_FD, [], () => mode);
+        const cases = [
+          { prefix: `${workDir}${sep}`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${slashWorkDir}/`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}vis`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}visible${sep}no`, value: `"${slashWorkDir}/visible/notes.md"` },
+        ];
+
+        for (const { prefix, value } of cases) {
+          const text = `cd "${prefix}`;
+          const result = await provider.getSuggestions([text], 0, text.length, {
+            signal: ctrl(),
+            force: true,
+          });
+          expect(result?.items.map((item) => item.value), text).toEqual([value]);
+        }
+      },
+    );
   });
 
   describe('bash-mode path applyCompletion', () => {
@@ -1009,7 +1079,6 @@ describe('FileMentionProvider', () => {
         '/tmp/My',
       );
       expect(result.lines[0]).toBe('cd "/tmp/My Dir/"');
-      // Cursor sits before the closing quote so the next `/` continues inside it.
       expect(result.cursorCol).toBe('cd "/tmp/My Dir/'.length);
     });
 
@@ -1022,7 +1091,6 @@ describe('FileMentionProvider', () => {
         { value: 'help', label: 'help' },
         '/',
       );
-      // pi-tui's slash-command branch: beforePrefix + '/' + value + ' '
       expect(result.lines[0]).toBe('/help ');
     });
   });
@@ -1060,10 +1128,6 @@ describe('FileMentionProvider', () => {
         () => 'bash',
       );
 
-      // `/add-dir ` (trailing space) used to be re-triggered with force:false,
-      // which let pi-tui's own slash-command handling return subcommand
-      // completions. Bash mode now only ever triggers force:true path
-      // completion, so the argument completer must not run.
       const text = '/add-dir ';
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
@@ -1092,6 +1156,62 @@ describe('FileMentionProvider', () => {
 
       expect(getArgumentCompletions).toHaveBeenCalled();
       expect(result?.items.map((item) => item.label)).toContain('shared/');
+    });
+  });
+
+  describe('skill order', () => {
+    function orderedProvider(): FileMentionProvider {
+      const commands = [
+        { name: 'skill:review', description: 'Review', isSkill: true, skillSource: 'project' as const, workspaceDir: '/work/zeta', skillPath: '/work/zeta/review/SKILL.md' },
+        { name: 'skill:review', description: 'Review', isSkill: true, skillSource: 'project' as const, workspaceDir: '/work/alpha', skillPath: '/work/alpha/review/SKILL.md' },
+        { name: 'check-docs', description: 'Docs', isSkill: true, skillSource: 'builtin' as const, skillPath: 'builtin://check-docs' },
+        { name: 'skill:lint', description: 'Lint', isSkill: true, skillSource: 'project' as const, workspaceDir: workDir, skillPath: `${workDir}/lint/SKILL.md` },
+        { name: 'plan', description: 'Toggle plan mode' },
+        { name: 'skill:brainstorm', description: 'Brainstorm', isSkill: true, skillSource: 'user' as const, skillPath: '/home/skills/brainstorm/SKILL.md' },
+        { name: 'skill:agent-browser', description: 'Browse', isSkill: true, skillSource: 'extra' as const, skillPath: '/extra/agent-browser/SKILL.md' },
+      ];
+      return new FileMentionProvider(
+        commands,
+        workDir,
+        NO_FD,
+        [],
+        () => 'prompt',
+        new Set(commands.filter((command) => command.isSkill === true).map((command) => command.name)),
+      );
+    }
+
+    function emptyQueryOrder(): string[] {
+      return [
+        `${workDir}/lint/SKILL.md`,
+        '/work/alpha/review/SKILL.md',
+        '/work/zeta/review/SKILL.md',
+        '/extra/agent-browser/SKILL.md',
+        '/home/skills/brainstorm/SKILL.md',
+        'builtin://check-docs',
+      ];
+    }
+
+    it('lists commands first, then skills by source group with the current folder first', async () => {
+      const result = await orderedProvider().getSuggestions(['/'], 0, 1, { signal: ctrl() });
+
+      expect(result?.items[0]?.value).toBe('plan');
+      expect(result?.items.slice(1).map((item) => item.data?.['skillPath'])).toEqual(emptyQueryOrder());
+    });
+
+    it('orders inline skill suggestions the same way', async () => {
+      const line = 'hello /';
+      const result = await orderedProvider().getSuggestions([line], 0, line.length, { signal: ctrl() });
+
+      expect(result?.items.map((item) => item.data?.['skillPath'])).toEqual(emptyQueryOrder());
+    });
+
+    it('keeps the server default variant first once a query is typed', async () => {
+      const result = await orderedProvider().getSuggestions(['/skill:review'], 0, 13, { signal: ctrl() });
+
+      expect(result?.items.map((item) => item.data?.['skillPath'])).toEqual([
+        '/work/zeta/review/SKILL.md',
+        '/work/alpha/review/SKILL.md',
+      ]);
     });
   });
 

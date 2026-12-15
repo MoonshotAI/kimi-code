@@ -1,4 +1,4 @@
-import { fetchManagedUserInfo, type ManagedUserInfo } from '@moonshot-ai/kimi-code-oauth';
+import { fetchManagedUserInfo, type ManagedUserInfo } from '@moonshot-ai/kimi-code-account';
 
 import { currentKimiProfile } from '#/utils/region';
 
@@ -9,10 +9,6 @@ export interface BannerAudienceContext {
   accountRegion?: 'cn' | 'oversea';
 }
 
-/** The wire shape of a banner's `kfc_audience` targeting block. Every field
-    is optional; absent means "no constraint on this dimension". The enums
-    are the server contract — the meets* validators still reject out-of-contract
-    values at runtime, since a mis-edited config can violate them at any time. */
 export interface KfcAudience {
   login?: 'all' | 'logged_in' | 'anonymous' | null;
   tiers?: number[] | null;

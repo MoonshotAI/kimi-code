@@ -1,3 +1,4 @@
+import { open, stat, type FileHandle } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -10,8 +11,11 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { acquireOrWhenReady, pinnedGeneration, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IBashParserService } from '#/app/bashParser/bashParser';
+import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
+  DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
   type ExecutableToolContext,
   type ExecutableToolResult,
   type ToolExecution,
@@ -20,10 +24,10 @@ import {
   type ToolOutputAccumulatorResult,
   ToolOutputAccumulator,
 } from '#/tool/output-accumulator';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { renderPrompt } from '#/_base/utils/render-prompt';
+import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
 import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
 import bashDescriptionTemplate from './bash.md?raw';
 import {
@@ -37,6 +41,11 @@ import {
 } from './bash';
 
 const MS_PER_SECOND = 1000;
+const MAX_RELAY_OUTPUT_BYTES = 16 * 1024 * 1024;
+const MAX_OUTPUT_FILE_BYTES = 5 * 1024 * 1024 * 1024;
+const OUTPUT_FILE_SIZE_CHECK_MS = 5_000;
+
+const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
 const BACKGROUND_GUIDANCE =
   'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskOutput` only for a non-blocking snapshot, and `TaskStop` only to cancel.';
@@ -51,6 +60,11 @@ const TIMEOUT_KILLS_WITH_BACKGROUND =
   'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is killed. The user can also move a running foreground command to the background at any time.';
 
 const TIMEOUT_KILLS = 'Set `timeout` for possibly long-running commands. A command that hits its timeout is killed.';
+
+interface BashStopContext {
+  readonly reason: unknown;
+  readonly abandon: (result?: ExecutableToolResult) => void;
+}
 
 function timeoutCapS(isBackground: boolean): number {
   return isBackground ? MAX_BACKGROUND_TIMEOUT_S : MAX_TIMEOUT_S;
@@ -82,6 +96,7 @@ export class BashTool implements IBashTool {
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IConfigService private readonly config: IConfigService,
+    @IBashParserService private readonly bashParser?: IBashParserService,
   ) {}
 
   private allowBackground(): boolean {
@@ -118,16 +133,14 @@ export class BashTool implements IBashTool {
   resolveExecution(args: BashInput): ToolExecution {
     const expectedGeneration = this.reviewedGeneration();
     const preview = args.command.length > 50 ? `${args.command.slice(0, 50)}…` : args.command;
-    let stop = ({ abandon }: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }): void => {
+    let stop = ({ abandon }: BashStopContext): void => {
       abandon({ isError: true, output: 'Aborted before command started' });
     };
     return {
       description: args.run_in_background
         ? `Starting background: ${preview}`
         : `Running: ${preview}`,
+      concurrencySafe: this.isConcurrencySafe(args.command),
       display: {
         kind: 'command',
         command: args.command,
@@ -142,6 +155,18 @@ export class BashTool implements IBashTool {
         stop = next;
       }),
     };
+  }
+
+  private isConcurrencySafe(command: string): boolean {
+    if (this.bashParser === undefined) return false;
+    const readOnly = analyzeBashReadOnly(this.bashParser.parse(command, READ_ONLY_PARSE_OPTIONS));
+    if (readOnly.rejection !== undefined) return false;
+    if (readOnly.hasRiskyWindowsArg !== true) return true;
+    try {
+      return this.environment.inspect().host?.pathClass !== 'win32';
+    } catch {
+      return false;
+    }
   }
 
   private reviewedGeneration(): string | undefined {
@@ -166,6 +191,7 @@ export class BashTool implements IBashTool {
     view: EnvironmentWorkspaceView,
     cwd: string | undefined,
     command: string,
+    outputFile: string | undefined,
   ): Promise<IHostProcess> {
     const env = view.host;
     const effectiveCwd = view.resolve(cwd ?? view.workDir);
@@ -176,21 +202,24 @@ export class BashTool implements IBashTool {
       TERM: 'dumb',
       GIT_TERMINAL_PROMPT: process.env['GIT_TERMINAL_PROMPT'] ?? '0',
       SHELL: env.shellPath,
+      KIMI_CODE_SESSION_ID: this.ctx.sessionId,
+      KIMI_CODE_WORKSPACE_ID: this.ctx.workspaceId,
     };
 
-    return processService.spawn(env.shellPath, ['-c', shellCommand], { cwd: effectiveCwd, env: noninteractiveEnv });
+    return processService.spawn(env.shellPath, ['-c', shellCommand], {
+      cwd: effectiveCwd,
+      env: noninteractiveEnv,
+      outputFile,
+    });
   }
 
   private async execution(
     args: BashInput,
     ctx: ExecutableToolContext,
     expectedGeneration: string | undefined,
-    setStop: (stop: (context: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }) => void) => void,
+    setStop: (stop: (context: BashStopContext) => void) => void,
   ): Promise<ExecutableToolResult> {
-    const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, set, detach, onDetach } = ctx;
+    const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, set, detach, onDetach, useOutputFile } = ctx;
     const validationError = this.validateRunRequest(args, signal);
     if (validationError !== undefined) return validationError;
 
@@ -211,10 +240,20 @@ export class BashTool implements IBashTool {
           ? this.detachTimeoutMs()
           : normalizeTimeoutMs(args.timeout, true)
       : foregroundTimeoutMs;
+    const candidateOutputFile = useOutputFile === undefined || this.taskOutputs.openExternalFile === undefined
+      ? undefined
+      : this.taskOutputs.taskOutputPhysicalPath(taskId);
     const builder = new ToolOutputAccumulator();
+    let stopWhileStarting: BashStopContext | undefined;
+    setStop((context) => {
+      stopWhileStarting = context;
+    });
     let proc: IHostProcess;
     try {
-      proc = lease.track(await this.spawn(lease.environment.process!, view, args.cwd, command), this.ctx.sessionId);
+      proc = lease.track(
+        await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile),
+        this.ctx.sessionId,
+      );
     } catch (error) {
       lease.dispose();
       return {
@@ -224,6 +263,8 @@ export class BashTool implements IBashTool {
     }
     closeProcessStdin(proc);
 
+    const outputFile = proc.outputFile;
+    const directOutput = outputFile !== undefined ? useOutputFile?.() : undefined;
     let detached = startsInBackground;
     let timedOut = false;
     let stopReason: string | undefined;
@@ -232,15 +273,36 @@ export class BashTool implements IBashTool {
     let detachScenario: 'foreground_detached' | 'foreground_detached_by_user' = 'foreground_detached_by_user';
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let forceHandle: ReturnType<typeof setTimeout> | undefined;
+    let sizeHandle: ReturnType<typeof setInterval> | undefined;
     const onProcessOutput = (_kind: 'stdout' | 'stderr', text: string): void => {
       outputBytes += Buffer.byteLength(text);
-      if (!outputLimitTripped && outputBytes > 16 * 1024 * 1024) {
+      if (!outputLimitTripped && outputBytes > MAX_RELAY_OUTPUT_BYTES) {
         outputLimitTripped = true;
         stopReason = outputLimitReason();
         void proc.kill('SIGTERM').catch(() => {});
       }
       builder.write(text);
     };
+    const onOutputFileSize = (size: number): void => {
+      if (outputLimitTripped || proc.exitCode !== null || size <= MAX_OUTPUT_FILE_BYTES) return;
+      outputLimitTripped = true;
+      stopReason = outputFileLimitReason();
+      void proc.kill('SIGTERM').catch(() => {});
+    };
+    const unfollow = outputFile !== undefined && directOutput?.follow !== undefined && !startsInBackground
+      ? directOutput.follow(0, (text, offset) => {
+          builder.write(text);
+          directOutput.emit(text, offset);
+        })
+      : undefined;
+    if (outputFile !== undefined) {
+      sizeHandle = setInterval(() => {
+        void stat(outputFile)
+          .then((info) => onOutputFileSize(info.size))
+          .catch(() => {});
+      }, OUTPUT_FILE_SIZE_CHECK_MS);
+      sizeHandle.unref?.();
+    }
     const forceStop = async (): Promise<void> => {
       try {
         if (proc.exitCode === null) await proc.kill('SIGKILL');
@@ -273,6 +335,7 @@ export class BashTool implements IBashTool {
         if (this.allowBackground() && this.autoBackgroundOnTimeout() && !detached) {
           detachScenario = 'foreground_detached';
           detached = true;
+          unfollow?.();
           const started = this.backgroundStartedResult(taskId, proc, description, {
             title: 'Command timed out and moved to background',
             brief: `Backgrounded ${taskId} after timeout`,
@@ -294,6 +357,7 @@ export class BashTool implements IBashTool {
     };
     const requestDetach = (output: string, scenario: 'background_started' | 'foreground_detached' | 'foreground_detached_by_user', brief?: string): void => {
       detached = true;
+      unfollow?.();
       detachScenario = scenario === 'background_started' ? 'foreground_detached_by_user' : scenario;
       detach?.(output, brief);
       if (scenario !== 'background_started') armTimeout(this.detachTimeoutMs());
@@ -301,6 +365,7 @@ export class BashTool implements IBashTool {
     onDetach?.(() => {
       if (!detached) armTimeout(this.detachTimeoutMs());
       detached = true;
+      unfollow?.();
       const started = this.backgroundStartedResult(
         taskId,
         proc,
@@ -317,7 +382,7 @@ export class BashTool implements IBashTool {
         brief: started.brief,
       };
     });
-    setStop(({ reason, abandon }) => {
+    const stop = ({ reason, abandon }: BashStopContext): void => {
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
@@ -330,7 +395,9 @@ export class BashTool implements IBashTool {
         });
       }, graceMs);
       forceHandle.unref?.();
-    });
+    };
+    setStop(stop);
+    if (stopWhileStarting !== undefined) stop(stopWhileStarting);
 
     if (!startsInBackground) onForegroundTaskStart?.(taskId);
     setFields('running', null);
@@ -353,15 +420,32 @@ export class BashTool implements IBashTool {
           stopReason = error instanceof Error ? error.message : String(error);
         }
       } finally {
+        await directOutput?.drain();
+        unfollow?.();
         lease.dispose();
       }
+      const resultBuilder = detached && outputFile !== undefined
+        ? new ToolOutputAccumulator()
+        : builder;
+      const fileSizeBytes = resultBuilder === builder || outputFile === undefined
+        ? 0
+        : await hydrateBuilderFromFile(outputFile, resultBuilder);
       setFields(status, proc.exitCode);
-      return await this.completionResult(taskId, proc, builder, timeoutMs ?? foregroundTimeoutMs, {
-        status,
-        stopReason,
-        exitCode: proc.exitCode,
-      });
+      return await this.completionResult(
+        taskId,
+        proc,
+        resultBuilder,
+        timeoutMs ?? foregroundTimeoutMs,
+        {
+          status,
+          stopReason,
+          exitCode: proc.exitCode,
+        },
+        Math.max(resultBuilder.totalChars, fileSizeBytes),
+      );
     } finally {
+      unfollow?.();
+      if (sizeHandle !== undefined) clearInterval(sizeHandle);
       if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
       if (forceHandle !== undefined) clearTimeout(forceHandle);
     }
@@ -377,6 +461,7 @@ export class BashTool implements IBashTool {
       readonly stopReason?: string;
       readonly exitCode: number | null;
     },
+    totalChars = builder.totalChars,
   ): Promise<ExecutableToolResult> {
     const exitCode = current.exitCode;
     let result: ToolOutputAccumulatorResult;
@@ -403,7 +488,7 @@ export class BashTool implements IBashTool {
         brief: `Failed with exit code: ${String(exitCode)}`,
       });
     }
-    return this.addOutputReference(taskId, result, builder.totalChars);
+    return this.addOutputReference(taskId, result, totalChars);
   }
 
   private async addOutputReference(
@@ -474,7 +559,18 @@ export class BashTool implements IBashTool {
       'human_shell_hint: The task is visible in the background-task panel.';
 
     const foregroundResult = builder.ok('');
-    const foregroundOutput = foregroundResult.output.length > 0 ? foregroundResult.output : '';
+    const retainedOutput = foregroundResult.output.length > 0 ? foregroundResult.output : '';
+    const foregroundOutput = sliceOnCodePointBoundary(retainedOutput, DEFAULT_TOOL_RESULT_MAX_CHARS);
+    let truncationNotice = '';
+    if (foregroundOutput.length < retainedOutput.length) {
+      const fullOutputHint = this.allowBackground()
+        ? `use TaskOutput(task_id="${taskId}") to read the full output, including output produced after this message`
+        : 'you will be automatically notified when it completes';
+      truncationNotice =
+        `\n[foreground output truncated: ${String(builder.totalChars)} characters were produced ` +
+        `before this task moved to the background; only the first ${String(foregroundOutput.length)} are shown. ` +
+        `The task is still running and its output keeps growing — ${fullOutputHint}.]`;
+    }
     const result: ExecutableToolResult & {
       readonly brief: string;
       readonly output: string;
@@ -483,7 +579,7 @@ export class BashTool implements IBashTool {
       output:
         foregroundOutput.length === 0
           ? metadata
-          : `${metadata}\n\nforeground_output:\n${foregroundOutput}`,
+          : `${metadata}\n\nforeground_output:\n${foregroundOutput}${truncationNotice}`,
       brief: labels.brief,
     };
     return result;
@@ -516,11 +612,6 @@ export class BashTool implements IBashTool {
   }
 }
 
-registerAgentToolService(IBashTool, BashTool, {
-  name: 'Bash',
-  domain: 'os/backends',
-  requiredEnvironmentCapabilities: ['process'],
-});
 
 function formatTimeoutLabel(timeoutMs: number): string {
   return timeoutMs % 1000 === 0 ? `${String(timeoutMs / 1000)}s` : `${String(timeoutMs)}ms`;
@@ -546,6 +637,28 @@ function outputLimitReason(): string {
     'terminated. Redirect large output to a file (e.g. `command > out.txt`) and ' +
     'inspect it in slices instead.'
   );
+}
+
+function outputFileLimitReason(): string {
+  return 'Output limit exceeded: the command produced more than 5 GiB of output and was terminated.';
+}
+
+async function hydrateBuilderFromFile(path: string, builder: ToolOutputAccumulator): Promise<number> {
+  let file: FileHandle | undefined;
+  try {
+    file = await open(path, 'r');
+    const { size } = await file.stat();
+    if (size === 0) return 0;
+    const length = Math.min(size, DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS);
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await file.read(buffer, 0, length, 0);
+    builder.write(buffer.subarray(0, bytesRead).toString('utf8'));
+    return size;
+  } catch {
+    return 0;
+  } finally {
+    await file?.close();
+  }
 }
 
 function shellQuote(s: string): string {

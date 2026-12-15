@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
-import { join } from 'pathe';
-import { describe, expect, it } from 'vitest';
+import { readMcpLeftChildren, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { EnvironmentLease, EnvironmentStatus } from '#/environment/environment';
 import { EnvironmentError, environmentIsReady } from '#/environment/environmentRegistry';
@@ -21,10 +22,11 @@ import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProce
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 
 import {
-  crashAfterConnectFixture,
-  cwdStdioFixture,
-  stderrThenExitFixture,
-  stdioFixture,
+  crashAfterConnectServer,
+  cwdStdioServer,
+  hostPathClass,
+  mockStdioServer,
+  stderrThenExitServer,
 } from './stubs';
 
 function createClient(
@@ -34,7 +36,7 @@ function createClient(
   const environment = Object.assign(
     new FakeEnvironment(
       { environmentId: 'local', generation: 'test' },
-      { capabilities: ['process'] },
+      { capabilities: ['process'], pathClass: hostPathClass },
     ),
     { process: new HostProcessService() },
   );
@@ -92,6 +94,7 @@ function createEnvironmentClient(
     { environmentId, generation: 'test' },
     {
       capabilities: ['process'],
+      pathClass: hostPathClass,
       status: options.status ?? 'ready',
       host: options.host ?? { homeDir: process.cwd() },
     },
@@ -138,6 +141,19 @@ function createEnvironmentClient(
   return { client, calls, spawnEnvs, spawnCwds };
 }
 
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function killStillRunning(pids: readonly number[]): void {
+  for (const pid of pids.filter(isRunning)) process.kill(pid, 'SIGKILL');
+}
+
 function isPostCloseTransportError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return (
@@ -156,7 +172,7 @@ describe('StdioMcpClient', () => {
   });
 
   it('accepts executor local for backward compatibility', async () => {
-    const client = createClient({ transport: 'stdio', command: process.execPath, args: [stdioFixture], executor: 'local' });
+    const client = createClient({ transport: 'stdio', ...mockStdioServer(), executor: 'local' });
     try {
       await client.connect();
       const result = await client.callTool('echo', { text: 'hello' });
@@ -170,8 +186,7 @@ describe('StdioMcpClient', () => {
     const harness = createEnvironmentClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [stdioFixture],
+        ...mockStdioServer(),
         env: { KIMI_TEST_LITERAL: 'literal' },
       },
       { environmentId: 'dev-box' },
@@ -191,8 +206,7 @@ describe('StdioMcpClient', () => {
     const client = createClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [cwdStdioFixture],
+        ...cwdStdioServer(),
       },
       { defaultCwd: cwd },
     );
@@ -214,8 +228,7 @@ describe('StdioMcpClient', () => {
     const client = createClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [cwdStdioFixture],
+        ...cwdStdioServer(),
         cwd: configuredCwd,
       },
       { defaultCwd },
@@ -239,8 +252,7 @@ describe('StdioMcpClient', () => {
     const client = createClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [cwdStdioFixture],
+        ...cwdStdioServer(),
         cwd: 'tools/mcp',
       },
       { defaultCwd },
@@ -262,8 +274,7 @@ describe('StdioMcpClient', () => {
     const client = createClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [cwdStdioFixture],
+        ...cwdStdioServer(),
         cwd: outsideCwd,
       },
       { defaultCwd },
@@ -297,7 +308,7 @@ describe('StdioMcpClient', () => {
     ];
     const harnesses = cases.map(({ config, host }) =>
       createEnvironmentClient(
-        { transport: 'stdio', command: process.execPath, args: [cwdStdioFixture], ...config },
+        { transport: 'stdio', ...cwdStdioServer(), ...config },
         { environmentId: 'dev-box', host, defaultCwd: carrierCwd },
       ),
     );
@@ -318,8 +329,7 @@ describe('StdioMcpClient', () => {
   it('connects, lists tools, and round-trips a text result', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     try {
       await client.connect();
@@ -340,8 +350,7 @@ describe('StdioMcpClient', () => {
   it('propagates server-reported isError', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     try {
       await client.connect();
@@ -356,8 +365,7 @@ describe('StdioMcpClient', () => {
   it('forwards configured env to the spawned server', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
       env: { KIMI_TEST_ENV: 'forwarded-value' },
     });
     try {
@@ -372,12 +380,11 @@ describe('StdioMcpClient', () => {
   it('inherits parent process env so PATH/HOME survive; config.env overrides on conflict', async () => {
     const parentOnly = `KIMI_TEST_PARENT_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const shared = `KIMI_TEST_SHARED_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    process.env[parentOnly] = 'from-parent';
-    process.env[shared] = 'from-parent';
+    vi.stubEnv(parentOnly, 'from-parent');
+    vi.stubEnv(shared, 'from-parent');
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
       env: { [shared]: 'from-config' },
     });
     try {
@@ -387,8 +394,6 @@ describe('StdioMcpClient', () => {
       const overridden = await client.callTool('read_env', { name: shared });
       expect(overridden.content).toEqual([{ type: 'text', text: 'from-config' }]);
     } finally {
-      delete process.env[parentOnly];
-      delete process.env[shared];
       await client.close();
     }
   }, 15000);
@@ -397,9 +402,7 @@ describe('StdioMcpClient', () => {
     const banner = `kimi-test-stderr-${Date.now()}`;
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stderrThenExitFixture],
-      env: { KIMI_TEST_MCP_STDERR: banner },
+      ...stderrThenExitServer(banner),
     });
     try {
       await expect(client.connect()).rejects.toThrow();
@@ -412,8 +415,7 @@ describe('StdioMcpClient', () => {
   it('keeps the stderr buffer bounded so noisy servers cannot exhaust memory', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     try {
       await client.connect();
@@ -426,11 +428,11 @@ describe('StdioMcpClient', () => {
 
   it('notifies a session-evidence listener with hard evidence when the child exits after connect', async () => {
     const banner = `kimi-test-crash-${Date.now()}`;
+    const signalDir = mkdtempSync(join(tmpdir(), 'kimi-mcp-exit-signal-'));
+    const exitSignal = join(signalDir, 'exit');
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [crashAfterConnectFixture],
-      env: { KIMI_TEST_MCP_EXIT_AFTER_MS: '50', KIMI_TEST_MCP_STDERR: banner },
+      ...crashAfterConnectServer({ whenFile: exitSignal, stderr: banner }),
     });
     const closes: Array<{ kind?: string; stderr?: string; error?: string }> = [];
     client.onSessionEvidence((evidence) => {
@@ -442,6 +444,8 @@ describe('StdioMcpClient', () => {
     });
     try {
       await client.connect();
+      expect(closes).toEqual([]);
+      writeFileSync(exitSignal, '');
       for (let i = 0; i < 100; i++) {
         if (closes.length > 0) break;
         await new Promise((r) => setTimeout(r, 25));
@@ -451,16 +455,69 @@ describe('StdioMcpClient', () => {
       expect(closes[0]?.stderr ?? '').toContain(banner);
     } finally {
       await client.close();
+      await rm(signalDir, { recursive: true, force: true });
     }
   }, 15000);
+
+  it.skipIf(process.platform === 'win32')('terminates a server that closes its stdout but keeps running', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-closed-stdout-'));
+    const startLog = join(dir, 'starts.jsonl');
+    const closeSignal = join(dir, 'close');
+    const client = createClient({
+      transport: 'stdio',
+      ...mockStdioServer({ startLog, closeStdoutAfterConnect: { whenFile: closeSignal } }),
+    });
+    const evidence: string[] = [];
+    client.onSessionEvidence((reported) => {
+      evidence.push(reported.kind);
+    });
+    let servers: readonly number[] = [];
+    try {
+      await client.connect();
+      servers = (await readMcpStarts(startLog)).map((start) => start.pid);
+      expect(servers).toHaveLength(1);
+      writeFileSync(closeSignal, '');
+      await vi.waitFor(() => expect(evidence).toEqual(['hard']), { timeout: 5_000 });
+      await vi.waitFor(() => expect(servers.filter(isRunning)).toEqual([]), { timeout: 8_000 });
+    } finally {
+      await client.close();
+      killStillRunning(servers);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20000);
+
+  it.skipIf(process.platform === 'win32')('terminates the processes a server leaves in its group when it exits', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-left-child-'));
+    const exitSignal = join(dir, 'exit');
+    const childLog = join(dir, 'children.jsonl');
+    const client = createClient({
+      transport: 'stdio',
+      ...crashAfterConnectServer({ whenFile: exitSignal, leaveChildLog: childLog }),
+    });
+    const evidence: string[] = [];
+    client.onSessionEvidence((reported) => {
+      evidence.push(reported.kind);
+    });
+    let children: readonly number[] = [];
+    try {
+      await client.connect();
+      writeFileSync(exitSignal, '');
+      await vi.waitFor(() => expect(evidence).toEqual(['hard']), { timeout: 5_000 });
+      children = await readMcpLeftChildren(childLog);
+      expect(children).toHaveLength(1);
+      await vi.waitFor(() => expect(children.filter(isRunning)).toEqual([]), { timeout: 8_000 });
+    } finally {
+      await client.close();
+      killStillRunning(children);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20000);
 
   it('buffers an early close and replays it on listener registration', async () => {
     const banner = `kimi-test-early-${Date.now()}`;
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [crashAfterConnectFixture],
-      env: { KIMI_TEST_MCP_STDERR: banner, KIMI_TEST_MCP_EXIT_CODE: '0' },
+      ...crashAfterConnectServer({ code: 0, stderr: banner }),
     });
     try {
       await client.connect();
@@ -504,8 +561,7 @@ describe('StdioMcpClient', () => {
   it('does not fire session evidence when the caller closes the client itself', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     const closes: number[] = [];
     client.onSessionEvidence(() => closes.push(Date.now()));
@@ -522,7 +578,7 @@ describe('StdioMcpClient', () => {
     const environment = Object.assign(
       new FakeEnvironment(
         { environmentId: 'local', generation: 'test' },
-        { capabilities: ['process'] },
+        { capabilities: ['process'], pathClass: hostPathClass },
       ),
       { process: new HostProcessService() },
     );
@@ -562,8 +618,7 @@ describe('StdioMcpClient', () => {
   it('disposes tracked environment resources on close', async () => {
     const { client, tracked } = createTrackingClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     await client.connect();
     expect(tracked).toHaveLength(2);
@@ -618,6 +673,10 @@ describe('StdioMcpClient', () => {
   });
 
   it('does not hang when the process outlives its closed stdout', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const stdout = new PassThrough();
     stdout.end();
     const fakeProc: IHostProcess = {
@@ -655,8 +714,346 @@ describe('StdioMcpClient', () => {
         defaultCwd: process.cwd(),
       },
     );
-    await expect(client.connect()).rejects.toThrow(/Connection closed/);
+    try {
+      let settled = false;
+      const connecting = client.connect().finally(() => {
+        settled = true;
+      });
+      const rejected = expect(connecting).rejects.toThrow(/Connection closed/);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejected;
+    } finally {
+      await vi.runAllTimersAsync();
+    }
   }, 10000);
+
+  function stubServerProcess(): { readonly process: IHostProcess; readonly signals: (NodeJS.Signals | undefined)[] } {
+    const signals: (NodeJS.Signals | undefined)[] = [];
+    let exit!: (code: number) => void;
+    const exited = new Promise<number>((resolve) => {
+      exit = resolve;
+    });
+    return {
+      signals,
+      process: {
+        _serviceBrand: undefined,
+        pid: 4242,
+        exitCode: null,
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        wait: () => exited,
+        kill: async (signal) => {
+          signals.push(signal);
+          exit(143);
+        },
+        dispose: () => {},
+      },
+    };
+  }
+
+  function gatedEnvironmentClient(spawn: IHostProcessService['spawn']): {
+    readonly client: StdioMcpClient;
+    readonly connectEnvironment: () => void;
+    readonly leaseReleases: () => number;
+  } {
+    let connectEnvironment!: () => void;
+    const connected = new Promise<void>((resolve) => {
+      connectEnvironment = resolve;
+    });
+    let releases = 0;
+    const environment = Object.assign(
+      new FakeEnvironment({ environmentId: 'dev-box', generation: 'test' }, { capabilities: ['process'] }),
+      { process: { _serviceBrand: undefined, spawn } satisfies IHostProcessService },
+    );
+    const lease = (): EnvironmentLease => ({
+      environment,
+      track: (resource) => resource,
+      dispose: () => {
+        releases += 1;
+      },
+    });
+    const client = new StdioMcpClient(
+      { transport: 'stdio', command: 'server', args: [] },
+      {
+        environmentResolver: {
+          _serviceBrand: undefined,
+          inspect: () => environment,
+          acquire: lease,
+          acquireWhenReady: async () => {
+            await connected;
+            return lease();
+          },
+        },
+        environmentId: 'dev-box',
+      },
+    );
+    return { client, connectEnvironment, leaseReleases: () => releases };
+  }
+
+  it('starts no server when it is closed while its environment is still connecting', async () => {
+    const spawns: string[] = [];
+    const harness = gatedEnvironmentClient(async (command) => {
+      spawns.push(command);
+      return stubServerProcess().process;
+    });
+    const connecting = harness.client.connect();
+    await harness.client.close();
+    harness.connectEnvironment();
+
+    await expect(connecting).rejects.toThrow();
+    expect(spawns).toEqual([]);
+    expect(harness.leaseReleases()).toBe(1);
+  });
+
+  it('stops the server it was starting when it is closed meanwhile', async () => {
+    const server = stubServerProcess();
+    let spawnStarted!: () => void;
+    const spawning = new Promise<void>((resolve) => {
+      spawnStarted = resolve;
+    });
+    let finishSpawn!: () => void;
+    const harness = gatedEnvironmentClient(() => {
+      spawnStarted();
+      return new Promise((resolve) => {
+        finishSpawn = () => resolve(server.process);
+      });
+    });
+    harness.connectEnvironment();
+    const connecting = harness.client.connect();
+    await spawning;
+    await harness.client.close();
+    finishSpawn();
+
+    await expect(connecting).rejects.toThrow();
+    expect(server.signals).toEqual([undefined]);
+    expect(harness.leaseReleases()).toBe(1);
+  });
+
+  interface WireRequest {
+    readonly id?: number;
+    readonly method: string;
+  }
+
+  function wiredStreamClient(options: Partial<StdioMcpClientOptions> = {}): {
+    readonly client: StdioMcpClient;
+    readonly stdout: PassThrough;
+    readonly signals: (NodeJS.Signals | undefined)[];
+    readonly spawned: Promise<void>;
+    readonly nextRequest: () => Promise<WireRequest>;
+  } {
+    const server = stubServerProcess();
+    const stdin = server.process.stdin as PassThrough;
+    const stdout = server.process.stdout as PassThrough;
+    let markSpawned!: () => void;
+    const spawned = new Promise<void>((resolve) => {
+      markSpawned = resolve;
+    });
+    let pending = '';
+    const queue: WireRequest[] = [];
+    const waiters: Array<(request: WireRequest) => void> = [];
+    stdin.on('data', (chunk: Buffer) => {
+      pending += chunk.toString('utf8');
+      while (true) {
+        const newline = pending.indexOf('\n');
+        if (newline === -1) break;
+        const request = JSON.parse(pending.slice(0, newline)) as WireRequest;
+        pending = pending.slice(newline + 1);
+        if (request.id === undefined) continue;
+        const waiter = waiters.shift();
+        if (waiter !== undefined) waiter(request);
+        else queue.push(request);
+      }
+    });
+    const environment = Object.assign(
+      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] }),
+      {
+        process: {
+          _serviceBrand: undefined,
+          spawn: async () => {
+            markSpawned();
+            return server.process;
+          },
+        } satisfies IHostProcessService,
+      },
+    );
+    const client = new StdioMcpClient(
+      { transport: 'stdio', command: 'server', args: [] },
+      {
+        environmentResolver: {
+          _serviceBrand: undefined,
+          inspect: () => environment,
+          acquire: () => ({ environment, track: (resource) => resource, dispose: () => {} }),
+          acquireWhenReady: async () => ({ environment, track: (resource) => resource, dispose: () => {} }),
+        },
+        environmentId: 'local',
+        ...options,
+      },
+    );
+    return {
+      client,
+      stdout,
+      signals: server.signals,
+      spawned,
+      nextRequest: () => {
+        const queued = queue.shift();
+        if (queued !== undefined) return Promise.resolve(queued);
+        return new Promise((resolve) => {
+          waiters.push(resolve);
+        });
+      },
+    };
+  }
+
+  async function connectWiredClient(harness: ReturnType<typeof wiredStreamClient>, eol = '\n'): Promise<void> {
+    const connecting = harness.client.connect();
+    const init = await harness.nextRequest();
+    harness.stdout.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: init.id,
+        result: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          serverInfo: { name: 'wire-stub', version: '1.0.0' },
+        },
+      })}${eol}`,
+    );
+    await connecting;
+  }
+
+  async function writeInPieces(stdout: PassThrough, bytes: Buffer, pieceBytes: number): Promise<void> {
+    for (let offset = 0; offset < bytes.length; offset += pieceBytes) {
+      stdout.write(bytes.subarray(offset, Math.min(bytes.length, offset + pieceBytes)));
+      await Promise.resolve();
+    }
+  }
+
+  it('enforces a 32 MiB default stdio message limit', () => {
+    expect(StdioMcpClient.maxMessageBytes).toBe(32 * 1024 * 1024);
+  });
+
+  it('round-trips a multi-MiB UTF-8 result from a real stdio server', async () => {
+    const client = createClient({ transport: 'stdio', ...mockStdioServer() });
+    const text = '中文🚀'.repeat(512 * 1024);
+    try {
+      await client.connect();
+      const result = await client.callTool('echo', { text });
+      expect(result.isError).toBe(false);
+      expect(result.content).toEqual([{ type: 'text', text }]);
+    } finally {
+      await client.close();
+    }
+  }, 15000);
+
+  it('parses CRLF and byte-split UTF-8 messages batched into one stdout write', async () => {
+    const harness = wiredStreamClient();
+    try {
+      await connectWiredClient(harness, '\r\n');
+      const calling = harness.client.callTool('echo', { text: '你好🚀' });
+      const request = await harness.nextRequest();
+      const batch = Buffer.from(
+        `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/message', params: { level: 'info', data: '日志📦' } })}\r\n` +
+          `${JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: '已收到🚀中文' }] } })}\r\n`,
+        'utf8',
+      );
+      await writeInPieces(harness.stdout, batch, 3);
+      await expect(calling).resolves.toEqual({
+        content: [{ type: 'text', text: '已收到🚀中文' }],
+        isError: false,
+      });
+    } finally {
+      await harness.client.close();
+    }
+  });
+
+  it('disconnects and terminates a server that floods stdout without a newline after connect', async () => {
+    const harness = wiredStreamClient({ maxMessageBytes: 64 * 1024 });
+    const evidence: Array<{ kind: string; error?: string }> = [];
+    harness.client.onSessionEvidence((e) => {
+      evidence.push({ kind: e.kind, error: e.reason.error?.message });
+    });
+    try {
+      await connectWiredClient(harness);
+      const calling = harness.client.callTool('flood', {});
+      const rejection = expect(calling).rejects.toThrow(/Connection closed/);
+      await harness.nextRequest();
+      harness.stdout.write(Buffer.alloc(256 * 1024, 'x'));
+      await rejection;
+      await vi.waitFor(() => expect(harness.signals.length).toBeGreaterThan(0));
+      expect(evidence).toEqual([
+        { kind: 'hard', error: 'MCP stdio message exceeds the 64 KiB limit' },
+      ]);
+    } finally {
+      await harness.client.close();
+    }
+  });
+
+  it('rejects an oversized newline-terminated frame after connect and closes the server', async () => {
+    const harness = wiredStreamClient({ maxMessageBytes: 64 * 1024 });
+    const evidence: Array<{ kind: string; error?: string }> = [];
+    harness.client.onSessionEvidence((e) => {
+      evidence.push({ kind: e.kind, error: e.reason.error?.message });
+    });
+    try {
+      await connectWiredClient(harness);
+      const calling = harness.client.callTool('oversized', {});
+      const rejection = expect(calling).rejects.toThrow(/Connection closed/);
+      await harness.nextRequest();
+      harness.stdout.write(Buffer.concat([Buffer.alloc(128 * 1024, 'a'), Buffer.from('\n')]));
+      await rejection;
+      await vi.waitFor(() => expect(harness.signals.length).toBeGreaterThan(0));
+      expect(evidence).toEqual([
+        { kind: 'hard', error: 'MCP stdio message exceeds the 64 KiB limit' },
+      ]);
+    } finally {
+      await harness.client.close();
+    }
+  });
+
+  it('keeps off-heap buffering bounded when concurrent servers flood past the message limit', async () => {
+    const harnesses = Array.from({ length: 5 }, () => wiredStreamClient({ maxMessageBytes: 64 * 1024 }));
+    try {
+      for (const harness of harnesses) await connectWiredClient(harness);
+      const calls = harnesses.map((harness) => harness.client.callTool('flood', {}));
+      const rejections = calls.map((call) => expect(call).rejects.toThrow(/Connection closed/));
+      for (const harness of harnesses) await harness.nextRequest();
+      const baselineArrayBuffers = process.memoryUsage().arrayBuffers;
+      const sharedChunk = Buffer.alloc(64 * 1024, 'x');
+      for (let round = 0; round < 128; round++) {
+        for (const harness of harnesses) harness.stdout.write(sharedChunk);
+      }
+      await Promise.all(rejections);
+      for (const harness of harnesses) {
+        await vi.waitFor(() => expect(harness.signals.length).toBeGreaterThan(0));
+      }
+      expect(process.memoryUsage().arrayBuffers - baselineArrayBuffers).toBeLessThan(4 * 1024 * 1024);
+    } finally {
+      for (const harness of harnesses) await harness.client.close();
+    }
+  });
+
+  it('classifies an oversized startup flood as a protocol failure and terminates the server', async () => {
+    const harness = wiredStreamClient({ maxMessageBytes: 16 * 1024 });
+    try {
+      const connecting = harness.client.connect();
+      const rejection = expect(connecting).rejects.toSatisfy((err: unknown) => {
+        expect(err).toBeInstanceOf(McpClassifiedStartupError);
+        expect((err as McpClassifiedStartupError).failureKind).toBe('protocol');
+        expect((err as Error).message).toContain('MCP stdio message exceeds the 16 KiB limit');
+        return true;
+      });
+      await harness.spawned;
+      harness.stdout.write(Buffer.alloc(64 * 1024, 'x'));
+      await rejection;
+      await vi.waitFor(() => expect(harness.signals.length).toBeGreaterThan(0));
+    } finally {
+      await harness.client.close();
+    }
+  });
 });
 
 describe('mergeStdioEnv', () => {

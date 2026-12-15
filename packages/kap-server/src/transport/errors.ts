@@ -10,6 +10,17 @@ export class TimeoutError extends Error {
   }
 }
 
+export class ProtocolError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = 'ProtocolError';
+  }
+}
+
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   if (ms <= 0) return promise;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -30,6 +41,7 @@ const KIMI_TO_PROTOCOL: Record<string, ErrorCode> = {
   [ErrorCodes.REQUEST_INVALID]: ErrorCode.VALIDATION_FAILED,
   [ErrorCodes.CONFIG_INVALID]: ErrorCode.VALIDATION_FAILED,
   [ErrorCodes.MODEL_CONFIG_INVALID]: ErrorCode.VALIDATION_FAILED,
+  [ErrorCodes.PROFILE_UNKNOWN]: ErrorCode.VALIDATION_FAILED,
   [ErrorCodes.NOT_IMPLEMENTED]: ErrorCode.INTERNAL_ERROR,
   [ErrorCodes.PROMPT_NOT_FOUND]: ErrorCode.PROMPT_NOT_FOUND,
   [ErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
@@ -60,6 +72,8 @@ const KIMI_TO_PROTOCOL: Record<string, ErrorCode> = {
   [ErrorCodes.STORAGE_LOCKED]: ErrorCode.PERSISTENCE_FAILURE,
   [ErrorCodes.WIRE_VERSION_TOO_LOW]: ErrorCode.WIRE_VERSION_TOO_LOW,
   [ErrorCodes.SESSION_TOWER_MODE_INVALID]: ErrorCode.TOWER_MODE_INVALID,
+  [ErrorCodes.AGENT_NOT_CLOSABLE]: ErrorCode.AGENT_NOT_CLOSABLE,
+  [ErrorCodes.TURN_NOT_CONTINUABLE]: ErrorCode.TURN_NOT_CONTINUABLE,
   [ErrorCodes.AUTH_PROVISIONING_REQUIRED]: ErrorCode.AUTH_PROVISIONING_REQUIRED,
   [ErrorCodes.AUTH_TOKEN_MISSING]: ErrorCode.AUTH_TOKEN_MISSING,
   [ErrorCodes.AUTH_MODEL_NOT_RESOLVED]: ErrorCode.AUTH_MODEL_NOT_RESOLVED,
@@ -79,6 +93,9 @@ export function mapError(err: unknown, requestId: string): ReturnType<typeof err
     const details = PUBLIC_DETAIL_CODES.has(err.code) ? err.details : undefined;
     return errEnvelope(code, err.message, requestId, details);
   }
+  if (err instanceof ProtocolError) {
+    return errEnvelope(err.code, err.message, requestId, err.details);
+  }
   if (err instanceof TimeoutError) {
     return errEnvelope(ErrorCode.INTERNAL_ERROR, err.message, requestId);
   }
@@ -87,50 +104,4 @@ export function mapError(err: unknown, requestId: string): ReturnType<typeof err
     err instanceof Error ? err.message : String(err),
     requestId,
   );
-}
-
-export function mapDebugError(
-  err: unknown,
-  requestId: string,
-): ReturnType<typeof errEnvelope> & { stack?: string } {
-  return { ...mapError(err, requestId), stack: err instanceof Error ? err.stack : undefined };
-}
-
-export function validationEnvelope(
-  details: { path: string; message: string }[],
-  requestId: string,
-): {
-  code: number;
-  msg: string;
-  data: null;
-  request_id: string;
-  details: { path: string; message: string }[];
-} {
-  const first = details[0];
-  const msg =
-    first === undefined
-      ? 'validation failed'
-      : first.path === ''
-        ? first.message
-        : `${first.path}: ${first.message}`;
-  return {
-    code: ErrorCode.VALIDATION_FAILED,
-    msg,
-    data: null,
-    request_id: requestId,
-    details,
-  };
-}
-
-export function assertSerializable(value: unknown): unknown {
-  if (value === undefined) return null;
-  try {
-    JSON.stringify(value);
-  } catch (error) {
-    throw new Error2(
-      ErrorCodes.INTERNAL,
-      `result not serializable: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  return value;
 }

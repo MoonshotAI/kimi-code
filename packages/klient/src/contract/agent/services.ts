@@ -1,11 +1,3 @@
-/**
- * Agent-scope domain service contracts. These mirror the signatures of the
- * engine's domain Services (prompt / skill / loop / permissionMode / command /
- * contextMemory / tokenCounting / shellCommand / profile / usage / plan /
- * task) that the agent facade calls directly; payload and result schemas are
- * shared in `agent/schemas.ts` (they mirror the same wire shapes).
- */
-
 import { z } from 'zod';
 
 import { maybe, noResult } from '../helpers.js';
@@ -47,6 +39,7 @@ export const agentLoopContract = {
     output: steerResultSchema,
   },
   cancelFromUser: { input: z.tuple([z.number().optional()]), output: noResult },
+  cancelPrompt: { input: z.tuple([z.string()]), output: noResult },
 } satisfies ServiceContract;
 
 export const agentPermissionModeContract = {
@@ -62,7 +55,6 @@ export const agentEnvironmentBindingContract = {
   current: { input: z.tuple([]), output: environmentBindingSchema },
 } satisfies ServiceContract;
 
-/** `history` items are full `ContextMessage`s, mirrored as `unknown`. */
 export const agentContextMemoryContract = {
   get: { input: z.tuple([]), output: z.array(z.unknown()) },
 } satisfies ServiceContract;
@@ -97,7 +89,6 @@ export const agentPlanContract = {
   cancel: { input: z.tuple([z.string().optional()]), output: noResult },
 } satisfies ServiceContract;
 
-/** `McpServerEntry` from the engine's `mcpCore/connection-manager`. */
 export const mcpServerEntrySchema = z.object({
   name: z.string(),
   transport: z.enum(['stdio', 'http', 'sse']),
@@ -111,14 +102,27 @@ export const agentMcpContract = {
   list: { input: z.tuple([]), output: z.array(mcpServerEntrySchema) },
 } satisfies ServiceContract;
 
-/** `FullCompactionInput` from the engine's `agent/fullCompaction`. */
 export const fullCompactionInputSchema = z.object({
   source: z.enum(['manual', 'auto']),
   instruction: z.string().optional(),
 });
 
+export const submitManualCompactionInputSchema = z.object({
+  promptId: z.string().min(1).optional(),
+  instruction: z.string().optional(),
+});
+
+export const submitManualCompactionAckSchema = z.object({
+  promptId: z.string().min(1),
+  acceptedAs: z.enum(['compact', 'queue']),
+});
+
 export const agentFullCompactionContract = {
   begin: { input: z.tuple([fullCompactionInputSchema]), output: z.boolean() },
+  submitManual: {
+    input: z.tuple([submitManualCompactionInputSchema.optional()]),
+    output: submitManualCompactionAckSchema,
+  },
 } satisfies ServiceContract;
 
 export const agentTaskContract = {

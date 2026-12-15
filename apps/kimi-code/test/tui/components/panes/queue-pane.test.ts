@@ -65,6 +65,35 @@ describe('QueuePaneComponent', () => {
     expect(output).toContain('will send after current task');
   });
 
+  it('renders a scheduled compaction as a fixed status row above queued prompts without counting it', () => {
+    const component = inlinePane({
+      isCompacting: false,
+      isStreaming: true,
+      canSteerImmediately: true,
+      scheduledCompaction: { promptId: 'p_compact', instruction: 'keep decisions' },
+      messages: [{ text: 'next prompt' }],
+    });
+
+    const lines = component.render(120).map(stripAnsi);
+    expect(lines[1]).toContain('Scheduled /compact after current turn: keep decisions');
+    expect(lines[1]).not.toContain('❯');
+    expect(lines[2]).toContain('❯ next prompt');
+    expect(component.render(120).map(stripAnsi).join('\n')).toContain('ctrl-s to steer immediately');
+
+    const docked = new QueuePaneComponent({ maxBodyRows: 1 });
+    docked.setOptions({
+      isCompacting: false,
+      isStreaming: true,
+      canSteerImmediately: false,
+      scheduledCompaction: { promptId: 'p_compact' },
+      messages: [],
+    });
+    const onlyScheduled = docked.render(120).map(stripAnsi).join('\n');
+    expect(onlyScheduled).toContain('Scheduled /compact after current turn');
+    expect(onlyScheduled).not.toContain('1 queued');
+    expect(onlyScheduled).toContain('↑ to withdraw · esc to cancel scheduled /compact');
+  });
+
   it('renders compaction hint when waiting for compaction', () => {
     const component = inlinePane({
       isCompacting: true,
@@ -102,7 +131,7 @@ describe('QueuePaneComponent', () => {
     });
 
     const lines = component.render(30);
-    expect(lines).toHaveLength(3); // border + message + hint
+    expect(lines).toHaveLength(3);
     const messageLine = stripAnsi(lines[1] as string);
     expect(messageLine).not.toContain('a'.repeat(30));
     expect(messageLine.endsWith('…')).toBe(true);
@@ -117,7 +146,7 @@ describe('QueuePaneComponent', () => {
     });
 
     const lines = component.render(120);
-    expect(lines).toHaveLength(3); // border + message + hint
+    expect(lines).toHaveLength(3);
     const messageLine = stripAnsi(lines[1] as string);
     expect(messageLine).toContain('line one line two line three');
     expect(messageLine).not.toContain('\n');

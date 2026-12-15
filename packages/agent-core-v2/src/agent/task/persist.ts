@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs';
+import { open, stat } from 'node:fs/promises';
 import { join } from 'pathe';
 import type { EnvironmentPath } from '#/environment/environment';
 
 import { BugIndicatingError } from '#/errors';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { FileBody } from '#/tool/executor/output-store';
+import { ExternalFileBody, FileBody } from '#/tool/executor/output-store';
 import type { ToolOutput } from '#/tool/executor/types';
 
 const VALID_TASK_ID: RegExp = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-z]{8}$/;
@@ -126,6 +127,10 @@ export class AgentTaskPersistence {
     return this.taskOutputFileAt(taskId, this.primaryRoot());
   }
 
+  taskOutputPhysicalPath(taskId: string): string {
+    return this.taskOutputPhysicalFile(taskId);
+  }
+
   open(taskId: string): ToolOutput {
     const current = this.outputs.get(taskId);
     if (current !== undefined && current.closed !== true) return current;
@@ -134,6 +139,15 @@ export class AgentTaskPersistence {
     const output = body.open();
     this.outputs.set(taskId, output);
     return output;
+  }
+
+  openExternalFile(taskId: string): ToolOutput {
+    validateTaskId(taskId);
+    if (!(this.bodies.get(taskId) instanceof ExternalFileBody)) {
+      this.bodies.set(taskId, new ExternalFileBody(this.taskOutputPhysicalFile(taskId), 0o700));
+      this.outputs.delete(taskId);
+    }
+    return this.open(taskId);
   }
 
   async appendTaskOutput(taskId: string, chunk: string): Promise<void> {
@@ -166,6 +180,11 @@ export class AgentTaskPersistence {
   }
 
   async taskOutputSizeBytes(taskId: string): Promise<number> {
+    await this.flushTaskOutput(taskId);
+    if (existsSync(this.taskOutputPhysicalFile(taskId))) {
+      const size = await this.physicalFileSize(taskId);
+      if (size !== undefined) return size;
+    }
     const output = await this.readTaskOutputData(taskId);
     return output?.data.byteLength ?? 0;
   }
@@ -177,7 +196,11 @@ export class AgentTaskPersistence {
   async readTaskOutputBytes(taskId: string, offset: number, maxBytes: number): Promise<string> {
     const start = Math.max(0, Math.trunc(offset));
     const limit = Math.max(0, Math.trunc(maxBytes));
+    validateTaskId(taskId);
     if (limit === 0) return '';
+    await this.flushTaskOutput(taskId);
+    const slice = await this.readPhysicalSlice(taskId, start, limit);
+    if (slice !== undefined) return textDecoder.decode(slice.data);
     const output = await this.readTaskOutputData(taskId);
     if (output === undefined || start >= output.data.byteLength) return '';
     const end = Math.min(output.data.byteLength, start + limit);
@@ -189,19 +212,29 @@ export class AgentTaskPersistence {
     maxBytes: number,
   ): Promise<{ readonly offset: number; readonly data: Uint8Array } | undefined> {
     await this.flushTaskOutput(taskId);
-    if (existsSync(this.taskOutputPhysicalFile(taskId))) {
-      const output = this.open(taskId);
-      const totalBytes = output.preview(0).totalBytes;
-      const offset = Math.max(0, totalBytes - Math.max(0, Math.trunc(maxBytes)));
-      if (offset === totalBytes) return { offset, data: new Uint8Array() };
-      return { offset, data: Buffer.from(await output.read(offset, totalBytes - offset)) };
+    const limit = Math.max(0, Math.trunc(maxBytes));
+    const file = await open(this.taskOutputPhysicalFile(taskId), 'r').catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (file !== undefined) {
+      try {
+        const { size } = await file.stat();
+        const offset = Math.max(0, size - limit);
+        if (offset === size) return { offset, data: new Uint8Array() };
+        const data = Buffer.alloc(size - offset);
+        const { bytesRead } = await file.read(data, 0, data.byteLength, offset);
+        return { offset, data: data.subarray(0, bytesRead) };
+      } finally {
+        await file.close();
+      }
     }
     const root = this.fallbackRoot;
     if (root === undefined) return undefined;
     const scope = this.taskOutputScope(taskId, root);
     const size = await this.bytes.size(scope, OUTPUT_LOG_KEY);
     if (size === undefined) return undefined;
-    const offset = Math.max(0, size - Math.max(0, Math.trunc(maxBytes)));
+    const offset = Math.max(0, size - limit);
     if (offset === size) return { offset, data: new Uint8Array() };
     const parts: Uint8Array[] = [];
     for await (const part of this.bytes.readStream(scope, OUTPUT_LOG_KEY, { start: offset, end: size - 1 })) {
@@ -215,9 +248,25 @@ export class AgentTaskPersistence {
     maxPreviewBytes: number,
   ): Promise<AgentTaskStoredOutputSnapshot | undefined> {
     return this.serializeOutput(taskId, async () => {
+      await this.flushTaskOutput(taskId);
+      const previewLimit = Math.max(0, Math.trunc(maxPreviewBytes));
+      if (existsSync(this.taskOutputPhysicalFile(taskId)) && this.spillTarget?.() === undefined) {
+        const size = await this.physicalFileSize(taskId);
+        if (size !== undefined) {
+          const previewOffset = Math.max(0, size - previewLimit);
+          const slice = await this.readPhysicalSlice(taskId, previewOffset, previewLimit);
+          const data = slice?.data ?? new Uint8Array();
+          return {
+            outputPath: this.taskOutputFileAt(taskId, this.primaryRoot()),
+            outputSizeBytes: size,
+            previewBytes: data.byteLength,
+            truncated: previewOffset > 0,
+            preview: textDecoder.decode(data),
+          };
+        }
+      }
       const output = await this.readTaskOutputData(taskId);
       if (output === undefined) return undefined;
-      const previewLimit = Math.max(0, Math.trunc(maxPreviewBytes));
       const previewBytes = Math.min(previewLimit, output.data.byteLength);
       const previewOffset = output.data.byteLength - previewBytes;
       return {
@@ -233,6 +282,38 @@ export class AgentTaskPersistence {
   private async flushTaskOutput(taskId: string): Promise<void> {
     const output = this.outputs.get(taskId);
     if (output !== undefined && output.error() !== 'Tool output is closed') await output.flush();
+  }
+
+  private async physicalFileSize(taskId: string): Promise<number | undefined> {
+    try {
+      return (await stat(this.taskOutputPhysicalFile(taskId))).size;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
+  }
+
+  private async readPhysicalSlice(
+    taskId: string,
+    offset: number,
+    maxBytes: number,
+  ): Promise<{ readonly totalBytes: number; readonly offset: number; readonly data: Uint8Array } | undefined> {
+    const file = await open(this.taskOutputPhysicalFile(taskId), 'r').catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (file === undefined) return undefined;
+    try {
+      const { size } = await file.stat();
+      const start = Math.min(size, Math.max(0, Math.trunc(offset)));
+      const end = Math.min(size, start + Math.max(0, Math.trunc(maxBytes)));
+      if (end <= start) return { totalBytes: size, offset: start, data: new Uint8Array() };
+      const data = Buffer.alloc(end - start);
+      const { bytesRead } = await file.read(data, 0, data.byteLength, start);
+      return { totalBytes: size, offset: start, data: data.subarray(0, bytesRead) };
+    } finally {
+      await file.close();
+    }
   }
 
   private async readTaskOutputData(taskId: string): Promise<TaskOutputData | undefined> {
