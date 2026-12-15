@@ -12,6 +12,7 @@ import { Spacer } from '@moonshot-ai/pi-tui';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 
+import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
 import {
   PluginInstallTrustConfirmComponent,
   PluginMcpSelectorComponent,
@@ -37,11 +38,14 @@ import {
   capabilityIdForMarketplaceEntry,
   installedPluginForMarketplaceEntry,
   isCapabilityPluginId,
+  marketplaceEntryIdForInstalledPlugin,
 } from '../utils/capability-marketplace';
 import {
   formatPluginSourceLabel,
   isOfficialPluginInstall,
   isOfficialPluginSource,
+  matchesCatalogArtifact,
+  type CatalogTier,
 } from '../utils/plugin-source-label';
 import {
   KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,
@@ -49,7 +53,9 @@ import {
 } from '#/constant/app';
 import {
   loadPluginMarketplace,
+  readPluginMarketplaceCatalog,
   withMarketplaceLatestVersions,
+  type PluginMarketplace,
   type PluginMarketplaceEntry,
 } from '#/utils/plugin-marketplace';
 import {
@@ -424,27 +430,87 @@ function promptInstallTrust(
   });
 }
 
+function promptPanelInstallTrust(
+  host: SlashCommandHost,
+  panel: PluginsPanelComponent,
+  options: Omit<PluginInstallTrustConfirmOptions, 'onDone'>,
+): Promise<boolean> {
+  return new Promise((resolveConfirmed) => {
+    panel.showSubview(
+      new PluginInstallTrustConfirmComponent({
+        ...options,
+        onDone: (result: PluginInstallTrustConfirmResult) => {
+          panel.clearSubview();
+          host.state.ui.requestRender();
+          resolveConfirmed(result.kind === 'confirm');
+        },
+      }),
+    );
+    host.state.ui.requestRender();
+  });
+}
+
+function promptPanelNotice(
+  host: SlashCommandHost,
+  panel: PluginsPanelComponent,
+  title: string,
+  lines: readonly string[],
+): Promise<void> {
+  return new Promise((resolveDismissed) => {
+    const dismiss = () => {
+      panel.clearSubview();
+      host.state.ui.requestRender();
+      resolveDismissed();
+    };
+    panel.showSubview(
+      new ChoicePickerComponent({
+        title,
+        hint: 'Enter/Esc back to plugins',
+        notice: { lines: lines.map((text) => ({ text, tone: 'warning' as const })) },
+        options: [{ value: 'back', label: 'Back to plugins' }],
+        onSelect: dismiss,
+        onCancel: dismiss,
+      }),
+    );
+    host.state.ui.requestRender();
+  });
+}
+
+async function refreshPanelInstalled(
+  host: SlashCommandHost,
+  panel: PluginsPanelComponent,
+): Promise<void> {
+  try {
+    const api = await resolvePluginApi(host);
+    await host.refreshPluginCommands(host.session);
+    panel.setInstalled(await api.listPlugins());
+  } catch (error) {
+    log.warn('failed to refresh installed plugins after install', { error });
+  }
+}
+
 async function confirmMembershipPluginInstall(
   host: SlashCommandHost,
+  panel: PluginsPanelComponent,
   label: string,
   official: boolean,
 ): Promise<'confirmed' | 'cancelled' | 'blocked'> {
   const membership = await probePluginInstallMembership();
   if (membership.kind === 'signed-out') {
-    host.restoreEditor();
-    host.showStatus('Kimi Code membership required. Run /login to log in.', 'warning');
+    await promptPanelNotice(host, panel, label, [
+      'Kimi Code membership required. Run /login to log in.',
+    ]);
     return 'blocked';
   }
   if (!membership.codeMember) {
     const url = pluginMembershipUpgradeUrl();
-    host.restoreEditor();
-    host.showStatus(
-      `Kimi Code membership required. Upgrade: ${toTerminalHyperlink(url, url)}`,
-      'warning',
-    );
+    await promptPanelNotice(host, panel, label, [
+      'Kimi Code membership required. Upgrade:',
+      toTerminalHyperlink(url, url),
+    ]);
     return 'blocked';
   }
-  const confirmed = await promptInstallTrust(host, {
+  const confirmed = await promptPanelInstallTrust(host, panel, {
     label,
     official,
     consumesMembershipCredits: true,
@@ -489,6 +555,7 @@ export const __pluginsCommandInternals = {
   loadMarketplaceCatalog,
   pollCapabilityInstall,
   removePlugin,
+  renderPluginsList,
 };
 
 async function installCapabilityFromPanel(
@@ -496,6 +563,7 @@ async function installCapabilityFromPanel(
   panel: PluginsPanelComponent,
   entry: PluginMarketplaceEntry,
   capabilityId: CapabilityStatus['id'],
+  creditsNoticeShown = false,
 ): Promise<void> {
   const label = entry.displayName;
   panel.setInstalling(truncateForStatus(label));
@@ -599,6 +667,9 @@ async function installCapabilityFromPanel(
   }
   host.showStatus(`${label} is installed.`);
   host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
+  if (!creditsNoticeShown && isMembershipCreditPluginEntry(entry)) {
+    host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
+  }
 }
 
 async function installFromPanel(
@@ -606,33 +677,39 @@ async function installFromPanel(
   panel: PluginsPanelComponent,
   label: string,
   official: boolean,
-  install: () => Promise<void>,
+  install: () => Promise<string>,
   trustAlreadyConfirmed = false,
 ): Promise<void> {
-  if (!trustAlreadyConfirmed && !(await confirmInstallTrust(host, label, official))) {
-    host.showStatus(`Install cancelled: ${label}.`);
-    host.restoreEditor();
-    return;
+  if (!trustAlreadyConfirmed && !official) {
+    const confirmed = await promptPanelInstallTrust(host, panel, { label });
+    if (!confirmed) return;
   }
-  if (official) {
-    panel.setInstalling(truncateForStatus(label));
-  } else {
-    host.showStatus(`Installing or updating ${label} from marketplace…`);
-  }
+  panel.setInstalling(truncateForStatus(label));
   host.state.ui.requestRender();
   try {
-    await install();
+    const message = await install();
+    panel.clearInstalling();
+    await refreshPanelInstalled(host, panel);
+    panel.setStatusMessage(message);
   } catch (error) {
-    if (official) {
-      panel.clearInstalling();
-      host.state.ui.requestRender();
-    } else {
-      host.mountEditorReplacement(panel);
-    }
-    host.showError(`Failed to install ${label}: ${formatErrorMessage(error)}`);
+    panel.clearInstalling();
+    await promptPanelNotice(host, panel, label, [
+      `Failed to install ${label}: ${formatErrorMessage(error)}`,
+    ]);
     return;
   }
-  host.restoreEditor();
+  host.state.ui.requestRender();
+}
+
+function isOfficialMarketplaceEntry(
+  entry: PluginMarketplaceEntry,
+  catalogIsDefault: boolean,
+): boolean {
+  const category = entry.distribution?.category;
+  if (catalogIsDefault && (category !== undefined || entry.tier !== undefined)) {
+    return category !== undefined ? category === 'official' : entry.tier === 'official';
+  }
+  return isOfficialPluginSource(entry.source);
 }
 
 async function installMarketplaceEntryFromPanel(
@@ -647,29 +724,28 @@ async function installMarketplaceEntryFromPanel(
       'Marketplace plugin "kimi-webbridge" is legacy; install "kimi-browser-extension" instead',
     );
   }
-  const official = isOfficialPluginSource(entry.source);
+  const official = isOfficialMarketplaceEntry(entry, catalogIsDefault);
   let membershipConfirmed = false;
-  if (marketplaceSource === undefined && isMembershipCreditPluginEntry(entry)) {
+  if (catalogIsDefault && isMembershipCreditPluginEntry(entry)) {
     const api = await resolvePluginApi(host);
-    const alreadyInstalled = installedPluginForMarketplaceEntry(
-      entry.id,
-      await api.listPlugins(),
-      undefined,
-      catalogIsDefault,
-    );
+    const installed = await api.listPlugins();
+    const alreadyInstalled =
+      installedPluginForMarketplaceEntry(entry.id, installed, undefined, catalogIsDefault) ??
+      installed.find((plugin) => plugin.id === entry.id && matchesCatalogArtifact(plugin, entry));
     if (alreadyInstalled === undefined) {
-      const outcome = await confirmMembershipPluginInstall(host, entry.displayName, official);
-      if (outcome === 'blocked') return;
-      if (outcome === 'cancelled') {
-        host.showStatus(`Install cancelled: ${entry.displayName}.`);
-        return;
-      }
+      const outcome = await confirmMembershipPluginInstall(
+        host,
+        panel,
+        entry.displayName,
+        official,
+      );
+      if (outcome !== 'confirmed') return;
       membershipConfirmed = true;
     }
   }
   const capabilityId = capabilityIdForMarketplaceEntry(entry.id, catalogIsDefault);
   if (capabilityId !== undefined) {
-    await installCapabilityFromPanel(host, panel, entry, capabilityId);
+    await installCapabilityFromPanel(host, panel, entry, capabilityId, membershipConfirmed);
     return;
   }
   await installFromPanel(
@@ -682,6 +758,8 @@ async function installMarketplaceEntryFromPanel(
       entry,
       panel.expectedMarketplaceVersion(entry),
       marketplaceSource,
+      official,
+      membershipConfirmed,
     ),
     membershipConfirmed,
   );
@@ -743,7 +821,7 @@ async function handlePluginsPanelSelection(
       return;
     case 'details':
       host.restoreEditor();
-      await renderPluginInfo(host, selection.id);
+      await renderPluginInfo(host, selection.id, catalogIsDefault);
       return;
     case 'reload':
       await reloadPlugins(host);
@@ -764,7 +842,10 @@ async function handlePluginsPanelSelection(
         panel,
         selection.source,
         isOfficialPluginSource(selection.source),
-        () => installPluginFromSource(host, selection.source),
+        async () => {
+          await installPluginFromSource(host, selection.source);
+          return `Installed ${selection.source} · ${PLUGIN_RELOAD_HINT}`;
+        },
       );
       return;
   }
@@ -805,14 +886,63 @@ async function removePlugin(host: SlashCommandHost, id: string): Promise<void> {
   host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
 }
 
+const DEFAULT_CATALOG_TRUST_LOOKUP_TIMEOUT_MS = 2_000;
+
+async function readOptionalDefaultCatalog(workDir: string): Promise<PluginMarketplace | undefined> {
+  const signal = AbortSignal.timeout(DEFAULT_CATALOG_TRUST_LOOKUP_TIMEOUT_MS);
+  const lookup = readPluginMarketplaceCatalog({
+    workDir,
+    fetchImpl: (input, init) => fetch(input, { ...init, signal }),
+  });
+  lookup.catch(() => {});
+  return Promise.race([
+    lookup,
+    new Promise<undefined>((resolve) => {
+      if (signal.aborted) {
+        resolve(undefined);
+        return;
+      }
+      signal.addEventListener('abort', () => resolve(undefined), { once: true });
+    }),
+  ]);
+}
+
+async function defaultCatalogTiers(
+  host: SlashCommandHost,
+  plugins: readonly PluginSummary[],
+  catalogIsDefault: boolean,
+): Promise<ReadonlyMap<string, CatalogTier>> {
+  const tiers = new Map<string, CatalogTier>();
+  if (!catalogIsDefault || !plugins.some((p) => p.origin === 'marketplace' && p.managed !== true)) {
+    return tiers;
+  }
+  try {
+    const catalog = await readOptionalDefaultCatalog(host.state.appState.workDir);
+    if (catalog === undefined) return tiers;
+    for (const plugin of plugins) {
+      if (plugin.managed === true || plugin.origin !== 'marketplace') continue;
+      const entryId = plugin.catalogId ?? marketplaceEntryIdForInstalledPlugin(plugin.id, true);
+      const entry = catalog.plugins.find(
+        (candidate) => candidate.id === entryId && matchesCatalogArtifact(plugin, candidate),
+      );
+      if (entry?.tier !== undefined) tiers.set(plugin.id, entry.tier);
+    }
+  } catch (error) {
+    log.warn('failed to load default marketplace for plugin trust labels', { error });
+  }
+  return tiers;
+}
+
 async function renderPluginsList(
   host: SlashCommandHost,
   plugins?: readonly PluginSummary[],
 ): Promise<void> {
-  const currentPlugins = plugins ?? (await (await resolvePluginApi(host)).listPlugins());
+  const api = await resolvePluginApi(host);
+  const currentPlugins = plugins ?? (await api.listPlugins());
+  const catalogTiers = await defaultCatalogTiers(host, currentPlugins, isDefaultMarketplaceCatalog(undefined));
   const title = ` Plugins (${currentPlugins.length}) `;
   const panel = new UsagePanelComponent(
-    () => buildPluginsListLines({ plugins: currentPlugins }),
+    () => buildPluginsListLines({ plugins: currentPlugins, catalogTiers }),
     'primary',
     title,
   );
@@ -820,10 +950,15 @@ async function renderPluginsList(
   host.state.ui.requestRender();
 }
 
-async function renderPluginInfo(host: SlashCommandHost, id: string): Promise<void> {
+async function renderPluginInfo(
+  host: SlashCommandHost,
+  id: string,
+  catalogIsDefault = isDefaultMarketplaceCatalog(undefined),
+): Promise<void> {
   const info = await (await resolvePluginApi(host)).getPluginInfo(id);
+  const catalogTier = (await defaultCatalogTiers(host, [info], catalogIsDefault)).get(info.id);
   const panel = new UsagePanelComponent(
-    () => buildPluginsInfoLines({ info }),
+    () => buildPluginsInfoLines({ info, catalogTier }),
     'primary',
     ` ${info.id} `,
   );
@@ -847,8 +982,10 @@ async function installPluginFromMarketplace(
   host: SlashCommandHost,
   entry: PluginMarketplaceEntry,
   expectedVersion: string | undefined,
-  marketplaceSource?: string,
-): Promise<void> {
+  marketplaceSource: string | undefined,
+  official: boolean,
+  creditsNoticeShown: boolean,
+): Promise<string> {
   const session = await resolvePluginApi(host);
   const beforeList = await session.listPlugins();
   const migrateFrom =
@@ -863,7 +1000,17 @@ async function installPluginFromMarketplace(
     migrateFrom,
     marketplaceSource,
   });
-  showPluginInstallResult(host, beforeList, summary, isMembershipCreditPluginEntry(entry));
+  if (
+    !creditsNoticeShown &&
+    (isMembershipCreditPluginEntry(entry) || QUOTA_CONSUMING_PLUGIN_IDS.includes(summary.id)) &&
+    (isOfficialPluginInstall(summary) || (official && summary.source === 'zip-url'))
+  ) {
+    host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
+  }
+  const previous = beforeList.find((item) => item.id === summary.id);
+  const verb = previous === undefined ? 'Installed' : 'Updated';
+  const version = summary.version === undefined ? '' : ` ${summary.version}`;
+  return `${verb} ${summary.displayName}${version} · ${PLUGIN_RELOAD_HINT}`;
 }
 
 const PLUGIN_RELOAD_HINT = 'Run /new or /reload to apply plugin changes.';
@@ -886,6 +1033,7 @@ function showPluginInstallResult(
   beforeList: readonly PluginSummary[],
   summary: PluginSummary,
   consumesMembershipCredits = false,
+  official = false,
 ): void {
   const previous = beforeList.find((entry) => entry.id === summary.id);
   const serverWord = summary.mcpServerCount === 1 ? 'server' : 'servers';
@@ -898,7 +1046,7 @@ function showPluginInstallResult(
   host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
   if (
     (consumesMembershipCredits || QUOTA_CONSUMING_PLUGIN_IDS.includes(summary.id)) &&
-    isOfficialPluginInstall(summary)
+    (isOfficialPluginInstall(summary) || (official && summary.source === 'zip-url'))
   ) {
     host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
   }

@@ -14052,14 +14052,14 @@ capabilities = ["image_in", "video_in"]
       });
     });
     await vi.waitFor(() => {
-      const transcript = stripSgr(renderTranscript(driver));
-      expect(transcript).toContain('Installed Demo');
-      expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).not.toContain('Note: This plugin consumes membership credits based on usage.');
+      const rendered = stripSgr(panel.render(120).join('\n'));
+      expect(rendered).toContain('Installed Demo');
+      expect(rendered).toContain('Run /new or /reload to apply plugin changes.');
+      expect(stripSgr(renderTranscript(driver))).not.toContain(
+        'Note: This plugin consumes membership credits based on usage.',
+      );
     });
-    await vi.waitFor(() => {
-      expect(driver.state.editorContainer.children[0]).toBe(driver.state.editor);
-    });
+    expect(driver.state.editorContainer.children[0]).toBe(panel);
   });
 
   it('returns to the plugin list when a marketplace install fails', async () => {
@@ -14145,13 +14145,11 @@ capabilities = ["image_in", "video_in"]
     panel.handleInput('\r');
 
     await vi.waitFor(() => {
-      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
-        PluginInstallTrustConfirmComponent,
-      );
+      expect(stripSgr(panel.render(120).join('\n'))).toContain('Install third-party plugin Superpowers?');
     });
-    const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-    confirm.handleInput('\u001B[B');
-    confirm.handleInput('\r');
+    expect(driver.state.editorContainer.children[0]).toBe(panel);
+    panel.handleInput('\u001B[B');
+    panel.handleInput('\r');
 
     await vi.waitFor(() => {
       expect(session.installPlugin).toHaveBeenCalledWith({
@@ -14162,6 +14160,7 @@ capabilities = ["image_in", "video_in"]
         marketplaceSource: marketplacePath,
       });
     });
+    expect(driver.state.editorContainer.children[0]).toBe(panel);
   });
 
   it('restores the panel when a third-party marketplace install fails', async () => {
@@ -14202,17 +14201,17 @@ capabilities = ["image_in", "video_in"]
     panel.handleInput('\r');
 
     await vi.waitFor(() => {
-      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
-        PluginInstallTrustConfirmComponent,
-      );
+      expect(stripSgr(panel.render(120).join('\n'))).toContain('Install third-party plugin Superpowers?');
     });
-    const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-    confirm.handleInput('\u001B[B');
-    confirm.handleInput('\r');
+    panel.handleInput('\u001B[B');
+    panel.handleInput('\r');
 
     await vi.waitFor(() => {
-      expect(driver.state.editorContainer.children[0]).toBe(panel);
+      expect(stripSgr(panel.render(120).join('\n'))).toContain('Failed to install Superpowers');
     });
+    panel.handleInput('\r');
+    expect(stripSgr(panel.render(120).join('\n'))).toContain('Superpowers');
+    expect(driver.state.editorContainer.children[0]).toBe(panel);
   });
 
   it('removes a plugin record without auto-running any cleanup skill', async () => {
@@ -14254,9 +14253,11 @@ capabilities = ["image_in", "video_in"]
           sha256sum: 'a'.repeat(64),
           platforms: ['macos', 'windows', 'linux'],
           distribution: { category: 'official' },
+          billing: 'paid',
           displayName: 'Kimi Datasource',
           description: 'Datasource plugin',
-          source: 'https://code.kimi.com/kimi-code/plugins/official/kimi-datasource.zip',
+          source:
+            'https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/kimi-datasource/3.5.1/02abe5',
         },
       ],
     });
@@ -14277,13 +14278,14 @@ capabilities = ["image_in", "video_in"]
       panel.handleInput('\r');
 
       await vi.waitFor(() => {
-        expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
-          PluginInstallTrustConfirmComponent,
-        );
+        expect(stripSgr(panel.render(120).join('\n'))).toContain('Install plugin Kimi Datasource?');
       });
-      const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
-      confirm.handleInput('\u001B[B');
-      confirm.handleInput('\r');
+      expect(driver.state.editorContainer.children[0]).toBe(panel);
+      const dialogText = stripSgr(panel.render(120).join('\n'));
+      expect(dialogText).not.toContain('third-party');
+      expect(dialogText).toContain('This plugin consumes membership credits based on usage.');
+      panel.handleInput('\u001B[B');
+      panel.handleInput('\r');
 
       await vi.waitFor(() => {
         expect(session.installPlugin).toHaveBeenCalledWith({
@@ -14294,6 +14296,13 @@ capabilities = ["image_in", "video_in"]
           marketplaceSource: undefined,
         });
       });
+      await vi.waitFor(() => {
+        expect(stripSgr(panel.render(120).join('\n'))).toContain('Run /new or /reload to apply plugin changes.');
+      });
+      expect(driver.state.editorContainer.children[0]).toBe(panel);
+      expect(stripSgr(renderTranscript(driver))).not.toContain(
+        'Note: This plugin consumes membership credits based on usage.',
+      );
       const catalogRequests = services.requests('plugin-marketplace').slice(earlierCatalogRequests);
       expect(catalogRequests.length).toBeGreaterThan(0);
       for (const request of catalogRequests) {
@@ -14304,6 +14313,59 @@ capabilities = ["image_in", "video_in"]
       cachedToken.mockRestore();
       tokenProvider.mockRestore();
     }
+  });
+
+  it('shows official trust in plugin details for an official marketplace plugin hosted on TOS', async () => {
+    const tosUrl =
+      'https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/kimi-datasource/3.5.1/02abe5';
+    const services = kimiServices();
+    services.pluginMarketplace({
+      plugins: [
+        {
+          id: 'kimi-datasource',
+          version: '3.5.1',
+          distribution: { category: 'official' },
+          billing: 'paid',
+          displayName: 'Kimi Datasource',
+          platforms: ['macos', 'windows', 'linux'],
+          source: tosUrl,
+        },
+      ],
+    });
+    const installed = {
+      id: 'kimi-datasource',
+      displayName: 'Kimi Datasource',
+      version: '3.5.1',
+      enabled: true,
+      state: 'ok' as const,
+      skillCount: 1,
+      mcpServerCount: 0,
+      enabledMcpServerCount: 0,
+      hasErrors: false,
+      source: 'zip-url' as const,
+      origin: 'marketplace' as const,
+      catalogId: 'kimi-datasource',
+      originalSource: tosUrl,
+      installedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const session = makeSession({
+      listPlugins: vi.fn(async () => [installed]),
+      getPluginInfo: vi.fn(async () => ({
+        ...installed,
+        root: '/tmp/kimi-datasource',
+        mcpServers: [],
+        diagnostics: [],
+      })),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/plugins info kimi-datasource');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain(
+        'Trust:  official (Kimi-built and -maintained)',
+      );
+    });
   });
 
   it('shows an inline Official error when the marketplace is unreachable, keeping the panel open', async () => {

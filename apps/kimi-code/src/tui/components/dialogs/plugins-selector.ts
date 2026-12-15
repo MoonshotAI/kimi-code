@@ -24,11 +24,16 @@ import {
   dedupeCapabilityMarketplaceEntries,
   installedPluginForMarketplaceEntry,
 } from '#/tui/utils/capability-marketplace';
-import { formatPluginSourceLabel, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
+import {
+  formatPluginSourceLabel,
+  matchesCatalogArtifact,
+  pluginTrustLabel,
+} from '#/tui/utils/plugin-source-label';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderTabStrip } from '#/tui/utils/tab-strip';
 import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
 
+import { createInteractiveChildView } from '../chrome/dock-section';
 import { ChoicePickerComponent } from './choice-picker';
 
 const MCP_SERVER_PREFIX = 'mcp:';
@@ -299,7 +304,10 @@ export class PluginStopProcessesConfirmComponent extends ChoicePickerComponent {
   }
 }
 
-function overviewPluginDescription(plugin: PluginSummary): string {
+function overviewPluginDescription(
+  plugin: PluginSummary,
+  catalogTier?: 'official' | 'curated' | 'third-party',
+): string {
   const state = plugin.state === 'ok' ? '' : ` · state ${plugin.state}`;
   const skills = `${plugin.skillCount} skill${plugin.skillCount === 1 ? '' : 's'}`;
   const mcp =
@@ -308,7 +316,7 @@ function overviewPluginDescription(plugin: PluginSummary): string {
       : '';
   const diagnostics = plugin.hasErrors ? ' · diagnostics available' : '';
   const source = ` · ${formatPluginSourceLabel(plugin)}`;
-  const trust = ` · ${pluginTrustLabel(plugin)}`;
+  const trust = ` · ${pluginTrustLabel(plugin, catalogTier)}`;
   return `id ${plugin.id} · ${skills}${mcp}${source}${trust}${state}${diagnostics}`;
 }
 
@@ -387,7 +395,16 @@ const PLUGINS_PANEL_EXTERNAL_LINES = 2;
 const PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS = 30;
 
 export class PluginsPanelComponent extends Container implements Focusable {
-  focused = false;
+  private panelFocused = false;
+
+  get focused(): boolean {
+    return this.panelFocused;
+  }
+
+  set focused(focused: boolean) {
+    this.panelFocused = focused;
+    if (this.subview !== undefined) this.subview.focused = focused;
+  }
 
   private readonly opts: PluginsPanelOptions;
   private readonly customInput = new Input();
@@ -396,6 +413,8 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private listStart = 0;
   private market: MarketState = { status: 'idle' };
   private installing: string | undefined;
+  private subview: ChoicePickerComponent | undefined;
+  private statusMessage: string | undefined;
   private catalogVersions = new Map<string, string | undefined>();
 
   constructor(opts: PluginsPanelOptions) {
@@ -432,8 +451,10 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   setInstalled(plugins: readonly PluginSummary[]): void {
     this.opts.installed = plugins;
-    this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, plugins.length - 1));
-    this.listStart = Math.min(this.listStart, Math.max(0, plugins.length - 1));
+    if (this.activeTab.id === 'installed') {
+      this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, plugins.length - 1));
+      this.listStart = Math.min(this.listStart, Math.max(0, plugins.length - 1));
+    }
   }
 
   setMarketplace(entries: readonly PluginMarketplaceEntry[], source: string): void {
@@ -460,6 +481,35 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   clearInstalling(): void {
     this.installing = undefined;
+    this.invalidate();
+  }
+
+  showSubview(component: ChoicePickerComponent): void {
+    this.subview = component;
+    component.focused = this.panelFocused;
+    this.clear();
+    this.addChild(
+      createInteractiveChildView(
+        this,
+        (width) => [...component.render(width)],
+        (event) => {
+          component.focused = this.panelFocused;
+          return component.handleMouse(event);
+        },
+      ),
+    );
+    this.invalidate();
+  }
+
+  clearSubview(): void {
+    if (this.subview !== undefined) this.subview.focused = false;
+    this.subview = undefined;
+    this.clear();
+    this.invalidate();
+  }
+
+  setStatusMessage(message: string | undefined): void {
+    this.statusMessage = message;
     this.invalidate();
   }
 
@@ -528,11 +578,17 @@ export class PluginsPanelComponent extends Container implements Focusable {
   }
 
   handleInput(data: string): void {
+    const subview = this.subview;
+    if (subview !== undefined) {
+      subview.handleInput(data);
+      return;
+    }
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
     }
     if (matchesKey(data, Key.tab)) {
+      this.statusMessage = undefined;
       this.activeTabIndex = (this.activeTabIndex + 1) % PLUGINS_PANEL_TABS.length;
       this.selectedIndex = 0;
       this.listStart = 0;
@@ -540,6 +596,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
       return;
     }
     if (matchesKey(data, Key.shift('tab'))) {
+      this.statusMessage = undefined;
       this.activeTabIndex =
         (this.activeTabIndex - 1 + PLUGINS_PANEL_TABS.length) % PLUGINS_PANEL_TABS.length;
       this.selectedIndex = 0;
@@ -626,6 +683,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
   }
 
   private moveListSelection(total: number, delta: number): void {
+    this.statusMessage = undefined;
     this.selectedIndex = total === 0
       ? 0
       : Math.min(Math.max(0, this.selectedIndex + delta), total - 1);
@@ -671,9 +729,13 @@ export class PluginsPanelComponent extends Container implements Focusable {
   override invalidate(): void {
     super.invalidate();
     this.customInput.invalidate();
+    this.subview?.invalidate();
   }
 
   override render(width: number): string[] {
+    if (this.subview !== undefined) {
+      return [...super.render(width)];
+    }
     if (this.installing !== undefined) {
       return this.renderInstalling(width);
     }
@@ -710,6 +772,10 @@ export class PluginsPanelComponent extends Container implements Focusable {
       Math.max(0, terminalRows - PLUGINS_PANEL_EXTERNAL_LINES),
     );
     while (lines.length < targetLines - 1) lines.push('');
+    if (this.statusMessage !== undefined) {
+      if (lines.length >= targetLines - 1 && lines.at(-1) === '') lines.pop();
+      lines.push(chalk.hex(colors.warning)(` ${this.statusMessage}`));
+    }
     lines.push(chalk.hex(colors.primary)('─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }
@@ -751,6 +817,19 @@ export class PluginsPanelComponent extends Container implements Focusable {
     return ` Tab switch · ↑↓ navigate · Space toggle · D remove · M MCP · ${enter} · I details · R reload · Esc cancel`;
   }
 
+  private installedDefaultCatalogTier(
+    plugin: PluginSummary,
+  ): 'official' | 'curated' | 'third-party' | undefined {
+    if (plugin.managed === true || this.market.status !== 'loaded' || !this.catalogIsDefault) {
+      return undefined;
+    }
+    const entry = this.marketplaceEntries.find(
+      (candidate) => this.installedPluginForEntry(candidate)?.id === plugin.id,
+    );
+    if (entry === undefined || !matchesCatalogArtifact(plugin, entry)) return undefined;
+    return entry.tier;
+  }
+
   private installedUpdateStatus(
     plugin: PluginSummary,
   ): { entry: PluginMarketplaceEntry; local: string; latest: string } | undefined {
@@ -772,6 +851,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
     const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
     const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
     const status = pluginStatus(plugin);
+    const catalogTier = this.installedDefaultCatalogTier(plugin);
     const update = this.installedUpdateStatus(plugin);
     let line = prefix + labelStyle(plugin.displayName);
     if (status !== undefined) {
@@ -786,7 +866,10 @@ export class PluginsPanelComponent extends Container implements Focusable {
     }
     const descWidth = Math.max(1, width - 4);
     const out = [line];
-    for (const descLine of wrapOverviewDescription(overviewPluginDescription(plugin), descWidth)) {
+    for (const descLine of wrapOverviewDescription(
+      overviewPluginDescription(plugin, catalogTier),
+      descWidth,
+    )) {
       out.push(mutedHintLine(`    ${descLine}`, colors));
     }
     return out;

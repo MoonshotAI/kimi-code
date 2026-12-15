@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import chalk from 'chalk';
+import type { TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import type { CapabilityStatus, PluginSummary } from '@moonshot-ai/kimi-code-sdk';
 
 import {
@@ -238,6 +239,28 @@ describe('plugins selector dialogs', () => {
       source: 'local-path',
       originalSource: 'https://code.kimi.com/kimi-code/plugins/official/local',
     })).toBe('third-party');
+  });
+
+  it('labels marketplace plugins hosted on the shared TOS bucket by catalog tier, not URL alone', () => {
+    const tosPlugin = (id: string) => ({
+      id,
+      displayName: id,
+      enabled: true,
+      state: 'ok' as const,
+      skillCount: 0,
+      mcpServerCount: 0,
+      enabledMcpServerCount: 0,
+      hookCount: 0,
+      commandCount: 0,
+      hasErrors: false,
+      source: 'zip-url' as const,
+      origin: 'marketplace' as const,
+      originalSource: `https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/${id}/1.0.0/02abe5`,
+    });
+    expect(isOfficialPluginSource(tosPlugin('vercel').originalSource)).toBe(false);
+    expect(isOfficialPluginInstall(tosPlugin('kimi-datasource'))).toBe(false);
+    expect(pluginTrustLabel(tosPlugin('kimi-datasource'), 'official')).toBe('official');
+    expect(pluginTrustLabel(tosPlugin('vercel'), 'curated')).toBe('curated');
   });
 
   it('trusts the .ai Kimi plugin hosts with the same path rules', () => {
@@ -950,6 +973,34 @@ describe('plugins selector dialogs', () => {
     expect(out).toContain('Superpowers  enabled  update 4.0.0 → 5.0.0');
   });
 
+  it('keeps Installed-tab update badges for custom marketplaces without overriding trust labels', () => {
+    const installed = [
+      {
+        ...superpowers,
+        version: '4.0.0',
+        origin: 'marketplace' as const,
+        catalogId: 'superpowers',
+        source: 'zip-url' as const,
+        originalSource: 'https://example.test/s.zip',
+      },
+    ];
+    const entries = [
+      {
+        id: 'superpowers',
+        tier: 'official' as const,
+        displayName: 'Superpowers',
+        version: '5.0.0',
+        platforms: desktopPlatforms,
+        source: 'https://example.test/s.zip',
+      },
+    ];
+    const { panel } = makePanel({ installed, catalogIsDefault: false });
+    panel.setMarketplace(entries, '/tmp/custom-marketplace.json');
+    const out = strip(renderRaw(panel));
+    expect(out).toContain('Superpowers  enabled  update 4.0.0 → 5.0.0');
+    expect(out).toContain('third-party');
+  });
+
   it('does not offer marketplace updates for same-id custom installs', () => {
     const installed = [{ ...superpowers, version: '4.0.0', source: 'github' as const }];
     const entries = [
@@ -1460,5 +1511,87 @@ describe('plugins selector dialogs', () => {
     picker.handleInput(' ');
     picker.handleInput('\r');
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('applies default catalog trust labels only when the installed artifact matches the catalog source', () => {
+    const catalogEntry = {
+      id: 'kimi-datasource',
+      tier: 'official' as const,
+      displayName: 'Kimi Datasource',
+      version: '3.5.1',
+      platforms: desktopPlatforms,
+      source: 'https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/kimi-datasource/3.5.1/02abe5',
+    };
+    const customCopy: PluginSummary = {
+      ...superpowers,
+      id: 'kimi-datasource',
+      displayName: 'Kimi Datasource',
+      version: '3.4.0',
+      origin: 'marketplace',
+      catalogId: 'kimi-datasource',
+      source: 'zip-url',
+      originalSource: 'https://example.test/custom/kimi-datasource.zip',
+    };
+    const { panel: customPanel } = makePanel({ installed: [customCopy] });
+    customPanel.setMarketplace([catalogEntry], 'https://api.kimi.com/coding/v1/plugins/marketplace');
+    const customOut = strip(renderRaw(customPanel));
+    expect(customOut).toContain('third-party');
+    expect(customOut).not.toContain('· official');
+
+    const officialCopy = {
+      ...customCopy,
+      originalSource:
+        'https://kimi-for-coding-plugins.tos-cn-beijing.volces.com/plugins/kimi-datasource/3.4.0/abcdef',
+    };
+    const { panel: officialPanel } = makePanel({ installed: [officialCopy] });
+    officialPanel.setMarketplace([catalogEntry], 'https://api.kimi.com/coding/v1/plugins/marketplace');
+    expect(strip(renderRaw(officialPanel))).toContain('· official');
+  });
+
+  it('activates confirmation options inside the panel with mouse clicks', () => {
+    let now = 10_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const { panel } = makePanel({ installed: [] });
+      panel.focused = true;
+      let confirmed: boolean | undefined;
+      panel.showSubview(
+        new PluginInstallTrustConfirmComponent({
+          label: 'Kimi Datasource',
+          official: true,
+          consumesMembershipCredits: true,
+          onDone: (result) => {
+            confirmed = result.kind === 'confirm';
+            panel.clearSubview();
+          },
+        }),
+      );
+      const width = 100;
+      const rawLines = panel.render(width);
+      expect(rawLines.every((line) => !line.includes('\u001B[2m'))).toBe(true);
+      const lines = rawLines.map((line) => strip(line));
+      const row = lines.findIndex((line) => line.includes('Trust and install'));
+      expect(row).toBeGreaterThan(0);
+      const base: TuiMouseEvent = {
+        type: 'press',
+        button: 'left',
+        shift: false,
+        alt: false,
+        ctrl: false,
+        x: 5,
+        y: row,
+        screenX: 5,
+        screenY: row,
+        width,
+        height: lines.length,
+      };
+      now += 500;
+      panel.handleMouse?.(base);
+      panel.handleMouse?.({ ...base, type: 'click' });
+      expect(confirmed).toBe(true);
+      expect(panel.focused).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
