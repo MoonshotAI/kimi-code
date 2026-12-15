@@ -67,6 +67,15 @@ export class AsyncTransport {
   }
 
   async send(events: readonly EnrichedTelemetryEvent[], signal?: AbortSignal): Promise<void> {
+    for (const group of groupByUserId(events, this.deviceId)) {
+      await this.sendGroup(group, signal);
+    }
+  }
+
+  private async sendGroup(
+    events: readonly EnrichedTelemetryEvent[],
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (events.length === 0) return;
     const endpoint = this.resolvedEndpoint();
     if (endpoint === undefined) return;
@@ -249,13 +258,30 @@ export function buildUserId(deviceId: string): string {
   return USER_ID_PREFIX + deviceId;
 }
 
+export function groupByUserId(
+  events: readonly EnrichedTelemetryEvent[],
+  deviceId: string,
+): EnrichedTelemetryEvent[][] {
+  const groups = new Map<string, EnrichedTelemetryEvent[]>();
+  for (const event of events) {
+    const userId = event.user_id || buildUserId(deviceId);
+    const group = groups.get(userId);
+    if (group === undefined) groups.set(userId, [event]);
+    else group.push(event);
+  }
+  return [...groups.values()];
+}
+
 export function buildPayload(
   events: readonly EnrichedTelemetryEvent[],
   deviceId: string,
 ): TelemetryPayload {
   return {
-    user_id: buildUserId(deviceId),
-    events: events.map((event) => flattenEvent(applyServerPrefix(event))),
+    user_id: events.find((event) => event.user_id)?.user_id ?? buildUserId(deviceId),
+    events: events.map((event) => {
+      const { user_id: _userId, ...wireEvent } = applyServerPrefix(event);
+      return flattenEvent(wireEvent);
+    }),
   };
 }
 

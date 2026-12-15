@@ -478,6 +478,9 @@ describe('KimiAuthFacade telemetry', () => {
       'flush',
       'identity:null',
     ]);
+    expect(setIdentity).toHaveBeenNthCalledWith(1, { userId: 'u_biz_1', businessId: 'biz_1' });
+    expect(setIdentity).toHaveBeenNthCalledWith(2, { userId: 'u_biz_2', businessId: 'biz_2' });
+    expect(setIdentity).toHaveBeenNthCalledWith(3, { userId: 'u_personal', businessId: '' });
     expect(setIdentity).toHaveBeenLastCalledWith(null);
   });
 });
