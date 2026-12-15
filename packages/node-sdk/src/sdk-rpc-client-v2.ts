@@ -317,6 +317,7 @@ import type {
   CapabilityInstallOptions,
   CapabilityStatus,
   CompactOptions,
+  CompactResult,
   ConfigDiagnostics,
   CreateGoalInput,
   EditGoalObjectiveInput,
@@ -1989,10 +1990,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
               { details: { sessionId } },
             );
           }
-          if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+          const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+          if (compaction.compacting !== null || compaction.pendingManual !== null) {
             throw new KimiError(
               ErrorCodes.TURN_AGENT_BUSY,
-              `Session "${sessionId}" cannot be reloaded while compaction is running`,
+              `Session "${sessionId}" cannot be reloaded while compaction is scheduled or running`,
               { details: { sessionId } },
             );
           }
@@ -2430,26 +2432,25 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Through the agent scope (`IAgentFullCompactionService.begin`) — no klient
-   * facade exists. Same semantics as v1's `beginCompaction`: a manual
-   * compaction launches the summarizer immediately in the background, is a
-   * silent no-op while one is already running, and rejects with
-   * `compaction.unable` on an empty history or an active turn.
+   * Through the agent scope (`IAgentFullCompactionService.submitManual`):
+   * starts immediately when idle, or schedules a turn-boundary compaction
+   * after the active turn while holding queued prompts until it finishes.
    */
-  override async compact(input: SessionIdRpcInput & CompactOptions): Promise<void> {
-    await this.withStaleReload(input.sessionId, async () => {
+  override async compact(input: SessionIdRpcInput & CompactOptions): Promise<CompactResult> {
+    return this.withStaleReload(input.sessionId, async () => {
       const agent = await this.agentScope(input.sessionId);
-      agent.accessor.get(IAgentFullCompactionService).begin({
-        source: 'manual',
+      const ack = agent.accessor.get(IAgentFullCompactionService).submitManual({
+        ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
         instruction: input.instruction,
       });
+      return { promptId: ack.promptId, acceptedAs: ack.acceptedAs };
     });
   }
 
   /**
    * Through the agent scope (`IAgentFullCompactionService.cancel`) — no
-   * klient facade exists. Aborts the in-flight compaction; a no-op when idle,
-   * like v1.
+   * klient facade exists. Cancels a scheduled turn-boundary compaction or
+   * aborts the in-flight compaction; a no-op when idle, like v1.
    */
   override async cancelCompaction(input: SessionIdRpcInput): Promise<void> {
     const agent = await this.agentScope(input.sessionId);

@@ -9,6 +9,7 @@ export default {
   retryScreenshot: 'Retry screenshot upload',
   title: 'Annotate page',
   cancelPick: 'Cancel annotation',
+  pickHint: 'Click to select · {modifier}+Scroll for parent element · Esc to cancel',
   group: 'Web pages',
   comment: 'Comment',
   commentPlaceholder: 'Describe a change, or add without a comment',

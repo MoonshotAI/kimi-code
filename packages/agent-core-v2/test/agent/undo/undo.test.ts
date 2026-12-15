@@ -471,6 +471,9 @@ describe('AgentConversationUndoService', () => {
         ]).toString('base64')}`;
       const imageCounts: number[] = [];
       await setup();
+      const isUnsupportedImage = (url: string): boolean =>
+        url === inlineImageUrl('1-0.png') ||
+        model().uploads().some((upload) => url === `ms://${upload.id}` && upload.filename === '1-0.png');
       const replyByImages: StepFactory = (request) => {
         const images = request.view.messages
           .flatMap((message) => message.parts)
@@ -479,7 +482,7 @@ describe('AgentConversationUndoService', () => {
         if (mode === 'degraded' && images.length > 3) {
           return httpError(413, { message: 'Request Entity Too Large' });
         }
-        if (mode === 'stripped' && images.some((part) => part.url === inlineImageUrl('1-0.png'))) {
+        if (mode === 'stripped' && images.some((part) => isUnsupportedImage(part.url))) {
           return httpError(400, { message: 'unsupported image format' });
         }
         return say('ok');
@@ -496,12 +499,13 @@ describe('AgentConversationUndoService', () => {
           role: 'user',
           content: [
             { type: 'text', text: 'describe the images' },
-            ...Array.from({ length: count }, (_, index) => ({
-              type: 'image_url' as const,
-              imageUrl: {
-                url: inlineImageUrl(`${imageCounts.length}-${index}.png`),
-              },
-            })),
+            ...Array.from({ length: count }, (_, index) => {
+              const name = `${imageCounts.length}-${index}.png`;
+              return {
+                type: 'image_url' as const,
+                imageUrl: { url: inlineImageUrl(name), name },
+              };
+            }),
           ],
           attributes: { origin: { kind: 'user' } },
         });

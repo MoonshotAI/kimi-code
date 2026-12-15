@@ -53,6 +53,16 @@ export function nightlyResults({ modules, unhandledErrors, reason, shard, suite 
 }
 
 export default class NightlyResultsReporter {
+  missingServices = new Map();
+
+  onUserConsoleLog({ type, content }) {
+    if (type !== 'stderr') return;
+    for (const [, consumer, service] of content.matchAll(/^\[createInstance\] ([\w.-]+) depends on ([\w.-]+) which is NOT registered\.$/gm)) {
+      const id = `${consumer} → ${service}`;
+      this.missingServices.set(id, (this.missingServices.get(id) ?? 0) + 1);
+    }
+  }
+
   onInit(vitest) {
     this.shard = vitest.config.shard;
   }
@@ -62,6 +72,8 @@ export default class NightlyResultsReporter {
     if (file === undefined || file === '') return;
     mkdirSync(dirname(file), { recursive: true });
     const suite = process.env[RESULTS_SUITE] || undefined;
-    writeFileSync(file, `${JSON.stringify(nightlyResults({ modules, unhandledErrors, reason, shard: this.shard, suite }))}\n`);
+    const report = nightlyResults({ modules, unhandledErrors, reason, shard: this.shard, suite });
+    if (this.missingServices.size) report.missingServices = Object.fromEntries(this.missingServices);
+    writeFileSync(file, `${JSON.stringify(report)}\n`);
   }
 }

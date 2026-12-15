@@ -9,6 +9,7 @@ export default {
   retryScreenshot: '重试上传截图',
   title: '标注网页',
   cancelPick: '取消标注',
+  pickHint: '点击选择元素 · {modifier}+滚轮 选择父元素 · Esc 取消',
   group: '网页',
   comment: '评论',
   commentPlaceholder: '描述希望如何修改，或直接加入输入框',

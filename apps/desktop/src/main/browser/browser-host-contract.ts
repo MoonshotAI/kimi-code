@@ -60,6 +60,7 @@ export interface IHostBrowser {
   keepSession(sessionId: string): void;
   observeMainTurn(sessionId: string, turnId: number): void;
   run(request: HostBrowserRunRequest): Promise<HostBrowserRunResult>;
+  refuseBeforeApproval(request: HostBrowserRunRequest): Promise<HostBrowserRunResult | undefined>;
   attachSubagent(sessionId: string, agent: HostBrowserSubagent): void;
   describeSubagent(sessionId: string, agentId: string, generation: number, description: string | undefined): void;
   finishSubagentTurn(sessionId: string, run: HostBrowserRun): void;

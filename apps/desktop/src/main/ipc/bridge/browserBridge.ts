@@ -581,8 +581,9 @@ export const browserBridge: BrowserBridge = {
     return () => ipcRenderer.removeListener('kimi:browser-overlay-closed', listener);
   },
   browserOverlayOpenDialog: (request) => {
-    if (asBrowserOverlayDialogRequest(request) !== null) {
-      ipcRenderer.send('kimi:browser-overlay-dialog-open', request);
+    const sanitized = asBrowserOverlayDialogRequest(request);
+    if (sanitized !== null) {
+      ipcRenderer.send('kimi:browser-overlay-dialog-open', sanitized);
     }
   },
   browserOverlayCloseDialog: (dialogId) => {

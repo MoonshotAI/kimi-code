@@ -8,6 +8,10 @@ export default {
     other: '其他',
   },
   description: '详细描述',
+  contact: '联系方式',
+  contactPlaceholder: '（选填）输入邮箱，便于我们跟进',
+  clearContact: '清空邮箱',
+  invalidContact: '请输入有效的邮箱地址',
   placeholders: {
     bug: '请描述问题现象、预期结果及相关操作步骤，您的反馈将帮助我们持续改进',
     suggestion: '请描述使用场景、期望的功能及希望解决的问题，您的建议将帮助我们持续改进',

@@ -589,10 +589,10 @@ jobs:
           - { surface: desktop, shard: 2, shards: 4 }
           - { surface: desktop, shard: 3, shards: 4 }
           - { surface: desktop, shard: 4, shards: 4 }
-          - { surface: web, shard: 1, shards: 4 }
-          - { surface: web, shard: 2, shards: 4 }
-          - { surface: web, shard: 3, shards: 4 }
-          - { surface: web, shard: 4, shards: 4 }
+          - { surface: web, shard: 1, shards: 4, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 2, shards: 4, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 3, shards: 4, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 4, shards: 4, extraProjects: '--project=web-insecure' }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -652,7 +652,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
@@ -718,8 +718,8 @@ jobs:
           - { surface: desktop, shard: 1, shards: 3 }
           - { surface: desktop, shard: 2, shards: 3 }
           - { surface: desktop, shard: 3, shards: 3 }
-          - { surface: web, shard: 1, shards: 2 }
-          - { surface: web, shard: 2, shards: 2 }
+          - { surface: web, shard: 1, shards: 2, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 2, shards: 2, extraProjects: '--project=web-insecure' }
           - { surface: tui, shard: 1, shards: 1 }
           - { surface: acp, shard: 1, shards: 1 }
     steps:
@@ -750,7 +750,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run the scenarios and driver self-tests on macOS
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json

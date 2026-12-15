@@ -1,7 +1,6 @@
 import { IInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiation';
 import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
-import { environmentTempTarget, IAgentEnvironmentService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
@@ -10,7 +9,13 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
 import { IAgentScopeContext } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
-import { legacyDidExecuteContext, legacyRejectedResult, type LegacyAfterContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/legacyHooks';
+import {
+  legacyDidExecuteContext,
+  legacyRejectedResult,
+  legacyStartingDecision,
+  type LegacyAfterContext,
+  type LegacyDecisionContext,
+} from '@moonshot-ai/agent-core-v2/agent/toolExecutor/legacyHooks';
 import type { ToolDidExecuteContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolHooks';
 import { IAgentToolRegistryService } from '@moonshot-ai/agent-core-v2/agent/toolRegistry/toolRegistry';
 import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelect';
@@ -22,9 +27,15 @@ import { IAgentReminderService } from '@moonshot-ai/agent-core-v2/features/remin
 import type { ContextInjectionContext } from '@moonshot-ai/agent-core-v2/features/reminder/types';
 import { MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
-import type { ExecutableTool } from '@moonshot-ai/agent-core-v2/tool/toolContract';
+import type { ExecutableTool, ExecutableToolResult } from '@moonshot-ai/agent-core-v2/tool/toolContract';
 
-import { ISessionHostBrowserService, type IAgentHostBrowserService, type IHostBrowser } from './browser-host-contract';
+import {
+  ISessionHostBrowserService,
+  type HostBrowserRunRequest,
+  type HostBrowserRunResult,
+  type IAgentHostBrowserService,
+  type IHostBrowser,
+} from './browser-host-contract';
 
 export const HOST_BROWSER_REMINDER_VARIANT = 'desktop_browser';
 export const HOST_BROWSER_DIALOGS_REMINDER_VARIANT = 'desktop-browser-dialogs';
@@ -89,7 +100,6 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     @IAgentToolExecutorService executor: IAgentToolExecutorService,
     @IEventBus eventBus: IEventBus,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
-    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IConfigService private readonly configService: IConfigService,
     @IImageLimitsService private readonly imageLimits: IImageLimitsService,
@@ -105,6 +115,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       return { content: enabled ? enabledReminder : host.messages.disabledReminder, disclosure: { enabled } };
     }));
     this._register(executor.registerHook({
+      starting: (context: LegacyDecisionContext) => this.refuseAfterTakeover(host, context),
       afterExecute: (context: LegacyAfterContext) => {
         const guidance = blockedHostBrowserGuidance(host, legacyDidExecuteContext(context), session.available());
         return guidance === undefined ? undefined : legacyRejectedResult(context, guidance);
@@ -175,11 +186,35 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     return this.configService.get<McpSection | undefined>(MCP_SECTION)?.toolTimeoutMs ?? HOST_BROWSER_DEFAULT_TIMEOUT_MS;
   }
 
+  private browserRequest(args: unknown, turnId: number, signal: AbortSignal): HostBrowserRunRequest {
+    const { agentId, generation } = this.scope.agentContext;
+    return {
+      sessionId: this.sessionContext.sessionId,
+      args,
+      signal,
+      imageMaxEdgePx: this.imageLimits.maxEdgePx(),
+      ...(this.isSubagent() ? { run: { agentId, generation, turnId } } : {}),
+    };
+  }
+
+  private toolOutput(host: IHostBrowser, result: HostBrowserRunResult, signal: AbortSignal): Promise<ExecutableToolResult> {
+    return mcpResultToExecutableOutput(result, host.tool.name, {
+      signal,
+      attachmentStore: this.attachmentStore,
+      telemetry: this.telemetry,
+      providerType: this.loop.getModelProviderType(),
+    });
+  }
+
+  private async refuseAfterTakeover(host: IHostBrowser, context: LegacyDecisionContext) {
+    if (context.call.name !== host.tool.name) return undefined;
+    const refusal = await host.refuseBeforeApproval(this.browserRequest(context.args, context.context.turnId, context.signal));
+    if (refusal === undefined) return undefined;
+    return legacyStartingDecision(context, { veto: await this.toolOutput(host, refusal, context.signal) });
+  }
+
   private createTool(host: IHostBrowser): ExecutableTool {
     const { name, description, parameters } = host.tool;
-    const sessionId = this.sessionContext.sessionId;
-    const { agentId, generation } = this.scope.agentContext;
-    const subagent = this.isSubagent();
     return {
       name,
       description,
@@ -187,22 +222,8 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       resolveExecution: (args) => ({
         approvalRule: name,
         execute: async (context) => {
-          const imageMaxEdgePx = this.imageLimits.maxEdgePx();
-          const result = await withDeadline(this.toolTimeoutMs(), context.signal, (signal) => host.run({
-            sessionId,
-            args,
-            signal,
-            imageMaxEdgePx,
-            ...(subagent ? { run: { agentId, generation, turnId: context.turnId } } : {}),
-          }));
-          return mcpResultToExecutableOutput(result, name, {
-            signal: context.signal,
-            attachmentStore: this.attachmentStore,
-            originals: environmentTempTarget(this.environment, 'original-images'),
-            telemetry: this.telemetry,
-            providerType: this.loop.getModelProviderType(),
-            maxImageEdgePx: imageMaxEdgePx,
-          });
+          const result = await withDeadline(this.toolTimeoutMs(), context.signal, (signal) => host.run(this.browserRequest(args, context.turnId, signal)));
+          return this.toolOutput(host, result, context.signal);
         },
       }),
     };

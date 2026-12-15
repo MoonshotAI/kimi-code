@@ -20,8 +20,10 @@ export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8')
     for (const shard of shards) add('linux', job, projectsOf(suite.run), shard, shards.length);
   }
   for (const os of macos ? ['windows', 'macos'] : ['windows']) {
-    for (const { surface, shard, shards } of jobs[os].strategy.matrix.include) {
-      add(os === 'windows' ? 'win32' : 'darwin', `${os}-${surface}`, [surface], shard, shards);
+    const suite = jobs[os].steps.find(step => step.id === 'suite');
+    for (const row of jobs[os].strategy.matrix.include) {
+      const command = suite.run.replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => row[key] ?? '');
+      add(os === 'windows' ? 'win32' : 'darwin', `${os}-${row.surface}`, projectsOf(command), row.shard, row.shards);
     }
   }
   return plan;
