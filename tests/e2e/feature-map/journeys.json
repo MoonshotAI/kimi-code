@@ -196,7 +196,8 @@
             "conversation/continues-after-restart.spec.ts",
             "conversation/recalls-earlier-prompts-after-restart.spec.ts",
             "sessions/search-after-a-restart-opens-the-matching-session.spec.ts",
-            "sessions/fork-keeps-its-own-file-results-after-restart.spec.ts"
+            "sessions/fork-keeps-its-own-file-results-after-restart.spec.ts",
+            "sidebar/pinned-conversation-stays-separate-from-work-queued-in-another-session.spec.ts"
           ]
         },
         {
@@ -325,7 +326,8 @@
           "dimension": "restart",
           "scenarios": [
             "turn/stopped-reply-stays-after-restart.spec.ts",
-            "turn/stop-in-hook-then-steer-and-restart.spec.ts"
+            "turn/stop-in-hook-then-steer-and-restart.spec.ts",
+            "sidebar/pinned-conversation-stays-separate-from-work-queued-in-another-session.spec.ts"
           ]
         },
         {
@@ -333,6 +335,7 @@
           "scenarios": [
             "turn/steer-reaches-the-running-turn.spec.ts",
             "turn/queued-messages-run-in-order.spec.ts",
+            "turn/queued-message-can-steer-after-a-page-refresh.spec.ts",
             "turn/steered-message-ends-a-wait-for-a-background-command.spec.ts",
             "turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts"
           ]
