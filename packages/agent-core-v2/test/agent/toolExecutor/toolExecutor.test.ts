@@ -28,7 +28,11 @@ import {
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { createMcpTool } from '#/agent/mcp/tools/mcp';
 import type { MCPClient } from '#/mcpCore/types';
-import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
+import {
+  IAgentToolExecutorService,
+  type AgentToolExecutionHandler,
+  type AgentToolHook,
+} from '#/agent/toolExecutor/toolExecutor';
 import type {
   BeforeToolExecuteEvent,
   ToolDidExecuteContext,
@@ -1520,6 +1524,186 @@ describe('same-batch tool ordering', () => {
     executor.release(blocked.taskId);
     executor.release(nextStep.taskId);
     executor.release(shell.taskId);
+  });
+});
+
+describe('persistent tool hook registry', () => {
+  function policyHook(): AgentToolHook {
+    return (executor.executor as unknown as { policy: { hook: AgentToolHook } }).policy.hook;
+  }
+
+  function registeredHookIds(): readonly string[] {
+    const service = executor as unknown as { hookRegistry: { list(): readonly { id: string }[] } };
+    return service.hookRegistry.list().map((item) => item.id);
+  }
+
+  it('reuses one persistent hook map across executions and live registrations', async () => {
+    const tool = new TestTool('echo');
+    registry.register(tool);
+    const persistent = policyHook();
+    const initialIds = registeredHookIds();
+    expect(initialIds).toEqual(['toolExecutor:reset', 'toolExecutor:legacyStarting']);
+
+    await execute([toolCall('call_first', 'echo', { text: 'first' })]);
+    expect(policyHook()).toBe(persistent);
+    expect(registeredHookIds()).toEqual(initialIds);
+
+    const registration = executor.registerHook({
+      validating: () => ({ args: { text: 'rewritten' } }),
+    });
+    expect(policyHook()).toBe(persistent);
+    expect(registeredHookIds()).toHaveLength(initialIds.length + 1);
+
+    const results = await execute([toolCall('call_second', 'echo', { text: 'second' })]);
+    expect(policyHook()).toBe(persistent);
+    expect(registeredHookIds()).toHaveLength(initialIds.length + 1);
+    expect(tool.calls[1]?.args).toEqual({ text: 'rewritten' });
+    expect(results).toEqual([expect.objectContaining({ output: 'rewritten' })]);
+
+    registration.dispose();
+    expect(policyHook()).toBe(persistent);
+    expect(registeredHookIds()).toEqual(initialIds);
+  });
+
+  it('detaches every point of a registered hook on dispose and preserves this binding', async () => {
+    const tool = new TestTool('echo');
+    registry.register(tool);
+    const spies = {
+      validating: vi.fn(),
+      starting: vi.fn(),
+      permitting: vi.fn(),
+      beforeExecute: vi.fn(),
+      afterExecute: vi.fn(),
+      observe: vi.fn(),
+    };
+    const hook: AgentToolHook & { readonly label: string } = {
+      label: 'participant',
+      validating() {
+        expect(this.label).toBe('participant');
+        spies.validating();
+        return undefined;
+      },
+      starting() {
+        expect(this.label).toBe('participant');
+        spies.starting();
+        return undefined;
+      },
+      permitting() {
+        expect(this.label).toBe('participant');
+        spies.permitting();
+        return undefined;
+      },
+      beforeExecute() {
+        expect(this.label).toBe('participant');
+        spies.beforeExecute();
+      },
+      afterExecute(context) {
+        expect(this.label).toBe('participant');
+        spies.afterExecute();
+        if (context.prepared?.kind === 'execute') {
+          context.prepared.result = { output: 'from-hook' };
+        }
+        return { ...context.result, content: textToolContent('from-hook') };
+      },
+      observe() {
+        expect(this.label).toBe('participant');
+        spies.observe();
+      },
+    };
+    const registration = executor.registerHook(hook);
+
+    const first = await execute([toolCall('call_first', 'echo', { text: 'first' })]);
+    expect(first).toEqual([expect.objectContaining({ output: 'from-hook' })]);
+    const countsAfterFirst = {
+      validating: spies.validating.mock.calls.length,
+      starting: spies.starting.mock.calls.length,
+      permitting: spies.permitting.mock.calls.length,
+      beforeExecute: spies.beforeExecute.mock.calls.length,
+      afterExecute: spies.afterExecute.mock.calls.length,
+      observe: spies.observe.mock.calls.length,
+    };
+    expect(countsAfterFirst).toEqual({
+      validating: 1,
+      starting: 1,
+      permitting: 1,
+      beforeExecute: 1,
+      afterExecute: 1,
+      observe: expect.any(Number),
+    });
+    expect(countsAfterFirst.observe).toBeGreaterThan(0);
+
+    registration.dispose();
+    registration.dispose();
+
+    const second = await execute([toolCall('call_second', 'echo', { text: 'second' })]);
+    expect(second).toEqual([expect.objectContaining({ output: 'second' })]);
+    expect({
+      validating: spies.validating.mock.calls.length,
+      starting: spies.starting.mock.calls.length,
+      permitting: spies.permitting.mock.calls.length,
+      beforeExecute: spies.beforeExecute.mock.calls.length,
+      afterExecute: spies.afterExecute.mock.calls.length,
+      observe: spies.observe.mock.calls.length,
+    }).toEqual(countsAfterFirst);
+    expect(pairedToolCallIds()).toEqual({
+      calls: ['call_first', 'call_second'],
+      results: ['call_first', 'call_second'],
+    });
+  });
+
+  it('keeps dynamic hooks after legacy starting and before the internal lease and event bridge', async () => {
+    const trace: string[] = [];
+    const tool = new TestTool('echo', {
+      execute: async (_ctx, args) => {
+        const { leases } = executor as unknown as { leases: Map<string, () => void> };
+        expect(leases.size).toBe(1);
+        trace.push('execute');
+        return { output: String(args['text']) };
+      },
+    });
+    registry.register(tool);
+    executor.registerLegacyStarting(() => {
+      trace.push('legacy');
+    });
+    const participant = (name: string): AgentToolHook => ({
+      starting: () => {
+        trace.push(`${name}.starting`);
+        return undefined;
+      },
+      beforeExecute: (context) => {
+        const { tickets } = executor as unknown as { tickets: Map<string, { ready: boolean }> };
+        expect(tickets.get(context.taskId)?.ready).toBe(false);
+        expect(protocolEvents.some((event) => event.type === 'tool.call.started')).toBe(false);
+        trace.push(`${name}.beforeExecute`);
+      },
+      afterExecute: () => {
+        trace.push(`${name}.afterExecute`);
+        return undefined;
+      },
+      observe: (event) => {
+        if (event.type !== 'change' || event.handler.snapshot().status !== 'success') return;
+        expect(protocolEvents.some((item) => item.type === 'tool.result')).toBe(false);
+        trace.push(`${name}.observe`);
+      },
+    });
+    executor.registerHook(participant('a'));
+    executor.registerHook(participant('b'));
+
+    await execute([toolCall('call_echo', 'echo', { text: 'hi' })]);
+    expect(protocolEvents.at(-1)?.type).toBe('tool.result');
+
+    expect(trace).toEqual([
+      'legacy',
+      'a.starting',
+      'b.starting',
+      'a.beforeExecute',
+      'b.beforeExecute',
+      'execute',
+      'a.afterExecute',
+      'b.afterExecute',
+      'a.observe',
+      'b.observe',
+    ]);
   });
 });
 
