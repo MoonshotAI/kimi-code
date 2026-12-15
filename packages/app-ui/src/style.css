@@ -1183,6 +1183,12 @@ button.attachment-pill[data-attachment-url]:hover {
   cursor: text;
   text-decoration: none;
 }
+.browser-reference-pill[role="button"],
+.browser-reference-pill[role="button"]:hover,
+.ProseMirror .browser-reference-pill[role="button"],
+.ProseMirror .browser-reference-pill[role="button"]:hover {
+  cursor: pointer;
+}
 .ProseMirror .attachment-pill.attachment-image,
 .ProseMirror .attachment-pill.attachment-image:hover,
 .ProseMirror .attachment-pill.attachment-video,

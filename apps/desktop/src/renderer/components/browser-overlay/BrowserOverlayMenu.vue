@@ -397,7 +397,7 @@ function reportSize(): void {
   const { width, height } = measureBrowserOverlayCard(card);
   const layout = current.kind === 'menu' ? compositeLayout.value : null;
   const anchor = current.anchor === undefined ? '' : [current.anchor.x, current.anchor.y, current.anchor.width, current.anchor.height].join(':');
-  const sizeKey = current.kind === 'dialog' && current.annotation
+  const sizeKey = current.kind === 'dialog' && current.annotation && current.placementSource !== 'anchor'
     ? 'annotation'
     : `${width}:${height}:${layout?.parentWidth ?? ''}:${layout?.parentHeight ?? ''}:${layout?.parentLeft ?? ''}:${layout?.parentTop ?? ''}:${layout?.side ?? ''}`;
   const key = `${current.requestId}:${sizeKey}:${anchor}:${current.kind === 'dialog' ? JSON.stringify(current.boundary) : ''}`;
@@ -647,7 +647,7 @@ onUnmounted(() => {
     :class="{
       'is-dialog': config?.kind === 'dialog',
       'is-popover': config?.kind === 'dialog' && config.anchor !== undefined,
-      'is-annotation-popover': config?.kind === 'dialog' && config.anchor !== undefined && config.annotation !== undefined,
+      'is-annotation-popover': config?.kind === 'dialog' && config.anchor !== undefined && config.annotation !== undefined && config.placementSource !== 'anchor',
       'is-presented': presented,
       'is-closing': closing,
     }"
