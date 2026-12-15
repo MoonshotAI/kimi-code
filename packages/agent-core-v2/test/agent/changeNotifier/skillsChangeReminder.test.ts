@@ -98,6 +98,7 @@ describe('skills_change reminder delivery', () => {
       (message) => message.origin?.kind === 'injection' && message.origin.variant === 'skills_change',
     );
     expect(reminders).toHaveLength(2);
+    expect(JSON.stringify(reminders[0]!.origin)).not.toContain('Does alpha');
     const deltaText = reminders[1]!.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
     expect(deltaText).toContain('- gamma: Does gamma');
     expect(deltaText).toContain('beta');

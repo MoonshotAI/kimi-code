@@ -266,7 +266,7 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       const baselineHash = previous?.hash ?? this.snapshot.skillsHash;
       if (baselineHash === hash) return undefined;
       const skills = modelSkillEntries(catalog);
-      const disclosure: SkillsChangeDisclosure = { kind: SKILLS_CHANGE_VARIANT, hash, skills };
+      const disclosure: SkillsChangeDisclosure = { kind: SKILLS_CHANGE_VARIANT, hash, skills: modelSkillHashes(skills) };
       if (previous?.skills !== undefined) {
         const delta = skillsChangeDeltaText(previous.skills, skills);
         return delta === undefined ? undefined : { content: delta, disclosure };
@@ -615,6 +615,10 @@ function modelSkillEntries(catalog: SkillCatalog): Record<string, string> {
   return entries;
 }
 
+function modelSkillHashes(skills: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(Object.entries(skills).map(([name, block]) => [name, hashText(block)]));
+}
+
 function skillsChangeDeltaText(
   previous: Readonly<Record<string, string>>,
   current: Readonly<Record<string, string>>,
@@ -623,9 +627,9 @@ function skillsChangeDeltaText(
   const updated: string[] = [];
   const removed: string[] = [];
   for (const [name, block] of Object.entries(current)) {
-    const before = previous[name];
-    if (before === undefined) added.push(block);
-    else if (before !== block) updated.push(block);
+    const beforeHash = previous[name];
+    if (beforeHash === undefined) added.push(block);
+    else if (beforeHash !== hashText(block)) updated.push(block);
   }
   for (const name of Object.keys(previous)) {
     if (!Object.hasOwn(current, name)) removed.push(name);
