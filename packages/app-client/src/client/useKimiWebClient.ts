@@ -530,7 +530,7 @@ function setActiveSessionId(id: string | undefined): void {
   consumeDraftPromotionOnSessionChange(id);
   settleDraftInputHistory(id, {
     workspaceId: activeWorkspaceId.value ?? undefined,
-    starting: promptStore().isStartingFirstPrompt.value,
+    starting: promptStore().isStartingFirstPrompt,
   });
   if (id === undefined) permissionsStore().enterDraft();
   rawState.activeSessionId = id;
