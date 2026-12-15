@@ -32,7 +32,7 @@ function packageTotals(files) {
   return [...packages].toSorted(([left], [right]) => left.localeCompare(right));
 }
 
-export function coverageReport({ summary, root, tests, commit }) {
+export function coverageReport({ summary, root, tests, commit, provider }) {
   const files = coverageFiles(summary, root);
   const packages = packageTotals(files);
   const never = files.filter(entry => entry.lines.covered === 0);
@@ -48,16 +48,19 @@ export function coverageReport({ summary, root, tests, commit }) {
       metric('unit.coverage.never_executed_files', totals.never, 'files', 'count', { package: name }),
     ]),
   ];
-  return { document: { schema: 1, source: SOURCE, commit, platform: 'linux', metrics }, packages, never, lines, covered };
+  if (provider) {
+    for (const item of metrics) item.labels = { ...item.labels, provider };
+  }
+  return { document: { schema: 1, source: SOURCE, commit, platform: 'linux', metrics }, packages, never, lines, covered, provider };
 }
 
 function percent(covered, total) {
   return total === 0 ? '—' : `${((covered / total) * 100).toFixed(1)}%`;
 }
 
-export function coverageMarkdown({ packages, never, lines, covered }, tests) {
+export function coverageMarkdown({ packages, never, lines, covered, provider = 'v8' }, tests) {
   const out = [
-    '## 单测覆盖率（v8，按行）',
+    `## 单测覆盖率（${provider}，按行）`,
     '',
     `全部：${percent(covered, lines)}（${covered}/${lines} 行）；一行都没执行过的文件 ${never.length} 个。只看缺口和趋势，不设目标，也不挡 PR。`,
   ];
@@ -92,7 +95,7 @@ function main() {
   const tests = testCounts(raw);
   if (!tests || !tests.ran) console.log('::warning::单测覆盖率没有可核对的单测执行结果。');
   else if (tests.failed) console.log(`::warning::覆盖率运行中有 ${tests.failed} 条单测失败，计入报告并保留首错。`);
-  const report = coverageReport({ summary, root: resolve(values.root), tests, commit: process.env.GITHUB_SHA ?? '' });
+  const report = coverageReport({ summary, root: resolve(values.root), tests, commit: process.env.GITHUB_SHA ?? '', provider: process.env.UNIT_COVERAGE_PROVIDER });
   for (const [path, content] of [
     [values['metrics-out'], `${JSON.stringify(report.document)}\n`],
     [values['list-out'], neverExecutedList(report.never)],

@@ -1,6 +1,6 @@
 name: Unit test coverage
 
-# 在一台 Linux runner 上把 Vitest 全量单测跑一遍并收集 v8 覆盖率，E2E 的每晚运行调用它。
+# 在一台 Linux runner 上把 Vitest 全量单测跑一遍并收集 Istanbul 覆盖率，E2E 的每晚运行调用它。
 # 不分片：Vitest 4.1.4 合并多个项目的分片 blob 时会崩（deserializeEnvironmentModuleGraph），
 # 带 --project 过滤时又不补没被加载的文件，所以只能整套跑一次。
 # 覆盖率只看缺口和趋势，不设目标、不挡 PR；这里的测试结果也不算数（插桩让计时敏感的测试变慢，
@@ -18,6 +18,10 @@ jobs:
     name: Linux
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Source instrumentation keeps third-party codecs out of the coverage pass.
+    # Keep this value with the metrics so line counts never mix providers.
+    env:
+      UNIT_COVERAGE_PROVIDER: istanbul
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -32,7 +36,7 @@ jobs:
         continue-on-error: true
         run: >-
           pnpm exec vitest run --exclude='**/test/reconnect/**'
-          --coverage --coverage.reportOnFailure --coverage.reporter=json-summary --coverage.reportsDirectory=.tmp/unit-coverage
+          --coverage --coverage.provider="$UNIT_COVERAGE_PROVIDER" --coverage.reportOnFailure --coverage.reporter=json-summary --coverage.reportsDirectory=.tmp/unit-coverage
           --reporter=default --reporter=json --outputFile.json=.tmp/unit-tests/vitest.json
       - name: Summarize coverage per package and list the files where no line ran
         run: >-

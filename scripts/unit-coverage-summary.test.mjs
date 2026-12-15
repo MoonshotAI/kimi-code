@@ -64,3 +64,10 @@ await test('the control must contain the same test on all original projects befo
   assert.deepEqual(compareFailures(original, original), { passed: 0, failed: 0, unknown: 1 });
   assert.throws(() => failedFiles({ testResults: [{ ...file('failed'), name: '../bad.js' }] }), /Unexpected/);
 });
+
+await test('labels the coverage series and summary with the selected provider', () => {
+  const report = coverageReport({ summary: SUMMARY, root: ROOT, commit: 'abc', provider: 'istanbul' });
+  assert.ok(report.document.metrics.every(item => item.labels.provider === 'istanbul'));
+  assert.ok(report.document.metrics.some(item => item.labels.package === 'packages/core'));
+  assert.match(coverageMarkdown(report), /istanbul/);
+});
