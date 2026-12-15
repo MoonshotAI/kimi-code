@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node }}
-          node-version-file: .nvmrc
+          node-version-file: ${{ inputs.node == '' && '.nvmrc' || '' }}
           cache: pnpm
       # The TUI and Web scenarios load the node-pty prebuild tests/e2e installs,
       # and nothing here runs apps/desktop from source, so its node-pty copy is

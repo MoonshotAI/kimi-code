@@ -58,6 +58,20 @@ await test('a missing 153-case report is visible even if all jobs passed and the
   assert.ok(!saved.scorecard.metrics.some(item => item.name === 'e2e.cases.pass_rate'));
 });
 
+await test('a normal Web result cannot stand in for the same case on an insecure origin', () => {
+  const { record, catalog } = fixture();
+  for (const report of catalog.reports) report.projects.push('web-insecure');
+  catalog.cases[0].projects.push({ project: 'web-insecure', runs: true });
+  const incomplete = checkExecution(record, catalog);
+  assert.equal(incomplete.complete, false);
+  assert.match(incomplete.problems.join(), /未执行 1 .*web-insecure/);
+
+  record.results[1].cases.push({ ...record.results[0].cases[0], projectName: 'web-insecure' });
+  const complete = checkExecution(record, catalog);
+  assert.deepEqual(complete.problems, []);
+  assert.equal(complete.groups.scenario.ran, 4);
+});
+
 await test('counts user scenarios, driver checks and self-tests separately, ignoring declared exclusions and repeats', () => {
   const { record, catalog } = fixture(5);
   const cases = record.results[1].cases;

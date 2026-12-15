@@ -48,6 +48,7 @@ import {
   type ToolName,
   type ToolStatus,
   type CustomProvider,
+  type ProviderEdit,
   type FeedbackOptions,
   type FileChange,
   type GitChanges,
@@ -57,6 +58,7 @@ import {
   type ReplyRating,
   type TurnChanges,
 } from '../support/verbs';
+import { waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
@@ -545,6 +547,23 @@ function missingPositions(read: ReadonlyMap<number, readonly string[]>, size: nu
 interface SessionRowReading {
   readonly id: string;
   readonly title: string;
+}
+
+export async function readSidebar(sidebar: Locator): Promise<SessionRowReading[] | undefined> {
+  const read = await sidebar.evaluateAll(
+    (sidebars, selectors) => {
+      if (sidebars.length === 0) return undefined;
+      return sidebars.flatMap((element) =>
+        [...element.querySelectorAll(`[${selectors.id}]`)].map((row) => ({
+          id: row.getAttribute(selectors.id) ?? '',
+          title: (row.querySelector(selectors.title)?.textContent ?? '').trim(),
+        })),
+      );
+    },
+    { id: SESSION_ID, title: SESSION_TITLE },
+  );
+  if (read === undefined) return undefined;
+  return read.filter((row, index) => read.findIndex((other) => other.id === row.id) === index);
 }
 
 function describeRows(rows: readonly SessionRowReading[], current: string | undefined): string {
@@ -2317,15 +2336,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectSessions(titles: readonly string[]): Promise<void> {
-    const wanted = titles.toSorted();
-    let shown: readonly string[] = [];
     try {
-      await this.wait(`the sidebar to list the sessions ${JSON.stringify(titles)}`, async () => {
-        shown = (await this.sessionRows()).map((row) => row.title).toSorted();
-        return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
-      });
+      await waitForSidebarSessions(titles, async () => {
+        if (this.page.isClosed()) return 'closed';
+        return (await readSidebar(this.sidebar()))?.map((row) => row.title);
+      }, TIMEOUTS.server);
     } catch (cause) {
-      throw new Error(`expectSessions() wanted the sidebar to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(shown)}.\n${reasonOf(cause)}`, { cause });
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
   }
 
@@ -2429,14 +2446,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async sessionRows(): Promise<SessionRowReading[]> {
-    const read = await this.sidebar()
-      .locator(`[${SESSION_ID}]`)
-      .evaluateAll(
-        (elements, selectors) =>
-          elements.map((element) => ({ id: element.getAttribute(selectors.id) ?? '', title: (element.querySelector(selectors.title)?.textContent ?? '').trim() })),
-        { id: SESSION_ID, title: SESSION_TITLE },
-      );
-    return read.filter((row, index) => read.findIndex((other) => other.id === row.id) === index);
+    return (await readSidebar(this.sidebar())) ?? [];
   }
 
   private openSessionId(): string | undefined {
@@ -2906,16 +2916,39 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  async deleteProvider(name: string): Promise<void> {
-    const settings = await this.openProviderList('deleteProvider()');
+  async editProvider(name: string, change: ProviderEdit): Promise<void> {
+    const verb = 'editProvider()';
+    const { settings, form } = await this.providerForEdit(verb, name);
+    const expected = 'displayName' in change ? change.displayName : name;
+    if ('displayName' in change) {
+      await this.fill(verb, 'the provider name', form.getByPlaceholder(PROVIDER_NAME_BOX, { exact: true }), change.displayName);
+    } else {
+      const key = form.getByPlaceholder('Set — enter a new key to replace', { exact: true });
+      await this.wait('the saved API key to load before replacing it', async () => (await key.inputValue({ timeout: TIMEOUTS.wait })) !== '' || undefined);
+      await this.fill(verb, 'the replacement API key', key, change.apiKey);
+    }
+    await this.press(verb, 'Save', form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
+    await this.wait(`the provider list to return with ${JSON.stringify(expected)}`, async () =>
+      (await form.isHidden()) && (await this.providerRow(settings, expected).isVisible()) ? true : undefined,
+    );
+    await this.closeSettings(verb, settings);
+  }
+
+  private async providerForEdit(verb: string, name: string): Promise<{ settings: Locator; row: Locator; form: Locator }> {
+    const settings = await this.openProviderList(verb);
     const row = this.providerRow(settings, name);
     if ((await row.count()) === 0) {
       const listed = (await settings.locator(PROVIDER_ROW).locator(PROVIDER_ROW_NAME).allTextContents()).map(squashed);
-      await this.closeSettings('deleteProvider()', settings);
-      throw new Error(`deleteProvider() asked to delete ${JSON.stringify(name)}, but the provider list shows only ${JSON.stringify(listed)}.\n${await this.describe()}`);
+      await this.closeSettings(verb, settings);
+      throw new Error(`${verb} could not find ${JSON.stringify(name)}: the provider list shows only ${JSON.stringify(listed)}.\n${await this.describe()}`);
     }
-    await this.press('deleteProvider()', `the row of ${JSON.stringify(name)}`, row.first());
+    await this.press(verb, `the row of ${JSON.stringify(name)}`, row.first());
     const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
+    return { settings, row, form };
+  }
+
+  async deleteProvider(name: string): Promise<void> {
+    const { settings, row, form } = await this.providerForEdit('deleteProvider()', name);
     await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER)} button`, form.getByRole('button', { name: DELETE_PROVIDER, exact: true }));
     await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER_YES)} confirmation`, form.getByRole('button', { name: DELETE_PROVIDER_YES, exact: true }));
     await this.wait(`the provider list to come back without ${JSON.stringify(name)}`, async () =>

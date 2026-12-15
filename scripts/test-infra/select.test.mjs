@@ -15,7 +15,7 @@ await test('production code, docs and generic lockfile changes do not schedule a
 
 await test('selects the changed test layer, including test-specific metadata and shared inputs', () => {
   const unit = select(['packages/core/src/a.ts', 'packages/core/test/a.test.ts']);
-  assert.deepEqual(unit, { matched: 1, drivers: false, fixtures: false, model: false, native: false });
+  assert.deepEqual(unit, { matched: 1, drivers: false, fixtures: false, model: false, native: false, probes: false });
   for (const path of ['tests/e2e/scenarios/browser/README.md', 'tests/e2e/support/scenario.ts', 'tests/e2e/feature-map/journeys.json', 'scripts/e2e-catalog.mjs']) {
     assert.equal(select([path]).drivers, true, path);
   }
@@ -25,7 +25,23 @@ await test('selects the changed test layer, including test-specific metadata and
   assert.equal(select(['packages/testkit/src/fixtures/home.ts']).native, true);
   assert.equal(select(['packages/testkit/test-fixtures/a.json']).model, true);
   assert.equal(select(['scripts/test-infra/select.mjs']).drivers, true);
+  assert.equal(select(['apps/kimi-code/test/cli/login.test.ts']).fixtures, true);
   assert.equal(select(['.github/workflows/test-infra.yml']).fixtures, true);
+});
+
+await test('only driver inputs and the five pilot actions need the browser probes', () => {
+  for (const file of [
+    'support/scenario.ts', 'surfaces/tui.ts', 'probes/renderer.spec.ts', 'playwright.config.ts',
+    ...['expect-sessions', 'expect-tool', 'expect-reply', 'expect-transcript', 'wait-idle'].map(name => `self-test/${name}.spec.ts`),
+  ]) {
+    const plan = select([`tests/e2e/${file}`]);
+    assert.ok(plan.drivers && plan.probes, file);
+  }
+  assert.ok(select(['packages/testkit/src/fixtures/wait.ts']).probes);
+  assert.ok(select(['.github/workflows/test-infra.yml']).probes);
+  assert.equal(select(['tests/e2e/self-test/open-session.spec.ts']).probes, false);
+  assert.equal(select(['tests/e2e/scenarios/sessions/new.spec.ts']).probes, false);
+  assert.equal(select(['scripts/e2e-catalog.mjs']).probes, false);
 });
 
 await test('reads the full merge diff including removed paths, renames and changes before the last commit', t => {

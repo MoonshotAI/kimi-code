@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import { afterAll, beforeAll, expect } from 'vitest';
 
 const watches = [
-  ...['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGCONT'].map(event => ({ emitter: process, event, name: event })),
+  ...['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGCONT', 'uncaughtException', 'unhandledRejection'].map(event => ({ emitter: process, event, name: event })),
   { emitter: process.stdin, event: 'data', name: 'stdin data' },
   { emitter: process.stdout, event: 'error', name: 'stdout error' },
   { emitter: process.stderr, event: 'error', name: 'stderr error' },
@@ -23,5 +23,5 @@ afterAll(() => {
       return [];
     });
   });
-  expect(leaks, 'TUI startup fixtures left process listeners behind').toEqual([]);
+  expect(leaks, 'CLI fixtures left process listeners behind').toEqual([]);
 });

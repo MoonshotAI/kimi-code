@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Jimp } from 'jimp';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   EditorKeyboardController,
@@ -134,6 +134,12 @@ function withExifOrientation(jpeg: Uint8Array, orientation: number): Uint8Array 
 }
 
 describe('clipboard image paste ingestion', () => {
+  let oversized: Uint8Array;
+
+  beforeAll(async () => {
+    oversized = await solidPng(3600, 1800);
+  });
+
   beforeEach(() => {
     readClipboardMedia.mockReset();
   });
@@ -141,7 +147,7 @@ describe('clipboard image paste ingestion', () => {
   it('stores an oversized pasted image byte-for-byte without paste-time compression', async () => {
     const sessionDir = await mkdtemp(join(tmpdir(), 'kimi-paste-session-'));
     try {
-      const big = await solidPng(3600, 1800);
+      const big = oversized.slice();
       readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
 
       const { store, track, pasteImage } = createPasteHarness({
@@ -180,7 +186,7 @@ describe('clipboard image paste ingestion', () => {
   });
 
   it('uploads the original bytes with a crash-recovery TTL while the staging lease owns normal cleanup', async () => {
-    const big = await solidPng(3600, 1800);
+    const big = oversized.slice();
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
     const uploadFile = uploadFileMock('file-1');
 

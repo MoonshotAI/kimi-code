@@ -400,6 +400,8 @@
           "dimension": "restart",
           "scenarios": [
             "model/custom-provider-answers-until-deleted.spec.ts",
+            "model/custom-headers-follow-the-selected-provider.spec.ts",
+            "model/edited-provider-keeps-then-replaces-its-key.spec.ts",
             "model/subagents-use-the-model-picked-for-them.spec.ts"
           ]
         },

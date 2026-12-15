@@ -57,6 +57,7 @@ import { clockFileOf, userBinOf } from '../surfaces/environment';
 import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
+import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
 import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
@@ -161,7 +162,7 @@ export interface ScenarioOptions {
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
-  readonly serverToken?: 'typed';
+  readonly serverToken?: NonNullable<SurfaceLaunch['serverToken']>;
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
@@ -290,7 +291,7 @@ const OTHER_CLIENTS = {
   terminal: { prefix: SECOND_TERMINAL_PREFIX, action: 'secondTerminal', name: '另一个终端', attachment: 'second-terminal' },
 } as const;
 
-function startSurface(surface: Surface, launch: SurfaceLaunch): Promise<SurfaceDriver<Surface>> {
+function startSurface(surface: Surface, launch: SurfaceLaunch, diagnostics: Diagnostics): Promise<SurfaceDriver<Surface>> {
   switch (surface) {
     case 'tui':
       return startTui(launch);
@@ -299,7 +300,7 @@ function startSurface(surface: Surface, launch: SurfaceLaunch): Promise<SurfaceD
     case 'desktop':
       return startDesktop(launch);
     case 'web':
-      return startWeb(launch);
+      return startWeb(launch, diagnostics);
   }
 }
 
@@ -367,11 +368,11 @@ function promptCheck(verb: 'send' | 'sendWhileInUse' | 'mention' | 'attach' | 'p
 }
 
 function assertToolExpectation(expectation: ToolExpectation): void {
-  if (expectation.name === 'WaitFor') return;
   const asked: { readonly name: string; readonly status: string; readonly output?: unknown } = expectation;
-  if (asked.name !== 'Bash' && (asked.status === 'running' || asked.output !== undefined)) {
+  if (asked.name !== 'Bash' && (asked.output !== undefined || (asked.name !== 'WaitFor' && asked.status === 'running'))) {
     throw new Error(`expectTool() can expect a running tool, or the output of a tool, only for Bash, not for ${asked.name}.`);
   }
+  if (expectation.name === 'WaitFor') return;
   if (asked.status === 'rejected' && asked.output !== undefined) {
     throw new Error('expectTool() cannot expect output of a rejected command: it never ran.');
   }
@@ -625,6 +626,9 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   startGoal: assertObjective,
 };
 
+export function checkActionArguments(verb: Verb, args: readonly unknown[]): void {
+  (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+}
 
 function onlyObserves(verb: Verb): boolean {
   return verb.startsWith('expect') || verb === 'waitIdle' || verb === 'waitForUsageUpdates';
@@ -655,6 +659,7 @@ interface RunningProduct {
 }
 
 class ScenarioSession {
+  private readonly diagnostics = new Diagnostics();
   private readonly surface: Surface;
   private readonly variant: Variant | undefined;
   private readonly declared = new Map<string, string | undefined>();
@@ -695,7 +700,7 @@ class ScenarioSession {
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
   private sessionLoadLagMs: number | undefined;
-  private serverToken: 'typed' | undefined;
+  private serverToken: SurfaceLaunch['serverToken'];
   private withoutProject: true | undefined;
   private serverFolderTaken: true | undefined;
   private configuredModel: string | undefined;
@@ -973,7 +978,10 @@ class ScenarioSession {
         await this.attachRebuildCoverage(testInfo, model);
         await this.attachTimings(testInfo, model);
       }
-      if (closingFailure !== undefined) throw closingFailure;
+      if (closingFailure !== undefined) {
+        this.diagnostics.error(closingFailure);
+        throw closingFailure;
+      }
       clean = passed;
     } finally {
       let left: string[] = [];
@@ -1021,12 +1029,13 @@ class ScenarioSession {
         await recorder?.mark(title);
         const before = this.requestCount();
         try {
-          (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+          checkActionArguments(verb, args);
           if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
             throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
           }
           await this.dispatch(verb, args, client);
         } catch (error) {
+          this.diagnostics.error(error);
           this.failedStep = `${number} ${title}`;
           throw error;
         } finally {
@@ -1113,8 +1122,9 @@ class ScenarioSession {
 
   private async launch(launch: SurfaceLaunch): Promise<SurfaceDriver<Surface>> {
     try {
-      return await startSurface(this.surface, launch);
+      return await startSurface(this.surface, launch, this.diagnostics);
     } catch (error) {
+      this.diagnostics.error(error);
       if (error instanceof StartupFailure) {
         for (const diagnostic of error.diagnostics) this.earlierDiagnostics.push(this.earlier(diagnostic));
         this.recordings.push(...error.recordings);
@@ -1282,8 +1292,8 @@ class ScenarioSession {
     } catch (error) {
       frame = { kind: 'text', text: `取不到这一刻的画面：${problemOf(error)}` };
     }
-    if (frame.kind === 'image') await testInfo.attach(`${name}.png`, { body: frame.png, contentType: 'image/png' });
-    else await testInfo.attach(`${name}.txt`, { body: frame.text, contentType: 'text/plain' });
+    if (frame.kind === 'image') await this.diagnostics.attach(testInfo, `${name}.png`, { body: frame.png, contentType: 'image/png' });
+    else await this.diagnostics.attach(testInfo, `${name}.txt`, { body: frame.text, contentType: 'text/plain' });
   }
 
   private workspace(root: string): Workspace {
@@ -1377,14 +1387,14 @@ class ScenarioSession {
     if (!keepsRecordings(this.mode, clean)) return;
     const kept: RecordingStart[] = [];
     for (const recording of this.recordings) {
-      await testInfo.attach(recording.name, { path: recording.path, contentType: recording.contentType });
+      await this.diagnostics.attach(testInfo, recording.name, { path: recording.path, contentType: recording.contentType });
       kept.push({ name: recording.name, startedAt: recording.startedAt });
     }
     this.kept = kept;
     const { home } = this;
     if (!clean || home === undefined) return;
     for (const record of await productRecords(home)) {
-      if (record.name.startsWith(PRODUCT_LOG) && 'path' in record) await testInfo.attach(record.name, { path: record.path, contentType: 'text/plain' });
+      if (record.name.startsWith(PRODUCT_LOG) && 'path' in record) await this.diagnostics.attach(testInfo, record.name, { path: record.path, contentType: 'text/plain' });
     }
   }
 
@@ -1420,7 +1430,7 @@ class ScenarioSession {
       closing: this.closing,
       recordings: this.kept,
     };
-    await testInfo.attach(RECORD_DATA, { body: JSON.stringify(data), contentType: 'application/json' });
+    await this.diagnostics.attach(testInfo, RECORD_DATA, { body: JSON.stringify(data), contentType: 'application/json' });
   }
 
   private async closingProblems(): Promise<string[]> {
@@ -1495,7 +1505,7 @@ class ScenarioSession {
 
   private async attachRebuildCoverage(testInfo: TestInfo, model: FakeModel): Promise<void> {
     const coverage = rebuildCoverage(model.promptCache(), this.rebuilds, (request) => historyFeatures(model.request(request).view.messages));
-    await testInfo.attach(REBUILD_COVERAGE, { body: JSON.stringify(coverage), contentType: 'application/json' });
+    await this.diagnostics.attach(testInfo, REBUILD_COVERAGE, { body: JSON.stringify(coverage), contentType: 'application/json' });
   }
 
   private expectedWorkspace(baseline: DirectorySnapshot): DirectorySnapshot {
@@ -1532,40 +1542,40 @@ class ScenarioSession {
   private async attachDiagnostics(testInfo: TestInfo): Promise<void> {
     const { home, model, driver } = this;
     if (model !== undefined) {
-      await testInfo.attach('model-requests', { body: JSON.stringify({ requests: fullRequests(model), problems: model.problems() }, null, 2), contentType: 'application/json' });
-      await testInfo.attach('prompt-cache', {
+      await this.diagnostics.attach(testInfo, 'model-requests', { body: JSON.stringify({ requests: fullRequests(model), problems: model.problems() }, null, 2), contentType: 'application/json' });
+      await this.diagnostics.attach(testInfo, 'prompt-cache', {
         body: JSON.stringify({ problems: model.promptCacheProblems(), entries: model.promptCache() }, null, 2),
         contentType: 'application/json',
       });
     }
     for (const diagnostic of this.earlierDiagnostics) {
-      if ('path' in diagnostic) await testInfo.attach(diagnostic.name, { path: diagnostic.path });
-      else await testInfo.attach(diagnostic.name, { body: diagnostic.body, contentType: 'text/plain' });
+      if ('path' in diagnostic) await this.diagnostics.attach(testInfo, diagnostic.name, { path: diagnostic.path });
+      else await this.diagnostics.attach(testInfo, diagnostic.name, { body: diagnostic.body, contentType: 'text/plain' });
     }
     for (const [index, client] of this.secondClients.entries()) {
       const attachment = `${OTHER_CLIENTS[client.kind].attachment}-${index + 1}`;
       if (client.kind === 'tab') {
-        await testInfo.attach(attachment, { body: this.closedClients.get(client) ?? (await client.driver.describe().catch((error: unknown) => problemOf(error))), contentType: 'text/plain' });
+        await this.diagnostics.attach(testInfo, attachment, { body: this.closedClients.get(client) ?? (await client.driver.describe().catch((error: unknown) => problemOf(error))), contentType: 'text/plain' });
         continue;
       }
       for (const diagnostic of await client.driver.diagnostics()) {
         const name = `${attachment}-${diagnostic.name}`;
-        if ('path' in diagnostic) await testInfo.attach(name, { path: diagnostic.path });
-        else await testInfo.attach(name, { body: diagnostic.body, contentType: 'text/plain' });
+        if ('path' in diagnostic) await this.diagnostics.attach(testInfo, name, { path: diagnostic.path });
+        else await this.diagnostics.attach(testInfo, name, { body: diagnostic.body, contentType: 'text/plain' });
       }
     }
     if (driver !== undefined) {
       for (const diagnostic of await driver.diagnostics()) {
-        if ('path' in diagnostic) await testInfo.attach(diagnostic.name, { path: diagnostic.path });
-        else await testInfo.attach(diagnostic.name, { body: diagnostic.body, contentType: 'text/plain' });
+        if ('path' in diagnostic) await this.diagnostics.attach(testInfo, diagnostic.name, { path: diagnostic.path });
+        else await this.diagnostics.attach(testInfo, diagnostic.name, { body: diagnostic.body, contentType: 'text/plain' });
       }
       const violations = await driver.networkViolations().catch((error: unknown) => [problemOf(error)]);
-      await testInfo.attach('network-guard', { body: violations.join('\n'), contentType: 'text/plain' });
+      await this.diagnostics.attach(testInfo, 'network-guard', { body: violations.join('\n'), contentType: 'text/plain' });
     }
     if (home === undefined) return;
     for (const record of await productRecords(home)) {
-      if ('path' in record) await testInfo.attach(record.name, { path: record.path, contentType: 'text/plain' });
-      else await testInfo.attach(record.name, { body: record.body, contentType: 'text/plain' });
+      if ('path' in record) await this.diagnostics.attach(testInfo, record.name, { path: record.path, contentType: 'text/plain' });
+      else await this.diagnostics.attach(testInfo, record.name, { body: record.body, contentType: 'text/plain' });
     }
   }
 }
