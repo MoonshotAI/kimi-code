@@ -33,7 +33,9 @@ interface ToolkitStub {
   logout: (...args: readonly unknown[]) => Promise<unknown>;
   switchWorkspace: (...args: readonly unknown[]) => Promise<unknown>;
   getCachedAccessToken: (...args: readonly unknown[]) => Promise<string | undefined>;
-  getCachedIdentity: (...args: readonly unknown[]) => Promise<{ businessId?: string } | null>;
+  getCachedIdentity: (
+    ...args: readonly unknown[]
+  ) => Promise<{ userId?: string; businessId?: string } | null>;
 }
 
 const deviceAuth: DeviceAuthorization = {
@@ -435,10 +437,14 @@ describe('KimiAuthFacade telemetry', () => {
       scope: '',
       tokenType: 'Bearer',
       expiresIn: 3600,
-      businessId: 'biz_1',
     });
     const authToolkit = Reflect.get(authFacade, 'toolkit') as ToolkitStub;
-    vi.spyOn(authToolkit, 'login').mockResolvedValue(provisionedLogin);
+    let identity: { userId: string; businessId: string } | null = null;
+    vi.spyOn(authToolkit, 'getCachedIdentity').mockImplementation(async () => identity);
+    vi.spyOn(authToolkit, 'login').mockImplementation(async () => {
+      identity = { userId: 'u_biz_1', businessId: 'biz_1' };
+      return provisionedLogin;
+    });
     vi.spyOn(authToolkit, 'switchWorkspace').mockImplementation(async (target) => {
       const next = target as { kind: 'personal' } | { kind: 'business'; businessId: string };
       await storage.save('kimi-code', {
@@ -448,8 +454,11 @@ describe('KimiAuthFacade telemetry', () => {
         scope: '',
         tokenType: 'Bearer',
         expiresIn: 3600,
-        businessId: next.kind === 'business' ? next.businessId : '',
       });
+      identity =
+        next.kind === 'business'
+          ? { userId: `u_${next.businessId}`, businessId: next.businessId }
+          : { userId: 'u_personal', businessId: '' };
       return { providerName: KIMI_CODE_PROVIDER_NAME, ok: true, target: next };
     });
 

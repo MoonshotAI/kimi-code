@@ -1443,9 +1443,9 @@ describe('OAuthService', () => {
     const telemetry = ix.get(ITelemetryService);
     const track2 = telemetry.track2 as unknown as Mock;
     const setIdentity = telemetry.setIdentity as unknown as Mock;
-    toolkit.getCachedIdentity.mockResolvedValue({ businessId: undefined });
-    let releaseIdentity!: (identity: { businessId?: string } | null) => void;
-    const identityLookup = new Promise<{ businessId?: string } | null>((resolve) => {
+    toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: undefined });
+    let releaseIdentity!: (identity: { userId?: string; businessId?: string } | null) => void;
+    const identityLookup = new Promise<{ userId?: string; businessId?: string } | null>((resolve) => {
       releaseIdentity = resolve;
     });
     toolkit.ensureIdentity.mockReturnValue(identityLookup);
@@ -1458,7 +1458,7 @@ describe('OAuthService', () => {
     await svc.startLogin(OAUTH_PROVIDER);
     await vi.waitFor(() => expect(toolkit.ensureIdentity).toHaveBeenCalledOnce());
     await svc.cancelLogin(OAUTH_PROVIDER);
-    releaseIdentity({ businessId: 'biz_1' });
+    releaseIdentity({ userId: 'u_1', businessId: 'biz_1' });
     for (let index = 0; index < 10; index += 1) await Promise.resolve();
 
     expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('cancelled');
@@ -1527,7 +1527,7 @@ describe('OAuthService', () => {
     const setIdentity = telemetry.setIdentity as unknown as Mock<(identity: { businessId?: string } | null) => void>;
     const telemetryFlush = telemetry.flush as unknown as Mock;
     toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
-    toolkit.getCachedIdentity.mockResolvedValue({ businessId: 'biz_1' });
+    toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: 'biz_1' });
     const svc = createService();
     await svc.getTelemetryIdentity?.(OAUTH_PROVIDER);
     setIdentity.mockClear();

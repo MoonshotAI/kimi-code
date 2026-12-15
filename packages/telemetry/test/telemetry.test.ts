@@ -716,7 +716,7 @@ describe('server prefix application', () => {
 });
 
 describe('EventSink identity', () => {
-  it('snapshots business_id, backfills pending events, and preserves explicit business_id', async () => {
+  it('snapshots business_id into the envelope context, backfills pending events, and keeps event business_id separate', async () => {
     const transport = new RecordingTransport();
     let resolveInitial: ((identity: { businessId?: string } | null) => void) | undefined;
     let currentIdentity: { businessId?: string } | null = null;
@@ -752,13 +752,15 @@ describe('EventSink identity', () => {
     client.track('logged_out');
     await sink.flush();
 
-    const events = transport.sent.flat().map((e) => [e.event, e.properties['business_id']]);
+    const events = transport.sent
+      .flat()
+      .map((e) => [e.event, e.context['business_id'], e.properties['business_id']]);
     expect(events).toEqual([
-      ['early', 'biz_early'],
-      ['in_business', 'biz_1'],
-      ['switch_target', 'biz_target'],
-      ['personal', undefined],
-      ['logged_out', undefined],
+      ['early', 'biz_early', undefined],
+      ['in_business', 'biz_1', undefined],
+      ['switch_target', 'biz_1', 'biz_target'],
+      ['personal', undefined, undefined],
+      ['logged_out', undefined, undefined],
     ]);
   });
 
@@ -778,7 +780,7 @@ describe('EventSink identity', () => {
     client.track('in_business');
     await sink.flush();
 
-    const events = transport.sent.flat().map((e) => [e.event, e.properties['business_id']]);
+    const events = transport.sent.flat().map((e) => [e.event, e.context['business_id']]);
     expect(events).toEqual([
       ['before_identity', undefined],
       ['logged_out', undefined],

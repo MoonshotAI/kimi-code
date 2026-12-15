@@ -25,13 +25,7 @@ import {
 import type { DevicePollResult, RefreshOptions } from './oauth';
 import type { TokenStorage } from './storage';
 import { classifyToken, revokedTombstone, type TokenState } from './token-state';
-import type {
-  DeviceAuthorization,
-  KimiTokenIdentity,
-  OAuthFlowConfig,
-  OAuthRequestHeaders,
-  TokenInfo,
-} from './types';
+import type { DeviceAuthorization, OAuthFlowConfig, OAuthRequestHeaders, TokenInfo } from './types';
 
 const MIN_REFRESH_THRESHOLD_SECONDS = 300;
 const REFRESH_THRESHOLD_RATIO = 0.5;
@@ -221,32 +215,6 @@ export class OAuthManager {
     return state.kind === 'valid' ? state.token.accessToken : undefined;
   }
 
-  async getCachedIdentity(): Promise<KimiTokenIdentity | null> {
-    const state = await this.loadState();
-    return state.kind === 'valid' ? { businessId: state.token.businessId } : null;
-  }
-
-  async updateIdentity(
-    expectedAccessToken: string,
-    patch: { readonly businessId: string },
-  ): Promise<KimiTokenIdentity | null> {
-    return this.runExclusive(async () => {
-      const release = await this.acquireRefreshLock();
-      try {
-        const state = await this.loadState();
-        if (state.kind !== 'valid' || state.token.accessToken !== expectedAccessToken) {
-          return null;
-        }
-        const next: TokenInfo = { ...state.token, ...patch };
-        await this.storage.save(this.config.name, next);
-        this.volatileToken = undefined;
-        return { businessId: next.businessId };
-      } finally {
-        await release();
-      }
-    });
-  }
-
   async logout(): Promise<void> {
     return this.runExclusive(() => this.doLogout());
   }
@@ -327,25 +295,21 @@ export class OAuthManager {
         );
       }
       const switched = await this.switchImpl(this.config, state.token.refreshToken, target);
-      const switchedWithIdentity: TokenInfo = {
-        ...switched,
-        businessId: target.kind === 'business' ? target.businessId : '',
-      };
       try {
-        await this.storage.save(this.config.name, switchedWithIdentity);
+        await this.storage.save(this.config.name, switched);
         this.volatileToken = undefined;
       } catch (saveError) {
-        this.volatileToken = switchedWithIdentity;
+        this.volatileToken = switched;
         this.notifyRefresh({ success: true });
         throw new OAuthWorkspaceSwitchError(
           `Workspace switched, but failed to persist credentials: ${
             saveError instanceof Error ? saveError.message : String(saveError)
           }`,
-          { committed: true, token: switchedWithIdentity, cause: saveError },
+          { committed: true, token: switched, cause: saveError },
         );
       }
       this.notifyRefresh({ success: true });
-      return switchedWithIdentity;
+      return switched;
     } finally {
       await release();
     }
@@ -408,14 +372,10 @@ export class OAuthManager {
 
       try {
         const refreshed = await this.refreshImpl(this.config, activeToken.refreshToken);
-        const refreshedWithIdentity: TokenInfo =
-          activeToken.businessId === undefined
-            ? refreshed
-            : { ...refreshed, businessId: activeToken.businessId };
-        await this.storage.save(this.config.name, refreshedWithIdentity);
+        await this.storage.save(this.config.name, refreshed);
         this.volatileToken = undefined;
         this.notifyRefresh({ success: true });
-        return refreshedWithIdentity.accessToken;
+        return refreshed.accessToken;
       } catch (error) {
         if (error instanceof OAuthUnauthorizedError) {
           await this.sleep(100);

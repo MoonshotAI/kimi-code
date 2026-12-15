@@ -137,10 +137,7 @@ export class CloudAppender implements ITelemetryAppender {
       this.pendingIdentity.add(event);
       return;
     }
-    const businessId = this.identity?.businessId;
-    if (businessId && event.properties['business_id'] === undefined) {
-      event.properties['business_id'] = businessId;
-    }
+    setPrimitive(event.context, 'business_id', this.identity?.businessId);
   }
 
   track(record: TelemetryAppenderRecord): void {

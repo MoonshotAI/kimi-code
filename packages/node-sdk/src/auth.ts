@@ -13,6 +13,7 @@ import {
   describeManagedOAuthFailure,
   DeviceCodeExpiredError,
   DeviceCodeTimeoutError,
+  isCompleteIdentity,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   kimiRegionLoginHosts,
@@ -354,7 +355,7 @@ export class KimiAuthFacade {
     const cached = await this.toolkit
       .getCachedIdentity(providerName, auth.oauthRef)
       .catch(() => null);
-    if (cached === null || cached.businessId !== undefined) return cached;
+    if (cached === null || isCompleteIdentity(cached)) return cached;
     const resolving = this.toolkit
       .ensureIdentity(providerName, {
         oauthRef: auth.oauthRef,
@@ -363,7 +364,7 @@ export class KimiAuthFacade {
       .catch(() => null);
     if (waitForResolution) return (await resolving) ?? cached;
     void resolving.then((resolved) => {
-      if (resolved?.businessId !== undefined) this.options.telemetry?.setIdentity?.(resolved);
+      if (resolved !== null) this.options.telemetry?.setIdentity?.(resolved);
     });
     return cached;
   }

@@ -31,6 +31,7 @@ export type {
   TokenInfoWire,
 } from './types';
 export { tokenFromWire, tokenToWire } from './types';
+export { isCompleteIdentity } from './token-identity';
 
 export type { TokenStorage } from './storage';
 export { FileTokenStorage } from './storage';

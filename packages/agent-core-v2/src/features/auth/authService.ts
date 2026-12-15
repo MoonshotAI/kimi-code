@@ -12,6 +12,7 @@ import {
   applyManagedKimiCodeConfig,
   clearManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,
+  isCompleteIdentity,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeOAuthRef,
   resolveKimiCodeRuntimeAuth,
@@ -334,13 +335,13 @@ export class OAuthService extends Disposable implements IOAuthService {
       configuredOAuthRef: configured?.oauth,
     });
     const cached = await this.toolkit.getCachedIdentity(provider, auth.oauthRef).catch(() => null);
-    if (cached === null || cached.businessId !== undefined) return cached;
+    if (cached === null || isCompleteIdentity(cached)) return cached;
     const resolving = this.toolkit
       .ensureIdentity(provider, { oauthRef: auth.oauthRef, baseUrl: auth.baseUrl })
       .catch(() => null);
     if (waitForResolution) return (await resolving) ?? cached;
     void resolving.then((resolved) => {
-      if (resolved?.businessId !== undefined) this.telemetry.setIdentity?.(resolved);
+      if (resolved !== null) this.telemetry.setIdentity?.(resolved);
     });
     return cached;
   }

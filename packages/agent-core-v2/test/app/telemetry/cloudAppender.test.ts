@@ -283,7 +283,7 @@ describe('CloudAppender', () => {
     expect(requests[0]?.body.events[0]?.['context_model']).toBe('ambient-model');
   });
 
-  it('snapshots business_id at track time, backfills pending events, and clears on logout', async () => {
+  it('snapshots business_id into the envelope context at track time, backfills pending events, and clears on logout', async () => {
     const requests: CapturedRequest[] = [];
     let resolveInitial: ((identity: { businessId?: string } | null) => void) | undefined;
     let currentIdentity: { businessId?: string } | null = null;
@@ -337,13 +337,15 @@ describe('CloudAppender', () => {
     await appender.flush();
 
     const events = requests.flatMap((req) => req.body.events);
-    expect(events.map((e) => [e['event'], e['property_business_id']])).toEqual([
-      ['kfc_session_started', 'biz_early'],
-      ['kfc_session_renamed', 'biz_1'],
-      ['kfc_oauth_workspace_switch_finished', ''],
-      ['kfc_logout', 'biz_1'],
-      ['kfc_session_deleted', undefined],
-      ['kfc_exit', undefined],
+    expect(
+      events.map((e) => [e['event'], e['context_business_id'], e['property_business_id']]),
+    ).toEqual([
+      ['kfc_session_started', 'biz_early', undefined],
+      ['kfc_session_renamed', 'biz_1', undefined],
+      ['kfc_oauth_workspace_switch_finished', 'biz_1', ''],
+      ['kfc_logout', 'biz_1', undefined],
+      ['kfc_session_deleted', undefined, undefined],
+      ['kfc_exit', undefined, undefined],
     ]);
   });
 

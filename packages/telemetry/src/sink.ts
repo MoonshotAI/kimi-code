@@ -60,16 +60,10 @@ export class EventSink {
 
   accept(event: TelemetryEvent): void {
     this.refreshRegion();
-    const businessId = this.identity?.businessId || undefined;
-    const enriched: EnrichedTelemetryEvent = {
-      ...event,
-      properties:
-        businessId !== undefined && event.properties['business_id'] === undefined
-          ? { ...event.properties, business_id: businessId }
-          : event.properties,
-      context: { ...this.context },
-    };
-    if (!this.identityResolved) {
+    const enriched: EnrichedTelemetryEvent = { ...event, context: { ...this.context } };
+    if (this.identityResolved) {
+      applyIdentity(enriched, this.identity);
+    } else {
       this.pendingIdentity.add(enriched);
     }
     this.buffer.push(enriched);
@@ -81,12 +75,8 @@ export class EventSink {
   setIdentity(identity: TelemetryIdentity | null): void {
     this.identity = identity;
     this.identityResolved = true;
-    const businessId = identity?.businessId || undefined;
     for (const pending of this.buffer) {
-      if (!this.pendingIdentity.delete(pending)) continue;
-      if (businessId !== undefined && pending.properties['business_id'] === undefined) {
-        pending.properties['business_id'] = businessId;
-      }
+      if (this.pendingIdentity.delete(pending)) applyIdentity(pending, identity);
     }
   }
 
@@ -173,6 +163,10 @@ function buildContext(options: EventSinkContextOptions): TelemetryContext {
   setPrimitive(context, 'region', options.region);
   setPrimitive(context, 'region_source', options.regionSource);
   return context;
+}
+
+function applyIdentity(event: EnrichedTelemetryEvent, identity: TelemetryIdentity | null): void {
+  setPrimitive(event.context, 'business_id', identity?.businessId);
 }
 
 function setPrimitive(
