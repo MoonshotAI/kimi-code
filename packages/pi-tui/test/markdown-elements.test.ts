@@ -506,6 +506,26 @@ describe("Markdown elements", () => {
 		);
 	});
 
+	it("moves a quote's text when a new width brings back its border or leaves it out", () => {
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		const rowsOf = (buffer: CellBuffer) => Array.from({ length: buffer.height }, (_, y) => buffer.rowText(y));
+		for (const [text, widths] of [
+			["> hello", [4, 2, 4, 3, 1, 3]],
+			["- - - - - - > quoted", [26, 24, 26]],
+		] as const) {
+			const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
+			const document = new TuiDocument({ requestRender: () => {} });
+			document.root.append(markdown[DOM_ELEMENT]());
+			for (const width of widths) {
+				layoutDocument(document, width, 6);
+				const resized = new CellBuffer(width, 6);
+				paintDocument(document, resized);
+				const fresh = paintElements(new Markdown(text, 0, 0, defaultMarkdownTheme), width, 6);
+				assert.deepStrictEqual(rowsOf(resized), rowsOf(fresh), `${text} at ${width}`);
+			}
+		}
+	});
+
 	it("draws the images of a mounted document where the rendered lines put them", async () => {
 		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: false });
 		const image = "\x1b_Ga=T,f=100,q=2,c=20,r=3,C=1;AAAA\x1b\\";

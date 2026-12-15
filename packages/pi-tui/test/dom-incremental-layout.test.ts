@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { MarkdownTable, WidthSwitch } from "../src/components/markdown-elements.ts";
+import { MarkdownQuote, MarkdownTable, WidthSwitch } from "../src/components/markdown-elements.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
@@ -72,9 +72,9 @@ class FailingCanvas extends TextCanvas {
 
 function createDocument(columns: number, rows: number) {
 	const document = new TuiDocument({ requestRender: () => {} });
-	const render = () => {
-		layoutDocument(document, columns, rows);
-		const buffer = new CellBuffer(columns, rows);
+	const render = (width = columns) => {
+		layoutDocument(document, width, rows);
+		const buffer = new CellBuffer(width, rows);
 		paintDocument(document, buffer);
 		return Array.from({ length: rows }, (_, y) => buffer.rowText(y).trimEnd());
 	};
@@ -159,6 +159,9 @@ function randomTree(random: Random, depth: number): Element {
 		switchChoices.set(widthSwitch, choices);
 		return widthSwitch;
 	}
+	if (random.chance(0.15)) {
+		return new MarkdownQuote(Array.from({ length: random.int(0, 3) }, () => randomTree(random, depth + 1)));
+	}
 	const box = random.chance(0.25) ? new ScrollView() : new Box();
 	if (random.chance(0.3)) box.style.flexDirection = "row";
 	if (random.chance(0.5)) box.style.gap = random.int(0, 2);
@@ -194,6 +197,12 @@ function copyOf(element: Element): Element {
 		return styledLike(new WidthSwitch(choices), element);
 	}
 	if (element instanceof MarkdownTable) return styledLike(tableOf(tableCells.get(element)!), element);
+	if (element instanceof MarkdownQuote) {
+		const content = element.children[0]!;
+		const copy = styledLike(new MarkdownQuote(content.children.map((block) => copyOf(block))), element);
+		styledLike(copy.children[0]!, content);
+		return copy;
+	}
 	if (element instanceof TextCanvas) {
 		const canvas = element instanceof LiveCanvas ? new LiveCanvas(...element.lines) : new TextCanvas(...element.lines);
 		return styledLike(canvas, element);
@@ -229,12 +238,14 @@ function mutate(random: Random, root: Element): void {
 		if (!(element instanceof LiveCanvas) || !random.chance(0.5)) continue;
 		element.lines = random.chance(0.5) ? linesOfTheSameWidths(element.lines) : randomLines(random);
 	}
-	// A WidthSwitch and a table keep the children they were made with.
-	const keepsChildren = (element: Element) => element instanceof WidthSwitch || element instanceof MarkdownTable;
+	// A WidthSwitch, a table and a quote keep the children they were made with.
+	const keepsChildren = (element: Element) =>
+		element instanceof WidthSwitch || element instanceof MarkdownTable || element instanceof MarkdownQuote;
 	const boxes = elements.filter((element): element is Box => element instanceof Box && !keepsChildren(element));
 	if (boxes.length === 0) return;
 	const element = random.pick(elements);
-	const moves = element !== root && !(element.parent instanceof WidthSwitch);
+	const moves =
+		element !== root && !(element.parent instanceof WidthSwitch || element.parent instanceof MarkdownQuote);
 	switch (random.int(0, 8)) {
 		case 0:
 			if (element instanceof TextCanvas) element.setLines(...randomLines(random));
@@ -487,7 +498,7 @@ describe("incremental layout", () => {
 	it("lays out and paints random trees through random changes exactly as a layout from scratch does", () => {
 		const random = createRandom(0x7b2);
 		for (let tree = 0; tree < 300; tree++) {
-			const columns = random.int(1, 40);
+			let columns = random.int(1, 40);
 			const rows = random.int(1, 20);
 			const root = randomTree(random, 0);
 			root.style.flexGrow = 1;
@@ -495,8 +506,9 @@ describe("incremental layout", () => {
 			document.root.append(root);
 			for (let frame = 0; frame < 12; frame++) {
 				if (frame > 0) mutate(random, root);
+				if (frame > 0 && random.chance(0.3)) columns = Math.max(1, columns + random.int(-3, 3));
 				const label = `tree ${tree} frame ${frame} at ${columns}x${rows}`;
-				const incremental = render();
+				const incremental = render(columns);
 				const fresh = createDocument(columns, rows);
 				const copy = copyOf(root);
 				fresh.document.root.append(copy);

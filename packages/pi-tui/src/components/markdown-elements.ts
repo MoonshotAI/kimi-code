@@ -156,10 +156,12 @@ export class MarkdownQuote extends Box {
 			return width - inner + intrinsicWidth(this.content, inner);
 		},
 		beforeLayout: (rect) => {
-			const barred = rect.width >= BARRED_QUOTE_WIDTH;
-			const { style } = this[layoutSymbol];
-			style.borderLeftStyle = barred ? "solid" : "none";
-			style.paddingLeft = barred ? 1 : 0;
+			const border = rect.width >= BARRED_QUOTE_WIDTH ? "solid" : "none";
+			const node = this[layoutSymbol];
+			// Moving the content sideways keeps its width, and a column places its children again only at a new width.
+			if (node.style.borderLeftStyle !== border) node.flowWidth = -1;
+			node.style.borderLeftStyle = border;
+			node.style.paddingLeft = border === "solid" ? 1 : 0;
 		},
 	};
 	private readonly content = new Box();
