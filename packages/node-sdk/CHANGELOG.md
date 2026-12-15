@@ -1,5 +1,29 @@
 # @moonshot-ai/kimi-code-sdk
 
+## 0.26.1
+
+### Patch Changes
+
+- [#6270](https://github.com/MoonshotAI/kimi-code/pull/6270) [`fa8797a`](https://github.com/MoonshotAI/kimi-code/commit/fa8797a2febca0fde56b35b611a60b7e612ba318) Thanks [@sailist](https://github.com/sailist)! - Centralize KAP REST and WebSocket DTO zod schemas into the pure `@moonshot-ai/kap-server/contract` entry point with no Fastify, Node, or engine runtime imports, and derive app-core wire types plus klient and SDK contract parity from that single source without changing the public API contract.
+
+- [#6087](https://github.com/MoonshotAI/kimi-code/pull/6087) [`37e1da2`](https://github.com/MoonshotAI/kimi-code/commit/37e1da286b01c82b620b0ea740fb2b7280e10d81) Thanks [@sailist](https://github.com/sailist)! - Stop emitting legacy token-counting events on context clear and import, relying on settled assistant usage for context size reporting.
+
+- [#5854](https://github.com/MoonshotAI/kimi-code/pull/5854) [`7713b03`](https://github.com/MoonshotAI/kimi-code/commit/7713b0319a650553731826f73b997201d68511e9) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Bundle the 32 MiB stdio MCP message cap and incremental chunk framing, configurable via `mcp.max_stdio_message_bytes` or `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES`.
+
+- [#6333](https://github.com/MoonshotAI/kimi-code/pull/6333) [`e960295`](https://github.com/MoonshotAI/kimi-code/commit/e960295e7677c4a5d687d2b268a17cd4aa2ccf18) Thanks [@liruifengv](https://github.com/liruifengv)! - Rename the internal workspace package `@moonshot-ai/kimi-code-oauth` (`packages/oauth`) to `@moonshot-ai/kimi-code-account` (`packages/account`) and update workspace dependencies, imports, and bundling references. Exported APIs, subpath exports, and runtime behavior remain unchanged.
+
+- [#6165](https://github.com/MoonshotAI/kimi-code/pull/6165) [`ff9b25f`](https://github.com/MoonshotAI/kimi-code/commit/ff9b25f5c1dd5ddc6a4e639929006139fd2236de) Thanks [@7Sageer](https://github.com/7Sageer)! - Reuse the engine's `[image]` config schema, expose the live `[image]` limit readers on harnesses backed by the in-process engine, export the compression caption prefix from the lite entry, and drop the standalone environment-only image limits class.
+
+- [#6304](https://github.com/MoonshotAI/kimi-code/pull/6304) [`7746f84`](https://github.com/MoonshotAI/kimi-code/commit/7746f84066c5d6bf53b9c0115d4ff1bb1dc916ec) Thanks [@sailist](https://github.com/sailist)! - Add `suggestFilesStream` to stream preview and final file suggestion events, with optional `additionalDirs` for session-less multi-root completion.
+
+- [#6042](https://github.com/MoonshotAI/kimi-code/pull/6042) [`2c38574`](https://github.com/MoonshotAI/kimi-code/commit/2c38574823fff9a42ff54fd27cf0b622f5246818) Thanks [@sailist](https://github.com/sailist)! - Schedule manual compactions at the current turn boundary when the agent is busy instead of rejecting, return the compaction prompt id and whether it started immediately or was scheduled, publish compaction schedule changes on the SDK event stream, and allow cancelling a scheduled compaction through the existing cancellation entry points.
+
+- [#6415](https://github.com/MoonshotAI/kimi-code/pull/6415) [`8480a91`](https://github.com/MoonshotAI/kimi-code/commit/8480a91027e96d0190b00277c9ddf22103897e75) Thanks [@7Sageer](https://github.com/7Sageer)! - Attach the active managed business workspace ID as the `business_id` envelope context field on telemetry events recorded while authenticated to a business workspace. The workspace is resolved from the access token's workspace-scoped `user_id` claim through a local cache of business IDs keyed by that user ID, filled when switching workspaces or by a single workspace lookup on a cache miss; stored OAuth credentials are unchanged.
+
+- [#6416](https://github.com/MoonshotAI/kimi-code/pull/6416) [`b8303b0`](https://github.com/MoonshotAI/kimi-code/commit/b8303b0c02e4855c57e02a8cf348d0aecb800cbe) Thanks [@7Sageer](https://github.com/7Sageer)! - Use the access token's workspace-scoped `user_id` claim as the telemetry payload `user_id` for events recorded while authenticated, falling back to the device-derived ID when logged out; buffered events keep the user ID they were recorded under and are sent in one request per user ID.
+
+- [#6336](https://github.com/MoonshotAI/kimi-code/pull/6336) [`d280977`](https://github.com/MoonshotAI/kimi-code/commit/d280977bbc8442a219a99431624fb9d2432457a0) Thanks [@7Sageer](https://github.com/7Sageer)! - Store lossless original images from every session entry point (media reads including native-resolution `region` crops, pasted and attached prompt images, MCP tool results, localized remote images, and hydrated blobs) and perform all image fitting—including inline `data:` image fallbacks and resends—at request time per delivery channel; `?budget=original` opts `full_resolution` reads out of fitting while enforcing `max(provider inline ceiling, read_byte_budget)` at request time instead of failing the tool call (legacy `?budget=read` and bare `kimi-file://` references use the default per-channel fitting), undecodable or non-recodable images skip compression and fall back to the provider inline byte ceiling regardless of `read_byte_budget`, KAP `/prompts` returns image attachments as `session_media` references without an added compression-caption part, `/skills/{name}:activate` stores attachment originals in session media while keeping its existing response shape, and the separate `media-originals` cache and its internal SDK lite re-exports are removed.
+
 ## 0.26.0
 
 ### Minor Changes
