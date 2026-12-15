@@ -68,7 +68,7 @@ export class AnsiComponentElement extends Element {
 	constructor(component: Component) {
 		super();
 		this.component = component;
-		ensureExtras(this[layoutSymbol]).polled = true;
+		ensureExtras(this[layoutSymbol]).layoutChanges = "polled";
 	}
 
 	/**

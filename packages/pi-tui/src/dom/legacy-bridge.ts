@@ -96,9 +96,7 @@ class LegacyLeafElement extends AnsiComponentElement {
 	constructor(measures: LegacyMeasures, component: Component) {
 		super(component);
 		this.measures = measures;
-		const extras = ensureExtras(this[layoutSymbol]);
-		extras.polled = false;
-		extras.volatile = true;
+		ensureExtras(this[layoutSymbol]).layoutChanges = "volatile";
 	}
 
 	override [linesAtSymbol](width: number): readonly string[] {
@@ -123,7 +121,7 @@ class LegacyBoxElement extends Box {
 
 	constructor(measures: LegacyMeasures, component: Component) {
 		super();
-		ensureExtras(this[layoutSymbol]).volatile = true;
+		ensureExtras(this[layoutSymbol]).layoutChanges = "volatile";
 		this.measures = measures;
 		this.component = component;
 	}
@@ -156,7 +154,7 @@ class LegacyScrollElement extends ScrollView {
 
 	constructor(measures: LegacyMeasures, component: Component, node: ScrollLayoutNode) {
 		super();
-		ensureExtras(this[layoutSymbol]).volatile = true;
+		ensureExtras(this[layoutSymbol]).layoutChanges = "volatile";
 		this.measures = measures;
 		this.component = component;
 		this.content = node.component;

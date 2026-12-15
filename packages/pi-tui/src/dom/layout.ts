@@ -143,7 +143,7 @@ function visibleChildren(box: Box): Element[] {
 }
 
 function isVolatile(node: LayoutNode): boolean {
-	return node.extras?.volatile === true;
+	return node.extras?.layoutChanges === "volatile";
 }
 
 function sizingOf(child: Element, direction: "row" | "column"): StackSizing {
@@ -304,7 +304,7 @@ function poll(element: Element): boolean {
 	const node = element[layoutSymbol];
 	const { extras } = node;
 	if (!extras) return false;
-	if (extras.polled) {
+	if (extras.layoutChanges === "polled") {
 		pollLeaf(element, node, extras);
 		return true;
 	}

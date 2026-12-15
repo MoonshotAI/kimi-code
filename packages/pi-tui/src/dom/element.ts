@@ -117,18 +117,15 @@ export class LayoutExtras {
 	sizing: StackSizing | undefined = undefined;
 	host: DocumentHost | undefined = undefined;
 	/**
-	 * Laid out again on every frame and never keeps a measurement, because nothing reports when its layout changes.
-	 * Only the elements a bridge projects legacy components onto are volatile, and the bridge puts them only under one
-	 * another or the document root, which layoutDocument places without measuring it, so no measurement it caches on
-	 * another element reads one.
+	 * How layout learns that the element's layout changed. "reported": the element invalidates its layout itself.
+	 * "polled": a leaf that cannot report it, an AnsiComponentElement that a bridge did not project or a CellCanvas
+	 * without reportsLayoutChanges; each layout that may follow a change measures it again where its measurements are
+	 * cached, and lays it out again, with its ancestors, when one of them changed. "volatile": an element a bridge
+	 * projects a legacy component onto, laid out again on every frame without keeping a measurement; the bridge puts
+	 * these only under one another or the document root, which layoutDocument places without measuring it, so no
+	 * measurement cached on another element reads one.
 	 */
-	volatile = false;
-	/**
-	 * A leaf that cannot report when its measurements change: an AnsiComponentElement that a bridge did not project, or
-	 * a CellCanvas without reportsLayoutChanges. Each layout that may follow a change measures it again where its
-	 * measurements are cached, and lays it out again, with its ancestors, when one of them changed.
-	 */
-	polled = false;
+	layoutChanges: "reported" | "polled" | "volatile" = "reported";
 	/** Whether a descendant may be polled; set when one is inserted, and cleared by the layout that finds none. */
 	containsPolled = false;
 	intrinsicWidthAt = NOT_MEASURED;
@@ -369,7 +366,7 @@ export function ensureChildArray(element: Element): Element[] {
 /** Records on the box and its ancestors that a polled leaf may be inside them, when `child` is or holds one. */
 export function markContainsPolled(box: Box, child: Element): void {
 	const { extras } = child[layoutSymbol];
-	if (!extras || (!extras.polled && !extras.containsPolled)) return;
+	if (!extras || (extras.layoutChanges !== "polled" && !extras.containsPolled)) return;
 	for (let node: Element | null = box; node && !node[layoutSymbol].extras?.containsPolled; node = node.parent) {
 		ensureExtras(node[layoutSymbol]).containsPolled = true;
 	}
@@ -542,7 +539,9 @@ export abstract class CellCanvas extends Element {
 
 	constructor() {
 		super();
-		if (!(new.target as typeof CellCanvas).reportsLayoutChanges) ensureExtras(this[layoutSymbol]).polled = true;
+		if (!(new.target as typeof CellCanvas).reportsLayoutChanges) {
+			ensureExtras(this[layoutSymbol]).layoutChanges = "polled";
+		}
 	}
 
 	/** Measures and lays out the canvas again on the next frame, and asks its document for that frame. */
