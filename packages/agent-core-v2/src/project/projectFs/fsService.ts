@@ -1178,7 +1178,7 @@ export class ProjectFsService implements IProjectFsService {
           this.hostFs.stat(baseDir),
           this.hostFs.realpath(baseDir),
         ]);
-        if (!stat.isDirectory || !isInsideOrEqual(this.path, real, root.real)) continue;
+        if (!stat.isDirectory || !roots.some((configured) => isInsideOrEqual(this.path, real, configured.real))) continue;
         scopes.push({ root, baseDir, relPrefix: `${segments.join('/')}/` });
       } catch {
       }

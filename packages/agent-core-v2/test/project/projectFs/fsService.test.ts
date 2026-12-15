@@ -1580,6 +1580,28 @@ describe('WorkspaceFsService.suggest', () => {
     const result = await fs.suggest({ query: 'link/no', limit: 20, follow_gitignore: true, show_hidden: false });
     expect(result.items.map((item) => item.path)).toEqual(['link/notes.md']);
     expect(captured.some((args) => args.includes('--base-directory') && args.includes('/repo/link'))).toBe(true);
+
+    const crossCaptured: string[][] = [];
+    const crossRootFs = makeSession(
+      { '/extra/notes.md': '' },
+      fdLinesHandler(['notes.md'], crossCaptured),
+      [],
+      defaultGitStub(),
+      ['link'],
+      undefined,
+      { link: '/extra' },
+      ['/extra'],
+    );
+    Object.defineProperty(crossRootFs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+    Object.defineProperty(crossRootFs, 'suggestRoots', {
+      value: async () => [
+        { dir: '/repo', real: '/repo', primary: true },
+        { dir: '/extra', real: '/extra', primary: false },
+      ],
+    });
+    const crossResult = await crossRootFs.suggest({ query: 'link/no', limit: 20, follow_gitignore: true, show_hidden: false });
+    expect(crossResult.items.map((item) => item.path)).toEqual(['link/notes.md']);
+    expect(crossCaptured.some((args) => args.includes('--base-directory') && args.includes('/repo/link'))).toBe(true);
   });
 
   it('recognizes windows drive-letter mention prefixes inside configured roots', async () => {
