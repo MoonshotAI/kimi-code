@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { GlobInputSchema } from '#/agent/tools/os/glob/glob';
 import { GrepInputSchema } from '#/agent/tools/os/grep/grep';
-import { ReadInputSchema } from '#/agent/tools/os/read/read';
+import { ReadInputSchema, ReadPublishedInputSchema } from '#/agent/tools/os/read/read';
 import { WriteInputSchema } from '#/agent/tools/os/write/write';
 import { EditInputSchema } from '#/agent/tools/edit/edit';
 import { ReadMediaFileInputSchema } from '#/agent/tools/read-media-file/read-media-file';
@@ -106,7 +106,7 @@ describe('tool input JSON Schema', () => {
 });
 
 describe('Read tool input JSON Schema', () => {
-  const schema = toInputJsonSchema(ReadInputSchema);
+  const schema = toInputJsonSchema(ReadPublishedInputSchema);
   const properties = schema['properties'] as Record<string, Record<string, unknown>>;
 
   it('publishes line_offset as a plain integer', () => {
@@ -121,6 +121,10 @@ describe('Read tool input JSON Schema', () => {
     expect(validateToolArgs(validator, { path: 'a.txt', line_offset: -100 })).toBeNull();
     expect(validateToolArgs(validator, { path: 'a.txt', line_offset: '100' })).not.toBeNull();
   });
+
+  it('keeps rejecting a zero offset in the input schema', () => {
+    expect(ReadInputSchema.safeParse({ path: 'a.txt', line_offset: 0 }).success).toBe(false);
+  });
 });
 
 describe('built-in tool input JSON Schema', () => {
@@ -129,7 +133,7 @@ describe('built-in tool input JSON Schema', () => {
     ['Edit', EditInputSchema],
     ['Glob', GlobInputSchema],
     ['Grep', GrepInputSchema],
-    ['Read', ReadInputSchema],
+    ['Read', ReadPublishedInputSchema],
     ['ReadMediaFile', ReadMediaFileInputSchema],
     ['TaskList', TaskListInputSchema],
     ['TaskOutput', TaskOutputInputSchema],

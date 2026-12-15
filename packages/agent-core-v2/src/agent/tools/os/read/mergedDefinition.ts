@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import { MAX_MEDIA_MEGABYTES } from '#/agent/tools/read-media-file/read-media-file';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { ReadInputSchema } from './read';
+import { ReadPublishedInputSchema } from './read';
 import readMergedDescriptionTemplate from './read-merged.md?raw';
 
-const MergedReadInputSchema = ReadInputSchema.extend({
+const MergedReadInputSchema = ReadPublishedInputSchema.extend({
   path: z
     .string()
     .describe(
