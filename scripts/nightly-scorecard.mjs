@@ -180,7 +180,21 @@ function percent(value) {
   return `${(value * 100).toFixed(1).replace(/\.0$/, '')}%`;
 }
 
-function headline({ nights, green, streak, cases, unstable, problems, execution, coverageFailures, missingHistory }) {
+function controlSummary(documents, commit, failures) {
+  const matches = documents.filter(doc => doc.source === 'unit-coverage-control' && doc.commit === commit && doc.platform === 'linux');
+  if (matches.length !== 1) return '同机对照缺失或无法核对';
+  const values = ['passed', 'failed', 'unknown', 'success'].map(key => {
+    const items = matches[0].metrics.filter(item => item.name === `unit.coverage.control_${key}`);
+    return items.length === 1 ? items[0].value : undefined;
+  });
+  const [passed, failed, unknown, success] = values;
+  if (!values.every(n => Number.isSafeInteger(n) && n >= 0) || passed + failed + unknown !== failures
+    || ![0, 1].includes(success) || (success && failed)) return '同机对照计数不一致';
+  const warning = success ? '' : '，对照命令未通过';
+  return `同机未插桩对照中 ${passed} 条通过，${failed} 条仍失败，${unknown} 条证据不足${warning}`;
+}
+
+function headline({ nights, green, streak, cases, unstable, problems, execution, coverageFailures, control, missingHistory }) {
   const parts = [`近 ${nights} 晚全绿 ${green} 晚（目标 ${percent(GREEN_RATE_TARGET)}）`];
   if (streak > 0) parts.push(`已连红 ${streak} 晚`);
   if (execution?.complete === false) parts.push('常规 E2E 结果不完整，暂停计算当晚通过率');
@@ -189,7 +203,7 @@ function headline({ nights, green, streak, cases, unstable, problems, execution,
     return `${PLATFORMS[platform] ?? platform} ${percent(passed / counts.ran)}${execution ? `（${passed}/${counts.ran}）` : ''}`;
   }).join('、')}`);
   parts.push(`近 ${nights} 晚时红时绿的用例 ${unstable} 条`);
-  if (coverageFailures) parts.push(`插桩单测 ${coverageFailures} 条失败，见覆盖率对照`);
+  if (coverageFailures) parts.push(`插桩单测 ${coverageFailures} 条失败，${control}`);
   if (missingHistory) parts.push(`${missingHistory} 次历史记录缺失`);
   if (problems > 0) parts.push(`有 ${problems} 项数据没读全，见运行页摘要`);
   return `记分卡：${parts.join('；')}`;
@@ -244,6 +258,7 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
     ...(coverage?.metrics ?? []),
     ...metricDocuments.flatMap(document => document.metrics.map(item => ({ ...item, labels: { platform: document.platform, ...item.labels, source: document.source } }))),
   ];
+  const coverageFailures = metrics.find(item => item.name === 'unit.coverage.tests_failed')?.value;
   return {
     schema: METRICS_SCHEMA,
     source: 'nightly-scorecard',
@@ -255,7 +270,8 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
       nights: known.length, green, streak, cases, unstable: window.unstable, execution,
       problems: problems.filter(problem => !/^前 \d+ 次定时运行里有 \d+ 次的记录没读到/.test(problem)).length,
       missingHistory: nights.length - known.length,
-      coverageFailures: metrics.find(item => item.name === 'unit.coverage.tests_failed')?.value,
+      coverageFailures,
+      control: coverageFailures ? controlSummary(metricDocuments, record.run.sha, coverageFailures) : undefined,
     }),
     ...(execution && { execution }),
     ...(repeatExecution && { repeatExecution }),
