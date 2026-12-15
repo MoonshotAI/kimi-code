@@ -236,6 +236,8 @@ export function hostOf(element: Element): DocumentHost | undefined {
  *   them and their ancestors out again for nothing: on every frame, or on the frame after each change if only a
  *   change called it. What they write follows from the width they are laid out at, measurements and places inside
  *   them are kept per width, and their measuring hooks work it out from the width rather than read it.
+ * - MarkdownQuote shows or leaves out its bar as it is laid out, for the same reason. The bar moves its content
+ *   without changing the content's width, so it also clears its flowWidth when the bar comes or goes.
  * - CodeBlockElement sets the minimum height of the code right before replacing its text, which calls this.
  * - The legacy bridge sets the hidden flag, padding, gap, direction, alignment and sizing of the elements it makes,
  *   which are volatile: laid out on every frame, without keeping a measurement. It sets the sizing of a
