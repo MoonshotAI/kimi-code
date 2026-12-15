@@ -3846,7 +3846,7 @@ describe('interruption reminder', () => {
           result: {
             output: [{
               type: 'text',
-              text: 'The user manually interrupted "Work" (and anything else running at the same time). This was a deliberate user action, not a system error, timeout, or capacity limit. Do not retry automatically or guess at the cause — wait for the user\'s next instruction.',
+              text: 'The user manually interrupted "Work" (and anything else running at the same time). This was a deliberate user action, not a system error, timeout, or capacity limit.',
             }],
             isError: true,
           },
