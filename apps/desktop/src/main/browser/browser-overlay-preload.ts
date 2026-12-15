@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-import { isBrowserOverlayConfig, isBrowserOverlayShown, isBrowserOverlayDismissRequest, asBrowserOverlayRendered, asBrowserOverlayVisibilityRequest, asBrowserOverlayFormAction, asBrowserOverlayActivateRequest, asBrowserOverlayDismissRequest } from '../../shared/browser-overlay';
+import { isBrowserOverlayConfig, isBrowserOverlayShown, isBrowserOverlayDismissRequest, asBrowserOverlayRendered, asBrowserOverlayVisibilityRequest, asBrowserOverlayFormAction, asBrowserOverlayActivateRequest, asBrowserOverlayDismissRequest, asBrowserOverlayHostConfirmResult } from '../../shared/browser-overlay';
 import type {
+  BrowserOverlayHostConfirmResult,
   BrowserOverlayRendererBridge,
   BrowserOverlayVisibilityRequest,
 } from '../../shared/browser-overlay';
@@ -41,6 +42,10 @@ const bridge: BrowserOverlayRendererBridge = {
     if (request !== null) ipcRenderer.send('kimi:browser-overlay-dismiss', request);
   },
   focus: () => ipcRenderer.send('kimi:browser-overlay-focus'),
+  requestHostConfirm: (payload) => {
+    const request = asBrowserOverlayVisibilityRequest(payload);
+    if (request !== null) ipcRenderer.send('kimi:browser-overlay-host-confirm-request', request);
+  },
   onConfig: (cb) => {
     const listener = (_event: unknown, payload: unknown): void => {
       if (isBrowserOverlayConfig(payload)) cb(payload);
@@ -51,6 +56,7 @@ const bridge: BrowserOverlayRendererBridge = {
   onShown: (cb) => onValidated('kimi:browser-overlay-shown', isBrowserOverlayShown, cb),
   onHide: (cb) => onValidated('kimi:browser-overlay-hide', (value): value is BrowserOverlayVisibilityRequest => asBrowserOverlayVisibilityRequest(value) !== null, cb),
   onDismissRequest: (cb) => onValidated('kimi:browser-overlay-dismiss-request', isBrowserOverlayDismissRequest, cb),
+  onHostConfirmResult: (cb) => onValidated('kimi:browser-overlay-host-confirm-result', (value): value is BrowserOverlayHostConfirmResult => asBrowserOverlayHostConfirmResult(value) !== null, cb),
 };
 
 contextBridge.exposeInMainWorld('kimiBrowserOverlay', bridge);

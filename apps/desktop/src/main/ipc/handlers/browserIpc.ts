@@ -38,6 +38,7 @@ import {
   asBrowserOverlayMenuRequest,
   asBrowserOverlayRendered,
   asBrowserOverlayVisibilityRequest,
+  asBrowserOverlayHostConfirmResult,
 } from '../../../shared/browser-overlay';
 import {
   browserGoBack,
@@ -97,6 +98,8 @@ import {
   closeBrowserOverlayDialog,
   focusBrowserOverlay,
   requestBrowserOverlayDialogDismiss,
+  requestBrowserOverlayHostConfirm,
+  resolveBrowserOverlayHostConfirm,
   isBrowserOverlaySender,
   markBrowserOverlayReady,
   markBrowserOverlayHidden,
@@ -596,5 +599,15 @@ export function registerBrowserIpc(): void {
   });
   ipcMain.on(IPC.browserOverlayFocus, (event) => {
     if (isBrowserOverlaySender(event.sender)) focusBrowserOverlay(event.sender);
+  });
+  ipcMain.on(IPC.browserOverlayHostConfirmRequest, (event, payload: unknown) => {
+    if (!isBrowserOverlaySender(event.sender)) return;
+    const request = asBrowserOverlayVisibilityRequest(payload);
+    if (request !== null) requestBrowserOverlayHostConfirm(event.sender, request);
+  });
+  ipcMain.on(IPC.browserOverlayHostConfirmResult, (event, payload: unknown) => {
+    if (!isMainRendererSender(event.sender)) return;
+    const result = asBrowserOverlayHostConfirmResult(payload);
+    if (result !== null) resolveBrowserOverlayHostConfirm(result);
   });
 }

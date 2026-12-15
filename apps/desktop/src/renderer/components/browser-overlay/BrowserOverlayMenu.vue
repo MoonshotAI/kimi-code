@@ -2,7 +2,6 @@
 import { isApplePlatform } from '@moonshot-ai/app-core/lib';
 import { revealBrowserMenuSelection } from '../../lib/browserMenuNavigation';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { menuNavigationIndex, Badge, Button, Checkbox, Icon, IconButton, Input, Kbd, Menu, Switch, Textarea, Tooltip } from '@moonshot-ai/app-ui';
 import {
   BROWSER_OVERLAY_GUTTER,
@@ -16,11 +15,10 @@ import {
 import AnnotationDetails from './AnnotationDetails.vue';
 import AnnotationScroll from './AnnotationScroll.vue';
 import BrowserOverlayMenuEntry from './BrowserOverlayMenuEntry.vue';
-import { ConfirmDialog, ModelSelectMenu } from '@moonshot-ai/app-components';
+import { ModelSelectMenu } from '@moonshot-ai/app-components';
 import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 import { measureBrowserOverlayCard } from '../../lib/browserOverlaySize';
 
-const { t } = useKimiI18n();
 const bridge = (
   window as unknown as { kimiBrowserOverlay?: BrowserOverlayRendererBridge }
 ).kimiBrowserOverlay;
@@ -62,6 +60,7 @@ let offConfig: (() => void) | null = null;
 let offShown: (() => void) | null = null;
 let offHide: (() => void) | null = null;
 let offDismissRequest: (() => void) | null = null;
+let offHostConfirmResult: (() => void) | null = null;
 let shownFrame = 0;
 let shownPayload: BrowserOverlayShown | null = null;
 let hideTimer = 0;
@@ -306,22 +305,26 @@ function requestAnnotationClose(proceed: () => void): void {
     return;
   }
   if (discardConfirmOpen.value) return;
+  const current = config.value;
+  if (current?.kind !== 'dialog' || !bridge?.requestHostConfirm || !bridge.onHostConfirmResult) {
+    proceed();
+    return;
+  }
   pendingAnnotationClose = proceed;
   discardConfirmOpen.value = true;
-  bridge?.focus?.();
+  bridge.requestHostConfirm({ requestId: current.requestId });
 }
 
-function cancelDiscardAnnotation(): void {
-  pendingAnnotationClose = null;
+function resolveDiscardAnnotation(confirmed: boolean): void {
   discardConfirmOpen.value = false;
-  bridge?.focus?.();
-  void nextTick(() => { annotationInput.value?.el?.focus(); });
-}
-
-function confirmDiscardAnnotation(): void {
+  if (!confirmed) {
+    pendingAnnotationClose = null;
+    bridge?.focus?.();
+    void nextTick(() => { annotationInput.value?.el?.focus(); });
+    return;
+  }
   const proceed = pendingAnnotationClose;
   pendingAnnotationClose = null;
-  discardConfirmOpen.value = false;
   proceed?.();
 }
 
@@ -413,6 +416,10 @@ onMounted(() => {
     if (config.value?.requestId !== payload.requestId) return;
     dismiss(payload.reason);
   }) ?? null;
+  offHostConfirmResult = bridge?.onHostConfirmResult?.((payload) => {
+    if (config.value?.requestId !== payload.requestId) return;
+    resolveDiscardAnnotation(payload.confirmed);
+  }) ?? null;
   bridge?.ready();
   window.addEventListener('keydown', onKeydown, true);
 });
@@ -429,6 +436,8 @@ onUnmounted(() => {
   offHide = null;
   offDismissRequest?.();
   offDismissRequest = null;
+  offHostConfirmResult?.();
+  offHostConfirmResult = null;
   window.removeEventListener('keydown', onKeydown, true);
 });
 </script>
@@ -546,19 +555,6 @@ onUnmounted(() => {
         </Button>
       </footer>
     </section>
-    <ConfirmDialog
-      v-if="config?.kind === 'dialog' && config.annotation !== undefined"
-      v-model:open="discardConfirmOpen"
-      :title="t('browserReference.discardDraftTitle')"
-      :message="t('browserReference.discardDraftMessage')"
-      :confirm-label="t('browserReference.discardDraftConfirm')"
-      :cancel-label="t('browserReference.discardDraftCancel')"
-      variant="danger"
-      size="sm"
-      initial-focus="cancel"
-      @confirm="confirmDiscardAnnotation"
-      @cancel="cancelDiscardAnnotation"
-    />
   </main>
 </template>
 

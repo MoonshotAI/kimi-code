@@ -3,6 +3,8 @@ import type {
   BrowserOverlayDialogAction,
   BrowserOverlayDialogClosed,
   BrowserOverlayDialogRequest,
+  BrowserOverlayHostConfirm,
+  BrowserOverlayHostConfirmResult,
 } from '../../shared/browser-overlay';
 
 interface BrowserOverlayDialogBridge {
@@ -11,6 +13,8 @@ interface BrowserOverlayDialogBridge {
   browserOverlayDismissDialog?: (dialogId: string) => void;
   onBrowserOverlayDialogAction: (cb: (payload: BrowserOverlayDialogAction) => void) => () => void;
   onBrowserOverlayDialogClosed: (cb: (payload: BrowserOverlayDialogClosed) => void) => () => void;
+  onBrowserOverlayHostConfirm?: (cb: (payload: BrowserOverlayHostConfirm) => void) => () => void;
+  browserOverlayResolveHostConfirm?: (payload: BrowserOverlayHostConfirmResult) => void;
 }
 
 function bridgeCandidate(): Partial<BrowserOverlayDialogBridge> | undefined {
@@ -139,4 +143,33 @@ export function registerBrowserOverlayDialog(options: {
   window.addEventListener('resize', sendCurrent);
 
   return { available: nativeBridge !== null, show, close, dispose };
+}
+
+export const browserOverlayHostConfirmOpen = ref(false);
+let hostConfirmRequestId: number | null = null;
+
+export function observeBrowserOverlayHostConfirm(): () => void {
+  const off = bridgeCandidate()?.onBrowserOverlayHostConfirm?.((payload) => {
+    if (!payload.open) {
+      if (hostConfirmRequestId !== payload.requestId) return;
+      hostConfirmRequestId = null;
+      browserOverlayHostConfirmOpen.value = false;
+      return;
+    }
+    hostConfirmRequestId = payload.requestId;
+    browserOverlayHostConfirmOpen.value = true;
+  });
+  return () => {
+    off?.();
+    hostConfirmRequestId = null;
+    browserOverlayHostConfirmOpen.value = false;
+  };
+}
+
+export function resolveBrowserOverlayHostConfirm(confirmed: boolean): void {
+  const requestId = hostConfirmRequestId;
+  if (requestId === null) return;
+  hostConfirmRequestId = null;
+  browserOverlayHostConfirmOpen.value = false;
+  bridgeCandidate()?.browserOverlayResolveHostConfirm?.({ requestId, confirmed });
 }

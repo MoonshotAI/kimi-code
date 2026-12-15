@@ -168,6 +168,9 @@ export const IPC = {
   browserOverlayDialogDismiss: 'kimi:browser-overlay-dialog-dismiss',
   browserOverlayDialogAction: 'kimi:browser-overlay-dialog-action',
   browserOverlayDialogClosed: 'kimi:browser-overlay-dialog-closed',
+  browserOverlayHostConfirm: 'kimi:browser-overlay-host-confirm',
+  browserOverlayHostConfirmRequest: 'kimi:browser-overlay-host-confirm-request',
+  browserOverlayHostConfirmResult: 'kimi:browser-overlay-host-confirm-result',
   screenshotCapture: 'kimi:screenshot-capture',
   screenshotCancel: 'kimi:screenshot-cancel',
   screenshotHotkey: 'kimi:screenshot-hotkey',
@@ -235,5 +238,6 @@ export type RendererEventChannel =
   | typeof IPC.browserOverlayClosed
   | typeof IPC.browserOverlayDialogAction
   | typeof IPC.browserOverlayDialogClosed
+  | typeof IPC.browserOverlayHostConfirm
   | typeof IPC.screenshotHotkey
   | typeof IPC.screenshotHotkeyResult;

@@ -4,8 +4,10 @@ import { useConfirmDialog } from '../../../../packages/app-client/src/composable
 const openDialog = vi.fn();
 const closeDialog = vi.fn();
 const dismissDialog = vi.fn();
+const resolveHostConfirm = vi.fn();
 let actionListener: ((payload: { dialogId: string; action: 'confirm' | 'cancel' }) => void) | undefined;
 let closedListener: ((payload: { dialogId: string; reason: 'escape' | 'dismiss' }) => void) | undefined;
+let hostConfirmListener: ((payload: { requestId: number; open: boolean }) => void) | undefined;
 let outsidePointer: (() => void) | undefined;
 
 beforeEach(() => {
@@ -13,6 +15,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   actionListener = undefined;
   closedListener = undefined;
+  hostConfirmListener = undefined;
   outsidePointer = undefined;
   vi.stubGlobal('document', {
     addEventListener: vi.fn((type: string, cb: () => void) => {
@@ -37,6 +40,11 @@ beforeEach(() => {
         closedListener = cb;
         return vi.fn();
       },
+      onBrowserOverlayHostConfirm: (cb: typeof hostConfirmListener) => {
+        hostConfirmListener = cb;
+        return vi.fn();
+      },
+      browserOverlayResolveHostConfirm: resolveHostConfirm,
     },
   });
 });
@@ -189,5 +197,33 @@ describe('browser overlay dialog renderer adapter', () => {
     closedListener?.({ dialogId: 'annotation', reason: 'dismiss' });
     expect(onCancel).toHaveBeenCalledOnce();
     dialog.dispose();
+  });
+
+  it('tracks host-window confirm requests from the overlay and resolves each request once', async () => {
+    const { browserOverlayHostConfirmOpen, observeBrowserOverlayHostConfirm, resolveBrowserOverlayHostConfirm: settle } =
+      await import('../../src/renderer/lib/browserOverlayDialog');
+    const stop = observeBrowserOverlayHostConfirm();
+    expect(browserOverlayHostConfirmOpen.value).toBe(false);
+
+    hostConfirmListener?.({ requestId: 7, open: true });
+    expect(browserOverlayHostConfirmOpen.value).toBe(true);
+    expect(openDialog).not.toHaveBeenCalled();
+
+    settle(false);
+    expect(browserOverlayHostConfirmOpen.value).toBe(false);
+    expect(resolveHostConfirm).toHaveBeenCalledExactlyOnceWith({ requestId: 7, confirmed: false });
+
+    settle(false);
+    expect(resolveHostConfirm).toHaveBeenCalledOnce();
+
+    hostConfirmListener?.({ requestId: 8, open: true });
+    expect(browserOverlayHostConfirmOpen.value).toBe(true);
+    hostConfirmListener?.({ requestId: 7, open: false });
+    expect(browserOverlayHostConfirmOpen.value).toBe(true);
+    hostConfirmListener?.({ requestId: 8, open: false });
+    expect(browserOverlayHostConfirmOpen.value).toBe(false);
+    expect(resolveHostConfirm).toHaveBeenCalledOnce();
+
+    stop();
   });
 });
