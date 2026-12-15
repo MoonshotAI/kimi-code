@@ -841,6 +841,16 @@ describe('AgentPermissionPolicyService chain', () => {
     'find -D search .env -type f',
     'reader=cat; "$reader" .env',
     'reader=cat; $reader ~/.ssh/id_rsa',
+    'cat .env\necho "unterminated',
+    'grep -nf .env input.txt',
+    'sed -nf .env input.txt',
+    'grep -e -- .env',
+    "cat $'.\\145nv'",
+    "cat $'.\\u0065nv'",
+    'find . -maxdepth 0 -fprint .env',
+    'find . -maxdepth 0 -fprintf .env "%p\\n"',
+    'find . -maxdepth 0 -fls .env',
+    'find . -files0-from .env',
   ])('asks for literal sensitive Bash path `%s` in yolo mode', async (command) => {
     mode = 'yolo';
 
@@ -891,6 +901,7 @@ describe('AgentPermissionPolicyService chain', () => {
     "awk '/\\.env/ {print}' README.md",
     "jq '.env' config.json",
     'fd -f .env src/',
+    'grep -F .env README.md',
     'find . -name .env',
     'find . -name .env -print',
     'cat <<< ".env"',

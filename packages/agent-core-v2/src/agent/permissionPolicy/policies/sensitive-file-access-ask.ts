@@ -121,7 +121,6 @@ export class SensitiveFileAccessAskPermissionPolicyService implements Permission
     if (typeof command !== 'string' || command.length === 0) return undefined;
     const parsed = this.bashParser.parse(command, PARSE_OPTIONS);
     if (!parsed.ok) return { kind: 'ask', reviewable: 'always', reason: { unanalyzable_command: true } };
-    if (parsed.hasError) return undefined;
     return hasSensitiveBashPath(parsed.root) ? { kind: 'ask', reviewable: 'always' } : undefined;
   }
 }
@@ -179,12 +178,12 @@ function hasSensitiveCommand(node: BashSyntaxNode): boolean {
   let optionsEnded = false;
   for (const arg of args) {
     const literal = literalOperand(arg);
-    if (!optionsEnded && literal === '--') {
-      optionsEnded = true;
-      continue;
-    }
     if (skipNext) {
       skipNext = false;
+      continue;
+    }
+    if (!optionsEnded && literal === '--') {
+      optionsEnded = true;
       continue;
     }
     if (!optionsEnded && literal !== undefined && literal.startsWith('-') && literal !== '-') {
@@ -196,6 +195,14 @@ function hasSensitiveCommand(node: BashSyntaxNode): boolean {
         : null;
       if (attachedScript !== null) {
         if (isSensitiveFile(attachedScript[1]!)) return true;
+        patternProvided = true;
+        continue;
+      }
+      if (
+        SHORT_SCRIPT_FILE_COMMANDS.has(name) &&
+        !literal.startsWith('--') &&
+        /^-[a-zA-Z]*f$/.test(literal)
+      ) {
         patternProvided = true;
         continue;
       }
@@ -244,11 +251,26 @@ function hasSensitiveFindPath(args: readonly BashSyntaxNode[]): boolean {
     }
     break;
   }
-  for (const arg of args.slice(index)) {
-    if (arg.text.startsWith('-') || arg.text === '!' || arg.text === '(' || arg.text === ')') {
-      break;
-    }
+  let cursor = index;
+  while (cursor < args.length) {
+    const arg = args[cursor]!;
+    if (arg.text.startsWith('-') || arg.text === '!' || arg.text === '(' || arg.text === ')') break;
     if (isSensitiveOperand(arg)) return true;
+    cursor += 1;
+  }
+  for (; cursor < args.length; cursor += 1) {
+    const literal = literalOperand(args[cursor]!);
+    if (literal === '-fprint' || literal === '-fls' || literal === '-files0-from') {
+      const target = args[cursor + 1];
+      if (target !== undefined && isSensitiveOperand(target)) return true;
+      cursor += 1;
+      continue;
+    }
+    if (literal === '-fprintf') {
+      const target = args[cursor + 1];
+      if (target !== undefined && isSensitiveOperand(target)) return true;
+      cursor += 2;
+    }
   }
   return false;
 }
@@ -334,10 +356,11 @@ function decodeAnsiCString(raw: string): string | undefined {
       }
       continue;
     }
-    if (escaped === '0') {
-      const octal = /^[0-7]{0,3}/.exec(rest)!;
-      text += String.fromCharCode(parseInt(octal[0], 8));
-      i += octal[0].length;
+    if (escaped >= '0' && escaped <= '7') {
+      const trailing = /^[0-7]{0,2}/.exec(rest)!;
+      const digits = escaped + trailing[0];
+      text += String.fromCharCode(parseInt(digits, 8) & 0xff);
+      i += trailing[0].length;
       continue;
     }
     text += `\\${escaped}`;
