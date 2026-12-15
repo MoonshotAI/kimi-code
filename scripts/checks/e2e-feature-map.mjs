@@ -14,11 +14,11 @@ export const JOURNEY_FILE = `${MAP_DIR}/journeys.json`;
 export const CAPABILITY_FILE = `${MAP_DIR}/capabilities.json`;
 export const SCENARIO_DIR = 'tests/e2e/scenarios';
 export const PLAYWRIGHT_CONFIG = 'tests/e2e/playwright.config.ts';
+export const VERBS_FILE = 'tests/e2e/support/verbs.ts';
 export const SURFACES = ['tui', 'desktop', 'web', 'acp', 'cli', 'kap'];
 export const E2E_SURFACES = ['tui', 'desktop', 'web', 'acp'];
 export const RISKS = ['P0', 'P1', 'P2'];
 export const DIMENSIONS = ['old-session', 'restart', 'mid-turn-event', 'cancel-undo-compact', 'two-clients', 'windows-text', 'bad-config'];
-export const RUNTIME_KINDS = ['cli'];
 
 const SLASH_KINDS = { BUILTIN_SLASH_COMMANDS: 'tui-command', SLASH_COMMANDS: 'app-command', ACP_BUILTIN_SLASH_COMMANDS: 'acp-command' };
 const SETTINGS = { file: 'apps/desktop/src/renderer/lib/settingsTabs.ts', table: 'SETTINGS_TABS' };
@@ -26,6 +26,27 @@ const TOOLS = { file: 'packages/agent-core-v2/src/session/agentLifecycle/profile
 const TOOL_SPREADS = new Map([['TOWER_MAIN_EXECUTION_TOOL_NAMES', 'flag:tower']]);
 const SKILLS = { file: 'packages/agent-core-v2/src/features/skill/catalog/builtin/builtin.ts', table: 'BUILTIN_SKILLS' };
 const ACP_SERVER = 'packages/acp-server/src/server.ts';
+const ACP_CODE = /^packages\/acp-server\/src\//;
+const ACP_CLIENT_CALL = /\bmethods\.client\.([\w.]+)/g;
+const CLI_CODE = /^apps\/kimi-code\/src\//;
+const CLI_COMMAND = /\.command\(\s*(?:(['"`])([^'"`]*)\1|([A-Za-z_$][\w$]*))\s*(,\s*\{[^}]*\})?/g;
+const CLI_OPTION = /(?:\.option|\.requiredOption|new Option)\(\s*(['"`])([^'"`]*)\1/g;
+const CLI_OPTION_END = /\.(?:option|requiredOption|addOption|command|action|argument|arguments)\(|;/;
+const CLI_UNDER_HIDDEN = new Map([
+  ['kill', 'kimi server kill: registerWebCommand in apps/kimi-code/src/cli/sub/web/index.ts adds it under the hidden server command'],
+  ['--open', 'only the hidden kimi server command (defaultOpen: false) takes --open; kimi web and kimi rc take --no-open'],
+]);
+const SOURCE_SURFACES = {
+  'tui-command': ['tui'],
+  'app-command': ['desktop', 'web'],
+  'settings-tab': ['desktop', 'web'],
+  'acp-command': ['acp'],
+  'acp-method': ['acp'],
+  'acp-client': ['acp'],
+  cli: ['cli'],
+  kap: ['kap'],
+  'kap-ws': ['kap'],
+};
 const KAP_CONTRACT = 'packages/kap-server/schema/contract.txt';
 const FLAG_CODE = /^packages\/(agent-core-v2|kap-server)\/src\//;
 const ACP_HANDLER = /\.on(?:Request|Notification)\(\s*(?:methods\.agent\.([\w.]+)|([A-Z][A-Z0-9_]*)\b)/g;
@@ -60,11 +81,16 @@ export function codeEntries(files, readText) {
     ...namedEntries('skill', SKILLS, identifiers(readText(SKILLS.file), SKILLS.table), problems),
     ...configSources(readText(CONFIG_MANIFEST), problems).map(({ name }) => entry('config', name, CONFIG_MANIFEST)),
     ...acpEntries(readText(ACP_SERVER), problems),
+    ...acpClientEntries(files, readText, problems),
     ...kapEntries(readText(KAP_CONTRACT), problems),
     ...flagEntries(files, readText, problems),
   ];
   problems.push(...toolSpreadProblems(tools, new Set(entries.map((item) => item.key))));
-  return { entries, problems };
+  const cli = cliEntries(files, readText, problems);
+  entries.push(...cli.entries);
+  const verbs = verbSurfaces(readText(VERBS_FILE));
+  if (verbs === undefined) problems.push(`cannot read VERBS and SURFACES in ${VERBS_FILE}`);
+  return { entries, problems, cli: cli.names, verbs: verbs ?? new Map() };
 }
 
 function slashEntries(readText, problems) {
@@ -107,6 +133,107 @@ function acpEntries(text, problems) {
   const names = text === undefined ? [] : [...masked(text).matchAll(ACP_HANDLER)].map(([, method, constant]) => method ?? stringConstant(text, constant));
   if (names.length === 0 || names.includes(undefined)) problems.push(`cannot read the ACP methods registered in ${ACP_SERVER}`);
   return [...new Set(names.filter((name) => name !== undefined))].map((name) => entry('acp-method', name, ACP_SERVER));
+}
+
+function acpClientEntries(files, readText, problems) {
+  const found = new Map();
+  for (const file of files.filter((path) => ACP_CODE.test(path) && isProductCode(path))) {
+    const text = readText(file);
+    if (text === undefined) continue;
+    for (const [, name] of masked(text).matchAll(ACP_CLIENT_CALL)) if (!found.has(name)) found.set(name, file);
+  }
+  if (found.size === 0) problems.push('cannot find any methods.client call in packages/acp-server/src');
+  return [...found].map(([name, file]) => entry('acp-client', name, file));
+}
+
+function cliEntries(files, readText, problems) {
+  const names = new Set();
+  const visible = new Map();
+  for (const file of files.filter((path) => CLI_CODE.test(path) && isProductCode(path))) {
+    const text = readText(file);
+    if (text === undefined || !/['"]commander['"]/.test(text)) continue;
+    const mask = masked(text);
+    const commands = [...mask.matchAll(CLI_COMMAND)].map((match) => {
+      const name = match[1] === undefined ? undefined : text.slice(match.index, match.index + match[0].length).match(/(['"`])([^'"`]*)\1/)?.[2].split(' ')[0];
+      const hidden = /\bhidden\s*:\s*true\b/.test(match[4] ?? '') || (name ?? '').startsWith('__');
+      if (name === undefined && !hidden) problems.push(`cannot read the name of the CLI command ${match[3]} in ${file}`);
+      if (name !== undefined) names.add(name);
+      if (name !== undefined && !hidden && !visible.has(name)) visible.set(name, { file, aliases: [name] });
+      return { index: match.index, hidden };
+    });
+    for (const match of mask.matchAll(CLI_OPTION)) {
+      const flags = text.slice(match.index, match.index + match[0].length).match(/(['"`])([^'"`]*)\1/)?.[2] ?? '';
+      const aliases = flags.match(/--[a-z0-9][\w-]*/gi) ?? [];
+      if (aliases.length === 0) continue;
+      aliases.forEach((alias) => names.add(alias));
+      const owner = commands.filter((command) => command.index < match.index && !mask.slice(command.index, match.index).includes(';')).at(-1);
+      const rest = mask.slice(match.index + match[0].length);
+      const chained = rest.slice(0, rest.search(CLI_OPTION_END) === -1 ? rest.length : rest.search(CLI_OPTION_END));
+      if (owner?.hidden || chained.includes('.hideHelp()')) continue;
+      const key = aliases.at(-1);
+      if (!visible.has(key)) visible.set(key, { file, aliases });
+    }
+    if (/\.version\(/.test(mask)) {
+      names.add('--version');
+      if (!visible.has('--version')) visible.set('--version', { file, aliases: ['--version'] });
+    }
+  }
+  if (visible.size === 0) problems.push('cannot find any commander command or option in apps/kimi-code/src');
+  for (const name of CLI_UNDER_HIDDEN.keys()) {
+    if (!names.has(name)) problems.push(`CLI_UNDER_HIDDEN in scripts/checks/e2e-feature-map.mjs lists ${name}, which the CLI no longer defines; remove it`);
+    visible.delete(name);
+  }
+  return { names, entries: [...visible].map(([key, { file, aliases }]) => ({ ...entry('cli', key, file), aliases })) };
+}
+
+export function verbSurfaces(text) {
+  if (text === undefined) return undefined;
+  const mask = masked(text);
+  const start = /\bexport const VERBS\s*=\s*\{/.exec(mask);
+  const everywhere = /\bexport const SURFACES\s*=\s*\[([^\]]*)\]/.exec(text);
+  if (start === null || everywhere === null) return undefined;
+  const keys = [];
+  let depth = 0;
+  let expectKey = true;
+  for (let index = start.index + start[0].length - 1; index < mask.length; index += 1) {
+    const char = mask[index];
+    if ('{[('.includes(char)) {
+      depth += 1;
+      continue;
+    }
+    if ('}])'.includes(char)) {
+      depth -= 1;
+      if (depth === 0) return verbMap(text, mask, keys, index, quotedNames(everywhere[1]));
+      continue;
+    }
+    if (depth !== 1) continue;
+    if (char === ',') {
+      expectKey = true;
+      continue;
+    }
+    if (!expectKey || /\s/.test(char)) continue;
+    const key = /^([A-Za-z_$][\w$]*)\s*:/.exec(mask.slice(index)) ?? /^(['"])([^'"]+)\1\s*:/.exec(text.slice(index));
+    if (key === null) return undefined;
+    keys.push({ name: key[2] ?? key[1], index });
+    expectKey = false;
+  }
+  return undefined;
+}
+
+function verbMap(text, mask, keys, end, everywhere) {
+  return new Map(
+    keys.map(({ name, index }, position) => {
+      const until = keys[position + 1]?.index ?? end;
+      const on = /\bon\s*:\s*/.exec(mask.slice(index, until));
+      const value = on === null ? '' : text.slice(index + on.index + on[0].length, until);
+      if (/^SURFACES\b/.test(value)) return [name, everywhere];
+      return [name, value.startsWith('[') ? quotedNames(value.slice(0, value.indexOf(']'))) : undefined];
+    }),
+  );
+}
+
+function quotedNames(list) {
+  return [...list.matchAll(/(['"])([^'"]+)\1/g)].map((match) => match[2]);
 }
 
 function stringConstant(text, name) {
@@ -218,9 +345,9 @@ export function playwrightProjects(text) {
   return projects.length === 0 ? undefined : new Map(projects.map(([, name, surface]) => [name, surface]));
 }
 
-export function mapProblems({ map, entries, specs, exists, projects }) {
+export function mapProblems({ map, entries, cli = new Set(), verbs = new Map(), specs, exists, projects }) {
   const known = new Map(entries.map((item) => [item.key, item]));
-  const kinds = new Set([...entries.map((item) => kindOf(item.key)), ...RUNTIME_KINDS]);
+  const kinds = new Set([...entries.map((item) => kindOf(item.key)), 'cli', 'verb']);
   const flags = new Set(entries.filter((item) => kindOf(item.key) === 'flag').map((item) => item.key.slice('flag:'.length)));
   const problems = [];
   const ids = new Set();
@@ -235,9 +362,7 @@ export function mapProblems({ map, entries, specs, exists, projects }) {
     problems.push(...listProblems(feature?.surfaces, SURFACES, `${name}: surfaces`));
     if (!RISKS.includes(feature?.risk)) problems.push(`${name}: risk must be one of ${RISKS.join(', ')}`);
     for (const key of optionalList(feature?.sources, `${name}: sources`, problems)) {
-      claimed.add(key);
-      if (!kinds.has(kindOf(key))) problems.push(`${name}: source ${key} is not one of ${[...kinds].join(', ')}`);
-      else if (!RUNTIME_KINDS.includes(kindOf(key)) && !known.has(key)) problems.push(`${name}: source ${key} is no longer in the code; remove it or correct its name`);
+      problems.push(...sourceProblems(key, feature, name, { known, kinds, cli, verbs, claimed }));
     }
     problems.push(...testProblems(feature?.tests, name, exists));
     if (feature?.flag !== undefined && !flags.has(feature.flag)) problems.push(`${name}: flag ${feature.flag} is not a registered experimental flag`);
@@ -247,7 +372,7 @@ export function mapProblems({ map, entries, specs, exists, projects }) {
     if (feature?.lowerLayer !== undefined) problems.push(...lowerLayerProblems(feature, name, scenarioFeatures(map.scenarios)));
   }
   for (const item of entries) {
-    if (!claimed.has(item.key)) {
+    if (!(item.aliases?.map((alias) => `cli:${alias}`) ?? [item.key]).some((key) => claimed.has(key))) {
       problems.push(`${item.key} (from ${item.where}) has no feature in ${FEATURE_DIR}: add one with "sources": ["${item.key}"], and leave "tests" empty if nothing tests it yet`);
     }
   }
@@ -256,6 +381,36 @@ export function mapProblems({ map, entries, specs, exists, projects }) {
     ...journeyProblems(map.journeys, map.scenarios, ids, projects, exists),
     ...capabilityProblems(map.stages, map.capabilities, map.features),
   );
+  return problems;
+}
+
+function sourceProblems(key, feature, name, { known, kinds, cli, verbs, claimed }) {
+  const kind = kindOf(key);
+  const value = key.slice(kind.length + 1);
+  const problems = [];
+  if (kind === 'cli') {
+    const tokens = value.split(' ').filter(Boolean);
+    tokens.forEach((token) => claimed.add(`cli:${token}`));
+    const missing = tokens.filter((token) => !cli.has(token));
+    if (tokens.length === 0) problems.push(`${name}: source ${key} must name a CLI command or option`);
+    else if (missing.length > 0) problems.push(`${name}: source ${key} names ${missing.join(', ')}, which the CLI in apps/kimi-code/src no longer defines; remove it or correct its name`);
+  } else if (kind === 'verb') {
+    const on = verbs.get(value);
+    const reach = Array.isArray(feature?.surfaces) ? feature.surfaces.map((surface) => (surface === 'cli' ? 'tui' : surface)) : [];
+    if (!verbs.has(value)) problems.push(`${name}: source ${key} is not a verb in ${VERBS_FILE}; verb sources name the E2E verbs that exercise the feature`);
+    else if (on === undefined) problems.push(`${name}: cannot read the surfaces of the verb ${value} in ${VERBS_FILE}; its on must be SURFACES or a list of surface names`);
+    else if (reach.length > 0 && !on.some((surface) => reach.includes(surface))) {
+      problems.push(`${name}: source ${key} names a verb that runs on ${on.join(', ')}, but surfaces lists ${feature.surfaces.join(', ')}; name a verb that runs on one of them (cli features run on tui in E2E)`);
+    }
+  } else {
+    claimed.add(key);
+    if (!kinds.has(kind)) problems.push(`${name}: source ${key} is not one of ${[...kinds].join(', ')}`);
+    else if (!known.has(key)) problems.push(`${name}: source ${key} is no longer in the code; remove it or correct its name`);
+  }
+  const surfaces = SOURCE_SURFACES[kind];
+  if (surfaces !== undefined && Array.isArray(feature?.surfaces) && !surfaces.some((surface) => feature.surfaces.includes(surface))) {
+    problems.push(`${name}: source ${key} is an entry point of ${surfaces.join(' or ')}, but surfaces lists ${feature.surfaces.join(', ')}`);
+  }
   return problems;
 }
 
@@ -479,11 +634,12 @@ export function main(args) {
   if (write) {
     for (const { file, document } of map.documents) writeFileSync(join(ROOT, file), mapLayout(file, document));
   }
-  const { entries, problems: codeProblems } = codeEntries(trackedFiles(ROOT, isProductCode, ['packages/agent-core-v2/src', 'packages/kap-server/src']), readText);
+  const code = codeEntries(trackedFiles(ROOT, isProductCode, ['packages/agent-core-v2/src', 'packages/kap-server/src', 'packages/acp-server/src', 'apps/kimi-code/src']), readText);
+  const { entries } = code;
   const problems = [
     ...map.problems,
-    ...codeProblems,
-    ...mapProblems({ map, entries, specs: scenarioSpecs(ROOT), exists: (file) => existsSync(join(ROOT, file)), projects: playwrightProjects(readText(PLAYWRIGHT_CONFIG)) }),
+    ...code.problems,
+    ...mapProblems({ map, entries, cli: code.cli, verbs: code.verbs, specs: scenarioSpecs(ROOT), exists: (file) => existsSync(join(ROOT, file)), projects: playwrightProjects(readText(PLAYWRIGHT_CONFIG)) }),
     ...(write ? [] : layoutProblems(map.documents)),
   ];
   if (problems.length > 0) {
@@ -491,8 +647,9 @@ export function main(args) {
       [
         `✗ e2e-feature-map: ${problems.length} problem(s) in ${MAP_DIR}`,
         '  Why: the feature map is the list of what the product lets users do, and the E2E coverage report counts against it. ' +
-          'A slash command, setting, tool, KAP operation or ACP method that is missing from the map, a scenario that is not indexed, ' +
-          'or a feature that belongs to no capability is a hole the report cannot see.',
+          'A slash command, setting, tool, KAP operation, ACP method or call to the editor, or CLI command or option that is missing from the map, ' +
+          'a source on a surface its feature does not list, a scenario that is not indexed, or a feature that belongs to no capability is a hole the report cannot see. ' +
+          'verb: sources name the E2E verbs that exercise a feature, so the dashboard can check scenario tags against the verbs each run used.',
         ...problems.map((problem) => `  - ${problem}`),
       ].join('\n') + '\n',
     );
@@ -501,6 +658,7 @@ export function main(args) {
   const risks = RISKS.map((risk) => `${risk} ${map.features.filter(({ feature }) => feature.risk === risk).length}`).join(', ');
   process.stdout.write(
     `✓ e2e-feature-map: ${map.features.length} features (${risks}), ${entries.length} entry points in the code, ` +
+      `${map.features.filter(({ feature }) => feature.sources?.some((key) => key.startsWith('verb:'))).length} features checked by E2E verbs, ` +
       `${map.scenarios.length} scenarios indexed, ${map.journeys.length} journeys, ${map.capabilities.length} capabilities in ${map.stages.length} stages\n`,
   );
   return 0;
