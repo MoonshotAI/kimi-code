@@ -60,6 +60,7 @@ import { startWeb, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
+import { checkPastedImage } from './pasted-image';
 import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
@@ -107,6 +108,8 @@ import {
   type Verb,
 } from './verbs';
 
+export { referencedSession } from './session-reference';
+export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
 export { expect };
 export type { SecondTerminal };
@@ -266,7 +269,7 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'followSessionLink', 'fork']);
 
 const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
   trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
@@ -719,6 +722,7 @@ class ScenarioSession {
   private kept: readonly RecordingStart[] = [];
   private readonly performed = new Set<Verb>();
   private readonly rebuilds: Rebuild[] = [];
+  private readonly pastedImages: { source: Uint8Array; index: number }[] = [];
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
@@ -1138,7 +1142,11 @@ class ScenarioSession {
     if (target === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     const method: unknown = Reflect.get(target, verb);
     if (typeof method !== 'function') throw new Error(`The ${client?.kind === 'terminal' ? 'tui' : this.surface} driver does not implement ${verb}().`);
+    const copied = verb === 'pasteImage' ? String(args[0]) : verb === 'pasteWindowsImage' ? this.options.windowsClipboard : undefined;
+    const png = copied && /\.png$/i.test(copied) && this.home ? join(this.home.workspace, workspaceKey(copied)) : undefined;
+    const image = png && existsSync(png) && this.model ? { source: await readFile(png), index: this.model.requests('main').length } : undefined;
     await Reflect.apply(method, target, args);
+    if (image) this.pastedImages.push(image);
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
     if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
@@ -1537,6 +1545,13 @@ class ScenarioSession {
           'A provider reuses a cached prefix only under the same key, so every request of a session must keep its key, also after a restart.',
       );
     }
+    for (const { source, index } of this.pastedImages) {
+      try {
+        await checkPastedImage(source, model.requests('main')[index]?.view.messages, model);
+      } catch (error) {
+        problems.push(`Pasted image at main request ${index}: ${problemOf(error)}`);
+      }
+    }
     problems.push(...this.rebuildProblems(model));
     const changes = directoryChanges(this.expectedWorkspace(baseline), await this.workTreeSnapshot(home.workspace));
     if (changes.length > 0) {
@@ -1693,7 +1708,7 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
       throw new Error(`Scenario "${title}" passes ${owned.join(', ')}: the driver starts the product interactively and reopens it with --continue, so it owns these arguments.`);
     }
   }
-  if (options.serverToken !== undefined && (options.onlyOn?.length !== 1 || !['web', 'desktop'].includes(options.onlyOn[0]!))) {
+  if (options.serverToken !== undefined && (!options.onlyOn?.length || options.onlyOn.some(surface => surface !== 'web' && surface !== 'desktop'))) {
     throw new Error(`Scenario "${title}" makes the user type the server token, which requires Web or Desktop connected to an external server.`);
   }
   if (options.withoutProject !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web')) {
@@ -1780,7 +1795,7 @@ function definedAt(): { type: string; description: string }[] {
   return [{ type: DEFINED_AT, description: `${path.slice(path.lastIndexOf('/tests/e2e/') + '/tests/e2e/'.length)}:${location.line}` }];
 }
 
-function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy, kind: CaseKind): void {
+function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy, kind: CaseKind, selfTestVerb?: Verb): void {
   assertScenarioOptions(title, options);
   test(title, { annotation: [...definedAt(), ...exclusions(options)] }, async ({ surface, variant, session }, testInfo) => {
     const reason = surface === undefined ? undefined : notApplicableReason(options, surface);
@@ -1789,7 +1804,8 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     testInfo.skip(platformReason !== undefined, `not applicable on ${process.platform}: ${String(platformReason)}`);
     const variantReason = variant === undefined ? undefined : options.exceptVariants?.[variant];
     testInfo.skip(variantReason !== undefined, `not applicable on ${String(variant)}: ${String(variantReason)}`);
-    const context = await session.start(options, frames, kind, testInfo);
+    const needsExternalServer = surface === 'desktop' && (selfTestVerb === 'stopServer' || selfTestVerb === 'startServer' || selfTestVerb === 'sendWithoutServer');
+    const context = await session.start(needsExternalServer ? { ...options, serverToken: 'typed' } : options, frames, kind, testInfo);
     if (options.browserSite === true) {
       await checkBrowserToolResults(context.model, testInfo.timeout, () => body(context));
     } else {
@@ -1836,7 +1852,7 @@ export function selfTest<V extends Verb>(verb: V, suite: SelfTestSuite<SurfacesO
     if (uncovered.length > 0) {
       throw new Error(`The ${verb} self-test has no ${kind} case on: ${uncovered.join(', ')}. Every user action needs both kinds on every surface where it exists.`);
     }
-    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure', 'self-test');
+    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure', 'self-test', verb);
   }
 }
 

@@ -580,7 +580,7 @@ interface BackgroundReports {
   readonly unreported: number;
 }
 
-export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
+export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>, 'stopServer' | 'startServer'> {
   private readonly page: Page;
   private readonly workspace: string;
   private readonly menus: MenuPage;
@@ -2468,6 +2468,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     } catch (cause) {
       throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
+  }
+
+  async expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void> {
+    const active = this.openSessionId();
+    if (!active || active !== sessionId) throw new Error(`expectSessionTarget() expected session ${sessionId}, but the window shows ${String(active)}.`);
+    const row = this.conversation().locator('.a-msg[data-turn-id]').filter({ has: this.page.getByText(reply, { exact: true }) });
+    if ((await row.count()) !== 1) throw new Error('expectSessionTarget() needs a unique visible reply in the open conversation.');
+    if (replyId === undefined) return;
+    const actual = await row.getAttribute('data-turn-id', { timeout: TIMEOUTS.wait });
+    if (!actual || actual !== replyId) throw new Error(`expectSessionTarget() expected reply ${replyId}, but the selected answer belongs to ${String(actual)}.`);
   }
 
   async expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {

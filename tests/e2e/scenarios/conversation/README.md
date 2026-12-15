@@ -8,6 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `links-in-opposite-directions-open-the-sessions-received-by-the-model` | 在两个会话之间来回粘贴链接并跳转，核对模型收到的链接、引用标识、日志和实际打开的对话，追问不串历史 | #6424 | 契约。造景：在 GitHub 临时机器使用系统剪贴板并打开会话引用开关 |
 | `pasted-session-link-opens-the-referenced-conversation` | 复制真实会话 ID，粘贴对应链接后发送。核对引用的标题和日志路径，点击链接回到原会话再追问 | #6424 | 契约。造景：在隔离 CI 开启实验性引用会话。只覆盖复制 ID 和应用内跳转，不涉及系统协议注册 |
 | `edited-paste-replaces-the-original-text` | 粘贴长文本，打开文本块修改首尾后发送。重开后只保留修改后的完整内容 | #6424 | 契约。造景：在隔离的 CI 机器上通过剪切和粘贴键输入测试文本 |
 | `selected-reply-reaches-the-model-with-the-follow-up` | 选中回答中的一段加入输入框，模型只收到选中部分和追问。重开后历史只有一份 | #6424 | 契约。造景：对照未选中段落，核对模型输入中引用和正文顺序 |

@@ -121,6 +121,7 @@
           "dimension": "restart",
           "scenarios": [
             "files/file-tool-cards-survive-restart.spec.ts",
+            "errors/reconnect-keeps-the-draft-and-reads-the-current-file.spec.ts",
             "files/search-results-lead-to-the-same-file-after-restart.spec.ts",
             "changes/turn-change-cards-follow-restart-and-undo.spec.ts",
             "shell/command-card-survives-restart.spec.ts"
@@ -197,6 +198,7 @@
           "dimension": "restart",
           "scenarios": [
             "conversation/selected-reply-reaches-the-model-with-the-follow-up.spec.ts",
+            "errors/reconnect-keeps-the-draft-and-reads-the-current-file.spec.ts",
             "conversation/edited-paste-replaces-the-original-text.spec.ts",
             "startup/desktop-corrects-the-external-server-token-and-restarts.spec.ts",
             "conversation/continues-after-restart.spec.ts",

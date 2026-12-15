@@ -211,6 +211,25 @@ class DesktopDriver extends PageDriver {
     return {};
   }
 
+  private externalService(): DesktopServer {
+    if (!this.external) throw new Error('Stopping the server independently of Desktop requires serverToken to connect to an external service.');
+    return this.external;
+  }
+
+  async stopServer(): Promise<void> {
+    if (!(await this.idle())) throw new Error('stopServer() needs an idle product.');
+    await this.externalService().stop();
+  }
+
+  async startServer(): Promise<void> {
+    await this.externalService().start(() => this.watchReconnect());
+  }
+
+  async sendWithoutServer(text: string): Promise<void> {
+    this.externalService();
+    await this.sendUnanswered(text);
+  }
+
   importCliSession(title: string): Promise<void> {
     return this.window().importCliSession(title);
   }

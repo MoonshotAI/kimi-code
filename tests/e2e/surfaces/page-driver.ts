@@ -373,6 +373,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectSessions(titles);
   }
 
+  expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void> {
+    return this.window().expectSessionTarget(reply, sessionId, replyId);
+  }
+
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {
     return this.window().expectSessionBadge(title, badge);
   }
@@ -508,6 +512,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   idle(): Promise<boolean> {
     return this.window().idle();
   }
+
+  abstract stopServer(): Promise<void>;
+  abstract startServer(): Promise<void>;
+  abstract sendWithoutServer(text: string): Promise<void>;
 
   protected sendUnanswered(text: string): Promise<void> {
     return this.window().sendWithoutServer(text);

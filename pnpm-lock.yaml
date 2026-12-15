@@ -1508,6 +1508,9 @@ importers:
 
   packages/testkit:
     dependencies:
+      '@fastify/busboy':
+        specifier: 3.2.0
+        version: 3.2.0
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@4.3.6)
@@ -1584,6 +1587,9 @@ importers:
       '@playwright/test':
         specifier: 1.63.0
         version: 1.63.0
+      '@types/pngjs':
+        specifier: 6.0.5
+        version: 6.0.5
       '@vscode/ripgrep':
         specifier: 1.18.0
         version: 1.18.0
@@ -1593,6 +1599,9 @@ importers:
       node-pty:
         specifier: 1.2.0-beta.19
         version: 1.2.0-beta.19
+      pngjs:
+        specifier: 7.0.0
+        version: 7.0.0
 
   tests/scenarios:
     devDependencies:

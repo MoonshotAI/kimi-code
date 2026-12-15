@@ -37,7 +37,8 @@ const ALLOWED_ONLY_IN = {
   '@moonshot-ai/pi-tui/testing': ['tests/e2e/surfaces/tui.ts', 'tests/e2e/surfaces/terminal-process.ts'],
   '@moonshot-ai/testkit/services': ['tests/e2e/support/scenario.ts'],
   '@vscode/ripgrep': ['tests/e2e/support/scenario.ts'],
-  'fflate': ['tests/e2e/support/diagnostics.ts', 'tests/e2e/probes/diagnostics.spec.ts'],
+  'pngjs': ['tests/e2e/support/pasted-image.ts'],
+  'fflate': ['tests/e2e/support/diagnostics.ts', 'tests/e2e/support/feedback-archive.ts', 'tests/e2e/probes/diagnostics.spec.ts'],
   'node-pty': ['tests/e2e/surfaces/tui.ts', 'tests/e2e/surfaces/terminal-process.ts'],
   'node:child_process': ['tests/e2e/surfaces/acp.ts'],
 };

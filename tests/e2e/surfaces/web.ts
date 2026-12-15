@@ -73,6 +73,8 @@ export interface DesktopServer {
   readonly origin: string;
   readonly credential: string;
   readonly corrected: boolean;
+  stop(): Promise<void>;
+  start(watch: () => () => boolean): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -122,6 +124,8 @@ class WebDriver extends PageDriver {
       origin: `http://127.0.0.1:${this.port}`,
       credential: await tokenOf(this.server),
       corrected,
+      stop: () => this.stopServer(),
+      start: (watch) => this.restartService(watch, true),
       close: async () => {
         try {
           await this.close();
@@ -145,11 +149,15 @@ class WebDriver extends PageDriver {
     this.stopped = true;
   }
 
-  async startServer(): Promise<void> {
+  startServer(): Promise<void> {
+    return this.restartService(() => this.watchReconnect(), false);
+  }
+
+  private async restartService(watch: () => () => boolean, desktop: boolean): Promise<void> {
     if (!this.stopped) throw new Error(`startServer() found kimi web still running on port ${this.port}; stop it first with stopServer().\n${this.describe()}`);
-    const reconnected = this.watchReconnect();
+    const reconnected = watch();
     this.stoppedServers.push(this.server);
-    this.server = await startServerProcess(this.home, this.account, this.port, this.workspaceTrust, this.overLan);
+    this.server = await startServerProcess(this.home, this.account, this.port, this.workspaceTrust, this.overLan, desktop);
     this.stopped = false;
     const { port } = await addressOf(this.server, this.filter);
     if (port !== this.port) {
