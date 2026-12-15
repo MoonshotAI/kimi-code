@@ -897,6 +897,11 @@ sources:
     entries: [B6]
 
   - kind: record
+    name: tower.wake_pause_changed
+    affects: nothing
+    reason: Restores Tower inbox wake backoff scheduling across restarts; it is never added to conversation history, system prompts, or tool definitions.
+
+  - kind: record
     name: turn.cancel
     affects: request
     entries: [D5]

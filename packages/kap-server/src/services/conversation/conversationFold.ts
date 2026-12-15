@@ -228,21 +228,22 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
     case 'turn.ended':
       applyTurnEnded(state, record, time);
       return;
-    case 'prompt.completed':
+    case 'prompt.completed': {
+      const promptId = stringField(record['promptId']);
       if (record['reason'] === 'blocked' || record['reason'] === 'failed') {
-        applyPromptRejected(
-          state,
-          stringField(record['promptId']),
-          record['reason'] === 'blocked',
-          time,
-        );
+        applyPromptRejected(state, promptId, record['reason'] === 'blocked', time);
       } else {
         state.awaitingContinuationTurnNumber = undefined;
       }
+      if (promptId !== undefined) state.promptTurnNumbers.delete(promptId);
       return;
-    case 'prompt.aborted':
+    }
+    case 'prompt.aborted': {
       state.awaitingContinuationTurnNumber = undefined;
+      const promptId = stringField(record['promptId']);
+      if (promptId !== undefined) state.promptTurnNumbers.delete(promptId);
       return;
+    }
     case 'interaction.request':
       applyInteractionRequest(state, record, time);
       return;

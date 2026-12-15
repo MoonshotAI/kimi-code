@@ -81,6 +81,7 @@ const V2_ONLY_RECORD_TYPES: ReadonlySet<string> = new Set([
 const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
   'tower_mode.enter',
   'tower_mode.exit',
+  'tower.wake_pause_changed',
   'task.started',
   'task.terminated',
   'task.waitDelivered',

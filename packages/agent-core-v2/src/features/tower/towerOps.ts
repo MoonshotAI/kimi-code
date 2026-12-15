@@ -5,6 +5,8 @@ import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { AgentEvent2, Event2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 
+import type { TowerWakePause } from './wakeBackoff';
+
 const towerModeEnterSchema = z.object({
   agentId: z.string(),
   sessionId: z.string().optional(),
@@ -64,4 +66,33 @@ export const towerOwnerKey = defineState('tower.owner', () => undefined as strin
     schema: z.string().optional(),
   })
   .on(TowerModeEnter, (_s, e) => e.sessionId)
+  .on(TowerModeExit, () => undefined);
+
+const towerWakePauseSchema = z.object({
+  reason: z.enum(['overloaded', 'quota_exhausted']),
+  overloadFailures: z.number().int().nonnegative(),
+  quotaFailures: z.number().int().nonnegative(),
+  until: z.number().optional(),
+});
+
+const towerWakePauseChangedSchema = z.object({
+  agentId: z.string(),
+  pause: towerWakePauseSchema.optional(),
+});
+
+export class TowerWakePauseChanged extends AgentEvent2<z.infer<typeof towerWakePauseChangedSchema>> {
+  static override readonly type = 'tower.wake_pause_changed';
+  static override readonly durable = true;
+  static override readonly schema = towerWakePauseChangedSchema;
+}
+export interface TowerWakePauseChanged {
+  readonly agentId: string;
+  readonly pause?: TowerWakePause;
+}
+
+export const towerWakePauseKey = defineState('tower.wakePause', () => undefined as TowerWakePause | undefined)
+  .replayable({
+    schema: towerWakePauseSchema.optional(),
+  })
+  .on(TowerWakePauseChanged, (_s, e) => e.pause)
   .on(TowerModeExit, () => undefined);

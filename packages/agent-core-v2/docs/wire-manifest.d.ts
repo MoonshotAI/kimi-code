@@ -26,7 +26,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (64 record types)
+// Index (65 record types)
 //   changeNotifier.snapshot            changeNotifier.snapshot                                    src/agent/changeNotifier/changeNotifierOps.ts
 //   config.update                      (none)                                                     src/agent/profile/profileOps.ts
 //   context.append_loop_event          changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/contextMemory/contextEvents.ts
@@ -85,7 +85,8 @@
 //   tools.unregister_user_tool         userTool                                                   src/agent/userTool/userToolOps.ts
 //   tools.update_store                 (none)                                                     src/features/todo/todoOps.ts
 //   tower_mode.enter                   tower, tower.owner                                         src/features/tower/towerOps.ts
-//   tower_mode.exit                    tower, tower.owner                                         src/features/tower/towerOps.ts
+//   tower_mode.exit                    tower, tower.owner, tower.wakePause                        src/features/tower/towerOps.ts
+//   tower.wake_pause_changed           tower.wakePause                                            src/features/tower/towerOps.ts
 //   turn.cancel                        turn                                                       src/agent/loop/turnOps.ts
 //   turn.ended                         changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/loop/turnOps.ts
 //   turn.prompt                        changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/loop/turnOps.ts
@@ -884,12 +885,27 @@ interface TowerModeEnterPayload {
 }
 
 /**
- * states: tower, tower.owner
+ * states: tower, tower.owner, tower.wakePause
  * owner: src/features/tower/towerOps.ts
  */
 interface TowerModeExitPayload {
   _name: 'tower_mode.exit';
   agentId: string;
+}
+
+/**
+ * states: tower.wakePause
+ * owner: src/features/tower/towerOps.ts
+ */
+interface TowerWakePauseChangedPayload {
+  _name: 'tower.wake_pause_changed';
+  agentId: string;
+  pause?: {
+    reason: 'overloaded' | 'quota_exhausted';
+    overloadFailures: number;
+    quotaFailures: number;
+    until?: number;
+  };
 }
 
 /**
@@ -1079,6 +1095,7 @@ interface WirePayloadMap {
   "tools.update_store": ToolsUpdateStorePayload;
   "tower_mode.enter": TowerModeEnterPayload;
   "tower_mode.exit": TowerModeExitPayload;
+  "tower.wake_pause_changed": TowerWakePauseChangedPayload;
   "turn.cancel": TurnCancelPayload;
   "turn.ended": TurnEndedPayload;
   "turn.prompt": TurnPromptPayload;
