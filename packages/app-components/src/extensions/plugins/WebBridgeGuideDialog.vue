@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Icon, Link } from '@moonshot-ai/app-ui';
 import { WEBBRIDGE_EXTENSION_LINKS, type WebBridgeBrowser } from './webBridgeExtension';
 
 withDefaults(defineProps<{
@@ -69,9 +69,9 @@ const browsers = Object.keys(WEBBRIDGE_EXTENSION_LINKS) as WebBridgeBrowser[];
       </button>
     </div>
     <template #foot>
-      <Button variant="secondary" :disabled="checking" @click="emit('later')">
+      <Link variant="muted" class="wb-guide__later" :disabled="checking" @click="emit('later')">
         {{ t('settings.plugins.webbridgeGuideLater') }}
-      </Button>
+      </Link>
       <Button variant="primary" :loading="checking" @click="emit('done')">
         {{ t('settings.plugins.webbridgeGuideDone') }}
       </Button>
@@ -80,6 +80,9 @@ const browsers = Object.keys(WEBBRIDGE_EXTENSION_LINKS) as WebBridgeBrowser[];
 </template>
 
 <style scoped>
+.wb-guide__later {
+  margin-right: auto;
+}
 .wb-guide__browsers {
   display: flex;
   flex-direction: column;

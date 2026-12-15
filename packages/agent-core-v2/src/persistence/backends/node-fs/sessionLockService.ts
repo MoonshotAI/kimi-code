@@ -3,16 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 
 import { join } from 'pathe';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { currentProcessLiveness, processStampAlive } from '#/_base/utils/processLiveness';
-import { LifecycleScope } from '#/app/scopes';
-
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
-  ISessionLockService,
   SessionLockHolds,
   sessionOccupiedError,
   type SessionLockHolder,
@@ -242,11 +237,3 @@ export class SessionLockService extends SessionLockHolds {
     return join(this.lockDir, `${sessionId}.lock`);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionLockService,
-  SessionLockService,
-  ScopeActivation.OnScopeCreated,
-  'storage',
-);

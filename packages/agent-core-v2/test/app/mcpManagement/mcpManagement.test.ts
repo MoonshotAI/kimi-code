@@ -1,3 +1,5 @@
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
@@ -117,6 +119,7 @@ describe('McpManagementService', () => {
     );
     const ix = createServices(disposables, {
       additionalServices: (reg) => {
+        reg.defineInstance(IManagedPolicyService, stubManagedPolicyService());
         reg.defineInstance(IFileSystemStorageService, storage);
         reg.definePartialInstance(IBootstrapService, {
           homeDir: home,
@@ -802,7 +805,11 @@ describe('McpManagementService', () => {
         },
         { signal: controller.signal },
       );
-      const pid = await vi.waitFor(async () => Number(await readFile(marker, 'utf8')), { timeout: 10_000 });
+      const pid = await vi.waitFor(async () => {
+        const parsed = Number.parseInt(await readFile(marker, 'utf8'), 10);
+        expect(parsed).toBeGreaterThan(0);
+        return parsed;
+      }, { timeout: 10_000 });
       controller.abort();
 
       await expect(probe).rejects.toMatchObject({ name: 'AbortError' });

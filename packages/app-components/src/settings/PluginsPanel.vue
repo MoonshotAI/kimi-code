@@ -104,7 +104,7 @@ function onCustomInstalled(): void {
               :aria-label="t('settings.plugins.searchPlaceholder')"
             />
           </div>
-          <Button size="sm" variant="ghost" @click="customOpen = true">
+          <Button variant="outline" @click="customOpen = true">
             <Icon name="plus" size="md" />
             {{ t('settings.plugins.customInstall') }}
           </Button>
@@ -117,7 +117,7 @@ function onCustomInstalled(): void {
       />
       <div v-if="state.catalogError || state.capabilitiesLoadFailed" class="pp-notice" role="status">
         <span>{{ t('settings.plugins.catalogUnavailable') }}</span>
-        <Button size="sm" variant="ghost" @click="refresh(true)">
+        <Button variant="secondary" @click="refresh(true)">
           {{ t('settings.plugins.retry') }}
         </Button>
       </div>
@@ -130,7 +130,7 @@ function onCustomInstalled(): void {
 
     <div v-else-if="state.error" class="pp-load-error" role="alert">
       <span class="pp-load-error-text">{{ state.error }}</span>
-      <Button size="sm" variant="secondary" @click="refresh(true)">
+      <Button variant="secondary" @click="refresh(true)">
         {{ t('settings.plugins.retry') }}
       </Button>
     </div>

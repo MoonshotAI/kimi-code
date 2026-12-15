@@ -11,10 +11,10 @@ vi.mock('@moonshot-ai/app-core/composables',()=>({useSidebarTabs:()=>({sidebarTa
 vi.mock('@moonshot-ai/app-components',()=>({OpenInMenu:{}}));
 vi.mock('@moonshot-ai/app-client/contracts',()=>({track(){}}));
 vi.mock('@moonshot-ai/app-client/client',()=>({useKimiWebClient:()=>mocks.client}));
-vi.mock('@moonshot-ai/app-client/stores',()=>({sessionViewsStore:()=>({activeSessionTitle:'A',activeSessionPinned:false}),workspacesStore:()=>({isLocalWorkspace:true})}));
+vi.mock('@moonshot-ai/app-client/composables',()=>({useWorkspaceViews:()=>({activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false)})}));
 vi.mock('@moonshot-ai/app-client/panel',()=>({panelApiKey:Symbol()}));
 vi.mock('../../src/renderer/composables/useNativeTerminal',()=>({useNativeTerminal:()=>({})}));
-vi.mock('@moonshot-ai/app-ui',()=>({Icon:{},IconButton:{},Menu:{},MenuItem:{},Tooltip:{},useImeComposition:()=>({})}));
+vi.mock('@moonshot-ai/app-ui',()=>({Icon:{},IconButton:{},isImeKeyEvent:()=>false,Menu:{},MenuItem:{},Tooltip:{}}));
 interface HostNode {
   tag?: string;
   children: HostNode[];

@@ -218,7 +218,6 @@ async function connectOnce(win: MainWindow): Promise<void> {
             webAssetsDir:
               devBase === undefined || assetsReady ? rendererDistRoot() : undefined,
             extraCorsOrigins: devBase === undefined ? [] : [new URL(devBase).origin],
-            debugEndpoints: !app.isPackaged,
           });
           logStartup('server-ready', `took=${Date.now() - serverStartedAt}ms`);
           serverHandle = handle;

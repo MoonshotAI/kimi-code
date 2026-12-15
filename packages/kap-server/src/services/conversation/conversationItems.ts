@@ -31,7 +31,7 @@ import type {
   UserMessageItem,
   UserMessageOrigin,
 } from '../../protocol/conversation';
-import { interactionOutcome } from '../../protocol/interaction-wire';
+import { interactionOutcome } from './interactionWire';
 import type { TaskNotification } from './taskNotifications';
 
 export interface ToolInteraction {
@@ -243,6 +243,9 @@ export function requestDebug(end: StepEndEvent): RequestDebug {
     finish_reason: end.finishReason,
     usage: usageOf(end),
     timing: Object.keys(timing).length === 0 ? undefined : timing,
+    provider: end.provider,
+    model: end.model,
+    request_id: end.requestId,
   };
 }
 

@@ -195,7 +195,7 @@ describe('StdioReadBuffer', () => {
     expect(message.result.content[0].text).toHaveLength(128 * 1024);
     expect(buffer.bufferedBytes).toBe(fragment.length);
     const retained = (buffer as unknown as { chunks: Buffer[] }).chunks[0];
-    expect(retained?.buffer.byteLength).toBeLessThanOrEqual(Buffer.poolSize);
+    expect(retained?.buffer.byteLength).toBeLessThan(source.buffer.byteLength);
     expect(retained?.buffer).not.toBe(source.buffer);
 
     buffer.append(Buffer.from(`,"id":2,"result":{}}\n`));

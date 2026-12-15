@@ -2,18 +2,8 @@ import { readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 
-import type { FsBrowseEntry, FsBrowseResponse, FsHomeResponse } from './hostFolderBrowser';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IProjectService } from '#/app/project/project';
-
-import {
-  HostFolderNotAbsoluteError,
-  HostFolderNotFoundError,
-  HostFolderPermissionError,
-  IHostFolderBrowser,
-  RECENT_ROOTS_LIMIT,
-} from './hostFolderBrowser';
+import { type FsBrowseEntry, type FsBrowseResponse, type FsHomeResponse, HostFolderNotAbsoluteError, HostFolderNotFoundError, HostFolderPermissionError, IHostFolderBrowser, RECENT_ROOTS_LIMIT } from './hostFolderBrowser';
 
 export class HostFolderBrowser implements IHostFolderBrowser {
   declare readonly _serviceBrand: undefined;
@@ -83,11 +73,3 @@ function compareBrowseEntries(a: FsBrowseEntry, b: FsBrowseEntry): number {
   if (aDot !== bDot) return aDot ? 1 : -1;
   return a.name.localeCompare(b.name);
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IHostFolderBrowser,
-  HostFolderBrowser,
-  ScopeActivation.OnScopeCreated,
-  'hostFolderBrowser',
-);

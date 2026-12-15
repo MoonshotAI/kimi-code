@@ -1,7 +1,5 @@
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventBus } from '#/app/event/eventBus';
@@ -15,7 +13,6 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { extendWorkspaceWithSkillRoots } from '#/tool/path-access';
 
-import { IImageLimitsService } from './imageLimits';
 import { IAgentMediaToolsRegistrar } from './mediaTools';
 import { IAgentReadMediaModeService } from './readMediaMode';
 import { registerMediaTools } from './registerMediaTools';
@@ -41,7 +38,6 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @IAgentReadMediaModeService private readonly readMediaMode: IAgentReadMediaModeService,
-    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
     @IFlagService flags: IFlagService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
   ) {
@@ -106,16 +102,7 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
           ).additionalDirs;
         },
       },
-      imageLimits: this.imageLimits,
       telemetry: this.telemetry,
     });
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentMediaToolsRegistrar,
-  AgentMediaToolsRegistrar,
-  ScopeActivation.OnScopeCreated,
-  'media',
-);

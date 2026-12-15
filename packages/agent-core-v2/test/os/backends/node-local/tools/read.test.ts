@@ -18,7 +18,6 @@ import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender
 import { countTokenChars, tokensForCharCounts } from '@moonshot-ai/core/llm/context-usage';
 import { stubToolResultTruncationService } from '../../../../agent/toolResultTruncation/stubs';
 import { stubConfigService } from '../../../../app/config/stubs';
-import { stubImageLimits } from '../../../../agent/media/stubs';
 import type { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -126,7 +125,6 @@ function createReadTool(
     undefined,
     undefined,
     { _serviceBrand: undefined, merged: () => mediaMerged },
-    stubImageLimits(),
   );
 }
 
@@ -930,7 +928,7 @@ describe('ReadTool', () => {
     expect(result.isError).not.toBe(true);
     expect(result.output).toEqual([
       { type: 'text', text: '<image path="/tmp/sample.png">' },
-      { type: 'image_url', imageUrl: { url: 'kimi-file://f_merged?budget=read' } },
+      { type: 'image_url', imageUrl: { url: 'kimi-file://f_merged' } },
       { type: 'text', text: '</image>' },
     ]);
     expect(result.note).toContain('Read image file.');

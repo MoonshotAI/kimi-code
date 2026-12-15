@@ -277,7 +277,7 @@ onUnmounted(() => {
                 <Kbd v-if="liveKeys.length > 0" :keys="liveKeys" />
                 <span v-else>{{ t('shortcuts.recording') }}</span>
               </span>
-              <Button variant="ghost" size="xs" @click="stopRecording">
+              <Button variant="secondary" size="xs" @click="stopRecording">
                 {{ t('common.cancel') }}
               </Button>
             </template>
@@ -314,7 +314,7 @@ onUnmounted(() => {
     </section>
 
     <div class="sc-footer">
-      <Button variant="secondary" size="sm" :disabled="saving || recordingId !== null" @click="onResetAll">
+      <Button variant="secondary" :disabled="saving || recordingId !== null" @click="onResetAll">
         <Icon name="undo" size="sm" />
         <span>{{ t('shortcuts.resetAll') }}</span>
       </Button>

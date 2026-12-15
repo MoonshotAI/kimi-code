@@ -8,6 +8,8 @@
 
 Web 用 CLI 携带的界面，验证渲染改动前运行 `pnpm sync:web`。Desktop 需要先运行 `pnpm --filter kimi-code-app run build`。排查失败时先看该步保留的终端画面、窗口或编辑器事件，再定位驱动和产品。
 
+验证升级后的会话时，用 `releasedSession` 选定发布版语料，从产品会话列表重开。Desktop 启动可能已恢复会话，就绪时可用目标项目组中的激活会话确认工作区，随后仍等待连接完成和消息输入框。[旧会话场景](scenarios/sessions/README.md)
+
 核对夜跑旅程覆盖时，以同一提交的用例目录确定适用用例；缺报或跳过的用例不能计为通过，目录缺失的风险档暂缓判断覆盖率。[覆盖判定用例](../../scripts/e2e-feature-coverage.test.mjs)
 
 场景来源和断言的维护责任见 [README](README.md)。从仓库根目录用 `pnpm --filter @moonshot-ai/e2e exec playwright test --project=tui` 运行 TUI 场景。验证其他面时选择对应的 Playwright project。

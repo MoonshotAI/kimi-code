@@ -1,16 +1,11 @@
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 import type { McpServer } from '@agentclientprotocol/sdk';
-import { MAX_IMAGE_EDGE_PX, type ContentPart } from '@moonshot-ai/agent-core-v2';
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { ContentPart, ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   acpBlocksToContentParts,
   acpMcpServersToConfigRecord,
-  compressPromptImageParts,
+  materializePromptImageParts,
 } from '../src/convert';
 import { solidPng, solidPngBase64 } from './_helpers/png';
 
@@ -91,67 +86,37 @@ describe('acpBlocksToContentParts', () => {
   });
 });
 
-describe('compressPromptImageParts', () => {
-  const trash: string[] = [];
-
-  afterEach(async () => {
-    await Promise.all(trash.splice(0).map((dir) => removeDirectory(dir)));
-  });
-
-  async function tempOriginalsDir(): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), 'acp-originals-'));
-    trash.push(dir);
-    return dir;
-  }
-
+describe('materializePromptImageParts', () => {
   function imagePart(url: string): ContentPart {
     return { type: 'image_url', imageUrl: { url } };
   }
 
-  it('leaves format judgment to the engine: a format it cannot re-encode passes through', async () => {
-    const heic = `data:image/heic;base64,${Buffer.alloc(32).toString('base64')}`;
-    const alias = `data:IMAGE/PNG;base64,${solidPngBase64(8, 8)}`;
-    const out = await compressPromptImageParts([
-      { type: 'text', text: 'look' },
-      imagePart(heic),
-      imagePart(alias),
-    ], { maxImageEdgePx: MAX_IMAGE_EDGE_PX });
-    expect(out).toEqual([{ type: 'text', text: 'look' }, imagePart(heic), imagePart(alias)]);
+  it('returns parts unchanged when no session media store is available', async () => {
+    const url = `data:image/png;base64,${solidPngBase64(128, 128)}`;
+    const parts = [{ type: 'text', text: 'look' } as ContentPart, imagePart(url)];
+    expect(await materializePromptImageParts(parts, undefined)).toEqual(parts);
   });
 
-  it('passes an under-limit image through unchanged and persists nothing', async () => {
-    const originalsDir = await tempOriginalsDir();
-    const url = `data:image/png;base64,${solidPngBase64(32, 32)}`;
-    const out = await compressPromptImageParts([imagePart(url)], {
-      originalsDir,
-      maxImageEdgePx: 64,
-    });
-    expect(out).toHaveLength(1);
-    expect(out[0]).toEqual(imagePart(url));
-    expect(await readdir(originalsDir)).toEqual([]);
-  });
-
-  it('compresses an over-edge image, prefixes a caption, and persists the original', async () => {
-    const originalsDir = await tempOriginalsDir();
+  it('stores original image bytes in the session media store and replaces data URLs with references', async () => {
     const original = solidPng(128, 128);
-    const url = `data:image/png;base64,${original.toString('base64')}`;
-    const out = await compressPromptImageParts([imagePart(url)], {
-      originalsDir,
-      maxImageEdgePx: 64,
-    });
+    const heic = Buffer.alloc(32);
+    const put = vi.fn(async (_input: { bytes: Uint8Array; mimeType: string; filename: string }) => 'kimi-file://f_stored');
+    const store = { put } as unknown as ISessionMediaStore;
 
-    expect(out).toHaveLength(2);
-    const caption = out[0] as { text: string };
-    const image = out[1] as { imageUrl: { url: string } };
-    expect(caption.text).toContain('Image compressed to fit model limits');
-    expect(caption.text).toContain('128x128');
-    expect(caption.text).toContain(originalsDir);
-    expect(image.imageUrl.url).not.toBe(url);
-    expect(image.imageUrl.url.startsWith('data:image/')).toBe(true);
+    const out = await materializePromptImageParts([
+      { type: 'text', text: 'look' },
+      imagePart(`data:IMAGE/PNG;base64,${original.toString('base64')}`),
+      imagePart(`data:image/heic;base64,${heic.toString('base64')}`),
+    ], store);
 
-    const files = await readdir(originalsDir);
-    expect(files).toHaveLength(1);
-    expect(caption.text).toContain(files[0]!);
-    expect(await readFile(join(originalsDir, files[0]!))).toEqual(original);
+    expect(out).toEqual([
+      { type: 'text', text: 'look' },
+      imagePart('kimi-file://f_stored'),
+      imagePart('kimi-file://f_stored'),
+    ]);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put.mock.calls[0]![0]).toMatchObject({ mimeType: 'image/png', filename: 'image.png' });
+    expect(Buffer.from(put.mock.calls[0]![0].bytes)).toEqual(original);
+    expect(put.mock.calls[1]![0]).toMatchObject({ mimeType: 'image/heic' });
   });
 });

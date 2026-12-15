@@ -62,10 +62,10 @@ async function copyLink() {
       <OutputPanel :lines="tool.output" />
     </details>
     <template v-if="active" #foot>
-      <Button variant="primary" size="xs" @click="openPage">{{ t('tools.mcpAuth.open') }}</Button>
-      <Button variant="text" size="xs" @click="copyLink">
+      <Button variant="secondary" size="xs" @click="openPage">{{ t('tools.mcpAuth.open') }}</Button>
+      <Link class="mcp-copy" variant="muted" underline @click="copyLink">
         <span aria-live="polite">{{ t(copyState === 'copied' ? 'login.copied' : 'login.copyLink') }}</span>
-      </Button>
+      </Link>
       <span v-if="copyState === 'failed'" class="mcp-auth-notice" role="alert">{{ t('remoteControl.copyFailed') }}</span>
     </template>
   </Card>

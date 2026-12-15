@@ -741,6 +741,7 @@ export type AppSessionRatingReport =
 export interface AppAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
+  compactingStartedAt?: number;
   model?: string;
   thinking?: string;
   permissionMode?: 'manual' | 'yolo' | 'auto';
@@ -1306,7 +1307,7 @@ export interface AppPluginMarketplaceEntry {
     weight?: number;
     userLevel?: unknown;
   };
-  billing?: string;
+  billing?: unknown;
 }
 
 export interface AppSessionWarning {
@@ -1332,6 +1333,7 @@ export type CreateFeedbackInput =
     source: 'user_menu' | 'sidebar' | 'command' | 'menu';
     category: 'bug' | 'suggestion' | 'other';
     content: string;
+    contact?: string;
     session_id?: string;
     client?: 'desktop' | 'web';
     upload_session?: boolean;
@@ -1340,7 +1342,7 @@ export type CreateFeedbackInput =
   | { kind: 'turn'; session_id: string; turn_id: string; reply_id: string; rating: 'up' | 'down'; client?: 'desktop' | 'web' };
 
 export type UpdateFeedbackInput =
-  | { kind: 'details'; reasons: string[]; content?: string; upload_session?: boolean }
+  | { kind: 'details'; reasons: string[]; content?: string; contact?: string; upload_session?: boolean }
   | { kind: 'cancel' };
 
 export interface FeedbackAttachmentInput {
@@ -1521,7 +1523,7 @@ export interface KimiWebApi {
   getPullRequestBatch(sessionId: string, input: { roots: string[] }, options?: ReadRequestOptions): Promise<PullRequestBatchResult>;
   getFileDiff(sessionId: string, path: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<{ path: string; diff: string; truncated: boolean }>;
   getFileDownloadUrl(sessionId: string, path: string, opts?: { allowExternalSymlinks?: boolean }): string;
-  downloadSessionFile(sessionId: string, path: string, opts?: { prefixBytes?: number; allowExternalSymlinks?: boolean }): Promise<Blob>;
+  downloadSessionFile(sessionId: string, path: string, opts?: { prefixBytes?: number; maxBytes?: number; allowExternalSymlinks?: boolean }): Promise<Blob>;
   openFile(sessionId: string, input: { path: string; line?: number }): Promise<{ opened: true }>;
   revealFile(sessionId: string, input: { path: string }): Promise<{ revealed: true }>;
   openInApp(sessionId: string, appId: string, path: string, line?: number): Promise<void>;
@@ -1574,7 +1576,7 @@ export interface KimiWebApi {
   getSessionMediaBlob(sessionId: string, fileId: string, options?: MediaBlobOptions): Promise<Blob>;
 
   readHostFileContent(path: string): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; mime: string; isBinary: boolean; size: number }>;
-  downloadHostFile(path: string, opts?: { prefixBytes?: number }): Promise<Blob>;
+  downloadHostFile(path: string, opts?: { prefixBytes?: number; maxBytes?: number }): Promise<Blob>;
 
   getConfig(): Promise<AppConfig>;
   setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;

@@ -74,6 +74,13 @@ function dismissRunningSendTip(): void {
   saveRunningSendSteerTipSeen(true);
 }
 
+export function runningSendModeOptions(t: (key: string) => string): { value: RunningSendMode; label: string }[] {
+  return [
+    { value: 'steer', label: t('settings.runningSendSteer') },
+    { value: 'queue', label: t('settings.runningSendQueue') },
+  ];
+}
+
 export function useRunningSendMode() {
   return {
     runningSendMode,

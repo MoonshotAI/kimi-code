@@ -6,7 +6,7 @@ import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '@moonshot-ai
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
 import { MOBILE_RECENT_MODELS_MENU_LIMIT, modelCapabilityItems, searchModelsForMenu } from '@moonshot-ai/app-client/lib';
-import { Icon, openDialogCount, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, openDialogCount } from '@moonshot-ai/app-ui';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import ModelMenuOptionRow from './ModelMenuOptionRow.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
@@ -37,7 +37,6 @@ const emit = defineEmits<
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 const sheetRef = ref<InstanceType<typeof BottomSheet>>();
 const bodyEl = ref<HTMLElement | null>(null);
@@ -335,7 +334,7 @@ function clearSearch(): void {
 }
 
 function onKeydown(e: KeyboardEvent): void {
-  if (!props.modelValue || e.defaultPrevented || openDialogCount.value > 0 || isComposingKeyEvent(e)) return;
+  if (!props.modelValue || e.defaultPrevented || openDialogCount.value > 0 || isImeKeyEvent(e)) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
@@ -491,8 +490,6 @@ onUnmounted(() => {
                 :aria-label="t('status.searchModels')"
                 @focus="searchFocused = true"
                 @blur="searchFocused = false"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
               />
               <button
                 v-if="query.length > 0"

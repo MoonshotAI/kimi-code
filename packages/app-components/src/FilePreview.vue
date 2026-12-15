@@ -7,7 +7,8 @@ import { copyTextToClipboard, fileTypeIcon, pathDirname, resolveRelativePath } f
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
 import { OpenFileLinkKey, OpenMarkdownImageKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
-import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useWarningsStore } from '@moonshot-ai/app-client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
@@ -295,7 +296,7 @@ const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.fi
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 
 const openInService = inject(OpenInServiceKey, undefined);
-const localFiles = computed(() => workspacesStore().isLocalWorkspace);
+const { isLocalWorkspace: localFiles } = useWorkspaceViews();
 const hostActions = computed(() => Boolean(props.externalActions) && localFiles.value);
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const warningsStore = useWarningsStore();
@@ -530,11 +531,11 @@ function menuDownload(): void {
       <div class="fp-content">
         <div v-if="error && !loading" class="fp-empty fp-error" data-panel-content>
           <span>{{ error }}</span>
-          <Button v-if="canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
+          <Button v-if="canOpenInDefaultApp" variant="secondary" @click="openInDefaultApp">
             <Icon name="external-link" size="sm" />
             {{ t('conversation.openInDefaultApp') }}
           </Button>
-          <Button v-if="closable" variant="secondary" size="sm" @click="emit('close')">
+          <Button v-if="closable" variant="secondary" @click="emit('close')">
             {{ t('filePreview.close') }}
           </Button>
         </div>
@@ -648,7 +649,7 @@ function menuDownload(): void {
               <Icon :name="unsupportedFileIsImage ? 'image-off' : 'file-off'" size="lg" />
             </span>
             <span class="fp-binary-label">{{ t('filePreview.unsupportedFormat') }}</span>
-            <Button v-if="canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
+            <Button v-if="canOpenInDefaultApp" variant="secondary" @click="openInDefaultApp">
               <Icon name="external-link" size="sm" />
               {{ t('conversation.openInDefaultApp') }}
             </Button>

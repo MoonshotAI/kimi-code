@@ -18,7 +18,7 @@ import {
 import { createFakeModel } from '@moonshot-ai/testkit/model';
 
 import { contextOf } from './support/released-corpus';
-import { describeStep, firstSentForms, RICH_STEPS, writeRichSession, writerTurns } from './support/released-writer';
+import { describeStep, firstSentForms, RICH_STEPS, writeInteractiveSession, writeRichSession, writerTurns } from './support/released-writer';
 
 const SESSION_FOLDERS_LEFT_OUT = new Set(['logs', 'presence']);
 
@@ -40,10 +40,10 @@ function templated(content: string, paths: CapturedPaths, machinePaths: readonly
   return template;
 }
 
-const { positionals, values } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' } } });
+const { positionals, values } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, interactive: { type: 'boolean', default: false } } });
 const [version] = positionals;
 if (version === undefined || positionals.length !== 1 || !/^\d+\.\d+\.\d+$/.test(version)) {
-  throw new Error('Usage: pnpm qa:capture-released <released version> [--out <directory>]');
+  throw new Error('Usage: pnpm qa:capture-released <released version> [--interactive] [--out <directory>]');
 }
 if (process.env['CI'] !== undefined && process.env['CI'] !== '') throw new Error('Capture released corpora locally; CI only reads them');
 if (process.platform === 'win32') throw new Error('Capture released corpora on macOS or Linux; templating only knows POSIX paths');
@@ -60,7 +60,8 @@ try {
   run('npm', ['install', '--prefix', join(work.root, 'install'), '--ignore-scripts', '--no-audit', '--no-fund', join(work.root, packed.filename)], work.root);
   const entry = join(work.root, 'install', 'node_modules', ...RELEASED_PACKAGE.split('/'), 'dist', 'main.mjs');
 
-  const { session, workspace } = await writeRichSession({ spec, entry, work, model });
+  const writer = values.interactive ? writeInteractiveSession : writeRichSession;
+  const { session, workspace } = await writer({ spec, entry, work, model });
 
   const sessionDir = `sessions/${session.workspaceKey}/${session.id}`;
   const sessionFiles = (await filesUnder(join(work.dataDir, sessionDir))).filter((file) => !file.split('/').some((part) => SESSION_FOLDERS_LEFT_OUT.has(part)));
@@ -74,11 +75,13 @@ try {
   const machinePaths = [captureName, encodeURIComponent(captureName), homedir()];
   const captured = new Map<string, string>();
   for (const file of retained) captured.set(file, templated(await readFile(join(work.dataDir, file), 'utf8'), paths, machinePaths, file));
-  const lastSent = contextOf(model.requests('main').at(-1)!.view.messages);
-  captured.set('expected/first-sent.json', templated(`${JSON.stringify(firstSentForms(model.requests('main')), null, 2)}\n`, paths, machinePaths, 'expected/first-sent.json'));
-  captured.set('expected/last-sent.json', templated(`${JSON.stringify(lastSent, null, 2)}\n`, paths, machinePaths, 'expected/last-sent.json'));
+  if (!values.interactive) {
+    const lastSent = contextOf(model.requests('main').at(-1)!.view.messages);
+    captured.set('expected/first-sent.json', templated(`${JSON.stringify(firstSentForms(model.requests('main')), null, 2)}\n`, paths, machinePaths, 'expected/first-sent.json'));
+    captured.set('expected/last-sent.json', templated(`${JSON.stringify(lastSent, null, 2)}\n`, paths, machinePaths, 'expected/last-sent.json'));
 
-  captured.set('expected/turns.json', templated(`${JSON.stringify(await writerTurns(entry, work, session), null, 2)}\n`, paths, machinePaths, 'expected/turns.json'));
+    captured.set('expected/turns.json', templated(`${JSON.stringify(await writerTurns(entry, work, session), null, 2)}\n`, paths, machinePaths, 'expected/turns.json'));
+  }
 
   const files: Record<string, string> = {};
   for (const [file, template] of captured) {
@@ -86,21 +89,28 @@ try {
     await writeFile(join(target, file), template);
     files[file] = sha256(template);
   }
-  const manifest: CorpusManifest = { writer: spec, integrity: registered, sessionId: session.id, recipe: 'rich', files };
+  const manifest: CorpusManifest = { writer: spec, integrity: registered, sessionId: session.id, recipe: values.interactive ? 'interactive' : 'rich', files };
   await writeFile(join(target, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   await writeFile(join(target, 'README.md'), [
     '# Released conversation fixture',
     '',
     `The npm distribution of ${spec} wrote this session. The package integrity in manifest.json comes from its registry entry and matched the downloaded package.`,
     '',
-    `\`pnpm qa:capture-released ${version}\` installed the package without install scripts and drove its dist/main.mjs in an \`${RELEASED_WORKSPACE}\` workspace, with a temporary HOME, a separate KIMI_CODE_HOME, TZ=UTC and a loopback testkit provider. The first \`-p\` run created the session; every later step used the same session:`,
-    '',
-    ...RICH_STEPS.map(describeStep),
-    '',
-    'The provider read a small log, the session was compacted, and then the provider wrote and edited a file, ran a command, updated the todo list, rejected one request with HTTP 401, ran a subagent and completed a goal. The whole session directory except presence files and diagnostic logs was kept, with the project registry and session index.',
-    '',
-    `\`expected/last-sent.json\` holds the messages, without the system prompt, of the last main request ${spec} sent, exactly as sent: by then ${spec} had restored everything before the goal from disk. \`expected/first-sent.json\` holds the same messages, each in the first form ${spec} sent it, matched by tool call id, by the ids of its calls, or by identical text. The two differ where ${spec} sent a restored message differently from how it first sent it. \`expected/turns.json\` holds the turns ${spec} itself returned from its KAP server for this session. Tests require every message the current version sends for this history to match one of the two forms, and its turns to match \`expected/turns.json\`.`,
-    '',
+    ...(values.interactive ? [
+      `\`pnpm qa:capture-released ${version} --interactive\` installed the release without install scripts and started its KAP server in an isolated test home with a loopback provider.`,
+      '',
+      'The server created a titled session, completed one user turn, and shut down normally. Its persisted state includes the title and last prompt used by session lists, and the wire retains the original question and reply.',
+      '',
+    ] : [
+      `\`pnpm qa:capture-released ${version}\` installed the package without install scripts and drove its dist/main.mjs in an \`${RELEASED_WORKSPACE}\` workspace, with a temporary HOME, a separate KIMI_CODE_HOME, TZ=UTC and a loopback testkit provider. The first \`-p\` run created the session; every later step used the same session:`,
+      '',
+      ...RICH_STEPS.map(describeStep),
+      '',
+      'The provider read a small log, the session was compacted, and then the provider wrote and edited a file, ran a command, updated the todo list, rejected one request with HTTP 401, ran a subagent and completed a goal. The whole session directory except presence files and diagnostic logs was kept, with the project registry and session index.',
+      '',
+      `\`expected/last-sent.json\` holds the messages, without the system prompt, of the last main request ${spec} sent, exactly as sent: by then ${spec} had restored everything before the goal from disk. \`expected/first-sent.json\` holds the same messages, each in the first form ${spec} sent it, matched by tool call id, by the ids of its calls, or by identical text. The two differ where ${spec} sent a restored message differently from how it first sent it. \`expected/turns.json\` holds the turns ${spec} itself returned from its KAP server for this session. Tests require every message the current version sends for this history to match one of the two forms, and its turns to match \`expected/turns.json\`.`,
+      '',
+    ]),
     'The temporary data directory, workspace and HOME paths are replaced with {{DATA_DIR}}, {{WORKSPACE}} and {{HOME}}. Each manifest digest covers the committed template bytes. A released corpus is never rewritten; capture a new writer version into its own directory.',
     '',
   ].join('\n'));

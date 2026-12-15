@@ -60,10 +60,14 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   workspacesStore: () => sessionState,
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
-  useSessionInfo: () => store,
-}));
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const { toRef } = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+    useSessionInfo: () => store,
+    useWorkspaceViews: () => ({ mergedWorkspaces: toRef(() => sessionState.mergedWorkspaces) }),
+  };
+});
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
@@ -1066,6 +1070,22 @@ describe('ActivityNotice compaction timer', () => {
       await vi.advanceTimersByTimeAsync(2000);
       await nextTick();
       expect(host!.querySelector('.activity-notice')?.textContent).toBe('3秒');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts from the provided start time immediately on mount', async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now() - 12_000;
+      mount(ActivityNotice, { startedAt });
+      await nextTick();
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('12秒');
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await nextTick();
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('13秒');
     } finally {
       vi.useRealTimers();
     }

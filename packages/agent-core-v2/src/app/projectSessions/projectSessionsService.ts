@@ -1,6 +1,3 @@
-import { LifecycleScope } from '#/app/scopes';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { isWorkDirKey, sameDir } from '#/_base/utils/workdir-slug';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { IProjectService } from '#/app/project/project';
@@ -89,11 +86,3 @@ export class ProjectSessionsService implements IProjectSessions {
 function ranIn(summary: SessionSummary, dir: string): boolean {
   return summary.cwd !== undefined && sameDir(summary.cwd, dir);
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IProjectSessions,
-  ProjectSessionsService,
-  ScopeActivation.OnScopeCreated,
-  'workspaceSessions',
-);

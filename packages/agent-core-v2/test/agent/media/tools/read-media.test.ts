@@ -24,7 +24,6 @@ import {
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
 import type { VideoUploader } from '#/features/providerCatalog/catalog/model/media';
 import { IMAGE_BYTE_BUDGET, MAX_IMAGE_DECODE_BYTES } from '#/agent/media/image-compress';
-import type { IImageLimitsService } from '#/agent/media/imageLimits';
 import { createVideoUploader, registerMediaTools } from '#/agent/media/registerMediaTools';
 import { AgentMediaToolsRegistrar } from '#/agent/media/mediaToolsRegistrar';
 import { stubImageLimits } from '../stubs';
@@ -213,13 +212,11 @@ function makeTool(
   files: Record<string, FakeFile>,
   telemetry?: ITelemetryService,
   attachmentStore: ISessionMediaStore = testMediaStore(),
-  imageLimits: IImageLimitsService = stubImageLimits(),
 ): ReadMediaFileTool {
   return new ReadMediaFileTool(
     environmentFor(createTestFs(files)),
     WORKSPACE,
     attachmentStore,
-    imageLimits,
     telemetry,
   );
 }
@@ -351,7 +348,7 @@ describe('ReadMediaFileTool', () => {
     expect(parts[2]).toEqual({ type: 'text', text: '</image>' });
   });
 
-  it('stores the lossless original and marks the reference for request-time fitting', async () => {
+  it('stores the lossless original as a bare reference for request-time fitting', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 2200, height: 2200, color: 0x3366ccff }).getBuffer('image/png'),
     );
@@ -369,89 +366,68 @@ describe('ReadMediaFileTool', () => {
     expect(systemText).not.toMatch(/downsampled|re-encoded/i);
 
     const url = mediaUrl(outputParts(result)[1]);
-    expect(url).toMatch(/\?budget=read$/);
+    expect(url).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
     const stored = await store.get(url);
     expect(stored?.mimeType).toBe('image/png');
     expect(Buffer.from(stored!.bytes)).toEqual(big);
-  });
 
-  it('returns an actionable error when compression cannot meet the byte budget', async () => {
-    const oversized = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
-
-    const result = await execute(
-      makeTool({ '/workspace/oversized.png': { data: oversized } }),
-      { path: '/workspace/oversized.png' },
+    const fullResult = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
+      { path: '/workspace/big.png', full_resolution: true },
     );
+    expect(mediaUrl(outputParts(fullResult)[1])).toBe(`${url}?budget=original`);
 
-    expect(result).toEqual({
-      isError: true,
-      output:
-        'Image is too large to send safely after compression (4194328 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
-        'The original image was not sent to the model. Do not retry the same file unchanged. ' +
-        'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then read the smaller copy.',
-    });
-  });
-
-  it('returns an actionable error when compression cannot meet the pixel budget', async () => {
-    const result = await execute(
-      makeTool({ '/workspace/wide.png': { data: pngBuffer(2001, 1000) } }),
-      { path: '/workspace/wide.png' },
+    const cropResult = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
+      { path: '/workspace/big.png', region: { x: 0, y: 0, width: 200, height: 200 } },
     );
+    expect(mediaUrl(outputParts(cropResult)[1])).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
 
-    expect(result).toEqual({
-      isError: true,
-      output:
-        'Image is too large to send safely after compression (24 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
-        'The original image was not sent to the model. Do not retry the same file unchanged. ' +
-        'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then read the smaller copy.',
-    });
+    const nativeCropResult = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
+      { path: '/workspace/big.png', region: { x: 0, y: 0, width: 200, height: 200 }, full_resolution: true },
+    );
+    expect(mediaUrl(outputParts(nativeCropResult)[1])).toMatch(/\?budget=original$/);
   });
 
-  it('reads only the sniff header when the default image exceeds the safe decode allocation', async () => {
+  it('stores undecodable images over the edge or byte limits untouched for resolver fallback', async () => {
+    const wide = pngBuffer(2001, 1000);
+    const oversized = Buffer.concat([pngBuffer(2400, 1200), Buffer.alloc(4 * 1024 * 1024, 1)]);
+    const store = testMediaStore();
+    const tool = makeTool({
+      '/workspace/wide.png': { data: wide },
+      '/workspace/oversized.png': { data: oversized },
+    }, undefined, store);
+
+    const wideResult = await execute(tool, { path: '/workspace/wide.png' });
+    const wideUrl = mediaUrl(outputParts(wideResult)[1]);
+    expect(wideUrl).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
+    expect(Buffer.from((await store.get(wideUrl))!.bytes)).toEqual(wide);
+
+    const oversizedResult = await execute(tool, { path: '/workspace/oversized.png' });
+    const oversizedUrl = mediaUrl(outputParts(oversizedResult)[1]);
+    expect(oversizedUrl).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
+    expect(Buffer.from((await store.get(oversizedUrl))!.bytes)).toEqual(oversized);
+  });
+
+  it('stores default reads above the safe decode allocation without decoding at tool time', async () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore(), stubImageLimits());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
 
     const result = await execute(tool, { path: '/workspace/huge.png' });
 
-    expect(result).toEqual({
-      isError: true,
-      output:
-        'Image is too large to send safely after compression (67108865 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
-        'The original image was not sent to the model. Do not retry the same file unchanged. ' +
-        'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then read the smaller copy.',
-    });
-    expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
-    expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
-  });
-
-  it('does not treat the decode allocation cap as a hard limit when the configured delivery budget accepts the file', async () => {
-    const fs = createTestFs({
-      '/workspace/large.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
-    });
-    const tool = new ReadMediaFileTool(
-      environmentFor(fs),
-      WORKSPACE,
-      testMediaStore(),
-      stubImageLimits({ readByteBudget: 70 * 1024 * 1024 }),
-    );
-
-    const result = await execute(tool, { path: '/workspace/large.png' });
-
-    expect(result.isError).toBe(false);
+    expect(result.isError).toBeFalsy();
+    expect(mediaUrl(outputParts(result)[1])).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(fs.readBytes)).toHaveBeenLastCalledWith('/workspace/large.png', undefined);
   });
 
   it('returns external preprocessing guidance before loading an oversized region source', async () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore(), stubImageLimits());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
 
     const result = await execute(tool, {
       path: '/workspace/huge.png',
@@ -503,18 +479,19 @@ describe('ReadMediaFileTool', () => {
     expect(systemText).toContain('Original dimensions: 1400x1000');
     expect(systemText).not.toMatch(/re-encoded|downsampled/i);
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
-    expect(Buffer.from(stored!.bytes)).toEqual(png);
+    expect(Buffer.from(stored!.bytes).equals(png)).toBe(true);
   });
 
-  it('reads image regions at native resolution', async () => {
+  it('describes plain region crops with relative scaling and full_resolution crops at native resolution', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 2100, height: 2100, color: 0x3366ccff }).getBuffer('image/png'),
     );
     const store = testMediaStore();
-    const result = await execute(
-      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
-      { path: '/workspace/big.png', region: { x: 100, y: 50, width: 400, height: 300 } },
-    );
+    const tool = makeTool({ '/workspace/big.png': { data: big } }, undefined, store);
+    const result = await execute(tool, {
+      path: '/workspace/big.png',
+      region: { x: 100, y: 50, width: 400, height: 300 },
+    });
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
     expect(sniffImageDimensions(Buffer.from(stored!.bytes))).toEqual({
       width: 400,
@@ -522,9 +499,21 @@ describe('ReadMediaFileTool', () => {
     });
     const systemText = noteText(result);
     expect(systemText).toContain('2100x2100');
-    expect(systemText).toMatch(/region \(x=100, y=50, width=400, height=300\)/);
-    expect(systemText).toMatch(/native resolution/);
-    expect(systemText).toContain('offset');
+    expect(systemText).toContain('Showing region (x=100, y=50, width=400, height=300) of the original image.');
+    expect(systemText).not.toMatch(/native resolution/);
+    expect(systemText).toContain('scale by the region size (400x300)');
+    expect(systemText).toContain('offset (x=100, y=50)');
+
+    const nativeResult = await execute(tool, {
+      path: '/workspace/big.png',
+      region: { x: 100, y: 50, width: 400, height: 300 },
+      full_resolution: true,
+    });
+    const nativeText = noteText(nativeResult);
+    expect(nativeText).toContain(
+      'Showing region (x=100, y=50, width=400, height=300) of the original image at native resolution.',
+    );
+    expect(nativeText).toContain('locate them within this crop and add the region offset (x=100, y=50)');
   });
 
   it('rejects a region outside the image with the original size in the error', async () => {
@@ -567,48 +556,25 @@ describe('ReadMediaFileTool', () => {
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
-  it('serves full_resolution up to a read byte budget configured above the per-image limit', async () => {
+  it('serves full_resolution above the baseline inline limit untouched for request-time delivery checks', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const store = testMediaStore();
     const result = await execute(
-      makeTool(
-        { '/workspace/huge.png': { data } },
-        undefined,
-        store,
-        stubImageLimits({ readByteBudget: 8 * 1024 * 1024 }),
-      ),
+      makeTool({ '/workspace/huge.png': { data } }, undefined, store),
       { path: '/workspace/huge.png', full_resolution: true },
     );
 
-    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    const url = mediaUrl(outputParts(result)[1]);
+    expect(url).toMatch(/\?budget=original$/);
+    const stored = await store.get(url);
     expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
-  });
-
-  it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
-    const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
-    const fs = createTestFs({ '/workspace/huge.png': { data } });
-    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore(), stubImageLimits());
-
-    const result = await execute(tool, {
-      path: '/workspace/huge.png',
-      full_resolution: true,
-    });
-    expect(result).toEqual({
-      isError: true,
-      output:
-        '"/workspace/huge.png" is 4194328 bytes (4.0 MB), over the 3932160-byte (3.8 MB) ' +
-        'per-image limit, so full_resolution cannot be honored. ' +
-        'Use region to view a crop at full fidelity instead.',
-    });
-    expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
-    expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
   });
 
   it('prioritizes external preprocessing guidance for full_resolution above the decode cap', async () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore(), stubImageLimits());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
 
     const result = await execute(tool, {
       path: '/workspace/huge.png',
@@ -927,7 +893,6 @@ describe('registerMediaTools', () => {
       environment: environmentFor(fs, env),
       workspace: WORKSPACE,
       attachmentStore: testMediaStore(),
-      imageLimits: stubImageLimits(),
     });
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
     disposable.dispose();
@@ -940,7 +905,6 @@ describe('registerMediaTools', () => {
       environment: environmentFor(createTestFs({ '/workspace/clip.mp4': { data: mp4Buffer() } }), env),
       workspace: WORKSPACE,
       attachmentStore: testMediaStore(),
-      imageLimits: stubImageLimits(),
     });
     const result = await execute(registry.resolve('ReadMediaFile') as ReadMediaFileTool, { path: '/workspace/clip.mp4' });
     expect(result.isError).not.toBe(true);
@@ -953,7 +917,6 @@ describe('registerMediaTools', () => {
       environment: environmentFor(fs, env),
       workspace: WORKSPACE,
       attachmentStore: testMediaStore(),
-      imageLimits: stubImageLimits(),
     });
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
     expect(() => disposable.dispose()).not.toThrow();
@@ -966,7 +929,6 @@ describe('registerMediaTools', () => {
       environment: { ...availableEnvironment, isAvailable: () => false },
       workspace: WORKSPACE,
       attachmentStore: testMediaStore(),
-      imageLimits: stubImageLimits(),
     });
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
   });
@@ -1026,7 +988,6 @@ describe('AgentMediaToolsRegistrar', () => {
       new AgentStateService(),
       attachmentStore ?? testMediaStore(),
       { _serviceBrand: undefined, merged: () => false },
-      stubImageLimits(),
       stubFlag(),
       undefined,
     );

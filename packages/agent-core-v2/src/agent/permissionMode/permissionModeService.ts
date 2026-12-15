@@ -1,8 +1,6 @@
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -197,11 +195,3 @@ export class AgentPermissionModeService
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPermissionModeService,
-  AgentPermissionModeService,
-  ScopeActivation.OnScopeCreated,
-  'permissionMode',
-);

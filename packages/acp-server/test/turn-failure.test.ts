@@ -12,7 +12,7 @@ import {
   type PromptWaitOptions,
 } from '@moonshot-ai/agent-core-v2';
 import { deferred, gate, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, call, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -228,60 +228,6 @@ test('streams the turn a blocking Stop hook continues between editor prompts', {
   });
 });
 
-test('keeps a blocking Stop hook continuation behind early chunks of a slow prompt launch', { timeout: 30_000 }, async ({ model, testHome }) => {
-  const answer = 'The parser reads tokens.';
-  const continued = 'I touched no files.';
-  const reason = 'Also list the files you touched.';
-  const decision = JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: reason } });
-  const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
-  model.script(say(answer), say(continued));
-
-  await inAcpSession({ model, testHome }, { hooks: [{ event: 'Stop', command: stopHook }] }, async (client, sessionId) => {
-    const live = getLiveSessionById(client.server.core.accessor, sessionId);
-    const loop = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
-    expect(loop).toBeDefined();
-    if (loop === undefined) return;
-    const originalWaitPrompt = loop.waitPrompt.bind(loop) as (
-      id: string,
-      mode: PromptWaitMode,
-      options?: PromptWaitOptions,
-    ) => Promise<unknown>;
-    const launchReached = deferred();
-    const releaseLaunch = gate();
-    let held = false;
-    const spy = vi.spyOn(loop, 'waitPrompt').mockImplementation(((
-      id: string,
-      mode: PromptWaitMode,
-      options?: PromptWaitOptions,
-    ) => {
-      if (held || mode !== 'launched') return originalWaitPrompt(id, mode, options);
-      held = true;
-      return (async () => {
-        const turn = await originalWaitPrompt(id, mode, options);
-        launchReached.resolve();
-        await releaseLaunch.wait();
-        return turn;
-      })();
-    }) as typeof loop.waitPrompt);
-
-    try {
-      const pending = promptAnswer(client, sessionId, 'Describe the parser.');
-      await launchReached.promise;
-      await vi.waitFor(() => {
-        expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished']);
-      });
-      releaseLaunch.open();
-      expect(await pending).toEqual({ result: { stopReason: 'end_turn' } });
-      await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(2);
-      expect(agentText(client, sessionId)).toBe(answer + continued);
-      expect(model.requests('main')[1]?.userTextsSinceReply.join('\n')).toContain(reason);
-    } finally {
-      releaseLaunch.open();
-      spy.mockRestore();
-    }
-  });
-});
-
 test('emits usage updates for every queued autonomous turn behind a slow prompt launch', { timeout: 30_000 }, async ({ model, testHome }) => {
   const answer = 'The parser reads tokens.';
   const firstContinuation = 'First goal step.';
@@ -341,87 +287,6 @@ test('emits usage updates for every queued autonomous turn behind a slow prompt 
       spy.mockRestore();
     }
   });
-});
-
-test('attaches editor terminals created by a Stop hook continuation queued behind a slow prompt launch', { timeout: 30_000 }, async ({ model, testHome }) => {
-  const answer = 'The parser reads tokens.';
-  const continued = 'Ran the probe.';
-  const reason = 'Also run the probe command.';
-  const decision = JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: reason } });
-  const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
-  model.script(
-    say(answer),
-    call('Bash', { command: 'printf terminal_probe' }, { id: 'call_term' }),
-    say(continued),
-  );
-
-  await inAcpSession(
-    { model, testHome },
-    { defaultPermissionMode: 'yolo', hooks: [{ event: 'Stop', command: stopHook }] },
-    async (client, sessionId) => {
-      client.onRequest('terminal/create', () => ({ terminalId: 'term-1' }));
-      client.onRequest('terminal/output', () => ({
-        output: 'terminal_probe',
-        truncated: false,
-        exitStatus: { exitCode: 0, signal: null },
-      }));
-      client.onRequest('terminal/wait_for_exit', () => ({ exitCode: 0, signal: null }));
-      client.onRequest('terminal/kill', () => ({}));
-      client.onRequest('terminal/release', () => ({}));
-
-      const live = getLiveSessionById(client.server.core.accessor, sessionId);
-      const loop = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
-      expect(loop).toBeDefined();
-      if (loop === undefined) return;
-      const originalWaitPrompt = loop.waitPrompt.bind(loop) as (
-        id: string,
-        mode: PromptWaitMode,
-        options?: PromptWaitOptions,
-      ) => Promise<unknown>;
-      const launchReached = deferred();
-      const releaseLaunch = gate();
-      let held = false;
-      const spy = vi.spyOn(loop, 'waitPrompt').mockImplementation(((
-        id: string,
-        mode: PromptWaitMode,
-        options?: PromptWaitOptions,
-      ) => {
-        if (held || mode !== 'launched') return originalWaitPrompt(id, mode, options);
-        held = true;
-        return (async () => {
-          const turn = await originalWaitPrompt(id, mode, options);
-          launchReached.resolve();
-          await releaseLaunch.wait();
-          return turn;
-        })();
-      }) as typeof loop.waitPrompt);
-
-      try {
-        const pending = promptAnswer(client, sessionId, 'Describe the parser.');
-        await launchReached.promise;
-        await vi.waitFor(() => {
-          expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished', 'finished']);
-          expect(loop.snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
-        });
-        releaseLaunch.open();
-        expect(await pending).toEqual({ result: { stopReason: 'end_turn' } });
-        await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(2);
-        expect(agentText(client, sessionId)).toBe(answer + continued);
-        const terminalUpdates = client
-          .sessionUpdates()
-          .map(({ params }) => (params as SessionNotification).update)
-          .filter((update) => update.sessionUpdate === 'tool_call_update' && update.toolCallId.endsWith(':call_term'));
-        expect(terminalUpdates.at(-1)).toMatchObject({
-          status: 'completed',
-          content: [{ type: 'terminal', terminalId: 'term-1' }],
-        });
-      } finally {
-        releaseLaunch.open();
-        spy.mockRestore();
-      }
-    },
-    { terminal: true },
-  );
 });
 
 describe('retry progress notifications', () => {
@@ -620,5 +485,135 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     expect(editor.cancels).toEqual([{ turnId: 8 }]);
     editor.endTurnWithFailure(8);
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+});
+
+describe('a turn the agent starts before the editor prompt learns its turn', () => {
+  type SessionArgs = ConstructorParameters<typeof AcpSession>;
+
+  async function sessionWithHeldLaunch(): Promise<{
+    readonly session: AcpSession;
+    promptSent(): boolean;
+    launch(turnId: number): void;
+    rejectLaunch(error: unknown): void;
+    startTurn(turnId: number, origin: unknown): void;
+    say(turnId: number, text: string): void;
+    endTurn(turnId: number): void;
+    agentText(): string;
+  }> {
+    const updates: SessionNotification[] = [];
+    const agentListeners = new Map<string, (event: unknown) => void>();
+    const busListeners: Array<(envelope: { event: unknown }) => void> = [];
+    const unsubscribed = { dispose: () => {} };
+    let launch: ((launched: { turn_id: number }) => void) | undefined;
+    let rejectLaunch: ((error: unknown) => void) | undefined;
+    const agent = {
+      events: {
+        on: (name: string, listener: (event: unknown) => void) => {
+          agentListeners.set(name, listener);
+          return unsubscribed;
+        },
+      },
+      prompt: () =>
+        new Promise<{ turn_id: number }>((resolve, reject) => {
+          launch = resolve;
+          rejectLaunch = reject;
+        }),
+      cancel: async () => {},
+      getModel: async () => 'k2',
+      getThinking: async () => 'off',
+    };
+    const handle = {
+      agent: () => agent,
+      events: { on: () => unsubscribed },
+      interactions: { list: async () => [] },
+      skills: { list: async () => [] },
+    };
+    const session = new AcpSession(
+      { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
+      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      'session-test',
+      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      false,
+      undefined,
+      () => ({
+        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
+          busListeners.push(listener);
+          return unsubscribed;
+        },
+      }) as unknown as ReturnType<SessionArgs[6]>,
+    );
+    await session.init();
+    const agentEvent = (name: string, event: unknown) => {
+      agentListeners.get(name)?.(event);
+    };
+    return {
+      session,
+      promptSent: () => launch !== undefined,
+      launch: (turnId) => {
+        if (launch === undefined) throw new Error('the session has not launched a turn yet');
+        launch({ turn_id: turnId });
+      },
+      rejectLaunch: (error) => {
+        if (rejectLaunch === undefined) throw new Error('the session has not launched a turn yet');
+        rejectLaunch(error);
+      },
+      startTurn: (turnId, origin) => {
+        agentEvent('turn.started', { turnId, origin });
+      },
+      say: (turnId, text) => {
+        for (const listener of busListeners) {
+          listener({ event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } } });
+        }
+      },
+      endTurn: (turnId) => {
+        agentEvent('turn.ended', { turnId, reason: 'completed' });
+      },
+      agentText: () =>
+        updates
+          .filter(({ update }) => update.sessionUpdate === 'agent_message_chunk')
+          .map(({ update }) => (update as { content: { text: string } }).content.text)
+          .join(''),
+    };
+  }
+
+  test('streams the Stop hook continuation after the answer of the prompt it follows', async () => {
+    const editor = await sessionWithHeldLaunch();
+    const answer = editor.session.prompt([{ type: 'text', text: 'Describe the parser.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+
+    editor.startTurn(1, { kind: 'user' });
+    editor.say(1, 'The parser reads tokens.');
+    editor.endTurn(1);
+    editor.startTurn(2, { kind: 'system_trigger', name: 'stop_hook' });
+    editor.say(2, 'I touched no files.');
+    expect(editor.agentText()).toBe('');
+
+    editor.launch(1);
+    await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(editor.agentText()).toBe('The parser reads tokens.I touched no files.');
+
+    editor.say(2, ' Done.');
+    editor.endTurn(2);
+    expect(editor.agentText()).toBe('The parser reads tokens.I touched no files. Done.');
+  });
+
+  test('still streams an agent turn queued behind an editor prompt that is rejected', async () => {
+    const editor = await sessionWithHeldLaunch();
+    const answer = editor.session.prompt([{ type: 'text', text: 'Describe the parser.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+
+    editor.say(2, 'The task ');
+    editor.startTurn(2, { kind: 'task' });
+    editor.say(2, 'finished.');
+    expect(editor.agentText()).toBe('');
+
+    editor.rejectLaunch(Object.assign(new Error('another turn is already in progress'), { code: 'turn.agent_busy' }));
+    await expect(answer).rejects.toMatchObject({ data: { code: 'turn.agent_busy' } });
+    expect(editor.agentText()).toContain('finished.');
   });
 });

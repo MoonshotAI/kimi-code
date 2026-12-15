@@ -2,4 +2,4 @@
 "@moonshot-ai/acp-server": patch
 ---
 
-Keep an agent-started continuation (such as a blocking `Stop` hook follow-up) queued behind early chunks of a prompt whose launch acknowledgement is still in flight, so `session/update` chunks reach ACP editors in the order the turns produced them.
+Track every in-flight agent-started turn instead of only the latest one, so a queued follow-up turn (such as a `Stop` hook continuation or goal step) no longer overwrites an earlier turn whose `turn.ended` is still buffered behind a pending prompt launch acknowledgement.

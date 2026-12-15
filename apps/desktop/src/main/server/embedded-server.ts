@@ -10,6 +10,7 @@ import {
   installGlobalProxyDispatcher,
   resolveKimiHome,
 } from '@moonshot-ai/kimi-code-sdk';
+import { app } from 'electron';
 
 import {
   DESKTOP_CLIENT_KIND,
@@ -43,7 +44,6 @@ export interface DesktopServerHandle {
 export interface StartDesktopServerOptions {
   readonly webAssetsDir?: string;
   readonly extraCorsOrigins?: readonly string[];
-  readonly debugEndpoints?: boolean;
   readonly logger?: ReturnType<typeof createServerLogger>;
 }
 
@@ -59,7 +59,7 @@ export async function startDesktopServer(
   process.env['KIMI_CODE_REGION_MARKER'] = 'off';
 
   const browserHost = createDesktopBrowserHost(browserAgentControl, browserSubagentControl, { collect: collectBrowserDialogReminder });
-  const browserTestToken = opts.debugEndpoints === true ? process.env['KIMI_BROWSER_TEST_TOKEN'] : undefined;
+  const browserTestToken = app.isPackaged ? undefined : process.env['KIMI_BROWSER_TEST_TOKEN'];
   let browserTestEndpoint: BrowserTestEndpoint | undefined;
   let handle: Awaited<ReturnType<typeof startServer>>;
   try {
@@ -78,7 +78,6 @@ export async function startDesktopServer(
       },
       corsOrigins: ['app://renderer', ...(opts.extraCorsOrigins ?? [])],
       authTokenService: createDesktopAuthTokenService(homeDir),
-      debugEndpoints: opts.debugEndpoints === true,
       ...(feedbackProxy === undefined ? {} : { feedbackProxy }),
       seeds: [[IHostBrowser, browserHost], ...(bashEnv === undefined ? [] : windowsBashRuntimeSeed(bashEnv))],
       features: [HostBrowserFeature],

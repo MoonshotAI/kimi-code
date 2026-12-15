@@ -142,7 +142,7 @@ await test('leaves a night whose record could not be read out of the green rate,
       [2, false],
     ],
   );
-  assert.equal(card.headline, '记分卡：近 3 晚全绿 0 晚（目标 80%）；已连红 2 晚；今晚 E2E 用例通过率 Linux 0%；近 3 晚时红时绿的用例 0 条；有 1 项数据没读全，见运行页摘要');
+  assert.equal(card.headline, '记分卡：近 3 晚全绿 0 晚（目标 80%）；已连红 2 晚；今晚 E2E 用例通过率 Linux 0%；近 3 晚时红时绿的用例 0 条；1 次历史记录缺失');
   assert.match(scorecardMarkdown(card), /\n前几晚：2026-12-08 红，2026-12-07 红，2026-12-06 没有记录，2026-12-05 红\n/);
 });
 
@@ -208,4 +208,24 @@ await test('reads the metric files jobs upload, and reports files and metrics th
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+await test('instrumented failures remain visible even when the ordinary checks and the coverage job passed', () => {
+  const record = night(7, 7, [e2e('linux', [entry('a', 'passed')])], green);
+  const metricDocuments = [{
+    source: 'unit-coverage', platform: 'linux', commit: record.run.sha,
+    metrics: [{ name: 'unit.coverage.tests_failed', kind: 'count', unit: 'tests', value: 15, labels: {}, baseline: null }],
+  }];
+  const card = scorecard({ record, history: [], metricDocuments });
+  assert.match(card.headline, /插桩单测 15 条失败/);
+  assert.match(scorecardMarkdown(card), /unit\.coverage\.tests_failed/);
+  assert.equal(card.nights[0].green, true);
+});
+
+await test('the scorecard groups matching fixture warnings without changing the unit verdict', () => {
+  const unit = { suite: 'unit', files: [], errors: [], failures: [], missingServices: { 'wire → logService': 3 } };
+  const record = night(6, 6, ['win32', 'linux'].map(platform => ({ ...unit, platform })), green);
+  const card = scorecard({ record, history: [] });
+  assert.match(scorecardMarkdown(card), /wire → logService \| 6/);
+  assert.equal(card.nights[0].green, true);
 });

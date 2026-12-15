@@ -1,12 +1,12 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 import {
+  baseUpdateSessionProfileRequestSchema,
   sessionAgentConfigPartialSchema,
   sessionWarningSchema,
   sessionWarningsResponseSchema,
-  updateSessionProfileRequestSchema as engineUpdateSessionProfileRequestSchema,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
 import { ErrorCode } from './error-codes';
 import { pendingInteractionSchema } from './interaction';
@@ -25,9 +25,9 @@ export { sessionWarningSchema, sessionWarningsResponseSchema };
 export type {
   SessionWarning,
   SessionWarningsResponse,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
-export const updateSessionProfileRequestSchema = engineUpdateSessionProfileRequestSchema.extend({
+export const updateSessionProfileRequestSchema = baseUpdateSessionProfileRequestSchema.extend({
   agent_config: sessionAgentConfigPartialSchema
     .extend({ profile: creationOnlyProfileSchema })
     .optional(),
