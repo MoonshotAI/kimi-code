@@ -195,7 +195,8 @@
           "scenarios": [
             "conversation/continues-after-restart.spec.ts",
             "conversation/recalls-earlier-prompts-after-restart.spec.ts",
-            "sessions/search-after-a-restart-opens-the-matching-session.spec.ts"
+            "sessions/search-after-a-restart-opens-the-matching-session.spec.ts",
+            "sessions/fork-keeps-its-own-file-results-after-restart.spec.ts"
           ]
         },
         {
@@ -260,13 +261,17 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "上千轮的长会话重开不在 E2E 里造：重开的耗时和复制次数由 51 号的引擎回放守卫看"
+          "scenarios": [
+            "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
           "scenarios": [
             "conversation/compact-builds-the-next-turn-from-the-summary.spec.ts",
-            "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts"
+            "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts",
+            "sessions/each-session-keeps-its-summary-and-later-replies.spec.ts",
+            "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts"
           ]
         },
         {
@@ -342,12 +347,9 @@
         },
         {
           "dimension": "two-clients",
-          "lowerLayer": {
-            "reason": "第二个客户端停止回合、继续对话以及两个客户端同时发话的处理在 KAP 服务端。Web 的停止标记走已有的同一条回合事件路径。",
-            "tests": [
-              "tests/scenarios/two-clients.test.ts"
-            ]
-          }
+          "scenarios": [
+            "sessions/two-tabs-take-turns-queueing-messages.spec.ts"
+          ]
         },
         {
           "dimension": "windows-text",
@@ -583,7 +585,8 @@
         {
           "dimension": "cancel-undo-compact",
           "scenarios": [
-            "shell/stopping-the-turn-leaves-background-commands-running.spec.ts"
+            "shell/stopping-the-turn-leaves-background-commands-running.spec.ts",
+            "shell/stopping-one-background-command-keeps-the-other-failure-separate.spec.ts"
           ]
         }
       ]

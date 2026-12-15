@@ -163,6 +163,7 @@ const sessionActionRequestSchema = z.preprocess(
     metadata: z.record(z.string(), z.unknown()).optional(),
     turn_index: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     instruction: z.string().optional(),
+    prompt_id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
     turn_id: z.string().min(1).optional(),
     agent_id: z.string().min(1).optional(),
     include_background: z.boolean().optional(),
@@ -899,20 +900,17 @@ async function compactSessionAction(
   ctx: SessionActionCtx<z.infer<typeof compactSessionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  await reloadOnStale(core.accessor, id, async () => {
+  const ack = await reloadOnStale(core.accessor, id, async () => {
     const agent = await resolveMainAgent(core, id);
-    const started = agent.accessor
+    return agent.accessor
       .get(IAgentFullCompactionService)
-      .begin({ source: 'manual', instruction: normalizeOptional(body.instruction) });
-    if (!started) {
-      throw new Error2(
-        ErrorCodes.COMPACTION_UNABLE,
-        'A compaction is already running. Wait for it to finish, then retry.',
-      );
-    }
+      .submitManual({
+        ...(body.prompt_id === undefined ? {} : { promptId: body.prompt_id }),
+        instruction: normalizeOptional(body.instruction),
+      });
   });
-  requestLog(req)?.info({ session_id: id, action: 'compact' }, 'session action completed');
-  reply.send(okEnvelope({}, req.id));
+  requestLog(req)?.info({ session_id: id, action: 'compact', accepted_as: ack.acceptedAs }, 'session action completed');
+  reply.send(okEnvelope({ accepted_as: ack.acceptedAs, prompt_id: ack.promptId }, req.id));
 }
 
 async function undoSessionAction(
@@ -1033,7 +1031,8 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
 
     const assertIdle = (): void => {
       const snap = loop.snapshot();
-      const compacting = agent.accessor.get(IAgentFullCompactionService).compacting !== null;
+      const compaction = agent.accessor.get(IAgentFullCompactionService);
+      const compacting = compaction.compacting !== null || compaction.pendingManual !== null;
       if (snap.state === 'running' || snap.paused || snap.hasPendingRequests || compacting) {
         throw new Error2(ErrorCodes.SESSION_BUSY, `session ${id} is currently busy`);
       }
@@ -1239,17 +1238,19 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
     for (const agent of agentLifecycle.list()) {
       const agentHandle = agentLifecycle.handleOf(agent.agentId);
       if (agentHandle === undefined) continue;
-      if (agentHandle.accessor.get(IAgentLoopService).snapshot().state === 'running') {
+      const snapshot = agentHandle.accessor.get(IAgentLoopService).snapshot();
+      if (snapshot.state === 'running' || snapshot.queue.length > 0 || snapshot.hasPendingRequests) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
-          `Session "${id}" cannot be reloaded while a turn is running`,
+          `Session "${id}" cannot be reloaded while a turn or queued prompt is pending`,
           { details: { sessionId: id } },
         );
       }
-      if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+      const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+      if (compaction.compacting !== null || compaction.pendingManual !== null) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
-          `Session "${id}" cannot be reloaded while compaction is running`,
+          `Session "${id}" cannot be reloaded while compaction is scheduled or running`,
           { details: { sessionId: id } },
         );
       }

@@ -128,7 +128,7 @@ export const SCENARIO_ENVIRONMENT_PATTERNS = [
   pattern('testInfo', SURFACE_BLIND, /\btestInfo\b/g),
 ];
 
-const EXCEPTION_NOTE = `A genuine exception is registered in ${TABLE_FILE} with a reason and reviewed by CODEOWNERS.`;
+const EXCEPTION_NOTE = `A genuine exception is registered in ${TABLE_FILE} with a reason and reviewed by a maintainer.`;
 
 const RULES = {
   imports: {
@@ -154,7 +154,7 @@ const RULES = {
   'kimi-names': {
     title: 'tests/e2e uses a KIMI_* name that is not documented for users',
     why: `Drivers must not cover for the product. Setup may only use what a user can use, and ${DOCS_FILE} decides which variables are public; a test-only product switch can change the behaviour under test.`,
-    fix: `Use a documented variable, or register the switch under testSwitches in ${TABLE_FILE} with the files that use it and a reason showing that it only changes environment-level side effects. CODEOWNERS review that table.`,
+    fix: `Use a documented variable, or register the switch under testSwitches in ${TABLE_FILE} with the files that use it and a reason showing that it only changes environment-level side effects. Maintainers review that table.`,
   },
   [TABLE_RULE]: {
     title: `${TABLE_FILE} has an invalid or stale entry`,

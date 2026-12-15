@@ -1,4 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -48,13 +50,14 @@ function messageText(message: { readonly content: readonly { readonly type: stri
 
 async function runInjectionBoundary(ctx: TestAgentContext): Promise<void> {
   await ctx.restorePersisted();
-  await ctx.get(IAgentLoopService).hooks.onWillBeginStep.run({
-    turnId: 0,
-    step: 1,
-    firstStepOfTurn: true,
-    signal: new AbortController().signal,
-  });
-  ctx.get(IAgentLoopService).flushReminders();
+  const loop = ctx.get(IAgentLoopService);
+  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+  await runStepStarting(
+    registry.hook,
+    { turnId: 0, step: 1, messages: loop.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
+  loop.flushReminders();
 }
 
 describe('AgentPluginService plugin session-start wiring', () => {

@@ -3,8 +3,14 @@ import { Readable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import {
+  contentToolReturn,
+  failedContentToolReturn,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { textExtensionForMime } from '#/_base/utils/fileMeta';
 
 import { gateImageFormatParts } from '#/agent/media/image-compress';
@@ -120,11 +126,11 @@ export function convertMCPContentBlock(block: MCPContentBlock, providerType?: st
   return droppedBlockNotice(`content block of unsupported type "${block.type}" was not delivered.`);
 }
 
-export async function mcpResultToExecutableOutput(
+export async function mcpResultToToolResultData(
   result: MCPToolResult,
   qualifiedToolName: string,
   options: McpOutputOptions,
-): Promise<ExecutableToolResult> {
+): Promise<AgentToolResultData> {
   options.signal?.throwIfAborted();
   const converted: ContentPart[] = [];
   const attachmentNotices: string[] = [];
@@ -217,6 +223,21 @@ export async function mcpResultToExecutableOutput(
     spill: notices.suffix.length > 0 ? { suffix: notices.suffix } : undefined,
   };
   return result.isError ? { ...base, isError: true } : base;
+}
+
+export async function mcpResultToToolReturn(
+  ctx: { set(fields: Partial<AgentToolResultFields>): void },
+  result: MCPToolResult,
+  qualifiedToolName: string,
+  options: McpOutputOptions,
+): Promise<ToolReturn> {
+  const converted = await mcpResultToToolResultData(result, qualifiedToolName, options);
+  if (converted.truncated !== undefined) ctx.set({ truncated: converted.truncated });
+  if (converted.spill !== undefined) ctx.set({ spill: converted.spill });
+  if (converted.isError === true) {
+    return failedContentToolReturn(converted.output, `Tool "${qualifiedToolName}" returned an error.`);
+  }
+  return contentToolReturn(converted.output);
 }
 
 async function referenceInlineImage(

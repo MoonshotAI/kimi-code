@@ -386,13 +386,9 @@ describe('AgentLifecycleService', () => {
         return { dispose: () => {} };
       },
       onWillExecuteTool: () => ({ dispose: () => {} }),
-      registerLegacyStarting: () => {
+      registerHook: (hook: { observe?: unknown }) => {
         beforeExecuteListeners += 1;
-        return { dispose: () => {} };
-      },
-      registerHook: (hook: { afterExecute?: unknown }) => {
-        beforeExecuteListeners += 1;
-        if (hook.afterExecute !== undefined) didExecuteHookIds.push('toolDedupe');
+        if (hook.observe !== undefined) didExecuteHookIds.push('toolDedupe');
         return { dispose: () => {} };
       },
       handlers: () => [{ snapshot: () => ({ status: 'success' }), stop: stopAllOnExit }],
@@ -471,11 +467,12 @@ describe('AgentLifecycleService', () => {
         loopHistory.push(...entries.map((entry) => contextFromHistoryEntry(entry)));
       },
       flushReminders: () => {},
+      addLoopHook: () => ({ dispose: () => {} }),
+      addLoopImplementer: () => ({ dispose: () => {} }),
+      stepTools: () => [],
       hooks: {
-        onWillBeginStep: { register: () => ({ dispose: () => {} }) },
-        onDidFinishStep: { register: () => ({ dispose: () => {} }) },
+        onBeforeSubmitPrompt: { register: () => ({ dispose: () => {} }) },
       },
-      registerLoopErrorHandler: () => ({ dispose: () => {} }),
       snapshot: () => ({
         state: loopActiveTurnId === undefined ? 'idle' : 'running',
         activeTurnId: loopActiveTurnId,
@@ -624,6 +621,7 @@ describe('AgentLifecycleService', () => {
     ix.stub(IAgentFullCompactionService, {
       _serviceBrand: undefined,
       compacting: null,
+      cancel: () => false,
     } as unknown as IAgentFullCompactionService);
     ix.fiberHost.addCollectionRecord(
       ScopeUnits(LifecycleScope.Agent),
@@ -1041,6 +1039,10 @@ describe('AgentLifecycleService', () => {
         promise,
         trigger: 'manual',
         tokenCount: 100,
+      },
+      cancel: () => {
+        abortController.abort();
+        return true;
       },
     } as unknown as IAgentFullCompactionService);
     const svc = ix.get(IAgentLifecycleService);

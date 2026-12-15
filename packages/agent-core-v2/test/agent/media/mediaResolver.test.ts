@@ -23,7 +23,7 @@ import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IImageLimitsService } from '#/agent/media/imageLimits';
-import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
+import { mcpResultToToolResultData } from '#/agent/mcp/output';
 import type { ImageUploader, VideoUploader } from '#/features/providerCatalog/catalog/model/media';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { LlmFiles, LlmCredentialProvider, LlmRequest } from '@moonshot-ai/core/llm/request';
@@ -1131,7 +1131,7 @@ describe('AgentMediaResolverService remote image localization', () => {
     const store = diskStore();
     const res = resolver(new Map(), sessionDir, store);
     const toolName = 'mcp__canva__generate_image';
-    const result = await mcpResultToExecutableOutput({
+    const result = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource_link', uri: remoteUrl, name: 'pet.png', mimeType: 'image/png' }],
     }, toolName, { attachmentStore: store, providerType: 'kimi' });
@@ -1257,7 +1257,7 @@ describe('AgentMediaResolverService image upload', () => {
     );
     const screenshot = await new Jimp({ width: 1600, height: 900, color: 0x3366ccff }).getBuffer('image/png');
     const toolName = 'mcp__example__screenshot';
-    const result = await mcpResultToExecutableOutput({
+    const result = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'image', mimeType: 'image/png', data: screenshot.toString('base64') }],
     }, toolName, { attachmentStore: mediaStore, providerType: 'kimi' });

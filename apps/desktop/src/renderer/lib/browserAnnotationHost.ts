@@ -6,6 +6,7 @@ import { nextTick, ref } from 'vue';
 import { registerExternalMenuSurface } from '@moonshot-ai/app-ui';
 import { browserTargetName } from '@moonshot-ai/app-composer/features/browser-reference';
 import { browserCaptureBindingId, removedBrowserCaptureBindings, parseBrowserCapture, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import { formatShortcutText, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import type { BrowserReferenceComposerTarget, BrowserReferenceEditResult, BrowserReferenceScreenshotState, ComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
 import type { BrowserAnnotationAsset, BrowserAnnotationLocation, BrowserAnnotationPickOptions, BrowserAnnotationPickResult } from '../../shared/browser-annotation';
@@ -48,8 +49,11 @@ export function createBrowserAnnotationHost(options: {
   let cancelDialog: (() => void) | null = null;
   let disposed = false;
 
-  function dialog(capture: BrowserCapture, comment: string, existing: boolean, readOnly = false, screenshotState?: BrowserReferenceScreenshotState, includeScreenshot = true, anchor?: BrowserOverlayAnchor): Promise<BrowserReferenceEditResult | null> {
+  function dialog(capture: BrowserCapture, comment: string, existing: boolean, readOnly = false, screenshotState?: BrowserReferenceScreenshotState, includeScreenshot = true, anchor?: BrowserOverlayAnchor, placementSource: 'page' | 'anchor' = 'page'): Promise<BrowserReferenceEditResult | null> {
     cancelDialog?.();
+    const plainCapture = parseBrowserCapture(capture);
+    if (plainCapture === null) return Promise.resolve(null);
+    capture = plainCapture;
     return new Promise((resolve) => {
       let settled = false;
       const releaseSurface = registerExternalMenuSurface();
@@ -76,6 +80,7 @@ export function createBrowserAnnotationHost(options: {
         title: capture.label,
         annotation: { capture, labels: Object.fromEntries(ANNOTATION_DETAIL_LABELS.map(key => [key, options.t(`browserReference.details.${key}`)])) as BrowserAnnotationDetails['labels'], locale: options.t('browserReference.details.annotation') === '标注' ? 'zh-CN' : 'en' },
         anchor: anchor ?? { x: (window.innerWidth || 0) / 2, y: (window.innerHeight || 0) / 2, width: 0, height: 0 },
+        placementSource,
         message: status || undefined,
         input: { label: options.t('browserReference.comment'), value: comment, placeholder: options.t('browserReference.commentPlaceholder'), readOnly },
         checkbox: capture.screenshot === undefined ? undefined : { label: options.t(capture.target.kind === 'region' ? 'browserReference.regionScreenshot' : 'browserReference.includeScreenshot'), checked: capture.target.kind === 'region' || includeScreenshot, disabled: readOnly || capture.target.kind === 'region' },
@@ -162,6 +167,10 @@ export function createBrowserAnnotationHost(options: {
           labelGap: css('--space-1'),
           labelMaxWidth: css('--browser-annotation-label-max-width'),
           regionLabel: options.t('browserReference.kind.region'),
+          hintLabel: options.t('browserReference.pickHint', {
+            modifier: formatShortcutText([isMacosDesktop ? 'mod' : 'alt'], isMacosDesktop)[0] ?? 'Alt',
+          }),
+          modifierKey: isMacosDesktop ? 'Meta' : 'Alt',
           contextTargetId,
           ordinal: Math.max(0, ...editor.getBrowserReferenceData().captures.map((entry) => entry.ordinal)) + 1,
         });
@@ -204,15 +213,16 @@ export function createBrowserAnnotationHost(options: {
       if (picking.value === id) cancelAll();
     },
     edit(reference: BrowserReference, capture, _thumbnail, readOnly, screenshotState, anchor) {
-      return dialog(capture, reference.comment ?? '', true, readOnly, screenshotState, reference.includeScreenshot !== false, anchor);
+      return dialog(capture, reference.comment ?? '', true, readOnly, screenshotState, reference.includeScreenshot !== false, anchor, 'anchor');
     },
     readAsset: (id) => bridge.browserReadAnnotationAsset(id),
     async locate(capture) {
-      let result = await bridge.browserShowAnnotation(browserCaptureBindingId(capture), capture.ordinal, true);
+      const show = (): Promise<BrowserAnnotationLocation> => bridge.browserShowAnnotation(browserCaptureBindingId(capture), capture.ordinal, true).catch(() => ({ located: false }));
+      let result = await show();
       if (!result.located && result.browserId && options.revealBrowser(result.browserId)) {
         await nextTick();
         await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
-        result = await bridge.browserShowAnnotation(browserCaptureBindingId(capture), capture.ordinal, true);
+        result = await show();
       }
       return result.located;
     },

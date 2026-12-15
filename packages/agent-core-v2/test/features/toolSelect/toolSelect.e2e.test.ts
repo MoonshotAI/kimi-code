@@ -6,7 +6,9 @@ import { call, say, type FakeModel, type ModelRequest } from '@moonshot-ai/testk
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -74,7 +76,7 @@ const DISCLOSURE_CAPABILITIES = {
   dynamically_loaded_tools: true,
 } as const;
 
-class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
+class StubMcpTool implements AgentCoreTool<Record<string, unknown>> {
   description: string;
   readonly parameters: Record<string, unknown> = {
     type: 'object',
@@ -87,15 +89,13 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
     this.description = `${name} desc`;
   }
 
-  resolveExecution(): ToolExecution {
-    return {
-      description: `stub ${this.name}`,
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { output: 'mcp ok' };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { description: `stub ${this.name}`, approvalRule: this.name } };
+  }
+
+  execute(): ToolReturn {
+    this.calls += 1;
+    return textToolReturn('mcp ok');
   }
 }
 
