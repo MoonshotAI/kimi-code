@@ -60,7 +60,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
   height: 24px;
 }
 button.ui-switch { cursor: pointer; }
-.ui-switch.is-on { background: var(--color-text); }
+.ui-switch.is-on { background: var(--color-accent); }
 .ui-switch.is-disabled { opacity: 0.4; }
 button.ui-switch:disabled { cursor: not-allowed; }
 button.ui-switch:focus-visible { outline: none; box-shadow: var(--p-focus-ring-switch); }
@@ -90,7 +90,7 @@ button.ui-switch.is-on:not(:disabled):hover .ui-switch__thumb {
 }
 .ui-switch.is-on.is-disabled {
   opacity: 1;
-  background: var(--color-fill-2);
+  background: color-mix(in srgb, var(--color-accent) 40%, transparent);
 }
 .ui-switch.is-on.is-disabled .ui-switch__thumb {
   background: var(--color-switch-thumb-disabled);
