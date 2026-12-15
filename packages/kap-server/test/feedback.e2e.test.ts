@@ -110,6 +110,7 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
+    getTelemetryIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -230,6 +231,7 @@ it('fails closed without direct requests when system proxy resolution rejects', 
     switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
+    getTelemetryIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -328,6 +330,7 @@ it.each([
       switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => token }),
       getCachedAccessToken: async () => token,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -479,6 +482,7 @@ default_model = "alternate"
         },
       }),
       getCachedAccessToken: async () => signedIn ? token : undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };

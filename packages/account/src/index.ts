@@ -24,12 +24,14 @@ export type { BusinessMembershipRevokedCode, ManagedOAuthFailureInfo } from './b
 export type {
   DeviceAuthorization,
   DeviceHeaders,
+  KimiTokenIdentity,
   OAuthFlowConfig,
   OAuthStorageBackend,
   TokenInfo,
   TokenInfoWire,
 } from './types';
 export { tokenFromWire, tokenToWire } from './types';
+export { isCompleteIdentity } from './token-identity';
 
 export type { TokenStorage } from './storage';
 export { FileTokenStorage } from './storage';
