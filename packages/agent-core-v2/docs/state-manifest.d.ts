@@ -988,6 +988,7 @@ export interface SessionStateSnapshot {
   };
   'sessionActivity.folds': Map<string, /* AgentWorkFold — packages/agent-core-v2/src/session/sessionActivity/sessionActivityService.ts */ {
     turnActive: boolean;
+    queueBusy: boolean;
     background: ReadonlySet<string>;
     compacting: boolean;
     lastTurnReason?: 'completed' | 'cancelled' | 'failed';

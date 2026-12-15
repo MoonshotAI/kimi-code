@@ -7,6 +7,7 @@ import type {
   BackgroundTaskTerminatedEvent,
   CompactionCancelledEvent,
   CompactionCompletedEvent,
+  CompactionScheduleChangedEvent,
   CompactionStartedEvent,
   CronFiredEvent,
   ErrorEvent,
@@ -129,6 +130,8 @@ export interface SessionEventHost {
   refreshPluginCommands(session?: Session): Promise<void>;
   refreshEnvironmentSlot(): Promise<void>;
   updateActivityPane(): void;
+  updateQueueDisplay?(): void;
+  drainQueueIfIdle?(): void;
   track(event: string, props?: Record<string, unknown>): void;
   recordSessionActivity(): void;
   noteCompactionFinished(): void;
@@ -370,6 +373,7 @@ export class SessionEventHandler {
       case 'compaction.started': this.handleCompactionBegin(event); break;
       case 'compaction.completed': this.handleCompactionEnd(event, sendQueued); break;
       case 'compaction.blocked': break;
+      case 'compaction.schedule_changed': this.handleCompactionScheduleChanged(event, sendQueued); break;
       case 'compaction.cancelled': this.handleCompactionCancel(event, sendQueued); break;
       case 'subagent.spawned':
         this.host.surveyController.notifySubagentSpawned(event);
@@ -1231,6 +1235,25 @@ export class SessionEventHandler {
     });
   }
 
+  private handleCompactionScheduleChanged(
+    event: CompactionScheduleChangedEvent,
+    sendQueued: (item: QueuedMessage) => void,
+  ): void {
+    const hadScheduled = this.host.state.scheduledCompaction !== undefined;
+    this.host.state.scheduledCompaction = event.promptId === undefined
+      ? undefined
+      : {
+          promptId: event.promptId,
+          ...(event.instruction === undefined ? {} : { instruction: event.instruction }),
+        };
+    this.host.updateQueueDisplay?.();
+    this.host.state.ui.requestRender();
+    if (!hadScheduled || event.promptId !== undefined) return;
+    if (this.host.state.appState.isCompacting || this.host.streamingUI.hasActiveTurn()) return;
+    this.host.streamingUI.resumeContinuation(sendQueued);
+    this.host.drainQueueIfIdle?.();
+  }
+
   private handleCompactionBegin(event: CompactionStartedEvent): void {
     this.compactionFailed = false;
     this.host.lastCompactionTrigger = event.trigger;
@@ -1273,7 +1296,7 @@ export class SessionEventHandler {
       this.host.handlePromptPredictionIdle?.();
       return;
     }
-    if (!hasActiveTurn && !this.host.state.queuedMessageDispatchPending) {
+    if (!hasActiveTurn && this.host.state.scheduledCompaction === undefined && !this.host.state.queuedMessageDispatchPending) {
       const next = this.host.shiftQueuedMessage();
       if (next !== undefined) {
         this.host.state.queuedMessageDispatchPending = true;

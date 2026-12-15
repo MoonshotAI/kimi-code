@@ -20,6 +20,8 @@ export default {
   queueSteerMobile: 'Send into the running turn',
   queueDragTitle: 'Drag to reorder',
   editQueued: 'Edit (load back into the input)',
+  compactScheduled: 'Will compact context after this turn',
+  cancelScheduledCompact: 'Cancel scheduled compaction',
   queuedAttachments: 'attachment ×{n}',
   attachmentImage: 'Image',
   attachmentVideo: 'Video',

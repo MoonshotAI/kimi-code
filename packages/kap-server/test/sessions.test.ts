@@ -2933,16 +2933,18 @@ describe('server-v2 /api/v1/sessions', () => {
       .get(IAgentLifecycleService)
       .create({ agentId: MAIN_AGENT_ID });
     const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
-    const begin = vi
-      .spyOn(agent.accessor.get(IAgentFullCompactionService), 'begin')
-      .mockReturnValue(false);
+    const submitManual = vi
+      .spyOn(agent.accessor.get(IAgentFullCompactionService), 'submitManual')
+      .mockImplementation(() => {
+        throw new Error2(ErrorCodes.COMPACTION_UNABLE, 'A compaction is already running. Wait for it to finish, then retry.');
+      });
 
     try {
       const response = await postJson<null>(`/api/v1/sessions/${id}:compact`, { instruction: 'keep the plan' });
       expect(response.body.code).toBe(40910);
-      expect(begin).toHaveBeenCalledWith({ source: 'manual', instruction: 'keep the plan' });
+      expect(submitManual).toHaveBeenCalledWith({ instruction: 'keep the plan' });
     } finally {
-      begin.mockRestore();
+      submitManual.mockRestore();
     }
   });
 

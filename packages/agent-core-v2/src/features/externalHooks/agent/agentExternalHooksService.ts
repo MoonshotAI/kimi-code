@@ -95,6 +95,11 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   private readonly stopHookContinuationTurnIds = new Set<number>();
   private readonly stopHookAbortController = new AbortController();
   private stopHookQueue: Promise<void> = Promise.resolve();
+  private deferredStop?: {
+    readonly facts: StepFacts;
+    readonly stopHookContinuation: boolean;
+    readonly responseText: string | undefined;
+  };
 
   constructor(
     @IExternalHooksRunnerService private readonly runner: IExternalHooksRunnerService,
@@ -116,6 +121,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         this.stopHookAbortController.abort();
         this.stepFactsByTurn.clear();
         this.stopHookContinuationTurnIds.clear();
+        this.deferredStop = undefined;
       },
     });
     void this.sessionMetadata
@@ -289,6 +295,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private notifyTurnStarted({ turnId, origin, prompt }: CoreTurnStart): void {
+    this.deferredStop = undefined;
     if (origin.kind === 'system_trigger' && origin.name === 'stop_hook') {
       this.stopHookContinuationTurnIds.add(turnId);
     }
@@ -511,8 +518,31 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       this.fireAndForget('Interrupt', { turnId, reason: 'cancelled' });
     }
     if (result.reason !== 'completed' || facts === undefined) return;
+    if (this.loop.loop?.state?.hasPendingWork) {
+      this.deferredStop = undefined;
+      return;
+    }
+    const fullCompaction = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentFullCompactionService));
+    if (fullCompaction.busy) {
+      this.deferredStop = { facts, stopHookContinuation, responseText: lastAssistantText(this.loop.history()) };
+      void fullCompaction.settled().then(() => this.flushDeferredStop());
+      return;
+    }
     if (this.loop.snapshot().hasPendingRequests) return;
-    const responseText = lastAssistantText(this.loop.history());
+    this.deferredStop = undefined;
+    this.enqueueStop(facts, stopHookContinuation, lastAssistantText(this.loop.history()));
+  }
+
+  private flushDeferredStop(): void {
+    const deferred = this.deferredStop;
+    if (deferred === undefined) return;
+    const fullCompaction = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentFullCompactionService));
+    if (this.loop.loop?.state?.hasPendingWork || fullCompaction.busy) return;
+    this.deferredStop = undefined;
+    this.enqueueStop(deferred.facts, deferred.stopHookContinuation, deferred.responseText);
+  }
+
+  private enqueueStop(facts: StepFacts, stopHookContinuation: boolean, responseText: string | undefined): void {
     this.stopHookQueue = this.stopHookQueue
       .then(() => this.runStop(facts, stopHookContinuation, responseText))
       .catch((error: unknown) => {
