@@ -101,6 +101,7 @@ import type {
   GitStatusQuery,
   GitStatusBatchResult,
   PullRequestBatchResult,
+  UrlMetadataResult,
   PullRequestResult,
   AppWorktreeSetupRequest,
   DeleteSessionInput,
@@ -202,6 +203,7 @@ import type {
   metaResponseSchema,
   promptAbortResponseSchema,
   skillDescriptorSchema,
+  UrlMetadataResponse,
   z,
 } from '@moonshot-ai/kap-server/contract';
 import type {
@@ -2256,6 +2258,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   getUiPreferences(): Promise<AppUiPreferences> {
     return this.http.get<AppUiPreferences>('/ui-preferences', undefined, { background: true });
+  }
+
+  async getUrlMetadata(url: string): Promise<UrlMetadataResult> {
+    const data = await this.http.get<UrlMetadataResponse>(
+      '/url-metadata',
+      { url },
+      { timeoutMs: 8_000 },
+    );
+    return { url: data.url, title: data.title, siteName: data.site_name };
   }
 
   patchUiPreferences(

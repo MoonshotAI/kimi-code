@@ -41,7 +41,7 @@ import UpdateDialog from './components/UpdateDialog.vue';
 import PrPreviewModal from './components/PrPreviewModal.vue';
 import { usePrPreview } from './composables/usePrPreview';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { CliSessionImportDialog, ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
+import { CliSessionImportDialog, ConfirmDialogHost, LinkCardHost, PastedTextDialog, WorktreeManageDialogHost, mountLinkCard, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import BrowserOverlayHostConfirm from './components/browser-overlay/BrowserOverlayHostConfirm.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
@@ -1312,6 +1312,7 @@ onMounted(() => {
     copyQuoteLabel: () => t('selection.copyQuote'),
     viewPastedTextLabel: () => t('composer.viewPastedText'),
     openPastedText: openPastedTextDialog,
+    mountLinkCard,
     pastedTextStats,
     copyCommentLabel: () => t('selection.copyComment'),
     quoteBlockLabel: () => t('selection.quoteLabel'),
@@ -2951,6 +2952,7 @@ function openPr(url: string): void {
     <CliSessionImportDialog :on-track="onCliSessionImportTrack" />
     <WorktreeManageDialogHost />
     <PastedTextDialog />
+    <LinkCardHost />
 
     <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
          desktop sidebar) -->

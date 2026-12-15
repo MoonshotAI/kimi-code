@@ -77,5 +77,12 @@ export default {
   pastedTextDiscardTitle: 'Discard changes?',
   pastedTextDiscardMessage: 'Your edits to this pasted text will be lost.',
   pastedTextDiscard: 'Discard',
-
+  linkEditTitle: 'Edit link',
+  linkTextLabel: 'Text:',
+  linkUrlLabel: 'URL:',
+  linkEditTextField: 'Text',
+  linkEditUrlField: 'URL',
+  linkEditInvalidUrl: 'Enter a valid http(s) URL',
+  linkEditSave: 'Save',
+  linkRemove: 'Remove link',
 } as const;
