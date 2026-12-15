@@ -84,7 +84,7 @@
     {"id": "bulk", "name": "批量管理会话", "stage": "return", "features": ["66"]},
     {"id": "links", "name": "会话链接", "stage": "return", "features": ["67", "126"]},
     {"id": "export", "name": "导出会话", "stage": "return", "features": ["64", "T39"]},
-    {"id": "two-clients", "name": "多端同开一个会话", "stage": "return", "features": ["120"]},
+    {"id": "two-clients", "name": "多端同开一个会话", "stage": "return", "features": ["120", "131"]},
     {"id": "remote", "name": "从别的设备继续", "stage": "return", "features": ["80", "81", "T45", "C04"]},
     {"id": "switch-model", "name": "切换模型", "stage": "extend", "features": ["07", "T08", "A10", "C17"]},
     {"id": "thinking", "name": "思考强度", "stage": "extend", "features": ["08", "T10", "A11", "G28"]},
