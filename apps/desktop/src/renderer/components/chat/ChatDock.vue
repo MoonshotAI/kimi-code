@@ -19,7 +19,7 @@ import { SubagentGrid } from '@moonshot-ai/app-components';
 import { TodoCard } from '@moonshot-ai/app-components';
 import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
-import { Icon, IconButton, installImeCompositionLatch, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
@@ -402,7 +402,6 @@ function onDockResize(): void {
 }
 
 onMounted(() => {
-  installImeCompositionLatch();
   document.fonts?.ready.then(resetPillCollapse);
   if (typeof ResizeObserver !== 'function' || !dockRef.value) return;
   dockResizeObserver = new ResizeObserver(onDockResize);

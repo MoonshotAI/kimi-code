@@ -38,7 +38,7 @@ import {
   createKimiDefaultHeaders,
   KIMI_CODE_PROVIDER_NAME,
   type KimiHostIdentity,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { createAsyncApiDocument } from './protocol/asyncapi';
@@ -47,7 +47,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { installErrorHandler } from './error-handler';
 import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
-import { transformOpenApiDocument } from './openapi/transforms';
+import { transformAsyncApiDocument, transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
 import { resolveRequestId } from './request-id';
 import { registerApiV1Routes } from './routes/registerApiV1Routes';
@@ -705,7 +705,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     app.get('/asyncapi.json', async (_req, reply) => {
       return reply
         .type('application/json')
-        .send(createAsyncApiDocument({ version: serverVersion, serverHost: host }));
+        .send(transformAsyncApiDocument(createAsyncApiDocument({ version: serverVersion, serverHost: host })));
     });
 
     app.get('/openapi.json', async (_req, reply) => {

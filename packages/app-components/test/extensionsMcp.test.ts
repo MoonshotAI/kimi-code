@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { computed, createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
@@ -18,11 +18,19 @@ const fakes = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+  return {
+    ...actual,
+    useWorkspaceViews: () => ({ workspacesView: computed(() => fakes.workspaces) }),
+  };
+});
+
 vi.mock('@moonshot-ai/app-client/stores', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/stores')>();
   return {
     ...actual,
-    workspacesStore: () => ({ workspacesView: fakes.workspaces }),
+    workspacesStore: () => ({ fsHome: null }),
     hostsStore: () => ({ hosts: [], unavailable: () => false }),
   };
 });

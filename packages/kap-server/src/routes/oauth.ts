@@ -6,7 +6,7 @@ import {
 import {
   isBusinessMembershipRevokedCode,
   KIMI_CODE_PROVIDER_NAME,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   inspectRemoteControlLock,
   type RemoteControlDeviceClient,

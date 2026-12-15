@@ -60,6 +60,10 @@ import { EventBusService } from '#/app/event/eventBusService';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { BashParserService } from '#/app/bashParser/bashParserService';
 import { IConfigService } from '#/app/config/config';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+import { stubConfigService } from '../../app/config/stubs';
+import { Event } from '#/_base/event';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
@@ -120,7 +124,13 @@ function stubMainAgentScope(ix: TestInstantiationService): void {
   ix.stub(IAgentScopeContext, agentScope);
   mainAgentContext = agentScope.agentContext;
   const bus = ix.get(IEventBus) as ISessionEventBus;
-  if (typeof bus.activateAgent === 'function') bus.activateAgent(agentScope.agentContext);
+  if (typeof bus.activateAgent === 'function') {
+    bus.activateAgent(agentScope.agentContext);
+    ix.set(ISessionEventBus, bus);
+  }
+  ix.set(ISessionPermissionModeCoordinator, new SyncDescriptor(SessionPermissionModeCoordinator));
+  ix.set(IBashParserService, new SyncDescriptor(BashParserService));
+  ix.set(IConfigService, { ...stubConfigService(), onDidChangeConfiguration: Event.None });
 }
 
 function registerTowerToolServices(target: TestInstantiationService): void {

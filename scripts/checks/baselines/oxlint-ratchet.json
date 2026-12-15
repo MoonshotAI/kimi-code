@@ -43,7 +43,7 @@
     "packages/agent-core-v2/src/human/utils/watch.ts": 1,
     "packages/app-core/src/lib/log.ts": 3,
     "packages/core/src/store/append-log.ts": 2,
-    "packages/oauth/src/custom-registry.ts": 1,
+    "packages/account/src/custom-registry.ts": 1,
     "packages/telemetry/src/client.ts": 1
   },
   "eslint/no-empty": {
@@ -80,7 +80,7 @@
     "packages/app-client/test/panel-tabs.test.ts": 6,
     "packages/app-core/test/daemon-client.test.ts": 1,
     "packages/klient/test/e2e/invalid-input-matrix.test.ts": 2,
-    "packages/oauth/test/custom-registry.test.ts": 1
+    "packages/account/test/custom-registry.test.ts": 1
   },
   "eslint/no-unused-vars": {
     "apps/desktop/src/main/app/lifecycle.ts": 1,
@@ -172,7 +172,7 @@
     "packages/kap-server/test/sessions.test.ts": 3,
     "packages/klient/test/contract-parity.ts": 1,
     "packages/migration-legacy/test/marker.test.ts": 1,
-    "packages/oauth/test/open-platform.test.ts": 1,
+    "packages/account/test/open-platform.test.ts": 1,
     "packages/product/test/session-rating.test.ts": 1,
     "packages/product/test/survey-turns.test.ts": 1,
     "packages/remote-control/test/remote-control.test.ts": 1
@@ -1053,7 +1053,6 @@
     "apps/kimi-code/test/tui/components/messages/tool-call.test.ts": 1,
     "apps/kimi-code/test/tui/components/messages/transcript-container.test.ts": 1,
     "apps/kimi-code/test/tui/constant/tips.test.ts": 2,
-    "apps/kimi-code/test/tui/controllers/cache-hint-controller.test.ts": 6,
     "apps/kimi-code/test/tui/controllers/notify.test.ts": 2,
     "apps/kimi-code/test/tui/fullscreen-layout.test.ts": 1,
     "apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts": 25,

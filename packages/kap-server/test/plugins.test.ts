@@ -10,7 +10,7 @@ import {
   KimiOAuthToolkit,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { removeDirectory, zipArchive } from '@moonshot-ai/testkit/fixtures';
 import {
   serviceError,

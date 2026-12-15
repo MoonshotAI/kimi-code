@@ -4,10 +4,16 @@ import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppMcpEntry, AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { mcpEntryKey, useMcpEntries, usePlugins, useSkills, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import {
+  mcpEntryKey,
+  useMcpEntries,
+  usePlugins,
+  useSkills,
+  useWorkspaceViews,
+  type PluginViewModel,
+} from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded, toast } from '@moonshot-ai/app-client/client';
 import { track } from '@moonshot-ai/app-client/contracts';
-import { workspacesStore } from '@moonshot-ai/app-client/stores';
 import ExtensionAddMenu from './ExtensionAddMenu.vue';
 import ExtensionListState from './ExtensionListState.vue';
 import ExtensionSearchField, { type ExtensionSearchSuggestion } from './ExtensionSearchField.vue';
@@ -103,9 +109,9 @@ onBeforeUnmount(() => {
 
 const skills = useSkills({ locale });
 const mcp = useMcpEntries();
+const { workspacesView } = useWorkspaceViews();
 const localProjects = computed(() =>
-  workspacesStore()
-    .workspacesView
+  workspacesView.value
     .filter((workspace) => workspace.hostId === undefined)
     .map((workspace) => ({ id: workspace.id, name: workspace.name })),
 );
@@ -429,10 +435,8 @@ async function onSkillToggle(entry: AppSkillEntry, enabled: boolean): Promise<vo
   });
 }
 
-async function onSkillDelete(entry: AppSkillEntry): Promise<void> {
-  const ok = await skills.remove(entry);
+function showDeleteResultToast(ok: boolean, errorMessage?: string): void {
   if (ok) {
-    trackSkillManageAction(entry.scope, 'delete');
     toast({
       layout: 'bar',
       mode: 'replace',
@@ -446,9 +450,15 @@ async function onSkillDelete(entry: AppSkillEntry): Promise<void> {
     mode: 'replace',
     variant: 'danger',
     title: t('extensions.deleteFailed'),
-    message: entry.path !== undefined ? skills.rowErrors[entry.path] : undefined,
+    message: errorMessage,
     duration: 5_000,
   });
+}
+
+async function onSkillDelete(entry: AppSkillEntry): Promise<void> {
+  const ok = await skills.remove(entry);
+  if (ok) trackSkillManageAction(entry.scope, 'delete');
+  showDeleteResultToast(ok, entry.path !== undefined ? skills.rowErrors[entry.path] : undefined);
 }
 
 function openEditMcp(entry: AppMcpEntry): void {
@@ -479,22 +489,8 @@ async function onMcpDelete(entry: AppMcpEntry): Promise<void> {
       editingMcpEntry.value = null;
     }
     trackMcpManageAction(entry.scope, 'delete');
-    toast({
-      layout: 'bar',
-      mode: 'replace',
-      variant: 'success',
-      title: t('extensions.deleteSucceeded'),
-      duration: 3_000,
-    });
-    return;
   }
-  toast({
-    mode: 'replace',
-    variant: 'danger',
-    title: t('extensions.deleteFailed'),
-    message: mcp.rowErrors[mcpEntryKey(entry)],
-    duration: 5_000,
-  });
+  showDeleteResultToast(ok, mcp.rowErrors[mcpEntryKey(entry)]);
 }
 
 async function onMcpSaved(mode: 'create' | 'update'): Promise<void> {

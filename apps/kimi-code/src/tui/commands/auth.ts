@@ -9,7 +9,7 @@ import {
   type ManagedKimiCodeModelInfo,
   type ManagedKimiConfigShape,
   type OpenPlatformDefinition,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { ChoiceOption } from '../components/dialogs/choice-picker';

@@ -135,7 +135,8 @@ import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
-import { createWireMetadataRecord, type WireRecord } from '#/wire/record';
+import { ScopedAppendLogStore } from '../scopedAppendLogStore';
+import { AGENT_WIRE_RECORD_KEY, createWireMetadataRecord, type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import type { ToolCall } from '#human/message';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
@@ -179,49 +180,16 @@ const pluginServiceStub = {
   hasLoadedSnapshot: () => true,
 } as unknown as IPluginService;
 
-function recordingAppendLog(initial: readonly WireRecord[] = []): {
-  readonly appended: WireRecord[];
-  readonly store: IAppendLogStore;
-  rewritten?: readonly WireRecord[];
-} {
-  const records = [...initial];
-  const appended: WireRecord[] = [];
-  const state: { rewritten?: readonly WireRecord[] } = {};
-  const store: IAppendLogStore = {
-    _serviceBrand: undefined,
-    onDidWrite: Event.None as IAppendLogStore['onDidWrite'],
-    append: <R>(_scope: string, _key: string, record: R) => {
-      const persisted = record as unknown as WireRecord;
-      records.push(persisted);
-      appended.push(persisted);
-    },
-    read: async function* <R>(): AsyncIterable<R> {
-      for (const record of records) {
-        yield record as R;
-      }
-    },
-    rewrite: <R>(_scope: string, _key: string, next: readonly R[]) => {
-      const persisted = next as readonly WireRecord[];
-      state.rewritten = persisted;
-      records.splice(0, records.length, ...persisted);
-      return Promise.resolve();
-    },
-    flush: () => Promise.resolve(),
-    flushLog: () => Promise.resolve(),
-    close: () => Promise.resolve(),
-    acquire: () => ({ dispose: () => {} }),
-    drainRetirements: () => Promise.resolve(),
-    externallyModified: () => false,
-    bindWriteGuard: () => ({ dispose: () => undefined }),
-  };
-  return {
-    appended,
-    get rewritten() {
-      return state.rewritten;
-    },
-    store,
-  };
+function recordingAppendLog(initial: readonly WireRecord[] = []) {
+  const store = new ScopedAppendLogStore();
+  if (initial.length > 0) {
+    const agentId = initial.find((record) => record['agentId'] !== undefined)?.['agentId'] ?? 'main';
+    if (typeof agentId !== 'string') throw new Error('Expected a string agent id for the test journal');
+    store.seed(`sessions/ws_test/sess_test/agents/${agentId}`, AGENT_WIRE_RECORD_KEY, initial);
+  }
+  return { store, appended: store.appended };
 }
+
 function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentEnvironmentService, AgentEnvironmentService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
   add(IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
@@ -665,6 +633,7 @@ describe('AgentLifecycleService', () => {
         },
       },
     );
+    ix.set(IKosongConfigService, { _serviceBrand: undefined, ready: Promise.resolve() });
     ix.stub(ISessionLockService, new InMemorySessionLockService());
     ix.set(IAgentLifecycleService, new SyncDescriptor(AgentLifecycleService));
   });

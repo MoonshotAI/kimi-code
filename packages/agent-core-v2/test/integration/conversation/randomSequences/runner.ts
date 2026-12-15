@@ -31,7 +31,7 @@ import type { RecordedEventEntry } from '../../../snapshot/events';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { compactionSummaryPrefix, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
+import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -49,6 +49,7 @@ import type { WireRecord } from '#/wire/record';
 import { flattenChain } from '#/wire/tree/fork';
 
 import { breakpointFindings } from './anthropicBreakpoints';
+import { capturedTools, type CompactedTools } from './compactedTools';
 import { LIFECYCLE_HOOKS, TurnLedger, type LifecycleHook } from './lifecycle';
 import {
   KNOWN_BUGS,
@@ -545,6 +546,7 @@ export class Conversation {
   readonly log: string[] = [];
   readonly steps: string[] = [];
   readonly executed: unknown[] = [];
+  readonly compactedTools = new Map<number, CompactedTools>();
   private readonly answers: ApprovalAnswer[] = [];
   private readonly lanes = new Map<number, Lane>();
   private readonly keptReminders = new Set<string>();
@@ -634,10 +636,21 @@ export class Conversation {
     return this.model.requests(`turn ${String(turn)}`).filter((request) => request.index >= since);
   }
 
+  private requestTurn(facts: RequestFacts): number | undefined {
+    const marked = turnOfRequest(facts);
+    if (!isTurnRequest(facts) || !this.compactedTools.size) return marked;
+    const last = this.model.requests().at(-1);
+    const capture = last && this.compactedTools.get(last.index);
+    if (!capture) return marked;
+    const turn = Number(/^turn (\d+)$/.exec(capture.lane)?.[1]);
+    if ((this.lanes.get(turn)?.pending ?? 0) === 0 || (marked !== undefined && marked >= turn)) return marked;
+    return turn;
+  }
+
   laneOf(turn: number): Lane {
     let lane = this.lanes.get(turn);
     if (lane === undefined) {
-      lane = this.model.route(`turn ${String(turn)}`, (facts) => turnOfRequest(facts) === turn);
+      lane = this.model.route(`turn ${String(turn)}`, (facts) => this.requestTurn(facts) === turn);
       lane.unscripted({ reply: say(`Turn ${String(turn)} needs nothing more.`) });
       this.lanes.set(turn, lane);
     }
@@ -1041,19 +1054,21 @@ export class Conversation {
   }
 
   private summaryPrefix(): readonly ContextMessage[] {
-    return compactionSummaryPrefix(this.loop().history());
+    return planCompactionCut(this.loop().history()).summaryPrefix;
   }
 
   private observeAutomaticCompaction(): void {
     this.agent.get(IAgentFullCompactionService).hooks.onWillCompact.register('sequence-cache-cutoff', async (task, next) => {
       if (task.trigger === 'auto') {
         const baseline = this.lastMainRequest(this.loop().getModel());
-        const kept = baseline === undefined ? undefined : this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
-        if (baseline !== undefined && kept !== undefined) {
+        if (baseline !== undefined) {
+          const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
+          const capture = capturedTools(this.loop().history(), baseline.lane);
           const first = this.model.requests().length;
           void task.promise.then(() => {
             const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
-            if (entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
+            if (entry && capture) this.compactedTools.set(entry.request, capture);
+            if (kept !== undefined && entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
               this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
               this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
             }
@@ -1066,25 +1081,31 @@ export class Conversation {
 
   private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: string } | undefined {
     const last = prefix.at(-1);
-    if (last === undefined) return undefined;
+    if (last?.role !== 'assistant' && last?.role !== 'tool') return undefined;
     const messages = baseline.view.messages;
-    let index: number;
-    if (last.role === 'assistant') {
-      const text = last.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-      const callIds = new Set(last.toolCalls.map((call) => call.id));
-      index = messages.findLastIndex((message) =>
-        message.role === 'assistant' &&
-        ((callIds.size > 0 && message.calls.some((call) => callIds.has(call.id))) ||
-          (callIds.size === 0 && text.length > 0 && message.text === text)),
-      );
-    } else if (last.role === 'tool') {
-      index = messages.findLastIndex((message) => message.role === 'tool' && message.callId === last.toolCallId);
+    const replies = prefix.filter((message) => message.role === 'assistant');
+    const anchor = replies.at(-1);
+    const sent = messages.filter((message) => message.role === 'assistant')[replies.length - 1];
+    if (anchor === undefined || sent === undefined) return undefined;
+    let position = messages.indexOf(sent) + 1;
+    if (anchor.toolCalls.length === 0) {
+      const text = anchor.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+      if (text === '' || sent.text !== text || sent.calls.length !== 0) return undefined;
     } else {
-      return undefined;
+      const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
+      if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) return undefined;
+      if (last.role === 'tool') {
+        while (ids.size > 0) {
+          const result = messages[position++];
+          if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
+        }
+      }
     }
-    const position = index + 1;
     const omitted = messages[position];
-    if (index < 0 || omitted === undefined) return undefined;
+    if (omitted === undefined) return undefined;
+    if (omitted.role === 'tool' && omitted.callId && anchor.toolCalls.some(call => (call.rawId ?? call.id) === omitted.callId)) {
+      return { position, kept: omitted.callId };
+    }
     for (const part of omitted.parts) {
       if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
         return { position, kept: part.text };

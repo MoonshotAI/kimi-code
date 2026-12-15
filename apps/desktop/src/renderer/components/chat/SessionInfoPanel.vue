@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
 import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { sessionWorktreeDisplay, type CompactPhase } from '@moonshot-ai/app-components/support';
-import { useSessionInfo, type PanelTab } from '@moonshot-ai/app-client/composables';
+import { useSessionInfo, useWorkspaceViews, type PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
@@ -86,12 +86,13 @@ watch(
 
 const session = computed(() => sessionsStore().sessions.find(item => item.id === props.sessionId));
 const worktree = computed(() => sessionWorktreeDisplay(session.value));
+const { mergedWorkspaces } = useWorkspaceViews();
 const projectName = computed(() => {
   const current = session.value;
   if (current === undefined || worktree.value === null) return null;
   const workspaces = workspacesStore();
   const id = workspaces.workspaceIdForSession(current);
-  return workspaces.mergedWorkspaces.find((item) => item.id === id)?.name ?? null;
+  return mergedWorkspaces.value.find((item) => item.id === id)?.name ?? null;
 });
 const primaryStatus = computed(() => rows.value.find(row => row.primary)?.state.status);
 const primaryMissing = computed(() => worktree.value?.missing === true || primaryStatus.value === 'missing');

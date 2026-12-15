@@ -3607,6 +3607,15 @@
           "finish_reason": {
             "type": "string"
           },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
           "timing": {
             "additionalProperties": false,
             "properties": {

@@ -211,6 +211,8 @@ let journal: WireRecord[];
 beforeEach(() => {
   disposables = new DisposableStore();
   ix = disposables.add(new TestInstantiationService());
+  ix.set(ILogService, noopLogger);
+  ix.set(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' }));
   ix.set(IEventBus, new SyncDescriptor(EventBusService));
   ix.set(IAgentBlobService, noopBlob);
   bus = ix.get(IEventBus);

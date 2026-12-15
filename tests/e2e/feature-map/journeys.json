@@ -145,11 +145,15 @@
         },
         {
           "dimension": "windows-text",
-          "gap": "带 BOM、CRLF 换行的文件没有场景：Write 覆盖时该不该保留原来的换行还没有产品结论（tests/e2e/scenarios/files/README.md）"
+          "scenarios": [
+            "files/edit-keeps-bom-and-crlf-after-restart.spec.ts"
+          ]
         },
         {
           "dimension": "bad-config",
-          "gap": "坏权限配置的告警和继续对话由 config/invalid-config-sections-are-shown.spec.ts 覆盖，合法权限规则有专用场景。缺在坏权限配置下实际读改文件并核对权限处理的组合。"
+          "scenarios": [
+            "config/invalid-permission-reload-keeps-deny-until-restart.spec.ts"
+          ]
         }
       ]
     },
@@ -216,7 +220,9 @@
         },
         {
           "dimension": "windows-text",
-          "gap": "重启续聊的金路径用普通 LF 文本，尚无用 Windows 文本边界数据恢复历史并续聊的专用验证。"
+          "scenarios": [
+            "files/edit-keeps-bom-and-crlf-after-restart.spec.ts"
+          ]
         },
         {
           "dimension": "bad-config",
@@ -394,6 +400,8 @@
           "dimension": "restart",
           "scenarios": [
             "model/custom-provider-answers-until-deleted.spec.ts",
+            "model/custom-headers-follow-the-selected-provider.spec.ts",
+            "model/edited-provider-keeps-then-replaces-its-key.spec.ts",
             "model/subagents-use-the-model-picked-for-them.spec.ts"
           ]
         },
