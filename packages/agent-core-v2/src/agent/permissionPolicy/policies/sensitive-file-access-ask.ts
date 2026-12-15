@@ -64,6 +64,33 @@ const SCRIPT_FILE_OPTIONS: ReadonlySet<string> = new Set([
   '--files',
 ]);
 
+const SHORT_SCRIPT_FILE_COMMANDS: ReadonlySet<string> = new Set([
+  'grep',
+  'egrep',
+  'fgrep',
+  'rg',
+  'sed',
+  'awk',
+  'gawk',
+  'jq',
+]);
+
+const ANSI_C_ESCAPES: Readonly<Record<string, string>> = {
+  a: '\x07',
+  b: '\b',
+  e: '\x1b',
+  E: '\x1b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+  '\\': '\\',
+  "'": "'",
+  '"': '"',
+  '?': '?',
+};
+
 const FILE_REDIRECT_OPERATORS: ReadonlySet<string> = new Set([
   '<',
   '>',
@@ -93,7 +120,8 @@ export class SensitiveFileAccessAskPermissionPolicyService implements Permission
     const command = (context.args as { readonly command?: unknown }).command;
     if (typeof command !== 'string' || command.length === 0) return undefined;
     const parsed = this.bashParser.parse(command, PARSE_OPTIONS);
-    if (!parsed.ok || parsed.hasError) return undefined;
+    if (!parsed.ok) return { kind: 'ask', reviewable: 'always', reason: { unanalyzable_command: true } };
+    if (parsed.hasError) return undefined;
     return hasSensitiveBashPath(parsed.root) ? { kind: 'ask', reviewable: 'always' } : undefined;
   }
 }
@@ -130,21 +158,17 @@ function hasSensitiveCommand(node: BashSyntaxNode): boolean {
   if (nameIndex < 0) return false;
   const nameNode = node.children[nameIndex]!;
   const nameWord = nameNode.children.length === 1 ? nameNode.children[0] : undefined;
-  const rawName = nameWord === undefined ? undefined : literalOperand(nameWord);
-  if (rawName === undefined || rawName.length === 0) return false;
-  const name = normalizeBashCommandName(rawName);
-  if (NON_FILE_OPERAND_COMMANDS.has(name)) return false;
   const args = node.children
     .slice(nameIndex + 1)
     .filter((child) => child.isNamed && !SKIPPED_COMMAND_CHILDREN.has(child.type));
+  const rawName = nameWord === undefined ? undefined : literalOperand(nameWord);
+  if (rawName === undefined || rawName.length === 0) {
+    return args.some((arg) => isSensitiveOperand(arg));
+  }
+  const name = normalizeBashCommandName(rawName);
+  if (NON_FILE_OPERAND_COMMANDS.has(name)) return false;
   if (name === 'find') {
-    for (const arg of args) {
-      if (arg.text.startsWith('-') || arg.text === '!' || arg.text === '(' || arg.text === ')') {
-        break;
-      }
-      if (isSensitiveOperand(arg)) return true;
-    }
-    return false;
+    return hasSensitiveFindPath(args);
   }
   if (!PATTERN_FIRST_COMMANDS.has(name)) {
     return args.some((arg) => isSensitiveOperand(arg, name === 'dd'));
@@ -167,13 +191,21 @@ function hasSensitiveCommand(node: BashSyntaxNode): boolean {
       if ((literal.startsWith('--file=') || literal.startsWith('--from-file=')) && isSensitiveOperand(arg)) {
         return true;
       }
+      const attachedScript = !literal.startsWith('--') && SHORT_SCRIPT_FILE_COMMANDS.has(name)
+        ? /^-[a-zA-Z]*f(.+)$/.exec(literal)
+        : null;
+      if (attachedScript !== null) {
+        if (isSensitiveFile(attachedScript[1]!)) return true;
+        patternProvided = true;
+        continue;
+      }
       if (PATTERN_VALUE_OPTIONS.has(literal)) {
         skipNext = true;
         if (literal !== '-g' && literal !== '--glob' && literal !== '--iglob') {
           patternProvided = true;
         }
       } else if (
-        SCRIPT_FILE_OPTIONS.has(literal) ||
+        (SCRIPT_FILE_OPTIONS.has(literal) && (literal === '--files' || SHORT_SCRIPT_FILE_COMMANDS.has(name))) ||
         literal.startsWith('--regexp=') ||
         literal.startsWith('--expression=') ||
         (name !== 'fd' && name !== 'fdfind' && /^-[a-zA-Z]*e/.test(literal))
@@ -188,6 +220,33 @@ function hasSensitiveCommand(node: BashSyntaxNode): boolean {
     if (!patternProvided && !positionalSeen) {
       positionalSeen = true;
       continue;
+    }
+    if (isSensitiveOperand(arg)) return true;
+  }
+  return false;
+}
+
+function hasSensitiveFindPath(args: readonly BashSyntaxNode[]): boolean {
+  let index = 0;
+  while (index < args.length) {
+    const literal = literalOperand(args[index]!);
+    if (literal === '-H' || literal === '-L' || literal === '-P' || (literal !== undefined && /^-O\d*$/.test(literal))) {
+      index += 1;
+      continue;
+    }
+    if (literal === '-D') {
+      index += 2;
+      continue;
+    }
+    if (literal !== undefined && literal.startsWith('-D') && literal.length > 2) {
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  for (const arg of args.slice(index)) {
+    if (arg.text.startsWith('-') || arg.text === '!' || arg.text === '(' || arg.text === ')') {
+      break;
     }
     if (isSensitiveOperand(arg)) return true;
   }
@@ -228,6 +287,9 @@ function literalOperand(node: BashSyntaxNode): string | undefined {
     }
     return text;
   }
+  if (node.type === 'ansi_c_string') {
+    return decodeAnsiCString(node.text);
+  }
   if (node.type === 'concatenation') {
     let text = '';
     for (const child of node.children) {
@@ -238,4 +300,47 @@ function literalOperand(node: BashSyntaxNode): string | undefined {
     return text;
   }
   return undefined;
+}
+
+function decodeAnsiCString(raw: string): string | undefined {
+  if (raw.length < 3 || !raw.startsWith("$'") || !raw.endsWith("'")) return undefined;
+  const body = raw.slice(2, -1);
+  let text = '';
+  for (let i = 0; i < body.length; i += 1) {
+    const char = body[i]!;
+    if (char !== '\\') {
+      text += char;
+      continue;
+    }
+    i += 1;
+    if (i >= body.length) return undefined;
+    const escaped = body[i]!;
+    if (escaped === '\n') continue;
+    if (escaped === 'c') return undefined;
+    const named = ANSI_C_ESCAPES[escaped];
+    if (named !== undefined) {
+      text += named;
+      continue;
+    }
+    const rest = body.slice(i + 1);
+    const hexLength = escaped === 'x' ? 2 : escaped === 'u' ? 4 : escaped === 'U' ? 8 : 0;
+    if (hexLength > 0) {
+      const hex = new RegExp(`^[0-9a-fA-F]{1,${hexLength}}`).exec(rest);
+      if (hex !== null) {
+        const codePoint = parseInt(hex[0], 16);
+        if (codePoint > 0x10ffff) return undefined;
+        text += String.fromCodePoint(codePoint);
+        i += hex[0].length;
+      }
+      continue;
+    }
+    if (escaped === '0') {
+      const octal = /^[0-7]{0,3}/.exec(rest)!;
+      text += String.fromCharCode(parseInt(octal[0], 8));
+      i += octal[0].length;
+      continue;
+    }
+    text += `\\${escaped}`;
+  }
+  return text;
 }

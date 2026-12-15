@@ -828,6 +828,19 @@ describe('AgentPermissionPolicyService chain', () => {
     'FOO=$(cat .env) echo ok',
     'FOO=bar cat .env',
     'cat .env &',
+    'grep -f.env input.txt',
+    'grep -nf.env input.txt',
+    'sed -f.env input.txt',
+    'awk -f.env input.txt',
+    "cat $'.env'",
+    "cat $'.\\x65nv'",
+    "cat $'~/.ssh/id_rsa'",
+    'find -H .env -type f',
+    'find -L -P .env -type f',
+    'find -O2 .env -type f',
+    'find -D search .env -type f',
+    'reader=cat; "$reader" .env',
+    'reader=cat; $reader ~/.ssh/id_rsa',
   ])('asks for literal sensitive Bash path `%s` in yolo mode', async (command) => {
     mode = 'yolo';
 
@@ -877,6 +890,7 @@ describe('AgentPermissionPolicyService chain', () => {
     "sed -i 's/\\.env/x/' README.md",
     "awk '/\\.env/ {print}' README.md",
     "jq '.env' config.json",
+    'fd -f .env src/',
     'find . -name .env',
     'find . -name .env -print',
     'cat <<< ".env"',
@@ -900,6 +914,19 @@ describe('AgentPermissionPolicyService chain', () => {
     })).resolves.toMatchObject({
       policyName: 'yolo-mode-approve',
       result: { kind: 'approve' },
+    });
+  });
+
+  it('asks when the Bash parser budget is exhausted before scanning the whole command in yolo mode', async () => {
+    mode = 'yolo';
+    const command = `${':; '.repeat(6000)}cat .env`;
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command },
+    })).resolves.toMatchObject({
+      policyName: 'sensitive-file-access-ask',
+      result: { kind: 'ask' },
     });
   });
 

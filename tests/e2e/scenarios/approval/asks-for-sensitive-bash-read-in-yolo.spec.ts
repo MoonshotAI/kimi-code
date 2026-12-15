@@ -21,11 +21,11 @@ scenario(
     await product.waitIdle();
 
     const afterReject = model.requests('main');
-    expect(afterReject).toHaveLength(4);
-    expect(afterReject[3]?.texts('tool').join('\n')).toContain(
+    expect(afterReject, '拒绝后普通文件读取与敏感命令拒绝各回传一次结果').toHaveLength(4);
+    expect(afterReject[3]?.texts('tool').join('\n'), '模型知道读取 .env 的命令被用户拒绝').toContain(
       'was not run because the user rejected the approval request.',
     );
-    expect(afterReject.flatMap((request) => request.texts('tool')).join('\n')).not.toContain(
+    expect(afterReject.flatMap((request) => request.texts('tool')).join('\n'), '拒绝后 .env 内容没有进入模型上下文').not.toContain(
       'DUMMY_TOKEN=placeholder',
     );
     await product.expectTool({ name: 'Bash', target: 'cat .env', status: 'rejected' });
@@ -38,8 +38,8 @@ scenario(
     await product.waitIdle();
 
     const afterApprove = model.requests('main');
-    expect(afterApprove).toHaveLength(6);
-    expect(afterApprove[5]?.texts('tool').join('\n')).toContain('DUMMY_TOKEN=placeholder');
+    expect(afterApprove, '批准后敏感文件读取结果回传一次').toHaveLength(6);
+    expect(afterApprove[5]?.texts('tool').join('\n'), '批准后模型收到 .env 首行内容').toContain('DUMMY_TOKEN=placeholder');
     await product.expectTool({
       name: 'Bash',
       target: 'head -n 1 .env',
