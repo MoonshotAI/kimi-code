@@ -1676,6 +1676,79 @@ describe('AgentMediaResolverService image upload', () => {
     expect(upload2).not.toHaveBeenCalled();
   });
 
+  it('reports file_uploaded with basename hash and provider file id only on actual uploads', async () => {
+    const track2 = vi.fn();
+    const mockTelemetry = { track2 } as unknown as ITelemetryService;
+    const files = new Map([
+      ['f_img', { name: 'shots\\login screen.png', bytes: PNG_BYTES }],
+      ['f_vid', { name: 'videos/demo.mp4', bytes: VIDEO_BYTES }],
+      ['f_fail', { name: 'fail.png', bytes: PNG_BYTES }],
+    ]);
+    const blobs = blobStore();
+    const res = new AgentMediaResolverService(
+      fileService(files),
+      blobs,
+      mockTelemetry,
+      new AgentStateService(),
+      stubMediaStore(),
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+      new AgentBlobServiceImpl(blobs, stubScopeContext),
+      stubImageLimits(),
+      stubSessionContext,
+    );
+    const req = requester({
+      uploadImage: vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-1')),
+      uploadVideo: vi.fn(async (): Promise<VideoURLPart> => msPart('vid-1')),
+    });
+    const messages = [
+      imageMessage(buildDaemonFileUrl('f_img')),
+      videoMessage(buildDaemonFileUrl('f_vid')),
+    ];
+
+    await resolveMedia(res, messages, req);
+    await resolveMedia(res, messages, req);
+
+    const sha256 = (name: string) => createHash('sha256').update(name).digest('hex');
+    const uploads = track2.mock.calls.filter(([event]) => event === 'file_uploaded');
+    expect(uploads).toEqual([
+      [
+        'file_uploaded',
+        {
+          file_id: 'img-1',
+          file_name_hash: sha256('login screen.png'),
+          media_kind: 'image',
+          mime_type: 'image/png',
+          size_bytes: PNG_BYTES.length,
+        },
+      ],
+      [
+        'file_uploaded',
+        {
+          file_id: 'vid-1',
+          file_name_hash: sha256('demo.mp4'),
+          media_kind: 'video',
+          mime_type: 'video/mp4',
+          size_bytes: VIDEO_BYTES.length,
+        },
+      ],
+    ]);
+    expect(JSON.stringify(uploads)).not.toContain('shots');
+    expect(JSON.stringify(uploads)).not.toContain('videos');
+
+    await resolveMedia(
+      res,
+      [imageMessage(buildDaemonFileUrl('f_fail'))],
+      requester({
+        uploadImage: vi.fn(async (): Promise<ImageURLPart> => {
+          throw new Error('files endpoint unavailable');
+        }),
+      }),
+    );
+    expect(track2.mock.calls.filter(([event]) => event === 'file_uploaded')).toHaveLength(2);
+  });
+
   it('falls back to the inline base64 part when the upload fails for a non-auth reason', async () => {
     const upload = vi.fn(async (): Promise<ImageURLPart> => {
       throw new Error('files endpoint unavailable');
@@ -2760,6 +2833,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
       readonly blobs?: IBlobStore;
       readonly states?: AgentStateService;
       readonly sessionScope?: string;
+      readonly telemetry?: ITelemetryService;
     } = {},
   ): AgentMediaResolverService {
     const blobs = options.blobs ?? blobStore();
@@ -2771,7 +2845,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     return new AgentMediaResolverService(
       fileService(new Map()),
       blobs,
-      tracking,
+      options.telemetry ?? tracking,
       options.states ?? new AgentStateService(),
       store,
       stubDispatcher,
@@ -3280,6 +3354,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     const store = sessionStore();
     const readUrl = await store.put({ bytes: webp, mimeType: 'image/webp', filename: 'banner.webp' });
     const uploadedFiles: Array<{ readonly filename?: string; readonly mimeType: string }> = [];
+    const track2 = vi.fn();
     const uploadImage = vi.fn(
       async (input: { readonly filename?: string; readonly mimeType: string }): Promise<ImageURLPart> => {
         uploadedFiles.push({ filename: input.filename, mimeType: input.mimeType });
@@ -3288,12 +3363,24 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     );
 
     await resolveMedia(
-      fittingResolver(store, [], { maxEdgePx: 200 }),
+      fittingResolver(store, [], {
+        maxEdgePx: 200,
+        telemetry: { track2 } as unknown as ITelemetryService,
+      }),
       [toolImage(readUrl)],
       requester({ uploadImage }),
     );
 
     expect(uploadedFiles).toEqual([{ filename: 'banner.png', mimeType: 'image/png' }]);
+    expect(track2).toHaveBeenCalledWith(
+      'file_uploaded',
+      expect.objectContaining({
+        file_id: 'prov-webp',
+        file_name_hash: createHash('sha256').update('banner.webp').digest('hex'),
+        media_kind: 'image',
+        mime_type: 'image/png',
+      }),
+    );
   });
 
   it('aborts underlying compression when all waiters cancel, but keeps it alive while another waiter remains', async () => {
