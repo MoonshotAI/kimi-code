@@ -4,7 +4,7 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IConfigService } from '#/app/config/config';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
-import { resolveSubagentModelPool } from '#/session/subagent/configSection';
+import { resolveSubagentModelPool } from '#/features/subagent/session/configSection';
 
 import {
   IAgentSubagentModelsReminderService,

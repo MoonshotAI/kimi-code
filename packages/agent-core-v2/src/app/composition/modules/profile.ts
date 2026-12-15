@@ -7,8 +7,6 @@ import { IAgentCommandService } from '#/agent/command/agentCommand';
 import { AgentCommandService } from '#/agent/command/agentCommandService';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { AgentProfileService } from '#/agent/profile/profileService';
-import { IAgentSubagentModelsReminderService } from '#/agent/subagentModelsReminder/subagentModelsReminder';
-import { AgentSubagentModelsReminderService } from '#/agent/subagentModelsReminder/subagentModelsReminderService';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { AgentIdentityService } from '#/app/agentIdentity/agentIdentityService';
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
@@ -56,7 +54,6 @@ export function profileModule(): CompositionModule {
     agent: (add) => {
       add(IAgentCommandService, AgentCommandService, ScopeActivation.OnScopeCreated, 'command');
       add(IAgentAgentsMdReminderService, AgentAgentsMdReminderService, ScopeActivation.OnScopeCreated, 'agentsMdReminder');
-      add(IAgentSubagentModelsReminderService, AgentSubagentModelsReminderService, ScopeActivation.OnScopeCreated, 'subagent');
       add(IAgentChangeNotifierService, AgentChangeNotifierService, ScopeActivation.OnScopeCreated, 'changeNotifier');
       add(IAgentProfileService, AgentProfileService, ScopeActivation.OnScopeCreated, 'profile');
     },

@@ -1,4 +1,4 @@
-import { appendContext, compactContext } from '../../agent/contextMemory/stubs';
+import { appendContext, compactContext } from '../../../agent/contextMemory/stubs';
 import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
@@ -7,7 +7,7 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { type CollectionView } from '#/_base/di/collection';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { IInstantiationService } from '#/_base/di/instantiation';
-import { ScopedAppendLogStore } from '../scopedAppendLogStore';
+import { ScopedAppendLogStore } from '../../../session/scopedAppendLogStore';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -57,13 +57,13 @@ import {
   testkitAgentFixtures,
   useTestkitModel,
   type TestAgentContext,
-} from '../../harness';
+} from '../../../harness';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
-import { startEchoHttpMcpServer } from '../../mcpCore/stubs';
+import { startEchoHttpMcpServer } from '../../../mcpCore/stubs';
 import { call, held, reply, say, type ModelRequest, type ViewMessage } from '@moonshot-ai/testkit/model';
-import { shapeTool, toolResultCombinations } from '../../harness/toolResultShapes';
-import { stubFlag } from '../../app/flag/stubs';
-import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { shapeTool, toolResultCombinations } from '../../../harness/toolResultShapes';
+import { stubFlag } from '../../../app/flag/stubs';
+import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry/stubs';
 
 class TestEnvironmentResolver implements EnvironmentResolver {
   readonly onDidChange = () => ({ dispose: () => {} });

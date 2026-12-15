@@ -16,7 +16,7 @@ import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { BashInput } from '#/agent/tools/os/bash/bash';
-import type { SubagentToolInput } from '#/agent/tools/agent/agent';
+import type { SubagentToolInput } from '#/features/subagent/tools/agent/agent';
 import { toolExecutorHook } from '../../harness/toolHooks';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { ToolExecutor as HandlerToolExecutor } from '@moonshot-ai/core/tool/tool-executor';

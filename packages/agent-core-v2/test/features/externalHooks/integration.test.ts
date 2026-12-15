@@ -73,7 +73,7 @@ import {
   type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import { ISessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooks';
 import { SessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooksService';
 import {

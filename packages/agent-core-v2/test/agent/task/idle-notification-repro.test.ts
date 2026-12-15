@@ -9,7 +9,7 @@ import { LifecycleScope } from '#/app/scopes';
 import { type IAgentScopeHandle } from '#/_base/di/scope';
 import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { runAgentTurn } from '#/session/subagent/runAgentTurn';
+import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { lastUserMessage, onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
 import {
@@ -20,7 +20,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import {
   ISessionSubagentService,
   type AgentRunHandle,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {

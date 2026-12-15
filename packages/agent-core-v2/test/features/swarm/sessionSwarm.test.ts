@@ -29,11 +29,11 @@ import {
   type AgentRunHandle,
   type AgentTaskStartHookContext,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import {
   type SpawnSubagentOptions,
   type SubagentSpawnPlanInput,
-} from '#/session/subagent/spawn';
+} from '#/features/subagent/session/spawn';
 import {
   ISessionMetadata,
   type AgentMeta,

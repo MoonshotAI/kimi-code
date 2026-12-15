@@ -96,7 +96,7 @@ import {
     SubagentCancelled,
     SubagentCompleted,
     SubagentStarted,
-} from '#/session/subagent/mirrorAgentRun';
+} from '#/features/subagent/session/mirrorAgentRun';
 import {
     DEFAULT_SUBAGENT_SCOPE_CACHE_SIZE,
     DEFAULT_SUBAGENT_SCOPE_EVICT_TIMEOUT_MS,
@@ -105,22 +105,22 @@ import {
     resolveSubagentScopeEvictTimeoutMs,
     SUBAGENT_SCOPE_CACHE_SIZE_ENV,
     SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV,
-} from '#/session/subagent/subagentScopeCache';
-import { SessionSubagentScopeCacheService } from '#/session/subagent/subagentScopeCacheService';
+} from '#/features/subagent/session/subagentScopeCache';
+import { SessionSubagentScopeCacheService } from '#/features/subagent/session/subagentScopeCacheService';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
-import { stubToolExecutorEvents } from '../../agent/toolExecutor/stubs';
-import { ScopedAppendLogStore } from '../scopedAppendLogStore';
+import { stubToolExecutorEvents } from '../../../agent/toolExecutor/stubs';
+import { ScopedAppendLogStore } from '../../../session/scopedAppendLogStore';
 import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
 
 import { AgentEnvironmentService, IAgentEnvironmentService, IAgentEnvironmentOverlay } from '#/agent/environmentBinding/agentEnvironment';
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
-import { stubAgentContext } from '../../agent/agentContext/stubs';
-import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
-import { stubProviderDiscovery } from '../../stubs';
+import { stubAgentContext } from '../../../agent/agentContext/stubs';
+import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { stubProviderDiscovery } from '../../../stubs';
 
 const noopLog = {
   _serviceBrand: undefined,

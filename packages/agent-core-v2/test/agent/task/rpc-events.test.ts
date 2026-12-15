@@ -19,8 +19,8 @@ import { sessionOccupiedError } from '#/persistence/interface/sessionLock';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { interactions } from '#/human/interaction/facade';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import type { AgentRunHandle } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import type { AgentRunHandle } from '#/features/subagent/session/subagent';
 import type { WireRecord } from '#/wire/record';
 import {
   InMemoryWireRecordPersistence,

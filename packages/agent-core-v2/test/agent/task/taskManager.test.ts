@@ -11,8 +11,8 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
 import { AgentTaskService } from '#/agent/task/taskService';
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { IHostProcess } from '#/os/interface/hostProcess';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import type { AgentRunHandle } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import type { AgentRunHandle } from '#/features/subagent/session/subagent';
 import {
   configServices,
   execEnvServices,

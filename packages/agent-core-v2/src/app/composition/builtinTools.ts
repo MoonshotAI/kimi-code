@@ -1,6 +1,4 @@
 import type { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
-import { ISubagentTool } from '#/agent/tools/agent/agent';
-import { SubagentTool } from '#/agent/tools/agent/agentTool';
 import { IEditTool } from '#/agent/tools/edit/edit';
 import { EditTool } from '#/agent/tools/edit/editTool';
 import { IBashTool } from '#/agent/tools/os/bash/bash';
@@ -73,11 +71,6 @@ export const builtinToolContributions: readonly AgentToolContribution[] = [
       domain: 'agentTask',
       when: (accessor) => accessor.get(IFlagService).enabled(WAIT_FOR_FLAG_ID),
     },
-  },
-  {
-    id: ISubagentTool,
-    ctor: SubagentTool,
-    options: { name: 'Agent', domain: 'subagent', requiredEnvironmentCapabilities: ['process'] },
   },
   {
     id: IEditTool,

@@ -23,6 +23,7 @@ import { SessionExportFeature } from '#/features/sessionExport/sessionExportFeat
 import { SessionInitFeature } from '#/features/sessionInit/sessionInitFeature';
 import { SessionTitleFeature } from '#/features/sessionTitle/sessionTitleFeature';
 import { SkillFeature } from '#/features/skill/skillFeature';
+import { SubagentFeature } from '#/features/subagent/subagentFeature';
 import { SwarmFeature } from '#/features/swarm/swarmFeature';
 import { TodoFeature } from '#/features/todo/todoFeature';
 import { TokenCountingFeature } from '#/features/tokenCounting/tokenCountingFeature';
@@ -47,6 +48,7 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   ExternalHooksFeature,
   DebugEventsFeature,
   SwarmFeature,
+  SubagentFeature,
   GoalFeature,
   UsageFeature,
   ToolSelectFeature,

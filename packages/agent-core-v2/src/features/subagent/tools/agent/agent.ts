@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createDecorator } from '#/_base/di/instantiation';
 import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import type { SubagentPrepared } from './agentTool';
-import { DEFAULT_PROFILE_NAME } from '#/session/subagent/spawn';
+import { DEFAULT_PROFILE_NAME } from '#/features/subagent/session/spawn';
 
 export { DEFAULT_PROFILE_NAME };
 export const RESUMED_LABEL = 'subagent';
