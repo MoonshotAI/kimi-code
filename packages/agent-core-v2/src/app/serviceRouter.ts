@@ -2,7 +2,7 @@ import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiati
 import type { IScopeHandle, Scope } from '#/_base/di/scope';
 import { IAgentCommandService } from '#/agent/command/agentCommand';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentMcpService } from '#/agent/mcp/mcp';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';

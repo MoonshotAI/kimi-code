@@ -41,9 +41,9 @@
 //   file_history.checkpoint            fileHistory                                                src/features/fileHistory/fileHistoryOps.ts
 //   file_history.tracked               fileHistory                                                src/features/fileHistory/fileHistoryOps.ts
 //   forked                             (none)                                                     src/session/agentLifecycle/forked.ts
-//   full_compaction.begin              fullCompaction                                             src/agent/fullCompaction/compactionOps.ts
-//   full_compaction.cancel             fullCompaction                                             src/agent/fullCompaction/compactionOps.ts
-//   full_compaction.complete           fullCompaction                                             src/agent/fullCompaction/compactionOps.ts
+//   full_compaction.begin              fullCompaction                                             src/features/compaction/compactionOps.ts
+//   full_compaction.cancel             fullCompaction                                             src/features/compaction/compactionOps.ts
+//   full_compaction.complete           fullCompaction                                             src/features/compaction/compactionOps.ts
 //   goal.clear                         (none)                                                     src/features/goal/goalOps.ts
 //   goal.create                        (none)                                                     src/features/goal/goalOps.ts
 //   goal.update                        (none)                                                     src/features/goal/goalOps.ts
@@ -289,7 +289,7 @@ interface ForkedPayload {
 
 /**
  * states: fullCompaction
- * owner: src/agent/fullCompaction/compactionOps.ts
+ * owner: src/features/compaction/compactionOps.ts
  */
 interface FullCompactionBeginPayload {
   _name: 'full_compaction.begin';
@@ -301,7 +301,7 @@ interface FullCompactionBeginPayload {
 
 /**
  * states: fullCompaction
- * owner: src/agent/fullCompaction/compactionOps.ts
+ * owner: src/features/compaction/compactionOps.ts
  */
 interface FullCompactionCancelPayload {
   _name: 'full_compaction.cancel';
@@ -354,7 +354,7 @@ interface FullCompactionCancelPayload {
 
 /**
  * states: fullCompaction
- * owner: src/agent/fullCompaction/compactionOps.ts
+ * owner: src/features/compaction/compactionOps.ts
  */
 interface FullCompactionCompletePayload {
   _name: 'full_compaction.complete';

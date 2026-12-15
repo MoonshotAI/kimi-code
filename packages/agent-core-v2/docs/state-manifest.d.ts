@@ -57,13 +57,13 @@
 //     contextProjector.lastRepairSignature            src/agent/loop/requestObservation.ts
 //     environmentBinding                              src/agent/environmentBinding/environmentBindingOps.ts
 //     fileHistory                                     src/features/fileHistory/fileHistoryOps.ts
-//     fullCompaction                                  src/agent/fullCompaction/compactionOps.ts
-//     fullCompaction.activeTurnId                     src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.compactionCountInTurn            src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.consecutiveOverflowCompactions   src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.lastCompactedTokenCount          src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.observedMaxContextTokensByModel  src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.wireRanges                       src/agent/fullCompaction/compactionOps.ts
+//     fullCompaction                                  src/features/compaction/compactionOps.ts
+//     fullCompaction.activeTurnId                     src/features/compaction/fullCompactionService.ts
+//     fullCompaction.compactionCountInTurn            src/features/compaction/fullCompactionService.ts
+//     fullCompaction.consecutiveOverflowCompactions   src/features/compaction/fullCompactionService.ts
+//     fullCompaction.lastCompactedTokenCount          src/features/compaction/fullCompactionService.ts
+//     fullCompaction.observedMaxContextTokensByModel  src/features/compaction/fullCompactionService.ts
+//     fullCompaction.wireRanges                       src/features/compaction/compactionOps.ts
 //     interruptionReminder                            src/features/interruptionReminder/interruptionReminderOps.ts
 //     llm.requestTrace                                src/agent/loop/llmRequestOps.ts
 //     llmRequester.emittedThinkingEffortWarnings      src/agent/loop/requestObservation.ts
@@ -1065,22 +1065,6 @@ export interface AgentStateSnapshot {
     readonly environmentId: string;
     readonly cwd?: string;
   } | undefined;
-  // src/agent/fullCompaction/compactionOps.ts
-  // replayable · durable — folds: FullCompactionBegin, FullCompactionCancel, FullCompactionComplete
-  'fullCompaction': /* CompactionState — packages/agent-core-v2/src/agent/fullCompaction/compactionOps.ts */ {
-    readonly phase: /* CompactionPhase — packages/agent-core-v2/src/agent/fullCompaction/compactionOps.ts */ 'completed' | 'cancelled' | 'idle' | 'running';
-  };
-  // replayable · durable — folds: ContextApplyCompaction, ContextClear
-  'fullCompaction.wireRanges': readonly /* WireLineRange — packages/agent-core-v2/src/wire/record.ts */ {
-    readonly start: number;
-    readonly end: number;
-  }[];
-  // src/agent/fullCompaction/fullCompactionService.ts
-  'fullCompaction.activeTurnId': number | undefined;
-  'fullCompaction.compactionCountInTurn': number;
-  'fullCompaction.consecutiveOverflowCompactions': number;
-  'fullCompaction.lastCompactedTokenCount': number | null;
-  'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;
   // src/agent/loop/llmRequestOps.ts
   // replayable · durable — folds: LlmToolsSnapshot, LlmRequest
   'llm.requestTrace': /* LlmRequestTraceState — packages/agent-core-v2/src/agent/loop/llmRequestOps.ts */ {
@@ -1220,10 +1204,10 @@ export interface AgentStateSnapshot {
   // src/agent/media/mediaToolsRegistrar.ts
   'media.registeredKey': string | undefined;
   // src/agent/permissionMode/injection/permissionModeInjection.ts
-  'permissionMode.lastMode': 'manual' | 'auto' | 'yolo' | undefined;
+  'permissionMode.lastMode': 'manual' | 'yolo' | 'auto' | undefined;
   // src/agent/permissionMode/permissionModeOps.ts
   // replayable · durable — folds: PermissionSetMode
-  'permissionMode': /* PermissionMode — packages/agent-core-v2/src/agent/permissionPolicy/types.ts */ 'manual' | 'auto' | 'yolo';
+  'permissionMode': /* PermissionMode — packages/agent-core-v2/src/agent/permissionPolicy/types.ts */ 'manual' | 'yolo' | 'auto';
   // replayable · durable — folds: PermissionSetMode
   'permissionMode.configured': boolean;
   // src/agent/permissionRules/permissionRulesOps.ts
@@ -1326,6 +1310,22 @@ export interface AgentStateSnapshot {
     readonly parameters: Record<string, unknown>;
     readonly disclosure?: 'deferred' | 'inline';
   }>;
+  // src/features/compaction/compactionOps.ts
+  // replayable · durable — folds: FullCompactionBegin, FullCompactionCancel, FullCompactionComplete
+  'fullCompaction': /* CompactionState — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ {
+    readonly phase: /* CompactionPhase — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ 'completed' | 'cancelled' | 'running' | 'idle';
+  };
+  // replayable · durable — folds: ContextApplyCompaction, ContextClear
+  'fullCompaction.wireRanges': readonly /* WireLineRange — packages/agent-core-v2/src/wire/record.ts */ {
+    readonly start: number;
+    readonly end: number;
+  }[];
+  // src/features/compaction/fullCompactionService.ts
+  'fullCompaction.activeTurnId': number | undefined;
+  'fullCompaction.compactionCountInTurn': number;
+  'fullCompaction.consecutiveOverflowCompactions': number;
+  'fullCompaction.lastCompactedTokenCount': number | null;
+  'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;
   // src/features/fileHistory/fileHistoryOps.ts
   // replayable · durable — folds: FileHistoryCheckpointed, FileHistoryTracked
   'fileHistory': /* FileHistoryState — packages/agent-core-v2/src/features/fileHistory/fileHistory.ts */ {

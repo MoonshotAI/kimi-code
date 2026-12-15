@@ -19,7 +19,7 @@ import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/cont
 import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey, TurnPrompt } from '#/agent/loop/turnOps';
 import { IAgentPlanService } from '#/features/plan/plan';

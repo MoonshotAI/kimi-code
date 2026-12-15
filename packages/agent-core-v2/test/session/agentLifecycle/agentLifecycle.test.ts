@@ -46,7 +46,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { AgentEnvironmentService, IAgentEnvironmentOverlay, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';

@@ -4,7 +4,7 @@ import {
   HEAD_TAIL_RETENTION_STRATEGY_ID,
   type CompactionRetentionStrategy,
 } from '#/agent/contextMemory/compactionRetention';
-import { DefaultCompactionStrategy, RuntimeCompactionStrategy } from '#/agent/fullCompaction/strategy';
+import { DefaultCompactionStrategy, RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 
 describe('DefaultCompactionStrategy', () => {

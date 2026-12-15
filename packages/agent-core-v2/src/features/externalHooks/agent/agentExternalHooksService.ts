@@ -9,8 +9,8 @@ import { USER_PROMPT_ORIGIN, type ContextMessage } from '#/agent/contextMemory/t
 import {
   IAgentFullCompactionService,
   type FullCompactionTask,
-} from '#/agent/fullCompaction/fullCompaction';
-import type { CompactionResult } from '#/agent/fullCompaction/types';
+} from '#/features/compaction/fullCompaction';
+import type { CompactionResult } from '#/features/compaction/types';
 import {
   lastUserMessage,
   onCoreTurnLifecycle,

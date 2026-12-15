@@ -21,7 +21,7 @@ import {
     EnvironmentSetBinding,
     type WorkdirMoveBaseline,
 } from '#/agent/environmentBinding/environmentBindingOps';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { readUserPermissionRules } from '#/agent/permissionRules/configSection';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';

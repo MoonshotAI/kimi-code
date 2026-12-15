@@ -10,7 +10,7 @@ import {
   FullCompactionBegin,
   FullCompactionCancel,
   FullCompactionComplete,
-} from '#/agent/fullCompaction/compactionOps';
+} from '#/features/compaction/compactionOps';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
