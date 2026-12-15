@@ -89,6 +89,8 @@ import type {
   GitStatusSummary,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   Unsubscribe,
   UploadFileOptions,
   WorkspaceTrustInfo,
@@ -497,6 +499,15 @@ export abstract class SDKRpcClientBase {
     workDir: string,
     input: SuggestFilesInput,
   ): Promise<SuggestFilesResult | undefined>;
+
+  async *suggestFilesStream(
+    workDir: string,
+    input: SuggestFilesStreamInput,
+  ): AsyncGenerator<SuggestFilesStreamEvent> {
+    const result = await this.suggestFiles(workDir, input);
+    if (result === undefined || input.signal?.aborted) return;
+    yield { phase: 'final', ...result };
+  }
 
   abstract getGitStatus(workDir: string, input: GitQueryInput): Promise<GitStatusSummary | null>;
 
