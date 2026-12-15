@@ -195,7 +195,8 @@
           "scenarios": [
             "conversation/continues-after-restart.spec.ts",
             "conversation/recalls-earlier-prompts-after-restart.spec.ts",
-            "sessions/search-after-a-restart-opens-the-matching-session.spec.ts"
+            "sessions/search-after-a-restart-opens-the-matching-session.spec.ts",
+            "sessions/fork-keeps-its-own-file-results-after-restart.spec.ts"
           ]
         },
         {
@@ -266,7 +267,8 @@
           "dimension": "restart",
           "scenarios": [
             "conversation/compact-builds-the-next-turn-from-the-summary.spec.ts",
-            "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts"
+            "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts",
+            "sessions/each-session-keeps-its-summary-and-later-replies.spec.ts"
           ]
         },
         {
@@ -342,12 +344,9 @@
         },
         {
           "dimension": "two-clients",
-          "lowerLayer": {
-            "reason": "第二个客户端停止回合、继续对话以及两个客户端同时发话的处理在 KAP 服务端。Web 的停止标记走已有的同一条回合事件路径。",
-            "tests": [
-              "tests/scenarios/two-clients.test.ts"
-            ]
-          }
+          "scenarios": [
+            "sessions/two-tabs-take-turns-queueing-messages.spec.ts"
+          ]
         },
         {
           "dimension": "windows-text",
