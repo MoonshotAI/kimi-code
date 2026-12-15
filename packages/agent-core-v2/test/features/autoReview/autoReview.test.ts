@@ -346,9 +346,8 @@ describe('SessionAutoReviewService', () => {
     ['the lowest non-off effort when minimal and offEffort are declared', effortModel({ supportEfforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'medium', offEffort: 'none' }), undefined, 'minimal'],
     ['the lowest non-off effort when low is not in supportEfforts', effortModel({ supportEfforts: ['high', 'xhigh'], defaultEffort: 'xhigh' }), undefined, 'high'],
     ['thinking on for a toggle-only model even when global thinking is disabled', effortModel({ alwaysThinking: false }), { enabled: false }, 'on'],
-    ['thinking off for a model that does not support thinking', effortModel(undefined, 'kimi', false), { forcedEffort: 'max' }, 'off'],
-    ['the forced effort on a trait-driven provider', effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' }, 'kimi'), { forcedEffort: 'max' }, 'max'],
-    ['no forced effort on other providers', effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' }), { forcedEffort: 'max' }, 'low'],
+    ['thinking off for a model that does not support thinking', effortModel(undefined, 'kimi', false), undefined, 'off'],
+    ['the lowest non-off effort ignoring forced effort on a trait-driven provider', effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' }, 'kimi'), { forcedEffort: 'max' }, 'low'],
   ] as const)('requests %s', async (_label, catalogModel, thinking, effort) => {
     await execute(makeSessionService({ catalogModel, thinking }));
     expect(requestedEfforts).toEqual([effort]);
@@ -360,14 +359,12 @@ describe('SessionAutoReviewService', () => {
     ['[auto_review].effort over the lowest non-off default', { effort: 'high' }, 'high'],
     ['[auto_review].effort = off when explicitly configured', { effort: 'off' }, 'off'],
     ['[auto_review].effort while thinking is disabled', { effort: 'high', thinking: { enabled: false } }, 'high'],
-    ['[auto_review].effort over forced effort on a trait-driven provider', { effort: 'low', thinking: { forcedEffort: 'max' }, providerType: 'kimi' }, 'low'],
     ['the main model lowest non-off effort without borrowing [secondary_model]', { configured: false, secondaryModel: pooled }, 'low'],
     ['the review model lowest non-off effort without borrowing [secondary_model].default_effort', { model: 'review-model', secondaryModel: pooled }, 'low'],
   ] as const)('requests %s', async (_label, options, effort) => {
-    const { providerType, ...rest } = options as typeof options & { readonly providerType?: string };
-    const catalogModel = effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' }, providerType);
-    const result = await execute(makeSessionService({ catalogModel, ...rest }));
-    expect(result.modelAlias).toBe('model' in rest ? rest.model : 'main-model');
+    const catalogModel = effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' });
+    const result = await execute(makeSessionService({ catalogModel, ...options }));
+    expect(result.modelAlias).toBe('model' in options ? options.model : 'main-model');
     expect(requestedEfforts).toEqual([effort]);
   });
 
@@ -380,10 +377,11 @@ describe('SessionAutoReviewService', () => {
     expect(requestedEfforts).toEqual([]);
   });
 
-  it('derives the reviewer cache key from the session id', async () => {
-    await execute(makeSessionService());
+  it('derives the reviewer cache key from the session id without thinking keep', async () => {
+    await execute(makeSessionService({ thinking: { keep: 'none' } }));
     const [request] = fakeModel.lane('side').requests();
     expect(request?.body).toMatchObject({ metadata: { user_id: 'session-1:kc_auto_review' } });
+    expect(request?.body).not.toHaveProperty('context_management');
   });
 
   it('rejects a reviewer tool call', async () => {

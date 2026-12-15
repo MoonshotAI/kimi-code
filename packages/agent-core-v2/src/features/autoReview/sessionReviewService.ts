@@ -12,16 +12,11 @@ import {
   modelPolicyViolation,
   withManagedInstructions,
 } from '#/app/managedPolicy/managedPolicy';
-import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
+import { DEFAULT_MODEL_SECTION } from '#/features/providerCatalog/config/configSection';
 import { Error2, ErrorCodes } from '#/errors';
 import { llmMessageFromError } from '#/features/providerCatalog/catalog/errors';
 import { resolveMaxOutputTokens } from '#/features/providerCatalog/catalog/model/completion-budget';
-import type { ModelOverrides } from '#/features/providerCatalog/catalog/model/model.types';
-import {
-  drivesThinkingThroughTraits,
-  requiresStrictThinkingValidation,
-  type ThinkingConfig,
-} from '#/features/providerCatalog/catalog/model/thinking';
+import { requiresStrictThinkingValidation } from '#/features/providerCatalog/catalog/model/thinking';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
@@ -35,9 +30,7 @@ import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester'
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import {
   modelSupportsThinking,
-  resolveForcedThinkingEffort,
   resolveThinkingEffortForModel,
-  resolveThinkingKeep,
 } from '@moonshot-ai/core/llm/thinking';
 
 import REVIEW_POLICY from './auto-review-policy.md?raw';
@@ -278,35 +271,15 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     signal: AbortSignal,
   ): Promise<LlmOutcome> {
     const model = this.providerCatalog.get(binding.modelAlias);
-    const overrides = this.configService.get<ModelOverrides>('modelOverrides');
-    const thinkingConfig = this.configService.get<ThinkingConfig>(THINKING_SECTION);
     const strict = requiresStrictThinkingValidation(this.providerCatalog, model.protocol, model.providerType);
-    const resolvedEffort = binding.effort !== undefined
+    const thinkingEffort = binding.effort !== undefined
       ? resolveThinkingEffortForModel(binding.effort, undefined, model.spec, strict)
       : lowestThinkingEffortForModel(model.spec);
-    const thinkingEffort = binding.effort !== undefined
-      ? resolvedEffort
-      : (resolveForcedThinkingEffort(
-          thinkingConfig?.forcedEffort,
-          resolvedEffort,
-          drivesThinkingThroughTraits(model.providerType),
-        ) ?? resolvedEffort);
-    const sampling =
-      overrides?.temperature === undefined && overrides?.topP === undefined
-        ? undefined
-        : { temperature: overrides.temperature, topP: overrides.topP };
     const params: InitializedLlmRequestPart = {
       model: {
         cacheKey: `${this.session.sessionId}:kc_auto_review`,
-        sampling,
-        thinking: {
-          effort: thinkingEffort,
-          keep: resolveThinkingKeep(overrides?.thinkingKeep, thinkingConfig?.keep, thinkingEffort),
-        },
-        maxOutputTokens: resolveMaxOutputTokens({
-          maxOutputSize: model.maxOutputSize,
-          maxCompletionTokensCap: overrides?.maxCompletionTokens,
-        }),
+        thinking: { effort: thinkingEffort },
+        maxOutputTokens: resolveMaxOutputTokens({ maxOutputSize: model.maxOutputSize }),
       },
     };
     return this.providerCatalog.createRequester(model, params, this.requesterExecution).with({
