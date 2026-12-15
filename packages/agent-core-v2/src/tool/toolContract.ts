@@ -89,7 +89,17 @@ export interface RunnableToolExecution {
 
 export type ToolExecution = RunnableToolExecution | ExecutableToolErrorResult;
 
+export interface ToolAnnotations {
+  readonly title?: string;
+  readonly readOnlyHint?: boolean;
+  readonly destructiveHint?: boolean;
+  readonly idempotentHint?: boolean;
+  readonly openWorldHint?: boolean;
+  readonly [key: string]: unknown;
+}
+
 export interface ExecutableTool<Input = unknown> extends Tool {
+  readonly annotations?: ToolAnnotations;
   resolveExecution(input: Input): ToolExecution | Promise<ToolExecution>;
 }
 

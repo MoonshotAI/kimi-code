@@ -10,6 +10,9 @@ import { Error2, ErrorCodes } from '#/errors';
 import { generateHeroSlug } from '#/_base/utils/hero-slug';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
+import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { PlanModeInjection } from '#/features/plan/injection/planModeInjection';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -35,7 +38,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { ContextUndone } from '#/agent/undo/undoService';
-import type { ToolFileAccess } from '#/tool/toolContract';
+import { isMcpToolName, type ToolFileAccess } from '#/tool/toolContract';
 import {
   IAgentPlanService,
   type PlanData,
@@ -49,6 +52,8 @@ import {
   planKey,
   PlanRevision,
 } from './planOps';
+
+const BASH_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
 export class AgentPlanService extends Service implements IAgentPlanService {
   declare readonly _serviceBrand: undefined;
@@ -67,6 +72,8 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     @ISessionContext private readonly sessionCtx: ISessionContext,
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
+    @IBashParserService private readonly bashParser: IBashParserService,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @ref(IAgentModeMutexService) private readonly modeMutex: LiveRef<IAgentModeMutexService>,
@@ -133,6 +140,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     }
 
     if (plan === null) return undefined;
+    if (context.context.origin === 'shellCommand') return undefined;
 
     if (toolName === 'Write' || toolName === 'Edit') {
       const target = this.planFileTarget(plan.id);
@@ -142,6 +150,26 @@ export class AgentPlanService extends Service implements IAgentPlanService {
       return legacyStartingDecision(context, {
         veto: denyToolExecution(
           this.toolApproval.formatDenyMessage(planModeWriteDeniedMessage(plan.path)),
+        ),
+      });
+    }
+
+    if (toolName === 'Bash') {
+      if (this.isReadOnlyBash(context.args)) return undefined;
+      return legacyStartingDecision(context, {
+        veto: denyToolExecution(
+          this.toolApproval.formatDenyMessage(planModeBashDeniedMessage()),
+        ),
+      });
+    }
+
+    if (isMcpToolName(toolName)) {
+      if (this.toolRegistry.resolve(toolName)?.annotations?.readOnlyHint === true) return undefined;
+      return legacyStartingDecision(context, {
+        veto: denyToolExecution(
+          this.toolApproval.formatDenyMessage(
+            `Plan mode is active. MCP tool "${toolName}" is not declared read-only (annotations.readOnlyHint !== true) and may have side effects. Call ExitPlanMode to exit plan mode before calling it.`,
+          ),
         ),
       });
     }
@@ -167,6 +195,15 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     }
 
     return undefined;
+  }
+
+  private isReadOnlyBash(args: unknown): boolean {
+    if (typeof args !== 'object' || args === null) return false;
+    const command = (args as { readonly command?: unknown }).command;
+    if (typeof command !== 'string') return false;
+    const analysis = analyzeBashReadOnly(this.bashParser.parse(command, BASH_PARSE_OPTIONS));
+    if (analysis.rejection !== undefined) return false;
+    return !(analysis.hasRiskyWindowsArg === true && this.hostEnvironment.pathClass === 'win32');
   }
 
   private get isActive(): boolean {
@@ -347,6 +384,13 @@ async function canonicalizeExistingPrefix(target: PlanFileTarget, path: string):
   } catch {
     return path;
   }
+}
+
+function planModeBashDeniedMessage(): string {
+  return (
+    'Plan mode is active. Only read-only Bash commands are allowed before the plan is approved. ' +
+    'Call ExitPlanMode to exit plan mode before running commands that write files or change the system.'
+  );
 }
 
 function planModeWriteDeniedMessage(planFilePath: string | null): string {

@@ -1614,6 +1614,42 @@ describe('AgentMcpService', () => {
     }
   });
 
+  it('exposes MCP tool annotations on the registered tool and discovery record', async () => {
+    const manager = new FakeMcpManager();
+    const annotated: MCPToolDefinition = {
+      ...RAW_QUERY,
+      annotations: { title: 'Query range', readOnlyHint: true },
+    };
+    const client = fakeMcpClient([annotated]);
+    const rawTools = await client.listTools();
+    manager.setResolved(
+      'grafana',
+      client,
+      await discoverTools(client),
+      new Set(['query_range']),
+      rawTools,
+    );
+    createService(manager);
+
+    const { records, off } = collectWireRecords('mcp.tools_discovered');
+    try {
+      manager.connect('grafana');
+      await dispatcher.restore();
+      await dispatcher.flush();
+
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
+        type: 'mcp.tools_discovered',
+        tools: [{ name: 'query_range', annotations: { title: 'Query range', readOnlyHint: true } }],
+      });
+      expect(
+        ix.get(IAgentToolRegistryService).resolve('mcp__grafana__query_range')?.annotations,
+      ).toEqual({ title: 'Query range', readOnlyHint: true });
+    } finally {
+      off.dispose();
+    }
+  });
+
   it('parks a discovery observed before restore and flushes it after replay', async () => {
     const manager = new FakeMcpManager();
     const client = fakeMcpClient([RAW_QUERY]);

@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
+import { IBashParserService } from '#/app/bashParser/bashParser';
+import { BashParserService } from '#/app/bashParser/bashParserService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -133,6 +135,7 @@ describe('ExitPlanMode approval branches end to end', () => {
         registerStateServices(reg);
         registerTestAgentWireServices(reg, 'wire/plan-e2e');
         reg.define(IAgentToolRegistryService, AgentToolRegistryService);
+        reg.define(IBashParserService, BashParserService);
         reg.define(IAgentToolExecutorService, AgentToolExecutorService);
         reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
         reg.defineInstance(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: '' }));

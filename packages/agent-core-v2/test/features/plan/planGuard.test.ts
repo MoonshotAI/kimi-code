@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
+import { IBashParserService } from '#/app/bashParser/bashParser';
+import { BashParserService } from '#/app/bashParser/bashParserService';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderStub } from '../reminder/stubs';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -30,7 +34,7 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { ToolAccesses } from '#/tool/toolContract';
+import { ToolAccesses, type ToolExecutionOrigin } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -73,8 +77,9 @@ function hookContext(
     readonly args?: Record<string, unknown>;
     readonly accesses?: ToolAccesses;
     readonly display?: ToolInputDisplay;
+    readonly origin?: ToolExecutionOrigin;
   } = {},
-): ResolvedToolExecutionHookContext {
+): ResolvedToolExecutionHookContext & { readonly origin?: ToolExecutionOrigin } {
   const args = input.args ?? {};
   const call = toolCall(toolName, args);
   return {
@@ -83,6 +88,7 @@ function hookContext(
     toolCall: call,
     toolCalls: [call],
     args,
+    ...(input.origin === undefined ? {} : { origin: input.origin }),
     execution: {
       accesses: input.accesses,
       display: input.display,
@@ -222,6 +228,8 @@ describe('AgentPlanService plan-guard listener', () => {
         reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => mode));
         reg.defineInstance(ITelemetryService, recordingTelemetry(records));
         reg.defineInstance(IAgentStateService, new AgentStateService());
+        reg.define(IBashParserService, BashParserService);
+        reg.define(IAgentToolRegistryService, AgentToolRegistryService);
         reg.define(IAgentPlanService, AgentPlanService);
       },
     });
@@ -240,7 +248,7 @@ describe('AgentPlanService plan-guard listener', () => {
   }
 
   async function run(
-    ctx: ResolvedToolExecutionHookContext,
+    ctx: ResolvedToolExecutionHookContext & { readonly origin?: ToolExecutionOrigin },
   ): Promise<BeforeExecuteDecision | undefined> {
     if (!permissionStandInRegistered) {
       permissionStandInRegistered = true;
@@ -405,7 +413,7 @@ describe('AgentPlanService plan-guard listener', () => {
       },
     );
 
-    it.each(['Read', 'Grep', 'Bash', 'CronList'] as const)(
+    it.each(['Read', 'Grep', 'CronList'] as const)(
       'abstains on %s while plan mode is active',
       async (toolName) => {
         await enterPlan();
@@ -415,6 +423,142 @@ describe('AgentPlanService plan-guard listener', () => {
         expect(permissionRan).toBe(true);
       },
     );
+
+    it.each([
+      'printf %s hello > x.txt',
+      'echo hello >> x.txt',
+      'cat README.md > /tmp/out.txt',
+      'echo hello | tee x.txt',
+      'touch x.txt',
+      'rm -rf /workspace',
+      'shutdown -h now',
+      'dd if=/dev/zero of=/dev/sda',
+      'sed -i "s/a/b/" README.md',
+      'git checkout main',
+      'git commit -m "wip"',
+      'sh -c "cat README.md"',
+      'echo $(date)',
+    ])('blocks Bash command `%s` while plan mode is active', async (command) => {
+      await enterPlan();
+
+      const decision = await run(hookContext('Bash', { args: { command } }));
+
+      expect(decision?.veto?.isError).toBe(true);
+      expect(decision?.veto?.output).toContain('Plan mode is active');
+      expect(decision?.veto?.output).toContain('ExitPlanMode');
+      expect(permissionRan).toBe(false);
+    });
+
+    it('blocks Bash writes in auto mode before permission policies run', async () => {
+      mode = 'auto';
+      await enterPlan();
+
+      const decision = await run(
+        hookContext('Bash', { args: { command: 'printf %s hello > x.txt' } }),
+      );
+
+      expect(decision?.veto?.isError).toBe(true);
+      expect(permissionRan).toBe(false);
+    });
+
+    it.each([
+      'ls',
+      'cat README.md',
+      'rg "plan" src/',
+      'git status',
+      'git diff --stat',
+      'git log -n 5 --oneline',
+      'find . -name "*.ts"',
+      'echo hello',
+      'echo hello > /dev/null',
+      'cat < README.md',
+    ])('lets read-only Bash command `%s` through while plan mode is active', async (command) => {
+      await enterPlan();
+
+      const decision = await run(hookContext('Bash', { args: { command } }));
+
+      expect(decision).toBeUndefined();
+      expect(permissionRan).toBe(true);
+    });
+
+    it('blocks Bash when the command argument is missing or not a string', async () => {
+      await enterPlan();
+
+      for (const args of [{}, { command: 42 }]) {
+        permissionRan = false;
+        const decision = await run(hookContext('Bash', { args }));
+        expect(decision?.veto?.isError).toBe(true);
+        expect(permissionRan).toBe(false);
+      }
+    });
+
+    it('lets user shell-mode Bash commands bypass the plan guard', async () => {
+      await enterPlan();
+
+      const decision = await run(
+        hookContext('Bash', {
+          args: { command: 'printf %s hello > x.txt' },
+          origin: 'shellCommand',
+        }),
+      );
+
+      expect(decision).toBeUndefined();
+      expect(permissionRan).toBe(true);
+    });
+
+    it('blocks side-effecting MCP tools and lets readOnlyHint tools through while plan mode is active', async () => {
+      mode = 'auto';
+      await enterPlan();
+      const registry = ix.get(IAgentToolRegistryService);
+      const mcpTool = (name: string, annotations?: { readOnlyHint?: boolean }) => ({
+        name,
+        description: name,
+        parameters: { type: 'object', properties: {} },
+        ...(annotations === undefined ? {} : { annotations }),
+        resolveExecution: () => ({
+          approvalRule: name,
+          execute: async () => ({ output: 'ok' }),
+        }),
+      });
+      disposables.add(registry.register(mcpTool('mcp__fs__write_file')));
+      disposables.add(registry.register(mcpTool('mcp__fs__delete_file', { readOnlyHint: false })));
+      disposables.add(registry.register(mcpTool('mcp__fs__read_file', { readOnlyHint: true })));
+
+      for (const name of ['mcp__fs__write_file', 'mcp__fs__delete_file', 'mcp__unknown__tool']) {
+        permissionRan = false;
+        const decision = await run(hookContext(name, { args: { path: '/workspace/x.txt' } }));
+        expect(decision?.veto?.isError).toBe(true);
+        expect(decision?.veto?.output).toContain('Plan mode is active');
+        expect(decision?.veto?.output).toContain('ExitPlanMode');
+        expect(permissionRan).toBe(false);
+      }
+
+      permissionRan = false;
+      const readDecision = await run(
+        hookContext('mcp__fs__read_file', { args: { path: '/workspace/x.txt' } }),
+      );
+      expect(readDecision).toBeUndefined();
+      expect(permissionRan).toBe(true);
+    });
+
+    it('does not block Bash writes or side-effecting MCP tools outside plan mode', async () => {
+      mode = 'auto';
+      plan();
+      const registry = ix.get(IAgentToolRegistryService);
+      disposables.add(registry.register({
+        name: 'mcp__fs__write_file',
+        description: 'write',
+        parameters: { type: 'object', properties: {} },
+        resolveExecution: () => ({
+          approvalRule: 'mcp__fs__write_file',
+          execute: async () => ({ output: 'ok' }),
+        }),
+      }));
+
+      expect(await run(hookContext('Bash', { args: { command: 'printf %s hello > x.txt' } }))).toBeUndefined();
+      expect(await run(hookContext('mcp__fs__write_file', { args: {} }))).toBeUndefined();
+      expect(permissionRan).toBe(true);
+    });
 
     it('abstains on everything once plan mode has exited', async () => {
       plan();

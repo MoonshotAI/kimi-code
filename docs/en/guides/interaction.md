@@ -89,7 +89,7 @@ Always Ask mode also runs shell commands such as `ls`, `cat`, `rg`, `find`, or `
 
 ### Plan mode
 
-In Plan mode the agent first outputs an action plan and waits for your approval before modifying any files — useful for complex or high-risk tasks. Only you can turn Plan mode on; the agent never enters it on its own, even when you ask it to in chat.
+In Plan mode the agent first outputs an action plan and waits for your approval before modifying any files — useful for complex or high-risk tasks. Until the plan is approved, in every permission mode, file edits are limited to the plan file itself, `Bash` only runs read-only commands, and MCP tools must declare `readOnlyHint: true` (no side effects) to run. Only you can turn Plan mode on; the agent never enters it on its own, even when you ask it to in chat.
 
 - Toggle: `Shift-Tab` or `/plan`
 - Clear the current plan: `/plan clear` (only while idle)
