@@ -14,7 +14,7 @@ import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestSer
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService, type HostArgsInput } from '#/app/bootstrap/bootstrap';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import type { MarketplacePluginInstall } from '#/features/plugin/app/marketplaceService';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import {

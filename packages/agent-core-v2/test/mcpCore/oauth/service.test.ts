@@ -8,7 +8,7 @@ import type { ILogger as Logger } from '#/_base/log/log';
 import {
   createMcpAuthTool,
   MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE,
-} from '#/agent/mcp/tools/auth';
+} from '#/features/mcp/agent/tools/auth';
 import * as callbackServerModule from '#/mcpCore/oauth/callback-server';
 import {
   META_SUFFIX,

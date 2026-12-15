@@ -3,7 +3,7 @@ import { AsyncEmitter, Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IRegionService } from '#/app/region/region';
 import type { PluginToggleEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';

@@ -12,6 +12,7 @@ import { FileHistoryFeature } from '#/features/fileHistory/fileHistoryFeature';
 import { GoalFeature } from '#/features/goal/goalFeature';
 import { InteractionFeature } from '#/features/interaction/interactionFeature';
 import { InterruptionReminderFeature } from '#/features/interruptionReminder/interruptionReminderFeature';
+import { McpFeature } from '#/features/mcp/mcpFeature';
 import { NotifyFeature } from '#/features/notify/notifyFeature';
 import { PlanFeature } from '#/features/plan/planFeature';
 import { PluginFeature } from '#/features/plugin/pluginFeature';
@@ -63,4 +64,5 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   TodoFeature,
   NotifyFeature,
   CompactionFeature,
+  McpFeature,
 ];

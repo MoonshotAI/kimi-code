@@ -71,10 +71,10 @@
 //     llmRequester.lastMeasuredRequest                src/agent/loop/requestObservation.ts
 //     loop.disposing                                  src/agent/loop/loopService.ts
 //     loop.lastRequestId                              src/agent/loop/turnProjection.ts
-//     mcp.discovery                                   src/agent/mcp/mcpDiscoveryOps.ts
-//     mcp.discoveryWritesReady                        src/agent/mcp/mcpService.ts
-//     mcp.failures                                    src/agent/mcp/mcpFailureOps.ts
-//     mcp.mcpToolsByServer                            src/agent/mcp/mcpService.ts
+//     mcp.discovery                                   src/features/mcp/agent/mcpDiscoveryOps.ts
+//     mcp.discoveryWritesReady                        src/features/mcp/agent/mcpService.ts
+//     mcp.failures                                    src/features/mcp/agent/mcpFailureOps.ts
+//     mcp.mcpToolsByServer                            src/features/mcp/agent/mcpService.ts
 //     media.budgetDropped                             src/agent/media/mediaResolverService.ts
 //     media.registeredKey                             src/agent/media/mediaToolsRegistrar.ts
 //     media.resolved                                  src/agent/media/mediaResolverService.ts
@@ -1115,19 +1115,6 @@ export interface AgentStateSnapshot {
   };
   // src/agent/loop/turnProjection.ts
   'loop.lastRequestId': string | undefined;
-  // src/agent/mcp/mcpDiscoveryOps.ts
-  // replayable · durable — folds: McpToolsDiscovered
-  'mcp.discovery': /* McpDiscoveryState — packages/agent-core-v2/src/agent/mcp/mcpDiscoveryOps.ts */ {
-    readonly seen: readonly string[];
-  };
-  // src/agent/mcp/mcpFailureOps.ts
-  // replayable · durable — folds: McpServerFailed, McpServerFailureResolved
-  'mcp.failures': /* McpFailureState — packages/agent-core-v2/src/agent/mcp/mcpFailureOps.ts */ {
-    readonly open: readonly string[];
-  };
-  // src/agent/mcp/mcpService.ts
-  'mcp.discoveryWritesReady': boolean;
-  'mcp.mcpToolsByServer': Map<string, string[]>;
   // src/agent/media/mediaResolverService.ts
   'media.budgetDropped': Set<string>;
   'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
@@ -1353,6 +1340,19 @@ export interface AgentStateSnapshot {
     } | undefined;
     readonly consumedTurnIds: readonly number[];
   };
+  // src/features/mcp/agent/mcpDiscoveryOps.ts
+  // replayable · durable — folds: McpToolsDiscovered
+  'mcp.discovery': /* McpDiscoveryState — packages/agent-core-v2/src/features/mcp/agent/mcpDiscoveryOps.ts */ {
+    readonly seen: readonly string[];
+  };
+  // src/features/mcp/agent/mcpFailureOps.ts
+  // replayable · durable — folds: McpServerFailed, McpServerFailureResolved
+  'mcp.failures': /* McpFailureState — packages/agent-core-v2/src/features/mcp/agent/mcpFailureOps.ts */ {
+    readonly open: readonly string[];
+  };
+  // src/features/mcp/agent/mcpService.ts
+  'mcp.discoveryWritesReady': boolean;
+  'mcp.mcpToolsByServer': Map<string, string[]>;
   // src/features/plan/injection/planModeInjection.ts
   'plan.wasActive': boolean;
   // src/features/plan/planOps.ts

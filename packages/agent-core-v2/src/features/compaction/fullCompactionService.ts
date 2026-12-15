@@ -41,7 +41,7 @@ import type { CompactionFailedEvent, CompactionFinishedEvent } from '#/app/telem
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload, unwrapErrorCause } from "#/errors";
 import type { KimiErrorPayload } from "#/_base/errors/serialize";
-import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
+import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { renderCompactionInstruction } from './compactionInstruction';

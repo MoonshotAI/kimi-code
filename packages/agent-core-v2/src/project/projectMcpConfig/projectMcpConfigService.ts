@@ -12,10 +12,10 @@ import {
   loadMcpConfigLayers,
   mergeMcpServerEntries,
   resolveMcpJsonPaths,
-} from '#/app/mcpConfig/configLoader';
-import { MCP_SECTION, mcpTunablesFromSection, type McpSection } from '#/app/mcpConfig/configSection';
-import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+} from '#/features/mcp/app/mcpConfig/configLoader';
+import { MCP_SECTION, mcpTunablesFromSection, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
+import { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import type { PluginMcpServerEntry } from '#/features/plugin/app/types';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
