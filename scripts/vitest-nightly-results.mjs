@@ -20,7 +20,7 @@ function fileCounts(project, file, tests) {
   return { project, file, passed: count(['passed']), failed: count(['failed']), skipped: count(['skipped', 'pending']) };
 }
 
-export function nightlyResults({ modules, unhandledErrors, reason, shard, suite = 'unit', platform = process.platform, environment = runEnvironment() }) {
+export function nightlyResults({ modules, unhandledErrors, reason, shard, warningsByTask, suite = 'unit', platform = process.platform, environment = runEnvironment() }) {
   if (!SUITES.includes(suite)) throw new Error(`${RESULTS_SUITE} must be one of ${SUITES.join(', ')}, not ${suite}`);
   const errors = [];
   const failures = [];
@@ -35,7 +35,14 @@ export function nightlyResults({ modules, unhandledErrors, reason, shard, suite 
     for (const test of module.children.allTests('failed')) {
       failures.push({ project, file, title: `${file} > ${test.fullName}`, status: 'failed', note: headline(test.result().errors?.[0]) });
     }
-    files.push(fileCounts(project, file, [...module.children.allTests()]));
+    const tests = [...module.children.allTests()];
+    const entry = fileCounts(project, file, tests);
+    if (warningsByTask?.size) {
+      const owners = [module, ...module.children.allSuites(), ...tests];
+      const pairs = new Set(owners.flatMap(owner => [...(warningsByTask.get(owner.id) ?? [])]));
+      if (pairs.size) entry.missingServices = [...pairs].toSorted((a, b) => a.localeCompare(b));
+    }
+    files.push(entry);
   }
   for (const error of unhandledErrors) errors.push(`用例以外的未处理错误：${headline(error)}`);
   if (reason === 'interrupted') errors.push('运行被中断，有些用例可能没跑');
@@ -55,11 +62,17 @@ export function nightlyResults({ modules, unhandledErrors, reason, shard, suite 
 export default class NightlyResultsReporter {
   missingServices = new Map();
 
-  onUserConsoleLog({ type, content }) {
+  warningsByTask = new Map();
+
+  onUserConsoleLog({ type, content, taskId }) {
     if (type !== 'stderr') return;
     for (const [, consumer, service] of content.matchAll(/^\[createInstance\] ([\w.-]+) depends on ([\w.-]+) which is NOT registered\.$/gm)) {
       const id = `${consumer} → ${service}`;
       this.missingServices.set(id, (this.missingServices.get(id) ?? 0) + 1);
+      if (taskId) {
+        if (!this.warningsByTask.has(taskId)) this.warningsByTask.set(taskId, new Set());
+        this.warningsByTask.get(taskId).add(id);
+      }
     }
   }
 
@@ -72,7 +85,7 @@ export default class NightlyResultsReporter {
     if (file === undefined || file === '') return;
     mkdirSync(dirname(file), { recursive: true });
     const suite = process.env[RESULTS_SUITE] || undefined;
-    const report = nightlyResults({ modules, unhandledErrors, reason, shard: this.shard, suite });
+    const report = nightlyResults({ modules, unhandledErrors, reason, shard: this.shard, suite, warningsByTask: this.warningsByTask });
     if (this.missingServices.size) report.missingServices = Object.fromEntries(this.missingServices);
     writeFileSync(file, `${JSON.stringify(report)}\n`);
   }

@@ -13,7 +13,6 @@ import { IAgentUserToolService, type UserToolRegistration } from '#/agent/userTo
 import { AgentUserToolService } from '#/agent/userTool/userToolService';
 import { userToolKey } from '#/agent/userTool/userToolOps';
 import { interactions } from '#/human/interaction/facade';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -21,6 +20,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { startNativeTool, stubNativeTool } from '../../tools/fixtures/execute-tool';
 import {
   registerTestAgentWire,
@@ -83,7 +83,7 @@ beforeEach(() => {
   disposables = new DisposableStore();
   ix = disposables.add(new TestInstantiationService());
   ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-  ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(ix);
   ix.set(IAgentStateService, new AgentStateService());
   ix.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
   profile = createProfileStub();
@@ -189,7 +189,7 @@ describe('AgentUserToolService (wire-backed)', () => {
 
     const ixChild = disposables.add(new TestInstantiationService());
     ixChild.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ixChild.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ixChild);
     ixChild.set(IAgentStateService, new AgentStateService());
     ixChild.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     const childProfile = createProfileStub();
@@ -234,7 +234,7 @@ describe('AgentUserToolService (wire-backed)', () => {
 
     const ixChild = disposables.add(new TestInstantiationService());
     ixChild.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ixChild.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ixChild);
     ixChild.set(IAgentStateService, new AgentStateService());
     ixChild.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     const childProfile = createProfileStub([]);
@@ -299,7 +299,7 @@ describe('AgentUserToolService (wire-backed)', () => {
   it('execute parks under a minted interaction id and keeps the provider toolCallId on the payload', async () => {
     const ixExec = disposables.add(new TestInstantiationService());
     ixExec.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ixExec.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ixExec);
     ixExec.set(IAgentStateService, new AgentStateService());
     ixExec.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     ixExec.stub(IAgentLoopService, createProfileStub());
@@ -384,7 +384,7 @@ describe('AgentUserToolService (wire-backed)', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IAgentStateService, new AgentStateService());
     ix2.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     const profile2 = createProfileStub();
