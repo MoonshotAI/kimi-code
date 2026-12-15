@@ -85,6 +85,17 @@ describe('server-v2 OpenAPI', () => {
     }
   });
 
+  it('marks legacy POST prompts as deprecated alongside PUT prompts/{prompt_id}', async () => {
+    const doc = await fetchOpenApi();
+    const legacy = operation(doc, '/api/v1/sessions/{session_id}/prompts', 'post');
+    const put = operation(doc, '/api/v1/sessions/{session_id}/prompts/{prompt_id}', 'put');
+
+    expect(legacy['deprecated']).toBe(true);
+    expect(legacy['operationId']).toBe('submitPrompt');
+    expect(put['deprecated']).toBeUndefined();
+    expect(put['operationId']).toBe('putPrompt');
+  });
+
   it('keeps the experimental session actions out of the document', async () => {
     const paths = asRecord((await fetchOpenApi())['paths']);
 

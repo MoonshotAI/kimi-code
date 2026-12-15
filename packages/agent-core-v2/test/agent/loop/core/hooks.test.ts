@@ -611,6 +611,69 @@ describe('hook failure policies', () => {
   });
 });
 
+describe('blocked turn scheduling', () => {
+  it('continues queued user prompts after a queued user prompt is blocked at turn.starting', async () => {
+    const model = scriptedModel(say('first reply'), say('third reply'));
+    const loop = createLoop({
+      requester: testkitRequester(model),
+      executor: successfulExecutor([]),
+      hooks: [
+        {
+          point: 'turn.starting',
+          hook: (event) => {
+            const blocked = event.pending.some((item) => extractText(item.message) === 'block me');
+            return blocked ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } } : undefined;
+          },
+        },
+      ],
+    });
+    const gate = loop.acquireGate();
+    if (!gate) throw new Error('expected gate');
+    loop.submit(createUserMessage('first', { promptId: 'p_first' }));
+    loop.submit(createUserMessage('block me', { promptId: 'p_block' }));
+    loop.submit(createUserMessage('third', { promptId: 'p_third' }));
+    const settled = once(loop, (event) => event.type === 'turn.ended' && event.turnId === 2);
+    gate.dispose();
+    await settled;
+
+    expect(loop.state.status).toBe('idle');
+    expect(loop.state.held).toBe(false);
+    expect(loop.state.inbox.normal).toEqual([]);
+    expect(model.requests()).toHaveLength(2);
+    await loop.close();
+  });
+
+  it('keeps a blocked notify-only turn held so the restored notification does not spin', async () => {
+    const model = scriptedModel(say('seed reply'));
+    const loop = createLoop({
+      requester: testkitRequester(model),
+      executor: successfulExecutor([]),
+      hooks: [
+        {
+          point: 'turn.starting',
+          hook: (event) => {
+            const notifyOnly = event.pending.length > 0 && event.pending.every((item) => item.kind === 'notify');
+            return notifyOnly ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } } : undefined;
+          },
+        },
+        {
+          point: 'step.stopping',
+          hook: (event) => {
+            if (event.turnId === 0) loop.notify(createUserMessage('background', { promptId: 'n_1' }));
+          },
+        },
+      ],
+    });
+    loop.submit(createUserMessage('seed', { promptId: 'p_seed' }));
+    await once(loop, (event) => event.type === 'turn.ended' && event.turnId === 1);
+
+    expect(loop.state.status).toBe('idle');
+    expect(loop.state.held).toBe(true);
+    expect(model.requests()).toHaveLength(1);
+    await loop.close();
+  });
+});
+
 describe('notify turn handoff', () => {
   it('ends the current turn after a tool step and consumes notify in a new turn', async () => {
     const events: LoopEmitted[] = [];

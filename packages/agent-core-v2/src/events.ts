@@ -1,4 +1,4 @@
-import type { CompactionBlockedEvent, CompactionCancelledEvent, CompactionCompletedEvent, CompactionStartedEvent } from '#/agent/fullCompaction/compactionOps';
+import type { CompactionBlockedEvent, CompactionCancelledEvent, CompactionCompletedEvent, CompactionScheduleChangedEvent, CompactionStartedEvent } from '#/agent/fullCompaction/compactionOps';
 import type { TurnStartedEvent, TurnStepCompletedEvent, TurnStepInterruptedEvent, TurnStepRetryingEvent, TurnStepStartedEvent, TurnStepStreamResetEvent, AssistantDeltaEvent, ThinkingDeltaEvent } from '#/agent/loop/turnEvents';
 import type { TurnEndedEvent } from '#/agent/loop/turnOps';
 import type { PluginCommandActivatedEvent } from '#/agent/pluginCommand/pluginCommand';
@@ -84,6 +84,7 @@ export type AgentEvent =
   | SubagentCancelledEvent
   | CompactionStartedEvent
   | CompactionBlockedEvent
+  | CompactionScheduleChangedEvent
   | CompactionCancelledEvent
   | CompactionCompletedEvent
   | TaskStartedEvent
