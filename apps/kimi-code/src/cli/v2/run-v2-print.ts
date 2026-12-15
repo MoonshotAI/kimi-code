@@ -203,15 +203,17 @@ export async function runV2Print(
   try {
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
-      telemetryService.addAppender(
-        createCloudAppender(services, {
-          deviceId,
-          appName: CLI_USER_AGENT_PRODUCT,
-          uiMode: PROMPT_UI_MODE,
-          model: opts.model ?? defaultModel,
-          getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
-        }),
-      );
+      const getIdentity = () => auth.getCachedIdentity?.() ?? Promise.resolve(null);
+      const appender = createCloudAppender(services, {
+        deviceId,
+        appName: CLI_USER_AGENT_PRODUCT,
+        uiMode: PROMPT_UI_MODE,
+        model: opts.model ?? defaultModel,
+        getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+        getIdentity,
+      });
+      telemetryService.addAppender(appender);
+      void appender.refreshIdentity();
       const regionResolution = currentKimiRegionResolution();
       initializeTelemetry({
         homeDir,
@@ -226,6 +228,7 @@ export async function runV2Print(
         endpoint: () => currentKimiProfile().telemetryEndpoint,
         getAccessToken: async () =>
           (await auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+        getIdentity,
         onUnexpectedError: (error) => console.error('[unexpected]', error),
       });
     }

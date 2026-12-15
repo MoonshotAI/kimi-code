@@ -145,6 +145,7 @@ vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   shutdownTelemetry: mocks.shutdownTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
+  setTelemetryIdentity: vi.fn(),
   withTelemetryContext: mocks.withTelemetryContext,
 }));
 
@@ -345,6 +346,7 @@ describe('runShell', () => {
       resolveRegion: expect.any(Function),
       endpoint: expect.any(Function),
       getAccessToken: expect.any(Function),
+      getIdentity: expect.any(Function),
       onUnexpectedError: expect.any(Function),
     });
     const telemetryOptions = mocks.initializeTelemetry.mock.calls[0]![0] as {

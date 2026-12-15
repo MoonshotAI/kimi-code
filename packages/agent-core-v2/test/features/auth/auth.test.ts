@@ -94,6 +94,7 @@ interface FakeToolkit {
   readonly logout: ReturnType<typeof vi.fn>;
   readonly switchWorkspace: ReturnType<typeof vi.fn>;
   readonly getCachedAccessToken: ReturnType<typeof vi.fn>;
+  readonly getCachedIdentity: ReturnType<typeof vi.fn>;
   readonly tokenProvider: ReturnType<typeof vi.fn>;
   readonly getManagedUsage: ReturnType<typeof vi.fn>;
   readonly getManagedUserInfo: ReturnType<typeof vi.fn>;
@@ -176,6 +177,7 @@ describe('OAuthService', () => {
         target: { kind: 'personal' },
       }),
       getCachedAccessToken: vi.fn().mockResolvedValue(undefined),
+      getCachedIdentity: vi.fn().mockResolvedValue(null),
       tokenProvider: vi.fn().mockReturnValue({ getAccessToken: async () => 'access-token' }),
       getManagedUsage: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       getManagedUserInfo: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
@@ -217,6 +219,7 @@ describe('OAuthService', () => {
         reg.defineInstance(IOAuthToolkit, toolkit as unknown as IOAuthToolkit);
         reg.definePartialInstance(ITelemetryService, {
           track2: vi.fn(),
+          setIdentity: vi.fn(),
           flush: vi.fn().mockResolvedValue(undefined),
         });
         reg.define(IRegionService, RegionService);
@@ -1484,6 +1487,37 @@ describe('OAuthService', () => {
     });
     expect(telemetryFlush).toHaveBeenCalledOnce();
     expect(toolkit.logout).toHaveBeenCalledOnce();
+  });
+
+  it('keeps business identity on logout until credentials are removed', async () => {
+    const telemetry = ix.get(ITelemetryService);
+    const setIdentity = telemetry.setIdentity as unknown as Mock<(identity: { businessId?: string } | null) => void>;
+    const telemetryFlush = telemetry.flush as unknown as Mock;
+    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    toolkit.getCachedIdentity.mockResolvedValue({ businessId: 'biz_1' });
+    const svc = createService();
+    await svc.getTelemetryIdentity?.(OAUTH_PROVIDER);
+    setIdentity.mockClear();
+
+    const steps: string[] = [];
+    setIdentity.mockImplementation((identity) => {
+      steps.push(`identity:${identity?.businessId ?? 'null'}`);
+    });
+    telemetryFlush.mockImplementation(() => {
+      steps.push('flush');
+      expect(setIdentity).not.toHaveBeenCalled();
+      return Promise.resolve();
+    });
+
+    await svc.logout(OAUTH_PROVIDER);
+
+    expect(steps).toEqual(['flush', 'identity:null']);
+    expect(telemetryFlush.mock.invocationCallOrder[0]).toBeLessThan(
+      toolkit.logout.mock.invocationCallOrder[0]!,
+    );
+    expect(toolkit.logout.mock.invocationCallOrder[0]).toBeLessThan(
+      setIdentity.mock.invocationCallOrder[0]!,
+    );
   });
 
   it('marks revocation-triggered logout and skips logout telemetry when no token is cached', async () => {

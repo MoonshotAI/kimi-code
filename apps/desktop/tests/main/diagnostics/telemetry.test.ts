@@ -68,7 +68,10 @@ function makeCore(configValue: unknown, opts: { getThrows?: boolean } = {}) {
     track2: vi.fn(),
     shutdown: vi.fn().mockResolvedValue(undefined),
   };
-  const auth = { getCachedAccessToken: vi.fn().mockResolvedValue('tok-1') };
+  const auth = {
+    getCachedAccessToken: vi.fn().mockResolvedValue('tok-1'),
+    getCachedIdentity: vi.fn().mockResolvedValue(null),
+  };
   const services: Record<string, unknown> = {
     IConfigService: configService,
     ITelemetryService: telemetryService,
@@ -81,6 +84,7 @@ function makeCore(configValue: unknown, opts: { getThrows?: boolean } = {}) {
 function makeAppender() {
   return {
     track: vi.fn(),
+    refreshIdentity: vi.fn().mockResolvedValue(undefined),
     startPeriodicFlush: vi.fn(),
     stopPeriodicFlush: vi.fn(),
     retryDiskEvents: vi.fn().mockResolvedValue(undefined),

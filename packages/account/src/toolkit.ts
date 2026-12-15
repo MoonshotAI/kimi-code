@@ -47,7 +47,7 @@ import {
 } from './managed-workspaces';
 import { OAuthManager, type LoginOptions, type OAuthManagerOptions } from './oauth-manager';
 import { FileTokenStorage, type TokenStorage } from './storage';
-import type { OAuthFlowConfig } from './types';
+import type { KimiTokenIdentity, OAuthFlowConfig } from './types';
 
 export interface BearerTokenProvider {
   getAccessToken(options?: { readonly force?: boolean | undefined }): Promise<string>;
@@ -165,13 +165,11 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<AuthStatus> {
     const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
-    const oauthHost = this.oauthHostFor(oauthRef);
-    const oauthKey = oauthRef?.key ?? this.defaultOAuthKey(undefined, oauthHost);
     return {
       providers: [
         {
           providerName: name,
-          hasToken: await this.managerFor(name, oauthKey, oauthHost).hasToken(),
+          hasToken: await this.managerForRef(name, oauthRef).hasToken(),
         },
       ],
     };
@@ -262,11 +260,8 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<KimiOAuthLogoutResult> {
-    const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
-    const oauthHost = this.oauthHostFor(oauthRef);
-    const oauthKey = oauthRef?.key ?? this.defaultOAuthKey(undefined, oauthHost);
-    return this.enqueueMutation(this.mutationKeyFor(name, oauthKey, oauthHost), async () => {
-      await this.managerFor(name, oauthKey, oauthHost).logout();
+    return this.withManagerMutation(providerName, { oauthRef }, async (manager, name) => {
+      await manager.logout();
       if (this.configAdapter?.remove !== undefined && name === KIMI_CODE_PROVIDER_NAME) {
         const config = await this.configAdapter.read();
         this.configAdapter.remove(config);
@@ -283,31 +278,73 @@ export class KimiOAuthToolkit<TConfig = unknown> {
       readonly oauthRef?: KimiOAuthTokenRef | undefined;
     } = {},
   ): Promise<string> {
-    const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
-    const oauthHost = this.oauthHostFor(options.oauthRef);
-    const oauthKey = options.oauthRef?.key ?? this.defaultOAuthKey(undefined, oauthHost);
-    return this.managerFor(name, oauthKey, oauthHost).ensureFresh(options);
+    return this.managerForRef(providerName, options.oauthRef).ensureFresh(options);
   }
 
   async getCachedAccessToken(
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<string | undefined> {
+    return this.managerForRef(providerName, oauthRef).getCachedAccessToken();
+  }
+
+  async getCachedIdentity(
+    providerName?: string,
+    oauthRef?: KimiOAuthTokenRef,
+  ): Promise<KimiTokenIdentity | null> {
+    return this.managerForRef(providerName, oauthRef).getCachedIdentity();
+  }
+
+  private managerForRef(providerName?: string, oauthRef?: KimiOAuthTokenRef): OAuthManager {
+    return this.resolveManager(providerName, { oauthRef }).manager;
+  }
+
+  private resolveManager(providerName: string | undefined, options: KimiOAuthWorkspaceOptions) {
     const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
-    const oauthHost = this.oauthHostFor(oauthRef);
-    const oauthKey = oauthRef?.key ?? this.defaultOAuthKey(undefined, oauthHost);
-    return this.managerFor(name, oauthKey, oauthHost).getCachedAccessToken();
+    const oauthHost = this.oauthHostFor(options.oauthRef, options.oauthHost);
+    const oauthKey = options.oauthRef?.key ?? this.defaultOAuthKey(options.baseUrl, oauthHost);
+    return { name, manager: this.managerFor(name, oauthKey, oauthHost), oauthKey, oauthHost };
+  }
+
+  private withManagerMutation<T>(
+    providerName: string | undefined,
+    options: KimiOAuthWorkspaceOptions,
+    fn: (manager: OAuthManager, name: string) => Promise<T>,
+  ): Promise<T> {
+    const { name, manager, oauthKey, oauthHost } = this.resolveManager(providerName, options);
+    return this.enqueueMutation(this.mutationKeyFor(name, oauthKey, oauthHost), () =>
+      fn(manager, name),
+    );
+  }
+
+  async ensureIdentity(
+    providerName?: string,
+    options: KimiOAuthWorkspaceOptions = {},
+  ): Promise<KimiTokenIdentity | null> {
+    return this.withManagerMutation(providerName, options, async (manager) => {
+      const accessToken = await manager.getCachedAccessToken();
+      if (accessToken === undefined) return null;
+      const cached = await manager.getCachedIdentity();
+      if (cached?.businessId !== undefined) return cached;
+      const result = await fetchManagedWorkspaces(
+        managedWorkspacesUrl(options.baseUrl),
+        accessToken,
+        { ...this.managedRequestInit(), timeoutMs: 5_000 },
+      );
+      if (result.kind === 'error') return cached;
+      const current = result.workspaces.find((entry) => entry.current);
+      const businessId = current?.kind === 'business' ? current.businessId : '';
+      return (await manager.updateIdentity(accessToken, { businessId })) ?? { businessId };
+    });
   }
 
   tokenProvider(
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): BearerTokenProvider {
-    const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
-    const oauthHost = this.oauthHostFor(oauthRef);
-    const oauthKey = oauthRef?.key ?? this.defaultOAuthKey(undefined, oauthHost);
+    const manager = this.managerForRef(providerName, oauthRef);
     return {
-      getAccessToken: (options) => this.managerFor(name, oauthKey, oauthHost).ensureFresh(options),
+      getAccessToken: (options) => manager.ensureFresh(options),
       isNonRecoverableErrorCode: isBusinessMembershipRevokedCode,
     };
   }
@@ -344,11 +381,10 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     providerName?: string,
     options: KimiOAuthWorkspaceOptions = {},
   ): Promise<KimiOAuthWorkspaceSwitchResult> {
-    const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
     const oauthHost = this.oauthHostFor(options.oauthRef, options.oauthHost);
-    const oauthKey = options.oauthRef?.key ?? this.defaultOAuthKey(options.baseUrl, oauthHost);
-    return this.enqueueMutation(this.mutationKeyFor(name, oauthKey, oauthHost), async () => {
-      const manager = this.managerFor(name, oauthKey, oauthHost);
+    const oauthKey =
+      options.oauthRef?.key ?? this.defaultOAuthKey(options.baseUrl, oauthHost);
+    return this.withManagerMutation(providerName, options, async (manager, name) => {
       const warnings: string[] = [];
       let switchedAccessToken: string;
       try {

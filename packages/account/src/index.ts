@@ -24,6 +24,7 @@ export type { BusinessMembershipRevokedCode, ManagedOAuthFailureInfo } from './b
 export type {
   DeviceAuthorization,
   DeviceHeaders,
+  KimiTokenIdentity,
   OAuthFlowConfig,
   OAuthStorageBackend,
   TokenInfo,

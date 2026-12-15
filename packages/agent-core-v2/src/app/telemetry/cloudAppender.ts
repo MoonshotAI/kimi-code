@@ -13,7 +13,7 @@ import { IRegionService } from '#/app/region/region';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
 import type { ITelemetryAppender, TelemetryAppenderRecord } from './telemetry';
-import type { TelemetryProperties } from './context';
+import type { TelemetryIdentity, TelemetryProperties } from './context';
 import {
   type CloudContext,
   type CloudPrimitive,
@@ -38,6 +38,7 @@ export interface CloudAppenderOptions {
   readonly terminal?: string;
   readonly locale?: string;
   readonly getAccessToken?: () => string | null | Promise<string | null>;
+  readonly getIdentity?: () => Promise<TelemetryIdentity | null>;
   readonly endpoint?: string;
   readonly flushThreshold?: number;
   readonly flushIntervalMs?: number;
@@ -56,6 +57,7 @@ export interface CloudAppenderHostOptions {
   readonly buildSha?: string;
   readonly sessionId?: string;
   readonly getAccessToken?: () => string | null | Promise<string | null>;
+  readonly getIdentity?: () => Promise<TelemetryIdentity | null>;
 }
 
 export function createCloudAppender(
@@ -78,8 +80,12 @@ export class CloudAppender implements ITelemetryAppender {
   private readonly transport: CloudTransport;
   private readonly context: CloudContext;
   private readonly resolveRegion: () => KimiRegionResolution;
+  private readonly getIdentity: (() => Promise<TelemetryIdentity | null>) | undefined;
   private readonly flushThreshold: number;
   private readonly flushIntervalMs: number;
+  private readonly pendingIdentity = new WeakSet<EnrichedCloudEvent>();
+  private identity: TelemetryIdentity | null = null;
+  private identityResolved = false;
   private deviceId: string;
   private sessionId: string | null;
   private buffer: EnrichedCloudEvent[] = [];
@@ -89,6 +95,7 @@ export class CloudAppender implements ITelemetryAppender {
     this.deviceId = options.deviceId;
     this.sessionId = options.sessionId ?? null;
     this.resolveRegion = options.resolveRegion;
+    this.getIdentity = options.getIdentity;
     this.flushThreshold = options.flushThreshold ?? DEFAULT_FLUSH_THRESHOLD;
     this.flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
     this.context = buildContext(options);
@@ -110,6 +117,32 @@ export class CloudAppender implements ITelemetryAppender {
     });
   }
 
+  setIdentity(identity: TelemetryIdentity | null): void {
+    this.identity = identity;
+    this.identityResolved = true;
+    this.buffer.forEach((event) => {
+      if (this.pendingIdentity.delete(event)) this.applyIdentity(event, true);
+    });
+  }
+
+  async refreshIdentity(): Promise<void> {
+    if (this.getIdentity === undefined) return;
+    try {
+      this.setIdentity(await this.getIdentity());
+    } catch {}
+  }
+
+  private applyIdentity(event: EnrichedCloudEvent, resolved: boolean): void {
+    if (!resolved) {
+      this.pendingIdentity.add(event);
+      return;
+    }
+    const businessId = this.identity?.businessId;
+    if (businessId && event.properties['business_id'] === undefined) {
+      event.properties['business_id'] = businessId;
+    }
+  }
+
   track(record: TelemetryAppenderRecord): void {
     this.refreshRegionContext();
     const ambientSessionId = record.context['session_id'];
@@ -123,6 +156,7 @@ export class CloudAppender implements ITelemetryAppender {
       properties: cleanTelemetryProperties(sanitizeProperties(record.properties)),
       context: this.envelopeContext(record.context),
     };
+    this.applyIdentity(enriched, this.identityResolved);
     this.buffer.push(enriched);
     if (this.buffer.length >= this.flushThreshold) {
       void this.flush().catch(() => {});
@@ -145,6 +179,7 @@ export class CloudAppender implements ITelemetryAppender {
   }
 
   async flush(): Promise<void> {
+    await this.refreshIdentity();
     if (this.buffer.length === 0) return;
     const events = this.buffer;
     this.buffer = [];

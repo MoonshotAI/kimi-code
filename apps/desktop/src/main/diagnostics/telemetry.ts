@@ -114,8 +114,10 @@ export async function wireDesktopTelemetry(
       appName: DESKTOP_PRODUCT_NAME,
       uiMode: DESKTOP_UI_MODE,
       getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+      getIdentity: () => auth.getCachedIdentity?.() ?? Promise.resolve(null),
     });
     telemetry.addAppender(appender);
+    void appender.refreshIdentity();
     setDesktopTrackImpl((event, properties) => {
       const { session_id, ...eventProperties } = properties ?? {};
       appender.track({

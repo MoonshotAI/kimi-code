@@ -8,6 +8,11 @@ export interface TokenInfo {
   readonly tokenType: string;
   readonly expiresIn: number;
   readonly revokedReasonCode?: string;
+  readonly businessId?: string;
+}
+
+export interface KimiTokenIdentity {
+  readonly businessId?: string;
 }
 
 export interface DeviceAuthorization {
@@ -44,6 +49,7 @@ export interface TokenInfoWire {
   readonly token_type: string;
   readonly expires_in: number;
   readonly revoked_reason_code?: string;
+  readonly business_id?: string;
 }
 
 export function tokenToWire(token: TokenInfo): TokenInfoWire {
@@ -57,6 +63,7 @@ export function tokenToWire(token: TokenInfo): TokenInfoWire {
     ...(token.revokedReasonCode !== undefined
       ? { revoked_reason_code: token.revokedReasonCode }
       : {}),
+    ...(token.businessId !== undefined ? { business_id: token.businessId } : {}),
   };
 }
 
@@ -71,5 +78,6 @@ export function tokenFromWire(wire: Partial<TokenInfoWire>): TokenInfo {
     ...(typeof wire.revoked_reason_code === 'string' && wire.revoked_reason_code.length > 0
       ? { revokedReasonCode: wire.revoked_reason_code }
       : {}),
+    ...(typeof wire.business_id === 'string' ? { businessId: wire.business_id } : {}),
   };
 }

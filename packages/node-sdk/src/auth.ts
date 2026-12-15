@@ -37,7 +37,7 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 
 import { mapOAuthTokenError } from '#/oauth-error';
-import type { TelemetryClient } from '#/telemetry';
+import type { TelemetryClient, TelemetryIdentity } from '#/telemetry';
 
 export type KimiAuthLoginOptions = Omit<KimiOAuthLoginOptions, 'provisionConfig'> & {
   /**
@@ -182,6 +182,7 @@ export class KimiAuthFacade {
       });
       throw error;
     }
+    await this.getTelemetryIdentity(result.providerName, true);
     this.options.telemetry?.track('oauth_login_finished', {
       provider: result.providerName,
       status: 'authenticated',
@@ -229,6 +230,9 @@ export class KimiAuthFacade {
       }
     }
     const result = await this.toolkit.logout(providerName, oauthRef);
+    if ((providerName ?? KIMI_CODE_PROVIDER_NAME) === KIMI_CODE_PROVIDER_NAME) {
+      this.options.telemetry?.setIdentity?.(null);
+    }
     this.notifyConfigUpdated();
     this.options.onIdentityChanged?.({
       providerName: result.providerName,
@@ -298,6 +302,7 @@ export class KimiAuthFacade {
       });
       throw error;
     }
+    await this.getTelemetryIdentity(result.providerName);
     this.options.telemetry?.track('oauth_workspace_switch_finished', {
       provider: result.providerName,
       target_type: target.kind,
@@ -338,6 +343,36 @@ export class KimiAuthFacade {
       providerName,
       this.runtimeOAuthRef(providerName, oauthRef),
     );
+  }
+
+  async getTelemetryIdentity(
+    providerName: string = KIMI_CODE_PROVIDER_NAME,
+    waitForResolution = false,
+  ): Promise<TelemetryIdentity | null> {
+    if (providerName !== KIMI_CODE_PROVIDER_NAME) return null;
+    const auth = this.resolveRuntimeManagedAuth(providerName);
+    const cached = await this.toolkit
+      .getCachedIdentity(providerName, auth.oauthRef)
+      .catch(() => null);
+    if (cached !== null && cached.businessId === undefined) {
+      const resolving = this.toolkit
+        .ensureIdentity(providerName, {
+          oauthRef: auth.oauthRef,
+          ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
+        })
+        .catch(() => null);
+      if (waitForResolution) {
+        const resolved = await resolving;
+        const identity = resolved ?? cached;
+        this.options.telemetry?.setIdentity?.(identity);
+        return identity;
+      }
+      void resolving.then((resolved) => {
+        if (resolved !== null) this.options.telemetry?.setIdentity?.(resolved);
+      });
+    }
+    this.options.telemetry?.setIdentity?.(cached);
+    return cached;
   }
 
   readonly resolveOAuthTokenProvider = (

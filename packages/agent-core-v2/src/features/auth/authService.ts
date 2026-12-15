@@ -69,6 +69,7 @@ import {
   type ProvidersChangedEvent,
 } from '#/features/providerCatalog/catalog/provider/provider';
 import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
+import type { TelemetryIdentity } from '#/app/telemetry/context';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type {
   OauthLoginFinishedEvent,
@@ -289,6 +290,9 @@ export class OAuthService extends Disposable implements IOAuthService {
       }
     }
     const result = await this.toolkit.logout(provider, oauthRef);
+    if (provider === KIMI_CODE_PROVIDER_NAME) {
+      this.telemetry.setIdentity?.(null);
+    }
     this.abortExisting(provider);
     this.notifyIdentityChanged({ provider, kind: 'logged_out' });
     await this.deprovisionProvider(provider);
@@ -317,6 +321,38 @@ export class OAuthService extends Disposable implements IOAuthService {
 
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined> {
     return this.toolkit.getCachedAccessToken(provider, this.resolveRuntimeOAuthRef(provider, oauthRef));
+  }
+
+  async getTelemetryIdentity(
+    provider = KIMI_CODE_PROVIDER_NAME,
+    waitForResolution = false,
+  ): Promise<TelemetryIdentity | null> {
+    const toolkit = this.toolkit;
+    const getCachedIdentity = toolkit.getCachedIdentity?.bind(toolkit);
+    if (provider !== KIMI_CODE_PROVIDER_NAME || getCachedIdentity === undefined) {
+      return null;
+    }
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const cached = await getCachedIdentity(provider, auth.oauthRef).catch(() => null);
+    if (cached !== null && cached.businessId === undefined && toolkit.ensureIdentity !== undefined) {
+      const resolving = toolkit
+        .ensureIdentity(provider, { oauthRef: auth.oauthRef, baseUrl: auth.baseUrl })
+        .catch(() => null);
+      if (waitForResolution) {
+        const resolved = await resolving;
+        this.telemetry.setIdentity?.(resolved ?? cached);
+        return resolved ?? cached;
+      }
+      void resolving.then((resolved) => {
+        if (resolved !== null) this.telemetry.setIdentity?.(resolved);
+      });
+    }
+    this.telemetry.setIdentity?.(cached);
+    return cached;
   }
 
   getManagedUsage(provider = KIMI_CODE_PROVIDER_NAME): Promise<AuthManagedUsageResult> {
@@ -401,6 +437,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         provisionConfig: false,
       });
       if ((await this.getCachedAccessToken(provider, auth.oauthRef)) === undefined) {
+        if (provider === KIMI_CODE_PROVIDER_NAME) this.telemetry.setIdentity?.(null);
         trackSwitch('error', 'not_logged_in');
         return {
           kind: 'error',
@@ -446,6 +483,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         );
       }
       const warning = warnings.length > 0 ? warnings.join(' ') : undefined;
+      await this.getTelemetryIdentity(provider);
       trackSwitch('ok');
       return {
         kind: 'ok',
@@ -698,7 +736,10 @@ export class OAuthService extends Disposable implements IOAuthService {
       });
     } finally {
       if (state.status === 'pending') {
-        this.setTerminal(state, 'authenticated');
+        await this.getTelemetryIdentity(state.provider, true);
+        if (this.flows.get(state.provider) === state) {
+          this.setTerminal(state, 'authenticated');
+        }
       }
     }
   }
@@ -1140,7 +1181,48 @@ function managedModel(
 
 export class OAuthToolkitService extends KimiOAuthToolkit implements IOAuthToolkit {
   declare readonly _serviceBrand: undefined;
-  constructor(@IBootstrapService bootstrap: IBootstrapService) {
+  constructor(
+    @IBootstrapService bootstrap: IBootstrapService,
+    @IProviderCatalogService private readonly providers?: IProviderCatalogService,
+  ) {
     super({ homeDir: bootstrap.homeDir, identity: bootstrap.clientIdentity });
+  }
+
+  override getCachedIdentity(
+    providerName = KIMI_CODE_PROVIDER_NAME,
+    oauthRef?: Parameters<KimiOAuthToolkit['getCachedIdentity']>[1],
+  ) {
+    return super.getCachedIdentity(
+      providerName,
+      providerName === KIMI_CODE_PROVIDER_NAME ? this.runtimeOAuthRef(oauthRef) : oauthRef,
+    );
+  }
+
+  override ensureIdentity(
+    providerName = KIMI_CODE_PROVIDER_NAME,
+    options: Parameters<KimiOAuthToolkit['ensureIdentity']>[1] = {},
+  ) {
+    if (providerName !== KIMI_CODE_PROVIDER_NAME) {
+      return super.ensureIdentity(providerName, options);
+    }
+    const configured = this.providers?.getProviderConfig?.(KIMI_CODE_PROVIDER_NAME);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: options.oauthRef ?? configured?.oauth,
+    });
+    return super.ensureIdentity(providerName, {
+      ...options,
+      oauthRef: auth.oauthRef,
+      baseUrl: options.baseUrl ?? auth.baseUrl,
+    });
+  }
+
+  private runtimeOAuthRef(oauthRef?: Parameters<KimiOAuthToolkit['getCachedIdentity']>[1]) {
+    if (oauthRef !== undefined) return oauthRef;
+    const configured = this.providers?.getProviderConfig?.(KIMI_CODE_PROVIDER_NAME);
+    return resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    }).oauthRef;
   }
 }

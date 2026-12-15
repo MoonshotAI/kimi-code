@@ -715,6 +715,54 @@ describe('server prefix application', () => {
   });
 });
 
+describe('EventSink identity', () => {
+  it('snapshots business_id, backfills pending events, and preserves explicit business_id', async () => {
+    const transport = new RecordingTransport();
+    let resolveInitial: ((identity: { businessId?: string } | null) => void) | undefined;
+    let currentIdentity: { businessId?: string } | null = null;
+    let initialLoaded = false;
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+      getIdentity: () => {
+        if (initialLoaded) return Promise.resolve(currentIdentity);
+        return new Promise((resolve) => {
+          resolveInitial = (identity) => {
+            initialLoaded = true;
+            currentIdentity = identity;
+            resolve(identity);
+          };
+        });
+      },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    const pendingFlush = sink.flush();
+    client.track('early');
+    resolveInitial?.({ businessId: 'biz_early' });
+    await pendingFlush;
+
+    client.setIdentity({ businessId: 'biz_1' });
+    client.track('in_business');
+    client.track('switch_target', { business_id: 'biz_target' });
+    client.setIdentity({ businessId: '' });
+    client.track('personal');
+    client.setIdentity(null);
+    client.track('logged_out');
+    await sink.flush();
+
+    const events = transport.sent.flat().map((e) => [e.event, e.properties['business_id']]);
+    expect(events).toEqual([
+      ['early', 'biz_early'],
+      ['in_business', 'biz_1'],
+      ['switch_target', 'biz_target'],
+      ['personal', undefined],
+      ['logged_out', undefined],
+    ]);
+  });
+});
+
 describe('AsyncTransport', () => {
   it('locks the retry backoff schedule', () => {
     expect(RETRY_BACKOFFS_MS).toEqual([1_000, 4_000, 16_000]);

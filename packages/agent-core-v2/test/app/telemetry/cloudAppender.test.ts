@@ -11,6 +11,7 @@ import {
 } from '#/_base/errors/unexpectedError';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { CloudAppender, type CloudAppenderOptions } from '#/app/telemetry/cloudAppender';
+import { TelemetryService } from '#/app/telemetry/telemetryService';
 
 import { stubBootstrap, stubClientIdentity } from '../bootstrap/stubs';
 
@@ -280,6 +281,70 @@ describe('CloudAppender', () => {
     await appender.flush();
 
     expect(requests[0]?.body.events[0]?.['context_model']).toBe('ambient-model');
+  });
+
+  it('snapshots business_id at track time, backfills pending events, and clears on logout', async () => {
+    const requests: CapturedRequest[] = [];
+    let resolveInitial: ((identity: { businessId?: string } | null) => void) | undefined;
+    let currentIdentity: { businessId?: string } | null = null;
+    let initialLoaded = false;
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        getIdentity: () => {
+          if (initialLoaded) return Promise.resolve(currentIdentity);
+          return new Promise((resolve) => {
+            resolveInitial = (identity) => {
+              initialLoaded = true;
+              currentIdentity = identity;
+              resolve(identity);
+            };
+          });
+        },
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+
+    telemetry.track2('session_started', {
+      resumed: false,
+      source: 'startup',
+      experimental_flags: '',
+      experimental_beta: false,
+    });
+    void appender.refreshIdentity();
+    resolveInitial?.({ businessId: 'biz_early' });
+    await appender.flush();
+
+    currentIdentity = { businessId: 'biz_1' };
+    telemetry.setIdentity(currentIdentity);
+    telemetry.track2('session_renamed', {});
+    telemetry.track2('oauth_workspace_switch_finished', {
+      provider: 'kimi-code',
+      target_type: 'personal',
+      business_id: '',
+      outcome: 'ok',
+      duration_ms: 1,
+    });
+    telemetry.track2('logout', { provider: 'kimi-code', trigger: 'user' });
+    telemetry.setIdentity(null);
+    telemetry.track2('session_deleted', {});
+    telemetry.track2('exit', { duration_ms: 1 });
+    await appender.flush();
+
+    const events = requests.flatMap((req) => req.body.events);
+    expect(events.map((e) => [e['event'], e['property_business_id']])).toEqual([
+      ['kfc_session_started', 'biz_early'],
+      ['kfc_session_renamed', 'biz_1'],
+      ['kfc_oauth_workspace_switch_finished', ''],
+      ['kfc_logout', 'biz_1'],
+      ['kfc_session_deleted', undefined],
+      ['kfc_exit', undefined],
+    ]);
   });
 
   it('sends Authorization header when a token is provided', async () => {

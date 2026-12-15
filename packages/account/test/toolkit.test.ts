@@ -304,6 +304,81 @@ describe('KimiOAuthToolkit', () => {
     await expect(toolkit.getCachedAccessToken()).resolves.toBeUndefined();
   });
 
+  it('resolves and caches business identity, preserves it on refresh, and updates on workspace switch', async () => {
+    const storage = new MemoryTokenStorage();
+    storage.tokens.set('kimi-code', { ...token('access-1'), expiresAt: 5 });
+    let now = 100;
+    const workspacesPayload = {
+      workspaces: [
+        { type: 'personal', current: false, user: { nickname: 'Ada' } },
+        {
+          type: 'business',
+          current: true,
+          business: { id: 'biz_1', name: 'Acme', status: 'STATUS_ACTIVE' },
+          roles: ['Member'],
+        },
+      ],
+    };
+    const fetchImpl = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = fetchInputUrl(input);
+      if (url.endsWith('/workspaces')) {
+        return new Response(JSON.stringify(workspacesPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/oauth/token')) {
+        const body = typeof init?.body === 'string' ? init.body : '';
+        if (body.includes('workspace_switch')) {
+          return new Response(
+            JSON.stringify({
+              access_token: body.includes('biz_2') ? 'access-biz-2' : 'access-personal',
+              refresh_token: 'refresh-2',
+              expires_in: 3600,
+              token_type: 'Bearer',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            access_token: 'access-refreshed',
+            refresh_token: 'refresh-2',
+            expires_in: 3600,
+            token_type: 'Bearer',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+
+    const toolkit = new KimiOAuthToolkit({
+      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+      identity: TEST_IDENTITY,
+      storage,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      now: () => now,
+    });
+
+    await expect(toolkit.getCachedIdentity()).resolves.toEqual({ businessId: undefined });
+    await expect(toolkit.ensureIdentity()).resolves.toEqual({ businessId: 'biz_1' });
+    await expect(toolkit.getCachedIdentity()).resolves.toEqual({ businessId: 'biz_1' });
+
+    now = 20_000;
+    await expect(toolkit.ensureFresh()).resolves.toBe('access-refreshed');
+    await expect(toolkit.getCachedIdentity()).resolves.toEqual({ businessId: 'biz_1' });
+    await toolkit.ensureIdentity();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    await toolkit.switchWorkspace({ kind: 'personal' });
+    await expect(toolkit.getCachedIdentity()).resolves.toEqual({ businessId: '' });
+
+    await toolkit.switchWorkspace({ kind: 'business', businessId: 'biz_2' });
+    await expect(toolkit.getCachedIdentity()).resolves.toEqual({ businessId: 'biz_2' });
+  });
+
   it('provisions managed config after login when an adapter is configured', async () => {
     const storage = new MemoryTokenStorage();
     const order: string[] = [];

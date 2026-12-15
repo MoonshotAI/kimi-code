@@ -47,9 +47,11 @@ export async function initializeServerTelemetry(
     uiMode: SERVER_TELEMETRY_UI_MODE,
     model: config.get<string>('defaultModel') ?? undefined,
     getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+    getIdentity: () => auth.getCachedIdentity?.() ?? Promise.resolve(null),
   });
   const registration = service.addAppender(appender);
   try {
+    void appender.refreshIdentity();
     appender.startPeriodicFlush();
   } catch (error) {
     registration.dispose();
