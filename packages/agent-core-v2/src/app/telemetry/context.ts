@@ -4,6 +4,7 @@ export type TelemetryProperties = Readonly<Record<string, TelemetryPrimitive>>;
 
 export interface TelemetryIdentity {
   readonly businessId?: string;
+  readonly userId?: string;
 }
 
 export interface SessionTelemetryContext {
