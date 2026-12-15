@@ -14,7 +14,7 @@ selfTest('pasteWindowsImage', {
       ...sample,
       run: async ({ product, model }) => {
         model.script(say('One image.'));
-        await product.pasteWindowsImage('How many images?');
+        await product.pasteWindowsImage('How many images?', 13, 8);
         await product.waitIdle();
         await product.expectReply('One image.');
         const messages = model.requests('main')[0]!.view.messages;
@@ -29,7 +29,7 @@ selfTest('pasteWindowsImage', {
         model.script(held('writing', say('Finishing the note.')));
         await product.send('Write a note.');
         await model.hold('writing').reached();
-        await expect(product.pasteWindowsImage('Inspect the image.')).rejects.toThrow('needs an idle product');
+        await expect(product.pasteWindowsImage('Inspect the image.', 13, 8)).rejects.toThrow('needs an idle product');
         model.hold('writing').release();
         await product.waitIdle();
         await product.expectReply('Finishing the note.');

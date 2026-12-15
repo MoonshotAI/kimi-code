@@ -107,6 +107,7 @@ import {
   type Verb,
 } from './verbs';
 
+export { occupyImportedSession } from './imported-session';
 export { expect };
 export type { SecondTerminal };
 
@@ -221,25 +222,6 @@ export interface ScenarioContext<S extends Surface> {
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
   readonly secondTerminal: () => Promise<SecondTerminal>;
-}
-
-export async function occupyImportedSession({ product, model, secondTerminal }: ScenarioContext<'desktop'>, title: string, next: string): Promise<SecondTerminal> {
-  const terminal = await secondTerminal();
-  await terminal.send(title);
-  await terminal.waitIdle();
-  await terminal.newSession();
-  await product.importCliSession(title);
-  await product.expectTranscript('Ready for dispatch.');
-  await product.newSession();
-  await product.send('File a separate note.');
-  await product.waitIdle();
-  await product.restart();
-  await product.expectReply('Notes saved.');
-  await terminal.openSession(title);
-  await terminal.send(next);
-  await model.hold('route').reached();
-  await product.openSession(title);
-  return terminal;
 }
 
 export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => Promise<void>;

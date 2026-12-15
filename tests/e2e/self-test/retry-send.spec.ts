@@ -24,8 +24,7 @@ selfTest('retrySend', {
       { onlyOn: ['desktop'], reason: 'Desktop explicitly imports a terminal conversation before the CLI reopens it.' },
       async context => {
         const { product, model } = context;
-        model.script(say('Ready for dispatch.'), say('Notes saved.'), held('route', say('Route checked.')), say('Continue now.'));
-        const terminal = await occupyImportedSession(context, 'Inspect the route.', 'Check the roads.');
+        const terminal = await occupyImportedSession(context, 'Inspect the route.', 'Check the roads.', 'Route checked.', 'Continue now.');
         await product.sendWhileInUse('Can we continue?', 'Kimi Code CLI');
         expect(model.requests('main')).toHaveLength(3);
         model.hold('route').release();

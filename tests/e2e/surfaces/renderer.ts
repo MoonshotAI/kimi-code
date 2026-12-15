@@ -731,23 +731,32 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     this.inUse = undefined;
   }
 
-  private async pasteFromInput(verb: string, value: string): Promise<void> {
+  private async pastePlainText(verb: string, text: string, copiedId?: string): Promise<void> {
+    await this.press(verb, 'Search', this.sidebar().getByRole('button', { name: SEARCH }));
+    const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
+    const input = dialog.getByPlaceholder(SEARCH_DIALOG, { exact: true });
+    await this.fill(verb, 'the plain-text search field', input, text);
+    if (copiedId) {
+      await input.press('End');
+      await input.press('ControlOrMeta+v');
+    }
+    if (await input.inputValue() !== text + (copiedId ?? '')) throw new Error(`${verb} could not prepare the expected plain text.`);
+    await input.selectText();
+    await input.press('ControlOrMeta+x');
+    if (await input.inputValue() !== '') throw new Error(`${verb} did not cut the selected text.`);
+    await input.press('Escape');
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
     await this.focusComposer(verb);
-    await this.page.keyboard.insertText(value);
-    await this.expectComposer(value);
-    await this.page.keyboard.press('ControlOrMeta+a');
-    await this.page.keyboard.press('ControlOrMeta+x');
-    await this.expectComposer('');
     await this.page.keyboard.press('ControlOrMeta+v');
+    await this.wait('the paste to reach the message input', async () => (await this.composerText()) !== '' || undefined);
   }
 
   async editPastedText(original: string, edited: string): Promise<void> {
     const verb = 'editPastedText()';
     if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
     await this.assertEmptyInput(verb);
-    await usingClipboard(() => this.pasteFromInput(verb, original));
+    await usingClipboard(() => this.pastePlainText(verb, original));
     const block = this.composer().locator('.pasted-text-pill');
-    await this.wait('the pasted text', async () => (await this.composerText()) !== '' || undefined);
     if (!(await block.isVisible())) throw new Error(`${verb} needs an expandable pasted text block.`);
     await this.press(verb, 'the pasted text block', block);
     const dialog = this.page.getByRole('dialog', { name: 'Pasted text', exact: true });
@@ -774,13 +783,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       await this.press(verb, 'Copy session ID', menu.getByRole('menuitem', { name: 'Copy session ID', exact: true }));
       await menu.getByRole('menuitem', { name: 'Copied', exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
       await menu.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
-      await this.focusComposer(verb);
-      await this.page.keyboard.press('ControlOrMeta+v');
-      await this.expectComposer(target);
-      await this.page.keyboard.press('ControlOrMeta+a');
-      await this.page.keyboard.press('Backspace');
-      await this.expectComposer('');
-      await this.pasteFromInput(verb, `kimi-code://sessions/${target}`);
+      await this.pastePlainText(verb, 'kimi-code://sessions/', target);
     });
     await this.composer().locator('.mention-session').getByText(title, { exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
     await this.focusComposer(verb);

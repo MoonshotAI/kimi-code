@@ -16,7 +16,7 @@ scenario(
     const first = 'Describe this sample.';
     const next = 'Is the background uniform?';
     model.script(say('It is a rectangle.'), say('The background is uniform.'));
-    await product.pasteWindowsImage(first);
+    await product.pasteWindowsImage(first, 23, 17);
     await product.waitIdle();
     await product.expectReply('It is a rectangle.');
     await product.restart();

@@ -619,7 +619,7 @@ interface VerbSignatures {
   followSessionLink(title: string): Promise<void>;
   send(text: string): Promise<void>;
   expectWindowsConsoleRestored(): Promise<void>;
-  pasteWindowsImage(text: string): Promise<void>;
+  pasteWindowsImage(text: string, width: number, height: number): Promise<void>;
   pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
   attach(path: string, text: string): Promise<void>;

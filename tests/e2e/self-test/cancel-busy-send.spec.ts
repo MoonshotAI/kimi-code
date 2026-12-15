@@ -8,8 +8,7 @@ selfTest('cancelBusySend', {
       { onlyOn: ['desktop'], reason: 'Desktop imports sessions created by another client.' },
       async context => {
         const { model, product } = context;
-        model.script(say('Ready for dispatch.'), say('Notes saved.'), held('route', say('Clear.')));
-        const terminal = await occupyImportedSession(context, 'Check the crates.', 'Check the road.');
+        const terminal = await occupyImportedSession(context, 'Check the crates.', 'Check the road.', 'Clear.');
         await product.sendWhileInUse('Check the signs.', 'Kimi Code CLI');
         await product.cancelBusySend();
         await product.expectComposer('Check the signs.');

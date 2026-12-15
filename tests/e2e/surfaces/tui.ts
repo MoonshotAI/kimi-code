@@ -2422,7 +2422,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.steered = [];
   }
 
-  async pasteWindowsImage(text: string): Promise<void> {
+  async pasteWindowsImage(text: string, width: number, height: number): Promise<void> {
     const screen = await this.readPainted();
     if (!this.turnOver(screen)) throw this.failure('pasteWindowsImage() needs an idle product.', screen);
     this.assertEmptyInput('pasteWindowsImage()', screen);
@@ -2433,6 +2433,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       const now = composerText(current) ?? '';
       return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
     });
+    if (!held.endsWith(`(${width}×${height})]`)) throw this.failure(`The pasted image did not match ${width}×${height}: ${held}`, await this.read());
     await this.enter(held, screen);
     this.steered = [];
   }

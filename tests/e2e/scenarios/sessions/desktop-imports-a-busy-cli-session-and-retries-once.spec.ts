@@ -1,5 +1,3 @@
-import { held, say } from '@moonshot-ai/testkit/model';
-
 import { expect, occupyImportedSession, scenario } from '../../support/scenario';
 
 scenario(
@@ -10,8 +8,7 @@ scenario(
     const first = 'Check the shipment.';
     const busy = 'Confirm the route.';
     const draft = 'When should we depart?';
-    model.script(say('Ready for dispatch.'), say('Notes saved.'), held('route', say('Take the coastal road.')), say('Leave at noon.'));
-    const terminal = await occupyImportedSession(context, first, busy);
+    const terminal = await occupyImportedSession(context, first, busy, 'Take the coastal road.', 'Leave at noon.');
     await product.sendWhileInUse(draft, 'Kimi Code CLI');
     expect(model.requests('main'), '会话被占用时桌面请求不能发出').toHaveLength(3);
     model.hold('route').release();
