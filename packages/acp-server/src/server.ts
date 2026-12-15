@@ -81,7 +81,11 @@ export type SlashCommandsResolver =
       | ReadonlyArray<AvailableCommand>
       | SlashCommandsSnapshot);
 
+const PROMPT_TO_IDLE = 'kimi.com/prompt-to-idle';
+const PROMPT_TO_IDLE_VERSION = 1;
+
 export interface AcpServerOptions {
+  readonly drainTurns?: (sessionId: string) => Promise<void>;
   readonly agentInfo?: Implementation;
   readonly disableAuth?: boolean;
   readonly terminalAuthEnv?: Readonly<Record<string, string>>;
@@ -94,6 +98,7 @@ export interface AcpServerOptions {
 }
 
 export class AcpServer {
+  private readonly drainTurns: AcpServerOptions['drainTurns'];
   private clientCapabilities: ClientCapabilities | undefined;
   private readonly agentInfo: Implementation | undefined;
   private readonly disableAuth: boolean;
@@ -114,6 +119,7 @@ export class AcpServer {
     private readonly acpConnection: IAcpConnection,
     opts: AcpServerOptions,
   ) {
+    this.drainTurns = opts.drainTurns;
     this.agentInfo = opts.agentInfo;
     this.disableAuth = opts.disableAuth ?? false;
     this.terminalAuthEnv = opts.terminalAuthEnv;
@@ -144,6 +150,9 @@ export class AcpServer {
     const negotiated = negotiateVersion(params.protocolVersion);
 
     const agentCapabilities: AgentCapabilities = {
+      ...(this.drainTurns === undefined ? {} : {
+        _meta: { [PROMPT_TO_IDLE]: PROMPT_TO_IDLE_VERSION },
+      }),
       loadSession: true,
       promptCapabilities: {
         image: true,
@@ -299,9 +308,12 @@ export class AcpServer {
     if (!acpSession) {
       throw RequestError.invalidParams(undefined, `Unknown sessionId: ${params.sessionId}`);
     }
-    if (signal === undefined) {
-      return acpSession.prompt(params.prompt);
-    }
+    const drain = this.drainTurns;
+    const waitForIdle = drain !== undefined && params._meta?.[PROMPT_TO_IDLE] === PROMPT_TO_IDLE_VERSION
+      ? () => drain(params.sessionId)
+      : undefined;
+    if (signal === undefined) return acpSession.prompt(params.prompt, waitForIdle);
+    if (signal.aborted) return { stopReason: 'cancelled' };
     const onAbort = (): void => {
       try {
         acpSession.cancel();
@@ -314,8 +326,7 @@ export class AcpServer {
     };
     signal.addEventListener('abort', onAbort, { once: true });
     try {
-      if (signal.aborted) onAbort();
-      return await acpSession.prompt(params.prompt);
+      return await acpSession.prompt(params.prompt, waitForIdle);
     } finally {
       signal.removeEventListener('abort', onAbort);
     }

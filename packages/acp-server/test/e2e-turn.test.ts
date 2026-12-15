@@ -9,11 +9,15 @@ import {
   askUserQuestion,
   call,
   createFakeModel,
+  createGoal,
   exitPlanMode,
   FAKE_PROVIDER_DEFAULTS,
   fakeModelConfig,
   held,
+  httpError,
+  reply,
   say,
+  updateGoal,
   write,
   type FakeModel,
 } from '@moonshot-ai/testkit/model';
@@ -79,6 +83,113 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     if (clientCapabilities['terminal'] === true) installTerminalClient(client);
     return client;
   }
+
+  const interimText = 'Checking the results...';
+  const verdict = 'APPROVED';
+  const continuation = held('continuation', reply(say(verdict), updateGoal('complete')));
+  const continuationFailure = httpError(400, { message: 'Continuation rejected by the model fixture.' });
+
+  async function bootGoal(...steps: Array<ReturnType<typeof say> | typeof continuationFailure>) {
+    const c = await boot();
+    const fixture = model!;
+    fixture.script(createGoal('Review the results and report your verdict'), say(interimText), ...steps);
+    c.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+    const { sessionId } = await c.send('session/new', { cwd: homeDir, mcpServers: [] }) as NewSessionResponse;
+
+    return {
+      continuationHold: fixture.hold('continuation'),
+      waitForGoalSummary: () => fixture.waitForRequest(3),
+      prompt: (text: string, optIn = true) => c.send('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'text', text }],
+        ...(optIn ? { _meta: { 'kimi.com/prompt-to-idle': 1 } } : {}),
+      }),
+      cancel: () => c.notify('session/cancel', { sessionId }),
+      output: () => c.sessionUpdates().flatMap(({ params }) => {
+        const update = (params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update;
+        return update?.sessionUpdate === 'agent_message_chunk' ? [update.content?.text ?? ''] : [];
+      }).join(''),
+    };
+  }
+
+  it('waits for a goal continuation and rejects a second prompt while it runs', { timeout: 90_000 }, async () => {
+    const { prompt, continuationHold, output, waitForGoalSummary } = await bootGoal(continuation, say('Goal summary.'));
+    let answered = false;
+    const result = prompt('Review the results.').finally(() => { answered = true; });
+
+    try {
+      await continuationHold.reached({ timeoutMs: 30_000 });
+      await expect(prompt('Do not queue this prompt.')).rejects.toThrow('turn.agent_busy');
+      expect(answered).toBe(false);
+      expect(output()).toContain(interimText);
+      expect(output()).not.toContain(verdict);
+    } finally {
+      continuationHold.release();
+    }
+    await expect(result).resolves.toEqual({ stopReason: 'end_turn' });
+    const transcript = output();
+    expect(transcript).toContain(verdict);
+    expect(transcript.indexOf(verdict)).toBeGreaterThan(transcript.indexOf(interimText));
+    await waitForGoalSummary();
+  });
+
+  it('streams the goal summary from the notification turn before resolving the original prompt', { timeout: 90_000 }, async () => {
+    const { prompt, continuationHold, output } = await bootGoal(
+      updateGoal('complete'),
+      held('continuation', say(verdict)),
+    );
+    let answered = false;
+    const result = prompt('Review the results.').finally(() => { answered = true; });
+
+    try {
+      await continuationHold.reached({ timeoutMs: 30_000 });
+      await expect(prompt('Do not queue this prompt.')).rejects.toThrow('turn.agent_busy');
+      expect(answered).toBe(false);
+      expect(output()).toBe(interimText);
+    } finally {
+      continuationHold.release();
+    }
+    await expect(result).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(output()).toBe(interimText + verdict);
+  });
+
+  it('returns a continuation failure on the original prompt', { timeout: 90_000 }, async () => {
+    const { prompt, output } = await bootGoal(continuationFailure);
+    await expect(prompt('Review the results.')).rejects.toThrow('Continuation rejected by the model fixture.');
+    expect(output()).toContain(interimText);
+    expect(output()).not.toContain(verdict);
+  });
+
+  it('cancels the continuation through the original prompt', { timeout: 90_000 }, async () => {
+    const { prompt, continuationHold, output, cancel } = await bootGoal(continuation);
+    const result = prompt('Review the results.');
+    try {
+      await continuationHold.reached({ timeoutMs: 30_000 });
+      cancel();
+      await expect(result).resolves.toEqual({ stopReason: 'cancelled' });
+      expect(output()).toContain(interimText);
+      expect(output()).not.toContain(verdict);
+    } finally {
+      continuationHold.release();
+    }
+  });
+
+  it('answers a prompt without opt-in before its goal continuation finishes', { timeout: 90_000 }, async () => {
+    const { prompt, continuationHold, output, waitForGoalSummary } = await bootGoal(continuation, say('Goal summary.'));
+    const result = prompt('Review the results.', false);
+    try {
+      await continuationHold.reached({ timeoutMs: 30_000 });
+      await expect(result).resolves.toEqual({ stopReason: 'end_turn' });
+      expect(output()).toContain(interimText);
+      expect(output()).not.toContain(verdict);
+    } finally {
+      continuationHold.release();
+    }
+    await expect.poll(output, { timeout: 10_000 }).toContain(verdict);
+    await waitForGoalSummary();
+  });
 
   it('drives initialize → new → prompt and streams the assistant text as agent_message_chunk', async () => {
     const c = await boot();

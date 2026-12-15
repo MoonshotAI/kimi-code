@@ -356,6 +356,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   snapshot(): LoopSnapshot;
 
+  drainTurns(): Promise<void>;
   settled(): Promise<TurnResult | undefined>;
 
   continueTurn(reminders?: readonly Message[]): void;
