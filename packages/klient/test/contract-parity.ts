@@ -117,7 +117,7 @@ import type {
   RemovePluginInput,
   SetPluginEnabledInput,
   SetPluginMcpServerEnabledInput,
-} from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/plugin';
 import type {
   PluginCommandDef,
   PluginDiagnostic,
@@ -128,7 +128,7 @@ import type {
   PluginSummary,
   PluginUpdateStatus,
   ReloadSummary,
-} from '@moonshot-ai/agent-core-v2/app/plugin/types';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
 import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider';
 import type {
   SessionListQuery,

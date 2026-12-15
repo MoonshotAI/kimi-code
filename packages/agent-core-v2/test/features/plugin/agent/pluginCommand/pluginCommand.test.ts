@@ -2,17 +2,17 @@ import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { IEventBus } from '#/app/event/eventBus';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { PluginCommandDef } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { PluginCommandDef } from '#/features/plugin/app/types';
 import { ErrorCodes } from '#/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import {
   IAgentPluginCommandService,
   PluginCommandActivated,
-} from '#/agent/pluginCommand/pluginCommand';
+} from '#/features/plugin/agent/pluginCommand/pluginCommand';
 
-import { appService, openTestAgent, useTestkitModel, type TestAgentContext } from '../../harness';
+import { appService, openTestAgent, useTestkitModel, type TestAgentContext } from '../../../../harness';
 
 const DEPLOY_COMMAND: PluginCommandDef = {
   pluginId: 'demo',

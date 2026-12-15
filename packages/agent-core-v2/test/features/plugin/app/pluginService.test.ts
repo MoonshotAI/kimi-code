@@ -15,15 +15,15 @@ import { ILogService } from '#/_base/log/log';
 import { IBootstrapService, type HostArgsInput } from '#/app/bootstrap/bootstrap';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import type { MarketplacePluginInstall } from '#/app/plugin/marketplaceService';
-import { IPluginService } from '#/app/plugin/plugin';
+import type { MarketplacePluginInstall } from '#/features/plugin/app/marketplaceService';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import {
     installResolvedMarketplacePlugin,
     PluginService,
-} from '#/app/plugin/pluginService';
-import type { InstalledFile, InstalledRecord } from '#/app/plugin/store';
-import * as pluginStore from '#/app/plugin/store';
-import type { PluginMutationSummary, ReloadSummary } from '#/app/plugin/types';
+} from '#/features/plugin/app/pluginService';
+import type { InstalledFile, InstalledRecord } from '#/features/plugin/app/store';
+import * as pluginStore from '#/features/plugin/app/store';
+import type { PluginMutationSummary, ReloadSummary } from '#/features/plugin/app/types';
 import { IRegionService } from '#/app/region/region';
 import {
     ITelemetryService,
@@ -36,16 +36,16 @@ import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
-import { stubLog } from '../../_base/log/stubs';
-import { stubBootstrap } from '../bootstrap/stubs';
-import { stubManagedPolicyService } from '../managedPolicy/stubs';
-import { stubProviderService } from '../provider/stubs';
+import { stubLog } from '../../../_base/log/stubs';
+import { stubBootstrap } from '../../../app/bootstrap/stubs';
+import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { stubProviderService } from '../../../app/provider/stubs';
 const scopedTestServices: ScopedTestServices = {
   app: (add) => add(IPluginService, PluginService, ScopeActivation.OnDemand, 'plugin'),
 };
 
-vi.mock('#/app/plugin/store', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('#/app/plugin/store')>();
+vi.mock('#/features/plugin/app/store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#/features/plugin/app/store')>();
   return {
     ...actual,
     readInstalled: vi.fn(actual.readInstalled),

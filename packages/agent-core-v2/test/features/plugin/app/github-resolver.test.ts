@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { resolveGithubCommitSha, resolveGithubSource } from '#/app/plugin/github-resolver';
+import { resolveGithubCommitSha, resolveGithubSource } from '#/features/plugin/app/github-resolver';
 
 describe('resolveGithubSource', () => {
   it('resolves explicit refs without network and encodes ref paths', async () => {

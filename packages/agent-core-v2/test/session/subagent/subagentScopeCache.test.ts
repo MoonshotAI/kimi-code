@@ -35,7 +35,7 @@ import {
     permissionModeKey,
 } from '#/agent/permissionMode/permissionModeOps';
 import { AgentPermissionModeService } from '#/agent/permissionMode/permissionModeService';
-import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
+import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { AgentProfileService } from '#/agent/profile/profileService';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -54,7 +54,7 @@ import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService'
 import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';

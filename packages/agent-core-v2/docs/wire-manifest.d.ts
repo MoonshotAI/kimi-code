@@ -62,7 +62,7 @@
 //   plan_mode.enter                    plan                                                       src/features/plan/planOps.ts
 //   plan_mode.exit                     plan                                                       src/features/plan/planOps.ts
 //   plan.revision                      plan                                                       src/features/plan/planOps.ts
-//   plugin.session_start               pluginSessionStartSnapshot                                 src/agent/plugin/agentPluginOps.ts
+//   plugin.session_start               pluginSessionStartSnapshot                                 src/features/plugin/agent/agentPluginOps.ts
 //   profile.bind                       (none)                                                     src/agent/profile/profileOps.ts
 //   prompt.aborted                     (none)                                                     src/agent/prompt/promptEvents.ts
 //   prompt.completed                   (none)                                                     src/agent/prompt/promptEvents.ts
@@ -615,7 +615,7 @@ interface PlanRevisionPayload {
 
 /**
  * states: pluginSessionStartSnapshot
- * owner: src/agent/plugin/agentPluginOps.ts
+ * owner: src/features/plugin/agent/agentPluginOps.ts
  */
 interface PluginSessionStartPayload {
   _name: 'plugin.session_start';

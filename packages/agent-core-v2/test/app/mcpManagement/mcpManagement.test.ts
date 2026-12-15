@@ -30,8 +30,8 @@ import {
 import { McpManagementService } from '#/app/mcpManagement/mcpManagementService';
 import { IMcpRegistryService } from '#/app/mcpRegistry/mcpRegistry';
 import { McpRegistryService } from '#/app/mcpRegistry/mcpRegistryService';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { PluginMcpServerEntry } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { PluginMcpServerEntry } from '#/features/plugin/app/types';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2 } from '#/errors';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';

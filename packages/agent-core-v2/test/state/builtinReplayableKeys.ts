@@ -11,7 +11,7 @@ import {
   permissionModeKey,
 } from '#/agent/permissionMode/permissionModeOps';
 import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
-import { pluginSessionStartSnapshotKey } from '#/agent/plugin/agentPluginOps';
+import { pluginSessionStartSnapshotKey } from '#/features/plugin/agent/agentPluginOps';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
 import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';

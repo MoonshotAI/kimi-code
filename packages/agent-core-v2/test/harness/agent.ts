@@ -31,7 +31,7 @@ import type {
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
+import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/features/plugin/agent/pluginCommand/pluginCommand';
 import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
 import {
     IAgentProfileService,

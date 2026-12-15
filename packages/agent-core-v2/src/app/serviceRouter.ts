@@ -15,7 +15,7 @@ import { IFileService } from '#/app/file/fileService';
 import { IFlagService } from '#/app/flag/flag';
 import { IHostFolderBrowser } from '#/app/hostFolderBrowser/hostFolderBrowser';
 import { IMcpManagementService } from '#/app/mcpManagement/mcpManagement';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { IOAuthService, IAuthSummaryService } from '#/features/auth/auth';

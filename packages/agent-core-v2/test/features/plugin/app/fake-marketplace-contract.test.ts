@@ -6,9 +6,9 @@ import { zipArchive } from '@moonshot-ai/testkit/fixtures';
 import { createKimiServices, serviceError, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { downloadZip } from '#/app/plugin/archive';
-import { PluginManager } from '#/app/plugin/manager';
-import { parsePluginMarketplace, pluginMarketplaceUrl, readPluginMarketplace } from '#/app/plugin/marketplace';
+import { downloadZip } from '#/features/plugin/app/archive';
+import { PluginManager } from '#/features/plugin/app/manager';
+import { parsePluginMarketplace, pluginMarketplaceUrl, readPluginMarketplace } from '#/features/plugin/app/marketplace';
 
 let services: KimiServices;
 let home: string;

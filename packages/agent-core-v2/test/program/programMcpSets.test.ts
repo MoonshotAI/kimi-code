@@ -9,7 +9,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { AsyncEmitter, Emitter, Event } from '#/_base/event';
 import type { IEnvironmentService } from '#/app/environment/environment';
 import type { McpConfigWriteEvent } from '#/app/mcpConfig/configStore';
-import type { PluginReloadEvent } from '#/app/plugin/types';
+import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { projectDirAt } from '#/app/project/projectWorkDir';
 import type { McpServerConfig } from '#/mcpCore/config-schema';

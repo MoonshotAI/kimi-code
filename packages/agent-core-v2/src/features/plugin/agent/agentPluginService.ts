@@ -8,8 +8,8 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { systemReminderContent } from '#/features/reminder/systemReminder';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { EnabledPluginSessionStart, PluginMutation } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { EnabledPluginSessionStart, PluginMutation } from '#/features/plugin/app/types';
 import {
   MANAGED_PLUGIN_SKILL_SOURCE_ID,
   PLUGIN_SKILL_SOURCE_ID,

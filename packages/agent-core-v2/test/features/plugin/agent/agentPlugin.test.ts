@@ -5,24 +5,24 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { AsyncEmitter, Emitter } from '#/_base/event';
-import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
-import { AgentPluginService } from '#/agent/plugin/agentPluginService';
+import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
+import { AgentPluginService } from '#/features/plugin/agent/agentPluginService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import type {
   EnabledPluginSessionStart,
   PluginMutationSummary,
   PluginReloadEvent,
-} from '#/app/plugin/types';
+} from '#/features/plugin/app/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { summarizeSkill } from '#/features/skill/catalog/types';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 
-import { agentService, appService, openTestAgent, skillServices, useTestkitModel, type TestAgentContext } from '../../harness';
-import { stubPluginService } from '../../app/plugin/stubs';
+import { agentService, appService, openTestAgent, skillServices, useTestkitModel, type TestAgentContext } from '../../../harness';
+import { stubPluginService } from '../app/stubs';
 
 function pluginSkill(): SkillDefinition {
   return {
