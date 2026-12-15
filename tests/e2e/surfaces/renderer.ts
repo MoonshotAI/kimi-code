@@ -2664,12 +2664,20 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const dialog = this.page.getByRole('alertdialog').or(this.page.getByRole('dialog')).filter({ hasText: CLOSE_RUNNING_TERMINALS });
     const closed = async (): Promise<boolean> => !(await panel.isVisible()) || (await tabs.count()) < count;
     const outcome = await this.wait('the terminal tab to close or the product to ask first', async () => ((await dialog.isVisible()) ? 'asked' : (await closed()) ? 'closed' : undefined));
-    if (answer === undefined) {
-      if (outcome === 'closed') return;
-      await this.press(verb, TERMINAL_CLOSE_CHOICES.cancel, dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES.cancel, exact: true }));
-      throw new Error(`${verb} found a program running in the terminal: the product asks ${JSON.stringify(CLOSE_RUNNING_TERMINALS)}. Pass 'cancel' or 'terminate' to answer it.\n${await this.describe()}`);
+    if (outcome === 'closed') {
+      if (answer === undefined) return;
+      throw new Error(`${verb} expected the product to ask before it closes a terminal that runs a program, but it closed the tab without asking.\n${await this.describe()}`);
     }
-    if (outcome === 'closed') throw new Error(`${verb} expected the product to ask before it closes a terminal that runs a program, but it closed the tab without asking.\n${await this.describe()}`);
+    const message = await dialog.innerText();
+    const processes = [...message.matchAll(/(?:^|, )([\w.-]+) \(PID \d+\)/gm)].map(match => match[1]);
+    const uncertain = !processes.length || message.includes('Could not determine process status');
+    if (answer === undefined || uncertain) {
+      await this.press(verb, TERMINAL_CLOSE_CHOICES.cancel, dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES.cancel, exact: true }));
+      if (uncertain) {
+        throw new Error(`${verb} could not confirm a running program from the close dialog. Cancelled the close request.`);
+      }
+      throw new Error(`${verb} found a program running in the terminal: ${processes.join(', ')}. The product asks ${JSON.stringify(CLOSE_RUNNING_TERMINALS)}. Pass 'cancel' or 'terminate' to answer it.\n${await this.describe()}`);
+    }
     await this.press(verb, TERMINAL_CLOSE_CHOICES[answer], dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES[answer], exact: true }));
     await this.wait(`the ${JSON.stringify(CLOSE_RUNNING_TERMINALS)} dialog to close`, async () => ((await dialog.isVisible()) ? undefined : true));
     if (answer === 'terminate') {
