@@ -1,6 +1,7 @@
 import type { Command } from 'commander';
 
 import { finalizeHeadlessRun } from '#/cli/headless-exit';
+import { createKimiCodeHostIdentity } from '#/cli/host-identity';
 import { signalExitCode } from '#/cli/run-prompt';
 import { getVersion } from '#/cli/version';
 import { KIMI_CODE_HOME_ENV, PROMPT_CLEANUP_TIMEOUT_MS } from '#/constant/app';
@@ -19,9 +20,15 @@ export function registerAcpCommand(parent: Command): void {
       'Run the device-code login flow then exit (entry point for ACP terminal-auth).',
       false,
     )
-    .option('--region <region>', 'Login region used together with --login: "mainland-cn" (kimi.com) or "global" (kimi.ai).')
+    .option(
+      '--region <region>',
+      'Login region used together with --login: "mainland-cn" (kimi.com) or "global" (kimi.ai).',
+    )
     .action(async (opts: { login?: boolean; region?: string }) => {
-      const rootOptions = parent.opts<{ environment?: string; environmentCwd?: string }>();
+      const rootOptions = parent.opts<{
+        environment?: string;
+        environmentCwd?: string;
+      }>();
       if (rootOptions.environment !== undefined) {
         process.stderr.write(
           `error: Cannot use --environment with 'acp': ACP sessions run in the ACP client's own environment.\n`,
@@ -46,6 +53,8 @@ export function registerAcpCommand(parent: Command): void {
           ? { [KIMI_CODE_HOME_ENV]: sandboxHome }
           : undefined;
       const legacyCommand = process.argv[1];
+      const version = getVersion();
+      const hostIdentity = createKimiCodeHostIdentity(version);
       const shutdown = new AbortController();
       let exitCode = 0;
       const onSignal = (signal: NodeJS.Signals): void => {
@@ -63,7 +72,8 @@ export function registerAcpCommand(parent: Command): void {
         const { runAcpServer } = await import('@moonshot-ai/acp-server');
         await runAcpServer({
           homeDir: getDataDir(),
-          agentInfo: { name: 'Kimi Code CLI', version: getVersion() },
+          hostIdentity,
+          agentInfo: { name: 'Kimi Code CLI', version },
           ...(terminalAuthEnv ? { terminalAuthEnv } : {}),
           ...(legacyCommand !== undefined && legacyCommand.length > 0
             ? { terminalAuthLegacyCommand: legacyCommand }
