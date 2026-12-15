@@ -1,6 +1,11 @@
-import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
+import { stringify as stringifyToml } from 'smol-toml';
+import { type AST, getStaticTOMLValue, parseTOML, traverseNodes } from 'toml-eslint-parser';
 
-import { deepEqual, isPlainObject } from './configPure';
+import { isPlainObject as isPlainRecord } from './configPure';
+
+function isTableRecord(value: unknown): value is Record<string, unknown> {
+  return isPlainRecord(value) && !(value instanceof Date);
+}
 
 export interface DomainUpdate {
   readonly snakeKey: string;
@@ -8,681 +13,468 @@ export interface DomainUpdate {
   readonly nextValue: unknown;
 }
 
-type LineEdit =
-  | {
-      readonly type: 'replace';
-      readonly startLine: number;
-      readonly endLine: number;
-      readonly text: string;
-    }
-  | { readonly type: 'insert'; readonly afterLine: number; readonly text: string };
-
-interface RootRegion {
-  readonly rootKey: string;
-  start: number;
-  end: number;
-  dotted: boolean;
+interface TextEdit {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
 }
 
-type RootSegment =
-  | { readonly kind: 'trivia'; readonly start: number; readonly end: number }
-  | { readonly kind: 'region'; readonly region: RootRegion };
-
-interface DomainStatement {
-  readonly key: string;
-  readonly startLine: number;
-  readonly endLine: number;
-  readonly indent: string;
-  readonly separator: string;
-  readonly valueStart: number;
-  readonly valueEnd: number;
-}
-
-interface DomainBlock {
-  readonly path: readonly string[];
-  readonly hasHeader: boolean;
-  readonly isArray: boolean;
-  readonly startLine: number;
-  endLine: number;
-  readonly statements: DomainStatement[];
-}
-
-interface DomainScan {
-  readonly blocks: readonly DomainBlock[];
-  readonly ambiguous: boolean;
-}
-
-interface KeyValueMatch {
-  readonly indent: string;
-  readonly keySegments: readonly string[];
-  readonly dotted: boolean;
-  readonly separator: string;
-  readonly valueStart: number;
-}
-
-interface HeaderMatch {
-  readonly rootKey: string;
-  readonly path: readonly string[];
-  readonly isArray: boolean;
-}
-
-const KEY_VALUE_LINE_PATTERN = /^(\s*)([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)(\s*=\s*)([\s\S]*)$/;
-const BARE_KEY_CHAR_PATTERN = /[A-Za-z0-9_-]/;
-
-function splitLinesKeepEnds(text: string): string[] {
-  const lines: string[] = [];
-  let start = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '\n') {
-      lines.push(text.slice(start, i + 1));
-      start = i + 1;
-    }
-  }
-  if (start < text.length) lines.push(text.slice(start));
-  return lines;
-}
-
-function stripLineEnding(line: string): string {
-  if (!line.endsWith('\n')) return line;
-  return line.endsWith('\r\n') ? line.slice(0, -2) : line.slice(0, -1);
-}
+type Path = readonly (string | number)[];
 
 function detectEol(text: string): string {
   const index = text.indexOf('\n');
   return index > 0 && text.charAt(index - 1) === '\r' ? '\r\n' : '\n';
 }
 
-function isTriviaBody(body: string): boolean {
-  const trimmed = body.trim();
-  return trimmed.length === 0 || trimmed.startsWith('#');
+function lineStart(text: string, offset: number): number {
+  const index = text.lastIndexOf('\n', Math.max(0, offset - 1));
+  return index === -1 ? 0 : index + 1;
 }
 
-function lineIndexAt(offsets: readonly number[], position: number): number {
-  let low = 0;
-  let high = offsets.length - 1;
-  let result = 0;
-  while (low <= high) {
-    const mid = (low + high) >> 1;
-    if (offsets[mid]! <= position) {
-      result = mid;
-      low = mid + 1;
-    } else {
-      high = mid - 1;
-    }
-  }
-  return result;
+function lineEnd(text: string, offset: number): number {
+  const index = text.indexOf('\n', offset);
+  return index === -1 ? text.length : index + 1;
 }
 
-function lineStartOffsets(lines: readonly string[]): number[] {
-  const offsets: number[] = [];
-  let offset = 0;
-  for (const line of lines) {
-    offsets.push(offset);
-    offset += line.length;
-  }
-  return offsets;
+function keySegments(key: AST.TOMLKey): string[] {
+  return key.keys.map((segment) => (segment.type === 'TOMLBare' ? segment.name : segment.value));
 }
 
-function scanStringEnd(text: string, offset: number): number | undefined {
-  const quote = text.charAt(offset);
-  if (text.startsWith(quote + quote + quote, offset)) {
-    let i = offset + 3;
-    while (i < text.length) {
-      if (quote === '"' && text.charAt(i) === '\\') {
-        i += 2;
-        continue;
-      }
-      if (text.charAt(i) === quote) {
-        let run = 0;
-        while (i + run < text.length && text.charAt(i + run) === quote) run++;
-        if (run >= 3) return i + run;
-        i += run;
-        continue;
-      }
-      i++;
-    }
-    return undefined;
-  }
-  let i = offset + 1;
-  while (i < text.length) {
-    if (text.charAt(i) === '\n') return undefined;
-    if (quote === '"' && text.charAt(i) === '\\') {
-      i += 2;
-      continue;
-    }
-    if (text.charAt(i) === quote) return i + 1;
-    i++;
-  }
-  return undefined;
+function formatKeySegment(segment: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(segment) ? segment : JSON.stringify(segment);
 }
 
-function scanBalanced(text: string, offset: number, open: string, close: string): number | undefined {
-  let depth = 0;
-  let i = offset;
-  while (i < text.length) {
-    const ch = text.charAt(i);
-    if (ch === '"' || ch === "'") {
-      const end = scanStringEnd(text, i);
-      if (end === undefined) return undefined;
-      i = end;
-      continue;
-    }
-    if (ch === open) {
-      depth++;
-    } else if (ch === close) {
-      depth--;
-      if (depth === 0) return i + 1;
-    } else if (ch === '\n' && open === '{') {
-      return undefined;
-    }
-    i++;
-  }
-  return undefined;
+function pathStartsWith(path: Path, prefix: Path): boolean {
+  if (path.length < prefix.length) return false;
+  return prefix.every((segment, index) => path[index] === segment);
 }
 
-function scanValueEnd(text: string, offset: number): number | undefined {
-  const first = text.charAt(offset);
-  if (first === '"' || first === "'") return scanStringEnd(text, offset);
-  if (first === '[') return scanBalanced(text, offset, '[', ']');
-  if (first === '{') return scanBalanced(text, offset, '{', '}');
-  let i = offset;
-  while (i < text.length) {
-    const ch = text.charAt(i);
-    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '#') break;
-    i++;
-  }
-  return i === offset ? undefined : i;
+function pathsEqual(a: Path, b: Path): boolean {
+  return a.length === b.length && pathStartsWith(a, b);
 }
 
-function decodeBasicEscape(body: string, offset: number): { char: string; end: number } | undefined {
-  const code = body.charAt(offset + 1);
-  switch (code) {
-    case 'b':
-      return { char: '\b', end: offset + 2 };
-    case 't':
-      return { char: '\t', end: offset + 2 };
-    case 'n':
-      return { char: '\n', end: offset + 2 };
-    case 'f':
-      return { char: '\f', end: offset + 2 };
-    case 'r':
-      return { char: '\r', end: offset + 2 };
-    case '"':
-      return { char: '"', end: offset + 2 };
-    case '\\':
-      return { char: '\\', end: offset + 2 };
-    case 'u':
-      return decodeUnicodeEscape(body, offset, 4);
-    case 'U':
-      return decodeUnicodeEscape(body, offset, 8);
-    default:
-      return undefined;
-  }
-}
-
-function decodeUnicodeEscape(
-  body: string,
-  offset: number,
-  digits: number,
-): { char: string; end: number } | undefined {
-  const hex = body.slice(offset + 2, offset + 2 + digits);
-  if (hex.length !== digits || !/^[0-9a-fA-F]+$/.test(hex)) return undefined;
-  const codePoint = Number.parseInt(hex, 16);
-  if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return undefined;
-  return { char: String.fromCodePoint(codePoint), end: offset + 2 + digits };
-}
-
-function skipInlineWhitespace(body: string, offset: number): number {
-  let i = offset;
-  while (i < body.length) {
-    const ch = body.charAt(i);
-    if (ch !== ' ' && ch !== '\t') break;
-    i++;
-  }
-  return i;
-}
-
-interface HeaderSegment {
-  readonly value: string;
-  readonly end: number;
-}
-
-function scanBasicHeaderSegment(body: string, offset: number): HeaderSegment | undefined {
-  let i = offset + 1;
-  let value = '';
-  while (i < body.length) {
-    const ch = body.charAt(i);
-    if (ch === '"') {
-      if (value.length === 0) return undefined;
-      return { value, end: i + 1 };
-    }
-    if (ch === '\\') {
-      const escape = decodeBasicEscape(body, i);
-      if (escape === undefined) return undefined;
-      value += escape.char;
-      i = escape.end;
-      continue;
-    }
-    value += ch;
-    i++;
-  }
-  return undefined;
-}
-
-function scanLiteralHeaderSegment(body: string, offset: number): HeaderSegment | undefined {
-  const close = body.indexOf("'", offset + 1);
-  if (close === -1) return undefined;
-  const value = body.slice(offset + 1, close);
-  if (value.length === 0) return undefined;
-  return { value, end: close + 1 };
-}
-
-function scanHeaderSegment(body: string, offset: number): HeaderSegment | undefined {
-  const start = skipInlineWhitespace(body, offset);
-  const ch = body.charAt(start);
-  if (ch === '"') return scanBasicHeaderSegment(body, start);
-  if (ch === "'") return scanLiteralHeaderSegment(body, start);
-  let i = start;
-  while (i < body.length && BARE_KEY_CHAR_PATTERN.test(body.charAt(i))) i++;
-  if (i === start) return undefined;
-  return { value: body.slice(start, i), end: i };
-}
-
-function matchHeader(body: string): HeaderMatch | undefined {
-  const start = skipInlineWhitespace(body, 0);
-  let isArray = false;
-  let i: number;
-  if (body.startsWith('[[', start)) {
-    isArray = true;
-    i = start + 2;
-  } else if (body.charAt(start) === '[') {
-    i = start + 1;
-  } else {
-    return undefined;
-  }
-  const path: string[] = [];
-  for (;;) {
-    const segment = scanHeaderSegment(body, i);
-    if (segment === undefined) return undefined;
-    path.push(segment.value);
-    i = skipInlineWhitespace(body, segment.end);
-    const ch = body.charAt(i);
-    if (ch === ']') {
-      i++;
-      break;
-    }
-    if (ch !== '.') return undefined;
-    i = skipInlineWhitespace(body, i + 1);
-  }
-  if (isArray) {
-    if (body.charAt(i) !== ']') return undefined;
-    i++;
-  }
-  const rest = skipInlineWhitespace(body, i);
-  if (rest < body.length && body.charAt(rest) !== '#') return undefined;
-  return { rootKey: path[0]!, path, isArray };
-}
-
-function matchKeyValue(body: string): KeyValueMatch | undefined {
-  const match = KEY_VALUE_LINE_PATTERN.exec(body);
-  if (match === null) return undefined;
-  const keySegments = match[2]!.split('.');
-  return {
-    indent: match[1]!,
-    keySegments,
-    dotted: keySegments.length > 1,
-    separator: match[3]!,
-    valueStart: body.length - match[4]!.length,
+function dateKindOf(value: Date): string {
+  const date = value as Date & {
+    isDate?: () => boolean;
+    isTime?: () => boolean;
+    isLocal?: () => boolean;
   };
+  if (date.isDate?.() === true) return 'local-date';
+  if (date.isTime?.() === true) return 'local-time';
+  if (date.isLocal?.() === true) return 'local-date-time';
+  return 'offset-date-time';
 }
 
-interface ScannedDocument {
-  lines: string[];
-  offsets: number[];
-  eol: string;
-  segments: RootSegment[];
-}
-
-function scanRootRegions(text: string): ScannedDocument | undefined {
-  const lines = splitLinesKeepEnds(text);
-  const offsets = lineStartOffsets(lines);
-  const eol = detectEol(text);
-  const segments: RootSegment[] = [];
-  let region: RootRegion | undefined;
-  let triviaStart = -1;
-  let i = 0;
-  while (i < lines.length) {
-    const body = stripLineEnding(lines[i]!);
-    if (isTriviaBody(body)) {
-      if (triviaStart < 0) triviaStart = i;
-      i++;
-      continue;
-    }
-    if (triviaStart >= 0) {
-      segments.push({ kind: 'trivia', start: triviaStart, end: i - 1 });
-      triviaStart = -1;
-    }
-    const header = matchHeader(body);
-    if (header !== undefined) {
-      if (region === undefined || region.rootKey !== header.rootKey) {
-        if (region !== undefined) segments.push({ kind: 'region', region });
-        region = { rootKey: header.rootKey, start: i, end: i, dotted: false };
-      } else {
-        region.end = i;
-      }
-      i++;
-      continue;
-    }
-    const kv = matchKeyValue(body);
-    if (kv === undefined) return undefined;
-    const valueStart = offsets[i]! + kv.valueStart;
-    const valueEnd = scanValueEnd(text, valueStart);
-    if (valueEnd === undefined) return undefined;
-    const endLine = lineIndexAt(offsets, valueEnd - 1);
-    const rootKey = region === undefined ? kv.keySegments[0]! : region.rootKey;
-    if (region === undefined || region.rootKey !== rootKey) {
-      if (region !== undefined) segments.push({ kind: 'region', region });
-      region = { rootKey, start: i, end: endLine, dotted: kv.dotted };
-    } else {
-      region.end = endLine;
-      region.dotted = region.dotted || kv.dotted;
-    }
-    i = endLine + 1;
+function tomlEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b)) {
+    return true;
   }
-  if (triviaStart >= 0) segments.push({ kind: 'trivia', start: triviaStart, end: lines.length - 1 });
-  if (region !== undefined) segments.push({ kind: 'region', region });
-  return { lines, offsets, eol, segments };
-}
-
-function scanDomainRegion(
-  text: string,
-  lines: readonly string[],
-  offsets: readonly number[],
-  region: RootRegion,
-  snakeKey: string,
-): DomainScan | undefined {
-  const blocks: DomainBlock[] = [];
-  let ambiguous = false;
-  let current: DomainBlock | undefined;
-  for (let i = region.start; i <= region.end; i++) {
-    const body = stripLineEnding(lines[i]!);
-    if (isTriviaBody(body)) continue;
-    const header = matchHeader(body);
-    if (header !== undefined) {
-      if (header.rootKey !== snakeKey) return undefined;
-      current = {
-        path: header.path.slice(1),
-        hasHeader: true,
-        isArray: header.isArray,
-        startLine: i,
-        endLine: i,
-        statements: [],
-      };
-      if (header.isArray) ambiguous = true;
-      blocks.push(current);
-      continue;
-    }
-    const kv = matchKeyValue(body);
-    if (kv === undefined) return undefined;
-    if (kv.dotted) ambiguous = true;
-    const valueStart = offsets[i]! + kv.valueStart;
-    const valueEnd = scanValueEnd(text, valueStart);
-    if (valueEnd === undefined) return undefined;
-    const endLine = lineIndexAt(offsets, valueEnd - 1);
-    const statement: DomainStatement = {
-      key: kv.keySegments.at(-1)!,
-      startLine: i,
-      endLine,
-      indent: kv.indent,
-      separator: kv.separator,
-      valueStart,
-      valueEnd,
-    };
-    if (current === undefined) {
-      current = {
-        path: [],
-        hasHeader: false,
-        isArray: false,
-        startLine: i,
-        endLine,
-        statements: [statement],
-      };
-      blocks.push(current);
-    } else {
-      current.statements.push(statement);
-      current.endLine = endLine;
-    }
-    i = endLine;
+  if (a instanceof Date && b instanceof Date) {
+    return dateKindOf(a) === dateKindOf(b) && a.getTime() === b.getTime();
   }
-  return { blocks, ambiguous };
-}
-
-function pathsEqual(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((entry, index) => tomlEqual(entry, b[index]));
   }
-  return true;
-}
-
-function blocksNestedUnder(blocks: readonly DomainBlock[], path: readonly string[]): readonly DomainBlock[] {
-  return blocks.filter(
-    (block) => block.path.length >= path.length && pathsEqual(block.path.slice(0, path.length), path),
-  );
-}
-
-function removeLines(startLine: number, endLine: number): LineEdit {
-  return { type: 'replace', startLine, endLine, text: '' };
-}
-
-function insertMerged(edits: LineEdit[], afterLine: number, text: string): void {
-  const existing = edits.find((edit) => edit.type === 'insert' && edit.afterLine === afterLine);
-  if (existing !== undefined && existing.type === 'insert') {
-    edits.splice(edits.indexOf(existing), 1, { ...existing, text: existing.text + text });
-    return;
+  if (isTableRecord(a) && isTableRecord(b)) {
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => Object.hasOwn(b, key) && tomlEqual(a[key], b[key]))
+    );
   }
-  edits.push({ type: 'insert', afterLine, text });
+  return false;
 }
 
-function statementSuffix(text: string, statement: DomainStatement): string {
-  const lineEnd = text.indexOf('\n', statement.valueEnd);
-  const end = lineEnd === -1 ? text.length : lineEnd;
-  return text.slice(statement.valueEnd, end).replace(/\r$/, '');
+function serializeValueText(value: unknown, eol: string): string | undefined {
+  const serialized = stringifyToml({ value });
+  if (!serialized.startsWith('value = ')) return undefined;
+  const text = serialized.slice('value = '.length).replace(/\n$/, '');
+  return eol === '\n' ? text : text.replaceAll('\n', eol);
 }
 
-function renderStatement(text: string, statement: DomainStatement, valueText: string, eol: string): string {
-  const suffix = statementSuffix(text, statement);
-  const rendered = `${statement.indent}${statement.key}${statement.separator}${valueText}${suffix}`;
-  return rendered.endsWith('\n') ? rendered : `${rendered}${eol}`;
-}
-
-function serializeValueText(key: string, value: unknown): string | undefined {
-  const prefix = `${key} = `;
-  const serialized = stringifyToml({ [key]: value });
-  if (!serialized.startsWith(prefix)) return undefined;
-  const text = serialized.slice(prefix.length);
-  return text.endsWith('\n') ? text.slice(0, -1) : text;
-}
-
-function serializeTableBlock(path: readonly string[], value: unknown, eol: string): string {
+function serializeTableBlock(path: Path, value: unknown, eol: string): string {
   let nested: unknown = value;
   for (let i = path.length - 1; i >= 0; i--) {
-    nested = { [path[i]!]: nested };
+    nested = { [String(path[i])]: nested };
   }
-  return stringifyToml(nested as Record<string, unknown>).replaceAll('\n', eol);
+  const text = stringifyToml(nested as Record<string, unknown>);
+  return eol === '\n' ? text : text.replaceAll('\n', eol);
 }
 
-function blockAnchorLine(block: DomainBlock): number {
-  const last = block.statements.at(-1);
-  return last === undefined ? block.startLine : last.endLine;
+function serializeInlineValueText(value: unknown, eol: string): string | undefined {
+  if (isTableRecord(value)) return serializeInlineTableText(value, eol);
+  if (Array.isArray(value)) {
+    const items: string[] = [];
+    for (const entry of value) {
+      const rendered = serializeInlineValueText(entry, eol);
+      if (rendered === undefined) return undefined;
+      items.push(rendered);
+    }
+    return items.length === 0 ? '[]' : `[ ${items.join(', ')} ]`;
+  }
+  const rendered = serializeValueText(value, eol);
+  return rendered !== undefined && !rendered.includes('\n') ? rendered : undefined;
 }
 
-function planScalarDomainEdit(
-  text: string,
-  scan: DomainScan,
-  update: DomainUpdate,
-  eol: string,
-): LineEdit[] | undefined {
-  const block = scan.blocks[0];
-  if (
-    block === undefined ||
-    scan.blocks.length !== 1 ||
-    block.hasHeader ||
-    block.path.length > 0 ||
-    block.statements.length !== 1
-  ) {
-    return undefined;
+function serializeInlineTableText(value: Record<string, unknown>, eol: string): string | undefined {
+  const entries: string[] = [];
+  for (const [key, entry] of Object.entries(value)) {
+    const rendered = serializeInlineValueText(entry, eol);
+    if (rendered === undefined) return undefined;
+    entries.push(`${formatKeySegment(key)} = ${rendered}`);
   }
-  const statement = block.statements[0]!;
-  if (statement.key !== update.snakeKey) return undefined;
-  const valueText = serializeValueText(statement.key, update.nextValue);
-  if (valueText === undefined) return undefined;
-  return [
-    {
-      type: 'replace',
-      startLine: statement.startLine,
-      endLine: statement.endLine,
-      text: renderStatement(text, statement, valueText, eol),
+  return entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`;
+}
+
+function isArrayOfTablesValue(value: unknown): boolean {
+  return Array.isArray(value) && value.length > 0 && value.every((entry) => isTableRecord(entry));
+}
+
+function enclosingKeyPath(node: AST.TOMLNode): Path {
+  if (node.type === 'TOMLKeyValue') {
+    return [...enclosingKeyPath(node.parent), ...keySegments(node.key)];
+  }
+  if (node.type === 'TOMLTable') return node.resolvedKey;
+  if (node.type === 'TOMLInlineTable') return enclosingKeyPath(node.parent);
+  if (node.type === 'TOMLArray' && node.parent.type === 'TOMLArray') {
+    return [...enclosingKeyPath(node.parent), node.parent.elements.indexOf(node)];
+  }
+  if (node.type === 'TOMLArray') return enclosingKeyPath(node.parent);
+  return [];
+}
+
+function collectDateKinds(ast: AST.TOMLProgram): Map<string, string> {
+  const kinds = new Map<string, string>();
+  traverseNodes(ast, {
+    enterNode(node) {
+      if (node.type !== 'TOMLValue') return;
+      if (!node.kind.endsWith('date') && !node.kind.endsWith('time')) return;
+      kinds.set(JSON.stringify(enclosingKeyPath(node.parent)), node.kind);
     },
-  ];
+    leaveNode() {},
+  });
+  return kinds;
 }
 
-function planObjectLevel(
-  text: string,
-  rootKey: string,
-  blocks: readonly DomainBlock[],
-  prefix: readonly string[],
-  previousValue: Record<string, unknown>,
-  nextValue: Record<string, unknown>,
-  edits: LineEdit[],
-  appends: string[],
-  eol: string,
-): boolean {
-  const block = blocks.find((candidate) => pathsEqual(candidate.path, prefix));
-  const keys = [...new Set([...Object.keys(previousValue), ...Object.keys(nextValue)])];
-  for (const key of keys) {
-    const previous = previousValue[key];
-    const next = nextValue[key];
-    if (deepEqual(previous, next)) continue;
-    const childPath = [...prefix, key];
-    const statement = block?.statements.find((candidate) => candidate.key === key);
-    const childBlock = blocks.find((candidate) => pathsEqual(candidate.path, childPath));
-    if (statement !== undefined && childBlock !== undefined) return false;
-    if (next === undefined) {
-      if (childBlock !== undefined) {
-        if (childBlock.isArray) return false;
-        for (const nested of blocksNestedUnder(blocks, childPath)) {
-          edits.push(removeLines(nested.startLine, nested.endLine));
-        }
-        continue;
-      }
-      if (statement === undefined) return false;
-      edits.push(removeLines(statement.startLine, statement.endLine));
-      continue;
-    }
-    if (previous === undefined) {
-      if (isPlainObject(next)) {
-        appends.push(serializeTableBlock([rootKey, ...childPath], next, eol));
-      } else {
-        const valueText = serializeValueText(key, next);
-        if (valueText === undefined) return false;
-        if (block !== undefined) {
-          insertMerged(edits, blockAnchorLine(block), `${key} = ${valueText}${eol}`);
-        } else {
-          appends.push(serializeTableBlock([rootKey, ...prefix], { [key]: next }, eol));
-        }
-      }
-      continue;
-    }
-    if (isPlainObject(previous) && isPlainObject(next)) {
-      if (statement !== undefined || childBlock === undefined || childBlock.isArray) return false;
-      if (!planObjectLevel(text, rootKey, blocks, childPath, previous, next, edits, appends, eol)) {
-        return false;
-      }
-      continue;
-    }
-    if (isPlainObject(next)) {
-      if (statement === undefined) return false;
-      edits.push(removeLines(statement.startLine, statement.endLine));
-      appends.push(serializeTableBlock([rootKey, ...childPath], next, eol));
-      continue;
-    }
-    if (isPlainObject(previous)) {
-      if (childBlock === undefined || childBlock.isArray) return false;
-      for (const nested of blocksNestedUnder(blocks, childPath)) {
-        edits.push(removeLines(nested.startLine, nested.endLine));
-      }
-      const valueText = serializeValueText(key, next);
-      if (valueText === undefined) return false;
-      if (block !== undefined) {
-        insertMerged(edits, blockAnchorLine(block), `${key} = ${valueText}${eol}`);
-      } else {
-        appends.push(serializeTableBlock([rootKey, ...prefix], { [key]: next }, eol));
-      }
-      continue;
-    }
-    if (statement === undefined) return false;
-    const valueText = serializeValueText(key, next);
-    if (valueText === undefined) return false;
-    edits.push({
-      type: 'replace',
-      startLine: statement.startLine,
-      endLine: statement.endLine,
-      text: renderStatement(text, statement, valueText, eol),
-    });
-  }
-  return true;
-}
-
-function planDomainKeyEdit(
-  text: string,
-  scan: DomainScan,
-  region: RootRegion,
-  update: DomainUpdate,
-  eol: string,
-): LineEdit[] | undefined {
-  if (scan.ambiguous) return undefined;
-  const previousValue = update.previousValue;
-  const nextValue = update.nextValue;
-  if (!isPlainObject(previousValue) || !isPlainObject(nextValue)) {
-    if (isPlainObject(previousValue) || isPlainObject(nextValue)) return undefined;
-    return planScalarDomainEdit(text, scan, update, eol);
-  }
-  const edits: LineEdit[] = [];
-  const appends: string[] = [];
-  if (!planObjectLevel(text, update.snakeKey, scan.blocks, [], previousValue, nextValue, edits, appends, eol)) {
-    return undefined;
-  }
-  if (appends.length > 0) {
-    edits.push({ type: 'insert', afterLine: region.end, text: appends.join('') });
-  }
-  return edits;
-}
-
-function editPosition(edit: LineEdit): number {
-  return edit.type === 'replace' ? edit.startLine : edit.afterLine + 0.5;
-}
-
-function applyLineEdits(lines: readonly string[], edits: readonly LineEdit[], eol: string): string {
-  const ordered = edits.toSorted((a, b) => editPosition(b) - editPosition(a));
-  const out = [...lines];
-  for (const edit of ordered) {
-    if (edit.type === 'replace') {
-      out.splice(edit.startLine, edit.endLine - edit.startLine + 1, ...splitLinesKeepEnds(edit.text));
-    } else {
-      const prefix = edit.afterLine < out.length && !out[edit.afterLine]!.endsWith('\n') ? eol : '';
-      out.splice(edit.afterLine + 1, 0, ...splitLinesKeepEnds(prefix + edit.text));
-    }
-  }
-  return out.join('');
-}
-
-function verifyPlannedText(text: string, expected: Record<string, unknown>): boolean {
-  if (text.trim().length === 0) return Object.keys(expected).length === 0;
+function verifyPlannedText(plannedText: string, expected: Record<string, unknown>): boolean {
+  if (plannedText.trim().length === 0) return Object.keys(expected).length === 0;
   try {
-    return deepEqual(parseToml(text), expected);
+    const actualAst = parseTOML(plannedText, { tomlVersion: '1.0' });
+    const expectedAst = parseTOML(stringifyToml(expected), { tomlVersion: '1.0' });
+    if (!tomlEqual(getStaticTOMLValue(actualAst), getStaticTOMLValue(expectedAst))) return false;
+    const actualKinds = collectDateKinds(actualAst);
+    const expectedKinds = collectDateKinds(expectedAst);
+    return (
+      actualKinds.size === expectedKinds.size &&
+      [...actualKinds].every(([path, kind]) => expectedKinds.get(path) === kind)
+    );
   } catch {
     return false;
+  }
+}
+
+function normalizeEdits(text: string, edits: readonly TextEdit[]): TextEdit[] | undefined {
+  const indexed = edits.map((edit, index) => ({ edit, index }));
+  indexed.sort((a, b) => a.edit.start - b.edit.start || a.edit.end - b.edit.end || a.index - b.index);
+  const merged: TextEdit[] = [];
+  for (const { edit } of indexed) {
+    const prev = merged.at(-1);
+    if (prev === undefined) {
+      merged.push(edit);
+      continue;
+    }
+    if (prev.start === edit.start && prev.end === edit.end) {
+      if (prev.start !== prev.end) {
+        if (prev.text !== edit.text) return undefined;
+        continue;
+      }
+      merged[merged.length - 1] = { ...prev, text: prev.text + edit.text };
+      continue;
+    }
+    if (edit.start < prev.end) return undefined;
+    if (prev.text === '' && edit.text === '' && /^[ \t\r\n]*$/.test(text.slice(prev.end, edit.start))) {
+      merged[merged.length - 1] = { start: prev.start, end: edit.end, text: '' };
+      continue;
+    }
+    merged.push(edit);
+  }
+  return merged.toReversed();
+}
+
+class TomlWritebackPlanner {
+  private readonly edits: TextEdit[] = [];
+  private readonly eol: string;
+  private readonly rootKvs: AST.TOMLKeyValue[];
+  private readonly tables: AST.TOMLTable[];
+
+  constructor(
+    private readonly text: string,
+    private readonly ast: AST.TOMLProgram,
+  ) {
+    this.eol = detectEol(text);
+    this.rootKvs = ast.body[0].body.filter(
+      (node): node is AST.TOMLKeyValue => node.type === 'TOMLKeyValue',
+    );
+    this.tables = ast.body[0].body.filter((node): node is AST.TOMLTable => node.type === 'TOMLTable');
+  }
+
+  get editCount(): number {
+    return this.edits.length;
+  }
+
+  rollbackTo(checkpoint: number): void {
+    this.edits.length = checkpoint;
+  }
+
+  planDomain(update: DomainUpdate): boolean {
+    if (tomlEqual(update.previousValue, update.nextValue)) return true;
+    const previous =
+      update.previousValue === undefined ? {} : { [update.snakeKey]: update.previousValue };
+    const next = update.nextValue === undefined ? {} : { [update.snakeKey]: update.nextValue };
+    const checkpoint = this.editCount;
+    if (this.planObjectEntries([], previous, next)) return true;
+    this.rollbackTo(checkpoint);
+    if (update.previousValue !== undefined) this.removePath([update.snakeKey]);
+    return this.insertPath([update.snakeKey], update.nextValue);
+  }
+
+  apply(): string | undefined {
+    if (this.edits.length === 0) return this.text;
+    const ordered = normalizeEdits(this.text, this.edits);
+    if (ordered === undefined) return undefined;
+    let out = this.text;
+    for (let i = 0; i < ordered.length; i++) {
+      const edit = ordered[i]!;
+      const next = ordered[i + 1];
+      let insertion = edit.text;
+      if (edit.start === edit.end && insertion.length > 0) {
+        const prefixEnd =
+          next !== undefined && next.end === edit.start && next.text === '' ? next.start : edit.start;
+        const before = out.slice(0, prefixEnd);
+        if (before.length > 0 && !before.endsWith('\n')) insertion = this.eol + insertion;
+        if (out.slice(edit.end).length > 0 && !insertion.endsWith('\n')) insertion += this.eol;
+      }
+      out = out.slice(0, edit.start) + insertion + out.slice(edit.end);
+    }
+    const tailDeletions = ordered.filter((edit) => edit.text === '' && edit.end === this.text.length);
+    if (tailDeletions.length === 0) return out;
+    const earliestTailStart = Math.min(...tailDeletions.map((edit) => edit.start));
+    const hasTailInsertion = ordered.some(
+      (edit) => edit.text.length > 0 && edit.start >= earliestTailStart,
+    );
+    if (hasTailInsertion) return out;
+    const trimmed = out.replace(/(?:[ \t]*\r?\n)+$/, '');
+    return this.text.endsWith('\n') && trimmed.length > 0 ? `${trimmed}${this.eol}` : trimmed;
+  }
+
+  private planObjectEntries(
+    path: readonly string[],
+    previous: Record<string, unknown>,
+    next: Record<string, unknown>,
+  ): boolean {
+    const keys = [...new Set([...Object.keys(previous), ...Object.keys(next)])];
+    for (const key of keys) {
+      const prev = previous[key];
+      const nextValue = next[key];
+      if (tomlEqual(prev, nextValue)) continue;
+      const childPath = [...path, key];
+      if (nextValue === undefined) {
+        this.removePath(childPath);
+        continue;
+      }
+      if (prev === undefined) {
+        if (!this.insertPath(childPath, nextValue)) return false;
+        continue;
+      }
+      if (isTableRecord(prev) && isTableRecord(nextValue)) {
+        const directKv = this.findLeafKv(childPath);
+        if (directKv?.value.type === 'TOMLInlineTable') {
+          const checkpoint = this.editCount;
+          if (this.planInlineTableEntries(directKv.value, prev, nextValue)) continue;
+          this.rollbackTo(checkpoint);
+          const inlineText = serializeInlineTableText(nextValue, this.eol);
+          if (inlineText === undefined) return false;
+          this.edits.push({
+            start: directKv.value.range[0],
+            end: directKv.value.range[1],
+            text: inlineText,
+          });
+          continue;
+        }
+        if (this.tablesUnder(childPath).some((table) => table.kind === 'array')) {
+          this.removePath(childPath);
+          if (!this.insertPath(childPath, nextValue)) return false;
+          continue;
+        }
+        if (!this.planObjectEntries(childPath, prev, nextValue)) return false;
+        continue;
+      }
+      const leaf = this.findLeafKv(childPath);
+      if (leaf !== undefined && !isTableRecord(nextValue) && !isArrayOfTablesValue(nextValue)) {
+        if (!this.replaceValue(leaf, nextValue)) return false;
+        continue;
+      }
+      this.removePath(childPath);
+      if (!this.insertPath(childPath, nextValue)) return false;
+    }
+    return true;
+  }
+
+  private planInlineTableEntries(
+    table: AST.TOMLInlineTable,
+    previous: Record<string, unknown>,
+    next: Record<string, unknown>,
+  ): boolean {
+    const existing = new Map(
+      table.body
+        .filter((kv) => kv.key.keys.length === 1)
+        .map((kv) => [keySegments(kv.key)[0]!, kv] as const),
+    );
+    if (existing.size !== table.body.length || existing.size !== Object.keys(next).length) {
+      return false;
+    }
+    for (const [key, kv] of existing) {
+      if (!Object.hasOwn(next, key)) return false;
+      const nextValue = next[key];
+      if (tomlEqual(previous[key], nextValue)) continue;
+      if (isTableRecord(nextValue) || Array.isArray(nextValue)) return false;
+      if (!this.replaceValue(kv, nextValue)) return false;
+    }
+    return true;
+  }
+
+  private replaceValue(kv: AST.TOMLKeyValue, value: unknown): boolean {
+    const valueText = serializeValueText(value, this.eol);
+    if (valueText === undefined) return false;
+    this.edits.push({ start: kv.value.range[0], end: kv.value.range[1], text: valueText });
+    return true;
+  }
+
+  private removePath(path: Path): void {
+    for (const table of this.tablesUnder(path)) {
+      this.removeNode(table);
+    }
+    for (let i = path.length - 1; i >= 0; i--) {
+      if (typeof path[i] === 'number') continue;
+      const container = i === 0 ? this.rootKvs : this.standardTableAt(path.slice(0, i))?.body;
+      if (container === undefined) continue;
+      const prefix = path.slice(i);
+      for (const kv of container) {
+        if (pathStartsWith(keySegments(kv.key), prefix)) this.removeNode(kv);
+      }
+    }
+  }
+
+  private removeNode(node: AST.TOMLTable | AST.TOMLKeyValue): void {
+    this.edits.push({
+      start: lineStart(this.text, node.range[0]),
+      end: lineEnd(this.text, node.range[1]),
+      text: '',
+    });
+  }
+
+  private insertPath(path: Path, value: unknown): boolean {
+    if (isTableRecord(value) || isArrayOfTablesValue(value)) {
+      const block = serializeTableBlock(path, value, this.eol);
+      const offset = this.tableInsertionOffset(path);
+      this.edits.push({ start: offset, end: offset, text: block });
+      return true;
+    }
+    if (path.length === 1) {
+      const block = serializeTableBlock(path, value, this.eol);
+      const offset = this.rootScalarInsertionOffset();
+      this.edits.push({ start: offset, end: offset, text: block });
+      return true;
+    }
+    const parentPath = path.slice(0, -1);
+    const key = String(path[path.length - 1]);
+    const valueText = serializeValueText(value, this.eol);
+    if (valueText === undefined) return false;
+    const parentTable = this.standardTableAt(parentPath);
+    if (parentTable !== undefined) {
+      const offset = lineEnd(this.text, parentTable.range[1]);
+      this.edits.push({
+        start: offset,
+        end: offset,
+        text: `${formatKeySegment(key)} = ${valueText}${this.eol}`,
+      });
+      return true;
+    }
+    for (let i = parentPath.length - 1; i >= 0; i--) {
+      const container = i === 0 ? this.rootKvs : this.standardTableAt(parentPath.slice(0, i))?.body;
+      if (container === undefined) continue;
+      const prefix = parentPath.slice(i);
+      const dotted = container.filter((kv) => pathStartsWith(keySegments(kv.key), prefix));
+      if (dotted.length === 0) continue;
+      const dottedKey = [...prefix.map(String), key].map(formatKeySegment).join('.');
+      const offset = lineEnd(this.text, dotted.at(-1)!.range[1]);
+      this.edits.push({ start: offset, end: offset, text: `${dottedKey} = ${valueText}${this.eol}` });
+      return true;
+    }
+    const block = serializeTableBlock(parentPath, { [key]: value }, this.eol);
+    const firstNested = this.tablesUnder(parentPath)[0];
+    const offset =
+      firstNested === undefined ? this.text.length : this.attachedCommentStart(firstNested.range[0]);
+    this.edits.push({ start: offset, end: offset, text: block });
+    return true;
+  }
+
+  private standardTableAt(path: Path): AST.TOMLTable | undefined {
+    return this.tables.find(
+      (table) => table.kind === 'standard' && pathsEqual(table.resolvedKey, path),
+    );
+  }
+
+  private tablesUnder(path: Path): AST.TOMLTable[] {
+    return this.tables.filter((table) => pathStartsWith(table.resolvedKey, path));
+  }
+
+  private findLeafKv(path: Path): AST.TOMLKeyValue | undefined {
+    if (path.some((segment) => typeof segment === 'number')) return undefined;
+    for (let i = path.length - 1; i >= 0; i--) {
+      const container = i === 0 ? this.rootKvs : this.standardTableAt(path.slice(0, i))?.body;
+      if (container === undefined) continue;
+      const rest = path.slice(i);
+      const match = container.find((kv) => pathsEqual(keySegments(kv.key), rest));
+      if (match !== undefined) return match;
+    }
+    return undefined;
+  }
+
+  private tableInsertionOffset(path: Path): number {
+    const nested = this.tablesUnder(path);
+    if (nested.length > 0) return lineEnd(this.text, nested.at(-1)!.range[1]);
+    if (path.length > 1) {
+      const siblings = this.tablesUnder(path.slice(0, -1));
+      if (siblings.length > 0) return lineEnd(this.text, siblings.at(-1)!.range[1]);
+    }
+    return this.text.length;
+  }
+
+  private rootScalarInsertionOffset(): number {
+    for (const node of this.ast.body[0].body) {
+      if (node.type === 'TOMLTable') return this.attachedCommentStart(node.range[0]);
+    }
+    const lastRootKv = this.rootKvs.at(-1);
+    return lastRootKv === undefined ? this.text.length : lineEnd(this.text, lastRootKv.range[1]);
+  }
+
+  private attachedCommentStart(offset: number): number {
+    let precedingEnd = 0;
+    for (const node of this.ast.body[0].body) {
+      if (node.range[0] >= offset) break;
+      precedingEnd = Math.max(precedingEnd, node.range[1]);
+    }
+    const floor = precedingEnd === 0 ? 0 : lineEnd(this.text, precedingEnd);
+    let start = lineStart(this.text, offset);
+    while (start > floor) {
+      const prevStart = lineStart(this.text, start - 1);
+      const prevLine = this.text.slice(prevStart, start - 1).trim();
+      if (!prevLine.startsWith('#')) break;
+      start = prevStart;
+    }
+    return start;
   }
 }
 
@@ -691,63 +483,17 @@ export function planConfigWriteback(
   updates: readonly DomainUpdate[],
   expected: Record<string, unknown>,
 ): string | undefined {
-  const scanned = scanRootRegions(originalText);
-  if (scanned === undefined) return undefined;
-  const regionsByKey = new Map<string, RootRegion[]>();
-  for (const segment of scanned.segments) {
-    if (segment.kind !== 'region') continue;
-    const list = regionsByKey.get(segment.region.rootKey);
-    if (list === undefined) {
-      regionsByKey.set(segment.region.rootKey, [segment.region]);
-    } else {
-      list.push(segment.region);
-    }
+  let ast: AST.TOMLProgram;
+  try {
+    ast = parseTOML(originalText, { tomlVersion: '1.0' });
+  } catch {
+    return undefined;
   }
-  const edits: LineEdit[] = [];
-  const appends: string[] = [];
+  const planner = new TomlWritebackPlanner(originalText, ast);
   for (const update of updates) {
-    if (deepEqual(update.previousValue, update.nextValue)) continue;
-    const regions = regionsByKey.get(update.snakeKey) ?? [];
-    if (update.previousValue === undefined && regions.length > 0) return undefined;
-    if (update.nextValue === undefined) {
-      if (update.previousValue === undefined) continue;
-      if (regions.length === 0) return undefined;
-      for (const region of regions) edits.push(removeLines(region.start, region.end));
-      continue;
-    }
-    if (regions.length === 0) {
-      if (update.previousValue !== undefined) return undefined;
-      appends.push(serializeTableBlock([update.snakeKey], update.nextValue, scanned.eol));
-      continue;
-    }
-    const replacement = serializeTableBlock([update.snakeKey], update.nextValue, scanned.eol);
-    if (regions.length > 1 || regions[0]!.dotted) {
-      edits.push({
-        type: 'replace',
-        startLine: regions[0]!.start,
-        endLine: regions[0]!.end,
-        text: replacement,
-      });
-      for (const extra of regions.slice(1)) edits.push(removeLines(extra.start, extra.end));
-      continue;
-    }
-    const region = regions[0]!;
-    const scan = scanDomainRegion(originalText, scanned.lines, scanned.offsets, region, update.snakeKey);
-    const planned =
-      scan === undefined
-        ? undefined
-        : planDomainKeyEdit(originalText, scan, region, update, scanned.eol);
-    if (planned === undefined) {
-      edits.push({ type: 'replace', startLine: region.start, endLine: region.end, text: replacement });
-      continue;
-    }
-    edits.push(...planned);
+    if (!planner.planDomain(update)) return undefined;
   }
-  let text = applyLineEdits(scanned.lines, edits, scanned.eol);
-  for (const block of appends) {
-    if (text.length > 0 && !text.endsWith('\n')) text += scanned.eol;
-    text += block;
-  }
-  if (!verifyPlannedText(text, expected)) return undefined;
-  return text;
+  const planned = planner.apply();
+  if (planned === undefined) return undefined;
+  return verifyPlannedText(planned, expected) ? planned : undefined;
 }

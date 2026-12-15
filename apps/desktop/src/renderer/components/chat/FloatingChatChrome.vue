@@ -134,7 +134,7 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
 }
 .fcc-grip {
   flex: none;
-  color: var(--color-text-secondary, currentColor);
+  color: var(--color-text-muted);
 }
 .fcc-title {
   min-width: 0;

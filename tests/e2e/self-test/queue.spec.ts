@@ -4,6 +4,7 @@ import { expect, selfTest } from '../support/scenario';
 
 const PROMPT = 'Start the first answer.';
 const QUEUED = 'Then answer this.';
+const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
 const MARKER = "printf 'x\\n' > marker.txt";
 
 selfTest('queue', {
@@ -21,6 +22,37 @@ selfTest('queue', {
         expect(requests.map((request) => request.state)).toEqual(['finished', 'finished']);
         expect(requests.map((request) => request.userTextsSinceReply)).toEqual([[PROMPT], [QUEUED]]);
         await product.expectReply('Queued message answered.');
+      },
+    },
+    'sends a queued message whose own answer runs past the screen': {
+      run: async ({ product, model }) => {
+        model.script(held('first', say(['Working on the ', 'first answer.']), 1), say(LONG_ANSWER));
+        await product.send(PROMPT);
+        await model.hold('first').reached();
+        await product.queue(QUEUED);
+        model.hold('first').release();
+        await product.waitIdle();
+        expect(model.requests('main').map((request) => request.userTextsSinceReply)).toEqual([[PROMPT], [QUEUED]]);
+        await product.expectReply('Paragraph number 40.');
+      },
+    },
+    'queues the same words again while a long answer to them pushed the first off the screen': {
+      run: async ({ product, model }) => {
+        model.script(
+          held('first', say(['Working on the ', 'first answer.']), 1),
+          held('long', say([LONG_ANSWER, ' More to come.']), 1),
+          say('Answered the queued message again.'),
+        );
+        await product.send(PROMPT);
+        await model.hold('first').reached();
+        await product.queue(QUEUED);
+        model.hold('first').release();
+        await model.hold('long').reached();
+        await product.queue(QUEUED);
+        model.hold('long').release();
+        await product.waitIdle();
+        expect(model.requests('main').map((request) => request.userTextsSinceReply)).toEqual([[PROMPT], [QUEUED], [QUEUED]]);
+        await product.expectReply('Answered the queued message again.');
       },
     },
   },

@@ -2,10 +2,14 @@ import { createInterface, type Interface } from 'node:readline';
 import type { Duplex } from 'node:stream';
 
 export const HOST_RPC_MAX_BODY_BYTES = 16 * 1024 * 1024;
+
+export const HOST_BRIDGE_REMOTE_ADDRESS = 'unix';
 const RPC_MAX_BUFFERED_BYTES = 4 * HOST_RPC_MAX_BODY_BYTES;
 export const RPC_BACKPRESSURE_TIMEOUT_MS = 5_000;
 
 const WRITE_CHUNK_BYTES = 64 * 1024;
+
+function swallowError(): void {}
 
 export class RpcBackpressureError extends Error {
   constructor(message: string) {
@@ -28,6 +32,7 @@ export class JsonlRpcStream<Frame extends { type: string }> {
     private readonly backpressureTimeoutMs = RPC_BACKPRESSURE_TIMEOUT_MS,
   ) {
     this.lines = createInterface({ input: stream, crlfDelay: Infinity });
+    this.lines.on('error', swallowError);
     this.lines.on('line', (line) => {
       const trimmed = line.trim();
       if (trimmed.length === 0) return;
@@ -78,8 +83,6 @@ export class JsonlRpcStream<Frame extends { type: string }> {
     this.lines.close();
     this.stream.off('drain', this.handleDrain);
     this.stream.off('end', this.handleEnd);
-    this.stream.off('close', this.handleClose);
-    this.stream.off('error', this.handleError);
   }
 
   private watchStall(delayMs: number): void {
@@ -109,10 +112,12 @@ export class JsonlRpcStream<Frame extends { type: string }> {
   };
 
   private readonly handleError = (error: Error): void => {
+    if (this.cleaned) return;
     this.finish(error);
   };
 
   private readonly handleClose = (): void => {
+    this.stream.off('error', this.handleError);
     this.finish();
   };
 

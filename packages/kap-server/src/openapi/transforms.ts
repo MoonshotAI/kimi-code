@@ -3,8 +3,6 @@ import {
   fsDiffResponseSchema,
   fsGitStatusRequestSchema,
   fsGitStatusResponseSchema,
-} from '@moonshot-ai/agent-core-v2/app/git/git';
-import {
   fsGrepRequestSchema,
   fsGrepResponseSchema,
   fsListManyRequestSchema,
@@ -21,7 +19,7 @@ import {
   fsStatManyResponseSchema,
   fsStatRequestSchema,
   fsStatResponseSchema,
-} from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+} from '../protocol/project-fs';
 import { z } from 'zod';
 
 import { buildErrorEnvelopeSchema, buildSuccessEnvelopeSchema } from '../middleware/defineRoute';
@@ -59,7 +57,8 @@ import {
   waitSessionResponseSchema,
   type SessionAction,
 } from '../protocol/rest-session';
-import { shareSchemas } from './sharedSchemas';
+import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
+import { shareMessageSchemas, shareSchemas } from './sharedSchemas';
 
 const binarySchema = {
   type: 'string',
@@ -140,7 +139,7 @@ const sessionActionDocs: Readonly<
   btw: { response: startBtwSessionResponseSchema },
   restore: { response: restoreSessionResponseSchema },
   archive: { response: archiveSessionResponseSchema },
-  delete: { response: deleteSessionResponseSchema },
+  delete: { response: deleteSessionResponseSchema, body: deleteSessionRequestSchema },
   reload: { response: getSessionResponseSchema },
   takeover: { response: takeoverSessionResponseSchema },
 };
@@ -162,11 +161,19 @@ export function transformOpenApiDocument(
   patchSessionExport(paths);
   patchSessionAction(paths);
   patchAgentAction(paths);
+  patchCapabilityAction(paths);
   patchFsAction(paths);
   patchFsDownload(paths);
   patchWorkspaceFsContent(paths);
   shareSchemas(document);
 
+  return document;
+}
+
+export function transformAsyncApiDocument(
+  document: Record<string, unknown>,
+): Record<string, unknown> {
+  shareMessageSchemas(document);
   return document;
 }
 
@@ -317,6 +324,33 @@ function patchAgentAction(paths: Record<string, unknown>): void {
     clonedOperation['operationId'] = 'runAgentCloseAction';
   }
   paths['/api/v1/sessions/{session_id}/agents/{agent_id}:close'] = cloned;
+  delete paths[internalPath];
+}
+
+function patchCapabilityAction(paths: Record<string, unknown>): void {
+  const internalPath = '/api/v1/capabilities/{tail}';
+  const pathItem = asRecord(paths[internalPath]);
+  const operation = asRecord(pathItem?.['post']);
+  if (pathItem === undefined || operation === undefined) return;
+
+  const install = cloneRecord(pathItem);
+  replacePathParamName(install, 'tail', 'capability_id');
+  const installOperation = asRecord(install['post']);
+  if (installOperation !== undefined) {
+    installOperation['operationId'] = 'installCapability';
+    installOperation['description'] = 'Start an idempotent capability install (poll GET for progress)';
+  }
+  paths['/api/v1/capabilities/{capability_id}:install'] = install;
+
+  const requestPermissions = cloneRecord(pathItem);
+  replacePathParamName(requestPermissions, 'tail', 'capability_id');
+  const permissionsOperation = asRecord(requestPermissions['post']);
+  if (permissionsOperation !== undefined) {
+    permissionsOperation['operationId'] = 'requestCapabilityPermissions';
+    permissionsOperation['description'] = 'Request system permissions for an installed capability and return its refreshed status';
+    delete permissionsOperation['requestBody'];
+  }
+  paths['/api/v1/capabilities/{capability_id}:request-permissions'] = requestPermissions;
   delete paths[internalPath];
 }
 

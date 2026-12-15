@@ -9,13 +9,14 @@ export type { McpTunables };
 
 export type McpDirs = Pick<IProjectDirs, 'ready' | 'primary' | 'onDidChange'>;
 
-export type McpProjectSourceId = 'plugin' | 'user' | 'project-root' | 'workspace';
+export type McpProjectSourceId = 'plugin' | 'user' | 'project-root' | 'workspace' | 'managed-plugin';
 
 export const MCP_PROJECT_SOURCE_IDS: readonly McpProjectSourceId[] = [
   'plugin',
   'user',
   'project-root',
   'workspace',
+  'managed-plugin',
 ];
 
 export interface McpServersChange {

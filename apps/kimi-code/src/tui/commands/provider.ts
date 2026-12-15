@@ -1,5 +1,6 @@
 import {
   applyCatalogProvider,
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   catalogProviderModels,
   CatalogFetchError,
   RegistryImportError,
@@ -10,7 +11,7 @@ import {
   type ModelAlias,
   type RefreshProviderModelsResponse,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { createKimiCodeUserAgent } from '#/cli/host-identity';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
@@ -25,9 +26,10 @@ import {
   ProviderManagerComponent,
   type ProviderManagerOptions,
 } from '../components/dialogs/provider-manager';
-import { TabbedModelSelectorComponent } from '../components/dialogs/tabbed-model-selector';
+import { TabbedModelSelectorComponent, type TabbedModelSelectorOptions } from '../components/dialogs/tabbed-model-selector';
 import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 import { formatErrorMessage } from '../utils/event-payload';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
 import { effectiveModelForHost } from '../utils/model-switch';
@@ -77,16 +79,16 @@ async function handleProviderRefresh(
     return;
   }
   spinner.stop({ ok: true, label: 'Refresh finished.' });
-  reportProviderRefresh(host, result);
+  await reportProviderRefresh(host, result);
   if (result.retired_default !== undefined) {
     await host.modelMigration.retire(result.retired_default);
   }
 }
 
-function reportProviderRefresh(
+async function reportProviderRefresh(
   host: SlashCommandHost,
   result: RefreshProviderModelsResponse,
-): void {
+): Promise<void> {
   for (const change of result.changed) {
     if (change.added === 0 && change.removed === 0) {
       host.showStatus(`${change.provider_name}: model metadata updated.`);
@@ -101,8 +103,21 @@ function reportProviderRefresh(
       change.removed > 0 ? 'warning' : undefined,
     );
   }
+  let membershipRevoked = false;
   for (const failure of result.failed) {
+    if (
+      failure.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
+      failure.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(host);
+      host.showError(message);
+      membershipRevoked = true;
+      continue;
+    }
     host.showStatus(`Skipped refreshing ${failure.provider}: ${failure.reason}`, 'warning');
+  }
+  if (membershipRevoked) {
+    await host.authFlow.waitForRevocationLogout?.();
   }
   if (result.changed.length === 0 && result.failed.length === 0) {
     const count = result.unchanged.length;
@@ -321,11 +336,13 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
     );
   }
 
-  const stateModels = await host.harness.getConfig().then((c) => c.models ?? {});
+  const stateConfig = await host.harness.getConfig();
+  const stateModels = stateConfig.models ?? {};
   mountProviderDefaultModelSelector(
     host,
     stateModels,
-    Object.keys(stateModels).find((alias) => alias.startsWith(`${providerId}/`)),
+    stateConfig.providers,
+    Object.entries(stateModels).find(([, model]) => model.provider === providerId)?.[0],
     providerId,
   );
 }
@@ -350,7 +367,7 @@ export async function setDefaultModel(
   const refreshed = await host.authFlow.refreshConfigAfterLogin(effort);
   const gateOwnsSwitch = refreshed === 'gated';
   let engineTrackedSwitch = refreshed === 'gated' ? true : refreshed;
-  if (!gateOwnsSwitch && thinking.effort === undefined && effort !== 'off' && effort !== 'on') {
+  if (!gateOwnsSwitch && thinking.effort !== effort && effort !== 'off' && effort !== 'on') {
     engineTrackedSwitch =
       (await host.authFlow.activateModelAfterLogin(alias, effort)) || engineTrackedSwitch;
   }
@@ -408,25 +425,28 @@ async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise
     );
   }
 
-  const stateModels = await host.harness.getConfig().then((c) => c.models ?? {});
-  const firstNewAlias = Object.keys(stateModels).find((a) =>
-    addedProviderIds.some((pid) => a.startsWith(`${pid}/`)),
-  );
+  const stateConfig = await host.harness.getConfig();
+  const stateModels = stateConfig.models ?? {};
+  const firstNewAlias = Object.entries(stateModels).find(([, model]) =>
+    addedProviderIds.includes(model.provider),
+  )?.[0];
   const firstNewProvider = firstNewAlias
     ? stateModels[firstNewAlias]?.provider
     : addedProviderIds[0];
-  mountProviderDefaultModelSelector(host, stateModels, firstNewAlias, firstNewProvider);
+  mountProviderDefaultModelSelector(host, stateModels, stateConfig.providers, firstNewAlias, firstNewProvider);
   return true;
 }
 
 function mountProviderDefaultModelSelector(
   host: SlashCommandHost,
   models: Record<string, ModelAlias>,
+  providers: TabbedModelSelectorOptions['providers'],
   selectedValue: string | undefined,
   initialTabId: string | undefined,
 ): void {
   const selector = new TabbedModelSelectorComponent({
     models,
+    providers,
     currentValue: host.state.appState.model,
     selectedValue,
     currentThinkingEffort: host.state.appState.thinkingEffort,

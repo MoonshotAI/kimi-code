@@ -6,13 +6,18 @@ import { abortedToolOutput, isUserCancellation } from '#/utils/abort';
 import { clock } from '#/utils/clock';
 import { log, type LogContext } from '#/utils/log';
 import { now } from '#/utils/now';
-import { parseToolCallArguments } from '#/tool/args';
+import {
+  formatToolArgumentsIssue,
+  invalidToolArgsMessage,
+  parseToolCallArguments,
+} from '#/tool/args';
 
 import { memoryOutputStore } from './output-store';
 import { ToolTimeoutError } from './types';
 import type {
   AfterExecuteHookContext,
   ExecutableTool,
+  ExternalToolOutput,
   ToolAbortType,
   ToolAcknowledgement,
   ToolCall,
@@ -190,12 +195,14 @@ class CallControl<TContext> {
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
+  private settledResult: ToolResult | undefined;
   private structured: Record<string, unknown> = {};
   private stopping: ((reason: unknown) => void) | undefined;
   private responseSettled = false;
   private stopped: { readonly reason: unknown } | undefined;
   private abandoned = false;
   private detachedAck: ToolDetachAck | undefined;
+  private externalOutput: ExternalToolOutput | undefined;
   private detachAck: ((reason: unknown) => ToolAcknowledgement) | undefined;
   private readonly detachment = deferred<ToolDetachAck>();
   private release: (result: ToolResult) => void = () => {};
@@ -308,6 +315,7 @@ class CallControl<TContext> {
       result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
     }
     this.change(() => {
+      this.settledResult = result;
       this.remember(result.outcome);
       this.total.end();
       this.execution?.end();
@@ -320,11 +328,22 @@ class CallControl<TContext> {
     try {
       const tool = this.host.resolveTool(this.call.name);
       this.enter('parse');
-      const parsed = parseToolCallArguments(this.call.arguments);
-      if (parsed.parseFailed) {
+      if (this.call.argumentsError !== undefined) {
+        this.setArgs({});
         throw new ToolStop(rejected(
           'parse',
-          `Invalid args for tool "${this.call.name}": ${parsed.error ?? 'Malformed JSON'}`,
+          invalidToolArgsMessage(this.call.name, this.call.argumentsError),
+        ));
+      }
+      const parsed = parseToolCallArguments(this.call.arguments);
+      if (parsed.parseFailed) {
+        const issue = formatToolArgumentsIssue(
+          parsed.error ?? 'Malformed JSON',
+          this.call.arguments ?? '',
+        );
+        throw new ToolStop(rejected(
+          'parse',
+          invalidToolArgsMessage(this.call.name, issue),
           parsed.error,
         ));
       }
@@ -370,6 +389,7 @@ class CallControl<TContext> {
         detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
         onDetach: (acknowledge) => this.onDetach(acknowledge),
         write: (text) => this.write(text),
+        useOutputFile: () => this.useOutputFile(),
         flush: () => this.flush(),
         set: (fields) => this.set(fields),
       };
@@ -429,12 +449,18 @@ class CallControl<TContext> {
     return decision;
   }
 
-  private async prepare(tool: AnyTool<TContext>): Promise<ToolReturn | undefined> {
+  private validateArgs(tool: AnyTool<TContext>): void {
     this.enter('validate');
     const validation = toolArgsError(tool, this.args);
     if (validation !== null) {
-      throw new ToolStop(rejected('validate', `Invalid args for tool "${tool.name}": ${validation}`));
+      const received = JSON.stringify(this.args, null, 2) ?? String(this.args);
+      const issue = formatToolArgumentsIssue(validation, received);
+      throw new ToolStop(rejected('validate', invalidToolArgsMessage(tool.name, issue)));
     }
+  }
+
+  private async prepare(tool: AnyTool<TContext>): Promise<ToolReturn | undefined> {
+    this.validateArgs(tool);
     this.enter('resolve');
     const preparation = await tool.prepare?.({
       call: this.call,
@@ -560,6 +586,22 @@ class CallControl<TContext> {
     return this.log;
   }
 
+  useOutputFile(): ExternalToolOutput | undefined {
+    if (this.externalOutput !== undefined) return this.externalOutput;
+    if (this.log !== undefined || this.store.openExternalFile === undefined) return undefined;
+    const log = this.store.openExternalFile(this.taskId);
+    this.log = log;
+    this.externalOutput = {
+      emit: (text, offset) => {
+        if (text.length === 0 || this.frozen || this.detachedAck !== undefined) return;
+        this.emit({ type: 'output', offset, text });
+      },
+      follow: log.follow?.bind(log),
+      drain: () => log.drain?.() ?? Promise.resolve(),
+    };
+    return this.externalOutput;
+  }
+
   set(fields: object): void {
     if (this.frozen) return;
     this.update(fields);
@@ -617,6 +659,7 @@ class CallControl<TContext> {
       detached: this.detachedAck !== undefined,
       fields: this.fields(),
       prepared: this.hasPrepared ? this.prepared : undefined,
+      ...(this.settledResult === undefined ? {} : { result: this.settledResult }),
       error,
       stopReason,
       outputError,

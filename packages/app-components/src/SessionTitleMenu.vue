@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { applySessionEmoji, copyTextToClipboard, sessionLink, sessionLinksSupported, splitSessionEmoji } from '@moonshot-ai/app-core/lib';
-import { Icon, Menu, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, Menu } from '@moonshot-ai/app-ui';
 import SessionActionsMenu from './SessionActionsMenu.vue';
 import SessionEmojiPicker from './SessionEmojiPicker.vue';
 import type { SessionMenuAction, SessionMenuCopyTarget } from './sessionMenu';
@@ -38,7 +38,6 @@ const linkCopyable = sessionLinksSupported();
 const copied = ref<SessionMenuCopyTarget | null>(null);
 const copyFailed = ref<SessionMenuCopyTarget | null>(null);
 const emojiSplit = computed(() => splitSessionEmoji(props.title));
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
 let trackFrame = 0;
 
@@ -85,7 +84,7 @@ function onDocPointerDown(event: PointerEvent): void {
 }
 
 function onDocKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || pickerRef.value?.isComposingKeyEvent(event)) return;
+  if (event.key !== 'Escape' || pickerRef.value?.isImeKeyEvent(event)) return;
   event.preventDefault();
   event.stopPropagation();
   closePopups();
@@ -143,7 +142,7 @@ function finishRename(): void {
 }
 
 function onRenameKeydown(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   if (event.key === 'Enter') {
     event.preventDefault();
     finishRename();
@@ -202,8 +201,6 @@ defineExpose({ startRename });
     class="stm-input"
     :aria-label="t('sidebar.rename')"
     @keydown="onRenameKeydown"
-    @compositionstart="handleCompositionStart"
-    @compositionend="handleCompositionEnd"
     @blur="finishRename"
     @pointerdown.stop
   />

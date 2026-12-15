@@ -2,23 +2,6 @@ import type { Point, Rect, ScreenshotWindowCandidate } from './types';
 
 export const MIN_SELECTION_SIZE = 8;
 
-export function normalizeRect(a: Point, b: Point): Rect {
-  const x = Math.min(a.x, b.x);
-  const y = Math.min(a.y, b.y);
-  return { x, y, width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
-}
-
-export function clampRect(rect: Rect, bounds: Rect): Rect {
-  const width = Math.min(Math.max(rect.width, 1), bounds.width);
-  const height = Math.min(Math.max(rect.height, 1), bounds.height);
-  return {
-    x: Math.min(Math.max(rect.x, bounds.x), bounds.x + bounds.width - width),
-    y: Math.min(Math.max(rect.y, bounds.y), bounds.y + bounds.height - height),
-    width,
-    height,
-  };
-}
-
 export function containsPoint(rect: Rect, point: Point): boolean {
   return point.x >= rect.x && point.y >= rect.y && point.x <= rect.x + rect.width && point.y <= rect.y + rect.height;
 }

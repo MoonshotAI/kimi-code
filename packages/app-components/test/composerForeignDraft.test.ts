@@ -14,6 +14,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
+      activeSessionEnvironment: vue.ref('local'),
       activeWorkspaceId: vue.ref('ws-1'),
       activity: vue.ref('idle'),
       working: vue.ref(false),
@@ -55,6 +56,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { draftSnapshotStorageKey, draftStorageKey } from '@moonshot-ai/app-core/lib';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import Composer from '../src/composer/Composer.vue';
 
 let app: App | undefined;
@@ -75,6 +78,7 @@ function inputText(): string {
 }
 
 beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
   const storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -112,6 +116,7 @@ afterEach(() => {
   app = undefined;
   host.remove();
   vi.unstubAllGlobals();
+  resetClientApi();
 });
 
 function writeFromOtherPage(key: string, value: string | null): void {

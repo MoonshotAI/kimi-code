@@ -20,8 +20,8 @@ scenario(
     await product.expectReply('It can still search after the restart.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(2);
-    expect(requests[0]?.tools).toContain('mcp__docs__search');
-    expect(requests[1]?.tools).toContain('mcp__docs__search');
+    expect(requests, '重启前后各发送一次模型请求').toHaveLength(2);
+    expect(requests[0]?.tools, '首次请求就带着慢启动 MCP 服务的工具').toContain('mcp__docs__search');
+    expect(requests[1]?.tools, '重启后的首次请求仍带着 MCP 工具').toContain('mcp__docs__search');
   },
 );

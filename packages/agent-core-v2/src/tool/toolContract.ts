@@ -1,4 +1,5 @@
 import type { ContentPart, SystemMessage, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ExternalToolOutput } from '@moonshot-ai/core/tool/types';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -67,12 +68,14 @@ export interface ExecutableToolContext {
   readonly onForegroundTaskStart?: ((taskId: string) => void) | undefined;
   readonly taskId?: string;
   readonly write?: (text: string) => number | undefined;
+  readonly useOutputFile?: () => ExternalToolOutput | undefined;
   readonly set?: (fields: Readonly<Record<string, unknown>>) => void;
 }
 
 export interface RunnableToolExecution {
   readonly isError?: false | undefined;
   readonly accesses?: ToolAccesses | undefined;
+  readonly concurrencySafe?: boolean;
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string;
   readonly approvalRule: string;
@@ -123,8 +126,11 @@ export function toolDefinitionSchemaSignature(
   return JSON.stringify([tool.name, tool.description, canonicalToolValue(parameters)]);
 }
 
-export function toolDefinitionVersionSignature(tool: ToolInfo): string {
-  return JSON.stringify([toolDefinitionSchemaSignature(tool), tool.source, tool.disclosure]);
+export function toolDefinitionParametersSignature(
+  tool: Pick<ToolDefinition, 'parameters'>,
+): string {
+  const parameters = tool.parameters ?? { type: 'object', properties: {} };
+  return JSON.stringify(canonicalToolValue(parameters));
 }
 
 export interface AgentTool<Input = unknown> extends ExecutableTool<Input> {
@@ -204,6 +210,15 @@ export const ToolAccesses = {
     );
   },
 };
+
+export function isConcurrencySafe(
+  execution: Pick<RunnableToolExecution, 'accesses' | 'concurrencySafe'>,
+): boolean {
+  if (execution.concurrencySafe !== undefined) return execution.concurrencySafe;
+  return (execution.accesses ?? ToolAccesses.all()).every(
+    (access) => access.kind === 'file' && (access.operation === 'read' || access.operation === 'search'),
+  );
+}
 
 function resourceAccessesConflict(left: ToolResourceAccess, right: ToolResourceAccess): boolean {
   if (left.kind === 'all' || right.kind === 'all') return true;

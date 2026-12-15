@@ -1,8 +1,9 @@
+import './uiPreferencesBoot';
 import type { Component } from 'vue';
 import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from '@moonshot-ai/app-components';
-import { setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { setKimiClientDeps, setSessionLifecycleHandlers } from '@moonshot-ai/app-client/client';
 import { createKimiToast } from '@moonshot-ai/app-client/client';
 import { AppToasts } from '@moonshot-ai/app-components';
 import { initVibrancy } from './composables/useVibrancy';
@@ -15,7 +16,11 @@ import { createBrowserId } from '../shared/browser';
 import { clonedBrowserTabPayload } from './lib/browserTabClone';
 import { configureTrace, installClientErrorCapture } from '@moonshot-ai/app-client/trace';
 import { isBenignWindowError, reportRendererError } from './debug/rendererErrors';
-import { setProductTracker } from '@moonshot-ai/app-client/contracts';
+import {
+  setPluginsShelfEventHandler,
+  setProductTracker,
+  setSessionIntentConsumer,
+} from '@moonshot-ai/app-client/contracts';
 import { productTracker } from './lib/track';
 import { setComposerKeymapResolver } from '@moonshot-ai/app-client/contracts';
 import { desktopComposerKeymapResolver } from './lib/composerKeymap';
@@ -46,8 +51,12 @@ if (desktopVariant) {
   setComposerKeymapResolver(desktopComposerKeymapResolver);
 }
 
-setKimiClientDeps({
-  ...rendererClientDeps,
+setSessionIntentConsumer(consumeSessionIntent);
+setPluginsShelfEventHandler(handlePluginsShelfEvent);
+
+setKimiClientDeps(rendererClientDeps);
+
+setSessionLifecycleHandlers({
   onSessionDestroyed: (sessionId) => {
     useNativeTerminal().destroySession(sessionId);
     destroyPanelSessionSnapshot(sessionId);
@@ -72,8 +81,6 @@ setKimiClientDeps({
     terminals.destroySession(nativeTerminalDraftKey(workspaceId));
     destroyPanelSessionSnapshot(panelDraftContextKey(workspaceId));
   },
-  consumeSessionIntent,
-  onPluginsShelfEvent: (event) => handlePluginsShelfEvent(event as never),
 });
 
 const app = createRendererApp(App as Component);

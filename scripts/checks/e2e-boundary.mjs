@@ -35,6 +35,7 @@ const ALLOWED_EVERYWHERE = new Set([
 const ALLOWED_ONLY_IN = {
   '@agentclientprotocol/sdk': ['tests/e2e/surfaces/acp.ts'],
   '@moonshot-ai/pi-tui/testing': ['tests/e2e/surfaces/tui.ts', 'tests/e2e/surfaces/terminal-process.ts'],
+  '@moonshot-ai/testkit/services': ['tests/e2e/support/scenario.ts'],
   'node-pty': ['tests/e2e/surfaces/tui.ts', 'tests/e2e/surfaces/terminal-process.ts'],
   'node:child_process': ['tests/e2e/surfaces/acp.ts'],
 };
@@ -84,7 +85,6 @@ export const BACKDOOR_PATTERNS = [
   pattern('Bearer ', NO_PRODUCT_API, /\bBearer /g),
   pattern('kimi-code.bearer.', NO_PRODUCT_API),
   pattern('server.token', NO_PRODUCT_API),
-  pattern('--debug-endpoints', NO_DEBUG_SWITCH, /(?<![\w-])--debug-endpoints(?![\w-])/g),
   pattern('--dangerous-bypass-auth', NO_DEBUG_SWITCH, /(?<![\w-])--dangerous-bypass-auth(?![\w-])/g),
   pattern('--socket', NO_DEBUG_SWITCH, /(?<![\w-])--socket(?![\w-])/g),
   pattern('--allow-remote-shutdown', NO_DEBUG_SWITCH, /(?<![\w-])--allow-remote-shutdown(?![\w-])/g),

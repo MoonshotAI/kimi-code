@@ -9,7 +9,7 @@ import {
   buildUpdateProviderInput,
   catalogModelToRow,
   emptyModelRow,
-  fetchProviderModels,
+  importedProviderDisplayName,
   isManagedOAuthProvider,
   kimiCodingProviderFor,
   matchProviderPreset,
@@ -20,6 +20,7 @@ import {
   PROVIDER_PRESETS,
   PROVIDER_TYPES,
   providerDisplayName,
+  providerIdFromName,
   providerModelRows,
   validateProviderForm,
   type ProviderFormState,
@@ -27,6 +28,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { Badge, Banner, Button, Icon, IconButton, Input, Select, Spinner } from '@moonshot-ai/app-ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
+import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
 
 const props = defineProps<{
@@ -85,6 +87,7 @@ const presetName = computed(() =>
 
 const form = reactive<ProviderFormState>({
   id: '',
+  displayName: '',
   type: 'openai',
   apiKey: '',
   baseUrl: '',
@@ -92,6 +95,28 @@ const form = reactive<ProviderFormState>({
 });
 
 const contentTouched = ref(false);
+const nameEdited = ref(false);
+const idEdited = ref(false);
+
+const existingProvider = computed(() => {
+  const id = form.id.trim();
+  return client.providers.value.find((p) => p.id === id);
+});
+
+function onIdEdited(): void {
+  idEdited.value = true;
+  contentTouched.value = true;
+}
+
+function onNameInput(): void {
+  nameEdited.value = true;
+  if (props.mode === 'add' && !idEdited.value) {
+    form.id = providerIdFromName(
+      form.displayName ?? '',
+      new Set(client.providers.value.map((p) => p.id)),
+    );
+  }
+}
 
 const typeOptions = computed(() =>
   PROVIDER_TYPES.map((type) => ({ value: type, label: t(`providers.types.${type}`) })),
@@ -104,6 +129,7 @@ function fill(): void {
     const override = kimiCodingProviderFor(p.catalogId);
     const entry = catalogEntry.value;
     form.id = presetProviderId(p, entry);
+    form.displayName = presetName.value;
     form.type = override?.type ?? entry?.wireType ?? 'openai';
     form.baseUrl = override?.baseUrl ?? entry?.baseUrl ?? '';
     form.apiKey = '';
@@ -113,6 +139,7 @@ function fill(): void {
   } else if (props.mode === 'edit' && props.provider !== undefined) {
     const p = props.provider;
     form.id = p.id;
+    form.displayName = p.displayName ?? p.id;
     form.type = p.type;
     form.apiKey = '';
     form.baseUrl = p.baseUrl ?? '';
@@ -120,12 +147,15 @@ function fill(): void {
     form.models = rows.length > 0 ? rows : [emptyModelRow()];
   } else {
     form.id = '';
+    form.displayName = '';
     form.type = 'openai';
     form.apiKey = '';
     form.baseUrl = '';
     form.models = [emptyModelRow()];
   }
   contentTouched.value = false;
+  nameEdited.value = false;
+  idEdited.value = false;
 }
 
 watch(
@@ -140,7 +170,8 @@ watch(catalogEntry, (entry, prev) => {
   const p = preset.value;
   if (p === undefined) return;
   const override = kimiCodingProviderFor(p.catalogId);
-  if (form.id === p.catalogId) form.id = presetProviderId(p, entry);
+  if (form.id === p.catalogId && !idEdited.value) form.id = presetProviderId(p, entry);
+  if (!nameEdited.value) form.displayName = presetName.value;
   form.type = override?.type ?? entry.wireType ?? 'openai';
   form.baseUrl = override?.baseUrl ?? entry.baseUrl ?? '';
   form.models = entry.models.length > 0 ? entry.models.map(catalogModelToRow) : [emptyModelRow()];
@@ -214,10 +245,13 @@ async function runFetchModels(): Promise<void> {
   const seq = ++fetchSeq;
   fetchingModels.value = true;
   try {
-    const result = await fetchProviderModels({
+    const result = await client.fetchProviderModels({
       type: form.type,
       baseUrl: form.baseUrl,
       apiKey: form.apiKey,
+      ...(props.mode === 'edit' && props.provider !== undefined
+        ? { providerId: props.provider.id }
+        : {}),
     });
     if (seq !== fetchSeq) return;
     if (!result.ok) {
@@ -225,8 +259,13 @@ async function runFetchModels(): Promise<void> {
         severity: 'error',
         title:
           result.kind === 'http'
-            ? t('providers.fetchModels.error.http', { status: result.status ?? 0 })
+            ? result.status !== undefined
+              ? t('providers.fetchModels.error.http', { status: result.status })
+              : t('providers.fetchModels.error.request')
             : t(`providers.fetchModels.error.${result.kind}`),
+        ...(result.detail !== undefined && result.detail !== ''
+          ? { message: result.detail }
+          : {}),
       });
       return;
     }
@@ -291,6 +330,7 @@ async function submit(): Promise<void> {
   const invalid = validateProviderForm(form, {
     requireApiKey: props.mode !== 'edit',
     requireBaseUrl: true,
+    editing: props.mode === 'edit',
   });
   if (invalid !== null) return showError(t(`providers.error.${invalid}`));
 
@@ -302,10 +342,15 @@ async function submit(): Promise<void> {
       if (p === undefined) return;
       const id = form.id.trim();
       if (!contentTouched.value && kimiCodingProviderFor(p.catalogId) === null) {
+        const displayName = importedProviderDisplayName(form.displayName ?? '', id, {
+          existing: existingProvider.value !== undefined,
+          nameEdited: nameEdited.value,
+        });
         const message = await client.importCatalogProvider({
           catalogId: presetCatalogId(p, catalogItems.value),
           apiKey: form.apiKey.trim(),
           ...(id === p.catalogId ? {} : { id }),
+          ...(displayName === undefined ? {} : { displayName }),
         });
         if (message !== null) return showError(message);
       } else {
@@ -384,20 +429,26 @@ const persistedModelCount = computed(() => {
         <Icon name="arrow-left" size="sm" />
       </IconButton>
       <ProviderBrandIcon :id="props.provider.id" :base-url="props.provider.baseUrl" size="sm" />
-      <span class="pf-brand-name">{{ providerDisplayName(props.provider.id, t) }}</span>
+      <span class="pf-brand-name">{{ providerDisplayName(props.provider.id, t, [props.provider]) }}</span>
       <Badge variant="neutral" size="sm">{{ props.provider.type }}</Badge>
     </div>
 
     <div class="pf-field">
       <label class="pf-label">{{ t('providers.fieldId') }}<span class="req"> *</span></label>
       <Input
-        v-model="form.id"
+        v-model="form.displayName"
         size="sm"
-        placeholder="my-openai"
+        placeholder="My OpenAI"
         :disabled="managed"
         autocomplete="off"
         spellcheck="false"
-        @input="contentTouched = true"
+        @input="onNameInput"
+      />
+      <ProviderIdField
+        v-if="!managed"
+        v-model="form.id"
+        :editable="props.mode !== 'edit'"
+        @edited="onIdEdited"
       />
     </div>
 
@@ -457,8 +508,8 @@ const persistedModelCount = computed(() => {
         <span class="spacer" />
         <Button
           v-if="!managed"
-          variant="ghost"
-          size="sm"
+          variant="outline"
+          size="xs"
           :loading="fetchingModels"
           :disabled="!canFetchModels"
           :title="form.type === 'vertexai' ? t('providers.fetchModels.unsupportedType') : undefined"
@@ -472,7 +523,7 @@ const persistedModelCount = computed(() => {
       </div>
       <div v-else-if="props.mode === 'preset' && catalogState === 'error'" class="pf-pool-state">
         <Banner variant="danger">{{ t('providers.catalog.loadError') }}</Banner>
-        <Button variant="secondary" size="sm" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
+        <Button variant="secondary" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
       </div>
       <ProviderModelTable v-else v-model="form.models" :managed="managed" @change="contentTouched = true" />
     </div>
@@ -480,30 +531,23 @@ const persistedModelCount = computed(() => {
     <div class="pf-foot">
       <template v-if="props.mode === 'edit' && confirmingDelete && props.provider !== undefined">
         <span class="pf-confirm-msg">
-          {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t), count: persistedModelCount }) }}
+          {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t, [props.provider]), count: persistedModelCount }) }}
         </span>
         <span class="spacer" />
-        <Button variant="secondary" size="sm" :disabled="deleting" @click="confirmingDelete = false">
+        <Button variant="secondary" :disabled="deleting" @click="confirmingDelete = false">
           {{ t('common.cancel') }}
         </Button>
-        <Button variant="danger" size="sm" :disabled="deleting" @click="confirmDelete">
+        <Button variant="primary" danger :disabled="deleting" @click="confirmDelete">
           {{ t('providers.deleteConfirmYes') }}
         </Button>
       </template>
-      <template v-else-if="props.mode === 'edit'">
-        <Button variant="danger" size="sm" @click="confirmingDelete = true">
+      <template v-else>
+        <Button v-if="props.mode === 'edit'" variant="secondary" danger @click="confirmingDelete = true">
           {{ t('providers.deleteProvider') }}
         </Button>
         <span class="spacer" />
-        <Button variant="ghost" size="sm" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="sm" :disabled="submitting" @click="submit">
-          {{ t('providers.save') }}
-        </Button>
-      </template>
-      <template v-else>
-        <span class="spacer" />
-        <Button variant="ghost" size="sm" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="sm" :disabled="submitting" @click="submit">
+        <Button variant="secondary" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" :disabled="submitting" @click="submit">
           {{ t('providers.save') }}
         </Button>
       </template>
@@ -542,7 +586,7 @@ const persistedModelCount = computed(() => {
   padding: 0 7px;
   border-radius: var(--radius-full);
   background: var(--color-accent-soft);
-  color: var(--color-accent-hover);
+  color: var(--color-link);
   font-size: 11px;
 }
 

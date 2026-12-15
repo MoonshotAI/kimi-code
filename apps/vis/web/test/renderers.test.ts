@@ -58,6 +58,10 @@ const HISTORICAL_OR_HEADER_TYPES = new Set([
   'task.waitDelivered',
   'turn.step.interrupted',
   'turn.step.retrying',
+  'token_counting.measured',
+  'token_counting.rebased',
+  'token_counting.truncated',
+  'token_counting.turn_recorded',
 ]);
 
 describe('wire renderers', () => {

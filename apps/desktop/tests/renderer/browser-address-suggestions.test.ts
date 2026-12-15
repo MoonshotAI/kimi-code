@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   browserSuggestionDisplayDifference,
   browserSuggestionVisibleChars,
-  clipBrowserSuggestionText,
+  clipBrowserSuggestionDisplay,
   collapseBrowserSuggestionUrl,
   distinguishBrowserSuggestionUrls,
   groupBrowserHistorySuggestions,
@@ -58,7 +58,7 @@ describe('address suggestion highlights', () => {
     const entry = { id: 'tr', url: 'https://example.com/tr', title: `${'x'.repeat(300)} İzmir`, visitedAt: 1 };
     const groups = groupBrowserHistorySuggestions([entry]);
     expect(matchBrowserHistorySuggestions(groups, 'i', 8).map((match) => match.entry)).toEqual([entry]);
-    const clipped = clipBrowserSuggestionText(entry.title, 256, 'i');
+    const clipped = clipBrowserSuggestionDisplay(entry.title, 256, 'i').display;
     expect(clipped).toContain('İzmir');
     const [range] = findBrowserTextMatches(clipped, 'i');
     expect(clipped.slice(range!.start, range!.end)).toBe('İ');
@@ -409,28 +409,28 @@ describe('address suggestion difference display', () => {
   it('keeps the first pin whole in the fallback instead of cutting it for the ellipsis', () => {
     const urls = [`https://e.co/${'a'.repeat(8)}X${'b'.repeat(30)}`, `https://e.co/${'a'.repeat(8)}Y${'b'.repeat(30)}`];
     const displays = distinguishBrowserSuggestionUrls(urls, 10, 'a');
-    const clipped = displays.map((display, index) => clipBrowserSuggestionText(display, 10, 'a', browserSuggestionDisplayDifference(displays, index)));
+    const clipped = displays.map((display, index) => clipBrowserSuggestionDisplay(display, 10, 'a', browserSuggestionDisplayDifference(displays, index)).display);
     expect(clipped).toEqual(['…aaaaaaaaX', '…aaaaaaaaY']);
     for (const display of clipped) expect(display.length).toBeLessThanOrEqual(10);
   });
 
   it('drops the leading ellipsis when the first pin fills the budget', () => {
     const title = `${'x'.repeat(30)}${'q'.repeat(17)}`;
-    expect(clipBrowserSuggestionText(title, 17, 'q'.repeat(17))).toBe('q'.repeat(17));
-    expect(clipBrowserSuggestionText(`${'x'.repeat(30)}${'q'.repeat(16)}`, 17, 'q'.repeat(16))).toBe(`…${'q'.repeat(16)}`);
+    expect(clipBrowserSuggestionDisplay(title, 17, 'q'.repeat(17)).display).toBe('q'.repeat(17));
+    expect(clipBrowserSuggestionDisplay(`${'x'.repeat(30)}${'q'.repeat(16)}`, 17, 'q'.repeat(16)).display).toBe(`…${'q'.repeat(16)}`);
   });
 
   it('keeps the query match and the difference anchor in one layout', () => {
     const urls = [`https://example.com/${'a'.repeat(40)}X${'b'.repeat(30)}`, `https://example.com/${'a'.repeat(40)}Y${'b'.repeat(30)}`];
     const displays = distinguishBrowserSuggestionUrls(urls, 17, 'https');
-    const clipped = displays.map((display, index) => clipBrowserSuggestionText(display, 17, 'https', browserSuggestionDisplayDifference(displays, index)));
+    const clipped = displays.map((display, index) => clipBrowserSuggestionDisplay(display, 17, 'https', browserSuggestionDisplayDifference(displays, index)).display);
     expect(clipped).toEqual(['https…le.com/…Xb…', 'https…le.com/…Yb…']);
   });
 
   it('keeps the query hit when the difference anchor cannot share the row', () => {
     const urls = ['https://e.co/longMtail/oregon', 'https://e.co/longNtail/oregon'];
     const displays = distinguishBrowserSuggestionUrls(urls, 17, 'oregon');
-    const clipped = displays.map((display, index) => clipBrowserSuggestionText(display, 17, 'oregon', browserSuggestionDisplayDifference(displays, index)));
+    const clipped = displays.map((display, index) => clipBrowserSuggestionDisplay(display, 17, 'oregon', browserSuggestionDisplayDifference(displays, index)).display);
     expect(clipped).toEqual(['…Mtail/oregon', '…Ntail/oregon']);
     for (const display of clipped) expect(display).toContain('oregon');
   });
@@ -439,11 +439,11 @@ describe('address suggestion difference display', () => {
     const visible = browserSuggestionVisibleChars(180);
     const urls = [`https://e.co/foo/0Z=${'x'.repeat(20)}/target`, `https://e.co/foo/0Z&${'x'.repeat(20)}/target`];
     const displays = distinguishBrowserSuggestionUrls(urls, visible, 'target');
-    const clipped = displays.map((display, index) => clipBrowserSuggestionText(display, visible, 'target', browserSuggestionDisplayDifference(displays, index)));
+    const clipped = displays.map((display, index) => clipBrowserSuggestionDisplay(display, visible, 'target', browserSuggestionDisplayDifference(displays, index)).display);
     expect(clipped).toEqual(['…=…target', '…&…target']);
     const wordy = urls.map((url) => `${url}/more/stuff`);
     const wordyDisplays = distinguishBrowserSuggestionUrls(wordy, visible, 'target');
-    const wordyClipped = wordyDisplays.map((display, index) => clipBrowserSuggestionText(display, visible, 'target', browserSuggestionDisplayDifference(wordyDisplays, index)));
+    const wordyClipped = wordyDisplays.map((display, index) => clipBrowserSuggestionDisplay(display, visible, 'target', browserSuggestionDisplayDifference(wordyDisplays, index)).display);
     expect(wordyClipped).toEqual(['…=…target/more/s…', '…&…target/more/s…']);
     for (const display of [...clipped, ...wordyClipped]) expect(display.length).toBeLessThanOrEqual(visible);
   });
@@ -451,7 +451,7 @@ describe('address suggestion difference display', () => {
   it('clips around the difference anchor when the head window cannot fit', () => {
     const urls = [`https://${'a'.repeat(60)}.com/${'x'.repeat(40)}Xy`, `https://${'a'.repeat(60)}.com/${'x'.repeat(40)}Yy`];
     const displays = distinguishBrowserSuggestionUrls(urls, 49);
-    const clipped = displays.map((display, index) => clipBrowserSuggestionText(display, 49, '', browserSuggestionDisplayDifference(displays, index)));
+    const clipped = displays.map((display, index) => clipBrowserSuggestionDisplay(display, 49, '', browserSuggestionDisplayDifference(displays, index)).display);
     expect(clipped).toEqual(['…aaaaaaaaaaaaaaaa.com/…xxxxxxxxxxXy', '…aaaaaaaaaaaaaaaa.com/…xxxxxxxxxxYy']);
   });
 
@@ -482,7 +482,7 @@ describe('address suggestion difference display', () => {
     const urls = [`https://e.co/${'a'.repeat(20)}X${'b'.repeat(20)}`, `https://e.co/${'a'.repeat(20)}Y${'b'.repeat(20)}`];
     const displays = distinguishBrowserSuggestionUrls(urls, 30, 'aaaa bbbb');
     expect(displays).toEqual(['https://e.co/aaaa…Xbbbbbbbbbbbbbbbbbbbb', 'https://e.co/aaaa…Ybbbbbbbbbbbbbbbbbbbb']);
-    const clipped = displays.map((display, index) => clipBrowserSuggestionText(display, 30, 'aaaa bbbb', browserSuggestionDisplayDifference(displays, index)));
+    const clipped = displays.map((display, index) => clipBrowserSuggestionDisplay(display, 30, 'aaaa bbbb', browserSuggestionDisplayDifference(displays, index)).display);
     expect(new Set(clipped).size).toBe(2);
     expect(clipped[0]).toContain('X');
     expect(clipped[1]).toContain('Y');
@@ -525,19 +525,19 @@ describe('address suggestion difference display', () => {
 
   it('keeps a window around the first match when clipping long text', () => {
     const title = `${'x'.repeat(300)} Oregon ${'y'.repeat(400)}`;
-    const clipped = clipBrowserSuggestionText(title, 256, 'oregon');
+    const clipped = clipBrowserSuggestionDisplay(title, 256, 'oregon').display;
     expect(clipped).toHaveLength(256);
     expect(clipped.startsWith('…')).toBe(true);
     expect(clipped.endsWith('…')).toBe(true);
     expect(clipped).toContain(' Oregon ');
     expect(clipped.indexOf('Oregon')).toBe(25);
     const ending = `${'x'.repeat(300)} Oregon`;
-    expect(clipBrowserSuggestionText(ending, 256, 'oregon')).toBe(`…${ending.slice(ending.indexOf('Oregon') - 24)}`);
-    expect(clipBrowserSuggestionText(title, 256, 'xxx')).toBe(title.slice(0, 256));
-    expect(clipBrowserSuggestionText(title, 256, 'seattle')).toBe(title.slice(0, 256));
-    expect(clipBrowserSuggestionText('Oregon', 256, 'oregon')).toBe('Oregon');
+    expect(clipBrowserSuggestionDisplay(ending, 256, 'oregon').display).toBe(`…${ending.slice(ending.indexOf('Oregon') - 24)}`);
+    expect(clipBrowserSuggestionDisplay(title, 256, 'xxx').display).toBe(title.slice(0, 256));
+    expect(clipBrowserSuggestionDisplay(title, 256, 'seattle').display).toBe(title.slice(0, 256));
+    expect(clipBrowserSuggestionDisplay('Oregon', 256, 'oregon').display).toBe('Oregon');
     const url = `https://example.com/?${'a=1&'.repeat(300)}q=oregon&tail=1`;
-    const clippedUrl = clipBrowserSuggestionText(url, 1024, 'oregon');
+    const clippedUrl = clipBrowserSuggestionDisplay(url, 1024, 'oregon').display;
     expect(clippedUrl.length).toBeLessThanOrEqual(1024);
     expect(clippedUrl).toMatch(/^….*q=oregon&tail=1$/);
   });
@@ -551,7 +551,7 @@ describe('address suggestion difference display', () => {
     const descriptions = distinguishBrowserSuggestionUrls(urls, 49, 'oregon');
     expect(descriptions[0]).toContain('X');
     expect(descriptions[1]).toContain('Y');
-    const clipped = descriptions.map((description, index) => clipBrowserSuggestionText(description, 1024, 'oregon', browserSuggestionDisplayDifference(descriptions, index)));
+    const clipped = descriptions.map((description, index) => clipBrowserSuggestionDisplay(description, 1024, 'oregon', browserSuggestionDisplayDifference(descriptions, index)).display);
     expect(clipped[0]).toContain('X');
     expect(clipped[1]).toContain('Y');
     expect(clipped[0]).not.toBe(clipped[1]);
@@ -570,21 +570,21 @@ describe('address suggestion difference display', () => {
   });
 
   it('budgets wide glyphs as two columns when clipping', () => {
-    expect(clipBrowserSuggestionText('汉'.repeat(60), 49, '')).toBe('汉'.repeat(24));
+    expect(clipBrowserSuggestionDisplay('汉'.repeat(60), 49, '').display).toBe('汉'.repeat(24));
     const title = `${'汉'.repeat(30)}oregon`;
-    expect(clipBrowserSuggestionText(title, 49, 'oregon')).toBe(`…${title.slice(22)}`);
+    expect(clipBrowserSuggestionDisplay(title, 49, 'oregon').display).toBe(`…${title.slice(22)}`);
   });
 
   it('budgets wide proportional latin glyphs as two columns when clipping', () => {
     const title = `${'W'.repeat(40)}oregon`;
-    const clipped = clipBrowserSuggestionText(title, 49, 'oregon');
+    const clipped = clipBrowserSuggestionDisplay(title, 49, 'oregon').display;
     expect(clipped).toContain('oregon');
     expect(clipped).toBe(`…${title.slice(32)}`);
   });
 
   it('measures the clipped segment in columns when wide glyphs cluster', () => {
     const title = `${'汉'.repeat(30)}oregon${'x'.repeat(470)}`;
-    const clipped = clipBrowserSuggestionText(title, 49, 'oregon');
+    const clipped = clipBrowserSuggestionDisplay(title, 49, 'oregon').display;
     expect(clipped).toBe(`…${title.slice(22, 61)}…`);
     expect(clipped).toContain('oregon');
   });
@@ -592,7 +592,7 @@ describe('address suggestion difference display', () => {
   it('moves the clip window to show a whole query that fits the budget', () => {
     const query = 'abcdefghijklmnopqrstuvwxyz1234';
     const title = `${'x'.repeat(20)}${query}${'y'.repeat(30)}`;
-    const clipped = clipBrowserSuggestionText(title, 49, query);
+    const clipped = clipBrowserSuggestionDisplay(title, 49, query).display;
     expect(clipped.length).toBeLessThanOrEqual(49);
     expect(clipped).toContain(query);
     expect(clipped).toBe(`…${title.slice(12, 59)}…`);
@@ -600,7 +600,7 @@ describe('address suggestion difference display', () => {
 
   it('keeps a match of every query word when clipping long text', () => {
     const title = `${'x'.repeat(260)}oregon${'y'.repeat(234)}museum`;
-    const clipped = clipBrowserSuggestionText(title, 256, 'oregon museum');
+    const clipped = clipBrowserSuggestionDisplay(title, 256, 'oregon museum').display;
     expect(clipped.length).toBeLessThanOrEqual(256);
     expect(clipped).toContain('oregon');
     expect(clipped).toContain('museum');
@@ -609,44 +609,44 @@ describe('address suggestion difference display', () => {
 
   it('never returns an empty label when the first grapheme exceeds the budget', () => {
     const family = '👨🏿‍👩🏿‍👧🏿‍👦🏿';
-    expect(clipBrowserSuggestionText(family, 17, 'oregon')).toBe(family);
-    expect(clipBrowserSuggestionText(`😀${'x'.repeat(40)}`, 1, 'oregon')).toBe('😀');
+    expect(clipBrowserSuggestionDisplay(family, 17, 'oregon').display).toBe(family);
+    expect(clipBrowserSuggestionDisplay(`😀${'x'.repeat(40)}`, 1, 'oregon').display).toBe('😀');
   });
 
   it('caps the non-empty fallback at the IPC length limit', () => {
     const clustered = `a${'\u0301'.repeat(300)}`;
-    const clipped = clipBrowserSuggestionText(clustered, 17, 'oregon');
+    const clipped = clipBrowserSuggestionDisplay(clustered, 17, 'oregon').display;
     expect(clipped.length).toBeGreaterThan(0);
     expect(clipped.length).toBeLessThanOrEqual(256);
     expect(clipped).toBe(clustered.slice(0, 256));
-    expect(clipBrowserSuggestionText('👨🏿‍👩🏿‍👧🏿‍👦🏿', 17, 'oregon')).toBe('👨🏿‍👩🏿‍👧🏿‍👦🏿');
+    expect(clipBrowserSuggestionDisplay('👨🏿‍👩🏿‍👧🏿‍👦🏿', 17, 'oregon').display).toBe('👨🏿‍👩🏿‍👧🏿‍👦🏿');
   });
 
   it('satisfies the IPC length cap for labels with non-BMP glyphs', () => {
     const title = '𝔄'.repeat(130);
-    const clipped = clipBrowserSuggestionText(title, 256, '');
+    const clipped = clipBrowserSuggestionDisplay(title, 256, '').display;
     expect(clipped).toBe('𝔄'.repeat(128));
     expect(clipped.length).toBeLessThanOrEqual(256);
   });
 
   it('keeps the whole grapheme of a match at the clip budget edge', () => {
     const title = `${'x'.repeat(20)}e\u0301${'y'.repeat(40)}`;
-    const clipped = clipBrowserSuggestionText(title, 21, 'e');
+    const clipped = clipBrowserSuggestionDisplay(title, 21, 'e').display;
     expect(clipped).toContain('e\u0301');
     expect(clipped).toBe(`…${title.slice(12, 31)}…`);
   });
 
   it('clips on whole grapheme clusters', () => {
-    expect(clipBrowserSuggestionText(`${'x'.repeat(255)}e\u0301 tail`, 256, '')).toBe('x'.repeat(255));
-    expect(clipBrowserSuggestionText(`${'x'.repeat(254)}e\u0301 tail`, 256, '')).toBe(`${'x'.repeat(254)}e\u0301`);
-    expect(clipBrowserSuggestionText(`${'x'.repeat(255)}👨‍👩‍👧 tail`, 256, '')).toBe('x'.repeat(255));
+    expect(clipBrowserSuggestionDisplay(`${'x'.repeat(255)}e\u0301 tail`, 256, '').display).toBe('x'.repeat(255));
+    expect(clipBrowserSuggestionDisplay(`${'x'.repeat(254)}e\u0301 tail`, 256, '').display).toBe(`${'x'.repeat(254)}e\u0301`);
+    expect(clipBrowserSuggestionDisplay(`${'x'.repeat(255)}👨‍👩‍👧 tail`, 256, '').display).toBe('x'.repeat(255));
   });
 
   it('clips on whole Unicode characters', () => {
     const head = `${'x'.repeat(255)}😀 tail`;
-    expect(clipBrowserSuggestionText(head, 256, '')).toBe('x'.repeat(255));
+    expect(clipBrowserSuggestionDisplay(head, 256, '').display).toBe('x'.repeat(255));
     const text = `${'x'.repeat(226)}😀${'x'.repeat(23)}Oregon${'z'.repeat(224)}😀${'z'.repeat(200)}`;
-    expect(clipBrowserSuggestionText(text, 256, 'oregon')).toBe(`…${text.slice(228, 481)}…`);
+    expect(clipBrowserSuggestionDisplay(text, 256, 'oregon').display).toBe(`…${text.slice(228, 481)}…`);
   });
 
   it('keeps the end-cut display for rows without a lookalike', () => {

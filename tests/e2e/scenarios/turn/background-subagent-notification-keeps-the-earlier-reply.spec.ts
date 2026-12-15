@@ -21,9 +21,9 @@ scenario(
     await product.expectReply(started);
 
     model.hold('counting').release();
-    await expect.poll(() => model.requests('main').filter((request) => request.state === 'finished').length, { timeout: 30_000 }).toBe(3);
+    await expect.poll(() => model.requests('main').filter((request) => request.state === 'finished').length, { message: '前提：后台子 agent 的通知回合已正常完成', timeout: 30_000 }).toBe(3);
     await product.waitIdle();
-    expect(model.requests('main')[2]?.texts('user').join('\n')).toContain('type="task.completed"');
+    expect(model.requests('main')[2]?.texts('user').join('\n'), '后台子 agent 完成后，模型收到任务完成通知').toContain('type="task.completed"');
     await product.expectTranscript(started);
     await product.expectTranscript(finished);
   },

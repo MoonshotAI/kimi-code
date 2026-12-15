@@ -164,10 +164,10 @@ const timeOptions = computed(() => [
             :aria-label="t('admin.filterTime')"
           />
           <div class="sa-f-actions">
-            <Button variant="primary" size="sm" @click="applyQuery">
+            <Button variant="primary" @click="applyQuery">
               {{ t('admin.query') }}
             </Button>
-            <Button variant="ghost" size="sm" @click="resetQuery">
+            <Button variant="secondary" @click="resetQuery">
               {{ t('admin.reset') }}
             </Button>
           </div>

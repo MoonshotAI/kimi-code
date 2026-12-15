@@ -185,7 +185,7 @@ async function realpath(fs: SkillRootsFs, p: string): Promise<string> {
   return (await fs.realpath(p)).replaceAll('\\', '/');
 }
 
-async function realpathOrSelf(fs: SkillRootsFs, p: string): Promise<string> {
+export async function realpathOrSelf(fs: SkillRootsFs, p: string): Promise<string> {
   try {
     return await realpath(fs, p);
   } catch {

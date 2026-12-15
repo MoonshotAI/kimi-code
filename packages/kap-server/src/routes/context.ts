@@ -11,6 +11,10 @@ import {
   type PromptOrigin,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+import {
+  ASSISTANT_MESSAGE_ENVELOPE_TOKENS,
+  TOOL_CALL_ENVELOPE_TOKENS,
+} from '@moonshot-ai/core/llm/context-usage';
 import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 import { z } from 'zod';
 
@@ -219,17 +223,17 @@ interface MessageSegment {
 function assistantSegments(
   message: Extract<Message, { role: 'assistant' }>,
   index: number,
-  estimator: Pick<ISessionTokenCountingService, 'estimateMessage'>,
+  estimator: Pick<ISessionTokenCountingService, 'estimateMessage' | 'estimateText'>,
 ): MessageSegment[] {
   const bare: Extract<Message, { role: 'assistant' }> = { role: 'assistant', content: [], toolCalls: [] };
-  const overhead = estimator.estimateMessage(bare);
+  const overhead = estimator.estimateMessage(bare) || ASSISTANT_MESSAGE_ENVELOPE_TOKENS;
   const segments = [
     ...message.content.map((part, partIndex): MessageSegment => ({
       id: `message-${index}-part-${partIndex}`,
       role: 'assistant',
       segment: part.type === 'think' ? 'thinking' : 'reply',
       name: undefined,
-      tokens: estimator.estimateMessage({ ...bare, content: [part] }) - overhead,
+      tokens: assistantPartTokens(part, bare, overhead, estimator),
       hasMedia: isMediaPart(part),
       preview: previewOf([partPreview(part)]),
       source: { kind: 'content', index: partIndex },
@@ -239,7 +243,7 @@ function assistantSegments(
       role: 'assistant',
       segment: 'tool_call',
       name: call.name,
-      tokens: estimator.estimateMessage({ ...bare, toolCalls: [call] }) - overhead,
+      tokens: TOOL_CALL_ENVELOPE_TOKENS + estimator.estimateText(call.name) + estimator.estimateText(call.arguments ?? ''),
       hasMedia: false,
       preview: previewOf([call.arguments ?? '']),
       source: { kind: 'call', index: callIndex },
@@ -249,11 +253,22 @@ function assistantSegments(
   return first === undefined ? [] : [{ ...first, tokens: first.tokens + overhead }, ...rest];
 }
 
+function assistantPartTokens(
+  part: ContentPart,
+  bare: Extract<Message, { role: 'assistant' }>,
+  overhead: number,
+  estimator: Pick<ISessionTokenCountingService, 'estimateMessage' | 'estimateText'>,
+): number {
+  if (part.type === 'text') return estimator.estimateText(part.text);
+  if (part.type === 'think') return part.encrypted !== undefined ? estimator.estimateText(part.think) : 0;
+  return Math.max(0, estimator.estimateMessage({ ...bare, content: [part] }) - overhead);
+}
+
 function messageSegments(
   message: Message,
   index: number,
   outline: MessageOutline,
-  estimator: Pick<ISessionTokenCountingService, 'estimateMessage'>,
+  estimator: Pick<ISessionTokenCountingService, 'estimateMessage' | 'estimateText'>,
 ): MessageSegment[] {
   const split = message.role === 'assistant' ? assistantSegments(message, index, estimator) : [];
   if (split.length > 0) return split;

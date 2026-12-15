@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, openMenuCount, StatusDot } from '@moonshot-ai/app-ui';
 import { initServerAuth } from '@moonshot-ai/app-core/lib';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
@@ -226,9 +226,20 @@ function recheckHit(): void {
 
 const POINTER_EVENTS = ['pointermove', 'pointerdown', 'pointerup', 'pointercancel'] as const;
 
-function onMenuOpen(open: boolean): void {
-  send({ type: 'menu-open', open });
+let chromeMenuOpen = false;
+let dockPanelOpen = false;
+let dockObserver: MutationObserver | null = null;
+
+function syncMenuOpen(): void {
+  send({ type: 'menu-open', open: chromeMenuOpen || dockPanelOpen || openMenuCount.value > 0 });
 }
+
+function onMenuOpen(open: boolean): void {
+  chromeMenuOpen = open;
+  syncMenuOpen();
+}
+
+watch(openMenuCount, syncMenuOpen);
 
 const frameStyle = computed(() => {
   const frame = placement.value?.frame;
@@ -266,7 +277,7 @@ function syncSession(): void {
   if (!loaded.value || current === null) return;
   const target = current.sessionId;
   if (target === (activeSessionId.value ?? '')) return;
-  if (target === '') client.clearActiveSession();
+  if (target === '') client.openDraft();
   else void client.selectSession(target, { urlMode: 'none', skipTrack: true });
 }
 
@@ -323,6 +334,7 @@ function reportScroll(): void {
 watch(
   () => view.value?.parked,
   (parked, wasParked) => {
+    if (parked) hit = false;
     if (parked !== false || wasParked !== true) return;
     requestAnimationFrame(() => requestAnimationFrame(() => send({ type: 'presented' })));
   },
@@ -341,6 +353,16 @@ onMounted(() => {
   document.addEventListener('scroll', reportScroll, true);
   stopView = bridge?.onView((next) => { view.value = next; }) ?? null;
   stopCommands = bridge?.onCommand(runCommand) ?? null;
+  const dock = cardEl.value?.querySelector('.chat-dock');
+  if (dock) {
+    dockObserver = new MutationObserver(() => {
+      const next = dock.querySelector('.dock-work-panel') !== null;
+      if (next === dockPanelOpen) return;
+      dockPanelOpen = next;
+      syncMenuOpen();
+    });
+    dockObserver.observe(dock, { childList: true });
+  }
   bridge?.ready();
   void client.load().then(() => { loaded.value = true; });
 });
@@ -354,6 +376,7 @@ onBeforeUnmount(() => {
   stopView?.();
   stopCommands?.();
   observer?.disconnect();
+  dockObserver?.disconnect();
 });
 </script>
 
@@ -408,7 +431,6 @@ onBeforeUnmount(() => {
         @continue="forward('continue')"
         @steer-queued="forward('steerQueued', $event)"
         @toggle-pin="forward('togglePin', $event)"
-        @expand="send({ type: 'set-state', state: 'open' })"
         @pick-model="forward('pickModel')"
         @configure-model="forward('configureModel')"
         @open-media="forward('openMedia', $event)"

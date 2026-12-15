@@ -8,8 +8,9 @@ import {
   buildDaemonFileUrl,
   buildImageCompressionCaption,
   buildMediaPathTag,
+  IMAGE_COMPRESSION_CAPTION_OPENING,
   sessionMediaOriginalsDir,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { getCacheDir } from '#/utils/paths';
 
@@ -224,7 +225,7 @@ export function makeExtractionResendable(
         }),
       };
       const previous = parts.at(-1);
-      if (previous?.type === 'text' && previous.text.startsWith(CAPTION_OPENING)) {
+      if (previous?.type === 'text' && previous.text.startsWith(IMAGE_COMPRESSION_CAPTION_OPENING)) {
         parts[parts.length - 1] = caption;
       } else {
         parts.push(caption);
@@ -430,8 +431,6 @@ function materializeImageToCache(att: ImageAttachment): string {
   return target;
 }
 
-const CAPTION_OPENING = '<system>Image compressed to fit model limits:';
-
 export function originalsDirForSession(session: Session | undefined): string | undefined {
   const sessionDir = session?.summary?.sessionDir;
   return sessionDir === undefined ? undefined : sessionMediaOriginalsDir(sessionDir);
@@ -541,7 +540,7 @@ export function resolveOriginalCaptions(
       originalPath: originalReferences === undefined ? original.path : originalReferences.get(attachment.id),
     });
     const previous = out.at(-1);
-    if (previous?.type === 'text' && previous.text.startsWith(CAPTION_OPENING)) {
+    if (previous?.type === 'text' && previous.text.startsWith(IMAGE_COMPRESSION_CAPTION_OPENING)) {
       out[out.length - 1] = { type: 'text', text: caption };
     } else {
       out.push({ type: 'text', text: caption });
@@ -602,5 +601,5 @@ function originalImageTempDir(): string {
 }
 
 function formatMediaReference(kind: 'image' | 'video', path: string): string {
-  return `Attached ${kind} file: ${path} (open it with ReadMediaFile)`;
+  return `Attached ${kind} file: ${path}`;
 }

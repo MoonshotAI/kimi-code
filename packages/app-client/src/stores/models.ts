@@ -1,27 +1,26 @@
 
+import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { PROVIDER_PRESETS, safeGetJson, safeSetJson, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { getDeviceApi, getKimiWebApi } from '../client/deps';
+import {
+  followUiPreferences,
+  loadRecentModels,
+  PROVIDER_PRESETS,
+  saveRecentModels,
+  UI_PREFERENCE_KEYS,
+} from '@moonshot-ai/app-core/lib';
 import { resolveChatModel } from '../lib/chatGate';
 import { clientPinia } from './pinia';
 
-const RECENT_MODELS_STORAGE_KEY = STORAGE_KEYS.recentModels;
 const RECENT_MODELS_HISTORY_LIMIT = 20;
-
-function loadRecentModelsFromStorage(): string[] {
-  const parsed = safeGetJson<unknown>(RECENT_MODELS_STORAGE_KEY);
-  return Array.isArray(parsed) && parsed.every((item) => typeof item === 'string') ? parsed : [];
-}
-
-function saveRecentModelsToStorage(value: string[]): void {
-  safeSetJson(RECENT_MODELS_STORAGE_KEY, value);
-}
 
 export const useModelsStore = defineStore('kimi.models', () => {
   const models = ref<AppModel[]>([]);
-  const recentModelIds = ref<string[]>(loadRecentModelsFromStorage());
+  const recentModelIds = ref<string[]>(loadRecentModels());
+  followUiPreferences([UI_PREFERENCE_KEYS.modelsRecentIds], () => {
+    recentModelIds.value = loadRecentModels();
+  });
   const providers = ref<AppProvider[]>([]);
 
   const skillsBySession = ref<Record<string, AppSkill[]>>({});
@@ -40,11 +39,15 @@ export const useModelsStore = defineStore('kimi.models', () => {
   const activeHostId = ref<string | undefined>(undefined);
   const modelsByHost = ref<Record<string, AppModel[]>>({});
   const defaultModelByHost = ref<Record<string, string | null>>({});
+  const providersByHost = ref<Record<string, AppProvider[]>>({});
   const activeModels = computed(() =>
     activeHostId.value === undefined ? models.value : modelsByHost.value[activeHostId.value] ?? [],
   );
   const activeDefaultModel = computed(() =>
     activeHostId.value === undefined ? defaultModel.value : defaultModelByHost.value[activeHostId.value] ?? null,
+  );
+  const activeProviders = computed(() =>
+    activeHostId.value === undefined ? providers.value : providersByHost.value[activeHostId.value] ?? [],
   );
 
   const catalogProviders = ref<AppCatalogProvider[]>([]);
@@ -57,7 +60,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     if (catalogState.value === 'loading') return;
     catalogState.value = 'loading';
     try {
-      const items = await getKimiWebApi().listCatalogProviders();
+      const items = await getClientApi().listCatalogProviders();
       catalogProviders.value = items.filter((e) => PRESET_CATALOG_IDS.has(e.id));
       catalogState.value = 'ready';
     } catch {
@@ -82,9 +85,14 @@ export const useModelsStore = defineStore('kimi.models', () => {
 
   async function loadHostCatalog(hostId: string): Promise<void> {
     const api = getDeviceApi(hostId);
-    const [list, config] = await Promise.all([api.listModels(), api.getConfig()]);
+    const [list, config, hostProviders] = await Promise.all([
+      api.listModels(),
+      api.getConfig(),
+      api.listProviders().catch((): AppProvider[] => []),
+    ]);
     modelsByHost.value = { ...modelsByHost.value, [hostId]: list };
     defaultModelByHost.value = { ...defaultModelByHost.value, [hostId]: config.defaultModel ?? null };
+    providersByHost.value = { ...providersByHost.value, [hostId]: hostProviders };
   }
 
   function setHostDefaultModel(hostId: string, id: string | null): void {
@@ -113,6 +121,11 @@ export const useModelsStore = defineStore('kimi.models', () => {
     }
     if (modelsChanged) modelsByHost.value = nextModels;
     if (defaultsChanged) defaultModelByHost.value = nextDefaults;
+    if (hostIds.some((hostId) => Object.prototype.hasOwnProperty.call(providersByHost.value, hostId))) {
+      providersByHost.value = Object.fromEntries(
+        Object.entries(providersByHost.value).filter(([hostId]) => !removed.has(hostId)),
+      );
+    }
   }
 
   function setModels(next: AppModel[]): void {
@@ -177,7 +190,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
       ...prioritized,
       ...recentModelIds.value.filter((id) => !prioritizedSet.has(id)),
     ].slice(0, RECENT_MODELS_HISTORY_LIMIT);
-    saveRecentModelsToStorage(recentModelIds.value);
+    saveRecentModels(recentModelIds.value);
   }
 
   function loadSkillsForSession(sessionId: string, options?: ReadRequestOptions): Promise<boolean> {
@@ -194,7 +207,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     request.promise = (async (): Promise<boolean> => {
       let cancelled = false;
       try {
-        const api = getKimiWebApi();
+        const api = getClientApi();
         const list = await (options === undefined
           ? api.listSkills(sessionId)
           : api.listSkills(sessionId, options));
@@ -232,7 +245,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     request.promise = (async (): Promise<boolean> => {
       let cancelled = false;
       try {
-        const api = getKimiWebApi();
+        const api = getClientApi();
         const list = await (options === undefined
           ? api.listSkillsForWorkspace(workspaceId)
           : api.listSkillsForWorkspace(workspaceId, options));
@@ -267,6 +280,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     activeHostId,
     activeModels,
     activeDefaultModel,
+    activeProviders,
     setActiveHost,
     loadHostCatalog,
     setHostDefaultModel,

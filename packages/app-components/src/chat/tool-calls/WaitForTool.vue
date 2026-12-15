@@ -106,7 +106,7 @@ const details = computed(() => {
 });
 
 const { t } = useI18n();
-const { status, args, hasOutput, toolNameLabel } = useToolCard(props);
+const { status, args, hasOutput, toolNameLabel } = useToolCard(props, t);
 const canExpand = computed(() => details.value.length > 0 || hasOutput.value);
 const { open } = useToolCardExpansion(props, canExpand);
 </script>

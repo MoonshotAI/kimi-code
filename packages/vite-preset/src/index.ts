@@ -7,6 +7,10 @@ import { execFileSync } from 'node:child_process';
 const RAW_ICON_PREFIX = '\0kimi-raw-icon:';
 
 function resolveCommitSha(): string {
+  const fromEnv = process.env['KIMI_BUILD_COMMIT_SHA'];
+  if (typeof fromEnv === 'string' && fromEnv.trim() !== '') {
+    return fromEnv.trim();
+  }
   try {
     return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   } catch {

@@ -1,10 +1,11 @@
 import { computed, ref } from 'vue';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession, AppWorkspace, KimiWebApi } from '@moonshot-ai/app-core/api';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
-import { resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
+import { useWorkspaceViews, type PanelTab } from '@moonshot-ai/app-client/composables';
+import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
+import { createFakeKimiWebApi, appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
 interface TreeProps {
@@ -31,9 +32,10 @@ function openSession(id: string): void {
 }
 
 function storeBackedClient() {
+  const { activeWorkspaceId } = useWorkspaceViews();
   return {
     activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-    activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
+    activeWorkspaceId,
     status: computed(() => ({
       cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
     })),
@@ -81,17 +83,10 @@ function treeProps(tab: PanelTab, ctx: PanelAdapterCtx): TreeProps {
   return (panelTabProps(tab, ctx) as { tree: TreeProps }).tree;
 }
 
-beforeAll(() => {
-  vi.stubGlobal('WebSocket', undefined);
-});
-
-afterAll(() => {
-  vi.unstubAllGlobals();
-});
-
 beforeEach(() => {
+  vi.stubGlobal('WebSocket', undefined);
+  initClientApi(createFakeKimiWebApi({ getWorkspaceTrust: async () => ({ trusted: true }) } as never));
   setKimiClientDeps({
-    api: () => ({ getWorkspaceTrust: async () => ({ trusted: true }) }) as unknown as KimiWebApi,
     t: (key) => key,
   });
   workspacesStore().workspaces = [
@@ -107,6 +102,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
   workspacesStore().workspaces = [];
   workspacesStore().hiddenWorkspaceIds = [];
@@ -143,6 +139,36 @@ describe('desktop file preview panel adapter workspace roots', () => {
     expect(panel.updateTabPayload).toHaveBeenCalledWith('file-1', { path: '/a/next.ts' });
   });
 
+  it('roots a worktree session at its worktree directory instead of the project root', () => {
+    sessionsStore().setSessions([
+      appSession({ id: 's1', cwd: '/wt/a', workspaceId: 'wm_1', worktree: sessionWorktree('ready', { path: '/wt/a' }) }),
+    ]);
+    openSession('s1');
+    const { tab, ctx } = makeCtx();
+
+    const tree = treeProps(tab, ctx);
+    expect(tree.roots).toEqual(['/wt/a', '/b']);
+    expect(tree.root).toBe('/wt/a');
+
+    const diffTab = { id: 'diff-1', type: 'diff', payload: {} } as PanelTab;
+    const diffCtx = {
+      panel: { detailDiffMode: ref('list'), detailDiffPath: ref(null) },
+      client: {
+        ...storeBackedClient(),
+        changes: ref([]),
+        gitInfo: ref(null),
+        fileDiff: ref([]),
+        fileDiffTexts: ref(null),
+        fileDiffEmptyFile: ref(false),
+        selectedDiffPath: ref(null),
+        fileDiffLoading: ref(false),
+        fileDiffRefreshing: ref(false),
+      },
+      diffStale: ref(false),
+    } as unknown as PanelAdapterCtx;
+    expect((panelTabProps(diffTab, diffCtx) as { roots: string[] }).roots).toEqual(['/wt/a', '/b']);
+  });
+
   it('falls back for a single root and no registered workspace', () => {
     workspacesStore().workspaces = [makeWorkspace('wm_single', '/single', [])];
     sessionsStore().setSessions([makeSession('s1', 'wm_single', '/single'), makeSession('s2', 'wm_gone', '/a')]);
@@ -153,7 +179,8 @@ describe('desktop file preview panel adapter workspace roots', () => {
 
     workspacesStore().hiddenWorkspaceIds = ['wm_single', 'wm_gone'];
     openSession('s2');
-    expect(workspacesStore().activeWorkspaceId).toBeNull();
+    const { activeWorkspaceId } = useWorkspaceViews();
+    expect(activeWorkspaceId.value).toBeNull();
     const tree = treeProps(tab, ctx);
     expect(tree.roots).toEqual(['/a']);
     expect(tree.root).toBe('/a');

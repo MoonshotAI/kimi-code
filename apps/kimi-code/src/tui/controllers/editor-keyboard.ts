@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
-import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk';
+import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
   ClipboardMediaError,
@@ -18,7 +18,7 @@ import {
   EXIT_CONFIRM_WINDOW_MS,
   LLM_NOT_SET_MESSAGE,
 } from '../constant/kimi-tui';
-import { isKeyRelease, isKeyRepeat, Key, matchesKey, TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { isKeyRelease, isKeyRepeat, isViewportTUI, Key, matchesKey } from '@moonshot-ai/pi-tui';
 import { normalizeCapsLockedCtrl } from '../components/editor/custom-editor';
 import { FOLLOW_UP_KEYMAP, resolveFollowUpBehavior, type FollowUpDelivery } from '../config';
 import { MEDIA_STAGING_TTL_SECONDS } from '../constant/media';
@@ -42,6 +42,7 @@ export interface EditorKeyboardHost {
   session: Session | undefined;
   cancelInFlight: (() => void) | undefined;
   harness?: KimiHarness | undefined;
+  requestCancelBeforeTurn?(): void;
 
   handleUserInput(text: string, delivery?: FollowUpDelivery): void;
   readonly btwPanelController: BtwPanelController;
@@ -379,10 +380,9 @@ export class EditorKeyboardController {
       return true;
     };
 
-    const { ui } = host.state;
-    if (ui instanceof TuiAltScreen) {
-      this.disposeSelectionCopy = ui.addInputListener((data) => this.handleSelectionCopyKey(ui, data));
-    }
+    this.disposeSelectionCopy = host.state.ui.addInputListener((data) =>
+      this.handleSelectionCopyKey(data),
+    );
 
     editor.onUndo = () => {
       host.track('undo');
@@ -425,11 +425,22 @@ export class EditorKeyboardController {
   dispose(): void {
     this.disposed = true;
     this.disposeSelectionCopy?.();
+    this.disposeSelectionCopy = undefined;
+    this.copyKeyHeld = false;
     this.clearPendingExit();
     this.clearPendingUndoEsc();
   }
 
-  private handleSelectionCopyKey(ui: TuiAltScreen, data: string): { consume: true } | undefined {
+  resetSelectionCopyState(): void {
+    this.copyKeyHeld = false;
+  }
+
+  private handleSelectionCopyKey(data: string): { consume: true } | undefined {
+    const { ui } = this.host.state;
+    if (!isViewportTUI(ui)) {
+      this.copyKeyHeld = false;
+      return undefined;
+    }
     const key = normalizeCapsLockedCtrl(data);
     if (!SELECTION_COPY_KEYS.some((copyKey) => matchesKey(key, copyKey))) return undefined;
     if (isKeyRelease(key)) {
@@ -494,6 +505,7 @@ export class EditorKeyboardController {
       return;
     }
     this.host.cancelRunningShellCommand();
+    this.host.requestCancelBeforeTurn?.();
     void this.host.session?.cancel();
   }
 

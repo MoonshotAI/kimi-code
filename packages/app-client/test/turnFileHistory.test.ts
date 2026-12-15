@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KimiWebApi, TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import {
   clearTurnFileHistorySession,
@@ -29,13 +31,14 @@ beforeEach(() => {
   clearTurnFileHistorySession('s2');
   getTurnFileChanges.mockReset();
   getTurnFileContent.mockReset();
+  initClientApi(createFakeKimiWebApi({ getTurnFileChanges, getTurnFileContent } as never));
   setKimiClientDeps({
-    api: () => ({ getTurnFileChanges, getTurnFileContent }) as unknown as KimiWebApi,
     t: (key) => key,
   });
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 

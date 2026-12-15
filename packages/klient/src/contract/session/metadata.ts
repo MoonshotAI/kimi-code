@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { noResult } from '../helpers.js';
+import { noResult, clientKindSchema, visibilityClientKindSchema } from '../helpers.js';
 import type { ServiceContract } from '../types.js';
 
 export const agentMetaSchema = z.object({
@@ -12,13 +12,15 @@ export const agentMetaSchema = z.object({
   swarmItem: z.string().optional(),
 });
 
-export const sessionMetaSchema = z.object({
-  id: z.string(),
+export const sessionSnapshotSchema = z.object({
+  organizationInstructions: z.union([z.string(), z.null()]).optional(),
+});
+
+const sessionMetaFields = {
   version: z.number().optional(),
   title: z.string().optional(),
   titleKind: z.enum(['replaceable', 'generated', 'custom']).optional(),
   lastPrompt: z.string().optional(),
-  createdAt: z.number(),
   updatedAt: z.number(),
   archived: z.boolean(),
   archivedAt: z.number().optional(),
@@ -29,23 +31,21 @@ export const sessionMetaSchema = z.object({
   agents: z.record(z.string(), agentMetaSchema).optional(),
   custom: z.record(z.string(), z.unknown()).optional(),
   lastTurnReason: z.enum(['completed', 'cancelled', 'failed']).optional(),
+};
+
+export const sessionMetaSchema = z.object({
+  id: z.string(),
+  ...sessionMetaFields,
+  createdAt: z.number(),
+  snapshot: sessionSnapshotSchema.optional(),
+  clientKind: clientKindSchema.optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
 });
 
 export const sessionMetaPatchSchema = z.object({
-  version: z.number().optional(),
-  title: z.string().optional(),
-  titleKind: z.enum(['replaceable', 'generated', 'custom']).optional(),
-  lastPrompt: z.string().optional(),
+  ...sessionMetaFields,
   updatedAt: z.number().optional(),
   archived: z.boolean().optional(),
-  archivedAt: z.number().optional(),
-  cwd: z.string().optional(),
-  environmentId: z.string().optional(),
-  environmentCwd: z.string().optional(),
-  forkedFrom: z.string().optional(),
-  agents: z.record(z.string(), agentMetaSchema).optional(),
-  custom: z.record(z.string(), z.unknown()).optional(),
-  lastTurnReason: z.enum(['completed', 'cancelled', 'failed']).optional(),
 });
 
 export const sessionMetaKeySchema = z.enum([
@@ -64,7 +64,10 @@ export const sessionMetaKeySchema = z.enum([
   'forkedFrom',
   'agents',
   'custom',
+  'snapshot',
   'lastTurnReason',
+  'clientKind',
+  'visibility',
 ]);
 
 export const sessionMetadataChangedEventSchema = z.object({

@@ -29,11 +29,7 @@ import {
   sliceAttachmentAttIds,
   stashComposerFlavor,
 } from '../../../src/features/attachment/clipboard';
-import {
-  attachmentRegistryKey,
-  createAttachmentRegistryPlugin,
-  type AttachmentRegistryCommand,
-} from '../../../src/features/attachment/registry';
+import { attachmentInventory, createAttachmentInventoryPlugin } from '../../../src/features/attachment/inventory';
 import type { AttachmentEntry } from '../../../src/features/attachment/entry';
 
 const FILE: AttachmentAttrs = { attId: 'abc12345', name: 'a.ts', kind: 'file' };
@@ -56,12 +52,20 @@ function createState(text: string, opts?: { entries?: AttachmentEntry[] }): Edit
   return EditorState.create({
     schema: composerSchema,
     doc: textToDoc(text, { reviveMentions: true }),
-    plugins: [createAttachmentRegistryPlugin({ initialEntries: opts?.entries })],
+    plugins: [createAttachmentInventoryPlugin(opts?.entries?.map((entry) => entry.attId))],
   });
 }
 
-function registry(state: EditorState): Map<string, AttachmentEntry> {
-  return attachmentRegistryKey.getState(state)!;
+function createResources(initialEntries: AttachmentEntry[] = []) {
+  const entries = new Map(initialEntries.map((entry) => [entry.attId, entry]));
+  return {
+    get entries(): AttachmentEntry[] {
+      return [...entries.values()];
+    },
+    upsert(entry: AttachmentEntry): void {
+      entries.set(entry.attId, entry);
+    },
+  };
 }
 
 function flavorJson(state: EditorState, entries?: AttachmentEntry[]): string {
@@ -120,15 +124,14 @@ describe('buildComposerClipboardCopy — the copy handler’s DOM-free products'
   });
 
   it('builds all three flavors’ DOM-free parts for an attachment selection', () => {
-    const state = createState(`看 ${link(FILE)} 吧`, {
-      entries: [entry({ attId: FILE.attId, path: '/w/a.ts', key: 'file:///w/a.ts', name: 'a.ts' })],
-    });
+    const resource = entry({ attId: FILE.attId, path: '/w/a.ts', key: 'file:///w/a.ts', name: 'a.ts' });
+    const state = createState(`看 ${link(FILE)} 吧`);
     const selected = state.apply(
       state.tr.setSelection(TextSelection.create(state.doc, 1, state.doc.content.size - 1)),
     );
     const copy = buildComposerClipboardCopy(
       selected.selection.content(),
-      (attId) => attachmentRegistryKey.getState(selected)?.get(attId),
+      byAttId(resource),
     )!;
     expect(copy).not.toBeNull();
     expect(copy.plain).toBe('看 a.ts 吧');
@@ -167,7 +170,7 @@ describe('buildComposerClipboardCopy — the copy handler’s DOM-free products'
     const source = createState(quoteLink('引用'));
     const flavor = flavorJson(source);
     const target = createState('');
-    const tr = buildAttachmentClipboardPaste(target, flavor)!;
+    const tr = buildAttachmentClipboardPaste(target, flavor, createResources())!;
     expect(tr).not.toBeNull();
     const next = target.apply(tr);
     expect(docToText(next.doc)).toBe(quoteLink('引用'));
@@ -381,22 +384,23 @@ describe('buildAttachmentClipboardPaste', () => {
     return state.apply(state.tr.setSelection(TextSelection.atEnd(state.doc)));
   }
 
-  it('inserts the slice and upserts the entries in ONE transaction (reconcile counts them)', () => {
+  it('inserts the slice and upserts resources with inventory reference counts', () => {
     const copy = createState(link(FILE));
     const json = flavorJson(copy, [entry({ attId: FILE.attId, path: '/w/a.ts', key: 'file:///w/a.ts', name: 'a.ts' })]);
     const paste = pasteState('ab');
-    const tr = buildAttachmentClipboardPaste(paste, json)!;
+    const resources = createResources();
+    const tr = buildAttachmentClipboardPaste(paste, json, resources)!;
     expect(tr).not.toBeNull();
     const next = paste.apply(tr);
     expect(docToText(next.doc)).toBe(`ab${link(FILE)}`);
-    const e = registry(next).get(FILE.attId)!;
+    const e = resources.entries.find((entry) => entry.attId === FILE.attId)!;
     expect(e.path).toBe('/w/a.ts');
-    expect(e.refCount).toBe(1);
+    expect(attachmentInventory(next).refCounts.get(FILE.attId)).toBe(1);
   });
 
   it('falls back (null) on an unparseable flavor', () => {
-    expect(buildAttachmentClipboardPaste(createState(''), 'junk')).toBeNull();
-    expect(buildAttachmentClipboardPaste(createState(''), JSON.stringify({ v: 2 }))).toBeNull();
+    expect(buildAttachmentClipboardPaste(createState(''), 'junk', createResources())).toBeNull();
+    expect(buildAttachmentClipboardPaste(createState(''), JSON.stringify({ v: 2 }), createResources())).toBeNull();
   });
 
   it('same key + different attId: the pasted pill adopts the existing entry’s id', () => {
@@ -404,10 +408,11 @@ describe('buildAttachmentClipboardPaste', () => {
     const copy = createState(link({ attId: 'other000', name: 'a.ts', kind: 'file' }));
     const json = flavorJson(copy, [entry({ attId: 'other000', path: '/w/a.ts', key: 'file:///w/a.ts', name: 'a.ts' })]);
     const paste = pasteState(link({ attId: 'existing', name: 'a.ts', kind: 'file' }), { entries: [existing] });
-    const next = paste.apply(buildAttachmentClipboardPaste(paste, json)!);
+    const resources = createResources([existing]);
+    const next = paste.apply(buildAttachmentClipboardPaste(paste, json, resources)!);
     expect(docToText(next.doc)).toBe(`[a.ts](${ATTACHMENT_LINK_BASE}existing)[a.ts](${ATTACHMENT_LINK_BASE}existing)`);
-    expect(registry(next).size).toBe(1);
-    expect(registry(next).get('existing')!.refCount).toBe(2);
+    expect(resources.entries.length).toBe(1);
+    expect(attachmentInventory(next).refCounts.get('existing')).toBe(2);
   });
 
   it('attId collision on a new key: mints a fresh id and rewrites the slice', () => {
@@ -415,14 +420,15 @@ describe('buildAttachmentClipboardPaste', () => {
     const copy = createState(link(FILE));
     const json = flavorJson(copy, [entry({ attId: FILE.attId, path: '/w/a.ts', key: 'file:///w/a.ts', name: 'a.ts' })]);
     const paste = pasteState(link({ attId: FILE.attId, name: 'other.ts', kind: 'file' }), { entries: [existing] });
-    const next = paste.apply(buildAttachmentClipboardPaste(paste, json)!);
+    const resources = createResources([existing]);
+    const next = paste.apply(buildAttachmentClipboardPaste(paste, json, resources)!);
     const text = docToText(next.doc);
-    const minted = [...registry(next).keys()].find((id) => id !== FILE.attId)!;
+    const minted = resources.entries.map((entry) => entry.attId).find((id) => id !== FILE.attId)!;
     expect(minted).toMatch(/^[0-9a-z]{8}$/);
     expect(text).toBe(`[other.ts](${ATTACHMENT_LINK_BASE}${FILE.attId})[a.ts](${ATTACHMENT_LINK_BASE}${minted})`);
-    expect(registry(next).get(minted)!.path).toBe('/w/a.ts');
-    expect(registry(next).get(minted)!.refCount).toBe(1);
-    expect(registry(next).get(FILE.attId)!.name).toBe('other.ts');
+    expect(resources.entries.find((entry) => entry.attId === minted)!.path).toBe('/w/a.ts');
+    expect(attachmentInventory(next).refCounts.get(minted)).toBe(1);
+    expect(resources.entries.find((entry) => entry.attId === FILE.attId)!.name).toBe('other.ts');
   });
 
   it('renumbers a pasted media mention when its generated name is already occupied', () => {
@@ -447,12 +453,13 @@ describe('buildAttachmentClipboardPaste', () => {
     })]);
     const paste = pasteState(link(existingAttrs), { entries: [existing] });
 
-    const next = paste.apply(buildAttachmentClipboardPaste(paste, json)!);
+    const resources = createResources([existing]);
+    const next = paste.apply(buildAttachmentClipboardPaste(paste, json, resources)!);
 
     expect(docToText(next.doc)).toBe(
       `${link(existingAttrs)}${link({ ...pastedAttrs, name: 'Image 2' })}`,
     );
-    expect(registry(next).get(pastedAttrs.attId)).toMatchObject({
+    expect(resources.entries.find((entry) => entry.attId === pastedAttrs.attId)).toMatchObject({
       mediaOrdinal: 2,
       name: 'second.png',
     });
@@ -471,10 +478,11 @@ describe('buildAttachmentClipboardPaste', () => {
     })]);
     const paste = pasteState('');
 
-    const next = paste.apply(buildAttachmentClipboardPaste(paste, json)!);
+    const resources = createResources();
+    const next = paste.apply(buildAttachmentClipboardPaste(paste, json, resources)!);
 
     expect(docToText(next.doc)).toBe(link({ ...pastedAttrs, name: 'Image 1' }));
-    expect(registry(next).get(pastedAttrs.attId)).toMatchObject({
+    expect(resources.entries.find((entry) => entry.attId === pastedAttrs.attId)).toMatchObject({
       mediaOrdinal: 1,
       name: 'second.png',
     });
@@ -518,11 +526,12 @@ describe('buildAttachmentClipboardPaste', () => {
     const json = flavorJson(copy, [existing]);
     const paste = pasteState(link(attrs), { entries: [existing] });
 
-    const next = paste.apply(buildAttachmentClipboardPaste(paste, json)!);
+    const resources = createResources([existing]);
+    const next = paste.apply(buildAttachmentClipboardPaste(paste, json, resources)!);
 
     expect(docToText(next.doc)).toBe(`${link(attrs)}${link(attrs)}`);
-    expect(registry(next).size).toBe(1);
-    expect(registry(next).get(attrs.attId)).toMatchObject({
+    expect(resources.entries.length).toBe(1);
+    expect(resources.entries.find((entry) => entry.attId === attrs.attId)).toMatchObject({
       mediaOrdinal: 2,
     });
   });
@@ -531,34 +540,10 @@ describe('buildAttachmentClipboardPaste', () => {
     const copy = createState(link(FILE));
     const json = flavorJson(copy);
     const paste = pasteState('');
-    const next = paste.apply(buildAttachmentClipboardPaste(paste, json)!);
+    const resources = createResources();
+    const next = paste.apply(buildAttachmentClipboardPaste(paste, json, resources)!);
     expect(docToText(next.doc)).toBe(link(FILE));
-    expect(registry(next).size).toBe(0);
-  });
-
-  it('closes the mid-upload cut+paste loop: the late success backfill clears the interrupted marker', () => {
-    const copy = createState(link(FILE));
-    const json = flavorJson(copy, [entry({ attId: FILE.attId, uploading: true })]);
-    const paste = pasteState('');
-    const pasted = paste.apply(buildAttachmentClipboardPaste(paste, json)!);
-    expect(registry(pasted).get(FILE.attId)).toMatchObject({
-      uploading: false,
-      error: 'upload-interrupted',
-    });
-
-    const backfilled = pasted.apply(
-      pasted.tr.setMeta(attachmentRegistryKey, {
-        type: 'patch',
-        attId: FILE.attId,
-        patch: { fileId: 'f-late', mediaType: 'text/plain', uploading: false, error: undefined },
-      } satisfies AttachmentRegistryCommand),
-    );
-    expect(registry(backfilled).get(FILE.attId)).toMatchObject({
-      uploading: false,
-      fileId: 'f-late',
-      mediaType: 'text/plain',
-      error: undefined,
-    });
+    expect(resources.entries.length).toBe(0);
   });
 });
 
@@ -588,9 +573,10 @@ describe('stashComposerFlavor + resolveComposerClipboardMime — the OS-clipboar
     expect(resolved).toBe(flavor);
     const base = createState('ab');
     const paste = base.apply(base.tr.setSelection(TextSelection.atEnd(base.doc)));
-    const next = paste.apply(buildAttachmentClipboardPaste(paste, resolved!)!);
+    const resources = createResources();
+    const next = paste.apply(buildAttachmentClipboardPaste(paste, resolved!, resources)!);
     expect(docToText(next.doc)).toBe(`ab${link(FILE)}`);
-    expect(registry(next).get(FILE.attId)!.path).toBe('/w/a.ts');
+    expect(resources.entries.find((entry) => entry.attId === FILE.attId)!.path).toBe('/w/a.ts');
   });
 
   it('resolves NON-destructively — one copy stays pasteable any number of times', () => {
@@ -617,20 +603,6 @@ describe('stashComposerFlavor + resolveComposerClipboardMime — the OS-clipboar
     for (let i = 1; i <= 51; i++) latest = stashComposerFlavor(`flavor-${i}`);
     expect(resolveComposerClipboardMime(first)).toBeUndefined();
     expect(resolveComposerClipboardMime(latest)).toBe('flavor-51');
-  });
-});
-
-describe('attachmentRegistry — batched meta commands', () => {
-  it('applies an array of commands in order within one transaction', () => {
-    const state = createState('');
-    const commands: AttachmentRegistryCommand[] = [
-      { type: 'upsert', entry: entry({ attId: 'aaaaaaaa', uploading: true }) },
-      { type: 'upsert', entry: entry({ attId: 'bbbbbbbb' }) },
-      { type: 'patch', attId: 'aaaaaaaa', patch: { uploading: false, fileId: 'fid-1' } },
-    ];
-    const next = state.apply(state.tr.setMeta(attachmentRegistryKey, commands));
-    expect(registry(next).get('aaaaaaaa')).toEqual({ ...entry({ attId: 'aaaaaaaa' }), fileId: 'fid-1' });
-    expect(registry(next).get('bbbbbbbb')).toEqual(entry({ attId: 'bbbbbbbb' }));
   });
 });
 

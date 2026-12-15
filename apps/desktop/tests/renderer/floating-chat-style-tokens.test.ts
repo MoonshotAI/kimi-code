@@ -35,4 +35,20 @@ describe('floating chat style tokens', () => {
   ])('%s uses only CSS variables that are defined, so no surface silently loses its color', (path) => {
     expect(undefinedTokens(path)).toEqual([]);
   });
+
+  it('drops the outline gutter inside the floating chat card while keeping it in the full chat', () => {
+    const source = read('apps/desktop/src/renderer/components/chat/ConversationPane.vue');
+    expect(source).toMatch(/\.con\s*\{[^}]*--transcript-gutter:\s*36px;/);
+    expect(source).toMatch(/\.con\.floating\s*\{[^}]*--transcript-gutter:\s*0px;/);
+  });
+
+  it('aligns the work pills with the 16px composer input inset instead of the 32px bordered-card inset', () => {
+    const source = read('apps/desktop/src/renderer/components/chat/ConversationPane.vue');
+    expect(source).toMatch(/\.con\.floating\s+:deep\(\.dock-workbar\)\s*\{[^}]*padding-left:\s*var\(--space-4\);[^}]*padding-right:\s*var\(--space-4\);/);
+  });
+
+  it('elevates the floating card with the xl shadow over browser pages', () => {
+    const source = read('apps/desktop/src/renderer/components/chat/ConversationPane.vue');
+    expect(source).toMatch(/\.con\.floating\s*\{[^}]*box-shadow:\s*var\(--shadow-xl\);/);
+  });
 });

@@ -1,11 +1,16 @@
-import { app, BrowserWindow, screen } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import type { Rectangle, WebContents } from 'electron';
 import { join } from 'node:path';
 
 import type { BrowserChatLayerCommand, BrowserChatLayerEvent, BrowserChatLayerUpdate } from '../../shared/browser-chat-layer';
 import { rendererDevBase } from '../app/protocol';
 import { log } from '../diagnostics/log';
-import { preventMainWindow } from '../screenshot/screenshot-native';
+import {
+  installClickThroughMonitor,
+  preventMainWindow,
+  removeClickThroughMonitor,
+  setClickThroughRegions,
+} from '../screenshot/screenshot-native';
 import { onBrowserOverlayBounds, visibleBrowserOverlayBounds } from './browser-overlay-bounds';
 import { registerAppWebContents } from '../server/server-auth';
 import { IPC } from '../ipc/ipc-channels';
@@ -16,17 +21,18 @@ interface BrowserChatLayerEntry {
   window: BrowserWindow;
   ready: boolean;
   visible: boolean;
-  hit: boolean;
+  pointerHit: boolean;
   menuOpen: boolean;
   parked: boolean;
+  inputMode: 'capture' | 'passthrough' | null;
+  shapeKey: string | null;
+  nativeClickThrough: boolean;
   card: Rectangle | null;
   cardInHost: Rectangle | null;
   layout: { width: number; height: number } | null;
 }
 
-const CARD_HIT_MARGIN = 4;
-const CURSOR_POLL_MS = 16;
-let cursorPoll: ReturnType<typeof setInterval> | null = null;
+const LINUX_SHAPE_SHADOW_MARGIN = 40;
 
 let hostWindow: MainWindow | null = null;
 let entry: BrowserChatLayerEntry | null = null;
@@ -102,7 +108,7 @@ function destroyEntry(): void {
   const current = entry;
   entry = null;
   if (current === null) return;
-  syncCursorPoll(null);
+  if (current.nativeClickThrough && !current.window.isDestroyed()) removeClickThroughMonitor(current.window);
   if (!current.window.isDestroyed()) current.window.destroy();
   syncCovered();
 }
@@ -136,10 +142,26 @@ function ensureEntry(): BrowserChatLayerEntry | null {
     },
   });
   registerAppWebContents(layerWindow.webContents);
-  layerWindow.setIgnoreMouseEvents(true);
+  if (process.platform === 'darwin') layerWindow.setAlwaysOnTop(true, 'floating');
   preventMainWindow(layerWindow);
-  const created: BrowserChatLayerEntry = { host, window: layerWindow, ready: false, visible: false, hit: false, menuOpen: false, parked: false, card: null, cardInHost: null, layout: null };
+  const nativeClickThrough = installClickThroughMonitor(layerWindow);
+  const created: BrowserChatLayerEntry = {
+    host,
+    window: layerWindow,
+    ready: false,
+    visible: false,
+    pointerHit: false,
+    menuOpen: false,
+    parked: false,
+    inputMode: null,
+    shapeKey: null,
+    nativeClickThrough,
+    card: null,
+    cardInHost: null,
+    layout: null,
+  };
   entry = created;
+  syncInput(created);
   const initialUrl = layerUrl();
   layerWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   layerWindow.webContents.on('will-navigate', (event, url) => {
@@ -198,17 +220,20 @@ function hide(current: BrowserChatLayerEntry): void {
   current.visible = false;
   current.window.hide();
   current.menuOpen = false;
-  setHit(current, false);
+  current.pointerHit = false;
+  syncInput(current);
   returnFocusToHost(current, hadFocus);
 }
 
 function park(current: BrowserChatLayerEntry, parked: boolean): void {
   if (current.parked === parked) return;
   current.parked = parked;
-  if (!parked) return;
-  current.menuOpen = false;
-  setHit(current, false);
-  returnFocusToHost(current, current.window.isFocused());
+  if (parked) {
+    current.menuOpen = false;
+    current.pointerHit = false;
+  }
+  syncInput(current);
+  if (parked) returnFocusToHost(current, current.window.isFocused());
 }
 
 function apply(): void {
@@ -241,43 +266,58 @@ function apply(): void {
   if (!current.visible) {
     current.visible = true;
     current.window.showInactive();
+    current.window.moveTop();
   }
-  syncCursorPoll(current);
+  syncInput(current);
 }
 
-function cursorOverCard(current: BrowserChatLayerEntry): boolean {
-  const card = current.card;
-  if (card === null) return false;
-  const cursor = screen.getCursorScreenPoint();
-  const origin = current.window.getBounds();
-  const x = cursor.x - origin.x - card.x;
-  const y = cursor.y - origin.y - card.y;
-  return x >= -CARD_HIT_MARGIN && y >= -CARD_HIT_MARGIN && x <= card.width + CARD_HIT_MARGIN && y <= card.height + CARD_HIT_MARGIN;
-}
-
-function syncCursorPoll(current: BrowserChatLayerEntry | null): void {
-  const wanted = current !== null && current.visible && !current.hit && !current.parked;
-  if (!wanted) {
-    if (cursorPoll !== null) clearInterval(cursorPoll);
-    cursorPoll = null;
+function syncInput(current: BrowserChatLayerEntry): void {
+  const interactive = current.visible && !current.parked && (current.pointerHit || current.menuOpen);
+  if (current.nativeClickThrough) {
+    let rects: Rectangle[] = [];
+    if (current.visible && !current.parked) {
+      if (interactive || current.card === null) {
+        const { width, height } = current.window.getBounds();
+        rects = [{ x: 0, y: 0, width, height }];
+      } else {
+        rects = [current.card];
+      }
+    }
+    const key = JSON.stringify(rects);
+    if (current.shapeKey === key) return;
+    current.shapeKey = key;
+    setClickThroughRegions(current.window, rects);
     return;
   }
-  cursorPoll ??= setInterval(() => {
-    const live = liveEntry();
-    if (live === null || !live.visible || live.hit || live.parked) {
-      syncCursorPoll(live);
-      return;
+  if (process.platform === 'linux') {
+    let rects: Rectangle[] = [];
+    if (current.visible && !current.parked) {
+      const bounds = current.window.getBounds();
+      if (interactive || current.card === null) {
+        rects = [{ x: 0, y: 0, width: bounds.width, height: bounds.height }];
+      } else {
+        const { x, y, width, height } = current.card;
+        const left = Math.max(0, x - LINUX_SHAPE_SHADOW_MARGIN);
+        const top = Math.max(0, y - LINUX_SHAPE_SHADOW_MARGIN);
+        rects = [{
+          x: left,
+          y: top,
+          width: Math.min(bounds.width, x + width + LINUX_SHAPE_SHADOW_MARGIN) - left,
+          height: Math.min(bounds.height, y + height + LINUX_SHAPE_SHADOW_MARGIN) - top,
+        }];
+      }
     }
-    if (live.menuOpen || cursorOverCard(live)) setHit(live, true);
-  }, CURSOR_POLL_MS);
-}
-
-function setHit(current: BrowserChatLayerEntry, hit: boolean): void {
-  const next = !current.parked && (hit || current.menuOpen);
-  if (current.hit === next) return;
-  current.hit = next;
-  current.window.setIgnoreMouseEvents(!next);
-  syncCursorPoll(current);
+    const key = JSON.stringify(rects);
+    if (current.shapeKey === key) return;
+    current.shapeKey = key;
+    current.window.setShape(rects);
+    return;
+  }
+  const mode = interactive ? 'capture' : 'passthrough';
+  if (current.inputMode === mode) return;
+  current.inputMode = mode;
+  if (interactive) current.window.setIgnoreMouseEvents(false);
+  else current.window.setIgnoreMouseEvents(true, { forward: true });
 }
 
 export function isBrowserChatLayerSender(contents: WebContents): boolean {
@@ -307,12 +347,17 @@ export function forwardBrowserChatLayerEvent(contents: WebContents, event: Brows
     return;
   }
   if (event.type === 'pointer-hit') {
-    setHit(current, event.hit || cursorOverCard(current));
+    if (current.nativeClickThrough) return;
+    const next = event.hit && !current.parked;
+    if (current.pointerHit !== next) {
+      current.pointerHit = next;
+      syncInput(current);
+    }
     return;
   }
   if (event.type === 'menu-open') {
     current.menuOpen = event.open;
-    setHit(current, event.open || cursorOverCard(current));
+    syncInput(current);
   }
   current.host.webContents.send(IPC.browserChatLayerEvent, event);
 }
@@ -334,6 +379,10 @@ export function attachBrowserChatLayerWindow(win: MainWindow): void {
   });
   win.on('move', apply);
   win.on('resize', apply);
+  win.on('focus', () => {
+    const current = liveEntry();
+    if (current !== null && current.visible && !current.window.isFocused()) current.window.moveTop();
+  });
   win.once('closed', () => {
     if (hostWindow !== win) return;
     destroyEntry();

@@ -1,3 +1,4 @@
+import './uiPreferencesBoot';
 import type { Component } from 'vue';
 import { useAppearance, useFontPrefs } from '@moonshot-ai/app-core';
 import { createKimiToast, setKimiClientDeps } from '@moonshot-ai/app-client/client';

@@ -73,12 +73,16 @@ export interface IPluginService {
   listPluginCommands(): Promise<readonly PluginCommandDef[]>;
   checkUpdates(): Promise<readonly PluginUpdateStatus[]>;
   pluginSkillRoots(): Promise<readonly SkillRoot[]>;
+  managedPluginSkillRoots(): Promise<readonly SkillRoot[]>;
   pluginAgentRoots(): Promise<readonly PluginAgentRoot[]>;
+  managedPluginAgentRoots(): Promise<readonly PluginAgentRoot[]>;
   enabledSessionStarts(): Promise<readonly EnabledPluginSessionStart[]>;
   enabledSystemPrompts(): Promise<readonly EnabledPluginSystemPrompt[]>;
   enabledMcpServers(): Promise<Record<string, McpServerConfig>>;
+  enabledManagedMcpServers(): Promise<Record<string, McpServerConfig>>;
   mcpServerEntries(): Promise<readonly PluginMcpServerEntry[]>;
   enabledHooks(): Promise<readonly HookDef[]>;
+  enabledManagedHooks(): Promise<readonly HookDef[]>;
   hasLoadedSnapshot(): boolean;
   enabledPluginIds(): readonly string[] | undefined;
   readonly onDidReload: Event<PluginReloadEvent>;

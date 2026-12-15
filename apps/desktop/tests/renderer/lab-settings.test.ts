@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { ConfirmDialogHost } from '@moonshot-ai/app-components';
 
 vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
@@ -12,17 +15,23 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 let app: App | null = null;
 
 afterEach(async () => {
+  useConfirmDialog().settle(false);
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
   localStorage.clear();
-  vi.unstubAllGlobals();
   const { configStore } = await import('@moonshot-ai/app-client/stores');
   configStore().resetConfig();
+  const { resetClientApi, resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  resetClientApi();
+  resetKimiClientDeps();
 });
 
 async function flush(): Promise<void> {
-  for (let i = 0; i < 6; i++) await nextTick();
+  for (let i = 0; i < 16; i++) {
+    await Promise.resolve();
+    await nextTick();
+  }
 }
 
 describe('SettingsDialog Lab two-tier layout', () => {
@@ -33,7 +42,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
     const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
     const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
@@ -45,10 +54,10 @@ describe('SettingsDialog Lab two-tier layout', () => {
     useSidebarTabs().setSidebarTabs(false);
     useContextInspector().setContextInspectorEnabled(false);
 
+    initClientApi(createFakeKimiWebApi({ setConfig, getMeta } as never));
     setKimiClientDeps({
-      api: () => ({ setConfig, getMeta }),
       t: (key: string) => key,
-    } as never);
+    });
 
     configStore().experimentalBeta = {
       profile: 'desktop',
@@ -137,12 +146,24 @@ describe('SettingsDialog Lab two-tier layout', () => {
         source: 'config',
         configValue: true,
       },
+      {
+        id: 'read_media_merged',
+        title: 'Merged Read tool',
+        description: 'Merged Read tool',
+        env: 'KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED',
+        stage: 'experimental',
+        effectTiming: 'immediate',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
     ];
     configStore().experimentalFlags = {
       context_inspector: false,
       prompt_prediction: false,
       notify_user: false,
       wait_for: false,
+      read_media_merged: false,
       session_mentions: false,
       sidebar_multi_tab: false,
       tower: false,
@@ -152,13 +173,16 @@ describe('SettingsDialog Lab two-tier layout', () => {
     document.body.append(host);
     app = createApp({
       render: () =>
-        h(SettingsDialog, {
-          colorScheme: 'light',
-          fontScale: 'medium',
-          notify: false,
-          notifySound: false,
-          onFetchUsage: async () => ({ kind: 'error' }) as never,
-        }),
+        h('div', [
+          h(SettingsDialog, {
+            colorScheme: 'light',
+            fontScale: 'medium',
+            notify: false,
+            notifySound: false,
+            onFetchUsage: async () => ({ kind: 'error' }) as never,
+          }),
+          h(ConfirmDialogHost),
+        ]),
     });
     app.use(i18n);
     app.use(clientPinia);
@@ -181,9 +205,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     const bodyText = document.body.textContent ?? '';
     expect(bodyText).toContain('Beta 功能');
-    expect(bodyText).toContain('即将推出，欢迎尝鲜');
+    expect(bodyText).toContain('即将推出的新功能，可能不稳定');
     expect(bodyText).toContain('实验性功能');
-    expect(bodyText).toContain('Agent 体验与形态探索，尚未定型，建议了解后按需开启');
+    expect(bodyText).toContain('Agent 体验与形态探索，尚未定型，可能不稳定');
     expect(bodyText).not.toContain('抢先体验');
     expect(bodyText).not.toContain('先锋探索');
     expect(bodyText).toContain('重启 Kimi Code 后生效');
@@ -203,7 +227,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
     expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
-    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(5);
+    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(6);
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
@@ -220,6 +244,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const waitForSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="等待后台任务"]',
     )!;
+    const readMediaMergedSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="统一读取图片和视频"]',
+    )!;
     const sessionMentionsSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="引用会话"]',
     )!;
@@ -234,36 +261,60 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
     expect(waitForSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(readMediaMergedSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(towerSwitch.getAttribute('aria-checked')).toBe('true');
 
     betaMasterSwitch.click();
     await flush();
+    document.querySelector<HTMLButtonElement>('.confirm-dialog__cancel')!.click();
+    await flush();
+    expect(setConfig).not.toHaveBeenCalled();
+    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
 
-    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { beta: true } } });
+    const enableAllBeta = async (): Promise<void> => {
+      betaMasterSwitch.click();
+      await flush();
+      const confirmDialog = document.querySelector<HTMLElement>('.confirm-dialog__message');
+      expect(confirmDialog?.textContent).toContain('后续新增的 Beta 功能也会默认开启');
+      expect(confirmDialog?.textContent).toContain('Beta 功能可能不稳定');
+      document.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
+      await vi.waitFor(() => expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('true'));
+      await flush();
+    };
+    await enableAllBeta();
+
+    expect(setConfig).toHaveBeenLastCalledWith({ experimental: { desktop: { beta: true } } });
     expect(contextSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(contextSwitch.disabled).toBe(true);
+    expect(contextSwitch.disabled).toBe(false);
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(promptPredictionSwitch.disabled).toBe(true);
-    expect(document.body.textContent).not.toContain('已随「开启全部 Beta 功能」开启');
+    expect(promptPredictionSwitch.disabled).toBe(false);
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.disabled).toBe(false);
-    expect(waitForSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(waitForSwitch.disabled).toBe(false);
-    expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(sessionMentionsSwitch.disabled).toBe(false);
-    expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(sidebarTabsSwitch.disabled).toBe(false);
     expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
 
-    betaMasterSwitch.click();
-    await flush();
+    contextSwitch.click();
+    await vi.waitFor(() => expect(contextSwitch.getAttribute('aria-checked')).toBe('false'));
+    expect(setConfig).toHaveBeenLastCalledWith({
+      experimental: { desktop: { beta: false, context_inspector: false, prompt_prediction: true } },
+    });
+    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
 
+    contextSwitch.click();
+    await vi.waitFor(() => expect(contextSwitch.getAttribute('aria-checked')).toBe('true'));
+    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
+
+    await enableAllBeta();
+    contextSwitch.click();
+    promptPredictionSwitch.click();
+    await vi.waitFor(() => expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false'));
+    expect(setConfig).toHaveBeenLastCalledWith({
+      experimental: { desktop: { prompt_prediction: false } },
+    });
     expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(contextSwitch.disabled).toBe(false);
-    expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(promptPredictionSwitch.disabled).toBe(false);
+    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
 
     contextSwitch.click();
     await flush();
@@ -282,6 +333,11 @@ describe('SettingsDialog Lab two-tier layout', () => {
     await flush();
     expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { wait_for: true } } });
     expect(waitForSwitch.getAttribute('aria-checked')).toBe('true');
+
+    readMediaMergedSwitch.click();
+    await flush();
+    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { read_media_merged: true } } });
+    expect(readMediaMergedSwitch.getAttribute('aria-checked')).toBe('true');
 
     sessionMentionsSwitch.click();
     await flush();
@@ -320,6 +376,11 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION');
     expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_WAIT_FOR');
 
+    configStore().experimentalBeta = { ...configStore().experimentalBeta!, enabled: true, source: 'env' };
+    await flush();
+    expect(betaMasterSwitch.disabled).toBe(true);
+    expect(contextSwitch.disabled).toBe(true);
+
     configStore().experimentalBeta = null;
     await flush();
     expect(
@@ -328,8 +389,84 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(contextSwitch.disabled).toBe(true);
     expect(notifySwitch.disabled).toBe(true);
     expect(waitForSwitch.disabled).toBe(true);
+    expect(readMediaMergedSwitch.disabled).toBe(true);
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);
     expect(towerSwitch.disabled).toBe(true);
   }, 60_000);
+
+  it('does not add extra hints when toggling Tower in Lab', async () => {
+    vi.stubGlobal('kimiDesktop', undefined);
+    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
+    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { default: SettingsDialog } = await import(
+      '../../src/renderer/components/settings/SettingsDialog.vue'
+    );
+
+    i18n.global.locale.value = 'zh';
+    initClientApi(createFakeKimiWebApi({
+      setConfig: vi.fn().mockResolvedValue({ providers: {} }),
+      getMeta: vi.fn().mockResolvedValue(null),
+    } as never));
+    setKimiClientDeps({ t: (key: string) => key });
+    configStore().experimentalBeta = {
+      profile: 'desktop',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
+    configStore().experimentalFeatures = [
+      {
+        id: 'tower',
+        title: 'Tower mode',
+        description: 'Multi-agent mode',
+        env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+        stage: 'experimental',
+        effectTiming: 'restart',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
+    ];
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      render: () =>
+        h(SettingsDialog, {
+          colorScheme: 'light',
+          fontScale: 'medium',
+          notify: false,
+          notifySound: false,
+          onFetchUsage: async () => ({ kind: 'error' }) as never,
+        }),
+    });
+    app.use(i18n);
+    app.use(clientPinia);
+    app.provide(KimiI18nKey, { t: (key: string) => key });
+    app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+    app.mount(host);
+    await flush();
+
+    [...document.querySelectorAll<HTMLButtonElement>('button.tab')]
+      .find((btn) => btn.textContent?.includes('实验室'))!
+      .click();
+    await flush();
+
+    const towerSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
+    )!;
+    const hints = () =>
+      [...towerSwitch.closest('.row')!.querySelectorAll('.hint')].map((el) => el.textContent?.trim());
+    const description = '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效';
+
+    expect(hints()).toEqual([description]);
+    towerSwitch.click();
+    await vi.waitFor(() => expect(towerSwitch.getAttribute('aria-checked')).toBe('true'));
+    expect(hints()).toEqual([description]);
+  }, 60_000);
 });
+
