@@ -9,8 +9,7 @@ import type {
   ToolStoppingContext,
   ToolView,
 } from '@moonshot-ai/core/tool/types';
-import type { LegacyToolPreparation } from '#/tool/executor/legacy-adapter';
-import type { ExecutableToolResult, ToolAccesses, ToolResultSpill, ToolUpdate } from '#/tool/toolContract';
+import type { ToolAccesses, ToolResultSpill } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 export interface AgentToolPrepared {
@@ -22,7 +21,7 @@ export interface AgentToolPrepared {
   readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
 }
 
-export type AgentToolPreparation = LegacyToolPreparation | AgentToolPrepared | undefined;
+export type AgentToolPreparation = AgentToolPrepared | undefined;
 
 export interface AgentToolResultFields {
   readonly note?: string;
@@ -40,6 +39,14 @@ export interface AgentToolExecutionMetadata {
   readonly description?: string | undefined;
   readonly approvalRule: string;
   readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
+}
+
+export interface AgentToolUpdate {
+  readonly kind: 'stdout' | 'stderr' | 'progress' | 'status' | 'custom';
+  readonly text?: string | undefined;
+  readonly percent?: number | undefined;
+  readonly replace?: boolean | undefined;
+  readonly fields?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export function textToolReturn(
@@ -83,7 +90,7 @@ export function failedContentToolReturn(
 
 export function applyToolUpdate(
   ctx: { set(fields: Record<string, unknown>): void; write(text: string): unknown },
-  update: ToolUpdate,
+  update: AgentToolUpdate,
 ): void {
   if (update.fields !== undefined) ctx.set(update.fields);
   switch (update.kind) {
@@ -144,20 +151,12 @@ export function stopPreparedTool<
   });
 }
 
-export function isLegacyToolPreparation(prepared: unknown): prepared is LegacyToolPreparation {
-  if (typeof prepared !== 'object' || prepared === null || !('kind' in prepared)) return false;
-  return prepared.kind === 'execute' || prepared.kind === 'synthetic';
-}
-
 const defaultedExecutionMetadata = new WeakMap<AgentToolPrepared, AgentToolExecutionMetadata>();
 
 export function toolExecutionMetadata(
   prepared: AgentToolPreparation,
   toolName: string,
 ): AgentToolExecutionMetadata | undefined {
-  if (isLegacyToolPreparation(prepared)) {
-    return prepared.kind === 'execute' ? prepared.execution : undefined;
-  }
   if (prepared === undefined) return { approvalRule: toolName };
   if (typeof prepared.approvalRule === 'string') return prepared as AgentToolExecutionMetadata;
   const cached = defaultedExecutionMetadata.get(prepared);
@@ -167,13 +166,7 @@ export function toolExecutionMetadata(
   return metadata;
 }
 
-export function hasSettledToolResult(
-  snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
-  result: ToolResult,
-): boolean {
-  if (snapshot !== undefined && isLegacyToolPreparation(snapshot.prepared)) {
-    return snapshot.prepared.hasResult === true;
-  }
+export function hasSettledToolResult(result: ToolResult): boolean {
   if (result.outcome.type === 'success') return true;
   return result.outcome.type === 'failed' &&
     result.outcome.error.phase === 'execute' &&
@@ -184,11 +177,8 @@ export function isSyntheticToolResult(
   snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
   result: ToolResult,
 ): boolean {
-  if (snapshot !== undefined && isLegacyToolPreparation(snapshot.prepared)) {
-    return snapshot.prepared.kind === 'synthetic';
-  }
   if (snapshot === undefined || snapshot.timing.execute !== null) return false;
-  return hasSettledToolResult(snapshot, result);
+  return hasSettledToolResult(result);
 }
 
 export function nativeToolDurationMs(
@@ -196,13 +186,12 @@ export function nativeToolDurationMs(
   result: ToolResult,
 ): number | undefined {
   if (result.durationMs !== undefined) return result.durationMs;
-  if (!hasSettledToolResult(snapshot, result)) return undefined;
+  if (!hasSettledToolResult(result)) return undefined;
   if (isSyntheticToolResult(snapshot, result)) return 0;
   return snapshot?.timing.execute?.elapsedMs ?? 0;
 }
 
 export function telemetryToolDurationMs(snapshot: ToolExecutionSnapshot<Record<string, unknown>>): number {
-  if (isLegacyToolPreparation(snapshot.prepared)) return snapshot.prepared.durationMs ?? 0;
   return snapshot.result?.durationMs ?? snapshot.timing.execute?.elapsedMs ?? 0;
 }
 
@@ -210,7 +199,6 @@ export function settledToolNote(
   snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
 ): string | undefined {
   if (snapshot === undefined) return undefined;
-  if (isLegacyToolPreparation(snapshot.prepared)) return snapshot.prepared.note;
   const note = snapshot.fields['note'];
   return typeof note === 'string' ? note : undefined;
 }
@@ -219,7 +207,6 @@ export function settledToolIsError(
   snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
 ): boolean | undefined {
   if (snapshot === undefined) return undefined;
-  if (isLegacyToolPreparation(snapshot.prepared)) return snapshot.prepared.isError;
   const isError = snapshot.fields['isError'];
   return typeof isError === 'boolean' ? isError : undefined;
 }
@@ -228,17 +215,7 @@ export function settledToolOpenFields(
   snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
   result: ToolResult,
 ): AgentToolResultFields {
-  if (!hasSettledToolResult(snapshot, result) || snapshot === undefined) return {};
-  if (isLegacyToolPreparation(snapshot.prepared)) {
-    return {
-      ...(snapshot.prepared.note === undefined ? {} : { note: snapshot.prepared.note }),
-      ...(snapshot.prepared.brief === undefined ? {} : { brief: snapshot.prepared.brief }),
-      ...(snapshot.prepared.isError === undefined ? {} : { isError: snapshot.prepared.isError }),
-      ...(snapshot.prepared.spill === undefined ? {} : { spill: snapshot.prepared.spill }),
-      ...(snapshot.prepared.spillExempt === true ? { spillExempt: true as const } : {}),
-      ...(snapshot.prepared.truncated === undefined ? {} : { truncated: snapshot.prepared.truncated }),
-    };
-  }
+  if (snapshot === undefined || !hasSettledToolResult(result)) return {};
   const fields = snapshot.fields;
   const note = fields['note'];
   const brief = fields['brief'];
@@ -252,18 +229,6 @@ export function settledToolOpenFields(
     ...(typeof spill === 'object' && spill !== null ? { spill: spill as ToolResultSpill } : {}),
     ...(fields['spillExempt'] === true ? { spillExempt: true as const } : {}),
     ...(typeof truncated === 'boolean' ? { truncated } : {}),
-  };
-}
-
-export function openFieldsFromLegacyResult(result: ExecutableToolResult): AgentToolResultFields {
-  const brief = (result as { brief?: unknown }).brief;
-  return {
-    ...(result.note === undefined ? {} : { note: result.note }),
-    ...(typeof brief === 'string' ? { brief } : {}),
-    ...(result.isError === undefined ? {} : { isError: result.isError }),
-    ...(result.spill === undefined ? {} : { spill: result.spill }),
-    ...(result.spillExempt === true ? { spillExempt: true as const } : {}),
-    ...(result.truncated === undefined ? {} : { truncated: result.truncated }),
   };
 }
 

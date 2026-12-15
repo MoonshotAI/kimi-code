@@ -18,10 +18,9 @@ import {
   IProjectInstanceManager,
   IProjectService,
   ISessionManager,
-  isLegacyExecutableTool,
+  IAgentTaskOutputService,
   resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
-import { IAgentTaskOutputService } from '@moonshot-ai/agent-core-v2/agent/task/taskOutput';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
@@ -828,17 +827,6 @@ describe('server-v2 /api/v1/workspaces', () => {
       const tool = registry.resolve(name);
       expect(tool, name).toBeDefined();
       if (tool === undefined) throw new Error(`missing tool: ${name}`);
-      if (isLegacyExecutableTool(tool)) {
-        const execution = await tool.resolveExecution(input);
-        if (execution.isError === true) throw new Error(JSON.stringify(execution.output));
-        const result = await execution.execute({
-          turnId: 1,
-          toolCallId: `primary-${String(++toolCall)}`,
-          signal: new AbortController().signal,
-        });
-        if (result.isError === true) throw new Error(JSON.stringify(result.output));
-        return JSON.stringify(result.output);
-      }
       const executor = new ToolExecutor([tool], {
         outputStore: agent.accessor.get(IAgentTaskOutputService),
       });

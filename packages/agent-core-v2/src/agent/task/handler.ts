@@ -1,4 +1,4 @@
-import type { LegacyToolFields, ToolExecutionHandler } from '#/tool/executor';
+import type { ToolExecutionHandler } from '@moonshot-ai/core/tool/types';
 import type { AgentTaskInfo, AgentTaskStatus } from './types';
 
 interface AgentTaskFieldsBase {
@@ -38,7 +38,7 @@ export type AgentTaskFields = AgentTaskFieldsBase &
   );
 
 export function agentTaskInfo(
-  handler: ToolExecutionHandler<LegacyToolFields & { readonly task?: AgentTaskFields }, any>,
+  handler: ToolExecutionHandler<Record<string, unknown> & { readonly task?: AgentTaskFields }, any>,
 ): AgentTaskInfo {
   const snapshot = handler.snapshot();
   const fields = snapshot.fields.task;

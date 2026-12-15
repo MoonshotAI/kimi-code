@@ -39,11 +39,13 @@ import {
   type AgentToolContext,
   type AgentToolFields,
 } from '#/agent/toolExecutor/toolExecutor';
-import { legacySettledDidExecuteContext } from '#/agent/toolExecutor/legacyHooks';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import {
+  settledDidExecuteContextOf,
+  type ToolDidExecuteContext,
+} from '#/agent/toolExecutor/toolResult';
 import type { AgentToolPreparation } from '#/agent/toolExecutor/toolPrepared';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { ToolExecutionEvent } from '#/tool/executor';
+import type { ToolExecutionEvent } from '@moonshot-ai/core/tool/types';
 
 import { IAgentAgentsMdReminderService } from './agentsMdReminder';
 import { extractBashTargetDirs } from './bashTargets';
@@ -126,7 +128,7 @@ export class AgentAgentsMdReminderService
         event: Readonly<ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>>,
       ) => {
         if (event.type !== 'change') return;
-        const ctx = legacySettledDidExecuteContext(
+        const ctx = settledDidExecuteContextOf(
           event.call,
           event.context,
           event.handler.snapshot(),

@@ -15,7 +15,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ToolTimeoutError } from '#/tool/executor/types';
+import { ToolTimeoutError } from '@moonshot-ai/core/tool/types';
 import type { WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import { agentTaskInfo } from './handler';

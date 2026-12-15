@@ -18,7 +18,7 @@ import type { ILogService } from '#/_base/log/log';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { splitSettledToolContent } from '#/agent/toolExecutor/legacyHooks';
+import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
 import {
   hasSettledToolResult,
   settledToolIsError,
@@ -284,7 +284,7 @@ export class AgentTurnProjection {
         const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
         const snapshot = handler?.snapshot();
         const settled = snapshot?.result;
-        const hasResult = settled !== undefined && hasSettledToolResult(snapshot, settled);
+        const hasResult = settled !== undefined && hasSettledToolResult(settled);
         const toolMessage = event.outcome.message;
         const { output, note } = settled === undefined
           ? { output: toolMessage.content, note: undefined }

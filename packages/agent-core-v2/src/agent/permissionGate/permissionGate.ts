@@ -4,12 +4,12 @@ import type {
   PermissionData,
   ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
-import type { LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
+import type { AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 
 export type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
 
 export type ToolAuthorizationRule = (
-  context: LegacyDecisionContext,
+  context: AgentToolDecisionContext,
 ) => ToolAuthorizationDecision | void | Promise<ToolAuthorizationDecision | void>;
 
 export interface IAgentPermissionGate {

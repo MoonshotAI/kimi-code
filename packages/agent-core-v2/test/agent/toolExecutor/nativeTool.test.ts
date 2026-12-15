@@ -16,7 +16,6 @@ import {
 import { PermissionApprovalRequested } from '#/agent/toolApproval/toolApprovalService';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IEventBus } from '#/app/event/eventBus';
-import { LegacyExecutableToolAdapter } from '#/tool/executor';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
@@ -31,7 +30,7 @@ import {
   wireRecordPersistenceServices,
   type TestAgentContext,
 } from '../../harness';
-import { executeLegacyTool } from './execute';
+import { executeAgentTool } from './execute';
 
 function call(id: string, name: string, args: Record<string, unknown>): ToolCall {
   return { type: 'function', id, name, arguments: JSON.stringify(args) };
@@ -100,10 +99,9 @@ describe('AgentToolExecutorService native core tools', () => {
 
     agent.get(IAgentToolRegistryService).register(tool);
     expect(addExecute).toHaveBeenCalledWith(tool);
-    expect(addExecute.mock.calls[0]?.[0]).not.toBeInstanceOf(LegacyExecutableToolAdapter);
 
     const signal = new AbortController().signal;
-    const firstPending = executeLegacyTool(
+    const firstPending = executeAgentTool(
       toolExecutor,
       [call('call_alpha', 'NativeProbe', { target: 'alpha' })],
       { turnId: 1, signal },
@@ -139,7 +137,7 @@ describe('AgentToolExecutorService native core tools', () => {
       synthetic: undefined,
     });
 
-    const [second] = await executeLegacyTool(
+    const [second] = await executeAgentTool(
       toolExecutor,
       [call('call_alpha_2', 'NativeProbe', { target: 'alpha' })],
       { turnId: 2, signal },
@@ -148,7 +146,7 @@ describe('AgentToolExecutorService native core tools', () => {
     expect(approvals).toHaveLength(1);
     expect(execute).toHaveBeenCalledTimes(2);
 
-    const betaPending = executeLegacyTool(
+    const betaPending = executeAgentTool(
       toolExecutor,
       [call('call_beta', 'NativeProbe', { target: 'beta' })],
       { turnId: 3, signal },
@@ -188,7 +186,7 @@ describe('AgentToolExecutorService native core tools', () => {
     };
     agent.get(IAgentToolRegistryService).register(tool);
 
-    const [failed] = await executeLegacyTool(
+    const [failed] = await executeAgentTool(
       toolExecutor,
       [call('call_syn', 'NativeSynthetic', { bad: true })],
       { turnId: 1 },
@@ -232,7 +230,7 @@ describe('AgentToolExecutorService native core tools', () => {
       starting: (context) => context.call.name === 'NativeGuard' ? { reject: 'native veto' } : undefined,
     });
 
-    const [vetoed, truncated] = await executeLegacyTool(
+    const [vetoed, truncated] = await executeAgentTool(
       toolExecutor,
       [call('call_veto', 'NativeGuard', {}), call('call_big', 'NativeBig', {})],
       { turnId: 1 },

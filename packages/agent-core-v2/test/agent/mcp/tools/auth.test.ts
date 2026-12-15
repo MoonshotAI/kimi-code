@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { AlreadyAuthorizedError, type BeginAuthorizationResult, type McpOAuthService } from '#/mcpCore/oauth/service';
 import { settledToolIsError, settledToolNote } from '#/agent/toolExecutor/toolPrepared';
-import { ToolExecutor } from '#/tool/executor';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import { runNativeTool } from '../../../tools/fixtures/execute-tool';
 
 function fakeOAuthService(

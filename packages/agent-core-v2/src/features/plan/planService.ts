@@ -25,11 +25,8 @@ import {
   denyToolExecution,
   IAgentToolApprovalService,
 } from '#/agent/toolApproval/toolApproval';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import {
-  rejectToolExecution,
-  type LegacyDecisionContext,
-} from '#/agent/toolExecutor/legacyHooks';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -110,7 +107,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   private async guardToolExecution(
-    context: LegacyDecisionContext,
+    context: AgentToolDecisionContext,
   ): Promise<ToolStartingDecision | void> {
     const plan = await this.status();
     if (plan === null) return undefined;
@@ -119,14 +116,14 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     if (toolName === 'Write' || toolName === 'Edit') {
       const target = this.planFileTarget(plan.id);
       if (target !== undefined && (await this.writesOnlyPlanFile(context, target))) return undefined;
-      return rejectToolExecution(
+      return rejectToolCall(
         context,
         denyToolExecution(this.toolApproval.formatDenyMessage(planModeWriteDeniedMessage(plan.path))),
       );
     }
 
     if (toolName === 'TaskStop') {
-      return rejectToolExecution(
+      return rejectToolCall(
         context,
         denyToolExecution(
           this.toolApproval.formatDenyMessage(
@@ -137,7 +134,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     }
 
     if (toolName === 'CronCreate' || toolName === 'CronDelete') {
-      return rejectToolExecution(
+      return rejectToolCall(
         context,
         denyToolExecution(
           this.toolApproval.formatDenyMessage(
@@ -151,7 +148,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   private async authorizeToolExecution(
-    context: LegacyDecisionContext,
+    context: AgentToolDecisionContext,
   ): Promise<ToolAuthorizationDecision | void> {
     const plan = await this.status();
     if (plan === null) return undefined;
@@ -306,7 +303,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   private async writesOnlyPlanFile(
-    context: LegacyDecisionContext,
+    context: AgentToolDecisionContext,
     target: PlanFileTarget,
   ): Promise<boolean> {
     const execution = toolExecutionMetadata(context.prepared, context.call.name);

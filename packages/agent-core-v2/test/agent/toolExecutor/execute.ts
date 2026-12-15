@@ -1,8 +1,7 @@
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
-import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import type { ToolResult } from '#/tool/toolContract';
-import { splitSettledToolContent } from '#/agent/toolExecutor/legacyHooks';
 import {
   hasSettledToolResult,
   settledToolIsError,
@@ -11,27 +10,32 @@ import {
   telemetryToolDurationMs,
   toolExecutionMetadata,
 } from '#/agent/toolExecutor/toolPrepared';
-import { isToolDetachAck } from '#/tool/executor';
+import { splitSettledToolContent, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-export interface LegacyExecutionResult {
+export interface ExecutedAgentToolResult {
   readonly toolCallId: string;
   readonly toolName: string;
-  readonly result: ToolResult;
+  readonly result: AgentToolResultData & {
+    readonly description?: string;
+    readonly display?: ToolInputDisplay;
+    readonly approvalRule?: string;
+  };
   readonly durationMs: number;
 }
 
-export interface LegacyExecuteOptions {
+export interface ExecuteAgentToolOptions {
   readonly turnId: number;
   readonly signal?: AbortSignal;
   readonly trace?: LLMRequestTrace;
   readonly detach?: (toolCallId: string, text: string) => void;
 }
 
-export async function executeLegacyTool(
+export async function executeAgentTool(
   executor: IAgentToolExecutorService,
   calls: readonly ToolCall[],
-  options: LegacyExecuteOptions,
-): Promise<LegacyExecutionResult[]> {
+  options: ExecuteAgentToolOptions,
+): Promise<ExecutedAgentToolResult[]> {
   return Promise.all(calls.map(async (call) => {
     const handler = executor.executor.execute(call, {
       origin: 'loop',
@@ -52,14 +56,14 @@ export async function executeLegacyTool(
       const final = await handler.wait();
       const snapshot = handler.snapshot();
       const prepared = snapshot.prepared;
-      const hasResult = hasSettledToolResult(snapshot, final);
+      const hasResult = hasSettledToolResult(final);
       const { output, note } = splitSettledToolContent(final, hasResult ? settledToolNote(snapshot) : undefined);
       const { note: _openNote, brief: _openBrief, isError: _openIsError, ...openFields } = settledToolOpenFields(snapshot, final);
       const execution = prepared === undefined ? undefined : toolExecutionMetadata(prepared, call.name);
       const content = (value: typeof final.content) => value.every((part) => part.type === 'text')
         ? value.map((part) => part.type === 'text' ? part.text : '').join('')
         : value;
-      const result: ToolResult = {
+      const result: ExecutedAgentToolResult['result'] = {
         ...openFields,
         ...(note === undefined ? {} : { note }),
         output: final.outcome.type !== 'success' ? content(final.content) : output,

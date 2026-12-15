@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentPlanService, type PlanData } from '#/features/plan/plan';
 import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanModeTool';
-import type { ToolResult } from '#/tool/toolContract';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { executeLegacyTool } from '../../../agent/toolExecutor/execute';
+import { executeAgentTool, type ExecutedAgentToolResult } from '../../../agent/toolExecutor/execute';
+
+type ToolResult = ExecutedAgentToolResult['result'];
 
 import { executeTool, toolResultText } from '../../../tools/fixtures/execute-tool';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
@@ -84,7 +85,7 @@ describe('AgentPlanService without an EnterPlanMode tool', () => {
           arguments: '{}',
         };
 
-        const result = await executeLegacyTool(toolExecutor, [call], {
+        const result = await executeAgentTool(toolExecutor, [call], {
           turnId: 1,
           signal: new AbortController().signal,
         });

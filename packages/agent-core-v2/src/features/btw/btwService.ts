@@ -5,7 +5,7 @@ import {
   IAgentToolApprovalService,
 } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { rejectToolExecution } from '#/agent/toolExecutor/legacyHooks';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ErrorCodes, Error2 } from '#/errors';
@@ -42,7 +42,7 @@ export class SessionBtwService extends Disposable implements ISessionBtwService 
             starting: (context) =>
               BTW_READONLY_TOOLS.has(context.call.name)
                 ? undefined
-                : rejectToolExecution(context, denyToolExecution(reason)),
+                : rejectToolCall(context, denyToolExecution(reason)),
           }));
         }
       }),

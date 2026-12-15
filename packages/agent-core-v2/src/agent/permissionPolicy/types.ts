@@ -3,10 +3,8 @@ import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { AgentToolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
-import type {
-  ExecutableToolResult,
-  ToolExecutionOrigin,
-} from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import type { ToolExecutionOrigin } from '#/tool/toolContract';
 
 export type PermissionMode = 'manual' | 'yolo' | 'auto';
 
@@ -48,11 +46,11 @@ export interface PermissionPolicyContext {
 
 export type ToolAuthorizationDecision =
   | { readonly kind: 'approve'; readonly final?: boolean; readonly executionMetadata?: unknown }
-  | { readonly kind: 'deny'; readonly result: ExecutableToolResult };
+  | { readonly kind: 'deny'; readonly result: AgentToolResultData };
 
 export type PermissionPolicyResolution =
   | PermissionPolicyResult
-  | { readonly kind: 'result'; readonly result: ExecutableToolResult };
+  | { readonly kind: 'result'; readonly result: AgentToolResultData };
 
 export type PermissionPolicyResult =
   | {

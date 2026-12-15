@@ -8,7 +8,7 @@ import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/tel
 import {
   convertMCPContentBlock,
   MCP_MAX_BINARY_PART_BYTES,
-  mcpResultToExecutableOutput,
+  mcpResultToToolResultData,
   type McpOutputOptions,
 } from '#/agent/mcp/output';
 import { createMcpTool } from '#/agent/mcp/tools/mcp';
@@ -17,7 +17,7 @@ import { StdioMcpClient } from '#/mcpCore/client-stdio';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { MCPClient, MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
@@ -47,14 +47,14 @@ function runMcpOutput(
   result: MCPToolResult,
   qualifiedToolName: string,
   options: Partial<McpOutputOptions> = {},
-): Promise<ExecutableToolResult> {
-  return mcpResultToExecutableOutput(result, qualifiedToolName, {
+): Promise<AgentToolResultData> {
+  return mcpResultToToolResultData(result, qualifiedToolName, {
     attachmentStore: testMediaStore(),
     ...options,
   });
 }
 
-function modelText(result: Awaited<ReturnType<typeof mcpResultToExecutableOutput>>): string {
+function modelText(result: Awaited<ReturnType<typeof mcpResultToToolResultData>>): string {
   return renderToolResultForModel(result).map((part) => part.type === 'text' ? part.text : '').join('\n');
 }
 
@@ -341,7 +341,7 @@ describe('convertMCPContentBlock', () => {
   });
 });
 
-describe('mcpResultToExecutableOutput', () => {
+describe('mcpResultToToolResultData', () => {
   function result(content: MCPContentBlock[], isError = false): MCPToolResult {
     return { content, isError };
   }
@@ -957,7 +957,7 @@ describe('createMcpTool', () => {
   });
 });
 
-describe('mcpResultToExecutableOutput over a real stdio server', () => {
+describe('mcpResultToToolResultData over a real stdio server', () => {
 
   async function callFixtureTool(name: string) {
     const environment = Object.assign(

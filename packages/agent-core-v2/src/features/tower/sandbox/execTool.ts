@@ -28,7 +28,7 @@ import { IAgentTowerService, TOWER_SANDBOX_OP_METADATA, TOWER_WORKER_PROFILE } f
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { isToolDetachAck } from '#/tool/executor';
+import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import {
   type AnyNativeExecutableTool,
@@ -386,7 +386,6 @@ export class TowerExecTool implements ITowerExecTool {
         origin: 'loop',
         turnId: ctx.context.turnId,
         ...(step === undefined ? {} : { step }),
-        taskId: ctx.taskId,
         trace: ctx.context.trace,
         steerSignal: ctx.context.steerSignal,
         remind: ctx.context.remind,

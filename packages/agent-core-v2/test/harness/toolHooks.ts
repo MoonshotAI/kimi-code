@@ -1,7 +1,7 @@
 import { createToolExecutorHookRegistry } from '@moonshot-ai/core/hook';
 import type { AgentToolContext, AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
 import type { AgentToolPreparation } from '#/agent/toolExecutor/toolPrepared';
-import type { ToolExecutorHook } from '#/tool/executor';
+import type { ToolExecutorHook } from '@moonshot-ai/core/tool/types';
 
 export function toolExecutorHook(
   hooks: readonly AgentToolHook[],

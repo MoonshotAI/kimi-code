@@ -1,6 +1,10 @@
 import { type IWaitUntilData } from '#/_base/event';
 import { toDisposable } from '#/_base/di/lifecycle';
 import { BugIndicatingError } from '@moonshot-ai/core/hook';
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolResult, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type {
   PermissionPolicyContext,
   ToolAuthorizationDecision,
@@ -8,39 +12,50 @@ import type {
 import type {
   IAgentToolExecutorService,
   AgentToolArgsRewriteHook,
+  AgentToolDecisionContext,
   AgentToolHook,
   AgentToolPermitHook,
   AgentToolResultSettleHook,
 } from '#/agent/toolExecutor/toolExecutor';
-import type {
-  ResolvedToolExecutionHookContext,
-  ToolDidExecuteContext,
-  WillExecuteToolEvent,
-} from '#/agent/toolExecutor/toolHooks';
-import type { LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
-import { toolExecutorHook } from '../../harness/toolHooks';
+import type { AgentToolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import {
-  toLegacyToolReturn,
-  ToolExecutor,
-  type ToolResult,
-  type ToolReturn,
-} from '#/tool/executor';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+  toolResultDataToReturn,
+  type AgentToolResultData,
+  type ToolDidExecuteContext,
+} from '#/agent/toolExecutor/toolResult';
+import { toolExecutorHook } from '../../harness/toolHooks';
+
+export interface TestToolHookContext {
+  readonly turnId: number;
+  readonly signal: AbortSignal;
+  readonly trace?: LLMRequestTrace | undefined;
+  readonly toolCall: ToolCall;
+  readonly toolCalls: readonly ToolCall[];
+  readonly args: unknown;
+  readonly execution: AgentToolExecutionMetadata;
+}
+
+export type TestWillExecuteToolEvent = IWaitUntilData<{
+  readonly turnId: number;
+  readonly toolCall: ToolCall;
+  readonly execution: AgentToolExecutionMetadata;
+  readonly args: unknown;
+}>;
 
 export function vetoOf(
   decision: ToolAuthorizationDecision | undefined,
-): ExecutableToolResult | undefined {
+): AgentToolResultData | undefined {
   return decision?.kind === 'deny' ? decision.result : undefined;
 }
 
 export interface ToolExecutorEventStubs {
   readonly executor: IAgentToolExecutorService;
   fireBeforeExecute(
-    context: ResolvedToolExecutionHookContext | PermissionPolicyContext,
+    context: TestToolHookContext | PermissionPolicyContext,
   ): Promise<ToolAuthorizationDecision | undefined>;
   fireDidExecute(context: ToolDidExecuteContext): void;
   fireWillExecute(
-    data: IWaitUntilData<WillExecuteToolEvent>,
+    data: TestWillExecuteToolEvent,
     signal: AbortSignal,
   ): Promise<void>;
 }
@@ -82,18 +97,18 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
       const decisionContext = decisionContextOf(context);
       const starting = await toolExecutorHook(hooks).starting?.(decisionContext);
       if (starting?.result !== undefined) {
-        return { kind: 'deny', result: oldResult(starting.result) };
+        return { kind: 'deny', result: resultDataOfReturn(starting.result) };
       }
       const permitted = await (implementers.get('permitting') as AgentToolPermitHook | undefined)?.(decisionContext);
       if (permitted?.result !== undefined) {
-        return { kind: 'deny', result: oldResult(permitted.result) };
+        return { kind: 'deny', result: resultDataOfReturn(permitted.result) };
       }
       return decisionContext.context.metadata === undefined
         ? undefined
         : { kind: 'approve', executionMetadata: decisionContext.context.metadata };
     },
     fireDidExecute: (context) => {
-      const converted = toLegacyToolReturn(context.result, context.toolCall.name);
+      const converted = toolResultDataToReturn(context.result, context.toolCall.name);
       const outcome: ToolResult['outcome'] = context.outcome === 'aborted'
         ? {
             type: 'aborted',
@@ -122,21 +137,18 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
         status: outcome.type === 'success' ? 'success' as const : outcome.type === 'aborted' ? 'aborted' as const : 'failed' as const,
         phase: 'after-execute' as const,
         args: context.args,
-        timing: { total: { startedAt: 0, endedAt: 0, elapsedMs: 0 }, execute: null },
+        timing: {
+          total: { startedAt: 0, endedAt: 0, elapsedMs: 0 },
+          execute: { startedAt: 0, endedAt: 0, elapsedMs: 0 },
+        },
         detached: false,
-        fields: {},
+        fields: {
+          ...(context.result.note === undefined ? {} : { note: context.result.note }),
+          ...(context.result.isError === undefined ? {} : { isError: context.result.isError }),
+        },
         prepared: {
-          kind: 'execute' as const,
           approvalRule: context.toolCall.name,
-          execution: {
-            approvalRule: context.toolCall.name,
-            accesses: context.accesses,
-            execute: async () => context.result,
-          },
           accesses: context.accesses,
-          hasResult: true as const,
-          note: context.result.note,
-          isError: context.result.isError,
         },
         result,
       };
@@ -160,23 +172,24 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
 }
 
 function decisionContextOf(
-  context: ResolvedToolExecutionHookContext | PermissionPolicyContext,
-): LegacyDecisionContext {
+  context: TestToolHookContext | PermissionPolicyContext,
+): AgentToolDecisionContext {
   return {
-    ...context,
     call: context.toolCall,
     taskId: 'stub-task',
+    args: context.args,
     context: {
       origin: 'origin' in context ? context.origin : 'loop',
       turnId: context.turnId,
       trace: context.trace,
     },
+    signal: context.signal,
     prepared: context.execution,
     defer: () => {},
   };
 }
 
-function oldResult(result: ToolReturn): ToolDidExecuteContext['result'] {
+function resultDataOfReturn(result: ToolReturn): AgentToolResultData {
   return {
     output: result.content.every((part) => part.type === 'text')
       ? result.content.map((part) => part.type === 'text' ? part.text : '').join('\n')

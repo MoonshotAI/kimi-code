@@ -1,14 +1,13 @@
 import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiation';
 import { collection } from '#/_base/di/collection';
 import type {
-  AgentTool,
   AnyNativeExecutableTool,
   ToolDisclosure,
   ToolSource,
 } from '#/tool/toolContract';
 import type { EnvironmentCapability } from '#/environment/environment';
 
-export type AnyAgentTool = AgentTool<any> | (AnyNativeExecutableTool & { readonly _serviceBrand: undefined });
+export type AnyAgentTool = AnyNativeExecutableTool & { readonly _serviceBrand: undefined };
 
 export type AgentToolCtor<T extends AnyAgentTool = AnyAgentTool> = new (...args: any[]) => T;
 

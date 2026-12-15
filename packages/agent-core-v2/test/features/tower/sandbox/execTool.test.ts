@@ -37,8 +37,8 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionSubagentService, type AgentRunHandle } from '#/session/subagent/subagent';
 import { IWireService } from '#/wire/wire';
-import { ToolExecutor, isToolDetachAck, type LegacyToolAgentContext } from '#/tool/executor';
-import type { ExecutableToolContext } from '#/tool/toolContract';
+import { ToolExecutor, isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
+import type { AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
 
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
@@ -48,7 +48,7 @@ import {
   testkitAgentFixtures,
   type TestAgentContext,
 } from '../../../harness';
-import { runNativeTool as executeTool, type NativeToolRunResult } from '../../../tools/fixtures/execute-tool';
+import { runNativeTool as executeTool, type NativeToolRunResult, type TestNativeToolContext } from '../../../tools/fixtures/execute-tool';
 
 const execFileAsync = promisify(execFile);
 
@@ -123,7 +123,7 @@ function outputText(result: NativeToolRunResult): string {
 }
 
 function execContext(toolCallId = 'exec_1'): Pick<
-  ExecutableToolContext,
+  TestNativeToolContext<unknown>,
   'turnId' | 'toolCallId' | 'signal'
 > {
   return { turnId: 2, toolCallId, signal: new AbortController().signal };
@@ -569,7 +569,7 @@ describe('TowerExecTool', () => {
       const [mission] = await store.plan([{ title: 'M1 worker flow', scope: ['src/**'], kind: 'survey' }]);
       await store.addWorktree(mission!.worktree, mission!.branch, 'main');
       const parentExecutor = agent.get(IAgentToolExecutorService);
-      const inner = new ToolExecutor<LegacyToolAgentContext>([]);
+      const inner = new ToolExecutor<AgentToolContext>([]);
       const workerExecutor: IAgentToolExecutorService = {
         _serviceBrand: undefined,
         executor: inner,

@@ -1,6 +1,5 @@
-import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import { ToolTimeoutError, type ToolExecuteContext, type ToolPrepareContext, type ToolPreparation, type ToolReturn } from '@moonshot-ai/core/tool/types';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { type ToolUpdate } from '#/tool/toolContract';
 
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
@@ -14,10 +13,10 @@ import {
   failedToolReturn,
   okTextToolReturn,
   type AgentToolPrepared,
+  type AgentToolUpdate,
 } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskHistoryService } from '#/agent/task/taskService';
 import { agentTaskInfo } from '#/agent/task/handler';
-import { ToolTimeoutError } from '#/tool/executor';
 import type { AgentTaskInfo } from '#/agent/task/task';
 import { TERMINAL_STATUSES } from '#/agent/task/types';
 import { formatPlainObject, formatTaskRecord, terminalReason } from '#/agent/task/tools/format';
@@ -47,7 +46,7 @@ export function waitForProgressUpdate(
   runningCount: number,
   startedAt: number,
   now: number,
-): ToolUpdate {
+): AgentToolUpdate {
   const elapsedS = Math.max(0, Math.round((now - startedAt) / 1000));
   return {
     kind: 'status',
@@ -89,7 +88,7 @@ export interface WaitForProgressHandle {
 export function startWaitProgress(
   args: WaitForInput,
   tasks: { list(activeOnly?: boolean): readonly AgentTaskInfo[] },
-  onUpdate: ((update: ToolUpdate) => void) | undefined,
+  onUpdate: ((update: AgentToolUpdate) => void) | undefined,
   startedAt: number,
 ): WaitForProgressHandle {
   if (onUpdate === undefined) return { stop: () => {}, tick: () => {} };

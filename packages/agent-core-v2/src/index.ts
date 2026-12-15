@@ -710,7 +710,7 @@ export * from '#/features/notify/notifyUserAvailability';
 export * from '#/features/notify/tools/notify-user/notify-user';
 export * from '#/features/tuiDom/flag';
 export * from '#/tool/toolContract';
-export * from '#/agent/toolExecutor/toolHooks';
+export * from '#/agent/toolExecutor/toolResult';
 export * from '#/agent/toolExecutor/toolExecutor';
 export * from '#/agent/toolExecutor/toolExecutorService';
 export * from '#/agent/toolExecutor/toolResultPipeline';

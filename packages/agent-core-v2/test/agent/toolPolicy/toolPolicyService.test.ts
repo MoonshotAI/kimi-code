@@ -24,7 +24,7 @@ import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import type { Environment, EnvironmentCapability } from '#/environment/environment';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
-import type { AgentTool } from '#/tool/toolContract';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 import { createTestAgent, type TestAgentContext } from '../../harness';
 import { stubToolExecutorEvents } from '../toolExecutor/stubs';
@@ -92,9 +92,9 @@ describe('AgentToolPolicyService', () => {
 });
 
 describe('AgentToolPolicyService.isToolSupported', () => {
-  const IAlphaTool = createDecorator<AgentTool>('policyTestAlphaTool');
-  const IBetaTool = createDecorator<AgentTool>('policyTestBetaTool');
-  const IGammaTool = createDecorator<AgentTool>('policyTestGammaTool');
+  const IAlphaTool = createDecorator<NativeAgentTool>('policyTestAlphaTool');
+  const IBetaTool = createDecorator<NativeAgentTool>('policyTestBetaTool');
+  const IGammaTool = createDecorator<NativeAgentTool>('policyTestGammaTool');
 
   let disposables: DisposableStore;
   let flagEnabled: boolean;

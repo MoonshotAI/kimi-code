@@ -15,9 +15,9 @@ import { systemReminderContent, wrapSystemReminder } from '#/features/reminder/s
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { isMcpToolName, type ToolInfo } from '#/tool/toolContract';
-import { toLegacyToolReturn } from '#/tool/executor';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { rejectToolExecution } from '#/agent/toolExecutor/legacyHooks';
+import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -114,14 +114,14 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
         const text = schemaUpdateReloadToolOutput(context.call.name);
         return {
           reject: text,
-          result: toLegacyToolReturn({ output: text, isError: true }, context.call.name),
+          result: failedToolReturn(text),
         };
       },
       starting: (context) => {
         const text = this.describeUnavailableTool(context.call.name);
         return text === undefined
           ? undefined
-          : rejectToolExecution(context, { output: text, isError: true });
+          : rejectToolCall(context, { output: text, isError: true });
       },
     }));
   }

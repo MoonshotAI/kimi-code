@@ -14,11 +14,11 @@ import type {
 } from '#/agent/permissionPolicy/types';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import {
-  rejectToolExecution,
-  type LegacyDecisionContext,
-} from '#/agent/toolExecutor/legacyHooks';
+  IAgentToolExecutorService,
+  type AgentToolDecisionContext,
+} from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 
 import { IAgentPermissionGate, type ToolAuthorizationRule } from './permissionGate';
@@ -53,7 +53,7 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     });
   }
 
-  private async permit(decisionContext: LegacyDecisionContext): Promise<ToolCallRejection | void> {
+  private async permit(decisionContext: AgentToolDecisionContext): Promise<ToolCallRejection | void> {
     for (const rule of this.authorizationRules) {
       const decision = await rule(decisionContext);
       if (decision === undefined) continue;
@@ -75,11 +75,11 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
   }
 
   private applyDecision(
-    decisionContext: LegacyDecisionContext,
+    decisionContext: AgentToolDecisionContext,
     decision: ToolAuthorizationDecision | undefined,
   ): ToolCallRejection | void {
     if (decision === undefined) return undefined;
-    if (decision.kind === 'deny') return rejectToolExecution(decisionContext, decision.result);
+    if (decision.kind === 'deny') return rejectToolCall(decisionContext, decision.result);
     if (decision.executionMetadata !== undefined) {
       (decisionContext.context as { metadata?: unknown }).metadata = decision.executionMetadata;
     }

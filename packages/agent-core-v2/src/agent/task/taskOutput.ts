@@ -14,7 +14,7 @@ import { renderNotificationXml } from './notificationXml';
 import { formatTaskWallTime } from './wallTime';
 import type { AgentTaskInfo } from './types';
 import type { AgentTaskOutputSnapshot, AgentTaskOutputTail } from './task';
-import type { ToolOutput, ToolOutputStore } from '#/tool/executor/types';
+import type { ToolOutput, ToolOutputStore } from '@moonshot-ai/core/tool/types';
 
 const QUESTION_ANSWER_INLINE_BYTES = 16_000;
 

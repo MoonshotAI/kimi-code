@@ -19,9 +19,8 @@ import {
   ISessionMcpHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
-import type { AgentCoreTool, AgentToolContext, AgentToolFields } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
-import { failedToolReturn, type AgentToolPrepared } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolPrepared';
-import type { ToolExecuteContext } from '@moonshot-ai/agent-core-v2/tool/executor/types';
+import type { AgentCoreTool } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
+import { failedToolReturn } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolPrepared';
 import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
@@ -59,6 +58,8 @@ vi.mock('../../../src/main/browser/browser-automation', () => ({
     browser: { available: true, panelVisible: false, activeTabId: null, visibleTabId: null, tabs: [] },
   })),
 }));
+
+type ToolExecuteContext = Parameters<NonNullable<AgentCoreTool['execute']>>[0];
 
 const NAME = 'mcp__desktop_browser__run';
 const PROTOCOL = 'kimi.browser/1.0.0';
@@ -181,7 +182,7 @@ async function resolveRun(agent: Agent, operation = 'browser.get_state') {
   if (preparation.type !== 'execute') throw new Error('browser execution was not resolved');
   return async (turnId = 1) => {
     const fields: Record<string, unknown> = {};
-    const ctx: ToolExecuteContext<unknown, AgentToolContext, AgentToolFields, AgentToolPrepared> = {
+    const ctx: ToolExecuteContext = {
       call: { type: 'function', id: `queued-${++callSequence}`, name: target.name, arguments: JSON.stringify(args) },
       taskId: 'browser-queued',
       args,

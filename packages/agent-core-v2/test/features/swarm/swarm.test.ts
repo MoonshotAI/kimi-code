@@ -39,9 +39,7 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type { ToolCall } from '#human/message';
-import type { ExecutableToolContext } from '#/tool/toolContract';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -64,6 +62,7 @@ import {
   runNativeTool as executeTool,
   runNativeToolUnchecked,
   runPreparedNativeTool,
+  type TestNativeToolContext,
 } from '../../tools/fixtures/execute-tool';
 import {
   registerTestAgentWire,
@@ -72,7 +71,7 @@ import {
   testWireScope,
 } from '../../wire/stubs';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
-import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
+import { stubToolExecutorEvents, type TestToolHookContext, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
@@ -102,7 +101,7 @@ function swarmReminder(
 function context<Input>(
   args: Input,
   toolCallId = 'call_swarm',
-): ExecutableToolContext & { readonly args: Input } {
+): TestNativeToolContext<Input> {
   return { turnId: 0, toolCallId, args, signal };
 }
 
@@ -110,7 +109,7 @@ function toolCall(name: string, id: string): ToolCall {
   return { type: 'function', id, name, arguments: '{}' };
 }
 
-function hookContext(toolCalls: ToolCall[]): ResolvedToolExecutionHookContext {
+function hookContext(toolCalls: ToolCall[]): TestToolHookContext {
   return {
     turnId: 0,
     signal,
@@ -322,7 +321,7 @@ describe('AgentSwarmService', () => {
   afterEach(() => disposables.dispose());
 
   async function fire(
-    ctx: ResolvedToolExecutionHookContext,
+    ctx: TestToolHookContext,
   ): Promise<ToolAuthorizationDecision | undefined> {
     for (const hook of loop.batchStartingHooks) {
       const decision = await hook({

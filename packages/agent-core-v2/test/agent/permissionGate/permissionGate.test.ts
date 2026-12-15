@@ -20,7 +20,6 @@ import {
 } from '#/agent/permissionRules/permissionRules';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ToolCall } from '#human/message';
 
@@ -28,12 +27,12 @@ import { stubPermissionModeService } from '../permissionMode/stubs';
 import { stubPermissionPolicyService } from '../permissionPolicy/stubs';
 import { stubPermissionRulesService } from '../permissionRules/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../toolExecutor/stubs';
+import { stubToolExecutorEvents, type TestToolHookContext, type ToolExecutorEventStubs } from '../toolExecutor/stubs';
 
 function makeContext(
   toolName: string,
   args: Record<string, unknown> = {},
-): ResolvedToolExecutionHookContext {
+): TestToolHookContext {
   const toolCall: ToolCall = {
     type: 'function',
     id: `call-${toolName}`,

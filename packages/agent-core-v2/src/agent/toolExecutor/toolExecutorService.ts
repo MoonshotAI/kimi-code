@@ -10,7 +10,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { isConcurrencySafe, isLegacyExecutableTool, type RegisteredTool } from '#/tool/toolContract';
+import { isConcurrencySafe, type AnyNativeExecutableTool } from '#/tool/toolContract';
 import {
   createToolExecutorHookRegistry,
   type ToolExecutorHookMap,
@@ -18,12 +18,8 @@ import {
 } from '@moonshot-ai/core/hook/tool-executor/registry';
 import type { HookImplementerRegistration } from '@moonshot-ai/core/hook/registry';
 import { createControlledPromise } from '@antfu/utils';
-import {
-  LegacyExecutableToolAdapter,
-  ToolExecutor,
-  type ToolExecutionEvent,
-  type ToolExecutorHook,
-} from '#/tool/executor';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionEvent, ToolExecutorHook } from '@moonshot-ai/core/tool/types';
 
 import {
   IAgentToolExecutorService,
@@ -38,7 +34,7 @@ import {
   type ToolCallDupType,
 } from './toolExecutor';
 import { ToolCallStarted, ToolUpdated, ToolResultEvent } from './toolExecutorEvents';
-import { splitSettledToolContent } from './legacyHooks';
+import { splitSettledToolContent } from './toolResult';
 import {
   isSyntheticToolResult,
   progressToolFields,
@@ -57,11 +53,6 @@ export const toolExecutorDupTypeTurnIdKey = defineState<number | undefined>(
   'toolExecutor.dupTypeTurnId',
   () => undefined as number | undefined,
 );
-
-interface ToolEntry {
-  readonly tool: RegisteredTool;
-  readonly executable: Parameters<AgentToolExecutor['addExecute']>[0];
-}
 
 interface LeaseTicket {
   readonly taskId: string;
@@ -86,7 +77,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
 
   private readonly hookRegistry: ToolExecutorHookRegistry<AgentToolContext, AgentToolPreparation>;
   private hookSeq = 0;
-  private readonly adapters = new Map<string, ToolEntry>();
+  private readonly tools = new Map<string, AnyNativeExecutableTool>();
   private readonly batches = new Map<string, SchedulerBatch>();
   private readonly batchByTask = new Map<string, string>();
   private readonly tickets = new Map<string, LeaseTicket>();
@@ -302,18 +293,17 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     this.toolCallDupTypes.set(toolCallId, dupType);
   }
 
-  private registerTool(tool: RegisteredTool): void {
-    const executable = isLegacyExecutableTool(tool) ? new LegacyExecutableToolAdapter(tool) : tool;
-    this.adapters.set(tool.name, { tool, executable });
-    this.executor.addExecute(executable);
+  private registerTool(tool: AnyNativeExecutableTool): void {
+    this.tools.set(tool.name, tool);
+    this.executor.addExecute(tool);
   }
 
   private registryChanged(change: ToolRegistryChange): void {
-    const current = this.adapters.get(change.tool.name);
+    const current = this.tools.get(change.tool.name);
     if (change.type === 'unregistered') {
-      if (current?.tool !== change.tool) return;
-      this.executor.removeExecute(current.executable);
-      this.adapters.delete(change.tool.name);
+      if (current !== change.tool) return;
+      this.executor.removeExecute(current);
+      this.tools.delete(change.tool.name);
       return;
     }
     this.registerTool(change.tool);

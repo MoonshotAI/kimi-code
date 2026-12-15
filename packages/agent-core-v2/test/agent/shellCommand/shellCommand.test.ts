@@ -22,6 +22,7 @@ import {
   useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 
 const textOf = (message: ContextMessage): string =>
   message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
@@ -205,22 +206,16 @@ describe('AgentShellCommandService', () => {
   });
 
   it('carries the foreground task id on shell events for mid-attach consumers', async () => {
-    const fakeBash = {
+    const fakeBash = stubNativeTool({
       name: 'Bash',
       description: 'run',
       parameters: { type: 'object', properties: {} },
-      resolveExecution: async () => ({
-        isError: false as const,
-        description: 'run',
-        approvalRule: 'Bash',
-        execute: async (ctx: {
-          onUpdate?: (update: { kind: string; text: string }) => void;
-        }) => {
-          ctx.onUpdate?.({ kind: 'stdout', text: 'hi' });
-          return { isError: false, output: 'hi' };
-        },
-      }),
-    };
+      prepared: { description: 'run', approvalRule: 'Bash' },
+      execute: (ctx) => {
+        ctx.write('hi');
+        return { isError: false, output: 'hi' };
+      },
+    });
     const registry = {
       _serviceBrand: undefined,
       register: () => ({ dispose: () => {} }),
