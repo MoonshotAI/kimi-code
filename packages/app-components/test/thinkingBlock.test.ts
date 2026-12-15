@@ -89,10 +89,10 @@ describe('ThinkingBlock live elapsed clock', () => {
     expect(elapsedText(host)).toBeNull();
 
     await vi.advanceTimersByTimeAsync(1100);
-    expect(elapsedText(host)).toBe('1s');
+    expect(elapsedText(host)).toBe('1 秒');
 
     await vi.advanceTimersByTimeAsync(1000);
-    expect(elapsedText(host)).toBe('2s');
+    expect(elapsedText(host)).toBe('2 秒');
   });
 
   it('keeps counting across remounts and adjacent streaming merges without resetting', async () => {
@@ -101,7 +101,7 @@ describe('ThinkingBlock live elapsed clock', () => {
     const initial = mountThinking(first);
 
     await vi.advanceTimersByTimeAsync(2500);
-    expect(elapsedText(initial.host)).toBe('2s');
+    expect(elapsedText(initial.host)).toBe('2 秒');
     initial.unmount();
 
     const merged = thinkingBlockOf([
@@ -112,9 +112,9 @@ describe('ThinkingBlock live elapsed clock', () => {
     ], projector);
     const remounted = mountThinking(merged);
 
-    expect(elapsedText(remounted.host)).toBe('2s');
+    expect(elapsedText(remounted.host)).toBe('2 秒');
     await vi.advanceTimersByTimeAsync(1000);
-    expect(elapsedText(remounted.host)).toBe('3s');
+    expect(elapsedText(remounted.host)).toBe('3 秒');
   });
 
   it('switches to the engine durationMs once streaming ends', async () => {
@@ -129,7 +129,7 @@ describe('ThinkingBlock live elapsed clock', () => {
     }), { locale: 'zh' });
 
     await vi.advanceTimersByTimeAsync(4200);
-    expect(elapsedText(host)).toBe('4s');
+    expect(elapsedText(host)).toBe('4 秒');
 
     state.value = thinkingBlockOf([
       {
@@ -139,7 +139,7 @@ describe('ThinkingBlock live elapsed clock', () => {
       },
     ], projector);
     await vi.advanceTimersByTimeAsync(0);
-    expect(elapsedText(host)).toBe('· 3s');
+    expect(elapsedText(host)).toBe('· 3 秒');
   });
 
   it('restarts from zero when a retry replaces the live reasoning item with the same id', async () => {
@@ -154,7 +154,7 @@ describe('ThinkingBlock live elapsed clock', () => {
     }), { locale: 'zh' });
 
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(elapsedText(host)).toBe('20s');
+    expect(elapsedText(host)).toBe('20 秒');
 
     state.value = thinkingBlockOf([
       liveTurn([reasoning('s1:0', 'Retried attempt', 'running', { started_at: '2026-01-01T00:00:15.000Z' })]),
@@ -163,6 +163,6 @@ describe('ThinkingBlock live elapsed clock', () => {
     expect(elapsedText(host)).toBeNull();
 
     await vi.advanceTimersByTimeAsync(1100);
-    expect(elapsedText(host)).toBe('1s');
+    expect(elapsedText(host)).toBe('1 秒');
   });
 });

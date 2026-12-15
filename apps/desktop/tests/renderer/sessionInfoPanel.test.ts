@@ -1081,11 +1081,11 @@ describe('ActivityNotice compaction timer', () => {
       const startedAt = Date.now() - 12_000;
       mount(ActivityNotice, { startedAt });
       await nextTick();
-      expect(host!.querySelector('.activity-notice')?.textContent).toBe('12秒');
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('12 秒');
 
       await vi.advanceTimersByTimeAsync(1000);
       await nextTick();
-      expect(host!.querySelector('.activity-notice')?.textContent).toBe('13秒');
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('13 秒');
     } finally {
       vi.useRealTimers();
     }
