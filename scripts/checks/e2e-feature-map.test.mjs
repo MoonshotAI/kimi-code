@@ -107,6 +107,11 @@ function validMap() {
         ],
       },
     ],
+    stages: [{ id: 'chat', name: '对话' }],
+    capabilities: [
+      { id: 'switch-model', name: '切换模型', stage: 'chat', features: ['T01'] },
+      { id: 'first-reply', name: '拿到第一条回复', stage: 'chat', features: ['T02'] },
+    ],
   };
 }
 
@@ -234,8 +239,10 @@ await test('rejects fields the map does not define and a flag that is not regist
 await test('accepts lowerLayer only on a feature that names its lower-layer tests, is not blocked and no scenario covers', () => {
   const map = validMap();
   map.features.push(feature('T03', { tests: ['apps/kimi-code/test/model.test.ts'], lowerLayer: '外部客户端才调这个路由，由协议层测试守' }));
+  map.capabilities[0].features.push('T03');
   assert.deepEqual(problemsOf(map), []);
   map.features.push(feature('T04', { lowerLayer: '低层就够' }), feature('T05', { tests: ['apps/kimi-code/test/model.test.ts'], blocked: '要系统辅助技术', lowerLayer: '低层就够' }), feature('T06', { lowerLayer: ' ' }));
+  map.capabilities[0].features.push('T04', 'T05', 'T06');
   map.features[0].feature.lowerLayer = '低层就够';
   assert.deepEqual(problemsOf(map), [
     'T01: has lowerLayer, but a scenario in tests/e2e/feature-map/scenarios.json covers it; drop lowerLayer',
@@ -249,9 +256,62 @@ await test('accepts lowerLayer only on a feature that names its lower-layer test
 await test('reports a feature file that is not JSON instead of skipping it', () => {
   const texts = { 'tests/e2e/feature-map/features/tui.json': '{"features": [', 'tests/e2e/feature-map/scenarios.json': '{"scenarios": []}' };
   const { problems } = readMap(['tests/e2e/feature-map/features/tui.json'], (file) => texts[file]);
-  assert.equal(problems.length, 2);
+  assert.equal(problems.length, 3);
   assert.match(problems[0], /^tests\/e2e\/feature-map\/features\/tui\.json is not valid JSON: /);
   assert.equal(problems[1], 'tests/e2e/feature-map/journeys.json is missing');
+  assert.equal(problems[2], 'tests/e2e/feature-map/capabilities.json is missing');
+});
+
+await test('reads the stages and capabilities lists and names the one a capability file is missing', () => {
+  const texts = {
+    'tests/e2e/feature-map/scenarios.json': '{"scenarios": []}',
+    'tests/e2e/feature-map/journeys.json': '{"journeys": []}',
+    'tests/e2e/feature-map/capabilities.json': '{"stages": [{"id": "chat", "name": "对话"}]}',
+  };
+  const map = readMap([], (file) => texts[file]);
+  assert.deepEqual(map.problems, ['tests/e2e/feature-map/capabilities.json must be an object with a "capabilities" list']);
+  assert.deepEqual([map.stages, map.capabilities], [[], []]);
+  texts['tests/e2e/feature-map/capabilities.json'] = '{"stages": [{"id": "chat", "name": "对话"}], "capabilities": [{"id": "send", "name": "发消息", "stage": "chat", "features": ["T01"]}]}';
+  const complete = readMap([], (file) => texts[file]);
+  assert.deepEqual(complete.problems, []);
+  assert.deepEqual(complete.stages, [{ id: 'chat', name: '对话' }]);
+  assert.deepEqual(complete.capabilities.map((capability) => capability.id), ['send']);
+});
+
+await test('puts every feature users reach outside an experimental flag in exactly one capability', () => {
+  const map = validMap();
+  map.features.push(feature('K01', { surfaces: ['kap'] }), feature('T03', { surfaces: ['desktop', 'kap'] }));
+  map.capabilities[0].features = ['T01', 'T02', 'X01', 'K01', 'T09', 'T01'];
+  const file = 'tests/e2e/feature-map/capabilities.json';
+  assert.deepEqual(problemsOf(map), [
+    `${file}: switch-model: features lists the same value twice`,
+    `${file}: switch-model: feature X01 is behind the experimental flag tower; add it once the flag is removed`,
+    `${file}: switch-model: feature K01 is only reachable over KAP; capabilities group what users do in tui, desktop, web, acp, cli`,
+    `${file}: switch-model: feature T09 is not in tests/e2e/feature-map/features`,
+    `${file}: first-reply: feature T02 is already in switch-model; a feature belongs to one capability`,
+    `T03 (功能 T03) is in no capability: add its id to the capability in ${file} that it belongs to, or add a capability for it`,
+  ]);
+});
+
+await test('checks capability and stage ids, names, fields and stage references', () => {
+  const map = validMap();
+  map.stages.push({ id: 'chat', name: '重复' }, { id: 'Later', name: ' ' }, { id: 'unused', name: '没人用', note: '多余' });
+  map.capabilities.push({ id: 'switch-model', name: '', stage: 'nowhere', features: [] }, { id: 'send_message', name: '发消息', stage: 'chat', features: 'T02', owner: 'someone' });
+  const file = 'tests/e2e/feature-map/capabilities.json';
+  assert.deepEqual(problemsOf(map), [
+    `${file}: stage chat is listed more than once`,
+    `${file}: stage Later: id must be lowercase words joined by hyphens, like first-run`,
+    `${file}: stage Later: name must say what part of using the product the stage covers`,
+    `${file}: stage unused: unknown field note (allowed: id, name)`,
+    `${file}: capability switch-model is listed more than once`,
+    `${file}: switch-model: name must say what the user can do`,
+    `${file}: switch-model: stage nowhere is not one of the stages in ${file}`,
+    `${file}: switch-model: features must list the ids of the features that make up this capability`,
+    `${file}: send_message: unknown field owner (allowed: id, name, stage, features)`,
+    `${file}: send_message: id must be lowercase words joined by hyphens, like switch-model`,
+    `${file}: send_message: features must list the ids of the features that make up this capability`,
+    `${file}: stage unused has no capability`,
+  ]);
 });
 
 await test('reads each Playwright project and the surface it runs on from the config', () => {
@@ -310,6 +370,12 @@ await test('lays out feature and scenario files one entry per line in field orde
   assert.equal(mapLayout('tests/e2e/feature-map/scenarios.json', { scenarios: [] }), '{\n  "scenarios": []\n}\n');
   const journeys = { journeys: [{ id: 'J1', golden: ['conversation/first-reply.spec.ts'] }] };
   assert.equal(mapLayout('tests/e2e/feature-map/journeys.json', journeys), `${JSON.stringify(journeys, null, 2)}\n`);
+  const capabilities = { capabilities: [{ features: ['T01'], stage: 'chat', name: '切换模型', id: 'switch-model' }], stages: [{ name: '对话', id: 'chat' }] };
+  assert.equal(
+    mapLayout('tests/e2e/feature-map/capabilities.json', capabilities),
+    '{\n  "stages": [\n    {"id": "chat", "name": "对话"}\n  ],\n  "capabilities": [\n    {"id": "switch-model", "name": "切换模型", "stage": "chat", "features": ["T01"]}\n  ]\n}\n',
+  );
+  assert.equal(mapLayout('tests/e2e/feature-map/capabilities.json', { stages: [], capabilities: [] }), '{\n  "stages": [],\n  "capabilities": []\n}\n');
 });
 
 await test('names a map file that is not in its layout and accepts one that is', () => {
