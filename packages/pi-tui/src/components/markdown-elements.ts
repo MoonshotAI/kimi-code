@@ -141,6 +141,40 @@ export class WidthSwitch extends Box {
 	}
 }
 
+/** Narrowest quote that keeps its bar: the bar, the space after it and one column of text. */
+const BARRED_QUOTE_WIDTH = 3;
+
+/**
+ * A quote: a bar beside its blocks. Where the bar and the space after it would leave no column for the text, the quote
+ * leaves them out and its blocks take the whole width, as the rendered quote does.
+ */
+export class MarkdownQuote extends Box {
+	override readonly [hooksSymbol]: BoxHooks = {
+		naturalHeight: (width) => naturalHeight(this.content, quoteContentWidth(width)),
+		intrinsicWidth: (width) => {
+			const inner = quoteContentWidth(width);
+			return width - inner + intrinsicWidth(this.content, inner);
+		},
+		beforeLayout: (rect) => {
+			const barred = rect.width >= BARRED_QUOTE_WIDTH;
+			const { style } = this[layoutSymbol];
+			style.borderLeftStyle = barred ? "solid" : "none";
+			style.paddingLeft = barred ? 1 : 0;
+		},
+	};
+	private readonly content = new Box();
+
+	constructor(blocks: readonly Element[]) {
+		super();
+		this.content.append(...blocks);
+		this.append(this.content);
+	}
+}
+
+function quoteContentWidth(width: number): number {
+	return width >= BARRED_QUOTE_WIDTH ? width - 2 : width;
+}
+
 function bar(text: string, lineStyle: (line: string) => string): AnsiRule {
 	const rule = new AnsiRule(() => lineStyle(text));
 	rule.style.width = visibleWidth(text);

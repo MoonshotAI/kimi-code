@@ -13,6 +13,7 @@ import {
 	CodeBlockElement,
 	inlineNodesOf,
 	linesElement,
+	MarkdownQuote,
 	MarkdownTable,
 	setChildren,
 	updateLinesElement,
@@ -891,10 +892,6 @@ export class Markdown implements DomComponent {
 			styleContext: { applyText: (text: string) => text, stylePrefix: quote.prefix },
 			lineStyle: (line) => context.lineStyle(quote.apply(line)),
 		};
-		const box = new Box();
-		box.style.borderLeftStyle = "solid";
-		box.style.borderLeftColor = charStyleFromAnsi(this.theme.quoteBorder).color;
-		box.style.paddingLeft = 1;
 		const tokens = token.tokens ?? [];
 		const children: Element[] = [];
 		for (const [index, child] of tokens.entries()) {
@@ -903,7 +900,10 @@ export class Markdown implements DomComponent {
 		}
 		// Like the rendered quote, end at the last row of text, without blank rows or empty quotes after it.
 		while (children.length > 0 && isEmptyBox(children.at(-1)!)) children.pop();
-		box.append(...children);
+		// An empty quote stays an empty box, so a quote around it leaves it out.
+		if (children.length === 0) return new Box();
+		const box = new MarkdownQuote(children);
+		box.style.borderLeftColor = charStyleFromAnsi(this.theme.quoteBorder).color;
 		return box;
 	}
 

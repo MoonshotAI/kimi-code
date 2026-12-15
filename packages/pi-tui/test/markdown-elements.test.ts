@@ -487,15 +487,23 @@ describe("Markdown elements", () => {
 		}
 	});
 
-	it("keeps the border of a quote the rendered lines drop, when the list around it leaves it no room", () => {
+	it("leaves out the border of a quote that leaves its text no room, as the rendered lines do", () => {
 		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
-		// render() leaves the border out below three columns of its own width and shows the text in them instead.
-		const markdown = new Markdown("- - - - - - > quoted", 0, 0, defaultMarkdownTheme);
-		const rendered = markdown.render(24).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
-		assert.deepStrictEqual(rendered.slice(0, 2), ["                    - qu", "                      ot"]);
-		const painted = paintElements(markdown, 24, 12);
-		const rows = Array.from({ length: 2 }, (_, y) => painted.rowText(y).trimEnd());
-		assert.deepStrictEqual(rows, ["                    - │", "                      │"]);
+		for (const [text, width] of [
+			["- - - - - - > quoted", 24],
+			[`${">".repeat(60)}x`, 80],
+		] as const) {
+			const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
+			const rendered = markdown.render(width).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+			const painted = paintElements(markdown, width, rendered.length);
+			const rows = Array.from({ length: rendered.length }, (_, y) => painted.rowText(y).trimEnd());
+			assert.deepStrictEqual(rows, rendered, text);
+		}
+		const narrow = paintElements(new Markdown("- - - - - - > quoted", 0, 0, defaultMarkdownTheme), 24, 2);
+		assert.deepStrictEqual(
+			[narrow.rowText(0).trimEnd(), narrow.rowText(1).trimEnd()],
+			["                    - qu", "                      ot"],
+		);
 	});
 
 	it("draws the images of a mounted document where the rendered lines put them", async () => {
