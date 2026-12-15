@@ -47,6 +47,7 @@ import { AgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifie
 import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
 import { event2FromRecord } from '#/app/event/event2';
 import type { FoldContext } from '#/state/state';
+import type { ContextMessage } from '#/agent/contextMemory/types';
 import {
   ChangeNotifierSnapshotEvent,
   changeNotifierSnapshotKey,
@@ -84,6 +85,7 @@ interface Harness {
   readonly reminders: CapturedReminder[];
   beginStep(options?: { readonly isNewTurn?: boolean }): Promise<void>;
   clearInjected(): void;
+  compactHistory(keepLastInjections?: number): void;
   runAfterRestore(): Promise<void>;
   readonly eventBus: EventBusService;
   readonly instructionsChange: Emitter<readonly WatchChange[]>;
@@ -96,6 +98,7 @@ interface Harness {
   };
   readonly beforeSnapshotDispatch: { handler?: () => Promise<void> };
   readonly skillListing: { value: string };
+  readonly skillDefs: { value: readonly SkillDefinition[] | undefined };
   readonly profileNames: { value: readonly string[] };
   readonly profileMeta: {
     value: Readonly<
@@ -153,7 +156,7 @@ function createHarness(options: {
 }): Harness {
   const reminders: CapturedReminder[] = [];
   const reminderProviders = new Map<string, ContextInjectionProvider>();
-  const injected: Array<{ readonly variant: string; readonly disclosure?: unknown }> = [];
+  const injected: ContextMessage[] = [];
   const eventBus = disposables.add(new EventBusService());
   const instructionsChange = disposables.add(new Emitter<readonly WatchChange[]>());
   const skillCatalogChange = disposables.add(new Emitter<string>());
@@ -165,6 +168,7 @@ function createHarness(options: {
   };
   const beforeSnapshotDispatch: { handler?: () => Promise<void> } = {};
   const skillListing = { value: '' };
+  const skillDefs = { value: undefined as readonly SkillDefinition[] | undefined };
   const profileNames = { value: ['default'] as readonly string[] };
   const profileMeta = {
     value: {} as Readonly<
@@ -199,6 +203,7 @@ function createHarness(options: {
       } satisfies IAgentScopeContext);
       reg.defineInstance(IAgentLoopService, {
         data: () => options.profile,
+        history: () => injected,
       } as unknown as IAgentLoopService);
       reg.defineInstance(ISessionInstructionsProvider, {
         _serviceBrand: undefined,
@@ -217,7 +222,7 @@ function createHarness(options: {
         list: async () => [],
         catalog: {
           getModelSkillListing: () => skillListing.value,
-          listInvocableSkills: () => skillsFromListing(skillListing.value),
+          listInvocableSkills: () => skillDefs.value ?? skillsFromListing(skillListing.value),
         } as unknown as SkillCatalog,
       } satisfies ISessionSkillCatalog);
       reg.defineInstance(ISessionAgentProfileCatalog, {
@@ -364,14 +369,17 @@ function createHarness(options: {
     },
     beginStep: async ({ isNewTurn = true } = {}) => {
       for (const [variant, provider] of reminderProviders) {
-        const injectedPositions = injected.flatMap((entry, index) => entry.variant === variant ? [index] : []);
+        const injectedPositions = injected.flatMap((entry, index) =>
+          entry.origin?.kind === 'injection' && entry.origin.variant === variant ? [index] : [],
+        );
         const lastInjectedAt = injectedPositions.at(-1) ?? null;
         const lastInjection = lastInjectedAt === null ? undefined : injected[lastInjectedAt];
+        const lastDisclosure = lastInjection?.origin?.kind === 'injection' ? lastInjection.origin.disclosure : undefined;
         const result = await provider({
           injectedPositions,
           lastInjectedAt,
-          lastInjection: undefined,
-          lastDisclosure: lastInjection?.disclosure,
+          lastInjection,
+          lastDisclosure,
           isNewTurn,
         });
         if (result === undefined) continue;
@@ -381,11 +389,22 @@ function createHarness(options: {
         const content = typeof resolved.content === 'string' ? resolved.content : '';
         if (content.trim().length === 0) continue;
         reminders.push({ content, variant });
-        injected.push({ variant, disclosure: resolved.disclosure });
+        injected.push({
+          role: 'user',
+          content: [{ type: 'text', text: content }],
+          toolCalls: [],
+          origin: { kind: 'injection', variant, disclosure: resolved.disclosure },
+        } as unknown as ContextMessage);
       }
     },
     clearInjected: () => {
       injected.length = 0;
+    },
+    compactHistory: (keepLastInjections = 0) => {
+      const kept = keepLastInjections > 0 ? injected.slice(injected.length - keepLastInjections) : [];
+      injected.length = 0;
+      injected.push({ role: 'user', content: [], toolCalls: [], origin: { kind: 'compaction_summary' } } as unknown as ContextMessage);
+      injected.push(...kept);
     },
     instructionsChange,
     skillCatalogChange,
@@ -394,6 +413,7 @@ function createHarness(options: {
     workspaceDirs,
     beforeSnapshotDispatch,
     skillListing,
+    skillDefs,
     profileNames,
     profileMeta,
     sessionDisabledTools,
@@ -961,12 +981,36 @@ describe('skills_change reminder', () => {
     await h.beginStep();
     expect(h.reminders).toHaveLength(1);
 
-    h.clearInjected();
+    h.compactHistory();
     foldChangeNotifierContextReset(h, new ContextApplyCompaction({ agentId: 'main', summary: 's', compactedCount: 1 }));
     await h.beginStep();
     expect(h.reminders).toHaveLength(2);
     expect(h.reminders[1]?.variant).toBe('skills_change');
     expect(h.reminders[1]?.content).toContain('skill-b');
+  });
+
+  it('re-sends the full listing when compaction keeps a delta but drops the full baseline', async () => {
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = LISTING_AB;
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
+
+    h.skillListing.value = `${LISTING_AB}\n- skill-c: does C`;
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(2);
+    expect(h.reminders[1]?.content).toContain('Added:\n- skill-c: does C');
+
+    h.compactHistory(1);
+    foldChangeNotifierContextReset(h, new ContextApplyCompaction({ agentId: 'main', summary: 's', compactedCount: 1 }));
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(3);
+    expect(h.reminders[2]?.content).toContain('The skill catalog changed since your system prompt was rendered');
+    expect(h.reminders[2]?.content).toContain('- skill-b: does B');
   });
 
   it('stays silent after compaction when the listing matches the system prompt again', async () => {
@@ -984,7 +1028,7 @@ describe('skills_change reminder', () => {
     await h.beginStep();
     expect(h.reminders).toHaveLength(2);
 
-    h.clearInjected();
+    h.compactHistory();
     foldChangeNotifierContextReset(h, new ContextApplyCompaction({ agentId: 'main', summary: 's', compactedCount: 1 }));
     await h.beginStep();
     expect(h.reminders).toHaveLength(2);
@@ -1056,6 +1100,35 @@ describe('skills_change reminder', () => {
       'The following skills were removed; no skills are currently available:',
     );
     expect(h.reminders[2]?.content).not.toContain('All other skills remain unchanged.');
+  });
+
+  it('tracks same-name skills across workspaces as separate variants', async () => {
+    const variant = (workspaceDir: string, description: string): SkillDefinition => ({
+      name: 'deploy',
+      description,
+      path: `${workspaceDir}/.agents/skills/deploy/SKILL.md`,
+      dir: `${workspaceDir}/.agents/skills/deploy`,
+      content: '',
+      metadata: {},
+      source: 'project',
+      workspaceDir,
+    });
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = `${LISTING_AB}\n### Skill roots\n- \`/work/a/.agents/skills\``;
+    h.skillDefs.value = [variant('/work/a', 'deploy a'), variant('/work/b', 'deploy b')];
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
+
+    h.skillListing.value = `${LISTING_AB}\n### Skill roots\n- \`/work/b/.agents/skills\``;
+    h.skillDefs.value = [variant('/work/b', 'deploy b')];
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(2);
+    expect(h.reminders[1]?.content).toContain('Removed:\n- deploy\n  Workspace: /work/a');
   });
 
   it('stays silent when only skill roots change after a reminder snapshot exists', async () => {

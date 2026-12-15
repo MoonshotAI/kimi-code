@@ -28,7 +28,9 @@ import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { formatModelSkill } from '#/features/skill/catalog/registry';
-import type { SkillCatalog } from '#/features/skill/catalog/types';
+import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -74,10 +76,17 @@ interface AgentsMdChanges {
   readonly added: readonly string[];
 }
 
+interface SkillsChangeSnapshotEntry {
+  readonly name: string;
+  readonly workspaceDir?: string;
+  readonly hash: string;
+}
+
 interface SkillsChangeDisclosure {
   readonly kind: 'skills_change';
+  readonly scope?: 'full' | 'delta';
   readonly hash: string;
-  readonly skills?: Readonly<Record<string, string>>;
+  readonly skills?: Readonly<Record<string, SkillsChangeSnapshotEntry>>;
 }
 
 interface ProjectPrimaryChange {
@@ -261,20 +270,32 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       const catalog = this.skillCatalog.catalog;
       const listing = catalog.getModelSkillListing();
       const hash = hashText(listing);
+      const hasFullBaseline = hasFullSkillsBaseline(this.profile.history());
       const previous =
         context.lastDisclosure?.kind === SKILLS_CHANGE_VARIANT ? context.lastDisclosure : undefined;
       const baselineHash = previous?.hash ?? this.snapshot.skillsHash;
-      if (baselineHash === hash) return undefined;
+      if (hasFullBaseline && baselineHash === hash) return undefined;
       const skills = modelSkillEntries(catalog);
-      const disclosure: SkillsChangeDisclosure = { kind: SKILLS_CHANGE_VARIANT, hash, skills: modelSkillHashes(skills) };
-      if (previous?.skills !== undefined) {
+      const snapshot = modelSkillSnapshot(skills);
+      if (hasFullBaseline && previous?.skills !== undefined) {
         const delta = skillsChangeDeltaText(previous.skills, skills);
-        return delta === undefined ? undefined : { content: delta, disclosure };
+        if (delta === undefined) return undefined;
+        return {
+          content: delta,
+          disclosure: { kind: SKILLS_CHANGE_VARIANT, scope: 'delta', hash, skills: snapshot },
+        };
       }
-      if (baselineHash === undefined && promptCoversSkillListing(profileData.systemPrompt, listing)) {
+      if (
+        previous === undefined &&
+        (baselineHash === hash ||
+          (baselineHash === undefined && promptCoversSkillListing(profileData.systemPrompt, listing)))
+      ) {
         return undefined;
       }
-      return { content: skillsChangeText(listing), disclosure };
+      return {
+        content: skillsChangeText(listing),
+        disclosure: { kind: SKILLS_CHANGE_VARIANT, scope: 'full', hash, skills: snapshot },
+      };
     } catch (error) {
       context.signal?.throwIfAborted();
       this.log.warn('skill change notification failed', { error });
@@ -606,44 +627,85 @@ function promptCoversSkillListing(systemPrompt: string, listing: string): boolea
   return systemPrompt.includes(`${listing}\n\n`) || systemPrompt.endsWith(listing);
 }
 
-function modelSkillEntries(catalog: SkillCatalog): Record<string, string> {
-  const entries: Record<string, string> = {};
+function hasFullSkillsBaseline(history: readonly ContextMessage[]): boolean {
+  let summaryIndex = -1;
+  let fullIndex = -1;
+  history.forEach((message, index) => {
+    if (isCompactionSummaryMessage(message)) summaryIndex = index;
+    if (
+      message.origin?.kind === 'injection' &&
+      message.origin.variant === SKILLS_CHANGE_VARIANT &&
+      (message.origin.disclosure as SkillsChangeDisclosure | undefined)?.scope === 'full'
+    ) {
+      fullIndex = index;
+    }
+  });
+  return summaryIndex < 0 || fullIndex > summaryIndex;
+}
+
+function modelSkillEntries(
+  catalog: SkillCatalog,
+): Map<string, { readonly skill: SkillDefinition; readonly block: string }> {
+  const entries = new Map<string, { readonly skill: SkillDefinition; readonly block: string }>();
   for (const skill of catalog.listInvocableSkills()) {
     if (skill.metadata.isSubSkill === true) continue;
-    entries[skill.name] = formatModelSkill(skill).join('\n');
+    entries.set(skill.path, { skill, block: formatModelSkill(skill).join('\n') });
   }
   return entries;
 }
 
-function modelSkillHashes(skills: Readonly<Record<string, string>>): Record<string, string> {
-  return Object.fromEntries(Object.entries(skills).map(([name, block]) => [name, hashText(block)]));
+function modelSkillSnapshot(
+  entries: ReadonlyMap<string, { readonly skill: SkillDefinition; readonly block: string }>,
+): Record<string, SkillsChangeSnapshotEntry> {
+  return Object.fromEntries(
+    [...entries].map(([path, { skill, block }]) => [
+      path,
+      {
+        name: skill.name,
+        ...(skill.workspaceDir === undefined ? {} : { workspaceDir: skill.workspaceDir }),
+        hash: hashText(block),
+      },
+    ]),
+  );
 }
 
 function skillsChangeDeltaText(
-  previous: Readonly<Record<string, string>>,
-  current: Readonly<Record<string, string>>,
+  previous: Readonly<Record<string, SkillsChangeSnapshotEntry>>,
+  current: ReadonlyMap<string, { readonly skill: SkillDefinition; readonly block: string }>,
 ): string | undefined {
   const added: string[] = [];
   const updated: string[] = [];
   const removed: string[] = [];
-  for (const [name, block] of Object.entries(current)) {
-    const beforeHash = previous[name];
-    if (beforeHash === undefined) added.push(block);
-    else if (beforeHash !== hashText(block)) updated.push(block);
+  for (const [path, { skill, block }] of current) {
+    const before = previous[path];
+    if (before === undefined) {
+      added.push(block);
+    } else if (before.name !== skill.name) {
+      removed.push(formatRemovedSkill(before));
+      added.push(block);
+    } else if (before.hash !== hashText(block)) {
+      updated.push(block);
+    }
   }
-  for (const name of Object.keys(previous)) {
-    if (!Object.hasOwn(current, name)) removed.push(name);
+  for (const [path, before] of Object.entries(previous)) {
+    if (!current.has(path)) removed.push(formatRemovedSkill(before));
   }
   if (added.length + updated.length + removed.length === 0) return undefined;
   const sections = [
-    Object.keys(current).length === 0
+    current.size === 0
       ? 'The following skills were removed; no skills are currently available:'
       : 'The following skills were added, updated, or removed (all other skills remain unchanged):',
   ];
   if (added.length > 0) sections.push(`Added:\n${added.join('\n')}`);
   if (updated.length > 0) sections.push(`Updated:\n${updated.join('\n')}`);
-  if (removed.length > 0) sections.push(`Removed:\n${removed.map((name) => `- ${name}`).join('\n')}`);
+  if (removed.length > 0) sections.push(`Removed:\n${removed.join('\n')}`);
   return sections.join('\n\n');
+}
+
+function formatRemovedSkill(entry: SkillsChangeSnapshotEntry): string {
+  return entry.workspaceDir === undefined
+    ? `- ${entry.name}`
+    : `- ${entry.name}\n  Workspace: ${entry.workspaceDir}`;
 }
 
 function addedProfileLabel(profile: {
