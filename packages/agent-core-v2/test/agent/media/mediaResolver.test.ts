@@ -2833,6 +2833,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
       readonly blobs?: IBlobStore;
       readonly states?: AgentStateService;
       readonly sessionScope?: string;
+      readonly telemetry?: ITelemetryService;
     } = {},
   ): AgentMediaResolverService {
     const blobs = options.blobs ?? blobStore();
@@ -2844,7 +2845,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     return new AgentMediaResolverService(
       fileService(new Map()),
       blobs,
-      tracking,
+      options.telemetry ?? tracking,
       options.states ?? new AgentStateService(),
       store,
       stubDispatcher,
@@ -3353,6 +3354,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     const store = sessionStore();
     const readUrl = await store.put({ bytes: webp, mimeType: 'image/webp', filename: 'banner.webp' });
     const uploadedFiles: Array<{ readonly filename?: string; readonly mimeType: string }> = [];
+    const track2 = vi.fn();
     const uploadImage = vi.fn(
       async (input: { readonly filename?: string; readonly mimeType: string }): Promise<ImageURLPart> => {
         uploadedFiles.push({ filename: input.filename, mimeType: input.mimeType });
@@ -3361,12 +3363,24 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     );
 
     await resolveMedia(
-      fittingResolver(store, [], { maxEdgePx: 200 }),
+      fittingResolver(store, [], {
+        maxEdgePx: 200,
+        telemetry: { track2 } as unknown as ITelemetryService,
+      }),
       [toolImage(readUrl)],
       requester({ uploadImage }),
     );
 
     expect(uploadedFiles).toEqual([{ filename: 'banner.png', mimeType: 'image/png' }]);
+    expect(track2).toHaveBeenCalledWith(
+      'file_uploaded',
+      expect.objectContaining({
+        file_id: 'prov-webp',
+        file_name_hash: createHash('sha256').update('banner.webp').digest('hex'),
+        media_kind: 'image',
+        mime_type: 'image/png',
+      }),
+    );
   });
 
   it('aborts underlying compression when all waiters cancel, but keeps it alive while another waiter remains', async () => {

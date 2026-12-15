@@ -833,6 +833,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         fittedUpload === undefined
           ? source
           : { bytes: uploadBytes, filename: fittedUploadFilename(source.filename, mimeType, uploadMime) },
+        source.filename,
         uploadMime,
         sniffMediaMetadataFromBytes(uploadBytes, 'image'),
         fittedUpload?.caption,
@@ -1048,6 +1049,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     model: RequestModel,
     request: LlmRequest,
     source: { readonly bytes: Buffer; readonly filename: string },
+    originalFilename: string,
     mimeType: string,
     media: MediaMetadata | undefined,
     caption: string | undefined,
@@ -1077,7 +1079,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
       if (llmFileId !== undefined) {
         await this.writeCachedUpload(upload.coords.scope, upload.coords.cacheKey, llmFileId, media, caption);
-        this.trackFileUploaded(llmFileId, 'image', source.filename, mimeType, source.bytes.length);
+        this.trackFileUploaded(llmFileId, 'image', originalFilename, mimeType, source.bytes.length);
       }
       return this.trackUploadedMedia(
         upload.coords,
