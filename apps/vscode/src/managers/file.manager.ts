@@ -9,7 +9,11 @@ import {
   relativeWorkspacePath,
 } from "../utils/workspace-path";
 
-export type BroadcastFn = (event: string, data: unknown, webviewId?: string) => void;
+export type BroadcastFn = (
+  event: string,
+  data: unknown,
+  webviewId?: string,
+) => void;
 
 const IGNORE_DIRS = new Set([
   "node_modules",
@@ -52,6 +56,7 @@ interface ViewState {
 export class FileManager {
   private viewStates = new Map<string, ViewState>();
   private disposables: vscode.Disposable[] = [];
+  private refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(
     private readonly baselineManager: BaselineManager,
@@ -60,9 +65,9 @@ export class FileManager {
     const watcher = vscode.workspace.createFileSystemWatcher("**/*");
 
     const refresh = (uri: vscode.Uri) => {
-      void this.onFileChange(uri).catch((error) => {
-        console.error("[kimi-vscode] Unable to refresh file changes", error);
-      });
+      void this.onFileChange(uri).catch((error) =>
+        this.reportRefreshError(error),
+      );
     };
     watcher.onDidChange(refresh);
     watcher.onDidCreate(refresh);
@@ -85,6 +90,7 @@ export class FileManager {
   }
 
   clearSession(webviewId: string): void {
+    this.cancelScheduledRefresh(webviewId);
     const state = this.getViewState(webviewId);
     state.session = null;
     state.trackedFiles.clear();
@@ -110,7 +116,34 @@ export class FileManager {
     this.getViewState(webviewId).trackedFiles.clear();
   }
 
+  scheduleRefreshChanges(webviewId: string, delayMs = 100): void {
+    const existing = this.refreshTimers.get(webviewId);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+    }
+    this.refreshTimers.set(
+      webviewId,
+      setTimeout(() => {
+        this.refreshTimers.delete(webviewId);
+        void this.refreshChanges(webviewId).catch(this.reportRefreshError);
+      }, delayMs),
+    );
+  }
+
+  private readonly reportRefreshError = (error: unknown): void => {
+    console.error("[kimi-vscode] Unable to refresh file changes", error);
+  };
+
+  cancelScheduledRefresh(webviewId: string): void {
+    const existing = this.refreshTimers.get(webviewId);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      this.refreshTimers.delete(webviewId);
+    }
+  }
+
   disposeView(webviewId: string): void {
+    this.cancelScheduledRefresh(webviewId);
     this.viewStates.delete(webviewId);
   }
 
@@ -122,11 +155,12 @@ export class FileManager {
         continue;
       }
 
-      await this.refreshChanges(webviewId);
+      this.scheduleRefreshChanges(webviewId, 100);
     }
   }
 
   async refreshChanges(webviewId: string): Promise<void> {
+    this.cancelScheduledRefresh(webviewId);
     const state = this.getViewState(webviewId);
     if (state.session === null) {
       this.broadcast(Events.FileChangesUpdated, [], webviewId);
@@ -136,7 +170,10 @@ export class FileManager {
     this.broadcast(Events.FileChangesUpdated, changes, webviewId);
   }
 
-  async searchFiles(workDirUri: vscode.Uri, query?: string): Promise<ProjectFile[]> {
+  async searchFiles(
+    workDirUri: vscode.Uri,
+    query?: string,
+  ): Promise<ProjectFile[]> {
     query = query ? buildCaseInsensitiveGlobLiteral(query) : "";
     const pattern = query ? `**/*${query}*` : "**/*";
     const files = await vscode.workspace.findFiles(
@@ -147,7 +184,11 @@ export class FileManager {
     const results = await Promise.all(
       files.map(async (uri): Promise<ProjectFile | undefined> => {
         const relativePath = relativeWorkspacePath(workDirUri, uri);
-        if (relativePath === undefined || !(await isWorkspacePathContained(workDirUri, uri))) return undefined;
+        if (
+          relativePath === undefined ||
+          !(await isWorkspacePathContained(workDirUri, uri))
+        )
+          return undefined;
         return {
           path: relativePath,
           name: path.posix.basename(relativePath),
@@ -155,10 +196,16 @@ export class FileManager {
         };
       }),
     );
-    return results.filter((result): result is ProjectFile => result !== undefined);
+    return results.filter(
+      (result): result is ProjectFile => result !== undefined,
+    );
   }
 
   dispose(): void {
+    for (const timer of this.refreshTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.refreshTimers.clear();
     for (const d of this.disposables) {
       d.dispose();
     }
