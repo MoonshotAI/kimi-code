@@ -2,13 +2,11 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
-import { ref, type LiveRef } from '#/_base/di/instantiation';
+import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { userCancellationReason } from '#/_base/utils/abort';
-import { parseBooleanEnv } from '#/_base/utils/env';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { lastUserMessage, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
@@ -103,22 +101,13 @@ import {
   TOWER_RECONCILE_TICK_MS,
   towerDeathWakeGap,
 } from './reconcileWatch';
-import {
-  TowerInboxSent,
-  TowerModeEnter,
-  TowerModeExit,
-  TowerWakePauseChanged,
-  towerKey,
-  towerOwnerKey,
-  towerWakePauseKey,
-} from './towerOps';
+import { TowerInboxSent, TowerModeEnter, TowerModeExit, towerKey, towerOwnerKey } from './towerOps';
 import { newTowerStore, runningTowerAgentIds } from './sandbox/ops/support';
 import {
   readTowerWakeFailure,
   towerOverloadBackoffMs,
   towerQuotaBackoffMs,
-  type TowerWakeFailure,
-  type TowerWakePause,
+  type TowerWakeFailureKind,
 } from './wakeBackoff';
 
 export const TOWER_MODE_TOOLS: readonly string[] = TOWER_TOOL_NAMES;
@@ -135,7 +124,6 @@ export const TOWER_INBOX_WAKE_VARIANT = 'tower_inbox';
 
 export const TOWER_AUTO_WAKE_LIMIT = 8;
 export const TOWER_AUTO_WAKE_COOLDOWN_MS = 5 * 60_000;
-export const TOWER_RESUME_AFTER_QUOTA_ENV = 'KIMI_CODE_TOWER_RESUME_AFTER_QUOTA';
 
 const WAKE_SUBJECT_PREVIEW_MAX = 120;
 const WAKE_BATCH_LIMIT = 6;
@@ -165,8 +153,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
-    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
-    @IAgentToolActivationService private readonly toolActivation: IAgentToolActivationService,
+    @IInstantiationService private readonly instantiation: IInstantiationService,
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
     @ISessionContext private readonly sessionCtx: ISessionContext,
@@ -175,7 +162,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IFeatureManager featureManager: IFeatureManager,
     @IConfigService config: IConfigService,
-    @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IAgentReminderService reminder: IAgentReminderService,
     @IAgentLoopService context: IAgentLoopService,
     @IEventBus eventBus: IEventBus,
@@ -192,7 +178,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     super();
     this.agentState.contributeState(towerKey);
     this.agentState.contributeState(towerOwnerKey);
-    this.agentState.contributeState(towerWakePauseKey);
     if (permissionModeCoordinator !== undefined) {
       this._register(
         permissionModeCoordinator.pin((member) => hasPinnedPermissionMode(member.profileName)),
@@ -201,10 +186,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this._register(this.loop.beforeStart('tower.restore-tools', () => this.reconcileRestoredTools()));
     this._register(
       this.dispatcher.afterRestore('tower', async () => {
-        const restoredPause = this.agentState.get(towerWakePauseKey).pause;
-        this.wakePause = restoredPause;
-        this.overloadWakeFailures = restoredPause?.overloadFailures ?? 0;
-        this.quotaWakeFailures = restoredPause?.quotaFailures ?? 0;
         this.migrateRestoredActiveTools();
         await this.reconcileForeignTower();
         this.restoreTowerTools();
@@ -274,29 +255,13 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
               }
               return;
             }
-            if (this.wakeAbortedForUserPrompt) {
-              if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
-              this.wakeAbortedForUserPrompt = false;
-              const batch = this.wakeTurnBatch;
-              this.wakeTurnBatch = undefined;
-              if (batch !== undefined) this.requeueInboxWake(batch);
-              this.scheduleInboxWake();
-            }
-            const resumeReconcile = this.reconcileAfterUserTurn;
-            this.reconcileAfterUserTurn = false;
-            if (!this.isActive) return;
-            if (event.outcome.type === 'failed') {
-              const failure = readTowerWakeFailure(event.outcome.error);
-              if (failure !== undefined && (resumeReconcile || failure.kind === 'quota_exhausted')) {
-                this.pauseWakeForFailure(failure);
-              }
-              return;
-            }
-            if (!resumeReconcile || event.outcome.type !== 'done') return;
-            this.reconcileStalledInbox = true;
-            queueMicrotask(() => {
-              void this.reconcileTick().catch(() => undefined);
-            });
+            if (!this.wakeAbortedForUserPrompt) return;
+            if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
+            this.wakeAbortedForUserPrompt = false;
+            const batch = this.wakeTurnBatch;
+            this.wakeTurnBatch = undefined;
+            if (batch !== undefined) this.requeueInboxWake(batch);
+            this.scheduleInboxWake();
           },
         },
         { fallbackMessage: () => lastUserMessage(this.loop.rawHistory()) },
@@ -312,12 +277,10 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           event.origin.kind === 'plugin_command' ||
           (event.origin.kind === 'skill_activation' && event.origin.trigger === 'user-slash');
         if (!userInitiated) return;
-        const resumeReconcile = this.wakePause !== undefined;
         this.consecutiveAutoWakes = 0;
         this.autoWakePaused = false;
         this.autoWakePausedAt = undefined;
         this.clearWakePause();
-        if (resumeReconcile) this.reconcileAfterUserTurn = true;
         if (this.inboxWakeItems.length > 0) this.scheduleInboxWake();
         const turnId = this.wakeTurnId;
         if (turnId === undefined) return;
@@ -656,7 +619,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.autoWakePaused = false;
     this.autoWakePausedAt = undefined;
     this.clearWakePause();
-    this.reconcileAfterUserTurn = false;
     this.stopReconcileWatch();
   }
 
@@ -843,13 +805,12 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private wakeTurnId: number | undefined;
   private wakeTurnBatch: InboxWakeBatch | undefined;
   private wakeAbortedForUserPrompt = false;
-  private reconcileAfterUserTurn = false;
   private consecutiveAutoWakes = 0;
   private autoWakePaused = false;
   private autoWakePausedAt: number | undefined;
   private overloadWakeFailures = 0;
   private quotaWakeFailures = 0;
-  private wakePause: TowerWakePause | undefined;
+  private wakePause: { readonly reason: TowerWakeFailureKind; readonly until: number } | undefined;
   private reconcileStalledInbox = false;
 
   autoWakeState(): TowerAutoWakeState {
@@ -876,23 +837,11 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private clearWakePause(): void {
     this.overloadWakeFailures = 0;
     this.quotaWakeFailures = 0;
-    const hadPause = this.wakePause !== undefined || this.agentState.get(towerWakePauseKey).pause !== undefined;
     this.wakePause = undefined;
-    if (!hadPause) return;
-    void this.dispatcher.dispatch(
-      new TowerWakePauseChanged({ agentId: this.agentCtx.agentId, pause: undefined }),
-    );
-  }
-
-  private resumeAfterQuotaEnabled(): boolean {
-    return parseBooleanEnv(this.bootstrap.getEnv(TOWER_RESUME_AFTER_QUOTA_ENV)) !== false;
   }
 
   private isProviderWakePaused(): boolean {
-    const pause = this.wakePause;
-    if (pause === undefined) return false;
-    if (pause.reason === 'quota_exhausted' && !this.resumeAfterQuotaEnabled()) return true;
-    return pause.until === undefined || Date.now() < pause.until;
+    return this.wakePause !== undefined && Date.now() < this.wakePause.until;
   }
 
   private settleWakeTurnOutcome(event: Extract<LoopEmitted, { type: 'turn.ended' }>): void {
@@ -905,37 +854,21 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const failure = readTowerWakeFailure(event.outcome.error);
     if (failure === undefined) return;
     this.consecutiveAutoWakes = Math.max(0, this.consecutiveAutoWakes - 1);
-    this.pauseWakeForFailure(failure);
-  }
-
-  private pauseWakeForFailure(failure: TowerWakeFailure): void {
-    let until: number | undefined;
-    let message: string;
+    let backoffMs: number;
+    let cause: string;
     if (failure.kind === 'quota_exhausted') {
       this.quotaWakeFailures += 1;
-      if (!this.resumeAfterQuotaEnabled()) {
-        message = `tower: pausing automatic inbox wakes after model quota exhaustion; automatic resume is disabled (${TOWER_RESUME_AFTER_QUOTA_ENV}=0), send a message to resume`;
-      } else {
-        const backoffMs = towerQuotaBackoffMs(this.quotaWakeFailures, failure.retryAfterMs);
-        until = Date.now() + backoffMs;
-        message = `tower: pausing automatic inbox wakes after model quota exhaustion; will retry after ${String(Math.ceil(backoffMs / 1000))}s`;
-      }
+      backoffMs = towerQuotaBackoffMs(this.quotaWakeFailures, failure.retryAfterMs);
+      cause = 'model quota exhaustion';
     } else {
       this.overloadWakeFailures += 1;
-      const backoffMs = towerOverloadBackoffMs(this.overloadWakeFailures, failure.retryAfterMs);
-      until = Date.now() + backoffMs;
-      message = `tower: pausing automatic inbox wakes after provider overload or transient error; will retry after ${String(Math.ceil(backoffMs / 1000))}s`;
+      backoffMs = towerOverloadBackoffMs(this.overloadWakeFailures, failure.retryAfterMs);
+      cause = 'provider overload or transient error';
     }
-    this.wakePause = {
-      reason: failure.kind,
-      overloadFailures: this.overloadWakeFailures,
-      quotaFailures: this.quotaWakeFailures,
-      ...(until === undefined ? {} : { until }),
-    };
-    void this.dispatcher.dispatch(
-      new TowerWakePauseChanged({ agentId: this.agentCtx.agentId, pause: this.wakePause }),
+    this.wakePause = { reason: failure.kind, until: Date.now() + backoffMs };
+    this.log.warn(
+      `tower: pausing automatic inbox wakes after ${cause}; will retry after ${String(Math.ceil(backoffMs / 1000))}s`,
     );
-    this.log.warn(message);
     if (!this.inboxWakePending) return;
     this.inboxWakeGeneration += 1;
     this.inboxWakePending = false;
@@ -1325,9 +1258,11 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private async reconcileRestoredTools(): Promise<void> {
     if (this.agentCtx.agentId !== 'main' || !this.canUseTowerExec()) return;
     this.migrateRestoredActiveTools();
-    await this.toolActivation.activate();
+    await this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolActivationService).activate());
     const info = this.toolPolicy.isToolActive(TOWER_EXEC_TOOL_NAME)
-      ? this.toolRegistry.list().find((entry) => entry.name === TOWER_EXEC_TOOL_NAME)
+      ? this.instantiation.invokeFunction((accessor) =>
+          accessor.get(IAgentToolRegistryService).list().find((entry) => entry.name === TOWER_EXEC_TOOL_NAME),
+        )
       : undefined;
     if (info === undefined) {
       if (!this.isActive) return;

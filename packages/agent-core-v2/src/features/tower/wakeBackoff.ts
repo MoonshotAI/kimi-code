@@ -29,13 +29,6 @@ export interface TowerWakeFailure {
   readonly retryAfterMs?: number;
 }
 
-export interface TowerWakePause {
-  readonly reason: TowerWakeFailureKind;
-  readonly overloadFailures: number;
-  readonly quotaFailures: number;
-  readonly until?: number;
-}
-
 export function readTowerWakeFailure(error: unknown): TowerWakeFailure | undefined {
   let current = asRecord(error);
   for (let depth = 0; current !== undefined && depth < MAX_ERROR_CAUSE_DEPTH; depth += 1) {

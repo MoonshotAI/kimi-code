@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 63 keys)
+// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 62 keys)
 //   App
 //   Workspace
 //     workspaceDirs.ephemeralDirs          src/project/projectDirs/projectDirsService.ts
@@ -108,7 +108,6 @@
 //     toolSelect                                      src/features/toolSelect/toolSelectOps.ts
 //     tower                                           src/features/tower/towerOps.ts
 //     tower.owner                                     src/features/tower/towerOps.ts
-//     tower.wakePause                                 src/features/tower/towerOps.ts
 //     turn                                            src/agent/loop/turnOps.ts
 //     userTool                                        src/agent/userTool/userToolOps.ts
 //     workdirMove                                     src/features/worktree/agent/workdirMoveOps.ts
@@ -1417,15 +1416,6 @@ export interface AgentStateSnapshot {
   'tower': boolean;
   // replayable · durable — folds: TowerModeEnter, TowerModeExit
   'tower.owner': string | undefined;
-  // replayable · durable — folds: TowerWakePauseChanged, TowerModeExit
-  'tower.wakePause': /* TowerWakePauseState — packages/agent-core-v2/src/features/tower/towerOps.ts */ {
-    readonly pause?: /* TowerWakePause — packages/agent-core-v2/src/features/tower/wakeBackoff.ts */ {
-      readonly reason: /* TowerWakeFailureKind — packages/agent-core-v2/src/features/tower/wakeBackoff.ts */ 'overloaded' | 'quota_exhausted';
-      readonly overloadFailures: number;
-      readonly quotaFailures: number;
-      readonly until?: number;
-    };
-  };
   // src/features/worktree/agent/workdirMoveOps.ts
   // replayable · durable — folds: EnvironmentSetBinding
   'workdirMove': /* WorkdirMoveState — packages/agent-core-v2/src/features/worktree/agent/workdirMoveOps.ts */ {

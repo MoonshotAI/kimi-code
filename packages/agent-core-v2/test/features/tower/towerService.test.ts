@@ -47,7 +47,7 @@ import {
   TOWER_INBOX_WAKE_VARIANT,
   TOWER_MODE_TOOLS,
 } from '#/features/tower/towerService';
-import { towerKey, towerWakePauseKey, TowerInboxSent, type TowerInboxSentPayload } from '#/features/tower/towerOps';
+import { towerKey, TowerInboxSent, type TowerInboxSentPayload } from '#/features/tower/towerOps';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { TaskTerminatedNotice } from '#/agent/task/taskOps';
@@ -59,7 +59,6 @@ import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { BashParserService } from '#/app/bashParser/bashParserService';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
@@ -86,7 +85,6 @@ import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import { stubToolExecutorEvents, vetoOf, type TestToolHookContext, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { runNativeTool as executeTool } from '../../tools/fixtures/execute-tool';
 import { stubFlag } from '../../app/flag/stubs';
-import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 import {
   appService,
@@ -147,9 +145,6 @@ function registerTowerToolServices(target: TestInstantiationService): void {
   });
   if (target.get(IAgentToolPolicyService) === undefined) {
     target.set(IAgentToolPolicyService, { isToolActive: () => true } as unknown as IAgentToolPolicyService);
-  }
-  if (target.get(IBootstrapService) === undefined) {
-    target.set(IBootstrapService, stubBootstrap('/tmp/kimi-home'));
   }
 }
 
@@ -3470,7 +3465,7 @@ describe('AgentTowerService', () => {
     }
 
     async function withWakeRepo(
-      options: { env?: NodeJS.ProcessEnv; unreadSubject?: string },
+      options: { unreadSubject?: string },
       body: (ctx: { tower: IAgentTowerService; reconcileTick: () => Promise<void> }) => Promise<void>,
     ): Promise<void> {
       const repo = await mkdtemp(join(tmpdir(), 'tower-wake-backoff-'));
@@ -3483,7 +3478,6 @@ describe('AgentTowerService', () => {
         await store.init('session-main');
         ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
         ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
-        if (options.env !== undefined) ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', options.env));
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
         if (options.unreadSubject !== undefined) {
@@ -3498,7 +3492,7 @@ describe('AgentTowerService', () => {
 
     async function withEngineTower(
       context: TestContext,
-      options: { env?: string; unreadSubject: string },
+      options: { unreadSubject: string },
       body: (ctx: {
         agent: TestAgentContext;
         fakeModel: FakeModel;
@@ -3513,7 +3507,6 @@ describe('AgentTowerService', () => {
         await writeFile(join(repo, 'README.md'), '# fixture\n');
         await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
         await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
-        if (options.env !== undefined) vi.stubEnv('KIMI_CODE_TOWER_RESUME_AFTER_QUOTA', options.env);
         const fixtures = testkitAgentFixtures(
           appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)),
           { cwd: repo, initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 1 } } },
@@ -3613,60 +3606,6 @@ describe('AgentTowerService', () => {
       });
     });
 
-    it('waits for a user message after model quota exhaustion when KIMI_CODE_TOWER_RESUME_AFTER_QUOTA is 0', async () => {
-      await withWakeRepo(
-        { env: { KIMI_CODE_TOWER_RESUME_AFTER_QUOTA: '0' }, unreadSubject: 'worker done' },
-        async ({ tower, reconcileTick }) => {
-          failWakeTurn(903, {
-            kind: 'quota_exhausted',
-            code: 'exceeded_current_quota_error',
-            statusCode: 429,
-            retryAfterMs: 60_000,
-            retryable: false,
-          });
-          expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
-
-          await reconcileAt(reconcileTick, Date.now() + 6 * 60 * 60_000);
-          await reconcileTick();
-          expect(loop.queue.hasPendingRequests()).toBe(false);
-
-          publishInbox({ from: 'w1', to: 'tower', subject: 'worker done', messageId: 'msg-manual-1' });
-          publishAsMain(ix, new PromptSubmitted({
-            agentId: 'main',
-            promptId: 'user-resume-quota',
-            userMessageId: 'user-resume-quota',
-            status: 'queued',
-            content: [{ type: 'text', text: 'continue' }],
-            origin: { kind: 'user' },
-            createdAt: new Date().toISOString(),
-          }));
-          await flushWake();
-          const messages = drainWakeMessages();
-          expect(messages).toHaveLength(1);
-          expect(wakeText(messages[0]!)).toContain('worker done');
-        },
-      );
-    });
-
-    it('still auto-resumes provider overload and non-quota 429 wakes when KIMI_CODE_TOWER_RESUME_AFTER_QUOTA is 0', async () => {
-      await withWakeRepo(
-        { env: { KIMI_CODE_TOWER_RESUME_AFTER_QUOTA: '0' }, unreadSubject: 'worker done' },
-        async ({ tower, reconcileTick }) => {
-          const base = Date.parse('2030-01-01T00:00:00.000Z');
-          const errors = [
-            { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 },
-            { kind: 'rate_limit', message: '429 Too Many Requests', statusCode: 429 },
-          ];
-          for (const [index, error] of errors.entries()) {
-            const startedAt = base + index * 61_000;
-            atTime(startedAt, () => failWakeTurn(910 + index, error));
-            expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
-            await expectWakeAfter(reconcileTick, startedAt, 60_000 * (index + 1));
-          }
-        },
-      );
-    });
-
     it('retracts a wake queued during an overloaded wake turn and delivers it after backoff', async () => {
       await withWakeRepo({}, async ({ tower, reconcileTick }) => {
         publishInbox({ from: 'w1', to: 'tower', subject: 'first wake', messageId: 'msg-first' });
@@ -3729,12 +3668,11 @@ describe('AgentTowerService', () => {
       });
     });
 
-    it('holds an unread inbox wake on structured quota exhaustion when KIMI_CODE_TOWER_RESUME_AFTER_QUOTA is 0 until the user replies', async (context) => {
-      await withEngineTower(context, { env: '0', unreadSubject: 'build complete' }, async ({ agent, fakeModel, tower, store, reconcileTick }) => {
+    it('auto-resumes an unread inbox wake after model quota exhaustion once backoff elapses', async (context) => {
+      await withEngineTower(context, { unreadSubject: 'build complete' }, async ({ agent, fakeModel, tower, store, reconcileTick }) => {
         fakeModel.script(httpError(429, {
           code: 'exceeded_current_quota_error',
           message: 'membership quota exhausted',
-          retryAfterSeconds: 60,
         }));
         agent.get(IEventBus).publish(new TowerInboxSent({
           from: 'w1',
@@ -3743,175 +3681,29 @@ describe('AgentTowerService', () => {
           messageId: 'msg-engine-quota',
         }));
         const failedEvents = await agent.untilTurnEnd();
+        const afterFailedAt = Date.now();
         expect(failedEvents).toContainEqual(
           expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'failed' }) }),
         );
         expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
         expect(fakeModel.requests('main')).toHaveLength(2);
 
-        await reconcileAt(reconcileTick, Date.now() + 6 * 60 * 60_000);
-        await reconcileTick();
-        expect(fakeModel.requests('main')).toHaveLength(2);
-
-        fakeModel.script(say('resuming now'), ackInboxCall('ack-after-quota'), say('review spawned'));
-        await agent.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
-        await fakeModel.waitForRequest((request) => request.index === 4);
-        await agent.get(IAgentLoopService).settled();
-
-        const requests = fakeModel.requests('main');
-        expect(requests).toHaveLength(5);
-        expect(requests[3]!.view.messages.map((message) => message.text).join('\n')).toContain('build complete');
-        expect(await store.hasIncomingUnread()).toBe(false);
-      });
-    });
-
-    it('keeps quota wakes paused when the user turn also fails with quota exhaustion and KIMI_CODE_TOWER_RESUME_AFTER_QUOTA is 0', async (context) => {
-      await withEngineTower(context, { env: '0', unreadSubject: 'still exhausted' }, async ({ agent, fakeModel, tower, reconcileTick }) => {
-        const quotaError = {
-          code: 'exceeded_current_quota_error',
-          message: 'membership quota exhausted',
-          retryAfterSeconds: 60,
-        };
-        fakeModel.script(httpError(429, quotaError));
-        agent.get(IEventBus).publish(new TowerInboxSent({
-          from: 'w1',
-          to: 'tower',
-          subject: 'still exhausted',
-          messageId: 'msg-user-quota',
-        }));
-        await agent.untilTurnEnd();
-        expect(fakeModel.requests('main')).toHaveLength(2);
-
-        fakeModel.script(httpError(429, quotaError));
-        await agent.rpc.prompt({ input: [{ type: 'text', text: 'try again' }] });
-        await agent.untilTurnEnd();
-        expect(fakeModel.requests('main')).toHaveLength(3);
-        const pause = agent.get(IAgentStateService).get(towerWakePauseKey).pause;
-        expect(pause).toMatchObject({ reason: 'quota_exhausted' });
-        expect(pause?.until).toBeUndefined();
-
-        await reconcileAt(reconcileTick, Date.now() + 6 * 60 * 60_000);
+        await reconcileAt(reconcileTick, afterFailedAt + 5 * 60_000);
         await reconcileTick();
         expect((tower as unknown as { inboxWakePending: boolean }).inboxWakePending).toBe(false);
-        expect(agent.get(IAgentLoopService).snapshot().hasPendingRequests).toBe(false);
-        expect(fakeModel.requests('main')).toHaveLength(3);
-      });
-    });
-
-    it('preserves a disabled quota resume hold across session restore', async (context) => {
-      await withEngineTower(context, { env: '0', unreadSubject: 'persisted hold' }, async ({ agent, fakeModel }) => {
-        fakeModel.script(httpError(429, {
-          code: 'exceeded_current_quota_error',
-          message: 'membership quota exhausted',
-          retryAfterSeconds: 60,
-        }));
-        agent.get(IEventBus).publish(new TowerInboxSent({
-          from: 'w1',
-          to: 'tower',
-          subject: 'persisted hold',
-          messageId: 'msg-restored-quota',
-        }));
-        await agent.untilTurnEnd();
         expect(fakeModel.requests('main')).toHaveLength(2);
 
-        const resumed = await agent.resumeFromWire();
-        try {
-          const resumedTower = resumed.get(IAgentTowerService);
-          expect(resumedTower.isActive).toBe(true);
-          expect(resumed.get(IAgentStateService).get(towerWakePauseKey).pause).toMatchObject({
-            reason: 'quota_exhausted',
-            quotaFailures: 1,
-          });
-          const resumedTick = () => (resumedTower as unknown as { reconcileTick(): Promise<void> }).reconcileTick();
-          await reconcileAt(resumedTick, Date.now() + 6 * 60 * 60_000);
-          await resumedTick();
-          expect((resumedTower as unknown as { inboxWakePending: boolean }).inboxWakePending).toBe(false);
-          expect(resumed.get(IAgentLoopService).snapshot().hasPendingRequests).toBe(false);
-          expect(fakeModel.requests('main')).toHaveLength(2);
-        } finally {
-          await resumed.dispose();
-        }
-      });
-    });
+        fakeModel.script(ackInboxCall('ack-after-quota'), say('review spawned'));
+        await reconcileAt(reconcileTick, afterFailedAt + 16 * 60_000);
+        const completedEvents = await agent.untilTurnEnd();
+        expect(completedEvents).toContainEqual(
+          expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+        );
 
-    it('preserves quota backoff failure count across session restore', async (context) => {
-      await withEngineTower(context, { unreadSubject: 'persisted backoff' }, async ({ agent, fakeModel }) => {
-        fakeModel.script(httpError(429, {
-          code: 'exceeded_current_quota_error',
-          message: 'membership quota exhausted',
-        }));
-        agent.get(IEventBus).publish(new TowerInboxSent({
-          from: 'w1',
-          to: 'tower',
-          subject: 'persisted backoff',
-          messageId: 'msg-restored-backoff',
-        }));
-        await agent.untilTurnEnd();
-        const firstFailedAt = Date.now();
-        expect(fakeModel.requests('main')).toHaveLength(2);
-
-        const resumed = await agent.resumeFromWire();
-        try {
-          const resumedTower = resumed.get(IAgentTowerService);
-          const resumedTick = () => (resumedTower as unknown as { reconcileTick(): Promise<void> }).reconcileTick();
-          await reconcileAt(resumedTick, firstFailedAt + 14 * 60_000);
-          await reconcileAt(resumedTick, firstFailedAt + 14 * 60_000);
-          expect((resumedTower as unknown as { inboxWakePending: boolean }).inboxWakePending).toBe(false);
-          expect(resumed.get(IAgentLoopService).snapshot().hasPendingRequests).toBe(false);
-          expect(fakeModel.requests('main')).toHaveLength(2);
-
-          fakeModel.script(httpError(429, {
-            code: 'exceeded_current_quota_error',
-            message: 'membership quota still exhausted',
-          }));
-          await reconcileAt(resumedTick, firstFailedAt + 16 * 60_000);
-          await resumed.untilTurnEnd();
-          const secondFailedAt = Date.now();
-          expect(fakeModel.requests('main')).toHaveLength(3);
-
-          await reconcileAt(resumedTick, secondFailedAt + 16 * 60_000);
-          await reconcileAt(resumedTick, secondFailedAt + 16 * 60_000);
-          expect(resumed.get(IAgentStateService).get(towerWakePauseKey).pause).toMatchObject({
-            reason: 'quota_exhausted',
-            quotaFailures: 2,
-          });
-          expect((resumedTower as unknown as { inboxWakePending: boolean }).inboxWakePending).toBe(false);
-          expect(resumed.get(IAgentLoopService).snapshot().hasPendingRequests).toBe(false);
-          expect(fakeModel.requests('main')).toHaveLength(3);
-        } finally {
-          await resumed.dispose();
-        }
-      });
-    });
-
-    it('clears persisted quota pause after the post-backoff retry succeeds', async (context) => {
-      await withEngineTower(context, { unreadSubject: 'recover after quota' }, async ({ agent, fakeModel, reconcileTick }) => {
-        fakeModel.script(httpError(429, {
-          code: 'exceeded_current_quota_error',
-          message: 'membership quota exhausted',
-        }));
-        agent.get(IEventBus).publish(new TowerInboxSent({
-          from: 'w1',
-          to: 'tower',
-          subject: 'recover after quota',
-          messageId: 'msg-quota-recovered',
-        }));
-        await agent.untilTurnEnd();
-        const failedAt = Date.now();
-        expect(agent.get(IAgentStateService).get(towerWakePauseKey).pause).toMatchObject({ reason: 'quota_exhausted' });
-
-        fakeModel.script(ackInboxCall('ack-after-quota-recovery'), say('recovered'));
-        await reconcileAt(reconcileTick, failedAt + 16 * 60_000);
-        await agent.untilTurnEnd();
-        expect(agent.get(IAgentStateService).get(towerWakePauseKey).pause).toBeUndefined();
-
-        vi.stubEnv('KIMI_CODE_TOWER_RESUME_AFTER_QUOTA', '0');
-        const reopened = await agent.resumeFromWire();
-        try {
-          expect(reopened.get(IAgentStateService).get(towerWakePauseKey).pause).toBeUndefined();
-        } finally {
-          await reopened.dispose();
-        }
+        const requests = fakeModel.requests('main');
+        expect(requests).toHaveLength(4);
+        expect(requests[2]!.view.messages.map((message) => message.text).join('\n')).toContain('build complete');
+        expect(await store.hasIncomingUnread()).toBe(false);
       });
     });
 
