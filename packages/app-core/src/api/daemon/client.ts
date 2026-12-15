@@ -200,6 +200,7 @@ import type {
   metaResponseSchema,
   promptAbortResponseSchema,
   skillDescriptorSchema,
+  UrlMetadataResponse,
   z,
 } from '@moonshot-ai/kap-server/contract';
 import type {
@@ -2242,7 +2243,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async getUrlMetadata(url: string): Promise<UrlMetadataResult> {
-    const data = await this.http.get<{ url: string; title: string | null; site_name: string | null }>(
+    const data = await this.http.get<UrlMetadataResponse>(
       '/url-metadata',
       { url },
       { timeoutMs: 8_000 },
