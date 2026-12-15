@@ -12,7 +12,7 @@ import type { WorktreeExitOutcome } from '#/tui/controllers/worktree-exit';
 import { resetKimiRegionCache } from '#/utils/region';
 import { quoteShellArg } from '#/utils/shell-quote';
 
-import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
+import { captureProcessWrite, ExitCalled, mockProcessExit, restoreProcessListenersAfterTest } from '../helpers/process';
 
 type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
 
@@ -195,6 +195,7 @@ vi.mock('../../src/utils/process/resolve-command', () => ({
 
 describe('runShell', () => {
   beforeEach(() => {
+    restoreProcessListenersAfterTest('uncaughtException', 'unhandledRejection');
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.com');
     vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
     vi.stubEnv('KIMI_CODE_TUI_ANIMATION_FPS', '');

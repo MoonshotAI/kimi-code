@@ -1,3 +1,4 @@
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
@@ -70,7 +71,9 @@ function createEditor(options: { mcpPolicy?: ManagedMcpPolicy } = {}): IMcpConfi
       reg.definePartialInstance(IProjectTrustStore, {
         forProject: (project) => ({ get: async () => trusted.has(project.root) }) as never,
       });
-      if (options.mcpPolicy !== undefined) {
+      if (options.mcpPolicy === undefined) {
+        reg.defineInstance(IManagedPolicyService, stubManagedPolicyService());
+      } else {
         reg.definePartialInstance(IManagedPolicyService, {
           policy: { mcp: options.mcpPolicy } as never,
           mcpServers: {},

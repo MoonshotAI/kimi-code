@@ -49,6 +49,7 @@ import type { WireRecord } from '#/wire/record';
 import { flattenChain } from '#/wire/tree/fork';
 
 import { breakpointFindings } from './anthropicBreakpoints';
+import { capturedTools, type CompactedTools } from './compactedTools';
 import { LIFECYCLE_HOOKS, TurnLedger, type LifecycleHook } from './lifecycle';
 import {
   KNOWN_BUGS,
@@ -545,6 +546,7 @@ export class Conversation {
   readonly log: string[] = [];
   readonly steps: string[] = [];
   readonly executed: unknown[] = [];
+  readonly compactedTools = new Map<number, CompactedTools>();
   private readonly answers: ApprovalAnswer[] = [];
   private readonly lanes = new Map<number, Lane>();
   private readonly keptReminders = new Set<string>();
@@ -634,10 +636,21 @@ export class Conversation {
     return this.model.requests(`turn ${String(turn)}`).filter((request) => request.index >= since);
   }
 
+  private requestTurn(facts: RequestFacts): number | undefined {
+    const marked = turnOfRequest(facts);
+    if (!isTurnRequest(facts) || !this.compactedTools.size) return marked;
+    const last = this.model.requests().at(-1);
+    const capture = last && this.compactedTools.get(last.index);
+    if (!capture) return marked;
+    const turn = Number(/^turn (\d+)$/.exec(capture.lane)?.[1]);
+    if ((this.lanes.get(turn)?.pending ?? 0) === 0 || (marked !== undefined && marked >= turn)) return marked;
+    return turn;
+  }
+
   laneOf(turn: number): Lane {
     let lane = this.lanes.get(turn);
     if (lane === undefined) {
-      lane = this.model.route(`turn ${String(turn)}`, (facts) => turnOfRequest(facts) === turn);
+      lane = this.model.route(`turn ${String(turn)}`, (facts) => this.requestTurn(facts) === turn);
       lane.unscripted({ reply: say(`Turn ${String(turn)} needs nothing more.`) });
       this.lanes.set(turn, lane);
     }
@@ -1048,12 +1061,14 @@ export class Conversation {
     this.agent.get(IAgentFullCompactionService).hooks.onWillCompact.register('sequence-cache-cutoff', async (task, next) => {
       if (task.trigger === 'auto') {
         const baseline = this.lastMainRequest(this.loop().getModel());
-        const kept = baseline === undefined ? undefined : this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
-        if (baseline !== undefined && kept !== undefined) {
+        if (baseline !== undefined) {
+          const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
+          const capture = capturedTools(this.loop().history(), baseline.lane);
           const first = this.model.requests().length;
           void task.promise.then(() => {
             const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
-            if (entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
+            if (entry && capture) this.compactedTools.set(entry.request, capture);
+            if (kept !== undefined && entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
               this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
               this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
             }
@@ -1088,6 +1103,9 @@ export class Conversation {
     }
     const omitted = messages[position];
     if (omitted === undefined) return undefined;
+    if (omitted.role === 'tool' && omitted.callId && anchor.toolCalls.some(call => (call.rawId ?? call.id) === omitted.callId)) {
+      return { position, kept: omitted.callId };
+    }
     for (const part of omitted.parts) {
       if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
         return { position, kept: part.text };
