@@ -6,6 +6,7 @@ import {
   PermissionRuleSchema,
   PermissionRuleScopeSchema,
 } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRuleSchema';
+import { AutoReviewConfigSchema as CoreAutoReviewConfigSchema } from '@moonshot-ai/agent-core-v2/features/autoReview/configSection';
 import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
@@ -107,11 +108,7 @@ export const SecondaryModelConfigSchema = z.object({
 
 export type SecondaryModelConfig = z.infer<typeof SecondaryModelConfigSchema>;
 
-export const AutoReviewConfigSchema = z.object({
-  model: z.string().min(1).optional(),
-  effort: z.string().min(1).optional(),
-  timeoutMs: z.number().int().min(1000).max(120000).optional(),
-});
+export const AutoReviewConfigSchema = CoreAutoReviewConfigSchema;
 
 export type AutoReviewConfig = z.infer<typeof AutoReviewConfigSchema>;
 
