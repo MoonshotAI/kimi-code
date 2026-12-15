@@ -2,7 +2,7 @@ Run an async JavaScript script in the Tower worker sandbox (`tower.*` is the onl
 
 ## Rules
 
-- No fs, `process`, `require`, `fetch`, `eval`, or timers other than `sleep(ms)`. Budget: 64 `tower.*` calls, 60s (`timeout_ms` up to 120s).
+- No fs, `process`, `require`, `fetch`, `eval`, or timers other than `sleep(ms)`. Budget: 64 `tower.*` calls, 60s (`timeout_ms` up to 120s). Output over 12,000 chars is truncated inline and saved to a file (use Read/Grep on the reported path).
 - Actions resolve to `{ ok: boolean, output: string, fields }` (operational refusals set `ok: false`, not throw); read failures and invalid arguments throw. Always `await` results you use, and derive ids and task texts from actual mission data.
 - `sleep(ms)` is only for short transient retries (max 5,000ms per call, 15,000ms cumulative between tower actions); never poll for other agents or messages. Inbox messages are steered into your running turn; after your turn ends you stay idle until resumed. If blocked, `tower.send` a `clarify-request` to `"tower"` or record a blocker rather than calling `tower.complete` early.
 

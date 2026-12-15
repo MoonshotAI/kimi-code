@@ -2,7 +2,7 @@ Run an async JavaScript script in the Tower sandbox (main agent only). All tower
 
 ## Rules
 
-- No fs, `process`, `require`, `fetch`, `eval`, or timers other than `sleep(ms)`. Budget: 64 `tower.*` calls, 500 stdout lines / 12,000 chars, 60s script time (`timeout_ms` up to 120s; host `tower.*` I/O time is not charged to this budget); keep loops bounded or `await` between iterations.
+- No fs, `process`, `require`, `fetch`, `eval`, or timers other than `sleep(ms)`. Budget: 64 `tower.*` calls, 500 stdout lines / 12,000 chars, 60s script time (`timeout_ms` up to 120s; host `tower.*` I/O time is not charged to this budget); keep loops bounded or `await` between iterations. Output over 12,000 chars is truncated inline and saved to a file (use Read/Grep on the reported path).
 - Actions resolve to `{ ok: boolean, output: string, fields, detached?: boolean }` (operational refusals set `ok: false`, not throw); read failures, invalid arguments, and budget/timeout errors throw.
 - Always `await` results you use; `Promise.all` runs independent calls concurrently while mutating actions in the same batch are serialized. Derive ids, branches, scopes, and verdicts from actual snapshot data.
 - `sleep(ms)` is only for short transient retries such as `worker-busy` or a branch lease (max 5,000ms per call, 15,000ms cumulative between tower actions). Never poll `status`/`gate`/`inbox.list` for workers or messages — end your turn; inbox, abnormal-death, and missing-completion wakes resume you automatically.
