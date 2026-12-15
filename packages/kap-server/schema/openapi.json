@@ -6780,6 +6780,10 @@
           "cwd": {
             "type": "string"
           },
+          "forked_from": {
+            "minLength": 1,
+            "type": "string"
+          },
           "git": {
             "additionalProperties": false,
             "properties": {

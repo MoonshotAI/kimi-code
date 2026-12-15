@@ -29,6 +29,7 @@ describe('toAppSession', () => {
         pending_interaction: 'approval',
         last_turn_outcome: 'failed',
         last_prompt: 'lp',
+        forked_from: 'parent-a',
       }),
     );
     expect(s.id).toBe('a');
@@ -38,6 +39,8 @@ describe('toAppSession', () => {
     expect(s.pendingInteraction).toBe('approval');
     expect(s.lastTurnReason).toBe('failed');
     expect(s.lastPrompt).toBe('lp');
+    expect(s.forkedFrom).toBe('parent-a');
+    expect(toAppSession(wireItem('b')).forkedFrom).toBeUndefined();
     expect(s.workspaceId).toBe('ws1');
     expect(isPlaceholderSessionUsage(s.usage)).toBe(true);
   });

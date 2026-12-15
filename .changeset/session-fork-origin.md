@@ -1,5 +1,7 @@
 ---
-"@moonshot-ai/kimi-code": patch
+'@moonshot-ai/kap-server': patch
+'@moonshot-ai/kimi-code': patch
+'kimi-code-app': patch
 ---
 
-Add the source session ID as `forked_from` in session API responses.
+Expose the direct source session ID as `forked_from` in session API responses (and `forkedFrom` in the app session model), and retry full session index projection before incremental reconciliation when a schema upgrade has not completed.

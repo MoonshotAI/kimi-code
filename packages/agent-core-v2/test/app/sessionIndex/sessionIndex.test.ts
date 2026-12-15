@@ -2513,6 +2513,54 @@ describe('FileSessionIndex (read model)', () => {
     expect(fileStorage.listCalls).toBe(2);
   });
 
+  it('serves files without re-projecting when the published schema version differs', async () => {
+    await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+
+    const newerVersion = SESSION_INDEX_SCHEMA_VERSION + 1;
+    const store = build();
+    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, {
+      seq: 4,
+      schemaVersion: newerVersion,
+      sourceSessionCount: 2,
+    });
+    const projector = (
+      store as unknown as { projector: { project: (generation: number) => Promise<unknown> } }
+    ).projector;
+    let projections = 0;
+    const project = projector.project.bind(projector);
+    projector.project = (generation: number) => {
+      projections += 1;
+      return project(generation);
+    };
+
+    const status = await store.prepare();
+    expect(status).toEqual({
+      state: 'degraded',
+      reason: 'schema mismatch',
+      degradedCount: 1,
+    });
+    expect(projections).toBe(0);
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
+      seq: 4,
+      schemaVersion: newerVersion,
+    });
+
+    const first = await store.listRecent({ projectIds: [projectId] });
+    expect(first.items.map((s) => s.id)).toEqual(['b', 'a']);
+    const second = await store.listRecent({ projectIds: [projectId] });
+    expect(second.items.map((s) => s.id)).toEqual(['b', 'a']);
+    expect(projections).toBe(0);
+    expect(store.status()).toEqual(status);
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
+      seq: 4,
+      schemaVersion: newerVersion,
+    });
+
+    await disposeHost?.();
+    disposeHost = undefined;
+  });
+
   it('re-projects when the published checkpoint predates the current schema version', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
@@ -2587,7 +2635,6 @@ describe('FileSessionIndex (read model)', () => {
     expect(second.status()).toEqual({ state: 'ready', generation: 2, reason: undefined, degradedCount: 1 });
     expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({ seq: 2, schemaVersion: SESSION_INDEX_SCHEMA_VERSION });
     expect((await second.get('a'))?.forkedFrom).toBe('source-a');
-  });
   });
 
   it('reconciliation reads only the journaled sessions and refreshes the checkpoint', async () => {
