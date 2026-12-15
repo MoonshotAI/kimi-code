@@ -126,6 +126,43 @@ describe('projectHistoryToSessionUpdates', () => {
       .map((u) => (u.update as { toolCallId: string }).toolCallId);
     expect(ids).toEqual(['1:a', '2:b']);
   });
+
+  it('uses the live engine turnId for in-flight tool calls handed off to a loaded session', () => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [{ type: 'function', id: 'done_call', name: 'Read', arguments: '{}' }],
+      },
+      { role: 'tool', content: [{ type: 'text', text: 'ok' }], toolCallId: 'done_call' },
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [
+          { type: 'function', id: 'live_call', name: 'Bash', arguments: '{"command":"sleep 1"}' },
+        ],
+      },
+    ];
+    const updates = projectHistoryToSessionUpdates(SESSION_ID, messages, {
+      liveToolCallTurnIds: new Map([['live_call', 0]]),
+    });
+    const toolUpdates = updates.flatMap((u) =>
+      u.update.sessionUpdate === 'tool_call' || u.update.sessionUpdate === 'tool_call_update'
+        ? [
+            {
+              kind: u.update.sessionUpdate,
+              toolCallId: u.update.toolCallId,
+              status: u.update.status,
+            },
+          ]
+        : [],
+    );
+    expect(toolUpdates).toEqual([
+      { kind: 'tool_call', toolCallId: '1:done_call', status: 'in_progress' },
+      { kind: 'tool_call_update', toolCallId: '1:done_call', status: 'completed' },
+      { kind: 'tool_call', toolCallId: '0:live_call', status: 'in_progress' },
+    ]);
+  });
 });
 
 describe('projectHistoryToSessionUpdates replays what the user saw', () => {

@@ -38,6 +38,7 @@ export class AcpInteractionBridge {
     private readonly schedule: (dispatch: () => void) => void = (dispatch) => {
       dispatch();
     },
+    private readonly priorDispatchedIds?: ReadonlySet<string>,
   ) {
     this.subscription = session.events.on('interactions.changed', (pending) => {
       this.withdrawResolved(pending);
@@ -54,6 +55,14 @@ export class AcpInteractionBridge {
         });
       },
     );
+  }
+
+  get dispatchedIds(): ReadonlySet<string> {
+    return this.inFlight;
+  }
+
+  handoffTo(next: AcpInteractionBridge): void {
+    for (const id of this.inFlight) next.inFlight.add(id);
   }
 
   dispose(): void {
@@ -74,7 +83,7 @@ export class AcpInteractionBridge {
   private onPendingChanged(pending: readonly Interaction[]): void {
     if (this.disposed) return;
     for (const interaction of pending) {
-      if (this.inFlight.has(interaction.id)) continue;
+      if (this.inFlight.has(interaction.id) || this.priorDispatchedIds?.has(interaction.id)) continue;
       if (interaction.kind !== 'approval' && interaction.kind !== 'question') continue;
       this.inFlight.add(interaction.id);
       this.queued.add(interaction.id);
