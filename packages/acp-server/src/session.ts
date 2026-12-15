@@ -288,6 +288,7 @@ export class AcpSession {
       }),
       bus.subscribe('turn.ended', (event) => {
         const ended = event as unknown as AgentEventPayloads['turn.ended'];
+        if (this.finishAgentStartedTurn(ended.turnId)) return;
         this.dispatchTurnEvent(ended.turnId, () => {
           this.onTurnEnded(ended);
         });
@@ -325,6 +326,7 @@ export class AcpSession {
         });
       }),
       events.on('turn.ended', (event) => {
+        if (this.finishAgentStartedTurn(event.turnId)) return;
         this.dispatchTurnEvent(event.turnId, () => {
           this.onTurnEnded(event);
         });
@@ -1292,23 +1294,28 @@ export class AcpSession {
     });
   }
 
-  private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
+  private finishAgentStartedTurn(turnId: number): boolean {
+    if (turnId !== this.agentStartedTurnId) return false;
     this.terminalsAwaitingCall.length = 0;
-    if (event.turnId === this.agentStartedTurnId) {
-      if (this.replayBuffer !== undefined && !this.muted) {
-        for (const id of this.agentStartedToolCallIds) {
-          this.replayToolCallTurnIds.set(id, event.turnId);
-        }
+    if (this.replayBuffer !== undefined && !this.muted) {
+      for (const id of this.agentStartedToolCallIds) {
+        this.replayToolCallTurnIds.set(id, turnId);
       }
-      this.agentStartedTurnId = undefined;
-      this.agentStartedToolCallIds.clear();
-      this.seededToolCalls.clear();
-      this.seededOutputOffsets.clear();
-      for (const notify of this.agentStartedTurnWaiters) notify();
-      this.agentStartedTurnWaiters.clear();
-      void this.emitUsageUpdate();
-      return;
     }
+    this.agentStartedTurnId = undefined;
+    this.agentStartedToolCallIds.clear();
+    this.seededToolCalls.clear();
+    this.seededOutputOffsets.clear();
+    this.streamToolIds?.delete(turnId);
+    for (const notify of this.agentStartedTurnWaiters) notify();
+    this.agentStartedTurnWaiters.clear();
+    void this.emitUsageUpdate();
+    return true;
+  }
+
+  private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
+    if (this.finishAgentStartedTurn(event.turnId)) return;
+    this.terminalsAwaitingCall.length = 0;
     const driver = this.driverFor(event.turnId);
     if (driver === undefined) return;
     const error = event.error as TurnEndError | undefined;

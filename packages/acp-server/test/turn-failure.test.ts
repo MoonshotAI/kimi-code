@@ -813,6 +813,30 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     await observed;
   });
 
+  test('does not deadlock preemption when an unscoped event arrives before the agent-started turn ends', async () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
+    const observed = answer.catch((error: unknown) => ({ error }));
+    await vi.waitFor(() => {
+      expect(editor.cancels).toEqual([{ turnId: 7 }]);
+    });
+
+    (editor.session as unknown as { dispatchUnscoped(dispatch: () => void): void }).dispatchUnscoped(() => {});
+    editor.endTurn(7, 'cancelled');
+
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    }, { timeout: 1_000 });
+    editor.launch({ turn_id: 8 });
+    await vi.waitFor(() => {
+      expect(editor.turnId()).toBe(8);
+    });
+    editor.endTurn(8, 'completed');
+    await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
+    await observed;
+  });
+
   test('rejects a second prompt while a local command is pending during an agent-started turn', async () => {
     const editor = cancellableSession();
     editor.startTaskNotification(7);
@@ -4949,6 +4973,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     editor.say(2, 'The task ');
     editor.startTurn(2, { kind: 'task' });
     editor.say(2, 'finished.');
+    editor.endTurn(2);
     expect(editor.agentText()).toBe('');
 
     editor.rejectLaunch(Object.assign(new Error('another turn is already in progress'), { code: 'turn.agent_busy' }));
