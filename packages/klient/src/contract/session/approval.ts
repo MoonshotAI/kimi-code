@@ -13,7 +13,7 @@ export const approvalRequestSchema = z.object({
   action: z.string(),
   display: z.unknown(),
   approvalDetail: z.object({
-    outcome: z.enum(['denied', 'failed']),
+    outcome: z.enum(['escalated', 'failed']),
     risk: z.enum(['low', 'medium', 'high']).optional(),
     reason: z.string(),
   }).optional(),

@@ -66,6 +66,15 @@ const DecisionSchema = z.union([
     reason: z.string().nullable(),
   }).strict().transform(({ risk }) => ({ decision: 'allow' as const, risk })),
   z.object({
+    risk: z.enum(['low', 'medium']),
+    decision: z.literal('escalate'),
+    reason: z.string().nullable(),
+  }).strict().transform(({ risk, reason }) => ({
+    decision: 'escalate' as const,
+    risk,
+    reason: reason === null ? undefined : sliceOnCodePointBoundary(reason, 1000),
+  })),
+  z.object({
     risk: z.enum(['low', 'medium', 'high']),
     decision: z.literal('deny'),
     reason: z.string().nullable(),
@@ -85,7 +94,7 @@ const RESPONSE_FORMAT = {
       type: 'object',
       properties: {
         risk: { type: 'string', enum: ['low', 'medium', 'high'] },
-        decision: { type: 'string', enum: ['allow', 'deny'] },
+        decision: { type: 'string', enum: ['allow', 'deny', 'escalate'] },
         reason: { type: ['string', 'null'] },
       },
       required: ['risk', 'decision', 'reason'],

@@ -125,8 +125,8 @@ describe('ApprovalPanelComponent', () => {
 
   it.each([
     {
-      detail: { outcome: 'denied', risk: 'medium', reason: 'Creating remote resources was not explicitly authorized.' },
-      title: "Auto Review didn't approve",
+      detail: { outcome: 'escalated', risk: 'medium', reason: 'Creating remote resources was not explicitly specified.' },
+      title: 'Auto Review needs confirmation',
     },
     {
       detail: { outcome: 'failed', reason: 'Review timed out.' },
@@ -149,18 +149,18 @@ describe('ApprovalPanelComponent', () => {
     expect(titleLine).toContain(currentTheme.fg('warning', title));
   });
 
-  it('strips terminal escape sequences from Auto Review denial reasons', () => {
+  it('strips terminal escape sequences from Auto Review escalation reasons', () => {
     const data = adaptApprovalRequest({
       toolCallId: 'tool_osc',
       toolName: 'Bash',
       action: 'run',
       display: { kind: 'command', command: 'echo hi' },
-      approvalDetail: { outcome: 'denied', risk: 'low', reason: 'Blocked \u001B]52;c;Ymxh\u0007 clipboard \u001B[31mwrite' },
+      approvalDetail: { outcome: 'escalated', risk: 'low', reason: 'Confirm \u001B]52;c;Ymxh\u0007 clipboard \u001B[31mwrite' },
     });
     const rendered = mount(new ApprovalPanelComponent({ data }, () => {})).render(100).join('\n');
     expect(rendered).not.toContain('52;c;');
     expect(rendered).not.toContain('\u0007');
-    expect(strip(rendered)).toContain('Blocked  clipboard write');
+    expect(strip(rendered)).toContain('Confirm  clipboard write');
   });
 
   it('keeps generic MCP description visible below an Auto Review failure banner', () => {

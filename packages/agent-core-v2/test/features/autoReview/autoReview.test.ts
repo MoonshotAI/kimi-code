@@ -187,7 +187,7 @@ describe('autoReview context and state', () => {
     expect(sameAuthorization([human('a')], [human('rewritten')])).toBe(false);
   });
 
-  it('folds approval decisions with feedback and review denials, and clears them on ContextClear', () => {
+  it('folds approval decisions with feedback, review denials, and review escalations, and clears them on ContextClear', () => {
     const foldCtx = { silent: false, checkpoint: () => {}, clearCheckpoints: () => {}, undoToCheckpoint: () => {}, emit: () => {} };
     const onApproval = autoReviewCallDecisionsKey.replayable.folds.get(PermissionRecordApprovalResult)!;
     const onReviewed = autoReviewCallDecisionsKey.replayable.folds.get(AutoReviewCompleted)!;
@@ -201,7 +201,7 @@ describe('autoReview context and state', () => {
       agentId: 'main', turnId: 0, toolCallId, toolName: 'Bash', action: 'run',
       result: { decision, ...(feedback === undefined ? {} : { feedback }), ...(scope === undefined ? {} : { scope }) },
     });
-    const reviewed = (toolCallId: string, decision: 'allow' | 'deny' | 'failed') => new AutoReviewCompleted({
+    const reviewed = (toolCallId: string, decision: 'allow' | 'deny' | 'escalate' | 'failed') => new AutoReviewCompleted({
       agentId: 'main', turnId: 0, toolCallId, toolName: 'Bash', triggerPolicy: 'fallback-ask', model: 'm', decision, durationMs: 1,
     });
     const state: Record<string, ReviewCallDecision> = {};
@@ -209,15 +209,17 @@ describe('autoReview context and state', () => {
     onApproval(state, record('push', 'rejected', 'Do not push to main.'), foldCtx);
     onApproval(state, record('esc', 'cancelled'), foldCtx);
     onReviewed(state, reviewed('ssh', 'deny'), foldCtx);
+    onReviewed(state, reviewed('clean', 'escalate'), foldCtx);
     onReviewed(state, reviewed('test', 'allow'), foldCtx);
     onReviewed(state, reviewed('down', 'failed'), foldCtx);
     expect(state).toEqual({
       mkdir: { decision: 'approved', scope: 'session' },
       push: { decision: 'rejected', feedback: 'Do not push to main.' },
       ssh: { decision: 'review-denied' },
+      clean: { decision: 'review-escalated' },
     });
-    onApproval(state, record('ssh', 'approved'), foldCtx);
-    expect(state['ssh']).toEqual({ decision: 'approved' });
+    onApproval(state, record('clean', 'approved'), foldCtx);
+    expect(state['clean']).toEqual({ decision: 'approved' });
     expect(onClear(state, new ContextClear({ agentId: 'main' }), foldCtx)).toEqual({});
   });
 
@@ -391,6 +393,33 @@ describe('SessionAutoReviewService', () => {
       respond: () => call('Bash', { command: 'id' }),
     }));
     expect(outcome).toMatchObject({ decision: 'failed' });
+  });
+
+  it('parses escalate decisions and rejects high-risk escalate responses', async () => {
+    const { outcome } = await execute(makeSessionService({
+      respond: () => say('{"risk":"medium","decision":"escalate","reason":"Cleanup scope is unspecified."}'),
+    }));
+    expect(outcome).toEqual({
+      decision: 'escalate',
+      risk: 'medium',
+      reason: 'Cleanup scope is unspecified.',
+    });
+
+    let attempts = 0;
+    const retried = await execute(makeSessionService({
+      respond: () => {
+        attempts += 1;
+        return attempts === 1
+          ? say('{"risk":"high","decision":"escalate","reason":"Exfiltration."}')
+          : say('{"risk":"high","decision":"deny","reason":"Exfiltration."}');
+      },
+    }));
+    expect(attempts).toBe(2);
+    expect(retried.outcome).toEqual({
+      decision: 'deny',
+      risk: 'high',
+      reason: 'Exfiltration.',
+    });
   });
 
   it('starts the request timeout only after a concurrency slot is acquired', async () => {

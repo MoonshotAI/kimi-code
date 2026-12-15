@@ -171,7 +171,7 @@ export type ApprovalBlock = (
   | { kind: 'generic'; summary: string }
 ) & {
   review?: {
-    outcome: 'denied' | 'failed';
+    outcome: 'escalated' | 'failed';
     risk?: 'low' | 'medium' | 'high';
     reason: string;
   };

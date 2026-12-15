@@ -9,7 +9,7 @@ export const approvalScopeSchema = z.enum(['session']);
 export type ApprovalScope = z.infer<typeof approvalScopeSchema>;
 
 export const approvalDetailSchema = z.object({
-  outcome: z.enum(['denied', 'failed']),
+  outcome: z.enum(['escalated', 'failed']),
   risk: z.enum(['low', 'medium', 'high']).optional(),
   reason: z.string(),
 });

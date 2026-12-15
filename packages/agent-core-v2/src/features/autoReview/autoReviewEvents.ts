@@ -16,7 +16,7 @@ const autoReviewCompletedSchema = z.object({
   toolName: z.string(),
   triggerPolicy: z.string(),
   model: z.string(),
-  decision: z.enum(['allow', 'deny', 'failed']),
+  decision: z.enum(['allow', 'deny', 'escalate', 'failed']),
   risk: z.enum(['low', 'medium', 'high']).optional(),
   failureKind: z.enum(['unavailable', 'config']).optional(),
   reason: z.string().optional(),
@@ -79,6 +79,8 @@ export const autoReviewCallDecisionsKey = defineState(
   .on(AutoReviewCompleted, (s, e) => {
     if (e.decision === 'deny') {
       s[e.toolCallId] = { decision: 'review-denied' };
+    } else if (e.decision === 'escalate') {
+      s[e.toolCallId] = { decision: 'review-escalated' };
     }
   });
 

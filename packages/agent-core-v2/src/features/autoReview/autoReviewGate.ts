@@ -70,25 +70,27 @@ export function resolveAutoReview(
   review: AutoReviewOutcome,
   mode: PermissionMode,
 ): PermissionPolicyEvaluation {
-  if (review.decision === 'allow' && canDelegateReview(baseAsk, mode)) {
-    return {
-      policyName: AUTO_REVIEW_ORIGIN,
-      result: {
-        kind: 'approve',
-        reason: { ...baseAsk.reason, review_risk: review.risk },
-        executionMetadata: evaluation.result.kind === 'approve' ? evaluation.result.executionMetadata : undefined,
-      },
-    };
-  }
-  if (mode === 'auto') {
-    return { policyName: AUTO_REVIEW_ORIGIN, result: denial(context, review, baseAsk.reason) };
+  if (canDelegateReview(baseAsk, mode)) {
+    if (review.decision === 'allow') {
+      return {
+        policyName: AUTO_REVIEW_ORIGIN,
+        result: {
+          kind: 'approve',
+          reason: { ...baseAsk.reason, review_risk: review.risk },
+          executionMetadata: evaluation.result.kind === 'approve' ? evaluation.result.executionMetadata : undefined,
+        },
+      };
+    }
+    if (review.decision === 'deny' || mode === 'auto') {
+      return { policyName: AUTO_REVIEW_ORIGIN, result: denial(context, review, baseAsk.reason) };
+    }
   }
   return { policyName: AUTO_REVIEW_ORIGIN, result: fallbackAsk(context, review, baseAsk) };
 }
 
 function denial(
   context: ResolvedToolExecutionHookContext,
-  review: AutoReviewOutcome,
+  review: Exclude<AutoReviewOutcome, { readonly decision: 'allow' }>,
   baseReason?: PermissionDecisionReason,
 ): Extract<PermissionPolicyResult, { kind: 'deny' }> {
   if (review.decision === 'failed') {
@@ -98,10 +100,17 @@ function denial(
       reason: { ...baseReason, review_error: true },
     };
   }
-  const suffix = review.decision === 'deny' && review.reason !== undefined ? ` ${review.reason}` : '';
+  const suffix = review.reason !== undefined && review.reason.length > 0 ? ` ${review.reason}` : '';
+  if (review.decision === 'escalate') {
+    return {
+      kind: 'deny',
+      message: `Auto Review did not auto-run tool "${context.toolCall.name}" because user authorization is ambiguous.${suffix} Do not retry the same broad or irreversible action. Prefer a reversible or narrower alternative and continue autonomously; only stop to ask the user in your reply if this exact action and target are strictly required.`,
+      reason: { ...baseReason, review_risk: review.risk },
+    };
+  }
   const guidance = review.risk === 'high'
     ? 'High-risk actions cannot be authorized through Auto Review. Do not retry it or work around the review; tell the user it was blocked.'
-    : 'Do not retry it or work around the review. If the action is still required, end your reply by stating the exact action and its target and asking the user to confirm.';
+    : 'Do not retry it or work around the review; continue without this action if possible, or end your reply by stating the exact action and its target and asking the user to confirm.';
   return {
     kind: 'deny',
     message: `Auto Review denied tool "${context.toolCall.name}"; it was not executed.${suffix} ${guidance}`,
@@ -114,7 +123,7 @@ function fallbackAsk(
   review: AutoReviewOutcome,
   baseAsk: AskPolicyResult,
 ): AskPolicyResult {
-  if (review.decision === 'allow') {
+  if (review.decision === 'allow' || review.decision === 'deny') {
     return {
       ...baseAsk,
       kind: 'ask',
@@ -148,7 +157,7 @@ function fallbackAsk(
     kind: 'ask',
     reason: { ...baseAsk.reason, review_risk: review.risk },
     approvalDetail: {
-      outcome: 'denied',
+      outcome: 'escalated',
       risk: review.risk,
       reason: reviewReason,
     },
@@ -157,7 +166,7 @@ function fallbackAsk(
       ? baseAsk.resolveApproval?.(response)
       : {
           kind: 'deny',
-          message: `Tool "${context.toolCall.name}" was not run because ${response.decision === 'cancelled' ? 'the approval request was cancelled' : 'the user rejected the approval request'}.${response.feedback !== undefined && response.feedback.length > 0 ? ` User feedback: ${response.feedback}` : ''}\nAuto Review had flagged this action (${review.risk} risk): ${reviewReason}`,
+          message: `Tool "${context.toolCall.name}" was not run because ${response.decision === 'cancelled' ? 'the approval request was cancelled' : 'the user rejected the approval request'}.${response.feedback !== undefined && response.feedback.length > 0 ? ` User feedback: ${response.feedback}` : ''}\nAuto Review had escalated this action for confirmation (${review.risk} risk): ${reviewReason}`,
         },
   };
 }

@@ -3668,7 +3668,7 @@
                       "properties": {
                         "outcome": {
                           "enum": [
-                            "denied",
+                            "escalated",
                             "failed"
                           ],
                           "type": "string"

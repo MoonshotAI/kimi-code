@@ -204,16 +204,16 @@ describe('buildPermissionToolCallUpdate', () => {
     });
   });
 
-  it('includes Auto Review denial details in the approval prompt', () => {
+  it('includes Auto Review escalation details in the approval prompt', () => {
     const update = buildPermissionToolCallUpdate({
       ...makeRequest(commandDisplay, 1),
-      approvalDetail: { outcome: 'denied', risk: 'high', reason: 'Exposes credentials.' },
+      approvalDetail: { outcome: 'escalated', risk: 'medium', reason: 'Clean scope was not specified.' },
     });
     expect(update.content?.at(-1)).toMatchObject({
       type: 'content',
       content: {
         type: 'text',
-        text: "Auto Review didn't approve: Exposes credentials.\n\nRequesting approval to run `echo hi`",
+        text: 'Auto Review needs confirmation: Clean scope was not specified.\n\nRequesting approval to run `echo hi`',
       },
     });
   });

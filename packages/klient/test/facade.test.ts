@@ -111,18 +111,18 @@ describe('facade routing', () => {
     ]);
   });
 
-  it('lists pending approvals denied by Auto Review at low risk', async () => {
+  it('lists pending approvals escalated by Auto Review', async () => {
     const channel = new FakeChannel();
     const klient = createKlientFromChannel(channel);
     const approval = {
-      id: 'approval-low-risk',
+      id: 'approval-escalated',
       toolName: 'Bash',
       action: 'Run command',
-      display: { kind: 'command', command: 'echo hello' },
+      display: { kind: 'command', command: 'git clean -fdx' },
       approvalDetail: {
-        outcome: 'denied',
-        risk: 'low',
-        reason: 'User boundary forbids this action.',
+        outcome: 'escalated',
+        risk: 'medium',
+        reason: 'Command deletes untracked files while the cleanup scope was unspecified.',
       },
     };
     channel.results.set('sessionApprovalService.listPending', [approval]);

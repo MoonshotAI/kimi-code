@@ -354,7 +354,7 @@ onActivated(() => {
 });
 function reviewTitle(review: NonNullable<ApprovalBlock['review']>): string {
   if (review.outcome === 'failed') return t('approval.reviewFailed');
-  return t('approval.reviewDenied');
+  return t('approval.reviewEscalated');
 }
 
 onUpdated(updateScrollSeams);
@@ -393,7 +393,7 @@ onUpdated(updateScrollSeams);
 
     <div v-if="paneMounted" ref="paneEl" class="apane" :inert="minimized">
       <div class="ab" :class="{ 'has-feedback': feedbackOpen }">
-        <div v-if="block.review" class="review-detail">
+        <div v-if="block.review" class="review-detail" :class="{ 'is-failed': block.review.outcome === 'failed' }">
           <div class="review-title">{{ reviewTitle(block.review) }}</div>
           <div class="review-body">{{ block.review.reason }}</div>
         </div>
@@ -646,8 +646,11 @@ onUpdated(updateScrollSeams);
 .review-detail {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  color: var(--color-danger);
   font: var(--text-sm)/var(--leading-normal) var(--font-ui);
+}
+.shell-danger,
+.review-detail.is-failed {
+  color: var(--color-danger);
   background: var(--color-danger-soft);
 }
 .shell-danger {
@@ -662,6 +665,8 @@ onUpdated(updateScrollSeams);
   flex-direction: column;
   gap: 2px;
   margin-bottom: var(--space-2);
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }

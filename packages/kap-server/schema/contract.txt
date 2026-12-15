@@ -1255,7 +1255,7 @@ GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.interaction_id: string minLength=1
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.kind: enum "approval"
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.action: string
-GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.approval_detail.outcome: enum "denied"|"failed"
+GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.approval_detail.outcome: enum "escalated"|"failed"
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.approval_detail.reason: string
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.approval_detail.risk: enum "high"|"low"|"medium" optional
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.approval_detail: object closed optional
@@ -3696,7 +3696,7 @@ POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_intera
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.interaction_id: string minLength=1
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.kind: enum "approval"
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.action: string
-POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.approval_detail.outcome: enum "denied"|"failed"
+POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.approval_detail.outcome: enum "escalated"|"failed"
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.approval_detail.reason: string
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.approval_detail.risk: enum "high"|"low"|"medium" optional
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.approval_detail: object closed optional
@@ -4282,7 +4282,7 @@ ws server message interaction<interaction#0>.interaction_id: string minLength=1
 ws server message interaction<interaction#0>.kind: const "approval"
 ws server message interaction<interaction#0>.outcome: enum "answered"|"approved"|"cancelled"|"dismissed"|"rejected" optional
 ws server message interaction<interaction#0>.request.action: string
-ws server message interaction<interaction#0>.request.approval_detail.outcome: enum "denied"|"failed"
+ws server message interaction<interaction#0>.request.approval_detail.outcome: enum "escalated"|"failed"
 ws server message interaction<interaction#0>.request.approval_detail.reason: string
 ws server message interaction<interaction#0>.request.approval_detail.risk: enum "high"|"low"|"medium" optional
 ws server message interaction<interaction#0>.request.approval_detail: object optional

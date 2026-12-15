@@ -118,7 +118,7 @@ interface AutoReviewDecisionPayload {
   toolName: string;
   triggerPolicy: string;
   model: string;
-  decision: 'allow' | 'deny' | 'failed';
+  decision: 'allow' | 'deny' | 'escalate' | 'failed';
   risk?: 'low' | 'medium' | 'high';
   failureKind?: 'unavailable' | 'config';
   reason?: string;

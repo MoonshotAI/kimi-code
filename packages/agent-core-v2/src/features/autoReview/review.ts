@@ -9,6 +9,7 @@ export type AutoReviewFailureKind = 'unavailable' | 'config';
 
 export type AutoReviewOutcome =
   | { readonly decision: 'allow'; readonly risk: 'low' | 'medium' }
+  | { readonly decision: 'escalate'; readonly risk: 'low' | 'medium'; readonly reason?: string }
   | { readonly decision: 'deny'; readonly risk: 'low' | 'medium' | 'high'; readonly reason?: string }
   | { readonly decision: 'failed'; readonly kind: AutoReviewFailureKind; readonly reason: string };
 

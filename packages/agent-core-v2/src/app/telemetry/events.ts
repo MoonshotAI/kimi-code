@@ -223,7 +223,7 @@ export interface AutoReviewDecisionEvent {
   tool_name: string;
   trigger_policy: string;
   model: string;
-  decision: 'allow' | 'deny' | 'failed';
+  decision: 'allow' | 'deny' | 'escalate' | 'failed';
   risk?: 'low' | 'medium' | 'high';
   failure_kind?: 'unavailable' | 'config';
   duration_ms: number;
@@ -1122,7 +1122,7 @@ export const telemetryEventDefinitions = {
       tool_name: 'Tool being reviewed',
       trigger_policy: 'Policy that would have asked the user without the mode-level approval',
       model: 'Reviewer model alias',
-      decision: 'Whether the reviewer allowed, denied, or failed to decide',
+      decision: 'Whether the reviewer allowed, denied, escalated, or failed to decide',
       risk: 'Reviewer risk classification; absent when review failed',
       failure_kind: 'Whether a failed review was unavailable (fell back to native policy) or a config/auth error',
       duration_ms: 'Total review time in milliseconds',

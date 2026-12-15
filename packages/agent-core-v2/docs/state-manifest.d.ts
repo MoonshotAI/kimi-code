@@ -1355,14 +1355,14 @@ export interface AgentStateSnapshot {
       }[];
     }[];
     readonly callDecisions: Readonly<Record<string, /* ReviewCallDecision — packages/agent-core-v2/src/features/autoReview/context.ts */ {
-      readonly decision: 'approved' | 'rejected' | 'review-denied';
+      readonly decision: 'approved' | 'rejected' | 'review-denied' | 'review-escalated';
       readonly scope?: 'session';
       readonly feedback?: string;
     }>>;
   } | undefined;
   // replayable · durable · undoable — folds: ContextClear, PermissionRecordApprovalResult, AutoReviewCompleted
   'autoReview.callDecisions': Record<string, /* ReviewCallDecision — packages/agent-core-v2/src/features/autoReview/context.ts */ {
-    readonly decision: 'approved' | 'rejected' | 'review-denied';
+    readonly decision: 'approved' | 'rejected' | 'review-denied' | 'review-escalated';
     readonly scope?: 'session';
     readonly feedback?: string;
   }>;

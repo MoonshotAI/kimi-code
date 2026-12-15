@@ -614,7 +614,7 @@ export interface ApprovalResponse {
 }
 
 export interface ApprovalReviewDetail {
-  outcome: 'denied' | 'failed';
+  outcome: 'escalated' | 'failed';
   risk?: 'low' | 'medium' | 'high';
   reason: string;
 }

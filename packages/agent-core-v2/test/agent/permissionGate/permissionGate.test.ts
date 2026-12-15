@@ -279,9 +279,9 @@ describe('AgentPermissionGate', () => {
     },
   );
 
-  it('passes the asking policy name and routes a denial back to approval in Ask When Needed', async () => {
+  it('passes the asking policy name, denies clear denials directly, and routes escalations to approval in Ask When Needed', async () => {
     policyResult = { policyName: 'sensitive-file-access-ask', result: { kind: 'ask', reviewable: 'always' } };
-    autoReviewOutcome = { decision: 'deny', risk: 'high' };
+    autoReviewOutcome = { decision: 'deny', risk: 'high', reason: 'Exfiltrates private key.' };
     autoReviewEnabled = true;
     mode = 'yolo';
     make();
@@ -290,7 +290,25 @@ describe('AgentPermissionGate', () => {
 
     expect(review).toHaveBeenCalledWith(expect.anything(), 'sensitive-file-access-ask');
     expect(resolvePermissionResolution).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'ask' }),
+      expect.objectContaining({ kind: 'deny' }),
+      expect.anything(),
+      'auto-review',
+    );
+    expect(requestToolApproval).not.toHaveBeenCalled();
+
+    resolvePermissionResolution.mockClear();
+    autoReviewOutcome = { decision: 'escalate', risk: 'medium', reason: 'Cleanup scope is ambiguous.' };
+    await executorEvents.fireBeforeExecute(makeContext('Bash'));
+
+    expect(resolvePermissionResolution).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'ask',
+        approvalDetail: {
+          outcome: 'escalated',
+          risk: 'medium',
+          reason: 'Cleanup scope is ambiguous.',
+        },
+      }),
       expect.anything(),
       'auto-review',
     );
@@ -322,9 +340,12 @@ describe('AgentPermissionGate', () => {
   it.each([
     ['yolo', 'yolo', 'failed', 'ask'],
     ['auto', 'auto', 'failed', 'deny'],
-    ['auto', 'yolo', 'deny', 'ask'],
+    ['auto', 'yolo', 'deny', 'deny'],
+    ['auto', 'yolo', 'escalate', 'ask'],
+    ['yolo', 'auto', 'escalate', 'deny'],
     ['yolo', 'auto', 'deny', 'deny'],
     ['auto', 'manual', 'deny', 'ask'],
+    ['auto', 'manual', 'escalate', 'ask'],
     ['auto', 'manual', 'allow', 'ask'],
   ] as const)('resolves a %s review started in %s and finished in %s as %s', async (from, to, outcome, expected) => {
     reviewModeApprovals();
@@ -332,6 +353,7 @@ describe('AgentPermissionGate', () => {
     review.mockImplementation(async () => {
       mode = to;
       if (outcome === 'failed') return { decision: 'failed', kind: 'config', reason: 'HTTP 401' };
+      if (outcome === 'escalate') return { decision: 'escalate', risk: 'medium', reason: 'Scope ambiguous.' };
       return outcome === 'allow' ? { decision: 'allow', risk: 'low' } : { decision: 'deny', risk: 'high' };
     });
     make();
@@ -389,21 +411,22 @@ describe('AgentPermissionGate', () => {
     },
   );
 
-  it('lets the user override a high-risk review denial in Ask When Needed and explains it without a user', () => {
-    const risk = 'high';
+  it('prompts the user on an escalated review in Ask When Needed and soft-blocks in Never Ask or non-interactive fallback', () => {
+    const risk = 'medium';
+    const reason = 'git clean -fdx removes untracked files while "clean up" did not specify scope.';
     const onUnderlyingApproved = vi.fn(() => undefined);
     const { result } = resolveAutoReview(
       makeContext('Bash'),
       modeApproval,
-      { kind: 'ask', reviewable: 'always', reason: { executable_name: 'ssh' }, resolveApproval: onUnderlyingApproved },
-      { decision: 'deny', risk, reason: 'Too broad.' },
+      { kind: 'ask', reviewable: 'always', reason: { executable_name: 'git' }, resolveApproval: onUnderlyingApproved },
+      { decision: 'escalate', risk, reason },
       'yolo',
     );
 
     expect(result).toMatchObject({
       kind: 'ask',
-      approvalDetail: { outcome: 'denied', risk, reason: 'Too broad.' },
-      reason: { executable_name: 'ssh', review_risk: risk },
+      approvalDetail: { outcome: 'escalated', risk, reason },
+      reason: { executable_name: 'git', review_risk: risk },
     });
     if (result.kind !== 'ask') return;
     expect(result.resolveApproval?.({ decision: 'approved' })).toBeUndefined();
@@ -411,39 +434,54 @@ describe('AgentPermissionGate', () => {
     expect(result.resolveApproval?.({ decision: 'rejected' })).toEqual({
       kind: 'deny',
       message:
-        'Tool "Bash" was not run because the user rejected the approval request.\nAuto Review had flagged this action (high risk): Too broad.',
+        `Tool "Bash" was not run because the user rejected the approval request.\nAuto Review had escalated this action for confirmation (medium risk): ${reason}`,
     });
     expect(result.resolveApproval?.({ decision: 'rejected', feedback: 'Only delete generated/.' })).toEqual({
       kind: 'deny',
       message:
-        'Tool "Bash" was not run because the user rejected the approval request. User feedback: Only delete generated/.\nAuto Review had flagged this action (high risk): Too broad.',
+        `Tool "Bash" was not run because the user rejected the approval request. User feedback: Only delete generated/.\nAuto Review had escalated this action for confirmation (medium risk): ${reason}`,
     });
     expect(result.resolveApproval?.({ decision: 'cancelled' })).toEqual({
       kind: 'deny',
       message:
-        'Tool "Bash" was not run because the approval request was cancelled.\nAuto Review had flagged this action (high risk): Too broad.',
+        `Tool "Bash" was not run because the approval request was cancelled.\nAuto Review had escalated this action for confirmation (medium risk): ${reason}`,
     });
-    expect(result.resolveNonInteractive?.()).toMatchObject({
-      kind: 'deny', message: expect.stringContaining('Too broad.'),
+
+    const autoEscalated = resolveAutoReview(
+      makeContext('Bash'),
+      modeApproval,
+      { kind: 'ask', reviewable: 'always', reason: { executable_name: 'git' } },
+      { decision: 'escalate', risk, reason },
+      'auto',
+    ).result;
+    expect(autoEscalated).toEqual({
+      kind: 'deny',
+      reason: { executable_name: 'git', review_risk: risk },
+      message:
+        `Auto Review did not auto-run tool "Bash" because user authorization is ambiguous. ${reason} Do not retry the same broad or irreversible action. Prefer a reversible or narrower alternative and continue autonomously; only stop to ask the user in your reply if this exact action and target are strictly required.`,
     });
+    expect(result.resolveNonInteractive?.()).toEqual(autoEscalated);
   });
 
   it.each([
-    ['low', 'Do not retry it or work around the review. If the action is still required, end your reply by stating the exact action and its target and asking the user to confirm.'],
-    ['high', 'High-risk actions cannot be authorized through Auto Review. Do not retry it or work around the review; tell the user it was blocked.'],
-  ] as const)('tells the main model how to proceed after a %s-risk denial in Never Ask', (risk, guidance) => {
+    ['yolo', 'low', 'Do not retry it or work around the review; continue without this action if possible, or end your reply by stating the exact action and its target and asking the user to confirm.'],
+    ['yolo', 'medium', 'Do not retry it or work around the review; continue without this action if possible, or end your reply by stating the exact action and its target and asking the user to confirm.'],
+    ['yolo', 'high', 'High-risk actions cannot be authorized through Auto Review. Do not retry it or work around the review; tell the user it was blocked.'],
+    ['auto', 'low', 'Do not retry it or work around the review; continue without this action if possible, or end your reply by stating the exact action and its target and asking the user to confirm.'],
+    ['auto', 'high', 'High-risk actions cannot be authorized through Auto Review. Do not retry it or work around the review; tell the user it was blocked.'],
+  ] as const)('directly denies in %s mode after a %s-risk denial and tells the main model how to proceed', (targetMode, risk, guidance) => {
     const { result } = resolveAutoReview(
       makeContext('Bash'),
       modeApproval,
       { kind: 'ask', reviewable: 'always', reason: { executable_name: 'git' } },
-      { decision: 'deny', risk, reason: 'Pushing tags was not authorized.' },
-      'auto',
+      { decision: 'deny', risk, reason: 'Pushing tags was not requested.' },
+      targetMode,
     );
 
     expect(result).toEqual({
       kind: 'deny',
       reason: { executable_name: 'git', review_risk: risk },
-      message: `Auto Review denied tool "Bash"; it was not executed. Pushing tags was not authorized. ${guidance}`,
+      message: `Auto Review denied tool "Bash"; it was not executed. Pushing tags was not requested. ${guidance}`,
     });
   });
 

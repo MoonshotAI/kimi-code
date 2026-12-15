@@ -29,7 +29,7 @@ export interface ReviewGitStatus {
 }
 
 export interface ReviewCallDecision {
-  readonly decision: 'approved' | 'rejected' | 'review-denied';
+  readonly decision: 'approved' | 'rejected' | 'review-denied' | 'review-escalated';
   readonly scope?: 'session';
   readonly feedback?: string;
 }

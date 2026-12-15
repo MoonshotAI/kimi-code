@@ -3,7 +3,7 @@ import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 export type ApprovalDecision = 'approved' | 'rejected' | 'cancelled';
 
 export interface ApprovalReviewDetail {
-  readonly outcome: 'denied' | 'failed';
+  readonly outcome: 'escalated' | 'failed';
   readonly risk?: 'low' | 'medium' | 'high';
   readonly reason: string;
 }
@@ -11,7 +11,7 @@ export interface ApprovalReviewDetail {
 export function formatApprovalReviewTitle(review: ApprovalReviewDetail): string {
   return review.outcome === 'failed'
     ? "Auto Review couldn't finish"
-    : "Auto Review didn't approve";
+    : 'Auto Review needs confirmation';
 }
 
 export interface ApprovalRequest {

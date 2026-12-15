@@ -784,7 +784,10 @@ export const WIRE_RENDERERS: RendererMap = {
           <Mono>
             {r.toolName}#{r.toolCallId.slice(-8)}
           </Mono>
-          <Pill tone={r.decision === 'allow' ? 'success' : 'error'} variant="soft">
+          <Pill
+            tone={r.decision === 'allow' ? 'success' : r.decision === 'escalate' ? 'warning' : 'error'}
+            variant="soft"
+          >
             {r.decision}
           </Pill>
           {r.risk === undefined ? null : <Dim>{r.risk}</Dim>}

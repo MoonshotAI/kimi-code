@@ -5075,7 +5075,7 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
         toolName: 'Bash',
         action: 'run',
         display: { command: 'echo ok' },
-        approvalDetail: { outcome: 'denied', risk: 'high', reason: 'Not authorized.' },
+        approvalDetail: { outcome: 'escalated', risk: 'medium', reason: 'Scope needs confirmation.' },
       },
       tags: { agentId: 'main', sessionId: sid, toolCallId: 'tc_wait_1' },
     });
@@ -5093,9 +5093,9 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
     expect(approvalWait.data.timed_out).toBe(false);
     expect(approvalWait.data.pending_interactions.map((i) => i.interaction_id)).toEqual([parked.id]);
     expect(approvalWait.data.pending_interactions[0]?.request?.approval_detail).toEqual({
-      outcome: 'denied',
-      risk: 'high',
-      reason: 'Not authorized.',
+      outcome: 'escalated',
+      risk: 'medium',
+      reason: 'Scope needs confirmation.',
     });
 
     await fetch(`${base}/api/v1/sessions/${sid}/interactions/${parked.id}`, {
