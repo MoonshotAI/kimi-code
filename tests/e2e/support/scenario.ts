@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -145,6 +145,7 @@ export interface ScenarioGit {
 
 export interface ScenarioOptions {
   readonly browserSite?: true;
+  readonly ripgrep?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
@@ -737,6 +738,12 @@ class ScenarioSession {
       seedFiles(home.home, options.homeFiles ?? {}),
       seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
+    if (options.ripgrep) {
+      const { rgPath } = await import('@vscode/ripgrep');
+      const bin = userBinOf(home);
+      await mkdir(bin, { recursive: true });
+      await copyFile(rgPath, join(bin, basename(rgPath)));
+    }
     const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);

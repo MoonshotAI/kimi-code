@@ -9,6 +9,7 @@ function matchPaths(text: string): string[] {
 scenario(
   'finds a file by name and content, then reads and edits only that match after restarting',
   {
+    ripgrep: true,
     workspace: {
       'plans/north/release.txt': 'stage: ready\nowner: Cedar\n',
       'plans/south/release.txt': 'stage: draft\nowner: Rowan\n',
