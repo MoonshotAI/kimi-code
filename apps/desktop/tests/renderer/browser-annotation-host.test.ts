@@ -2,12 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import type { BrowserReferenceComposerTarget } from '@moonshot-ai/app-components';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
 const dialogs = vi.hoisted(() => ({
   handlers: null as null | { onConfirm(value?: string): void; onAuxiliary(value?: string): void; onCancel(): void },
   show: vi.fn(), dispose: vi.fn(), release: vi.fn(),
 }));
 
+const hostPlatform = vi.hoisted(() => ({ macos: false }));
+vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()),
+  get isMacosDesktop() { return hostPlatform.macos; },
+}));
 vi.mock('@moonshot-ai/app-ui', () => ({ registerExternalMenuSurface: () => dialogs.release }));
 vi.mock('../../src/renderer/lib/browserOverlayDialog', () => ({ registerBrowserOverlayDialog: (handlers: NonNullable<typeof dialogs.handlers>) => { dialogs.handlers = handlers; return { available: true, show: dialogs.show, dispose: dialogs.dispose }; } }));
 
@@ -170,6 +176,31 @@ describe('browser capture origin', () => {
     await picking;
     expect(dialogs.show).not.toHaveBeenCalled();
     editorHost.dispose();
+  });
+
+  it.each([
+    { macos: true, locale: 'zh' as const, modifierKey: 'Meta', symbol: '⌘' },
+    { macos: false, locale: 'zh' as const, modifierKey: 'Alt', symbol: 'Alt' },
+    { macos: true, locale: 'en' as const, modifierKey: 'Meta', symbol: '⌘' },
+    { macos: false, locale: 'en' as const, modifierKey: 'Alt', symbol: 'Alt' },
+  ])('passes the $locale picker hint with $modifierKey on macos=$macos', async ({ macos, locale, modifierKey, symbol }) => {
+    hostPlatform.macos = macos;
+    const bridge = picker();
+    const i18n = createKimiI18n({ locale });
+    const t = (key: string, values?: Record<string, string | number>) => i18n.global.t(key, values ?? {});
+    const editorHost = createBrowserAnnotationHost({ context: () => 'session-a', revealBrowser: () => false, t, notify: vi.fn() })!;
+    editorHost.registerTarget(target('origin').value);
+    const picking = editorHost.beginPick('page');
+    await vi.waitFor(() => expect(bridge.browserPickAnnotation).toHaveBeenCalledOnce());
+    const options = bridge.browserPickAnnotation.mock.calls[0]![1];
+    expect(options.modifierKey).toBe(modifierKey);
+    expect(options.hintLabel).toContain(`${symbol}+`);
+    expect(options.hintLabel).toContain('Esc');
+    expect(options.hintLabel).not.toContain('{modifier}');
+    editorHost.cancelAll();
+    await picking;
+    editorHost.dispose();
+    hostPlatform.macos = false;
   });
 });
 
