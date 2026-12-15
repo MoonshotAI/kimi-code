@@ -261,14 +261,17 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "上千轮的长会话重开不在 E2E 里造：重开的耗时和复制次数由 51 号的引擎回放守卫看"
+          "scenarios": [
+            "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
           "scenarios": [
             "conversation/compact-builds-the-next-turn-from-the-summary.spec.ts",
             "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts",
-            "sessions/each-session-keeps-its-summary-and-later-replies.spec.ts"
+            "sessions/each-session-keeps-its-summary-and-later-replies.spec.ts",
+            "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts"
           ]
         },
         {
@@ -582,7 +585,8 @@
         {
           "dimension": "cancel-undo-compact",
           "scenarios": [
-            "shell/stopping-the-turn-leaves-background-commands-running.spec.ts"
+            "shell/stopping-the-turn-leaves-background-commands-running.spec.ts",
+            "shell/stopping-one-background-command-keeps-the-other-failure-separate.spec.ts"
           ]
         }
       ]
