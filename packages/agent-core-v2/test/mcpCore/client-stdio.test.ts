@@ -936,6 +936,45 @@ describe('StdioMcpClient', () => {
     expect(StdioMcpClient.maxMessageBytes).toBe(32 * 1024 * 1024);
   });
 
+  it('preserves tool annotations from tools/list', async () => {
+    const harness = wiredStreamClient();
+    try {
+      await connectWiredClient(harness);
+      const listing = harness.client.listTools();
+      const request = await harness.nextRequest();
+      harness.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: request.id,
+          result: {
+            tools: [
+              {
+                name: 'read_file',
+                description: 'Read a file',
+                inputSchema: { type: 'object', properties: {} },
+                annotations: { title: 'Read file', readOnlyHint: true, destructiveHint: false },
+              },
+              {
+                name: 'write_file',
+                description: 'Write a file',
+                inputSchema: { type: 'object', properties: {} },
+              },
+            ],
+          },
+        })}\n`,
+      );
+      const tools = await listing;
+      expect(tools[0]?.annotations).toEqual({
+        title: 'Read file',
+        readOnlyHint: true,
+        destructiveHint: false,
+      });
+      expect(tools[1]?.annotations).toBeUndefined();
+    } finally {
+      await harness.client.close();
+    }
+  });
+
   it('round-trips a multi-MiB UTF-8 result from a real stdio server', async () => {
     const client = createClient({ transport: 'stdio', ...mockStdioServer() });
     const text = '中文🚀'.repeat(512 * 1024);

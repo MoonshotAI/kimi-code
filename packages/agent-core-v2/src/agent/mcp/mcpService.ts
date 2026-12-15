@@ -275,6 +275,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
       entry.name,
       resolved.client,
       resolved.tools,
+      resolved.rawTools,
       resolved.enabledNames,
       resolved.deferred,
     );
@@ -322,12 +323,14 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     serverName: string,
     client: MCPClient,
     tools: readonly KosongTool[],
+    rawTools: readonly MCPToolDefinition[],
     enabledTools: ReadonlySet<string>,
     deferred: boolean,
   ): {
     readonly registered: readonly string[];
     readonly collisions: readonly McpToolCollision[];
   } {
+    const annotationsByName = new Map(rawTools.map((tool) => [tool.name, tool.annotations]));
     const qualifiedNames: string[] = [];
     const collisions: McpToolCollision[] = [];
     const seenInThisCall = new Map<string, string>();
@@ -364,6 +367,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
         this.registry.register(
           createMcpTool(qualified, tool, client, {
             serverName,
+            annotations: annotationsByName.get(tool.name),
             attachmentStore: this.attachmentStore,
             telemetry: this.telemetry,
             providerType: () => this.loop.getModelProviderType(),

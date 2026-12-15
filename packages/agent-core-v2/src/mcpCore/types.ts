@@ -1,4 +1,5 @@
 import { ErrorCodes, Error2 } from '#/errors';
+import type { ToolAnnotations } from '#/tool/toolContract';
 
 export interface MCPEmbeddedResourceContents {
   uri: string;
@@ -29,6 +30,7 @@ export interface MCPToolDefinition {
   name: string;
   description: string;
   inputSchema: unknown;
+  annotations?: ToolAnnotations;
 }
 
 export interface MCPClient {

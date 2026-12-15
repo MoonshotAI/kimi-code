@@ -10,6 +10,7 @@ import type {
 import type { LegacyAfterContext, LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
 import { OrderedHookSlot } from '#/hooks';
 import { BeforeToolExecuteEmitter } from '#/agent/toolExecutor/beforeToolExecuteEvent';
+import type { ToolExecutionOrigin } from '#/tool/toolContract';
 import { toolExecutorHook } from '../../harness/toolHooks';
 import {
   textToolContent,
@@ -21,7 +22,7 @@ export interface ToolExecutorEventStubs {
   readonly executor: IAgentToolExecutorService;
   readonly didExecuteSlot: OrderedHookSlot<ToolDidExecuteContext>;
   fireBeforeExecute(
-    context: ResolvedToolExecutionHookContext,
+    context: ResolvedToolExecutionHookContext & { readonly origin?: ToolExecutionOrigin },
   ): Promise<BeforeExecuteDecision | undefined>;
   fireWillExecute(
     data: IWaitUntilData<WillExecuteToolEvent>,
@@ -90,12 +91,14 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
   };
 }
 
-function decisionContextOf(context: ResolvedToolExecutionHookContext): LegacyDecisionContext {
+function decisionContextOf(
+  context: ResolvedToolExecutionHookContext & { readonly origin?: ToolExecutionOrigin },
+): LegacyDecisionContext {
   return {
     ...context,
     call: context.toolCall,
     taskId: 'stub-task',
-    context: { origin: 'loop', turnId: context.turnId, trace: context.trace },
+    context: { origin: context.origin ?? 'loop', turnId: context.turnId, trace: context.trace },
     prepared: {
       kind: 'execute',
       execution: context.execution,

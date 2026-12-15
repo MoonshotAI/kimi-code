@@ -3,7 +3,7 @@ import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes, toErrorMessage } from '#/errors';
 import { isAbortError } from '#/_base/utils/abort';
 
-import type { ExecutableTool, ExecutableToolContext } from '#/tool/toolContract';
+import type { ExecutableTool, ExecutableToolContext, ToolAnnotations } from '#/tool/toolContract';
 import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
@@ -18,6 +18,7 @@ import {
 interface McpToolOptions {
   readonly attachmentStore: ISessionMediaStore;
   readonly serverName?: string;
+  readonly annotations?: ToolAnnotations;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: () => string | undefined;
   readonly reconnect?: (signal?: AbortSignal) => Promise<MCPClient | undefined>;
@@ -44,6 +45,7 @@ export function createMcpTool(
     name: qualifiedName,
     description: tool.description,
     parameters: tool.parameters,
+    ...(options.annotations === undefined ? {} : { annotations: options.annotations }),
     resolveExecution: (args) => ({
       approvalRule: qualifiedName,
       execute: async (context) => {
