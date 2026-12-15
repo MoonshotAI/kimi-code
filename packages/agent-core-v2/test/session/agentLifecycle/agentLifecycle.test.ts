@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { AgentToolPolicyService } from '#/agent/toolPolicy/toolPolicyService';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
@@ -198,6 +200,7 @@ function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentPermissionRulesService, AgentPermissionRulesService, ScopeActivation.OnScopeCreated, 'permissionRules');
   add(IAgentProfileService, AgentProfileService, ScopeActivation.OnScopeCreated, 'profile');
   add(IAgentStateService, AgentStateService, ScopeActivation.OnScopeCreated, 'state');
+  add(IAgentToolPolicyService, AgentToolPolicyService, ScopeActivation.OnDemand, 'toolPolicy');
   add(IAgentToolActivationService, AgentToolActivationService, ScopeActivation.OnScopeCreated, 'toolActivation');
   add(IAgentToolDedupeService, AgentToolDedupeService, ScopeActivation.OnScopeCreated, 'toolDedupe');
   add(IEventBus, AgentEventBusView, ScopeActivation.OnScopeCreated, 'eventView');

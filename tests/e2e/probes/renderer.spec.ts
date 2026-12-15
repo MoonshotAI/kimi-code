@@ -121,3 +121,68 @@ test('waitIdle observes both a streaming response and a queued message before re
   await driver.waitIdle();
   expect(readings.slice(0, 3)).toEqual([false, false, true]);
 });
+
+async function terminalCloseDialog(page: Page, detail: string): Promise<void> {
+  await page.setContent(`<section aria-label="Terminal">
+    <div role="tablist"><button role="tab" aria-selected="true">Shell</button></div>
+    <button onclick="document.querySelector('dialog').showModal()">Close terminal</button>
+    <dialog>Close running terminals?<p>${detail}</p>
+      <button onclick="this.closest('dialog').close()">Cancel</button>
+      <button onclick="document.querySelector('section').remove()">Terminate and close</button>
+    </dialog>
+  </section>`);
+}
+
+test('unknown terminal activity cannot satisfy a busy check or authorize termination', async ({ page }) => {
+  for (const answer of [undefined, 'cancel', 'terminate'] as const) {
+    await terminalCloseDialog(page, 'Could not determine process status');
+    await expect(renderer(page).closeTerminal(answer)).rejects.toThrow('could not confirm a running program');
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page.getByRole('tab')).toBeVisible();
+  }
+});
+
+test('a close dialog with a process distinguishes cancel, unexpected activity and termination', async ({ page }) => {
+  await terminalCloseDialog(page, 'node (PID 42)');
+  const driver = renderer(page);
+  await driver.closeTerminal('cancel');
+  await expect(driver.closeTerminal()).rejects.toThrow(/found a program running in the terminal.*node/);
+  await driver.closeTerminal('terminate');
+  await expect(page.getByRole('tab')).toBeHidden();
+});
+
+const checkoutCreated = '<ol><li data-step="create" data-state="done">Worktree created from main</li></ol>';
+
+function worktreeRow(status: string, steps = ''): string {
+  return `<div role="list"><div role="listitem" aria-posinset="1" aria-setsize="1">
+    <span>First message</span><button>Copy</button>
+    <div data-worktree-create-block><span role="status">${status}</span>${steps}</div>
+  </div></div>`;
+}
+
+async function worktreeDraft(page: Page, rowHtml: string): Promise<void> {
+  await page.setContent(`<form onsubmit="event.preventDefault(); this.after(document.querySelector('template').content.cloneNode(true))">
+    ${editor}<button>Send ↵</button></form><button>Environment: Worktree</button>
+    <span role="status">Worktree created</span><template>${rowHtml}</template>`);
+}
+
+test('a completed Git step cannot make a worktree turn idle while the session is moving', async ({ page }) => {
+  await page.setContent(editor + worktreeRow('Creating Worktree', checkoutCreated));
+  expect(await renderer(page).idle()).toBe(false);
+});
+
+test('a failed worktree setup cannot release the first send, even with a completed Git step', async ({ page }) => {
+  for (const status of ['Worktree creation failed', 'Worktree creation stopped', 'Switched to Local Mode']) {
+    await worktreeDraft(page, worktreeRow(status, checkoutCreated));
+    await expect(renderer(page).send('First message')).rejects.toThrow(status);
+  }
+});
+
+test('worktree creation releases the send but does not complete the held prompt', async ({ page }) => {
+  await worktreeDraft(page, worktreeRow('Worktree created'));
+  const driver = renderer(page);
+  await driver.send('First message');
+  expect(await driver.idle()).toBe(false);
+  await page.setContent(conversation(['First message', reply('Now done')]));
+  await driver.waitIdle();
+});

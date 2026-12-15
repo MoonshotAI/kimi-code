@@ -175,14 +175,13 @@ const PROVIDERS_IN_SETTINGS = {
 };
 
 const WINDOWS_CONSOLE = {
-  on: ['tui'],
   absentBecause: ONLY_IN_A_SHELL,
   unavailableOn: { linux: 'This action needs the Windows console.', darwin: 'This action needs the Windows console.' },
 } as const;
 
 export const VERBS = {
-  pasteWindowsImage: { ...WINDOWS_CONSOLE, checksInterface: false },
-  expectWindowsConsoleRestored: { ...WINDOWS_CONSOLE, checksInterface: true },
+  pasteWindowsImage: { on: ['tui'], ...WINDOWS_CONSOLE, checksInterface: false },
+  expectWindowsConsoleRestored: { on: ['tui'], ...WINDOWS_CONSOLE, checksInterface: true },
   quoteReply: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
   cancelBusySend: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: true },
   editPastedText: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },

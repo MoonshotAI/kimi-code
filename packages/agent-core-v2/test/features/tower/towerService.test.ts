@@ -16,6 +16,7 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { createReminderStub } from '../reminder/stubs';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
@@ -62,6 +63,7 @@ import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sess
 import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { stubConfigService } from '../../app/config/stubs';
 import { Event } from '#/_base/event';
+import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
@@ -72,7 +74,6 @@ import {
 } from '#/session/sessionActivity/sessionActivity';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import type { ToolCall } from '#human/message';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -199,7 +200,7 @@ describe('AgentTowerService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix);
     ix.set(IEventBus, new SyncDescriptor(EventBusService));
     executorEvents = stubToolExecutorEvents();
     permissionGateRan = false;
@@ -1053,7 +1054,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     registerTestAgentWire(ix2, testWireScope('wire', 'tower-replay'), {
       log: ix2.get(IAppendLogStore),
     });
@@ -1078,7 +1079,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     registerTestAgentWire(ix2, testWireScope('wire', 'tower-legacy'), {
       log: ix2.get(IAppendLogStore),
     });
@@ -1924,7 +1925,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2010,7 +2011,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2072,9 +2073,20 @@ describe('AgentTowerService', () => {
       records.push(record);
     }
 
+    expect(records).toEqual([{ type: 'tower_mode.enter', agentId: 'main', time: expect.any(Number) }]);
+    const foreign = await restoreOnChild(records);
+    expect(foreign.entered).toBe(false);
+    expect(foreign.errors).toEqual([expect.objectContaining({ message: expect.stringContaining("Malformed wire record type 'tower_mode.enter'") })]);
+
+    const own = await restoreOnChild(records.map(record => ({ ...record, agentId: 'test-agent' })));
+    expect(own.errors).toEqual([]);
+    expect(own.entered).toBe(true);
+  });
+
+  async function restoreOnChild(records: WireRecord[]) {
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2095,6 +2107,7 @@ describe('AgentTowerService', () => {
     });
     registerTowerToolServices(ix2);
     registerTestAgentWire(ix2, testWireScope('wire', 'tower-restore-non-main'), {
+      agentId: 'test-agent',
       log: ix2.get(IAppendLogStore),
       eventBus: ix2.get(IEventBus),
     });
@@ -2110,17 +2123,23 @@ describe('AgentTowerService', () => {
     );
     const restored = ix2.get(IAgentTowerService);
 
-    await restoreTestEventDispatcher(
-      dispatcher,
-      ix2.get(IAppendLogStore),
-      testWireScope('wire', 'tower-restore-non-main'),
-      records,
-    );
-
+    const errors: unknown[] = [];
+    setUnexpectedErrorHandler(error => errors.push(error));
+    try {
+      await restoreTestEventDispatcher(
+        dispatcher,
+        ix2.get(IAppendLogStore),
+        testWireScope('wire', 'tower-restore-non-main'),
+        records,
+      );
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
     expect(restored.isActive).toBe(false);
     expect(registeredTowerToolNames(ix2)).toEqual([]);
     expect(events).toEqual([]);
-  });
+    return { entered: ix2.get(IAgentStateService).get(towerKey), errors };
+  }
 
   it('exits a replayed tower mode when the store owner is another session (fork)', async () => {
     const tower = ix.get(IAgentTowerService);
@@ -2145,7 +2164,7 @@ describe('AgentTowerService', () => {
 
       const ix2 = disposables.add(new TestInstantiationService());
       ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      registerAppendLogStore(ix2);
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
       ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2252,7 +2271,7 @@ describe('AgentTowerService', () => {
 
       const ix2 = disposables.add(new TestInstantiationService());
       ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      registerAppendLogStore(ix2);
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
       ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2342,7 +2361,7 @@ describe('AgentTowerService', () => {
 
       const ix2 = disposables.add(new TestInstantiationService());
       ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      registerAppendLogStore(ix2);
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
       ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2428,7 +2447,7 @@ describe('AgentTowerService', () => {
 
       const ix2 = disposables.add(new TestInstantiationService());
       ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      registerAppendLogStore(ix2);
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
       ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2505,7 +2524,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2579,7 +2598,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2633,7 +2652,7 @@ describe('AgentTowerService', () => {
   it('restore does not register tower tools while tower mode is inactive', async () => {
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
