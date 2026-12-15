@@ -995,11 +995,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async gitListReading(panel: Locator): Promise<GitListReading> {
-    const files: string[] = [];
-    for (const card of await panel.locator(CHANGES_FILE).all()) {
-      const badge = (await card.locator(CHANGES_STATUS).allTextContents()).join('');
-      files.push(`${badge} ${(await card.getAttribute('data-path')) ?? '?'}`);
-    }
+    const files = await panel.locator(CHANGES_FILE).evaluateAll(
+      (cards, status) => cards.map((card) => `${[...card.querySelectorAll(status)].map((badge) => badge.textContent ?? '').join('')} ${card.getAttribute('data-path') ?? '?'}`),
+      CHANGES_STATUS,
+    );
     return {
       count: squashed((await panel.locator(CHANGES_COUNT).allTextContents()).join('')),
       files: files.toSorted(),
