@@ -43,6 +43,7 @@ jobs:
         if: runner.os == 'Linux' && fromJSON(inputs.selection).model
         run: >-
           pnpm exec vitest run
+          packages/agent-core-v2/test/integration/conversation/randomSequences/compactedTools.test.ts
           packages/agent-core-v2/test/integration/conversation/randomSequences/foundSequences.test.ts
           packages/agent-core-v2/test/integration/conversation/randomSequences/knownBugs.test.ts
           packages/testkit/test/prompt-cache.test.ts

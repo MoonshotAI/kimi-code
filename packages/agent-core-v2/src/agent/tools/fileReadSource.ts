@@ -1,8 +1,8 @@
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import { readUtf8Lines } from '#/_base/execEnv/decodeText';
 import type { HostFileHead, HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import type { ExecutableToolResult } from '#/tool/toolContract';
 
 export interface FileReadSource {
   readonly name: string;
@@ -13,9 +13,16 @@ export interface FileReadSource {
   readLines(): AsyncIterable<string>;
 }
 
-export function withAttachmentLocation(result: ExecutableToolResult, source: FileReadSource): ExecutableToolResult {
-  if (!result.isError || source.localPath === undefined || typeof result.output !== 'string') return result;
-  return { ...result, output: `${result.output}\nServer-local attachment path: ${JSON.stringify(source.localPath)}` };
+export function withAttachmentLocation(result: ToolReturn, source: FileReadSource): ToolReturn {
+  if (result.outcome !== 'failed' || source.localPath === undefined) return result;
+  const last = result.content.at(-1);
+  if (last?.type !== 'text') return result;
+  const suffix = `\nServer-local attachment path: ${JSON.stringify(source.localPath)}`;
+  return {
+    ...result,
+    content: [...result.content.slice(0, -1), { type: 'text', text: `${last.text}${suffix}` }],
+    reason: `${result.reason}${suffix}`,
+  };
 }
 
 export function environmentFileSource(fs: IHostFileSystem, path: string): FileReadSource {

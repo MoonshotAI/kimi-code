@@ -25,6 +25,7 @@ await test('selects the changed test layer, including test-specific metadata and
   assert.equal(select(['packages/testkit/src/fixtures/home.ts']).native, true);
   assert.equal(select(['packages/testkit/test-fixtures/a.json']).model, true);
   assert.equal(select(['scripts/test-infra/select.mjs']).drivers, true);
+  assert.equal(select(['apps/kimi-code/test/cli/login.test.ts']).fixtures, true);
   assert.equal(select(['.github/workflows/test-infra.yml']).fixtures, true);
 });
 

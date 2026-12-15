@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { PathSecurityError } from '#/tool/path-access';
 import type { HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
 import { stubAgentEnvironment } from '../../../../environment/stubs';
@@ -8,12 +7,16 @@ import { type WriteInput, WriteInputSchema } from '#/agent/tools/os/write/write'
 import { WriteTool } from '#/agent/tools/os/write/writeTool';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import {
+  prepareNativeTool,
+  runNativeTool,
+  type NativeToolRunResult,
+} from '../../../../tools/fixtures/execute-tool';
 
 const signal = new AbortController().signal;
 const PERMISSIVE_WORKSPACE = stubWorkspaceContext('/');
 
-function toolContentString(result: ExecutableToolResult): string {
+function toolContentString(result: NativeToolRunResult): string {
   const c = result.output;
   if (typeof c !== 'string') {
     throw new TypeError(`expected string content, got ${typeof c}`);
@@ -78,31 +81,8 @@ function makeTool(options: WriteFsOptions = {}, workspace = PERMISSIVE_WORKSPACE
   return { tool, ...fakes };
 }
 
-function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
-}
-
-async function execute(tool: WriteTool, args: WriteInput): Promise<ExecutableToolResult> {
-  let execution: ToolExecution;
-  try {
-    const resolved = tool.resolveExecution(args);
-    execution = isPromiseLike(resolved) ? await resolved : resolved;
-  } catch (error) {
-    const output =
-      error instanceof PathSecurityError
-        ? error.message
-        : `Tool "${tool.name}" failed to resolve execution: ${
-            error instanceof Error ? error.message : String(error)
-          }`;
-    return { isError: true, output };
-  }
-  if (execution.isError === true) return execution;
-  const ctx: ExecutableToolContext = {
-    turnId: 0,
-    toolCallId: 'call_write',
-    signal,
-  };
-  return execution.execute(ctx);
+async function execute(tool: WriteTool, args: WriteInput): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, { turnId: 0, toolCallId: 'call_write', args, signal });
 }
 
 describe('WriteTool', () => {
@@ -134,14 +114,14 @@ describe('WriteTool', () => {
 
   it('exposes the content on the file_io display so the approval panel can preview it', async () => {
     const { tool } = makeTool();
-    const execution = await tool.resolveExecution({
+    const preparation = await prepareNativeTool(tool, {
       path: '/tmp/new.txt',
       content: 'hello\nworld',
     });
-    if (execution.isError === true) {
-      throw new TypeError('expected runnable execution');
+    if (preparation?.type !== 'execute') {
+      throw new TypeError('expected executable preparation');
     }
-    expect(execution.display).toEqual({
+    expect(preparation.prepared.display).toEqual({
       kind: 'file_io',
       operation: 'write',
       path: '/tmp/new.txt',
@@ -151,14 +131,14 @@ describe('WriteTool', () => {
 
   it('matches permission args with negated glob path semantics', async () => {
     const { tool } = makeTool({}, stubWorkspaceContext('/workspace'));
-    const insideSrc = await tool.resolveExecution({ path: './src/a.ts', content: 'x' });
-    const outsideSrc = await tool.resolveExecution({ path: './README.md', content: 'x' });
-    if (insideSrc.isError === true || outsideSrc.isError === true) {
-      throw new TypeError('expected runnable execution');
+    const insideSrc = await prepareNativeTool(tool, { path: './src/a.ts', content: 'x' });
+    const outsideSrc = await prepareNativeTool(tool, { path: './README.md', content: 'x' });
+    if (insideSrc?.type !== 'execute' || outsideSrc?.type !== 'execute') {
+      throw new TypeError('expected executable preparations');
     }
 
-    expect(insideSrc.matchesRule?.('!./src/**')).toBe(false);
-    expect(outsideSrc.matchesRule?.('!./src/**')).toBe(true);
+    expect(insideSrc.prepared.matchesRule?.('!./src/**')).toBe(false);
+    expect(outsideSrc.prepared.matchesRule?.('!./src/**')).toBe(true);
   });
 
   it('writes content through fs and reports bytes written', async () => {

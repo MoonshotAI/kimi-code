@@ -112,17 +112,16 @@ describe('promptWithSkills', () => {
       releaseGate = resolve;
     });
     let armed = true;
-    ctx.get(IAgentLoopService).hooks.onWillBeginStep.register(
-      'test-hold-step',
-      async (_hookCtx, next) => {
-        if (armed) {
-          armed = false;
-          markStarted();
-          await gate;
-        }
-        await next();
+    ctx.get(IAgentLoopService).addLoopHook({
+      id: 'test-hold-step',
+      point: 'step.starting',
+      hook: async () => {
+        if (!armed) return;
+        armed = false;
+        markStarted();
+        await gate;
       },
-    );
+    });
     return { started, release: releaseGate };
   }
 

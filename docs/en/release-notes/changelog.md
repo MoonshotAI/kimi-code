@@ -6,6 +6,25 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.10.1 (2026-12-15)
+
+### Polish
+
+- Compact the context automatically after the current turn when `/compact` is sent during a reply.
+- Apply new or updated MCP server configurations automatically.
+- Support case-insensitive matching in `@` file completion, with exact matches shown first.
+- Preserve original image resolution when reading and pasting images.
+- Preserve the entire first user message during context compaction.
+- Support disabling specific skills in `config.toml`.
+
+### Bug Fixes
+
+- Fix context compaction failing repeatedly or triggering unexpectedly.
+- Fix background commands being interrupted by oversized output and background processes crashing unexpectedly after exit.
+- Fix certain MCP tools causing persistent session errors.
+- Fix styling on overly wide lines overflowing onto the next line in fullscreen mode.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
 ## 2.10.0 (2026-12-10)
 
 ### Polish

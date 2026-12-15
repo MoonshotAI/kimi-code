@@ -367,8 +367,9 @@ void test('release workflow runs candidate tests directly and supports manual SH
   assert.doesNotMatch(source, /ci-run-id/);
   assert.match(source, /github\.run_attempt > 1/);
   const ci = readFileSync(fileURLToPath(new URL('../.github/workflows/ci.yml', import.meta.url)), 'utf8');
-  assert.doesNotMatch(ci, /branches:\n\s+- 'release\/\*'/);
-  assert.match(ci, /pull_request:\n\s+branches-ignore:\n\s+- 'release\/\*'/);
+  const ciOn = parse(ci).on;
+  assert.deepEqual(ciOn.push.branches, ['main', 'release/*']);
+  assert.equal(ciOn.pull_request, null);
 });
 
 void test('every release job waits for the candidate unit tests to pass', () => {

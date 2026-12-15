@@ -59,9 +59,9 @@ name: E2E
 # those runners: a manual desktop-ci run starts the same suite on Windows or
 # macOS on any branch.
 # The repeat job runs every night and on manual runs with the notify input.
-# Each night it takes one seventh of the scenario files, by the number of days
-# since 1970, so every file gets its turn each week, and runs every case in
-# them three times on Linux: TUI and ACP in one job, Desktop and Web in one
+# Each path has a stable weekday. The gate picks one UTC day for all jobs,
+# so queueing across midnight cannot split the sample. Each selected case
+# runs three times on Linux: TUI and ACP in one job, Desktop and Web in one
 # each. It looks for cases that pass or fail by timing, which a single run
 # rarely shows. A case fails the job when any of its three runs fails; the
 # card lists those cases in a part of their own, without the commits since
@@ -77,7 +77,7 @@ name: E2E
 # input, on Linux only. They run the TUI, ACP and Web scenarios from source,
 # TUI in two parts and Web in four, with every product process writing
 # V8 coverage, and each keyboard, terminal and editor variant on a tenth of
-# the scenarios: the code only a variant runs is the same in every scenario.
+# the suite. Each variant visits all 20 native partitions in ten UTC days.
 # A product process writes about 30 MB of raw coverage, so each job runs its
 # scenarios a sixteenth at a time and reduces each batch to the lines and
 # functions it ran in product files before the next batch starts. The
@@ -176,6 +176,7 @@ jobs:
     outputs:
       run: ${{ steps.decide.outputs.run }}
       macos: ${{ steps.decide.outputs.macos }}
+      day: ${{ steps.decide.outputs.day }}
     steps:
       - id: decide
         shell: bash
@@ -191,6 +192,7 @@ jobs:
           NOTIFY_RUN_ID: ${{ inputs.notify_run_id }}
         run: |
           set -euo pipefail
+          echo "day=$(( $(date -u +%s) / 86400 ))" >> "$GITHUB_OUTPUT"
           if [[ -n "$NOTIFY_RUN_ID" ]]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "macos=false" >> "$GITHUB_OUTPUT"
@@ -233,6 +235,7 @@ jobs:
         continue-on-error: true
         env:
           E2E_RUN_MACOS: ${{ needs.gate.outputs.macos }}
+          E2E_REPEAT_DAY: ${{ (github.event_name == 'schedule' || inputs.notify) && needs.gate.outputs.day || '' }}
         run: node scripts/e2e-catalog.mjs --out "${{ runner.temp }}/e2e-catalog/catalog.json"
       - uses: actions/upload-artifact@v7
         with:
@@ -920,7 +923,7 @@ jobs:
 
   code-coverage:
     name: E2E code coverage (${{ matrix.name }})
-    needs: build
+    needs: [gate, build]
     if: ${{ github.event_name == 'schedule' || inputs.notify }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -928,7 +931,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: TUI 1/2, id: tui-1, projects: '--project=tui', first: 1, last: 8, of: 16, variants: 'tui-kitty' }
+          - { name: TUI 1/2, id: tui-1, projects: '--project=tui', first: 1, last: 8, of: 16, variants: 'tui-kitty tui-dom' }
           - { name: TUI 2/2, id: tui-2, projects: '--project=tui', first: 9, last: 16, of: 16, variants: 'tui-regular' }
           - { name: ACP, id: acp, projects: '--project=acp', first: 1, last: 16, of: 16, variants: 'acp-bare' }
           - { name: Web 1/4, id: web-1, projects: '--project=web --project=web-insecure', first: 1, last: 4, of: 16, browser: true }
@@ -954,8 +957,10 @@ jobs:
         run: |
           batches=()
           for part in $(seq "$FIRST" "$LAST"); do batches+=("$PROJECTS --shard=$part/$OF"); done
+          sample=$(node scripts/e2e-nightly-sample.mjs coverage "$UTC_DAY")
           for variant in $VARIANTS; do
-            for part in 1 2; do batches+=("--project=$variant --shard=$part/20"); done
+            echo "Sampling $variant partitions $sample of 20 (UTC day $UTC_DAY)"
+            for part in $sample; do batches+=("--project=$variant --shard=$part/20"); done
           done
           lines="$RUNNER_TEMP/e2e-code-coverage-lines/lines.json"
           for index in "${!batches[@]}"; do
@@ -974,6 +979,7 @@ jobs:
           LAST: ${{ matrix.last }}
           OF: ${{ matrix.of }}
           VARIANTS: ${{ matrix.variants }}
+          UTC_DAY: ${{ needs.gate.outputs.day }}
       - uses: actions/upload-artifact@v7
         with:
           name: e2e-code-coverage-lines-${{ matrix.id }}
@@ -1032,7 +1038,7 @@ jobs:
 
   repeat:
     name: Repeat cases three times (optional, ${{ matrix.name }})
-    needs: build
+    needs: [gate, build]
     if: ${{ github.event_name == 'schedule' || inputs.notify }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -1073,21 +1079,14 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run each case in tonight's seventh of the scenario files three times (${{ matrix.projects }})
         run: |
-          slice=$(( $(date -u +%s) / 86400 % 7 ))
-          files=()
-          while IFS= read -r file; do files+=("$file"); done < <(cd tests/e2e && find scenarios -name '*.spec.ts' | LC_ALL=C sort | awk -v slice="$slice" 'NR % 7 == slice')
-          if (( ${#files[@]} == 0 )); then echo "Found no scenario files in the seventh numbered $slice" >&2; exit 1; fi
-          {
-            echo "Repeating each case three times in ${#files[@]} scenario files, the seventh numbered $slice:"
-            printf -- "- \`%s\`\n" "${files[@]}"
-          } >> "$GITHUB_STEP_SUMMARY"
-          patterns=()
-          for file in "${files[@]}"; do patterns+=("${file//./\\.}\$"); done
+          node scripts/e2e-nightly-sample.mjs repeat "$UTC_DAY" > "$RUNNER_TEMP/repeat-patterns"
+          mapfile -t patterns < "$RUNNER_TEMP/repeat-patterns"
           read -ra projects <<<"$PROJECTS"
           display=()
           if [[ "$SURFACE" == desktop ]]; then display=(xvfb-run --auto-servernum "--server-args=-screen 0 1920x1080x24"); fi
-          "${display[@]}" pnpm --filter @moonshot-ai/e2e exec playwright test "${projects[@]}" --repeat-each=3 --pass-with-no-tests "${patterns[@]}"
+          "${display[@]}" pnpm --filter @moonshot-ai/e2e exec playwright test "${projects[@]}" --repeat-each=3 "${patterns[@]}"
         env:
+          UTC_DAY: ${{ needs.gate.outputs.day }}
           SURFACE: ${{ matrix.name }}
           PROJECTS: ${{ matrix.projects }}
           TESTKIT_CLI_BUILD: ${{ matrix.build == 'e2e-cli' && 'dist' || '' }}

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import { type TodoStatus } from '#/features/todo/todoItem';
 
 const TodoItemSchema = z.object({
@@ -22,7 +22,7 @@ export const TodoListInputSchema: z.ZodType<TodoListInput> = z.object({
     ),
 });
 
-export interface ITodoListTool extends AgentTool<TodoListInput> {
+export interface ITodoListTool extends NativeAgentTool<TodoListInput> {
   readonly _serviceBrand: undefined;
 }
 export const ITodoListTool = createDecorator<ITodoListTool>('todoListTool');

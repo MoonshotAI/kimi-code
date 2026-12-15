@@ -994,6 +994,9 @@ importers:
 
   packages/app-composer:
     dependencies:
+      '@lobehub/icons-static-svg':
+        specifier: ^1.95.0
+        version: 1.103.0
       '@moonshot-ai/app-core':
         specifier: workspace:^
         version: link:../app-core
@@ -1581,6 +1584,9 @@ importers:
       '@playwright/test':
         specifier: 1.63.0
         version: 1.63.0
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
       node-pty:
         specifier: 1.2.0-beta.19
         version: 1.2.0-beta.19

@@ -1,11 +1,6 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
-import { modelFixtures, verifyModelOnce } from '@moonshot-ai/testkit/vitest';
-import { afterEach, beforeEach, expect, test as base } from 'vitest';
+import { homeFixtures, type HomeFixtures, modelFixtures, verifyModelOnce } from '@moonshot-ai/testkit/vitest';
+import { expect, test as base } from 'vitest';
 
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
@@ -34,21 +29,12 @@ const capabilities = {
   maxContextSize: 1_000_000,
 };
 
-let homeDir: string;
-
-beforeEach(() => {
-  homeDir = mkdtempSync(join(tmpdir(), 'blobref-resume-'));
-});
-
-afterEach(async () => {
-  await removeDirectory(homeDir);
-});
-
-const resumeTest = base.extend<TestkitAgentFixtures>({
+const resumeTest = base.extend<TestkitAgentFixtures & HomeFixtures>({
+  ...homeFixtures(),
   ...modelFixtures(),
-  agent: async ({ model }, use) => {
+  agent: async ({ model, testHome }, use) => {
     const persistence = new InMemoryWireRecordPersistence();
-    const agent = await openTestAgent(homeDirServices(homeDir), permissionModeServices('yolo'), { model, persistence });
+    const agent = await openTestAgent(homeDirServices(testHome.dataDir), permissionModeServices('yolo'), { model, persistence });
     try {
       await use(agent);
       verifyModelOnce(model);

@@ -37,6 +37,9 @@
         "pong": {
           "$ref": "#/components/messages/pong"
         },
+        "queue": {
+          "$ref": "#/components/messages/queue"
+        },
         "response": {
           "$ref": "#/components/messages/response"
         },
@@ -122,6 +125,21 @@
             "model": {
               "type": "string"
             },
+            "pending_compaction": {
+              "properties": {
+                "instruction": {
+                  "type": "string"
+                },
+                "prompt_id": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "prompt_id"
+              ],
+              "type": "object"
+            },
             "permission_mode": {
               "enum": [
                 "manual",
@@ -177,7 +195,7 @@
           ],
           "type": "object"
         },
-        "summary": "Status (idle, running or compacting), model, thinking effort, permission mode and plan / swarm / tower mode switches of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client copy. Request retries ride on the running turn.",
+        "summary": "Status (idle, running or compacting), pending manual compaction (scheduled after the active turn), model, thinking effort, permission mode and plan / swarm / tower mode switches of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client copy. Request retries ride on the running turn.",
         "title": "Agent"
       },
       "context": {
@@ -911,6 +929,82 @@
         "summary": "Reply to a server ping.",
         "title": "Pong"
       },
+      "queue": {
+        "contentType": "application/json",
+        "name": "queue",
+        "payload": {
+          "properties": {
+            "agent_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "canceled_prompt_ids": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "event_created_at": {
+              "type": "string"
+            },
+            "inputs": {
+              "items": {
+                "properties": {
+                  "client_metadata": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "content": {
+                    "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptContent"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "prompt_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "skills": {
+                    "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkills"
+                  },
+                  "user_message_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "prompt_id",
+                  "created_at"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "session_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "queue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "session_id",
+            "agent_id",
+            "event_created_at",
+            "inputs"
+          ],
+          "type": "object"
+        },
+        "summary": "Waiting prompt queue of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client list. Manual compactions are scheduled at the turn boundary and reported on the agent frame as pending_compaction instead of queue items. Live updates also carry canceled_prompt_ids for prompts withdrawn since the previous frame (distinct from prompts that left the queue to start a turn).",
+        "title": "Queue"
+      },
       "response": {
         "contentType": "application/json",
         "name": "response",
@@ -1105,164 +1199,7 @@
                         "held_prompt": {
                           "properties": {
                             "content": {
-                              "items": {
-                                "oneOf": [
-                                  {
-                                    "properties": {
-                                      "text": {
-                                        "type": "string"
-                                      },
-                                      "type": {
-                                        "const": "text",
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "type",
-                                      "text"
-                                    ],
-                                    "type": "object"
-                                  },
-                                  {
-                                    "properties": {
-                                      "input": {},
-                                      "tool_call_id": {
-                                        "minLength": 1,
-                                        "type": "string"
-                                      },
-                                      "tool_name": {
-                                        "minLength": 1,
-                                        "type": "string"
-                                      },
-                                      "type": {
-                                        "const": "tool_use",
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "type",
-                                      "tool_call_id",
-                                      "tool_name",
-                                      "input"
-                                    ],
-                                    "type": "object"
-                                  },
-                                  {
-                                    "properties": {
-                                      "is_error": {
-                                        "type": "boolean"
-                                      },
-                                      "output": {},
-                                      "tool_call_id": {
-                                        "minLength": 1,
-                                        "type": "string"
-                                      },
-                                      "type": {
-                                        "const": "tool_result",
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "type",
-                                      "tool_call_id",
-                                      "output"
-                                    ],
-                                    "type": "object"
-                                  },
-                                  {
-                                    "properties": {
-                                      "name": {
-                                        "minLength": 1,
-                                        "type": "string"
-                                      },
-                                      "source": {
-                                        "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptContentItemImageSource"
-                                      },
-                                      "type": {
-                                        "const": "image",
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "type",
-                                      "source"
-                                    ],
-                                    "type": "object"
-                                  },
-                                  {
-                                    "properties": {
-                                      "name": {
-                                        "minLength": 1,
-                                        "type": "string"
-                                      },
-                                      "source": {
-                                        "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptContentItemImageSource"
-                                      },
-                                      "type": {
-                                        "const": "video",
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "type",
-                                      "source"
-                                    ],
-                                    "type": "object"
-                                  },
-                                  {
-                                    "properties": {
-                                      "file_id": {
-                                        "minLength": 1,
-                                        "type": "string"
-                                      },
-                                      "media_type": {
-                                        "minLength": 1,
-                                        "type": "string"
-                                      },
-                                      "name": {
-                                        "type": "string"
-                                      },
-                                      "path": {
-                                        "minLength": 1,
-                                        "type": "string"
-                                      },
-                                      "size": {
-                                        "maximum": 9007199254740991,
-                                        "minimum": 0,
-                                        "type": "integer"
-                                      },
-                                      "type": {
-                                        "const": "file",
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "type"
-                                    ],
-                                    "type": "object"
-                                  },
-                                  {
-                                    "properties": {
-                                      "signature": {
-                                        "type": "string"
-                                      },
-                                      "thinking": {
-                                        "type": "string"
-                                      },
-                                      "type": {
-                                        "const": "thinking",
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "type",
-                                      "thinking"
-                                    ],
-                                    "type": "object"
-                                  }
-                                ]
-                              },
-                              "type": "array"
+                              "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptContent"
                             },
                             "created_at": {
                               "type": "string"
@@ -1306,10 +1243,7 @@
                               "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkill"
                             },
                             "skills": {
-                              "items": {
-                                "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkill"
-                              },
-                              "type": "array"
+                              "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkills"
                             }
                           },
                           "required": [
@@ -3012,6 +2946,166 @@
         },
         "type": "array"
       },
+      "SessionEventSessionSessionWorktreeHeldPromptContent": {
+        "items": {
+          "oneOf": [
+            {
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "text",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "text"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "input": {},
+                "tool_call_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "tool_name": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": {
+                  "const": "tool_use",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "tool_call_id",
+                "tool_name",
+                "input"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "is_error": {
+                  "type": "boolean"
+                },
+                "output": {},
+                "tool_call_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": {
+                  "const": "tool_result",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "tool_call_id",
+                "output"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "name": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "source": {
+                  "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptContentItemImageSource"
+                },
+                "type": {
+                  "const": "image",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "source"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "name": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "source": {
+                  "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptContentItemImageSource"
+                },
+                "type": {
+                  "const": "video",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "source"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "file_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "media_type": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "size": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": {
+                  "const": "file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "signature": {
+                  "type": "string"
+                },
+                "thinking": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "thinking",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "thinking"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "type": "array"
+      },
       "SessionEventSessionSessionWorktreeHeldPromptContentItemImageSource": {
         "oneOf": [
           {
@@ -3127,6 +3221,12 @@
           "name"
         ],
         "type": "object"
+      },
+      "SessionEventSessionSessionWorktreeHeldPromptSkills": {
+        "items": {
+          "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkill"
+        },
+        "type": "array"
       },
       "SessionEventSessionSessionWorktreeSetupStepKind": {
         "enum": [
@@ -4155,6 +4255,9 @@
         },
         {
           "$ref": "#/components/messages/todo"
+        },
+        {
+          "$ref": "#/components/messages/queue"
         },
         {
           "$ref": "#/components/messages/turns"

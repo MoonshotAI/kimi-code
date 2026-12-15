@@ -71,6 +71,7 @@ type LoopCommand =
   | { type: 'input.run_turn'; message: UserMessage }
   | { type: 'input.submit'; message: UserMessage }
   | { type: 'input.cancel'; promptId: string }
+  | { type: 'input.move_queued'; promptId: string; beforePromptId?: string }
   | { type: 'input.steer'; promptIds: readonly string[] }
   | { type: 'input.notify'; message: UserMessage }
   | { type: 'input.remind'; message: RemindMessage }
@@ -95,17 +96,25 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
+function isStepBoundaryPoint(point: HookPoint): boolean {
+  return point === 'step.starting' || point === 'step.stopping' || point === 'step.continuing';
+}
+
 function toolOutcomeOf(slot: LiveTool): ToolCallOutcome {
   const result = slot.result!;
   const outcome = result.outcome;
   const message = toolOutcomeMessage(slot.toolCall, result);
+  const stop = {
+    ...(result.stopTurn === true ? { stopTurn: true as const } : {}),
+    ...(result.stopTurnReason === undefined ? {} : { stopTurnReason: result.stopTurnReason }),
+  };
   switch (outcome.type) {
     case 'success':
-      return { type: 'succeeded', message };
+      return { type: 'succeeded', message, ...stop };
     case 'aborted':
-      return { type: 'aborted', message, reason: outcome.error.data ?? outcome.error.reason };
+      return { type: 'aborted', message, reason: outcome.error.data ?? outcome.error.reason, ...stop };
     default:
-      return { type: 'failed', message, error: outcome.error };
+      return { type: 'failed', message, error: outcome.error, ...stop };
   }
 }
 
@@ -118,27 +127,36 @@ function asyncOutcomeOf(slot: LiveTool): AsyncToolOutcome {
   return { type: 'failed', error: outcome.error.data ?? outcome.error.reason };
 }
 
+interface OutboxEntry {
+  readonly message: UserMessage;
+  readonly steer: boolean;
+}
+
 class LoopMailbox {
   private normal: UserMessage[];
-  private notifyEntries: UserMessage[];
+  private outbox: OutboxEntry[];
   private reminders: RemindMessage[];
 
-  constructor(input: LoopInput['inbox'], private readonly emit: (event: LoopEmitted) => void) {
+  constructor(
+    input: LoopInput['inbox'],
+    private readonly emit: (event: LoopEmitted) => void,
+    private readonly onQueueChange: () => void,
+  ) {
     this.normal = [...(input?.normal ?? [])];
-    this.notifyEntries = [...(input?.notify ?? [])];
+    this.outbox = (input?.notify ?? []).map((message) => ({ message, steer: false }));
     this.reminders = [...(input?.remind ?? [])];
   }
 
   get snapshot(): Inbox {
     return {
       normal: [...this.normal],
-      notify: [...this.notifyEntries],
+      notify: this.outbox.map((entry) => entry.message),
       remind: [...this.reminders],
     };
   }
 
   get hasTrigger(): boolean {
-    return this.normal.length > 0 || this.notifyEntries.length > 0;
+    return this.normal.length > 0 || this.outbox.length > 0;
   }
 
   get hasNormal(): boolean {
@@ -146,7 +164,7 @@ class LoopMailbox {
   }
 
   get hasNotify(): boolean {
-    return this.notifyEntries.length > 0;
+    return this.outbox.length > 0;
   }
 
   get hasReminders(): boolean {
@@ -155,13 +173,38 @@ class LoopMailbox {
 
   submit(message: UserMessage): LoopAck<'prompt.submitted'> {
     this.normal.push(message);
+    this.onQueueChange();
     const ack: LoopAck<'prompt.submitted'> = { type: 'prompt.submitted', message };
     this.emit(ack);
     return ack;
   }
 
+  move(promptId: string, beforePromptId?: string): boolean {
+    const from = this.normal.findIndex((message) => message.attributes?.promptId === promptId);
+    if (from < 0) return false;
+    if (beforePromptId !== undefined && beforePromptId !== promptId) {
+      if (!this.normal.some((message) => message.attributes?.promptId === beforePromptId)) return false;
+    }
+    if (beforePromptId === promptId) return true;
+    const [entry] = this.normal.splice(from, 1);
+    const to = beforePromptId === undefined
+      ? this.normal.length
+      : this.normal.findIndex((message) => message.attributes?.promptId === beforePromptId);
+    this.normal.splice(to, 0, entry!);
+    this.onQueueChange();
+    return true;
+  }
+
   notify(message: UserMessage): LoopAck<'prompt.notified'> {
-    this.notifyEntries.push(message);
+    return this.pushOutbox(message, false);
+  }
+
+  sendNow(message: UserMessage): LoopAck<'prompt.notified'> {
+    return this.pushOutbox(message, true);
+  }
+
+  private pushOutbox(message: UserMessage, steer: boolean): LoopAck<'prompt.notified'> {
+    this.outbox.push({ message, steer });
     const ack: LoopAck<'prompt.notified'> = { type: 'prompt.notified', message };
     this.emit(ack);
     return ack;
@@ -178,17 +221,20 @@ class LoopMailbox {
   }
 
   steer(promptIds: readonly string[]): LoopAck<'prompt.steered'> {
+    const wanted = new Set(promptIds);
     const messages = this.normal.filter(
-      (message) => message.attributes?.promptId !== undefined && promptIds.includes(message.attributes.promptId),
+      (message) => message.attributes?.promptId !== undefined && wanted.has(message.attributes.promptId),
     );
-    const ids = messages.map((message) => message.attributes?.promptId as string);
+    const ids = messages.map((message) => message.attributes!.promptId!);
     if (messages.length === 0) {
       const ack: LoopAck<'prompt.steered'> = { type: 'prompt.steered', promptIds: ids };
       this.emit(ack);
       return ack;
     }
-    this.normal = this.normal.filter((item) => !messages.includes(item));
-    this.notifyEntries.push(...messages);
+    const moved = new Set(messages);
+    this.normal = this.normal.filter((message) => !moved.has(message));
+    this.outbox.push(...messages.map((message) => ({ message, steer: true })));
+    this.onQueueChange();
     const ack: LoopAck<'prompt.steered'> = { type: 'prompt.steered', promptIds: ids, messages };
     this.emit(ack);
     return ack;
@@ -196,10 +242,14 @@ class LoopMailbox {
 
   cancel(promptId: string, startingTurnId?: number): LoopAck<'prompt.canceled'> {
     const normal = this.normal.filter((message) => message.attributes?.promptId !== promptId);
-    const notify = this.notifyEntries.filter((message) => message.attributes?.promptId !== promptId);
-    const canceled = normal.length !== this.normal.length || notify.length !== this.notifyEntries.length;
-    this.normal = normal;
-    this.notifyEntries = notify;
+    const outbox = this.outbox.filter((entry) => entry.message.attributes?.promptId !== promptId);
+    const removedNormal = normal.length !== this.normal.length;
+    const canceled = removedNormal || outbox.length !== this.outbox.length;
+    if (removedNormal) {
+      this.normal = normal;
+      this.onQueueChange();
+    }
+    this.outbox = outbox;
     const ack: LoopAck<'prompt.canceled'> = {
       type: 'prompt.canceled',
       promptId,
@@ -211,12 +261,12 @@ class LoopMailbox {
   }
 
   queue(messages: readonly UserMessage[]): void {
-    this.notifyEntries.push(...messages);
+    this.outbox.push(...messages.map((message) => ({ message, steer: false })));
   }
 
   cancelAll(): void {
     const promptIds = new Set<string>();
-    for (const message of [...this.normal, ...this.notifyEntries]) {
+    for (const message of [...this.normal, ...this.outbox.map((entry) => entry.message)]) {
       const promptId = message.attributes?.promptId;
       if (typeof promptId === 'string') promptIds.add(promptId);
     }
@@ -227,8 +277,11 @@ class LoopMailbox {
   }
 
   clearTriggers(): void {
-    this.normal = [];
-    this.notifyEntries = [];
+    if (this.normal.length > 0) {
+      this.normal = [];
+      this.onQueueChange();
+    }
+    this.outbox = [];
   }
 
   restore(pending: readonly QueuedItem[]): void {
@@ -237,31 +290,51 @@ class LoopMailbox {
       if (item.kind === 'remind') restored.remind.push(item.message);
       else restored[item.kind].push(item.message);
     }
-    this.normal = [...restored.normal, ...this.normal];
-    this.notifyEntries = [...restored.notify, ...this.notifyEntries];
+    if (restored.normal.length > 0) {
+      this.normal = [...restored.normal, ...this.normal];
+      this.onQueueChange();
+    }
+    this.outbox = [...restored.notify.map((message) => ({ message, steer: false })), ...this.outbox];
     this.reminders = [...restored.remind, ...this.reminders];
   }
 
   take(id: number, isolateNormal = false): TurnInput | undefined {
+    if (this.outbox.some((entry) => entry.steer)) return this.takeOutbox(id);
     const normalHead = this.normal[0];
-    const head = normalHead ?? this.notifyEntries[0];
-    if (head === undefined) return undefined;
-    const kind = normalHead === undefined ? 'notify' as const : 'normal' as const;
-    const remainingNotify = normalHead === undefined ? this.notifyEntries.slice(1) : this.notifyEntries;
+    if (normalHead !== undefined) {
+      this.normal = this.normal.slice(1);
+      this.onQueueChange();
+      return this.promptTurn(id, 'normal', normalHead, this.outbox.map((entry) => entry.message), isolateNormal);
+    }
+    if (this.outbox.length === 0) return undefined;
+    return this.takeOutbox(id);
+  }
+
+  private takeOutbox(id: number): TurnInput {
+    const [head, ...rest] = this.outbox;
+    this.outbox = rest;
+    return this.promptTurn(id, 'notify', head!.message, rest.map((entry) => entry.message), false);
+  }
+
+  private promptTurn(
+    id: number,
+    trigger: 'normal' | 'notify',
+    head: UserMessage,
+    remainingNotify: readonly UserMessage[],
+    isolateNormal: boolean,
+  ): TurnInput {
     const promptOnly =
       head.attributes?.promptOnly === true ||
       (!isolateNormal && remainingNotify.some((entry) => entry.attributes?.promptOnly !== true));
-    this.normal = normalHead === undefined ? this.normal : this.normal.slice(1);
-    this.notifyEntries = remainingNotify;
     const reminders = promptOnly ? [] : this.drainReminders();
     const pending: QueuedItem[] = [
-      { kind, message: head },
+      { kind: trigger, message: head },
       ...reminders.map((message) => ({ kind: 'remind' as const, message })),
     ];
     return {
       id,
       kind: 'prompt',
-      trigger: kind,
+      trigger,
       initialPending: pending,
       promptOnly,
       bypassMaxSteps: pending.some((item) => item.kind !== 'remind' && item.message.attributes?.bypassMaxSteps === true),
@@ -273,10 +346,6 @@ class LoopMailbox {
     const messages = this.reminders;
     this.reminders = [];
     return messages;
-  }
-
-  clearReminders(): void {
-    this.reminders = [];
   }
 }
 
@@ -344,6 +413,8 @@ class LoopActor implements Loop {
   private quiescingForClose = false;
   private quiesceAndClosePromise: Promise<void> | undefined;
   private parkedNormal = false;
+  private readonly queueListeners = new Set<() => void>();
+  private queueChangeScheduled = false;
 
   constructor(options: CreateLoopOptions) {
     const input = options.input ?? {};
@@ -361,7 +432,7 @@ class LoopActor implements Loop {
     };
     this.mailbox = new LoopMailbox(input.inbox, (event) => {
       this.record(event);
-    });
+    }, () => this.scheduleQueueChanged());
     this.requesterTemplate = options.requester;
     this.executor = options.executor;
     this.toolContext = options.toolContext;
@@ -658,6 +729,33 @@ class LoopActor implements Loop {
     });
   }
 
+  moveQueued(promptId: string, beforePromptId?: string): boolean {
+    this.check({ type: 'input.move_queued', promptId, beforePromptId });
+    if (!this.open()) return false;
+    return this.actor.act(() => {
+      if (!this.open()) return false;
+      return this.mailbox.move(promptId, beforePromptId);
+    });
+  }
+
+  onDidChangeQueue(listener: () => void): () => void {
+    this.queueListeners.add(listener);
+    return () => {
+      this.queueListeners.delete(listener);
+    };
+  }
+
+  private scheduleQueueChanged(): void {
+    if (this.queueChangeScheduled) return;
+    this.queueChangeScheduled = true;
+    this.actor.act((ctrl) => {
+      ctrl.afterDeliver(() => {
+        this.queueChangeScheduled = false;
+        for (const listener of this.queueListeners) listener();
+      });
+    });
+  }
+
   notify(message: UserMessage): LoopAck<'prompt.notified'> | undefined {
     // jscpd:ignore-start
     const normalized = normalizeUserMessage(message);
@@ -711,18 +809,16 @@ class LoopActor implements Loop {
   }
 
   sendNow(message: UserMessage): LoopAck<'prompt.notified'> | undefined {
-    // jscpd:ignore-start
     const normalized = normalizeUserMessage(message);
     this.check({ type: 'input.notify', message: normalized });
     if (!this.open()) return undefined;
     return this.actor.act(() => {
       if (!this.open()) return undefined;
-      const ack = this.mailbox.notify(normalized);
+      const ack = this.mailbox.sendNow(normalized);
       this.releaseIntake();
       this.abortRequest();
       return ack;
     });
-    // jscpd:ignore-end
   }
 
   sendNowQueued(promptIds: readonly string[]): void {
@@ -868,7 +964,8 @@ class LoopActor implements Loop {
         this.revision = revision;
         this.mailbox = new LoopMailbox({ normal, notify, remind }, (event) => {
           this.record(event);
-        });
+        }, () => this.scheduleQueueChanged());
+        this.scheduleQueueChanged();
         this.toolBatch = undefined;
         this.completedToolBatch = undefined;
         this.completionHandoff = false;
@@ -903,7 +1000,6 @@ class LoopActor implements Loop {
       if (!this.editable() && reason !== 'compaction' && reason !== 'clear' && reason !== 'context.clear') {
         return this.record({ type: 'context.rejected', messages, reason });
       }
-      if (reason === 'compaction') this.mailbox.clearReminders();
       return this.record({ type: 'context.settled', messages, reason });
     });
   }
@@ -1008,6 +1104,7 @@ class LoopActor implements Loop {
         dispose: () => this.releaseHold(hold),
       };
       this.activeHold = hold;
+      this.scheduleQueueChanged();
       return hold;
     });
   }
@@ -1030,6 +1127,7 @@ class LoopActor implements Loop {
     this.actor.act(() => {
       if (this.activeHold !== hold) return;
       this.activeHold = undefined;
+      this.scheduleQueueChanged();
     });
   }
 
@@ -1128,11 +1226,12 @@ class LoopActor implements Loop {
     const messages: UserMessage[] = [];
     for (const { failure, message } of reports) {
       this.record(hookFailedEvent(point, turn.machine.id, step, failure));
+      if (failure.blocking && isStepBoundaryPoint(point)) continue;
       this.record({ type: 'prompt.notified', message });
       messages.push(message);
       failure.suspend?.();
     }
-    if (notify) {
+    if (notify && messages.length > 0) {
       this.mailbox.queue(messages);
       this.held = false;
     }
@@ -1156,7 +1255,7 @@ class LoopActor implements Loop {
       ...pending.flatMap((item) => item.kind === 'remind' ? [item.message] : []),
       ...this.mailbox.drainReminders(),
     ];
-    this.held = true;
+    this.held = !pending.some((item) => item.kind === 'normal');
     this.announceTurn(turn);
     for (const item of pending) {
       if (item.kind === 'normal') ctx.append(item);
@@ -1523,7 +1622,8 @@ class LoopActor implements Loop {
       if (options?.force === true) {
         for (const [index, call] of active.calls.entries()) {
           if (active.outcomes[index] !== undefined) continue;
-          const slot = this.tools.get(call.key)!;
+          const slot = this.tools.get(call.key);
+          if (slot === undefined || slot.done) continue;
           this.announceTool(slot);
           slot.responded = true;
           slot.done = true;
@@ -1665,6 +1765,10 @@ class LoopActor implements Loop {
       outcome,
       detached: slot.detached,
     });
+    if (!slot.detached) {
+      this.tools.delete(slot.key);
+      this.notifyTool(slot);
+    }
     this.settleToolBatch(slot, outcome);
   }
 
@@ -1715,8 +1819,6 @@ class LoopActor implements Loop {
       }
       return;
     }
-    this.tools.delete(slot.key);
-    this.notifyTool(slot);
   }
 
   private completeDetached(slot: LiveTool, outcome: AsyncToolOutcome, message: UserMessage): void {
@@ -1973,6 +2075,11 @@ function commandError(command: LoopCommand): string | undefined {
         : 'promptIds must be an array of strings';
     case 'input.cancel':
       return typeof command.promptId === 'string' ? undefined : 'promptId must be a string';
+    case 'input.move_queued':
+      if (typeof command.promptId !== 'string') return 'promptId must be a string';
+      return command.beforePromptId === undefined || typeof command.beforePromptId === 'string'
+        ? undefined
+        : 'beforePromptId must be a string';
     case 'input.abort_tool':
     case 'input.detach_tool':
       return typeof command.toolCallId === 'string' ? undefined : 'toolCallId must be a string';

@@ -2,8 +2,9 @@ import { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE, createMcpAuthTool } from '#/ag
 import { describe, expect, it } from 'vitest';
 
 import { AlreadyAuthorizedError, type BeginAuthorizationResult, type McpOAuthService } from '#/mcpCore/oauth/service';
-import { LegacyExecutableToolAdapter, ToolExecutor } from '#/tool/executor';
-import { executeTool } from '../../../mcpCore/stubs';
+import { settledToolIsError, settledToolNote } from '#/agent/toolExecutor/toolPrepared';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import { runNativeTool } from '../../../tools/fixtures/execute-tool';
 
 function fakeOAuthService(
   begin: (
@@ -29,7 +30,7 @@ function runTool(opts: {
     reconnect: opts.reconnect,
     timeoutMs: 100,
   });
-  const handler = new ToolExecutor([new LegacyExecutableToolAdapter(tool)]).execute(
+  const handler = new ToolExecutor([tool]).execute(
     { type: 'function', id: 'tc', name: tool.name, arguments: '{}' },
     { origin: 'loop', turnId: 0 },
   );
@@ -37,11 +38,16 @@ function runTool(opts: {
   handler.observe((event) => {
     if (event.type === 'change') snapshots.push(event.snapshot.fields);
   });
-  const result = handler.wait().then(() => {
-    const prepared = handler.snapshot().prepared;
-    if (prepared?.kind === 'execute' && prepared.result !== undefined) return prepared.result;
-    if (prepared?.kind === 'synthetic') return prepared.result;
-    throw new Error('missing legacy result');
+  const result = handler.wait().then((final) => {
+    const snapshot = handler.snapshot();
+    const note = settledToolNote(snapshot);
+    const output = final.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+    const isError = final.outcome.type === 'success' ? settledToolIsError(snapshot) : true;
+    return {
+      output,
+      ...(note === undefined ? {} : { note }),
+      ...(isError === undefined ? {} : { isError }),
+    };
   });
   return { result, snapshots, handler, tool };
 }
@@ -148,7 +154,7 @@ describe('createMcpAuthTool', () => {
         signal?.throwIfAborted();
       },
     });
-    const result = executeTool(tool, { turnId: 0, toolCallId: 'tc', args: {}, signal: controller.signal });
+    const result = runNativeTool(tool, { turnId: 0, toolCallId: 'tc', args: {}, signal: controller.signal });
     await expect(result).resolves.toMatchObject({ isError: true, note: 'mcp.oauth.cancelled' });
   });
 

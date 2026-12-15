@@ -22,6 +22,26 @@ export function promptAttachmentToTurnAttachment(
   };
 }
 
+export function queuedContentAttachment(
+  api: Pick<KimiWebApi, 'getFileUrl' | 'getSessionMediaUrl'>,
+  sessionId: string,
+  part: AppMessageContent,
+): TurnAttachment[] {
+  if (part.type === 'file') {
+    return [{ kind: 'file', url: api.getFileUrl(part.fileId), fileId: part.fileId, name: part.name, mediaType: part.mediaType, size: part.size }];
+  }
+  if (part.type !== 'image' && part.type !== 'video') return [];
+  const source = part.source;
+  if (source.kind === 'file') {
+    return [{ kind: part.type, url: api.getFileUrl(source.fileId), fileId: source.fileId, name: part.name }];
+  }
+  if (source.kind === 'sessionMedia') {
+    return [{ kind: part.type, url: api.getSessionMediaUrl(sessionId, source.fileId), fileId: source.fileId, sessionId, name: part.name }];
+  }
+  if (source.kind === 'url') return [{ kind: part.type, url: source.url, name: part.name }];
+  return [{ kind: part.type, url: `data:${source.mediaType};base64,${source.data}`, name: part.name }];
+}
+
 export function contentToAttachments(content: readonly AppMessageContent[], sessionId: string): PromptAttachment[] {
   return content.flatMap((part): PromptAttachment[] => {
     if (part.type === 'file') {

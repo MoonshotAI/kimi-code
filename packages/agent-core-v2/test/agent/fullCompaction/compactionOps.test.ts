@@ -11,7 +11,6 @@ import {
   FullCompactionCancel,
   FullCompactionComplete,
 } from '#/agent/fullCompaction/compactionOps';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -19,6 +18,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import {
   registerTestAgentWire,
   registerTestEventDispatcher,
@@ -42,7 +42,7 @@ function buildHost(key: string): {
 } {
   const ix = disposables.add(new TestInstantiationService());
   ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-  ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(ix);
   ix.set(IEventBus, new SyncDescriptor(EventBusService));
   registerTestAgentWire(ix, testWireScope(SCOPE, key), {
     log: ix.get(IAppendLogStore),

@@ -62,7 +62,7 @@ import {
 } from '../support/verbs';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
-import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
+import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { sessionMismatch } from './session-list';
 import { approveAuthorizationPage, authorizationPageTitle, loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
@@ -823,6 +823,7 @@ function blocksOf(screen: Screen): Block[] {
 }
 
 interface TaskBrowser {
+  readonly hasPrevious: boolean;
   readonly total: number;
   readonly id: string | undefined;
   readonly status: string | undefined;
@@ -841,7 +842,8 @@ function taskBrowser(screen: Screen): TaskBrowser | undefined {
   const below = preview < 0 ? [] : lines.slice(preview + 1);
   const end = below.findIndex((line) => line.includes('└'));
   const output = (end < 0 ? below : below.slice(0, end)).map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '').filter((text) => text !== '');
-  return { total, id: field('Task ID'), status: field('Status'), description: field('Description'), output };
+  const hasPrevious = hasTaskAbove(lines.slice(lines.indexOf(header) + 1));
+  return { total, hasPrevious, id: field('Task ID'), status: field('Status'), description: field('Description'), output };
 }
 
 type ForkOutcome = { readonly kind: 'forked'; readonly id: string } | { readonly kind: 'failed'; readonly screen: Screen };
@@ -2650,13 +2652,19 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   private async selectTask(description: string, opened: TaskBrowser): Promise<TaskBrowser> {
     let browser = opened;
-    for (let moves = 0; browser.description !== description && moves < browser.total - 1; moves += 1) {
+    const move = async (key: string) => {
       const from = browser.id;
-      this.write(KEYS.down);
-      browser = await this.wait('the task browser to select the next task', (current) => {
+      this.write(key);
+      browser = await this.wait('the task browser selection to change', (current) => {
         const next = taskBrowser(current);
-        return next !== undefined && next.id !== from ? next : undefined;
+        return next !== undefined && next.id !== undefined && next.id !== from ? next : undefined;
       });
+    };
+    for (let moves = 0; browser.description !== description && browser.hasPrevious && moves < opened.total - 1; moves += 1) {
+      await move(KEYS.up);
+    }
+    for (let moves = 0; browser.description !== description && moves < browser.total - 1; moves += 1) {
+      await move(KEYS.down);
     }
     return browser;
   }

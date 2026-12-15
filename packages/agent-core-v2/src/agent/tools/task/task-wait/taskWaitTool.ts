@@ -1,20 +1,26 @@
+import { ToolTimeoutError, type ToolExecuteContext, type ToolPrepareContext, type ToolPreparation, type ToolReturn } from '@moonshot-ai/core/tool/types';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { matchesGlobRuleSubject } from '#/tool/rule-match';
-import {
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-  type ToolUpdate,
-} from '#/tool/toolContract';
 
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
+import {
+  type AgentToolContext,
+  type AgentToolExecutionHandler,
+  type AgentToolFields,
+  IAgentToolExecutorService,
+} from '#/agent/toolExecutor/toolExecutor';
+import {
+  applyToolUpdate,
+  failedToolReturn,
+  okTextToolReturn,
+  type AgentToolPrepared,
+  type AgentToolUpdate,
+} from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskHistoryService } from '#/agent/task/taskService';
 import { agentTaskInfo } from '#/agent/task/handler';
-import { ToolTimeoutError } from '#/tool/executor';
 import type { AgentTaskInfo } from '#/agent/task/task';
 import { TERMINAL_STATUSES } from '#/agent/task/types';
-import { formatPlainObject, formatTaskRecord } from '#/agent/task/tools/format';
+import { formatPlainObject, formatTaskRecord, terminalReason } from '#/agent/task/tools/format';
+import { taskToolPreparation } from '#/agent/tools/task/taskPrepared';
 import { formatTaskList } from '#/agent/tools/task/task-list/taskListTool';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentGoalService } from '#/features/goal/goalService';
@@ -35,19 +41,12 @@ interface TurnWaitTally {
   waitedMs: number;
 }
 
-function terminalReason(info: AgentTaskInfo): 'timed_out' | 'stopped' | 'failed' | undefined {
-  if (info.status === 'timed_out') return 'timed_out';
-  if (info.status === 'killed' && info.stopReason !== undefined) return 'stopped';
-  if (info.status === 'failed' && info.stopReason !== undefined) return 'failed';
-  return undefined;
-}
-
 export function waitForProgressUpdate(
   args: WaitForInput,
   runningCount: number,
   startedAt: number,
   now: number,
-): ToolUpdate {
+): AgentToolUpdate {
   const elapsedS = Math.max(0, Math.round((now - startedAt) / 1000));
   return {
     kind: 'status',
@@ -89,7 +88,7 @@ export interface WaitForProgressHandle {
 export function startWaitProgress(
   args: WaitForInput,
   tasks: { list(activeOnly?: boolean): readonly AgentTaskInfo[] },
-  onUpdate: ((update: ToolUpdate) => void) | undefined,
+  onUpdate: ((update: AgentToolUpdate) => void) | undefined,
   startedAt: number,
 ): WaitForProgressHandle {
   if (onUpdate === undefined) return { stop: () => {}, tick: () => {} };
@@ -126,29 +125,23 @@ export class WaitForTool implements IWaitForTool {
     this.isSubagent = scopeContext.agentId !== MAIN_AGENT_ID;
   }
 
-  resolveExecution(args: WaitForInput): ToolExecution {
-    return {
-      description:
-        args.task_id === undefined
-          ? `Waiting up to ${String(args.timeout)}s for any background task`
-          : `Waiting up to ${String(args.timeout)}s for task ${args.task_id}`,
-      approvalRule: this.name,
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.task_id ?? 'any'),
-      execute: (ctx) => this.execute(args, ctx),
-    };
+  prepare({ args }: ToolPrepareContext<WaitForInput>): ToolPreparation<AgentToolPrepared> {
+    const description =
+      args.task_id === undefined
+        ? `Waiting up to ${String(args.timeout)}s for any background task`
+        : `Waiting up to ${String(args.timeout)}s for task ${args.task_id}`;
+    return taskToolPreparation(this.name, description, args.task_id ?? 'any');
   }
 
-  private async execute(
-    args: WaitForInput,
-    ctx: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
+  async execute(
+    ctx: ToolExecuteContext<WaitForInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args } = ctx;
+    const { turnId, steerSignal } = ctx.context;
     if (!this.flags.enabled(WAIT_FOR_FLAG_ID)) {
-      return {
-        isError: true,
-        output: 'WaitFor is disabled: the wait_for experimental flag is off.',
-      };
+      return failedToolReturn('WaitFor is disabled: the wait_for experimental flag is off.');
     }
-    const tally = this.countCall(ctx.turnId);
+    const tally = this.countCall(turnId);
     const startedAt = Date.now();
     const timeoutMs = args.timeout * 1000;
     const runningAtStart = this.toolExecutor.handlers().filter((handler) => {
@@ -157,30 +150,31 @@ export class WaitForTool implements IWaitForTool {
       return status === 'running' || status === 'stopping';
     });
 
-    if (args.task_id === undefined) {
-      if (runningAtStart.length === 0) {
-        this.track(args, startedAt, timeoutMs, 'completed', 0);
-        return {
-          output: this.withRepeatWarning(
-            [
-              formatPlainObject({ waitStatus: 'no_tasks', waitedMs: 0, timeoutMs }),
-              'No background tasks are running, so there is nothing to wait for. Finished tasks report back via automatic notification.',
-            ].join('\n\n'),
-            tally,
-          ),
-          isError: false,
-        };
-      }
-    } else if (this.getTask(args.task_id) === undefined) {
+    if (args.task_id === undefined && runningAtStart.length === 0) {
+      this.track(args, startedAt, timeoutMs, 'completed', 0);
+      return okTextToolReturn(ctx, this.withRepeatWarning(
+        [
+          formatPlainObject({ waitStatus: 'no_tasks', waitedMs: 0, timeoutMs }),
+          'No background tasks are running, so there is nothing to wait for. Finished tasks report back via automatic notification.',
+        ].join('\n\n'),
+        tally,
+      ));
+    }
+    if (args.task_id !== undefined && this.getTask(args.task_id) === undefined) {
       this.track(args, startedAt, timeoutMs, 'task_not_found', 0);
-      return { isError: true, output: this.withRepeatWarning(`Task not found: ${args.task_id}`, tally) };
+      return failedToolReturn(this.withRepeatWarning(`Task not found: ${args.task_id}`, tally));
     }
 
     let waited: AgentTaskInfo | undefined;
-    const signal = ctx.steerSignal === undefined
+    const signal = steerSignal === undefined
       ? ctx.signal
-      : AbortSignal.any([ctx.signal, ctx.steerSignal]);
-    const progress = startWaitProgress(args, { list: () => this.listTasks() }, ctx.onUpdate, startedAt);
+      : AbortSignal.any([ctx.signal, steerSignal]);
+    const progress = startWaitProgress(
+      args,
+      { list: () => this.listTasks() },
+      (update) => applyToolUpdate(ctx, update),
+      startedAt,
+    );
     try {
       waited =
         args.task_id === undefined
@@ -188,15 +182,12 @@ export class WaitForTool implements IWaitForTool {
           : await this.waitTask(args.task_id, timeoutMs, signal);
     } catch (error) {
       if (
-        !ctx.signal.aborted && ctx.steerSignal?.aborted &&
-        (error === ctx.steerSignal.reason || isAbortError(error))
+        !ctx.signal.aborted && steerSignal?.aborted &&
+        (error === steerSignal.reason || isAbortError(error))
       ) {
         this.track(args, startedAt, timeoutMs, 'interrupted', 0);
         tally.waitedMs += Date.now() - startedAt;
-        return {
-          output: this.withRepeatWarning(this.formatInterrupted(args, startedAt, timeoutMs), tally),
-          isError: false,
-        };
+        return okTextToolReturn(ctx, this.withRepeatWarning(this.formatInterrupted(args, startedAt, timeoutMs), tally));
       }
       this.track(args, startedAt, timeoutMs, 'aborted', 0);
       throw error;
@@ -207,21 +198,18 @@ export class WaitForTool implements IWaitForTool {
 
     if (waited === undefined) {
       this.track(args, startedAt, timeoutMs, 'task_not_found', 0);
-      return { isError: true, output: this.withRepeatWarning(`Task not found: ${args.task_id ?? ''}`, tally) };
+      return failedToolReturn(this.withRepeatWarning(`Task not found: ${args.task_id ?? ''}`, tally));
     }
 
     if (!TERMINAL_STATUSES.has(waited.status)) {
       this.track(args, startedAt, timeoutMs, 'timed_out', 0);
-      return {
-        output: this.withRepeatWarning(this.formatTimeout(args, startedAt, timeoutMs), tally),
-        isError: false,
-      };
+      return okTextToolReturn(ctx, this.withRepeatWarning(this.formatTimeout(args, startedAt, timeoutMs), tally));
     }
 
     const extras = this.collectExtras(runningAtStart, waited.taskId);
     const output = this.formatCompleted(waited, extras, startedAt, timeoutMs);
     this.track(args, startedAt, timeoutMs, 'completed', extras.length);
-    return { output: this.withRepeatWarning(output, tally), isError: false };
+    return okTextToolReturn(ctx, this.withRepeatWarning(output, tally));
   }
 
   private countCall(turnId: number): TurnWaitTally {

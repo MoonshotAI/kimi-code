@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { readCaseTable } from './checks/e2e-readme.mjs';
-import { reportPlan } from './test-infra/plan.mjs';
+import { repeatPlan, reportPlan } from './test-infra/plan.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const E2E = join(ROOT, 'tests/e2e');
@@ -187,6 +187,7 @@ export function main(args) {
     generatedAt: new Date().toISOString(),
   });
   catalog.reports = reportPlan({ macos: process.env.E2E_RUN_MACOS !== 'false' });
+  if (process.env.E2E_REPEAT_DAY) catalog.repeat = repeatPlan(Number(process.env.E2E_REPEAT_DAY));
   mkdirSync(dirname(resolve(values.out)), { recursive: true });
   writeFileSync(values.out, `${JSON.stringify(catalog)}\n`);
   const counts = Object.groupBy(catalog.cases, (entry) => entry.kind);

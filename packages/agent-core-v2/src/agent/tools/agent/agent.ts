@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { SubagentPrepared } from './agentTool';
 import { DEFAULT_PROFILE_NAME } from '#/session/subagent/spawn';
 
 export { DEFAULT_PROFILE_NAME };
@@ -81,7 +82,7 @@ export const USER_INTERRUPTED_SUBAGENT_MESSAGE =
   'The subagent was stopped before it finished by user.';
 export const SUBAGENT_STOPPED_MESSAGE = 'The subagent was stopped before it finished.';
 
-export interface ISubagentTool extends AgentTool<SubagentToolInput> {
+export interface ISubagentTool extends NativeAgentTool<SubagentToolInput, SubagentPrepared> {
   readonly _serviceBrand: undefined;
   invalidateProfileDescriptions(): void;
 }

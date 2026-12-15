@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { WritePrepared } from './writeTool';
 
 export const WriteInputSchema = z.object({
   path: z
@@ -29,5 +30,5 @@ export const WriteOutputSchema = z.object({
 export type WriteInput = z.infer<typeof WriteInputSchema>;
 export type WriteOutput = z.infer<typeof WriteOutputSchema>;
 
-export interface IWriteTool extends AgentTool<WriteInput> { readonly _serviceBrand: undefined }
+export interface IWriteTool extends NativeAgentTool<WriteInput, WritePrepared> { readonly _serviceBrand: undefined }
 export const IWriteTool = createDecorator<IWriteTool>('writeTool');
