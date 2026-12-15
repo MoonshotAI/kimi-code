@@ -288,7 +288,9 @@ export async function runAttempt(
   if (empty !== null) {
     return failed({ error: empty }, message);
   }
-  if (request.protocol.stream !== false && finish === undefined) {
+  const hasUsableOutput =
+    message.toolCalls.length > 0 || message.content.some((part) => !isVacuousContentPart(part));
+  if (request.protocol.stream !== false && finish === undefined && !hasUsableOutput) {
     return failed({
       error: {
         kind: 'provider',

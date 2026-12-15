@@ -9,7 +9,7 @@ import { bash, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, vi, type TestContext } from 'vitest';
 
 import type { IAgentScopeHandle } from '#/_base/di/scope';
-import { Emitter } from '#/_base/event';
+import { Emitter, Event } from '#/_base/event';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import type { Event2 } from '#/app/event/event2';
@@ -28,6 +28,7 @@ import {
 } from '#/agent/loop/loop';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -36,7 +37,7 @@ import { mirrorAgentRun, SubagentCancelled } from '#/session/subagent/mirrorAgen
 import { runAgentTurn } from '#/session/subagent/runAgentTurn';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 import { stubFlag } from '../../app/flag/stubs';
-import { appService, testkitAgentFixtures, type TestAgentContext } from '../../harness';
+import { appService, testkitAgentFixtures, type TestAgentContext, type TestAgentServiceOverride } from '../../harness';
 
 const turnResults = new WeakMap<Turn, TurnResult>();
 
@@ -935,10 +936,15 @@ describe('runAgentTurn engine lifecycle', () => {
   async function withEngine(
     context: TestContext,
     body: (env: { readonly agent: TestAgentContext; readonly model: FakeModel; readonly main: IAgentScopeHandle }) => Promise<void>,
+    overrides: readonly TestAgentServiceOverride[] = [],
   ): Promise<void> {
     const host = new HostEnvironmentService();
     await host.ready;
-    const fixtures = testkitAgentFixtures(appService(IFlagService, stubFlag(true)), appService(IHostEnvironment, host));
+    const fixtures = testkitAgentFixtures(
+      appService(IFlagService, stubFlag(true)),
+      appService(IHostEnvironment, host),
+      ...overrides,
+    );
     await fixtures.model(context, async (model) => {
       await fixtures.agent({ model }, async (agent) => {
         agent.configure({ tools: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });
@@ -1074,6 +1080,53 @@ describe('runAgentTurn engine lifecycle', () => {
         subscription.dispose();
       }
     });
+  });
+
+  it('aborts promptly when cancelled while a Stop hook is pending after the turn completed', async (context) => {
+    const stopSignals: AbortSignal[] = [];
+    let stopCalls = 0;
+    const hookRunner = {
+      _serviceBrand: undefined,
+      ready: Promise.resolve(),
+      settled: async () => {},
+      onDidReload: Event.None,
+      onDidHookError: Event.None,
+      hasHooksFor: (event: string) => event === 'Stop',
+      trigger: async () => [],
+      fireAndForgetTrigger: async () => [],
+      triggerBlock: async (_event: string, args?: { signal?: AbortSignal }) => {
+        stopCalls += 1;
+        if (args?.signal !== undefined) stopSignals.push(args.signal);
+        await new Promise(() => {});
+        return { block: true, reason: 'continue from Stop' };
+      },
+    } as unknown as IExternalHooksRunnerService;
+    await withEngine(context, async ({ model, main }) => {
+      const child = await createChild(main);
+      const controller = new AbortController();
+      const startedTurnIds: number[] = [];
+      const subscription = child.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+        if (envelope.event.type === 'turn.started') startedTurnIds.push(envelope.event.turnId);
+      });
+      try {
+        model.lane('subagent').script(say('child final answer'));
+        const run = await runAgentTurn(child, { kind: 'prompt', prompt: 'do work' }, {
+          signal: controller.signal,
+        });
+        await vi.waitFor(() => {
+          expect(stopCalls).toBe(1);
+        });
+
+        controller.abort(userCancellationReason());
+        await expect(run.completion).rejects.toThrow('Aborted by the user');
+
+        expect(stopSignals[0]?.aborted).toBe(true);
+        expect(startedTurnIds).toEqual([0]);
+        expect(model.requests('subagent')).toHaveLength(1);
+      } finally {
+        subscription.dispose();
+      }
+    }, [appService(IExternalHooksRunnerService, hookRunner)]);
   });
 
   it('cancels a child waiting on background tasks through mirrorAgentRun with a single SubagentCancelled', async (context) => {
