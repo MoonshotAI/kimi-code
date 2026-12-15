@@ -9,7 +9,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
+import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { event2FromRecord } from '#/app/event/event2';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentReminderService } from '#/features/reminder/reminderService';

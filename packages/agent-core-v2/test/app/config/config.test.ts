@@ -81,8 +81,8 @@ import {
   resolveAgentTaskConfig,
   resolvePrintBackgroundMode,
   type AgentTaskConfig,
-} from '#/agent/task/configSection';
-import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
+} from '#/features/task/agent/configSection';
+import { applyPrintModeConfigDefaults } from '#/features/task/agent/printDefaults';
 import {
   DEFAULT_SUBAGENT_TIMEOUT_MS,
   resolveSubagentBinding,

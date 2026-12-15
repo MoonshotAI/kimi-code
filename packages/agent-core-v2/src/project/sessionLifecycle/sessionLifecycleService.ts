@@ -25,7 +25,7 @@ import { IAgentFullCompactionService } from '#/features/compaction/fullCompactio
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { readUserPermissionRules } from '#/agent/permissionRules/configSection';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';

@@ -9,23 +9,23 @@ import {
   type AgentTaskInfo,
   type AgentTaskOutputChunk,
   type AgentTaskOutputSnapshot,
-} from '#/agent/task/task';
+} from '#/features/task/agent/task';
 import {
   type AgentTaskStatus,
   type ProcessTaskInfo,
   type SubagentTaskInfo,
   TERMINAL_STATUSES,
-} from '#/agent/task/types';
+} from '#/features/task/agent/types';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { TaskListInputSchema } from '#/agent/tools/task/task-list/task-list';
-import { TaskListTool } from '#/agent/tools/task/task-list/taskListTool';
-import { TaskOutputInputSchema } from '#/agent/tools/task/task-output/task-output';
-import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
-import { TaskStopInputSchema } from '#/agent/tools/task/task-stop/task-stop';
-import { TaskStopTool } from '#/agent/tools/task/task-stop/taskStopTool';
-import { WaitForInputSchema, IWaitForTool } from '#/agent/tools/task/task-wait/task-wait';
-import { WaitForTool, startWaitProgress, waitForProgressUpdate } from '#/agent/tools/task/task-wait/taskWaitTool';
+import { TaskListInputSchema } from '#/features/task/tools/task-list/task-list';
+import { TaskListTool } from '#/features/task/tools/task-list/taskListTool';
+import { TaskOutputInputSchema } from '#/features/task/tools/task-output/task-output';
+import { TaskOutputTool } from '#/features/task/tools/task-output/taskOutputTool';
+import { TaskStopInputSchema } from '#/features/task/tools/task-stop/task-stop';
+import { TaskStopTool } from '#/features/task/tools/task-stop/taskStopTool';
+import { WaitForInputSchema, IWaitForTool } from '#/features/task/tools/task-wait/task-wait';
+import { WaitForTool, startWaitProgress, waitForProgressUpdate } from '#/features/task/tools/task-wait/taskWaitTool';
 import { abortError } from '#/_base/utils/abort';
 import { Event } from '#/_base/event';
 import type { IHostProcess } from '#/os/interface/hostProcess';
@@ -38,7 +38,7 @@ import {
   startControlledTask,
   startControlledTaskInLoop,
 } from '../stubs';
-import type { AgentTaskFields } from '#/agent/task/handler';
+import type { AgentTaskFields } from '#/features/task/agent/handler';
 import type { AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';

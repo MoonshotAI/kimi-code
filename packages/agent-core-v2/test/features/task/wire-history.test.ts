@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type AgentTaskInfo,
   IAgentTaskService,
-} from '#/agent/task/task';
+} from '#/features/task/agent/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';

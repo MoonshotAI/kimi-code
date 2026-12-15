@@ -40,7 +40,7 @@ import { IAgentProfileService } from '#/agent/profile/profile';
 import { AgentProfileService } from '#/agent/profile/profileService';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { builtinToolContributions } from '#/app/composition/builtinTools';

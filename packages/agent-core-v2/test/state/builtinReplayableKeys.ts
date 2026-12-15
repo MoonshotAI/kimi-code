@@ -15,7 +15,7 @@ import { pluginSessionStartSnapshotKey } from '#/features/plugin/agent/agentPlug
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
 import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';
-import { taskKey } from '#/agent/task/taskOps';
+import { taskKey } from '#/features/task/agent/taskOps';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { userToolKey } from '#/agent/userTool/userToolOps';
 import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';

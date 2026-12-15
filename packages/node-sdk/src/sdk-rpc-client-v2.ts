@@ -139,7 +139,7 @@ import { workDirToPin } from '@moonshot-ai/agent-core-v2/session/workspaceContex
 import { ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { IEventDispatcher } from '@moonshot-ai/agent-core-v2/state/eventDispatcher';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/handler';
+import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import { AgentStatusUpdated } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageEvents';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2/features/tower/towerRateLimit';

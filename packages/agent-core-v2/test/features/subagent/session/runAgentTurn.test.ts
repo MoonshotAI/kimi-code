@@ -17,8 +17,8 @@ import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
-import { TaskTerminatedNotice } from '#/agent/task/taskOps';
+import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
+import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import {
   createMaxStepsExceededError,
   IAgentLoopService,

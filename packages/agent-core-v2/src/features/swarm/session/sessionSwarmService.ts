@@ -27,7 +27,7 @@ import {
 import { type AgentRunHandle, ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { IAgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
+import { IAgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
 
 import {
   ISessionSwarmService,

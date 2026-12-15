@@ -15,13 +15,13 @@ import {
   type AgentToolPrepared,
   type AgentToolUpdate,
 } from '#/agent/toolExecutor/toolPrepared';
-import { IAgentTaskHistoryService } from '#/agent/task/taskService';
-import { agentTaskInfo } from '#/agent/task/handler';
-import type { AgentTaskInfo } from '#/agent/task/task';
-import { TERMINAL_STATUSES } from '#/agent/task/types';
-import { formatPlainObject, formatTaskRecord, terminalReason } from '#/agent/task/tools/format';
-import { taskToolPreparation } from '#/agent/tools/task/taskPrepared';
-import { formatTaskList } from '#/agent/tools/task/task-list/taskListTool';
+import { IAgentTaskHistoryService } from '#/features/task/agent/taskService';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
+import { TERMINAL_STATUSES } from '#/features/task/agent/types';
+import { formatPlainObject, formatTaskRecord, terminalReason } from '#/features/task/agent/tools/format';
+import { taskToolPreparation } from '#/features/task/tools/taskPrepared';
+import { formatTaskList } from '#/features/task/tools/task-list/taskListTool';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';

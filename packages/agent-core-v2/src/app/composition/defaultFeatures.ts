@@ -25,6 +25,7 @@ import { SessionTitleFeature } from '#/features/sessionTitle/sessionTitleFeature
 import { SkillFeature } from '#/features/skill/skillFeature';
 import { SubagentFeature } from '#/features/subagent/subagentFeature';
 import { SwarmFeature } from '#/features/swarm/swarmFeature';
+import { TaskFeature } from '#/features/task/taskFeature';
 import { TodoFeature } from '#/features/todo/todoFeature';
 import { TokenCountingFeature } from '#/features/tokenCounting/tokenCountingFeature';
 import { ToolSelectFeature } from '#/features/toolSelect/toolSelectFeature';
@@ -50,6 +51,7 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   SwarmFeature,
   SubagentFeature,
   GoalFeature,
+  TaskFeature,
   UsageFeature,
   ToolSelectFeature,
   CronFeature,

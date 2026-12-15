@@ -7,7 +7,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ICapabilityService } from '#/app/capability/capability';
 import { IConfigService } from '#/app/config/config';

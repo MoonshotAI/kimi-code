@@ -374,7 +374,7 @@
             "reason": "非法 kill_grace_period_ms 的整节回退和警告由配置测试守，命令退出宽限由任务测试守。E2E 已验证通用告警和继续对话。",
             "tests": [
               "packages/agent-core-v2/test/app/config/config.test.ts",
-              "packages/agent-core-v2/test/agent/task/taskManager.test.ts"
+              "packages/agent-core-v2/test/features/task/taskManager.test.ts"
             ]
           }
         }

@@ -14,7 +14,7 @@ import { camelToSnake } from '@moonshot-ai/agent-core-v2/app/config/toml';
 
 import '@moonshot-ai/agent-core-v2/agent/loop/configSection';
 import '@moonshot-ai/agent-core-v2/features/externalHooks/configSection';
-import '@moonshot-ai/agent-core-v2/agent/task/configSection';
+import '@moonshot-ai/agent-core-v2/features/task/agent/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionMode/configSection';
 import '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configSection';
 import '@moonshot-ai/agent-core-v2/features/web/config/configSection';

@@ -41,7 +41,7 @@ import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultP
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';

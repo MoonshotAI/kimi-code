@@ -3,12 +3,12 @@ import { toInputJsonSchema } from '#/tool/input-schema';
 
 import { type AgentToolContext, type AgentToolFields, IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
-import { IAgentTaskHistoryService } from '#/agent/task/taskService';
-import { agentTaskInfo } from '#/agent/task/handler';
-import type { AgentTaskInfo } from '#/agent/task/task';
-import { TERMINAL_STATUSES } from '#/agent/task/types';
-import { formatTaskRecord } from '#/agent/task/tools/format';
-import { taskToolPreparation } from '#/agent/tools/task/taskPrepared';
+import { IAgentTaskHistoryService } from '#/features/task/agent/taskService';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
+import { TERMINAL_STATUSES } from '#/features/task/agent/types';
+import { formatTaskRecord } from '#/features/task/agent/tools/format';
+import { taskToolPreparation } from '#/features/task/tools/taskPrepared';
 import { ITaskListTool, TaskListInputSchema, type TaskListInput } from './task-list';
 import TASK_LIST_DESCRIPTION from './task-list.md?raw';
 

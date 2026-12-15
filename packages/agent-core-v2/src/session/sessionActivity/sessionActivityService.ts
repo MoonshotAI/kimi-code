@@ -12,7 +12,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import type { TurnEndReason } from '#/agent/loop/turnEvents';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
+import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
   CompactionCancelled,

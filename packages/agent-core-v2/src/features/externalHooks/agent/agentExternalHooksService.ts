@@ -22,8 +22,8 @@ import { IAgentLoopService, type PromptSubmitContext } from '#/agent/loop/loop';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
-import type { AgentTaskInfo } from '#/agent/task/task';
-import { TaskStarted } from '#/agent/task/taskOps';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
+import { TaskStarted } from '#/features/task/agent/taskOps';
 import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,

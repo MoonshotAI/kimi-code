@@ -7,13 +7,13 @@ import {
   okTextToolReturn,
   type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
-import { IAgentTaskHistoryService } from '#/agent/task/taskService';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { agentTaskInfo } from '#/agent/task/handler';
-import type { AgentTaskOutputSnapshot } from '#/agent/task/task';
-import { type AgentTaskStatus, TERMINAL_STATUSES } from '#/agent/task/types';
-import { formatTaskRecord, terminalReason } from '#/agent/task/tools/format';
-import { taskToolPreparation } from '#/agent/tools/task/taskPrepared';
+import { IAgentTaskHistoryService } from '#/features/task/agent/taskService';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import type { AgentTaskOutputSnapshot } from '#/features/task/agent/task';
+import { type AgentTaskStatus, TERMINAL_STATUSES } from '#/features/task/agent/types';
+import { formatTaskRecord, terminalReason } from '#/features/task/agent/tools/format';
+import { taskToolPreparation } from '#/features/task/tools/taskPrepared';
 import { ITaskOutputTool, TaskOutputInputSchema, type TaskOutputInput } from './task-output';
 import TASK_OUTPUT_DESCRIPTION from './task-output.md?raw';
 

@@ -9,7 +9,7 @@ import {
 import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { REPEAT_BREAKER_STOP_REASON } from '#/agent/toolDedupe/toolDedupe';
-import type { AgentTaskInfo } from '#/agent/task/types';
+import type { AgentTaskInfo } from '#/features/task/agent/types';
 import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
 import type {
   ToolExecuteContext,
@@ -30,7 +30,7 @@ import {
   timedToolReturn,
   type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
-import { resolveAgentTaskConfig } from '#/agent/task/configSection';
+import { resolveAgentTaskConfig } from '#/features/task/agent/configSection';
 import type { ModelCapability } from '@moonshot-ai/core/llm/request';
 import {
   isToolActive as evaluateToolActive,

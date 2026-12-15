@@ -15,8 +15,8 @@ import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
-import { IAgentTaskService } from '#/agent/task/task';
+import { applyPrintModeConfigDefaults } from '#/features/task/agent/printDefaults';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { makeHookRunner } from '../features/externalHooks/runner-stub';
 import { stubLoopWithHooks } from '../agent/loop/stubs';

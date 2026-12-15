@@ -74,8 +74,8 @@
 //   subagent.started                   (none)                                                     src/features/subagent/session/mirrorAgentRun.ts
 //   swarm_mode.enter                   swarm                                                      src/features/swarm/swarmOps.ts
 //   swarm_mode.exit                    swarm                                                      src/features/swarm/swarmOps.ts
-//   task.started                       task                                                       src/agent/task/taskOps.ts
-//   task.terminated                    task                                                       src/agent/task/taskOps.ts
+//   task.started                       task                                                       src/features/task/agent/taskOps.ts
+//   task.terminated                    task                                                       src/features/task/agent/taskOps.ts
 //   tool_select.initialized            toolSelect                                                 src/features/toolSelect/toolSelectOps.ts
 //   tool_select.tools_changed          toolSelect                                                 src/features/toolSelect/toolSelectOps.ts
 //   tools.register_user_tool           userTool                                                   src/agent/userTool/userToolOps.ts
@@ -764,7 +764,7 @@ interface SwarmModeExitPayload {
 
 /**
  * states: task
- * owner: src/agent/task/taskOps.ts
+ * owner: src/features/task/agent/taskOps.ts
  */
 interface TaskStartedPayload {
   _name: 'task.started';
@@ -775,7 +775,7 @@ interface TaskStartedPayload {
 
 /**
  * states: task
- * owner: src/agent/task/taskOps.ts
+ * owner: src/features/task/agent/taskOps.ts
  */
 interface TaskTerminatedPayload {
   _name: 'task.terminated';
