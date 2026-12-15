@@ -12,7 +12,7 @@ scenario(
     await product.send(opener);
     await product.waitIdle();
     await product.expectReply('Here is the answer.');
-    expect(model.requests('main')[0]?.userTextsSinceReply).toEqual([opener]);
+    expect(model.requests('main')[0]?.userTextsSinceReply, '会话开头的提示原样发给模型').toEqual([opener]);
 
     await product.recallPrevious();
     await product.expectComposer(opener);
