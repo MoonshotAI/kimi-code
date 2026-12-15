@@ -260,8 +260,8 @@
       "private": true
     },
     {
-      "name": "@moonshot-ai/kimi-code-oauth",
-      "path": "packages/oauth",
+      "name": "@moonshot-ai/kimi-code-account",
+      "path": "packages/account",
       "version": "0.6.1",
       "private": true
     },

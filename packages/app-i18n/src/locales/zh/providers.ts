@@ -128,12 +128,14 @@ export default {
     empty: '该端点未返回任何模型',
     unsupportedType: 'Vertex AI 不支持拉取模型列表',
     error: {
+      request: '获取模型列表失败',
       auth: '认证失败，请检查 API Key',
       notFound: '未找到模型列表端点，请检查 Base URL',
-      network: '请求失败，请检查网络或 Base URL 是否可达',
+      network: '请求失败，请检查服务器与 Base URL 的网络连接',
       timeout: '请求超时，请稍后重试',
       parse: '响应格式无法识别',
       http: '请求失败（HTTP {status}）',
+      tooLarge: '模型列表响应过大（超过 2 MB）',
     },
   },
   error: {

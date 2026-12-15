@@ -17,6 +17,24 @@
       "rule": "no-flake-masking",
       "pattern": "setTimeout(",
       "reason": "lagged() postpones what the TUI driver reads from the terminal, its output and its exit alike, by the terminalLagMs a scenario gives, the way a terminal on a loaded machine shows the CLI late. Nothing waits on the timer and the product gets every key at once: the delay only makes a driver wait that leans on timing instead of on what the screen shows fail, so it uncovers flakiness instead of hiding it. Only scenarios limited to the TUI can set the option."
+    },
+    {
+      "file": "tests/e2e/surfaces/session-load-lag.ts",
+      "rule": "backdoor",
+      "pattern": ".routeWebSocket(",
+      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+    },
+    {
+      "file": "tests/e2e/surfaces/session-load-lag.ts",
+      "rule": "backdoor",
+      "pattern": "WebSocket",
+      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+    },
+    {
+      "file": "tests/e2e/surfaces/session-load-lag.ts",
+      "rule": "no-flake-masking",
+      "pattern": "setTimeout(",
+      "reason": "holdSessionSubscribe() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. No test or driver waits on this timer: the delay only makes a driver read that leans on timing instead of waiting for the loaded conversation fail, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
     }
   ],
   "testSwitches": [

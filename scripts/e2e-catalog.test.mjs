@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { buildCatalog, projectsOf, rowsOfReadme } from './e2e-catalog.mjs';
+import { reportPlan } from './test-infra/plan.mjs';
 
 const CONFIG = [
   "    { name: 'tui', testMatch: [...SCENARIOS], use: { surface: 'tui' } },",
@@ -41,6 +42,16 @@ await test('reads the projects with their surface and variant from the Playwrigh
     { name: 'tui-kitty', surface: 'tui', variant: 'kitty-keyboard' },
     { name: 'acp', surface: 'acp', variant: null },
   ]);
+});
+
+await test('every Web shard includes the HTTP smoke project in the nightly report plan', () => {
+  const plan = reportPlan();
+  for (const platform of ['linux', 'win32', 'darwin']) {
+    const web = plan.filter(report => report.platform === platform && report.projects.includes('web'));
+    assert.ok(web.length > 0, platform);
+    for (const report of web) assert.ok(report.projects.includes('web-insecure'), report.source);
+  }
+  assert.ok(!reportPlan({ macos: false }).some(report => report.platform === 'darwin'));
 });
 
 await test('gives a scenario its line, intent, features and journeys, and the projects it runs on', () => {

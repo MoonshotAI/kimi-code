@@ -60,7 +60,7 @@ import {
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import { ErrorCode } from '../protocol/error-codes';
-import { listPendingInteractions } from '../protocol/interaction-wire';
+import { listPendingInteractions } from '../services/conversation/interactionWire';
 import type { PendingInteraction } from '../protocol/interaction';
 import type { ConversationService } from '../services/conversation/conversationService';
 import { deleteSessionRequestSchema } from '../protocol/rest-worktree';

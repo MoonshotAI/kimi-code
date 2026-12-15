@@ -113,7 +113,7 @@ describe('kimi web', () => {
     expect(longs).toContain('--allow-remote-shutdown');
     expect(longs).toContain('--dangerous-bypass-auth');
     expect(longs).toContain('--log-level');
-    expect(longs).toContain('--debug-endpoints');
+    expect(longs).not.toContain('--debug-endpoints');
     expect(longs).toContain('--web-title');
     const remoteControl = web!.options.find((option) => option.long === '--remote-control');
     expect(remoteControl?.short).toBe('--rc');
@@ -619,7 +619,6 @@ describe('`kimi web` option threading', () => {
         insecureNoTls: true,
         allowedHost: ['.example.com'],
         dangerousBypassAuth: true,
-        debugEndpoints: true,
         allowRemoteShutdown: true,
         open: false,
       },
@@ -630,7 +629,6 @@ describe('`kimi web` option threading', () => {
       host: '0.0.0.0',
       port: 59000,
       logLevel: 'silent',
-      debugEndpoints: true,
       insecureNoTls: true,
       allowRemoteShutdown: true,
       dangerousBypassAuth: true,
@@ -1434,7 +1432,6 @@ describe('kimi web --json', () => {
     for (const [opts, pattern] of [
       [{ json: true, remoteControl: true }, /--json cannot be combined with --remote-control/],
       [{ json: true, dangerousBypassAuth: true }, /--json cannot be combined with --dangerous-bypass-auth/],
-      [{ json: true, debugEndpoints: true }, /--json cannot be combined with --debug-endpoints/],
       [{ json: true, allowRemoteShutdown: true }, /--json cannot be combined with --allow-remote-shutdown/],
     ] as const) {
       await expect(

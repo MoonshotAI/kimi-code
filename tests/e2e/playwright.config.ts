@@ -26,6 +26,7 @@ export default defineConfig<SurfaceOptions>({
     { name: 'tui', testMatch: [...SCENARIOS, 'surfaces/tui-*.spec.ts'], testIgnore: process.platform === 'win32' ? POSIX_DESCRIPTOR_CHECKS : [], use: { surface: 'tui' } },
     { name: 'tui-kitty', use: { surface: 'tui', variant: 'kitty-keyboard' } },
     { name: 'tui-regular', use: { surface: 'tui', variant: 'regular' } },
+    { name: 'tui-dom', use: { surface: 'tui', variant: 'dom' } },
     { name: 'acp', testMatch: [...SCENARIOS, 'surfaces/acp-*.spec.ts', 'support/*.spec.ts'], use: { surface: 'acp' } },
     { name: 'acp-bare', use: { surface: 'acp', variant: 'bare-editor' } },
     { name: 'desktop', use: { surface: 'desktop' }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },

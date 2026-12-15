@@ -814,8 +814,18 @@ describe('WsConnectionV1 task output', () => {
       parentToolCallId: 'call_bash',
     };
     const readTail = channel.outputs.readTaskOutputTail.bind(channel.outputs);
+    const followOutput = channel.outputs.followTaskOutput?.bind(channel.outputs);
     const outputs: IAgentTaskOutputService = {
       ...channel.outputs,
+      followTaskOutput: followOutput === undefined ? undefined : (id, startOffset, listener) => {
+        const tracked = (chunk: AgentTaskOutputChunk): void => listener(chunk.text, chunk.offset);
+        listeners.add(tracked);
+        const unfollow = followOutput(id, startOffset, listener);
+        return () => {
+          listeners.delete(tracked);
+          unfollow();
+        };
+      },
       readTaskOutputTail: async (id, maxBytes) => {
         await gate;
         if (tailReadFails) throw new Error('EACCES: permission denied');

@@ -5,7 +5,7 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { type CollectionView } from '#/_base/di/collection';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { IInstantiationService } from '#/_base/di/instantiation';
-import type { IDisposable } from '#/_base/di/lifecycle';
+import { ScopedAppendLogStore } from '../scopedAppendLogStore';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -40,7 +40,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 const SUBAGENT_BACKGROUND_TASK_NOTICE =
   'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with WaitFor, calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
-import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
 import { IProjectInstanceManager, type ProjectInstanceChange } from '#/project/projectInstance/projectInstanceManager';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 
@@ -61,65 +61,6 @@ import { call, held, reply, say, type ModelRequest, type ViewMessage } from '@mo
 import { shapeTool, toolResultCombinations } from '../../harness/toolResultShapes';
 import { stubFlag } from '../../app/flag/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-
-class ScopedAppendLogStore implements IAppendLogStore {
-  declare readonly _serviceBrand: undefined;
-  private readonly logs = new Map<string, WireRecord[]>();
-  readonly onDidWrite: IAppendLogStore['onDidWrite'] = Event.None as IAppendLogStore['onDidWrite'];
-
-  recordsFor(scope: string, key: string): WireRecord[] {
-    return structuredClone(this.logs.get(`${scope}/${key}`) ?? []);
-  }
-
-  append<R>(scope: string, key: string, record: R): void {
-    const id = `${scope}/${key}`;
-    const records = this.logs.get(id) ?? [];
-    records.push(structuredClone(record) as WireRecord);
-    this.logs.set(id, records);
-  }
-
-  async *read<R>(scope: string, key: string): AsyncIterable<R> {
-    for (const record of this.logs.get(`${scope}/${key}`) ?? []) {
-      yield structuredClone(record) as R;
-    }
-  }
-
-  rewrite<R>(scope: string, key: string, records: readonly R[]): Promise<void> {
-    this.logs.set(
-      `${scope}/${key}`,
-      records.map((record) => structuredClone(record) as WireRecord),
-    );
-    return Promise.resolve();
-  }
-
-  flush(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  flushLog(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  close(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  acquire(): IDisposable {
-    return { dispose: () => {} };
-  }
-
-  drainRetirements(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  externallyModified(): boolean {
-    return false;
-  }
-
-  bindWriteGuard(): IDisposable {
-    return { dispose: () => undefined };
-  }
-}
 
 class TestEnvironmentResolver implements EnvironmentResolver {
   readonly onDidChange = () => ({ dispose: () => {} });

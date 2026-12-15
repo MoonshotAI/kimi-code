@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Input, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Input, Tooltip, isImeKeyEvent } from '@moonshot-ai/app-ui';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { parseEditedLink, parseHttpUrl } from '@moonshot-ai/app-composer/features/link';
 import type { LinkCardMount } from '@moonshot-ai/app-composer/transcript';
@@ -11,7 +11,6 @@ const COPY_FEEDBACK_MS = 1000;
 const props = defineProps<{ mount: LinkCardMount }>();
 
 const { t } = useI18n();
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 const mode = ref(props.mount.initialMode);
 const copied = ref(false);
@@ -60,11 +59,11 @@ function save(): void {
 }
 
 function onEnter(event: KeyboardEvent): void {
-  if (!isComposingKeyEvent(event)) save();
+  if (!isImeKeyEvent(event)) save();
 }
 
 function onEscape(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   event.preventDefault();
   props.mount.close();
 }
@@ -104,8 +103,6 @@ onBeforeUnmount(() => window.clearTimeout(copyTimer));
         spellcheck="false"
         @keydown.enter.prevent.stop="onEnter"
         @keydown.esc.stop="onEscape"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
       />
       <label class="link-card__key" :for="urlFieldId">{{ t('composer.linkEditUrlField') }}</label>
       <Input
@@ -118,8 +115,6 @@ onBeforeUnmount(() => window.clearTimeout(copyTimer));
         spellcheck="false"
         @keydown.enter.prevent.stop="onEnter"
         @keydown.esc.stop="onEscape"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
       />
       <span v-if="urlInvalid" class="link-card__error">{{ t('composer.linkEditInvalidUrl') }}</span>
     </div>

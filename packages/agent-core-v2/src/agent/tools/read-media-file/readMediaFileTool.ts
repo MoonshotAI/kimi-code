@@ -1,7 +1,12 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { isDaemonFileUrl } from '#/agent/media/mediaRef';
+import {
+  buildDaemonFileUrl,
+  isDaemonFileUrl,
+  parseDaemonFileUrl,
+  type MediaDeliveryBudget,
+} from '#/agent/media/mediaRef';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
 
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -19,14 +24,8 @@ import {
   sniffImageDimensions,
 } from '#/agent/media/file-type';
 import {
-  IMAGE_BYTE_BUDGET,
   MAX_IMAGE_DECODE_BYTES,
-  compressImageForModel,
   cropImageForModel,
-  formatByteSize,
-  isRecodableImage,
-  resolveMaxImageEdgePx,
-  resolveReadImageByteBudget,
   type ImageCropRegion,
 } from '#/agent/media/image-compress';
 import { toInputJsonSchema } from '#/tool/input-schema';
@@ -49,13 +48,9 @@ function buildDescription(): string {
 }
 
 interface ImageDelivery {
-  readonly kind: 'untouched' | 'downsampled' | 'crop' | 'full';
-  readonly width: number;
-  readonly height: number;
-  readonly byteLength: number;
-  readonly mimeType: string;
+  readonly kind: 'crop' | 'full';
   readonly region?: ImageCropRegion;
-  readonly resized?: boolean;
+  readonly nativeResolution?: boolean;
 }
 
 function buildMediaNote(input: {
@@ -76,24 +71,24 @@ function buildMediaNote(input: {
     );
   }
   const delivery = input.delivery;
-  if (delivery?.kind === 'downsampled') {
-    parts.push(
-      `The attached image was downsampled to ${String(delivery.width)}x${String(delivery.height)} pixels ` +
-        `(${delivery.mimeType}, ${formatByteSize(delivery.byteLength)}) to fit model limits; ` +
-        'fine detail may be lost.',
-    );
-  } else if (delivery?.kind === 'crop' && delivery.region) {
+  if (delivery?.kind === 'crop' && delivery.region) {
     const { x, y, width, height } = delivery.region;
-    parts.push(
-      `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
-        `of the original image${
-          delivery.resized === true
-            ? `, downsampled to ${String(delivery.width)}x${String(delivery.height)} pixels`
-            : ' at native resolution'
-        }.`,
-      'To output coordinates in original-image pixels, locate them within this crop and add ' +
-        `the region offset (x=${String(x)}, y=${String(y)}).`,
-    );
+    if (delivery.nativeResolution === true) {
+      parts.push(
+        `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
+          'of the original image at native resolution.',
+        'To output coordinates in original-image pixels, locate them within this crop and add ' +
+          `the region offset (x=${String(x)}, y=${String(y)}).`,
+      );
+    } else {
+      parts.push(
+        `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
+          'of the original image.',
+        'To output coordinates in original-image pixels, output relative coordinates within this crop first, ' +
+          `scale by the region size (${String(width)}x${String(height)}), and add ` +
+          `the region offset (x=${String(x)}, y=${String(y)}).`,
+      );
+    }
   } else if (delivery?.kind === 'full') {
     parts.push('Shown at native resolution; no downscaling applied.');
   }
@@ -110,20 +105,6 @@ function buildMediaNote(input: {
   return `<system>${parts.join(' ')}</system>`;
 }
 
-function buildImageDeliveryLimitError(input: {
-  readonly finalBytes: number;
-  readonly readByteBudget: number;
-  readonly maxEdge: number;
-}): string {
-  return (
-    `Image is too large to send safely after compression (${String(input.finalBytes)} bytes; ` +
-    `limit ${String(input.readByteBudget)} bytes and ${String(input.maxEdge)}px on the longest edge). ` +
-    'The original image was not sent to the model. Do not retry the same file unchanged. ' +
-    'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-    'then read the smaller copy.'
-  );
-}
-
 function buildImageDecodeLimitError(finalBytes: number): string {
   return (
     `Image is too large to process safely for region or full_resolution (${String(finalBytes)} bytes; ` +
@@ -131,19 +112,6 @@ function buildImageDecodeLimitError(finalBytes: number): string {
     'The original image was not sent to the model. Do not retry the same file unchanged. ' +
     'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
     'region into a separate image, then read the resulting file.'
-  );
-}
-
-function buildFullResolutionLimitError(
-  path: string,
-  finalBytes: number,
-  inlineByteBudget: number,
-): string {
-  return (
-    `"${path}" is ${String(finalBytes)} bytes (${formatByteSize(finalBytes)}), ` +
-    `over the ${String(inlineByteBudget)}-byte (${formatByteSize(inlineByteBudget)}) ` +
-    'per-image limit, so full_resolution cannot be honored. ' +
-    'Use region to view a crop at full fidelity instead.'
   );
 }
 
@@ -296,47 +264,16 @@ export async function readMediaFileContent(
       };
     }
 
-    const imageDeliveryLimits = {
-      readByteBudget: resolveReadImageByteBudget(),
-      maxEdge: resolveMaxImageEdgePx(),
-    };
-    const fullResolutionByteLimit = Math.max(IMAGE_BYTE_BUDGET, imageDeliveryLimits.readByteBudget);
-    if (
-      fileType.kind === 'image' &&
-      args.region === undefined &&
-      args.full_resolution === true &&
-      stat.size > fullResolutionByteLimit
-    ) {
-      return {
-        isError: true,
-        output: buildFullResolutionLimitError(args.path, stat.size, fullResolutionByteLimit),
-      };
-    }
-    if (
-      fileType.kind === 'image' &&
-      args.region === undefined &&
-      args.full_resolution !== true &&
-      stat.size > MAX_IMAGE_DECODE_BYTES &&
-      stat.size > imageDeliveryLimits.readByteBudget
-    ) {
-      return {
-        isError: true,
-        output: buildImageDeliveryLimitError({
-          finalBytes: stat.size,
-          ...imageDeliveryLimits,
-        }),
-      };
-    }
-
     const data = Buffer.from(await source.readBytes());
     let dimensions = fileType.kind === 'image' ? sniffImageDimensions(data) : null;
-    let mediaBytes: Uint8Array;
-    let mediaMimeType: string;
+    let mediaBytes: Uint8Array = data;
+    let mediaMimeType: string = fileType.mimeType;
     let delivery: ImageDelivery | undefined;
+    let deliveryBudget: MediaDeliveryBudget | undefined;
     if (fileType.kind === 'image') {
       if (args.region !== undefined) {
         const outcome = await cropImageForModel(data, fileType.mimeType, args.region, {
-          skipResize: args.full_resolution === true,
+          signal,
           telemetry,
           telemetrySource: 'read_media',
         });
@@ -345,79 +282,31 @@ export async function readMediaFileContent(
         }
         mediaBytes = outcome.data;
         mediaMimeType = outcome.mimeType;
+        const nativeResolution = args.full_resolution === true;
         delivery = {
           kind: 'crop',
-          width: outcome.width,
-          height: outcome.height,
-          byteLength: outcome.finalByteLength,
-          mimeType: outcome.mimeType,
           region: outcome.region,
-          resized: outcome.resized,
+          nativeResolution,
         };
         dimensions = { width: outcome.originalWidth, height: outcome.originalHeight };
+        if (nativeResolution) deliveryBudget = 'original';
       } else if (args.full_resolution === true) {
-        if (data.length > fullResolutionByteLimit) {
-          return {
-            isError: true,
-            output: buildFullResolutionLimitError(args.path, data.length, fullResolutionByteLimit),
-          };
-        }
-        mediaBytes = data;
-        mediaMimeType = fileType.mimeType;
-        delivery = {
-          kind: 'full',
-          width: dimensions?.width ?? 0,
-          height: dimensions?.height ?? 0,
-          byteLength: data.length,
-          mimeType: fileType.mimeType,
-        };
-      } else {
-        const { readByteBudget, maxEdge } = imageDeliveryLimits;
-        const inlineOnly = !isRecodableImage(data, fileType.mimeType);
-        const compressed = await compressImageForModel(data, fileType.mimeType, {
-          byteBudget: readByteBudget,
-          maxEdge,
-          telemetry,
-          telemetrySource: 'read_media',
-        });
-        if (
-          !inlineOnly &&
-          (compressed.finalByteLength > readByteBudget ||
-            Math.max(compressed.width, compressed.height) > maxEdge)
-        ) {
-          return {
-            isError: true,
-            output: buildImageDeliveryLimitError({
-              finalBytes: compressed.finalByteLength,
-              readByteBudget,
-              maxEdge,
-            }),
-          };
-        }
-        mediaBytes = compressed.data;
-        mediaMimeType = compressed.mimeType;
-        delivery = {
-          kind: compressed.changed ? 'downsampled' : 'untouched',
-          width: compressed.width,
-          height: compressed.height,
-          byteLength: compressed.finalByteLength,
-          mimeType: compressed.mimeType,
-        };
-        if (compressed.changed) {
-          dimensions = { width: compressed.originalWidth, height: compressed.originalHeight };
-        }
+        delivery = { kind: 'full' };
+        deliveryBudget = 'original';
       }
-    } else {
-      mediaBytes = data;
-      mediaMimeType = fileType.mimeType;
     }
 
-    const reference = await attachmentStore.put({
+    const storedUrl = await attachmentStore.put({
       bytes: mediaBytes,
       mimeType: mediaMimeType,
       filename: safePath.split(/[\\/]/).at(-1) ?? safePath,
       signal,
     });
+    const storedFileId = parseDaemonFileUrl(storedUrl)?.fileId;
+    const reference =
+      deliveryBudget !== undefined && storedFileId !== undefined
+        ? buildDaemonFileUrl(storedFileId, { budget: deliveryBudget })
+        : storedUrl;
     const mediaPart: ContentPart =
       fileType.kind === 'image'
         ? { type: 'image_url', imageUrl: { url: reference } }

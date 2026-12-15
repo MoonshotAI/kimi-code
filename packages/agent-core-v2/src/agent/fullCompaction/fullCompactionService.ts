@@ -1,7 +1,5 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { Service } from "#/_base/di/service";
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
@@ -34,7 +32,7 @@ import {
   isLlmErrorMessage,
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
-import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
+import { createToolMessage, createUserMessage, type Message, type ToolMessage } from '@moonshot-ai/core/llm/message';
 import { grandTotal, inputTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IEventBus } from '#/app/event/eventBus';
 import type { CompactionFailedEvent, CompactionFinishedEvent } from '#/app/telemetry/events';
@@ -438,6 +436,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         promise,
         trigger,
         tokenCount,
+        startedAt: Date.now(),
         originTurnId,
         quiescence,
         get requestId() {
@@ -656,18 +655,17 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     this.loopService.flushReminders();
     const originalRaw = [...this.loopService.rawHistory()];
     const originalHistory = this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry));
-    const anchorIndex = findLatestAssistantUsageIndex(originalHistory);
+    const cut = planCompactionCut(originalHistory);
+    const anchorIndex = cut.anchorIndex;
     const anchor = anchorIndex >= 0 ? originalHistory[anchorIndex]! : undefined;
-    const prefixToSummarize = compactionSummaryPrefix(originalHistory);
-    const compactedCount = prefixToSummarize.length;
-    const extendedToolResultTokens =
-      anchorIndex >= 0
-        ? this.tokenCounting.estimateMessages(prefixToSummarize.slice(anchorIndex + 1))
-        : 0;
+    const prefixToSummarize = cut.summaryPrefix;
+    const compactedCount = cut.compactedCount;
+    const toolStubs = cut.toolStubs;
+    const toolStubTokens = this.tokenCounting.estimateMessages(toolStubs);
     const tokensBefore =
       anchorIndex >= 0
         ? assistantUsageTotal(originalHistory[anchorIndex]!)!
-        : this.historyRequestTokens(originalHistory);
+        : this.historyRequestTokens(prefixToSummarize);
     let retryCount = 0;
     let thinkingEffort = this.loopService.data().thinkingLevel;
 
@@ -703,20 +701,26 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       );
       while (true) {
         const messagesToCompact = historyForModel;
-        const messages: Message[] = [...messagesToCompact, instructionMessage];
+        const activeToolStubs =
+          anchorIndex >= 0 && messagesToCompact.at(-1) === anchor ? toolStubs : [];
+        const messages: Message[] = [...messagesToCompact, ...activeToolStubs, instructionMessage];
         const profiledRequestTokens = tokenProfile.estimateRequest(messages);
         const instructionTokens = this.tokenCounting.estimateMessage(instructionMessage);
+        const activeToolStubTokens =
+          activeToolStubs.length === toolStubs.length
+            ? toolStubTokens
+            : this.tokenCounting.estimateMessages(activeToolStubs);
         const estimatedCompactionRequestTokens =
           messagesToCompact.length === prefixToSummarize.length
             ? Math.max(
-                tokensBefore + extendedToolResultTokens + instructionTokens,
+                tokensBefore + activeToolStubTokens + instructionTokens,
                 profiledRequestTokens,
               )
             : profiledRequestTokens;
         const effectiveMaxTokens = this.getEffectiveMaxContextTokens();
         const usedContextTokens = compactionRequestUsedTokens({
           anchorUsage: anchor?.usage,
-          extendedToolResultTokens,
+          toolStubTokens: activeToolStubTokens,
           instructionTokens,
           estimatedRequestTokens: estimatedCompactionRequestTokens,
           maxTokens: effectiveMaxTokens,
@@ -757,12 +761,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           attempt = collectSummary(outcome, thinkingEffort);
           break;
         } catch (error) {
+          const unwrappedError = unwrapErrorCause(error);
           const isContextOverflow = this.shouldRecoverFromContextOverflow(
             error,
             estimatedCompactionRequestTokens,
           );
           const truncatedForLackOfRoom =
-            error instanceof CompactionTruncatedError && outputSqueezedByWindow;
+            outputSqueezedByWindow &&
+            (error instanceof CompactionTruncatedError ||
+              (unwrappedError instanceof APIEmptyResponseError &&
+                (unwrappedError.finishReason === 'truncated' || unwrappedError.rawFinishReason === 'length')));
           if (isContextOverflow || truncatedForLackOfRoom) {
             if (isContextOverflow) this.observeContextOverflow(estimatedCompactionRequestTokens);
             overflowShrinkCount += 1;
@@ -784,7 +792,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             retryCount = 0;
             continue;
           }
-          const unwrappedError = unwrapErrorCause(error);
           if (!isRetryableGenerateError(unwrappedError)) {
             throw error;
           }
@@ -970,15 +977,40 @@ interface HistoryTokenProfile {
   readonly estimateRequest: (messages: readonly Message[]) => number;
 }
 
-export function compactionSummaryPrefix<T extends Message>(messages: readonly T[]): readonly T[] {
+export const COMPACTION_TOOL_RESULT_STUB = '[Tool result omitted for compaction]';
+
+export interface CompactionCut {
+  readonly anchorIndex: number;
+  readonly summaryPrefix: readonly ContextMessage[];
+  readonly toolStubs: readonly ToolMessage[];
+  readonly compactedCount: number;
+}
+
+export function planCompactionCut(messages: readonly ContextMessage[]): CompactionCut {
   const anchorIndex = findLatestAssistantUsageIndex(messages);
-  if (anchorIndex < 0) return messages;
-  const anchor = messages[anchorIndex]!;
-  let end = anchorIndex + 1;
-  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
-    while (end < messages.length && messages[end]!.role === 'tool') end += 1;
+  if (anchorIndex < 0) {
+    return {
+      anchorIndex: -1,
+      summaryPrefix: messages,
+      toolStubs: [],
+      compactedCount: messages.length,
+    };
   }
-  return messages.slice(0, end);
+  const anchor = messages[anchorIndex]!;
+  let compactedCount = anchorIndex + 1;
+  const toolStubs: ToolMessage[] = [];
+  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
+    while (compactedCount < messages.length && messages[compactedCount]!.role === 'tool') compactedCount += 1;
+    for (const call of anchor.toolCalls) {
+      toolStubs.push(createToolMessage(call.id, COMPACTION_TOOL_RESULT_STUB));
+    }
+  }
+  return {
+    anchorIndex,
+    summaryPrefix: messages.slice(0, anchorIndex + 1),
+    toolStubs,
+    compactedCount,
+  };
 }
 
 function assistantUsageTotal(message: Message): number | undefined {
@@ -1205,10 +1237,3 @@ function compactionCancelledReason(active: ActiveCompaction | null): Error {
   return error;
 }
 
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentFullCompactionService,
-  AgentFullCompactionService,
-  ScopeActivation.OnScopeCreated,
-  'fullCompaction',
-);

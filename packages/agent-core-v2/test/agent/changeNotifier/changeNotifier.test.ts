@@ -82,7 +82,8 @@ interface Harness {
   readonly ix: TestInstantiationService;
   readonly notifier: IAgentChangeNotifierService;
   readonly reminders: CapturedReminder[];
-  beginStep(): Promise<void>;
+  beginStep(options?: { readonly isNewTurn?: boolean }): Promise<void>;
+  clearInjected(): void;
   runAfterRestore(): Promise<void>;
   readonly eventBus: EventBusService;
   readonly instructionsChange: Emitter<readonly WatchChange[]>;
@@ -151,7 +152,8 @@ function createHarness(options: {
   readonly workspaceReady?: Promise<void>;
 }): Harness {
   const reminders: CapturedReminder[] = [];
-  const reminderProviders: ContextInjectionProvider[] = [];
+  const reminderProviders = new Map<string, ContextInjectionProvider>();
+  const injected: Array<{ readonly variant: string; readonly disclosure?: unknown }> = [];
   const eventBus = disposables.add(new EventBusService());
   const instructionsChange = disposables.add(new Emitter<readonly WatchChange[]>());
   const skillCatalogChange = disposables.add(new Emitter<string>());
@@ -234,9 +236,9 @@ function createHarness(options: {
       reg.defineInstance(
         IAgentReminderService,
         createReminderStub({
-          register: (_variant, provider) => {
-            reminderProviders.push(provider as ContextInjectionProvider);
-            return { dispose: () => {} };
+          register: (variant, provider) => {
+            reminderProviders.set(variant, provider as ContextInjectionProvider);
+            return { dispose: () => { reminderProviders.delete(variant); } };
           },
           notify: (content, notification) => {
             reminders.push({ content, variant: notification.variant });
@@ -359,10 +361,30 @@ function createHarness(options: {
     runAfterRestore: async () => {
       for (const task of afterRestoreTasks) await task();
     },
-    beginStep: async () => {
-      for (const provider of reminderProviders) {
-        await provider({ injectedPositions: [], lastInjectedAt: null, lastInjection: undefined, lastDisclosure: undefined, isNewTurn: true });
+    beginStep: async ({ isNewTurn = true } = {}) => {
+      for (const [variant, provider] of reminderProviders) {
+        const injectedPositions = injected.flatMap((entry, index) => entry.variant === variant ? [index] : []);
+        const lastInjectedAt = injectedPositions.at(-1) ?? null;
+        const lastInjection = lastInjectedAt === null ? undefined : injected[lastInjectedAt];
+        const result = await provider({
+          injectedPositions,
+          lastInjectedAt,
+          lastInjection: undefined,
+          lastDisclosure: lastInjection?.disclosure,
+          isNewTurn,
+        });
+        if (result === undefined) continue;
+        const resolved = typeof result === 'object' && !Array.isArray(result) && 'content' in result
+          ? result
+          : { content: result, disclosure: undefined };
+        const content = typeof resolved.content === 'string' ? resolved.content : '';
+        if (content.trim().length === 0) continue;
+        reminders.push({ content, variant });
+        injected.push({ variant, disclosure: resolved.disclosure });
       }
+    },
+    clearInjected: () => {
+      injected.length = 0;
     },
     instructionsChange,
     skillCatalogChange,
@@ -685,11 +707,11 @@ describe('seedBeliefs', () => {
     h.skillListing.value = LISTING_A;
 
     await h.notifier.seedBeliefs({ agentsMd: '', agentsMdPaths: [], skillsListing: LISTING_A });
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(0);
 
     h.skillListing.value = LISTING_AB;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.variant).toBe('skills_change');
   });
@@ -789,7 +811,7 @@ describe('seedBeliefs', () => {
 const LISTING_A = 'DISREGARD any earlier skill listings. Current available skills:\n- skill-a: does A';
 const LISTING_AB = `${LISTING_A}\n- skill-b: does B`;
 
-describe('notifySkillChanges', () => {
+describe('skills_change reminder', () => {
 
   it('does not remind when the prompt listing is current, reminds with the fresh listing on change, then dedups', async () => {
     const h = createHarness({
@@ -800,16 +822,16 @@ describe('notifySkillChanges', () => {
     });
     h.skillListing.value = LISTING_A;
 
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(0);
 
     h.skillListing.value = LISTING_AB;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.variant).toBe('skills_change');
     expect(h.reminders[0]?.content).toContain('skill-b');
 
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
   });
 
@@ -821,10 +843,10 @@ describe('notifySkillChanges', () => {
       }),
     });
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
 
     h.skillListing.value = '';
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.content).toContain('no skills are currently available');
   });
@@ -837,11 +859,11 @@ describe('notifySkillChanges', () => {
       }),
     });
     h.skillListing.value = '';
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(0);
   });
 
-  it('fires through the watch channel on catalog change', async () => {
+  it('waits for the next step instead of injecting eagerly on catalog change events', async () => {
     const h = createHarness({
       profile: makeProfileData({
         profileName: 'default',
@@ -849,13 +871,116 @@ describe('notifySkillChanges', () => {
       }),
     });
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
 
     h.skillListing.value = LISTING_AB;
     h.skillCatalogChange.fire('user');
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushWatch();
+    expect(h.reminders).toHaveLength(0);
+
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.variant).toBe('skills_change');
+    expect(h.reminders[0]?.content).toContain('skill-b');
+  });
+
+  it('stays silent when catalog churn settles back to the current listing before the next step', async () => {
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = LISTING_A;
+    await h.beginStep();
+
+    h.skillListing.value = LISTING_AB;
+    h.skillCatalogChange.fire('user');
+    await flushWatch();
+    h.skillListing.value = LISTING_A;
+    h.skillCatalogChange.fire('user');
+    await flushWatch();
+
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(0);
+  });
+
+  it('delivers only the latest listing when the catalog changes repeatedly between steps', async () => {
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = LISTING_A;
+    await h.beginStep();
+
+    h.skillListing.value = `${LISTING_A}\n- skill-b: does B`;
+    h.skillCatalogChange.fire('user');
+    await flushWatch();
+    h.skillListing.value = LISTING_AB;
+    h.skillCatalogChange.fire('user');
+    await flushWatch();
+
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders[0]?.content).toContain('skill-b');
+  });
+
+  it('re-delivers the changed listing after compaction drops the earlier reminder', async () => {
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = LISTING_A;
+    await h.beginStep();
+
+    h.skillListing.value = LISTING_AB;
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
+
+    h.clearInjected();
+    foldChangeNotifierContextReset(h, new ContextApplyCompaction({ agentId: 'main', summary: 's', compactedCount: 1 }));
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(2);
+    expect(h.reminders[1]?.variant).toBe('skills_change');
+    expect(h.reminders[1]?.content).toContain('skill-b');
+  });
+
+  it('stays silent after compaction when the listing matches the system prompt again', async () => {
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = LISTING_AB;
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
+
+    h.skillListing.value = LISTING_A;
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(2);
+
+    h.clearInjected();
+    foldChangeNotifierContextReset(h, new ContextApplyCompaction({ agentId: 'main', summary: 's', compactedCount: 1 }));
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(2);
+  });
+
+  it('does not deliver skill reminders for subagents', async () => {
+    const h = createHarness({
+      agentId: 'worker',
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = LISTING_AB;
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(0);
   });
 
   it('reminds again when the listing returns to the prompt copy after a delivered reminder', async () => {
@@ -866,15 +991,15 @@ describe('notifySkillChanges', () => {
       }),
     });
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(0);
 
     h.skillListing.value = LISTING_AB;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
 
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(2);
     expect(h.reminders[1]?.variant).toBe('skills_change');
   });
@@ -887,20 +1012,20 @@ describe('notifySkillChanges', () => {
       }),
     });
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
 
     h.sessionDisabledTools.value = ['Skill'];
     h.skillListing.value = LISTING_AB;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.content).toContain('skill-b');
 
     h.sessionDisabledTools.value = [];
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
 
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(2);
     expect(h.reminders[1]?.content).toContain('skill-a');
   });
@@ -909,11 +1034,11 @@ describe('notifySkillChanges', () => {
     const profileData = makeProfileData({ profileName: 'default', activeToolNames: ['Read'] });
     const h = createHarness({ profile: profileData });
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
 
     h.skillListing.value = LISTING_AB;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(2);
     expect(h.reminders[1]?.variant).toBe('skills_change');
   });
@@ -927,7 +1052,7 @@ describe('notifySkillChanges', () => {
     });
     h.skillListing.value = LISTING_A;
 
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.variant).toBe('skills_change');
     expect(h.reminders[0]?.content).toContain('skill-a');
@@ -941,7 +1066,7 @@ describe('notifySkillChanges', () => {
       }),
     });
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(0);
 
     h.skillListing.value = LISTING_AB;
@@ -955,7 +1080,9 @@ describe('notifySkillChanges', () => {
 
     h.skillListing.value = LISTING_A;
     await h.beginStep();
-    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders).toHaveLength(2);
+    expect(h.reminders[1]?.variant).toBe('skills_change');
+    expect(h.reminders[1]?.content).not.toContain('skill-b');
   });
 
   it('checks again at the next step after an undo rolls back the reminded turn', async () => {
@@ -966,7 +1093,7 @@ describe('notifySkillChanges', () => {
       }),
     });
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     await h.runAfterRestore();
     await h.beginStep();
     expect(h.reminders).toHaveLength(0);
@@ -984,7 +1111,15 @@ describe('notifySkillChanges', () => {
     h.eventBus.publish(new ContextUndone({ agentId: 'sub-1', turns: 1 }), sub);
     h.skillListing.value = LISTING_A;
     await h.beginStep();
-    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders).toHaveLength(2);
+    expect(h.reminders[1]?.variant).toBe('skills_change');
+
+    h.clearInjected();
+    h.skillListing.value = LISTING_AB;
+    h.eventBus.publish(new ContextUndone({ agentId: 'main', turns: 1 }), main);
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(3);
+    expect(h.reminders[2]?.content).toContain('skill-b');
   });
 
   it('leaves a restored agent without a bound profile to the binding that seeds its beliefs', async () => {
@@ -1423,7 +1558,7 @@ describe('mute', () => {
     h.skillListing.value = LISTING_A;
 
     await h.notifier.notifyAgentsMdChanges();
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     await h.notifier.notifySubagentChanges();
     expect(h.reminders).toHaveLength(0);
 
@@ -1433,7 +1568,7 @@ describe('mute', () => {
     h.skillListing.value = LISTING_AB;
     h.profileNames.value = ['default', 'deploy'];
     await h.notifier.notifyAgentsMdChanges();
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     await h.notifier.notifySubagentChanges();
     h.instructionsChange.fire([{ path: agentsMdPath, action: 'modified', kind: 'file' }]);
     h.skillCatalogChange.fire('user');
@@ -1450,16 +1585,16 @@ describe('mute', () => {
       }),
     });
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(0);
 
     h.notifier.mute();
     h.skillListing.value = LISTING_AB;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(0);
 
     h.notifier.unmute();
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.variant).toBe('skills_change');
   });
@@ -1478,7 +1613,7 @@ describe('mute', () => {
     });
     h.skillListing.value = LISTING_AB;
 
-    const pending = h.notifier.notifySkillChanges();
+    const pending = h.beginStep();
     h.notifier.mute();
     release();
     await pending;
@@ -1494,7 +1629,7 @@ describe('mute', () => {
       }),
     });
     h.skillListing.value = LISTING_A;
-    await h.notifier.notifySkillChanges();
+    await h.beginStep();
     expect(h.reminders).toHaveLength(0);
 
     const guard = h.notifier.prepareForReload();
@@ -1505,6 +1640,8 @@ describe('mute', () => {
     expect(h.reminders).toHaveLength(0);
 
     await guard.restoreAfterFailure();
+    expect(h.reminders).toHaveLength(0);
+    await h.beginStep();
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.variant).toBe('skills_change');
   });

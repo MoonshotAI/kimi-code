@@ -80,6 +80,7 @@ export {
   buildImageCompressionCaption,
   gateImageFormatParts,
   IMAGE_BYTE_BUDGET,
+  IMAGE_COMPRESSION_CAPTION_OPENING,
   MAX_IMAGE_EDGE_PX,
 } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
 export {
@@ -88,14 +89,14 @@ export {
   normalizeImageMime,
   parseImageDataUrl,
 } from '@moonshot-ai/agent-core-v2/agent/media/image-format-policy';
-export { persistOriginalImage, sessionMediaOriginalsDir } from '@moonshot-ai/agent-core-v2/agent/media/image-originals';
-export { compressBase64ForModel, compressImageForModel, ImageLimits } from '#/image';
+export { compressBase64ForModel, compressImageForModel } from '#/image';
 export type {
   CompressImageOptions,
   CompressImageResult,
   CompressBase64Result,
   ImageCompressionCaptionInput,
   ImageCompressionTelemetry,
+  ImageLimitsReader,
 } from '#/image';
 
 export { BETA_MASTER_CONFIG_KEY, EXPERIMENTAL_PROFILES, MASTER_ENV } from '#/flag';
@@ -158,7 +159,7 @@ export {
   BUSINESS_MEMBERSHIP_REVOKED_CODES,
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   isBusinessMembershipRevokedCode,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 export type {
   BusinessMembershipRevokedCode,
   ManagedAccountProfile,
@@ -166,7 +167,7 @@ export type {
   ManagedWorkspace,
   ManagedWorkspacesResult,
   WorkspaceTarget,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 export * from '#/events';
 export type * from '#/types';

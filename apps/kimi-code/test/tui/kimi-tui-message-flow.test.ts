@@ -607,7 +607,7 @@ async function makeTempHome(): Promise<string> {
 }
 
 function stagedImage(imageStore: ImageAttachmentStore, fileId: string) {
-  return imageStore.addImage(new Uint8Array([0xaa, 0xbb]), 'image/png', 1, 1, undefined, fileId);
+  return imageStore.addImage(new Uint8Array([0xaa, 0xbb]), 'image/png', 1, 1, fileId);
 }
 
 function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): void {
@@ -3362,9 +3362,34 @@ command = "vim"
       }),
       'k2',
     );
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.not.objectContaining({ contact: expect.anything() }),
+      'k2',
+    );
     expect(harness.track).toHaveBeenCalledWith('feedback_submitted', undefined);
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('Feedback ID: 3');
+  });
+
+  it('forwards optional contact email from promptFeedbackInput to submitFeedback', async () => {
+    const { driver, harness } = await makeDriver(makeSession());
+    const feedbackDriver = driver as unknown as FeedbackDriver;
+    vi.mocked(promptFeedbackInput).mockImplementation(async () => ({
+      value: 'useful feedback',
+      contact: 'user@example.com',
+    }));
+    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
+    harness.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 8 });
+
+    await handleFeedbackCommand(feedbackDriver as any);
+
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'useful feedback',
+        contact: 'user@example.com',
+      }),
+      'k2',
+    );
   });
 
   it('forwards the session file preview from feedbackAvailability to the picker and submitFeedback', async () => {
@@ -4523,7 +4548,6 @@ command = "vim"
       'image/png',
       1,
       1,
-      undefined,
       'file-expired',
       1,
     );
@@ -4542,41 +4566,20 @@ command = "vim"
     );
   });
 
-  it.each([false, true])('registers pasted originals before dispatch (goal=%s)', async (goalActive) => {
+  it.each([false, true])('dispatches pasted images without registering separate originals (goal=%s)', async (goalActive) => {
     const attachFile = vi.fn(async () => 'kimi-file://f_original');
     const { driver, session } = await makeDriver(makeSession({ attachFile }));
     const store = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1, {
-      bytes: new Uint8Array([9]), width: 2, height: 2, byteLength: 1, mime: 'image/png',
-    });
+    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1);
     if (goalActive) driver.state.appState.goal = makeActiveGoalSnapshot();
     driver.handleUserInput(attachment.placeholder);
     const dispatch = goalActive ? session.steer : session.prompt;
     await vi.waitFor(() => { expect(dispatch).toHaveBeenCalled(); });
-    expect(attachFile).toHaveBeenCalledWith(expect.any(Uint8Array), { name: 'original.png', mimeType: 'image/png' });
-    expect(dispatch).toHaveBeenCalledWith(expect.arrayContaining([
-      expect.objectContaining({ type: 'text', text: expect.stringContaining('kimi-file://f_original') }),
-    ]), ...(goalActive ? [] : [expect.anything()]));
-  });
-
-  it.each([false, true])('cancels pending original registration before dispatch (goal=%s)', async (goalActive) => {
-    let finish!: (reference: string) => void;
-    const attachFile = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
-    const { driver, session } = await makeDriver(makeSession({ attachFile }));
-    const store = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1, {
-      bytes: new Uint8Array([9]), width: 2, height: 2, byteLength: 1, mime: 'image/png',
-    });
-    if (goalActive) driver.state.appState.goal = makeActiveGoalSnapshot();
-    driver.handleUserInput(attachment.placeholder);
-    await vi.waitFor(() => { expect(attachFile).toHaveBeenCalled(); });
-    driver.state.editor.handleInput(goalActive ? '\u001B' : '\u0003');
-    await vi.waitFor(() => { expect(driver.state.appState.streamingPhase).toBe('idle'); });
-    finish('kimi-file://f_original');
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(session.prompt).not.toHaveBeenCalled();
-    expect(session.steer).not.toHaveBeenCalled();
-    expect(session.cancel).toHaveBeenCalled();
+    expect(attachFile).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith(
+      [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AQ==' } }],
+      ...(goalActive ? [] : [expect.anything()]),
+    );
   });
 
   it('sends pasted image placeholders as image content parts', async () => {
@@ -4783,8 +4786,8 @@ command = "vim"
     vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     const { driver, session } = await makeDriver();
     const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const first = imageStore.addImage(new Uint8Array([1]), 'image/png', 1, 1, undefined, 'file-first');
-    const second = imageStore.addImage(new Uint8Array([2]), 'image/png', 1, 1, undefined, 'file-second');
+    const first = imageStore.addImage(new Uint8Array([1]), 'image/png', 1, 1, 'file-first');
+    const second = imageStore.addImage(new Uint8Array([2]), 'image/png', 1, 1, 'file-second');
     const input = `/skill:review ${first.placeholder} ${second.placeholder}`;
     const extraction = extractMediaAttachments(input, imageStore);
     imageStore.remove(first.id);
@@ -7770,7 +7773,6 @@ command = "vim"
       'image/png',
       1,
       1,
-      undefined,
       'file-expired',
       1,
     );
@@ -11159,30 +11161,31 @@ capabilities = ["image_in", "video_in"]
     expect(harness.createSession).toHaveBeenCalledTimes(2);
   });
 
-  it('cancels a BTW skill prompt during original registration and releases its media', async () => {
-    let finish!: (reference: string) => void;
-    const attachFile = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
+  it('cancels a BTW skill prompt while its image upload is pending', async () => {
+    let finish!: () => void;
     const session = makeSession({
-      attachFile,
       listSkills: vi.fn(async () => [
         { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
       ]),
     });
-    const { driver, harness } = await makeDriver(session);
+    const { driver } = await makeDriver(session);
     await (driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }).refreshSkillCommands(session);
     await openBtwPanel(driver, session);
     getMountedBtwPanel(driver).markDone();
     const store = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1, {
-      bytes: new Uint8Array([9]), width: 2, height: 2, byteLength: 1, mime: 'image/png',
-    }, 'file-btw-original');
+    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1);
+    attachment.pending = new Promise<void>((resolve) => {
+      finish = () => {
+        attachment.fileId = 'file-btw-upload';
+        attachment.pending = undefined;
+        resolve();
+      };
+    });
     driver.handleUserInput(`inspect /skill:review ${attachment.placeholder}`);
-    await vi.waitFor(() => { expect(attachFile).toHaveBeenCalled(); });
     expect(driver.btwPanelController.cancelRunning()).toBe(true);
-    finish('kimi-file://f_original');
+    finish!();
     await vi.waitFor(() => { expect(getMountedBtwPanel(driver).isRunning()).toBe(false); });
     expect(session.promptWithSkills).not.toHaveBeenCalled();
-    await vi.waitFor(() => { expect(harness.deleteFile).toHaveBeenCalledWith('file-btw-original'); });
   });
 
   it('cancels a BTW skill prompt still waiting for media ingestion', async () => {
@@ -13805,7 +13808,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).toContain('Note: This plugin consumes your quota.');
+      expect(transcript).toContain('Note: This plugin consumes membership credits based on usage.');
     });
   });
 
@@ -13842,7 +13845,7 @@ capabilities = ["image_in", "video_in"]
       expect(transcript).toContain('Installed Kimi Datasource');
     });
     expect(stripSgr(renderTranscript(driver))).not.toContain(
-      'Note: This plugin consumes your quota.',
+      'Note: This plugin consumes membership credits based on usage.',
     );
   });
 
@@ -13916,7 +13919,7 @@ capabilities = ["image_in", "video_in"]
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Installed Demo');
       expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).not.toContain('Note: This plugin consumes your quota.');
+      expect(transcript).not.toContain('Note: This plugin consumes membership credits based on usage.');
     });
     await vi.waitFor(() => {
       expect(driver.state.editorContainer.children[0]).toBe(driver.state.editor);
@@ -14097,11 +14100,14 @@ capabilities = ["image_in", "video_in"]
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
 
-  it('installs default marketplace entries through plain install', async () => {
-    const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-oauth');
+  it('installs default marketplace entries after confirming membership credits', async () => {
+    const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-account');
     const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
+    const cachedToken = vi
+      .spyOn(KimiOAuthToolkit.prototype, 'ensureFresh')
+      .mockResolvedValue('managed-token');
     const services = kimiServices();
     const earlierCatalogRequests = services.requests('plugin-marketplace').length;
     services.pluginMarketplace({
@@ -14135,6 +14141,15 @@ capabilities = ["image_in", "video_in"]
       panel.handleInput('\r');
 
       await vi.waitFor(() => {
+        expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
+          PluginInstallTrustConfirmComponent,
+        );
+      });
+      const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
+      confirm.handleInput('\u001B[B');
+      confirm.handleInput('\r');
+
+      await vi.waitFor(() => {
         expect(session.installPlugin).toHaveBeenCalledWith({
           marketplaceId: 'kimi-datasource',
           expectedVersion: '1.0.0',
@@ -14150,6 +14165,7 @@ capabilities = ["image_in", "video_in"]
         expect(request.authorization).toBe('Bearer managed-token');
       }
     } finally {
+      cachedToken.mockRestore();
       tokenProvider.mockRestore();
     }
   });
