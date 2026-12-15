@@ -111,6 +111,8 @@ const GREP_TIMEOUT_MS = 30_000;
 const SUGGEST_TIMEOUT_MS = 10_000;
 const SUGGEST_FIRST_PREVIEW_MS = 80;
 const SUGGEST_PREVIEW_INTERVAL_MS = 120;
+const SUGGEST_SHORT_QUERY_MAX_CHARS = 2;
+const SUGGEST_SHORT_QUERY_MATCH_BUDGET = 1000;
 const WALK_DEFAULT_IGNORE = [...VCS_METADATA_DIRS];
 
 interface SuggestRoot {
@@ -131,6 +133,7 @@ type SuggestBackend =
   | { readonly kind: 'node' };
 
 type SuggestFileVisitor = (root: SuggestRoot, rel: string, kind: 'file' | 'symlink', ignored: boolean) => void;
+type SuggestEntryVisitor = (root: SuggestRoot, rel: string, kind: SuggestCandidate['kind'], ignored: boolean) => void;
 type SuggestDirectoryVisitor = (root: SuggestRoot, rel: string, ignored: boolean) => void;
 
 interface SuggestStreamContext {
@@ -139,11 +142,14 @@ interface SuggestStreamContext {
   readonly deadline: number;
   readonly signal: AbortSignal;
   readonly top: SuggestTopHeap;
+  readonly matchBudget: number;
+  readonly acceptEntry: SuggestEntryVisitor;
   readonly acceptFile: SuggestFileVisitor;
   readonly acceptDirectory: SuggestDirectoryVisitor;
   readonly snapshot: (truncated: boolean) => FsSuggestResponse;
   readonly abort: () => void;
   matched: number;
+  passMatched: number;
   version: number;
   previewVersion: number;
   inventoryTruncated: boolean;
@@ -157,6 +163,13 @@ interface SuggestDirectTarget {
 
 function suggestPathKey(root: SuggestRoot, rel: string, multi: boolean): string {
   return multi ? `${root.real}/${rel}` : rel;
+}
+
+function suggestMatchBudget(query: SuggestQuery): number {
+  const length = query.pathSegments.length > 0
+    ? query.pathSegments.reduce((total, seg) => total + Array.from(seg).length, 0)
+    : Array.from(query.nameQuery).length;
+  return length <= SUGGEST_SHORT_QUERY_MAX_CHARS ? SUGGEST_SHORT_QUERY_MATCH_BUDGET : Number.POSITIVE_INFINITY;
 }
 
 function suggestSubsequenceGlob(query: string): string {
@@ -906,12 +919,14 @@ export class ProjectFsService implements IProjectFsService {
       const top = new SuggestTopHeap(cap);
       const seenPaths = new Set<string>();
       const seenDirs = new Set<string>();
+      const matchBudget = suggestMatchBudget(query);
 
       const reset = (): void => {
         top.clear();
         seenPaths.clear();
         seenDirs.clear();
         ctx.matched = 0;
+        ctx.passMatched = 0;
         ctx.inventoryTruncated = false;
         ctx.version += 1;
       };
@@ -934,15 +949,22 @@ export class ProjectFsService implements IProjectFsService {
         ignored: boolean,
         seen: Set<string>,
       ): void => {
-        if (rel === '') return;
+        if (rel === '' || ctx.passMatched >= matchBudget) return;
         const key = suggestPathKey(root, rel, multi);
         if (seen.has(key)) return;
         seen.add(key);
         const candidate = evaluateSuggestCandidate(rel, kind, query, ignored);
         if (candidate === null) return;
         ctx.matched += 1;
-        top.push(this.displayCandidate(root, candidate));
-        ctx.version += 1;
+        ctx.passMatched += 1;
+        if (top.push(this.displayCandidate(root, candidate))) {
+          ctx.version += 1;
+        }
+      };
+      const acceptEntry: SuggestEntryVisitor = (owner, rawRel, kind, ignored) => {
+        const { root, rel } = preferredOwner(owner, rawRel);
+        if (rel === '') return;
+        pushCandidate(root, rel, kind, ignored, kind === 'directory' ? seenDirs : seenPaths);
       };
       const acceptDirectory: SuggestDirectoryVisitor = (owner, rawRel, ignored) => {
         const { root, rel } = preferredOwner(owner, rawRel);
@@ -967,10 +989,13 @@ export class ProjectFsService implements IProjectFsService {
         deadline,
         signal,
         top,
+        matchBudget,
+        acceptEntry,
         acceptFile,
         acceptDirectory,
         abort: () => controller.abort(),
         matched: 0,
+        passMatched: 0,
         version: 0,
         previewVersion: -1,
         inventoryTruncated: false,
@@ -1012,6 +1037,7 @@ export class ProjectFsService implements IProjectFsService {
           }
           if (!query.followGitignore && !budgetExpired) {
             for (const target of direct) {
+              if (ctx.passMatched >= matchBudget) break;
               const key = suggestPathKey(target.root, target.relPath, multi);
               if (seenPaths.has(key) || seenDirs.has(key)) continue;
               if (target.kind === 'directory') acceptDirectory(target.root, target.relPath, true);
@@ -1111,19 +1137,15 @@ export class ProjectFsService implements IProjectFsService {
     let failure: unknown;
     let notifyDone!: () => void;
     const done = new Promise<void>((resolve) => { notifyDone = resolve; });
+    ctx.passMatched = 0;
     void this.enumerateSuggestPass(
       backend,
-      ctx.roots,
       scopes,
-      ctx.query,
       ignored,
-      ctx.deadline,
-      ctx.signal,
-      ctx.acceptFile,
-      ctx.acceptDirectory,
+      ctx,
     ).then(
       (truncated) => {
-        ctx.inventoryTruncated = ctx.inventoryTruncated || truncated;
+        ctx.inventoryTruncated = ctx.inventoryTruncated || truncated || ctx.passMatched >= ctx.matchBudget;
         settled = true;
         notifyDone();
       },
@@ -1361,21 +1383,18 @@ export class ProjectFsService implements IProjectFsService {
 
   private async enumerateSuggestPass(
     backend: SuggestBackend,
-    roots: readonly SuggestRoot[],
     scopes: readonly SuggestScope[],
-    query: SuggestQuery,
     ignored: boolean,
-    deadline: number,
-    signal: AbortSignal,
-    acceptFile: SuggestFileVisitor,
-    acceptDirectory: SuggestDirectoryVisitor,
+    ctx: SuggestStreamContext,
   ): Promise<boolean> {
+    const { roots, query, signal } = ctx;
+    const shouldStop = (): boolean => ctx.passMatched >= ctx.matchBudget;
     if (backend.kind === 'fd') {
       const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
       try {
         const process = lease.environment.process!;
         const runTargets = async (targets: readonly SuggestScope[]): Promise<void> => {
-          if (targets.length === 0 || signal.aborted) return;
+          if (targets.length === 0 || signal.aborted || shouldStop()) return;
           await enumerateWithFd({
             fdBinary: backend.path,
             targets,
@@ -1385,25 +1404,25 @@ export class ProjectFsService implements IProjectFsService {
             process,
             workDir: this.workDir,
             signal,
+            shouldStop,
             onEntry: (target, relPath, isDirectory) => {
               if (signal.aborted) return;
-              if (isDirectory) acceptDirectory(target.root, relPath, ignored);
-              else acceptFile(target.root, relPath, 'file', ignored);
+              ctx.acceptEntry(target.root, relPath, isDirectory ? 'directory' : 'file', ignored);
             },
           });
         };
         await runTargets(scopes);
         await runTargets(roots.map((root) => ({ root, baseDir: root.dir, relPrefix: '' })));
-        return false;
+        return shouldStop();
       } finally {
         lease.dispose();
       }
     }
     if (backend.kind === 'rg') {
-      await this.enumerateSuggestWithRg(backend.path, roots, query, ignored, signal, acceptFile);
-      return false;
+      await this.enumerateSuggestWithRg(backend.path, roots, query, ignored, signal, ctx.acceptFile, shouldStop);
+      return shouldStop();
     }
-    return this.enumerateSuggestWithNode(roots, ignored, deadline, signal, acceptFile, acceptDirectory);
+    return this.enumerateSuggestWithNode(roots, ignored, ctx.deadline, signal, ctx.acceptEntry, shouldStop);
   }
 
   private async enumerateSuggestWithRg(
@@ -1413,6 +1432,7 @@ export class ProjectFsService implements IProjectFsService {
     ignored: boolean,
     signal: AbortSignal,
     acceptFile: SuggestFileVisitor,
+    shouldStop: () => boolean,
   ): Promise<void> {
     const needsRootPrefix = roots.length > 1 || this.path.resolve(roots[0]!.dir) !== this.workDir;
     const sep = this.path.separator;
@@ -1444,7 +1464,11 @@ export class ProjectFsService implements IProjectFsService {
       for (const root of roots) args.push(root.dir);
     }
 
-    const { exitCode, killed } = await this.runRgLines(rgBinary, args, signal, (raw) => {
+    const { exitCode, killed } = await this.runRgLines(rgBinary, args, signal, (raw, stop) => {
+      if (shouldStop()) {
+        stop();
+        return;
+      }
       let line = raw;
       if (line.endsWith('\r')) line = line.slice(0, -1);
       if (sep !== '/') line = line.split(sep).join('/');
@@ -1452,11 +1476,13 @@ export class ProjectFsService implements IProjectFsService {
       if (line.length === 0) return;
       if (!needsRootPrefix) {
         acceptFile(roots[0]!, line, 'file', ignored);
+        if (shouldStop()) stop();
         return;
       }
       const located = matchRoot(line);
       if (located === undefined) return;
       acceptFile(located.root, located.rel, 'file', ignored);
+      if (shouldStop()) stop();
     });
     if (!killed && exitCode !== 0 && exitCode !== 1) {
       throw new Error(`rg --files exited with code ${exitCode}`);
@@ -1468,20 +1494,20 @@ export class ProjectFsService implements IProjectFsService {
     ignored: boolean,
     deadline: number,
     signal: AbortSignal,
-    acceptFile: SuggestFileVisitor,
-    acceptDirectory: SuggestDirectoryVisitor,
+    acceptEntry: SuggestEntryVisitor,
+    shouldStop: () => boolean,
   ): Promise<boolean> {
     let inventoryTruncated = false;
     for (const root of roots) {
-      if (signal.aborted || Date.now() >= deadline) break;
+      if (signal.aborted || Date.now() >= deadline || shouldStop()) break;
       const ignoreRules = ignored ? WALK_DEFAULT_IGNORE : await this.walkIgnoreFor(root.dir);
       const truncated = await this.walk(root.dir, ignoreRules, async (relPath, _name, kind) => {
-        if (signal.aborted || Date.now() >= deadline) return false;
-        if (kind === 'directory') acceptDirectory(root, relPath, ignored);
-        else acceptFile(root, relPath, kind, ignored);
+        if (signal.aborted || Date.now() >= deadline || shouldStop()) return false;
+        acceptEntry(root, relPath, kind, ignored);
+        if (shouldStop()) return false;
       }, { deadlineMs: deadline });
       inventoryTruncated = inventoryTruncated || truncated;
-      if (signal.aborted || Date.now() >= deadline) break;
+      if (signal.aborted || Date.now() >= deadline || shouldStop()) break;
     }
     return inventoryTruncated;
   }

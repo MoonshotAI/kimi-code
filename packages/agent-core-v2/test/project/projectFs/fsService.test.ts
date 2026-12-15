@@ -1539,6 +1539,93 @@ describe('WorkspaceFsService.suggest', () => {
     expect(dottedCapital.items.map((item) => item.path)).toEqual(['İndex.ts']);
   });
 
+  it('caps 1-2 character queries at 1000 accepted matches per pass while leaving 3+ character queries uncapped', async () => {
+    const tree: Record<string, string> = {};
+    for (let i = 0; i < 1050; i++) tree[`bulk/file_${String(i).padStart(4, '0')}.ts`] = '';
+    tree['zzz_late/file'] = '';
+
+    for (const query of ['f', 'fi']) {
+      let emitted = 0;
+      let killed = false;
+      const runner: IHostProcessService = {
+        _serviceBrand: undefined,
+        spawn: async (_command, args) => {
+          if (args?.[0] === '--version') return fakeProcess('fd 10.4.2', '', 0);
+          let resolveExit!: (code: number) => void;
+          const exited = new Promise<number>((resolvePromise) => { resolveExit = resolvePromise; });
+          const stdout = new Readable({
+            read() {
+              while (emitted < 1050) {
+                emitted += 1;
+                if (!this.push(`bulk/file_${String(emitted - 1).padStart(4, '0')}.ts\n`)) return;
+              }
+              this.push('zzz_late/file\n');
+              this.push(null);
+              resolveExit(0);
+            },
+          });
+          return {
+            _serviceBrand: undefined,
+            stdin: new Writable({ write(_c, _e, cb) { cb(); } }),
+            stdout,
+            stderr: Readable.from(['']),
+            pid: 9,
+            exitCode: null,
+            wait: () => exited,
+            kill: () => {
+              killed = true;
+              stdout.destroy();
+              resolveExit(-1);
+              return Promise.resolve();
+            },
+            dispose: () => undefined,
+          };
+        },
+      };
+      const fs = makeSession(tree, rgMissingHandler, [], defaultGitStub(), [], runner);
+      Object.defineProperty(fs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+      Object.defineProperty(fs, 'rgResolution', { value: null });
+      const res = await fs.suggest({ query, limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(res.truncated, `${query} should be truncated`).toBe(true);
+      expect(res.items).toHaveLength(20);
+      expect(killed, `${query} should stop fd early`).toBe(true);
+      expect(emitted, `${query} should not drain all 1051 entries`).toBeLessThan(1051);
+    }
+
+    for (const backend of ['fd', 'rg', 'node'] as const) {
+      const lines = Object.keys(tree);
+      const handler = backend === 'node'
+        ? rgMissingHandler
+        : backend === 'fd'
+          ? fdLinesHandler(['bulk/', ...lines.filter((p) => p.startsWith('bulk/')), 'zzz_late/', 'zzz_late/file'])
+          : rgLinesHandler(lines);
+      const fs = makeSession(tree, handler);
+      Object.defineProperty(fs, 'fdResolution', { value: backend === 'fd' ? { path: 'fd', source: 'system-path' } : null });
+      Object.defineProperty(fs, 'rgResolution', { value: backend === 'rg' ? { path: 'rg', source: 'system-path' } : null });
+
+      const short = await fs.suggest({ query: 'fi', limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(short.truncated, `${backend} 2-char truncated`).toBe(true);
+      const shortPath = await fs.suggest({ query: 'b/f', limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(shortPath.truncated, `${backend} 2-char path query truncated`).toBe(true);
+
+      const long = await fs.suggest({ query: 'file', limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(long.items[0]?.path, `${backend} 4-char finds late exact match`).toBe('zzz_late/file');
+      expect(long.truncated, `${backend} 4-char truncated only by limit`).toBe(true);
+
+      const smallHandler = backend === 'node'
+        ? rgMissingHandler
+        : backend === 'fd'
+          ? fdLinesHandler(['alpha.ts', 'beta.ts'])
+          : rgLinesHandler(['alpha.ts', 'beta.ts']);
+      const small = makeSession({ 'alpha.ts': '', 'beta.ts': '' }, smallHandler);
+      Object.defineProperty(small, 'fdResolution', { value: backend === 'fd' ? { path: 'fd', source: 'system-path' } : null });
+      Object.defineProperty(small, 'rgResolution', { value: backend === 'rg' ? { path: 'rg', source: 'system-path' } : null });
+      const underBudget = await small.suggest({ query: 'a', limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(underBudget.items, `${backend} 1-char under budget`).toHaveLength(2);
+      expect(underBudget.truncated, `${backend} 1-char under budget not truncated`).toBe(false);
+    }
+  });
+
   it('completes absolute and home-relative mention prefixes inside configured roots across backends', async () => {
     const tree = {
       'src/primary-notes.md': '',

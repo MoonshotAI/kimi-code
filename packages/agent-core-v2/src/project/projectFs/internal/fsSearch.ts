@@ -323,16 +323,17 @@ export class SuggestTopHeap {
     this.heap.length = 0;
   }
 
-  push(candidate: SuggestCandidate): void {
-    if (this.cap <= 0) return;
+  push(candidate: SuggestCandidate): boolean {
+    if (this.cap <= 0) return false;
     if (this.heap.length < this.cap) {
       this.heap.push(candidate);
       this.siftUp(this.heap.length - 1);
-      return;
+      return true;
     }
-    if (compareSuggestCandidates(this.heap[0]!, candidate) <= 0) return;
+    if (compareSuggestCandidates(this.heap[0]!, candidate) <= 0) return false;
     this.heap[0] = candidate;
     this.siftDown(0);
+    return true;
   }
 
   drain(): SuggestCandidate[] {

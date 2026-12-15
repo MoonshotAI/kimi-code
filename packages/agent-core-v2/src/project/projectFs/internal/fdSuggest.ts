@@ -34,6 +34,7 @@ export interface FdEnumerateOptions<T extends FdEnumerateTarget = FdEnumerateTar
   readonly process: IHostProcessService;
   readonly workDir: string;
   readonly signal: AbortSignal;
+  readonly shouldStop?: () => boolean;
   readonly onEntry: (target: T, relPath: string, isDirectory: boolean) => void;
 }
 
@@ -105,8 +106,12 @@ export async function enumerateWithFd<T extends FdEnumerateTarget>(options: FdEn
         {
           cwd: options.workDir,
           signal,
-          onLine: (raw) => {
+          onLine: (raw, stop) => {
             if (signal.aborted) return;
+            if (options.shouldStop?.()) {
+              stop();
+              return;
+            }
             let line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
             line = line.replaceAll('\\', '/');
             if (line.startsWith(basePrefix)) line = line.slice(basePrefix.length);
@@ -115,6 +120,7 @@ export async function enumerateWithFd<T extends FdEnumerateTarget>(options: FdEn
             const rel = isDirectory ? line.slice(0, -1) : line;
             if (!rel || rel.split('/').some((segment) => VCS_METADATA_DIRS.has(segment))) return;
             options.onEntry(target, `${target.relPrefix}${rel}`, isDirectory);
+            if (options.shouldStop?.()) stop();
           },
         },
       );
