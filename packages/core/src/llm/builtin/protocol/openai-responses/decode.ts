@@ -43,6 +43,7 @@ type ResponseOutputItemView =
   | {
       type: 'reasoning';
       encryptedContent?: string;
+      content: RawObject[];
       summary: RawObject[];
     }
   | {
@@ -138,6 +139,7 @@ function readResponseOutputItem(value: unknown, context: string): ResponseOutput
     return {
       type,
       encryptedContent: readStringField(item, 'encrypted_content'),
+      content: readObjectArrayField(item, 'content') ?? [],
       summary: readObjectArrayField(item, 'summary') ?? [],
     };
   }
@@ -309,6 +311,12 @@ function replayOutputItem(value: RawObject, outputIndex: number): RawChunk[] {
       ];
     case 'reasoning':
       return [
+        ...item.content.flatMap((content) => {
+          const text = readStringField(content, 'text');
+          return readStringField(content, 'type') === 'reasoning_text' && text !== undefined
+            ? [{ type: 'response.reasoning_text.delta', delta: text }]
+            : [];
+        }),
         ...item.summary.flatMap((summary) => {
           const text = readStringField(summary, 'text');
           return text === undefined ? [] : [{ type: 'response.reasoning_summary_text.delta', delta: text }];
@@ -504,6 +512,9 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         sink.onDelta({ type: 'think', think: '' });
         return;
       case 'response.reasoning_summary_text.delta':
+        sink.onDelta({ type: 'think', think: requireStringField(event, 'delta', type) });
+        return;
+      case 'response.reasoning_text.delta':
         sink.onDelta({ type: 'think', think: requireStringField(event, 'delta', type) });
         return;
       case 'response.completed':
