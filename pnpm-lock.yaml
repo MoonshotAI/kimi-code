@@ -1279,6 +1279,9 @@ importers:
       '@moonshot-ai/kimi-code-product':
         specifier: workspace:^
         version: link:../product
+      '@moonshot-ai/kimi-telemetry':
+        specifier: workspace:^
+        version: link:../telemetry
       '@moonshot-ai/remote-control':
         specifier: workspace:^
         version: link:../remote-control
