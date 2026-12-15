@@ -1549,6 +1549,9 @@ describe('WorkspaceFsService.suggest', () => {
       { query: './', expected: ['./src'] },
       { query: './src/pri', expected: ['./src/primary-notes.md'] },
       { query: './src/', expected: ['./src', './src/primary-notes.md'] },
+      { query: '../other/src/no', expected: ['../other/src/notes.md'] },
+      { query: '../other/src/', expected: ['../other/src', '../other/src/nested', '../other/src/notes.md', '../other/src/nested/deep.ts'] },
+      { query: '../outside/no', expected: [] },
       { query: '/outside/no', expected: [] },
     ];
     for (const { query, expected } of cases) {
@@ -3037,13 +3040,13 @@ describe('WorkspaceFsService.suggest', () => {
 
   it('lists top-level entries of every root for an empty query', async () => {
     const fs = makeSession(
-      { 'src/foo.ts': '', 'README.md': '', '/extra/lib/util.ts': '', '/extra/notes.md': '' },
+      { 'src/foo.ts': '', 'README.md': '', '/extra/lib/util.ts': '', '/extra/notes.md': '', '/outside/secret.txt': '' },
       emptyHandler,
       [],
       defaultGitStub(),
-      [],
+      ['outside-link'],
       undefined,
-      {},
+      { link: '/repo/src', 'file-link': '/repo/README.md', 'outside-link': '/outside' },
       ['/extra'],
     );
     const result = await fs.suggest({
@@ -3053,11 +3056,17 @@ describe('WorkspaceFsService.suggest', () => {
       show_hidden: false,
     });
     expect(result.items.map((i) => i.path)).toEqual([
+      'link',
       'src',
+      'file-link',
+      'outside-link',
       'README.md',
       '/extra/lib',
       '/extra/notes.md',
     ]);
+    expect(result.items.find((i) => i.path === 'link')?.kind).toBe('directory');
+    expect(result.items.find((i) => i.path === 'file-link')?.kind).toBe('symlink');
+    expect(result.items.find((i) => i.path === 'outside-link')?.kind).toBe('symlink');
     expect(result.truncated).toBe(false);
   });
 });

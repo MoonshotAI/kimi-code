@@ -865,7 +865,7 @@ export class ProjectFsService implements IProjectFsService {
         };
       };
       if (inputQuery === '') {
-        const response = await this.suggestTopLevel(req, roots);
+        const response = await this.suggestTopLevel(req, roots, true);
         if (!cancelled()) yield { phase: 'final', response: withPrefix(response) };
         return;
       }
@@ -1047,14 +1047,18 @@ export class ProjectFsService implements IProjectFsService {
       const query = rest !== '' && normalized.endsWith('/') && !rest.endsWith('/') ? `${rest}/` : rest;
       return { roots: [{ ...primary, primary: true }], query, displayPrefix: './' };
     }
-    if (!this.path.isAbsolute(rawQuery) && !isHome) {
+    const isParentRelative = normalized === '..' || normalized.startsWith('../');
+    if (!this.path.isAbsolute(rawQuery) && !isHome && !isParentRelative) {
       return { roots, query: normalized, displayPrefix: '' };
     }
     const homeDir = this.resolver.inspect({ environmentId: this.environmentId }).host?.homeDir;
     if (isHome && homeDir === undefined) return null;
+    const primary = roots.find((root) => root.primary) ?? roots[0]!;
     const expanded = isHome
       ? this.path.join(homeDir!, normalized === '~' ? '' : normalized.slice(2))
-      : this.path.resolve(rawQuery);
+      : isParentRelative
+        ? this.path.resolve(primary.dir, normalized)
+        : this.path.resolve(rawQuery);
     if (!this.path.isAbsolute(expanded)) return null;
     const wantsTrailingSlash = normalized.endsWith('/');
 
@@ -1068,6 +1072,10 @@ export class ProjectFsService implements IProjectFsService {
         if (isHome) {
           const relHome = this.path.relative(homeDir!, root.dir).split(this.path.separator).join('/');
           displayPrefix = relHome === '' ? '~/' : `~/${relHome}/`;
+        } else if (isParentRelative) {
+          displayPrefix = relative === ''
+            ? (wantsTrailingSlash ? normalized : `${normalized}/`)
+            : normalized.slice(0, normalized.length - query.length);
         }
         return {
           roots: [{ ...root, primary: true }],
@@ -1293,16 +1301,20 @@ export class ProjectFsService implements IProjectFsService {
         if (req.follow_gitignore && ignored) continue;
         if (req.exclude_globs !== undefined && matchesAnyGlob(name, req.exclude_globs)) continue;
         if (req.include_globs !== undefined && !matchesAnyGlob(name, req.include_globs)) continue;
-        const kind: TopEntry['kind'] = entry.isSymbolicLink === true
+        let kind: TopEntry['kind'] = entry.isSymbolicLink === true
           ? 'symlink'
           : entry.isDirectory
             ? 'directory'
             : 'file';
-        const isDirectory = entry.isDirectory || (
-          followSymlinkDirectories &&
-          entry.isSymbolicLink === true &&
-          await this.hostFs.stat(this.path.join(root.dir, name)).then((stat) => stat.isDirectory).catch(() => false)
-        );
+        let isDirectory = entry.isDirectory;
+        if (followSymlinkDirectories && entry.isSymbolicLink === true) {
+          const abs = this.path.join(root.dir, name);
+          const real = await this.hostFs.realpath(abs).catch(() => null);
+          if (real !== null && roots.some((configured) => isInsideOrEqual(this.path, real, configured.real))) {
+            isDirectory = await this.hostFs.stat(abs).then((stat) => stat.isDirectory).catch(() => false);
+            if (isDirectory) kind = 'directory';
+          }
+        }
         visible.push({ name, kind, isDirectory, ignored });
       }
       visible.sort((a, b) => {
