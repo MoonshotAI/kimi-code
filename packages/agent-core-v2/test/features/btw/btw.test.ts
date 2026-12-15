@@ -8,6 +8,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import {
   BTW_AGENT_LABEL,
   BTW_READONLY_TOOLS,
@@ -199,6 +200,73 @@ describe('SessionBtwService', () => {
       },
     });
     expect(await bashDecision(rebuiltEvents, 'Read')).toBeUndefined();
+  });
+
+  function setupPolicyChild(isToolActive: (name: string) => boolean): void {
+    const baseGet = child.accessor.get.bind(child.accessor);
+    const gatedChild = {
+      id: 'agent-btw-1',
+      accessor: {
+        get: (id: unknown) => {
+          if (id === IAgentToolPolicyService) return { isToolActive };
+          return baseGet(id as never);
+        },
+      },
+    } as unknown as AgentScopeCreatedEvent['handle'];
+    const baseLifecycle = ix.get(IAgentLifecycleService);
+    const policyFork = vi.fn(
+      async (_source: unknown, opts?: { labels?: Readonly<Record<string, string>> }) => {
+        fireScopeCreated(gatedChild, opts?.labels);
+        return childContext;
+      },
+    );
+    ix.stub(IAgentLifecycleService, {
+      ...baseLifecycle,
+      fork: policyFork,
+      onDidCreateScope: onDidCreateScope.event,
+      handleOf: (id: string) => (id === 'agent-btw-1' ? gatedChild : baseLifecycle.handleOf(id)),
+    } as unknown as IAgentLifecycleService);
+    ix.set(ISessionBtwService, new SyncDescriptor(SessionBtwService));
+  }
+
+  it('omits disabled tools from the side-question reminder and veto message', async () => {
+    const disabled = new Set(['Grep', 'Glob']);
+    setupPolicyChild((name) => !disabled.has(name));
+
+    await ix.get(ISessionBtwService).start();
+
+    const reminder = appendReminder.mock.calls[0]?.[0] as string;
+    expect(reminder).toContain('read-only tool Read to inspect files');
+    expect(reminder).not.toContain('Grep');
+    expect(reminder).not.toContain('Glob');
+
+    const decision = await bashDecision(executorEvents, 'Bash');
+    expect(decision).toEqual({
+      veto: {
+        output:
+          'Only the read-only tool Read is available for side questions. Other tool calls are disabled. [worker guidance]',
+        isError: true,
+      },
+    });
+  });
+
+  it('states when all side-question tools are disabled by policy', async () => {
+    setupPolicyChild(() => false);
+
+    await ix.get(ISessionBtwService).start();
+
+    const reminder = appendReminder.mock.calls[0]?.[0] as string;
+    expect(reminder).toContain('All tools are disabled for side-channel questions');
+    expect(reminder).not.toContain('Read, Grep, and Glob');
+
+    const decision = await bashDecision(executorEvents, 'Bash');
+    expect(decision).toEqual({
+      veto: {
+        output:
+          'No tools are available for side questions. All tool calls are disabled. [worker guidance]',
+        isError: true,
+      },
+    });
   });
 
   it('leaves agent scopes without the btw label unrestricted', async () => {
