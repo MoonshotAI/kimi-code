@@ -887,7 +887,95 @@ describe('EventSink identity', () => {
     expect(bodies.at(-1)?.events.map((e) => e['event'])).toEqual(['kfc_spooled']);
     expect(readdirSync(join(homeDir, 'telemetry')).filter((f) => f.startsWith('failed_'))).toHaveLength(0);
   });
+
+  it('spools a mixed-identity buffer one file per user so disk retries keep each user_id', async () => {
+    const { homeDir, transport, client, bodies } = await identitySpoolHarness();
+
+    client.setIdentity({ userId: 'u_A' });
+    client.track('as_a');
+    client.setIdentity(null);
+    client.track('logged_out');
+    client.setIdentity({ userId: 'u_B' });
+    client.track('as_b');
+    client.flushSync();
+    expect(failedFiles(homeDir)).toHaveLength(3);
+
+    await transport.retryDiskEvents();
+    expect(sentByUser(bodies)).toEqual([
+      ['kfc_device_id_dev-1', ['kfc_logged_out']],
+      ['u_A', ['kfc_as_a']],
+      ['u_B', ['kfc_as_b']],
+    ]);
+  });
+
+  it('spools only the undelivered user groups once when a flush is aborted mid-send', async () => {
+    const controller = new AbortController();
+    const { homeDir, transport, sink, client, bodies, fetchImpl } = await identitySpoolHarness();
+    fetchImpl.mockImplementationOnce(async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as SpooledBody);
+      return new Response('', { status: 200 });
+    });
+    fetchImpl.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    });
+
+    client.setIdentity({ userId: 'u_A' });
+    client.track('as_a');
+    client.setIdentity(null);
+    client.track('logged_out');
+    client.setIdentity({ userId: 'u_B' });
+    client.track('as_b');
+    await expect(sink.flush(controller.signal)).rejects.toThrow();
+    client.flushSync();
+    expect(failedFiles(homeDir)).toHaveLength(2);
+
+    await transport.retryDiskEvents();
+    expect(sentByUser(bodies)).toEqual([
+      ['kfc_device_id_dev-1', ['kfc_logged_out']],
+      ['u_A', ['kfc_as_a']],
+      ['u_B', ['kfc_as_b']],
+    ]);
+  });
 });
+
+interface SpooledBody {
+  readonly user_id: string;
+  readonly events: readonly Record<string, unknown>[];
+}
+
+async function identitySpoolHarness() {
+  const homeDir = await tempHome();
+  const bodies: SpooledBody[] = [];
+  const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as SpooledBody);
+    return new Response('', { status: 200 });
+  });
+  const transport = new AsyncTransport({
+    homeDir,
+    deviceId: 'dev-1',
+    endpoint: 'https://mock.test/events',
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+    retryBackoffsMs: [],
+  });
+  const sink = new EventSink({
+    transport,
+    context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+  });
+  const client = new TelemetryClient();
+  client.attachSink(sink);
+  return { homeDir, transport, sink, client, bodies, fetchImpl };
+}
+
+function failedFiles(homeDir: string): string[] {
+  return readdirSync(join(homeDir, 'telemetry')).filter((file) => file.startsWith('failed_'));
+}
+
+function sentByUser(bodies: readonly SpooledBody[]): [string, unknown[]][] {
+  return bodies
+    .map((body): [string, unknown[]] => [body.user_id, body.events.map((event) => event['event'])])
+    .toSorted(([left], [right]) => left.localeCompare(right));
+}
 
 describe('AsyncTransport', () => {
   it('locks the retry backoff schedule', () => {
