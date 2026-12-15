@@ -82,6 +82,5 @@ export default {
   linkEditUrlField: '链接',
   linkEditInvalidUrl: '请输入有效的 http(s) 链接',
   linkEditSave: '确定',
-  linkCopy: '复制链接',
   linkRemove: '移除链接',
 } as const;

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { LinkCardMount } from '@moonshot-ai/app-composer/transcript';
 import LinkCardHost from '../src/composer/LinkCardHost.vue';
 import { mountLinkCard } from '../src/composer/linkCard';
@@ -21,6 +22,7 @@ beforeEach(() => {
   document.body.append(root);
   app = createApp({ render: () => h(LinkCardHost) });
   app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(IconResolverKey, (name: string) => defineComponent({ setup: () => () => h('svg', { 'data-icon': name }) }));
   app.mount(root);
 });
 
@@ -78,7 +80,9 @@ describe('LinkCard', () => {
     expect(edit.hasAttribute('aria-label')).toBe(false);
     expect(edit.classList.contains('ui-button--xs')).toBe(true);
 
+    expect([...container.querySelectorAll('.link-card__actions button')].map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim())).toEqual(['Remove link', 'Edit link']);
     const remove = button(container, 'Remove link')!;
+    expect(remove.querySelector('[data-icon]')?.getAttribute('data-icon')).toBe('link-off');
     document.body.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 1, clientY: 1 }));
     document.body.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 2, clientY: 2 }));
     remove.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
@@ -90,11 +94,10 @@ describe('LinkCard', () => {
     expect(mount.remove).toHaveBeenCalledTimes(1);
   });
 
-  it('hides edit and remove for read-only links', async () => {
+  it('drops the action row for read-only links', async () => {
     const { container } = await openCard({ editable: false });
-    expect(button(container, 'Copy link')).toBeDefined();
-    expect(button(container, 'Remove link')).toBeUndefined();
-    expect(button(container, 'Edit link')).toBeUndefined();
+    expect(container.querySelector('.link-card__actions')).toBeNull();
+    expect(container.querySelectorAll('button')).toHaveLength(1);
   });
 
   it('switches to the inline form, validates the URL, and saves with a custom label on Enter', async () => {

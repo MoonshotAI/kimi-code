@@ -1,19 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue';
+import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Input, Tooltip, isImeKeyEvent } from '@moonshot-ai/app-ui';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { parseEditedLink, parseHttpUrl } from '@moonshot-ai/app-composer/features/link';
 import type { LinkCardMount } from '@moonshot-ai/app-composer/transcript';
-
-const COPY_FEEDBACK_MS = 1000;
 
 const props = defineProps<{ mount: LinkCardMount }>();
 
 const { t } = useI18n();
 
 const mode = ref(props.mount.initialMode);
-const copied = ref(false);
 const labelEl = ref<HTMLElement>();
 const urlEl = ref<HTMLElement>();
 const labelTruncated = ref(false);
@@ -23,7 +19,6 @@ const draftHref = ref(props.mount.attrs.href);
 const labelInput = ref<InstanceType<typeof Input>>();
 const labelFieldId = useId();
 const urlFieldId = useId();
-let copyTimer: number | undefined;
 
 const urlInvalid = computed(() => draftHref.value.trim() !== '' && parseHttpUrl(draftHref.value.trim()) === null);
 const edited = computed(() => parseEditedLink(draftHref.value, draftLabel.value));
@@ -37,15 +32,6 @@ function startEditing(): void {
     labelInput.value?.focus();
     labelInput.value?.select();
   });
-}
-
-async function copyLink(): Promise<void> {
-  if (!(await copyTextToClipboard(props.mount.attrs.href))) return;
-  copied.value = true;
-  window.clearTimeout(copyTimer);
-  copyTimer = window.setTimeout(() => {
-    copied.value = false;
-  }, COPY_FEEDBACK_MS);
 }
 
 function openLink(): void {
@@ -77,7 +63,6 @@ onMounted(() => {
   urlTruncated.value = isTruncated(urlEl.value);
 });
 
-onBeforeUnmount(() => window.clearTimeout(copyTimer));
 </script>
 
 <template>
@@ -118,15 +103,12 @@ onBeforeUnmount(() => window.clearTimeout(copyTimer));
       />
       <span v-if="urlInvalid" class="link-card__error">{{ t('composer.linkEditInvalidUrl') }}</span>
     </div>
-    <div class="link-card__actions">
+    <div v-if="mode === 'edit' || mount.editable" class="link-card__actions">
       <template v-if="mode === 'view'">
-        <IconButton size="sm" :label="t('composer.linkCopy')" :tooltip="t('composer.linkCopy')" @click="copyLink">
-          <Icon :name="copied ? 'check' : 'copy'" size="sm" />
+        <IconButton size="sm" :label="t('composer.linkRemove')" :tooltip="t('composer.linkRemove')" @click="mount.remove()">
+          <Icon name="link-off" size="sm" />
         </IconButton>
-        <IconButton v-if="mount.editable" size="sm" :label="t('composer.linkRemove')" :tooltip="t('composer.linkRemove')" @click="mount.remove()">
-          <Icon name="close" size="sm" />
-        </IconButton>
-        <Button v-if="mount.editable" variant="secondary" size="xs" @click="startEditing">{{ t('composer.linkEditTitle') }}</Button>
+        <Button variant="secondary" size="xs" @click="startEditing">{{ t('composer.linkEditTitle') }}</Button>
       </template>
       <template v-else>
         <Button variant="secondary" size="md" @click="mount.close()">{{ t('common.cancel') }}</Button>
