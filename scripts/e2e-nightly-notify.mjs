@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { partialEvidence } from './test-infra/shard-progress.mjs';
 import { journeyCatalog, previousCatalog, withHistoricalCatalog } from './test-infra/journey-history.mjs';
 import { readCaseCatalog } from './e2e-catalog.mjs';
-import { COVERAGE_NIGHTS, loadFeatureMap } from './e2e-feature-coverage.mjs';
+import { COVERAGE_NIGHTS, loadRunMap } from './e2e-feature-coverage.mjs';
 import { commitsBetween, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart, validCase } from './nightly-history.mjs';
 import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
@@ -405,7 +405,7 @@ export async function interruptedShards({ jobs, github, catalog, run }) {
   }));
 }
 
-export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, featureMap, catalog, write = () => {} }) {
+export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, featureMap, mapForRun, catalog, write = () => {} }) {
   let card;
   try {
     const run = await github.run(runId);
@@ -415,7 +415,8 @@ export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed 
     const partial = await interruptedShards({ jobs, github, catalog, run });
     if (partial.length) record.interruptedShards = partial;
     const { history, problems } = await earlierNights(loadHistory, run);
-    const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems], featureMap, catalog });
+    const map = mapForRun ? mapForRun(run.head_sha) : featureMap;
+    const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems], featureMap: map, catalog });
     if (scores.execution) record.execution = scores.execution;
     if (catalog?.commit === record.run.sha && catalog?.reports?.length) record.journeyCatalog = journeyCatalog(catalog);
     write({ record, scorecard: scores });
@@ -500,7 +501,7 @@ async function main() {
     if (summary !== undefined && summary !== '') appendFileSync(summary, scorecardMarkdown(card));
     console.log(card.headline);
   };
-  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, loadHistory, metrics, featureMap: loadFeatureMap(), catalog: readCaseCatalog(values['case-catalog']), write });
+  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, loadHistory, metrics, mapForRun: loadRunMap, catalog: readCaseCatalog(values['case-catalog']), write });
   if (outcome === 'incomplete') console.warn('::warning::Incomplete E2E evidence. See the run summary for missing reports and cases.');
   else if (outcome === 'passed') console.log(`Every job of run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
   else console.log(dryRun ? 'Printed the Feishu card above instead of sending it (--dry-run).' : 'Posted the failed jobs and cases to Feishu.');

@@ -230,10 +230,13 @@ function headline({ evidence, nights, green, streak, cases, unstable, problems, 
 }
 
 export function scorecard({ record: original, history, metricDocuments = [], problems: readProblems = [], featureMap, catalog }) {
-  const execution = catalog || featureMap ? checkExecution(original, catalog, featureMap?.scenarios) : original.execution;
+  const mismatch = featureMap?.commit !== undefined && featureMap.commit !== original.run.sha;
+  const map = mismatch ? undefined : featureMap;
+  const execution = catalog || featureMap ? checkExecution(original, catalog, map?.scenarios) : original.execution;
   const record = { ...original, execution };
   const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
-  const problems = [...readProblems, ...(execution?.problems ?? []), ...(featureMap?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  const problems = [...readProblems, ...(execution?.problems ?? []), ...(map?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  if (mismatch) problems.push('功能地图与运行的提交不一致，未计算旅程覆盖');
   const runCatalog = catalog?.commit === record.run.sha ? catalog : undefined;
   if (featureMap !== undefined && runCatalog === undefined) problems.push('用例目录缺失、无法读取或不属于这次运行的提交，旅程覆盖待核实');
   const repeatExecution = runCatalog?.repeat ? checkRepeats(record, runCatalog) : undefined;
@@ -246,8 +249,8 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
       return part !== 'e2e' || execution?.complete !== false;
     });
   }
-  const coverage = featureMap === undefined ? undefined : featureCoverage({
-    map: featureMap,
+  const coverage = !map?.journeys ? undefined : featureCoverage({
+    map,
     catalog: runCatalog?.reports && !execution?.complete ? undefined : runCatalog,
     nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })),
   });

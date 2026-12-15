@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { featureCoverage, featureCoverageMarkdown } from '../e2e-feature-coverage.mjs';
+import { featureCoverage, featureCoverageMarkdown, loadRunMap } from '../e2e-feature-coverage.mjs';
 import { interruptedShards } from '../e2e-nightly-notify.mjs';
 import { repeatFiles } from '../e2e-nightly-sample.mjs';
 import { scorecard, scorecardMarkdown } from '../nightly-scorecard.mjs';
@@ -260,4 +261,19 @@ await test('dropping a whole non-golden scenario from discovery and results cann
   const intact = { ...catalog, cases: [...catalog.cases, entry('renew-token')] };
   const record = night('current', [['early', 'passed'], ['later', 'passed'], ['renew-token', 'passed']]);
   assert.equal(scorecard({ record, catalog: intact, featureMap, history: [] }).execution.complete, true);
+});
+
+await test('rehearsing a previous run cannot apply future scenario requirements to it', () => {
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', cwd: import.meta.dirname }).trim();
+  const current = loadRunMap(head);
+  assert.equal(current.commit, head);
+  assert.ok(current.scenarios.length && current.journeys.length);
+  const newer = { ...map, commit: 'future', scenarios: [{ file: 'not-in-old-tree.spec.ts', features: [] }] };
+  for (const featureMap of [newer, loadRunMap('0'.repeat(40))]) {
+    const card = scorecard({ record: today, history: [], featureMap, catalog });
+    assert.equal(card.execution.complete, true);
+    assert.equal(card.featureCoverage, undefined);
+    assert.match(card.problems.join(), /功能地图/);
+    assert.doesNotMatch(card.problems.join(), /not-in-old-tree/);
+  }
 });

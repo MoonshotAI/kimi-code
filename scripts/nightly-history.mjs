@@ -30,7 +30,8 @@ export function matchesRun(result, run, required = false) {
 
 export function validCase(entry) {
   return typeof entry?.projectName === 'string' && typeof entry.file === 'string' && typeof entry.title === 'string'
-    && typeof entry.status === 'string' && (entry.metrics === undefined || Array.isArray(entry.metrics));
+    && typeof entry.status === 'string' && (entry.metrics === undefined ||
+      (Array.isArray(entry.metrics) && entry.metrics.every(metric => typeof metric?.name === 'string')));
 }
 
 function comparedAs(result) {

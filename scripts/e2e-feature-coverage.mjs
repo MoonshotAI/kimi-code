@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { E2E_SURFACES, featureFiles, readMap, RISKS } from './checks/e2e-feature-map.mjs';
+import { E2E_SURFACES, FEATURE_DIR, featureFiles, readMap, RISKS } from './checks/e2e-feature-map.mjs';
 import { recordedCases } from './test-infra/journey-history.mjs';
 import { catalogCaseId } from './e2e-catalog.mjs';
 
@@ -22,6 +23,30 @@ function metric(name, value, unit, kind, labels) {
 
 export function loadFeatureMap(root = resolve(import.meta.dirname, '..')) {
   return readMap(featureFiles(root), (file) => (existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : undefined));
+}
+
+export function loadRunMap(sha, root = resolve(import.meta.dirname, '..')) {
+  const unavailable = { problems: ['无法读取目标提交的功能地图，未用当前版本替代'] };
+  if (!/^[a-f0-9]{40}$/.test(sha)) return unavailable;
+  const git = (...args) => execFileSync('git', args, {
+    cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000,
+  });
+  try {
+    const paths = git('ls-tree', '-r', '--name-only', sha, '--', FEATURE_DIR)
+      .split('\n').filter(path => path.endsWith('.json'));
+    if (!paths.length) return unavailable;
+    const map = readMap(paths, file => {
+      try {
+        return git('show', `${sha}:${file}`);
+      } catch {
+        return undefined;
+      }
+    });
+    if (!map.journeys.length || !map.scenarios.length) return unavailable;
+    return { ...map, commit: sha };
+  } catch {
+    return unavailable;
+  }
 }
 
 export function featureCoverage({ map, nights, catalog }) {
