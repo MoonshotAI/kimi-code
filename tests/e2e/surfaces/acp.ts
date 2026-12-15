@@ -282,19 +282,8 @@ export function repliesOf(updates: readonly SessionUpdate[]): string[] {
   return entriesOf(updates).flatMap((entry) => (entry.kind === 'reply' ? [entry.text] : []));
 }
 
-function userTextsOf(updates: readonly SessionUpdate[]): string[] {
-  const texts: string[] = [];
-  let open = false;
-  for (const update of updates) {
-    if (update.sessionUpdate === 'user_message_chunk') {
-      const text = update.content.type === 'text' ? update.content.text : '';
-      texts.push(`${open ? (texts.pop() ?? '') : ''}${text}`);
-      open = true;
-    } else {
-      open = false;
-    }
-  }
-  return texts;
+export function userTextsOf(updates: readonly SessionUpdate[]): string[] {
+  return updates.flatMap((update) => update.sessionUpdate === 'user_message_chunk' && update.content.type === 'text' ? [update.content.text] : []);
 }
 
 function approvalTexts(toolCall: ToolCallUpdate): string[] {
