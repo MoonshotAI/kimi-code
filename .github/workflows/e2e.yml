@@ -293,6 +293,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-${{ matrix.artifact }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           E2E_ARTIFACT: ${{ matrix.artifact }}
       - uses: actions/upload-artifact@v7
@@ -365,6 +366,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-acp
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -450,6 +452,7 @@ jobs:
         run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/5
         env:
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-desktop-${{ matrix.shard }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -526,6 +529,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-web-${{ matrix.shard }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -659,6 +663,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -757,6 +762,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-macos-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -1091,6 +1097,7 @@ jobs:
           PROJECTS: ${{ matrix.projects }}
           TESTKIT_CLI_BUILD: ${{ matrix.build == 'e2e-cli' && 'dist' || '' }}
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-${{ matrix.artifact }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           E2E_ARTIFACT: ${{ matrix.artifact }}
       - uses: actions/upload-artifact@v7

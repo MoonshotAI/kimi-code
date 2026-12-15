@@ -98,10 +98,11 @@ export function markText(mark) {
   return '之前几晚没有它的记录';
 }
 
-function readRecord(dir, id) {
+function readRecord(dir, { id, sha }) {
   const record = JSON.parse(readFileSync(join(dir, RECORD_FILE), 'utf8'));
   if (record?.schema !== 1 || !Array.isArray(record.jobs) || !Array.isArray(record.results) || typeof record.run?.createdAt !== 'string') throw new Error(`${RECORD_FILE} 不是 schema 1 的每晚记录`);
   if (String(record.run.id) !== String(id)) throw new Error(`${RECORD_FILE} 记的是运行 ${record.run.id}，不是运行 ${id}`);
+  if (!sha || record.run.sha !== sha) throw new Error(`${RECORD_FILE} 的提交与运行 ${id} 不一致`);
   return record;
 }
 
@@ -124,7 +125,7 @@ export async function downloadHistory({ github, run, dir, download, most = EARLI
     const target = join(dir, String(night.id));
     try {
       download(night.id, target);
-      nights.push(readRecord(target, night.id));
+      nights.push(readRecord(target, night));
     } catch (error) {
       reasons.push(failureReason(error));
       nights.push(unknownNight(night));

@@ -4,8 +4,10 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { partialEvidence } from './test-infra/shard-progress.mjs';
+import { journeyCatalog, previousCatalog, withHistoricalCatalog } from './test-infra/journey-history.mjs';
 import { readCaseCatalog } from './e2e-catalog.mjs';
-import { loadFeatureMap } from './e2e-feature-coverage.mjs';
+import { COVERAGE_NIGHTS, loadFeatureMap } from './e2e-feature-coverage.mjs';
 import { commitsBetween, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart } from './nightly-history.mjs';
 import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
@@ -322,13 +324,14 @@ export async function send({ webhook, secret, card, now = Date.now, fetchImpl = 
 }
 
 export function githubClient({ token, repo, apiUrl = 'https://api.github.com', fetchImpl = fetch }) {
-  async function get(path) {
+  async function get(path, text = false) {
     const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
-    const response = await fetchImpl(`${apiUrl}/${path}`, { headers });
+    const response = await fetchImpl(`${apiUrl}/${path}`, { headers, ...(text && { signal: AbortSignal.timeout(15000) }) });
     if (!response.ok) throw new Error(`GET ${path} failed with HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    return response.json();
+    return text ? response.text() : response.json();
   }
   return {
+    jobLog: id => get(`repos/${repo}/actions/jobs/${id}/logs`, true),
     run: runId => get(`repos/${repo}/actions/runs/${runId}`),
     jobs: async (runId, attempt) => (await get(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`)).jobs,
     recentRuns: options => recentRuns({ get, repo, ...options }),
@@ -386,6 +389,21 @@ async function earlierNights(loadHistory, run) {
   }
 }
 
+export async function interruptedShards({ jobs, github, catalog, run }) {
+  const cancelled = jobs.filter(job => ['cancelled', 'timed_out'].includes(job.conclusion)
+    && /^(?:(?:Windows|macOS) )?(?:tui|acp|web|desktop|repeat cases three times)\b/i.test(job.name));
+  return Promise.all(cancelled.map(async job => {
+    const info = { job: job.name, jobId: job.id, complete: false };
+    try {
+      if (!catalog || !github.jobLog || !Number.isSafeInteger(job.id)) return info;
+      const log = await github.jobLog(job.id);
+      return { ...info, ...partialEvidence(log, catalog, run) };
+    } catch {
+      return info;
+    }
+  }));
+}
+
 export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, featureMap, catalog, write = () => {} }) {
   let card;
   try {
@@ -393,11 +411,14 @@ export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed 
     const jobs = await github.jobs(runId, run.run_attempt);
     const results = [...readResults(resultsDir), ...(resultsDownloadFailed ? [{ unreadable: '下载 e2e-results-* artifact 失败' }] : [])];
     const record = nightRecord({ run, jobs, results });
+    const partial = await interruptedShards({ jobs, github, catalog, run });
+    if (partial.length) record.interruptedShards = partial;
     const { history, problems } = await earlierNights(loadHistory, run);
     const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems], featureMap, catalog });
     if (scores.execution) record.execution = scores.execution;
+    if (catalog?.commit === record.run.sha && catalog?.reports?.length) record.journeyCatalog = journeyCatalog(catalog);
     write({ record, scorecard: scores });
-    if (!somethingFailed(jobs, results)) return scores.execution?.complete === false ? 'incomplete' : 'passed';
+    if (!somethingFailed(jobs, results)) return scores.execution?.complete === false || scores.repeatExecution?.problems.length ? 'incomplete' : 'passed';
     card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs), history, scorecardLine: scores.headline });
   } catch (error) {
     await post(unknownOutcomeCard({ runUrl, reason: error.message, triage, rehearsal }));
@@ -458,7 +479,10 @@ async function main() {
     if (historyDir === undefined) return { history: [], problems: [] };
     const { nights, problems } = await downloadHistory({ github, run, dir: historyDir, download: ghDownload(settings.GITHUB_REPOSITORY) });
     console.log(`Read the records of ${nights.filter(night => night.missing !== true).length} of the last ${nights.length} nightly runs.`);
-    return { history: nights, problems };
+    const load = id => previousCatalog(settings.GITHUB_REPOSITORY, historyDir, id);
+    let remaining = COVERAGE_NIGHTS - 1;
+    const history = nights.map(night => night.missing || remaining-- <= 0 ? night : withHistoricalCatalog(night, load));
+    return { history, problems };
   };
   const read = values['metrics-dir'] === undefined ? { documents: [], problems: [] } : readMetricDocuments(values['metrics-dir']);
   const metrics = values['metrics-download-failed'] ? { ...read, problems: [...read.problems, '下载 nightly-metrics-* artifact 失败'] } : read;

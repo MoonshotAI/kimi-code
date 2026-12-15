@@ -83,3 +83,28 @@ node scripts/test-infra/ci-failures.mjs "$run" "$evidence" > failures.json
 诊断随 Vitest 主进程启动，每 5 秒及结束时采样。原始计数器包括 Linux 主机 CPU、I/O、内存 PSI 的 some 累计微秒，cgroup OOM kill 计数、可用内存 KiB 和工作区可用空间 MiB。一次采样周期内等待占比至少一半、OOM 计数增加或采样晚到至少 2 秒均标记为调查线索。采样延迟也可能来自报告进程本身。缺失指标为 null，保留部分采样但没有最终结果的产物不能作通过证据。平台取消或硬超时可能来不及上传。
 
 产物只含运行标识、提交、聚合资源计数、用例标识散列及失败时段。排除重名、跳过和未执行的用例。测试标题、错误和控制台原文不写入产物。诊断写入失败只告警。核查实现可运行 `node --test scripts/test-infra/ci-failures.test.mjs`，需要先安装工作区依赖。
+
+## E2E 旅程、失败分类和中断进度
+
+每晚的 `nightly-record/night.json` 增加 `journeyCatalog`，只保留该提交的产品场景文件、标题、项目及平台限制。比较最近七个有记录的夜晚时，取当前旅程指定的场景文件，逐晚按当时的标题和适用范围核对。历史标题改变时仍核对当时的结果。当前目录有缺失的风险档继续暂停计算覆盖率。
+
+- `scorecard.json` 的 `featureCoverage.journeys[].cells[].history` 逐晚列出运行号、应跑数、通过数、跳过数和当时尚未引入或不适用的当前组合数。`not_applicable` 不占当晚分母。失败仍记失败，缺失或跳过不会算作通过。`unknown` 代表证据不足，不能以新版目录替旧版背书。
+- 旧记录优先补读同次运行的 `e2e-catalog`。目录不可用时，仅在本地 Git 能验证相应提交的场景文件清单时，才可排除当时不存在的文件。文件已存在却缺少可比结果时保留未知。浅检出未必有旧提交。跨夜记录读取失败仍在记分卡上提示。
+- 记分卡和原有失败通知分开写产品场景、驱动检查、执行完整性。首错不因复跑转绿而消失。场景失败仍需结合日志判断产品、驱动或环境原因。常规套件的全绿口径、发送条件、收件人和静默方式保持不变。
+
+### 作业取消或超时后怎样取证
+
+常规分片与额外重复在 Playwright 开始时把计划身份散列分批写入作业日志，每条结束再写入散列和状态。进度行不含测试正文、错误详情、输入、屏幕或密钥。恢复过程核对运行号、尝试、提交、分片、项目和目录，仅列符合条件的用例。完整报告和首跑通过率只认原有的正式产物。
+
+夜间汇总尝试从取消和超时作业读取日志，部分进度单列在记分卡的 `interruptedShards`。PR 和 push 可以按下面的步骤本地查看。将 `run`、`attempt`、`job` 设为同一次尝试的运行号、尝试序号、分片作业编号。下载的日志只放在临时目录。
+
+```sh
+dir=$(mktemp -d)
+gh run download "$run" --name e2e-catalog --dir "$dir"
+gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$job/logs" > "$dir/job.log"
+node scripts/test-infra/shard-progress.mjs "$dir/job.log" "$dir/catalog.json" "$run" "$attempt"
+```
+
+即使日志包含所有终态，恢复结果也始终为 `complete: false`。缺失日志、计划不全、跨提交、重名身份、重复终态和错误分片均不能补齐正式报告。进程被强制终止时最后几行也可能尚未到达 GitHub。只有之前已写出的完整进度行可用，无法确认的适用项保留为未确认。
+
+使用 `node --test scripts/test-infra/nightly-evidence.test.mjs` 复核历史目录、错误交叉、漏报和中断对照。
