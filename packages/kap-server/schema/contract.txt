@@ -1077,9 +1077,11 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps: array
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps[].ended_at: any optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps[].finish_reason: string optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps[].first_token_ms: number minimum=0 optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps[].index: integer maximum=9007199254740991 exclusiveMinimum=true
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps[].outcome: enum "completed"|"failed"|"interrupted"
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps[].started_at: any
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps[].stream_ms: number minimum=0 optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps[].usage: shape d08e456a optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].steps[]: object closed
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].turn_id: string minLength=1
@@ -5217,7 +5219,7 @@ ws server message turn.turn.retry: shape 7e1778b7 optional
 ws server message turn.turn.started_at: string
 ws server message turn.turn.status: enum "ended"|"running"
 ws server message turn.turn.steps: array
-ws server message turn.turn.steps[]: shape 3941565c
+ws server message turn.turn.steps[]: shape f0f43d3b
 ws server message turn.turn.turn_id: string minLength=1
 ws server message turn.turn.turn_number: integer minimum=0 maximum=9007199254740991 optional
 ws server message turn.turn.usage: shape 87f50821 optional
@@ -5228,7 +5230,7 @@ ws server message turn_updated.agent_id: string minLength=1
 ws server message turn_updated.event_created_at: string
 ws server message turn_updated.retry: shape 7e1778b7 optional
 ws server message turn_updated.session_id: string minLength=1
-ws server message turn_updated.step: shape 3941565c optional
+ws server message turn_updated.step: shape f0f43d3b optional
 ws server message turn_updated.turn_id: string minLength=1
 ws server message turn_updated.type: const "turn.updated"
 ws server message turn_updated: object
@@ -5411,7 +5413,7 @@ ws server message turns.turns[].retry: shape 7e1778b7 optional
 ws server message turns.turns[].started_at: string
 ws server message turns.turns[].status: enum "ended"|"running"
 ws server message turns.turns[].steps: array
-ws server message turns.turns[].steps[]: shape 3941565c
+ws server message turns.turns[].steps[]: shape f0f43d3b
 ws server message turns.turns[].turn_id: string minLength=1
 ws server message turns.turns[].turn_number: integer minimum=0 maximum=9007199254740991 optional
 ws server message turns.turns[].usage: shape 87f50821 optional
@@ -5541,12 +5543,6 @@ shape 334778dd.metadata{*}: any optional
 shape 334778dd.prompt_id: string minLength=1
 shape 334778dd.status: enum "blocked"|"failed"|"queued"|"running"
 shape 334778dd.user_message_id: string minLength=1
-shape 3941565c.ended_at: string optional
-shape 3941565c.finish_reason: string optional
-shape 3941565c.index: integer maximum=9007199254740991 exclusiveMinimum=0
-shape 3941565c.outcome: enum "completed"|"failed"|"interrupted"
-shape 3941565c.started_at: string
-shape 3941565c.usage: shape 87f50821 optional
 shape 3a0bc7bd.code: enum 40938
 shape 3a0bc7bd.data: enum null nullable
 shape 3a0bc7bd.details: any optional
@@ -6057,6 +6053,14 @@ shape effe1903.output: string optional
 shape effe1903.ref: string optional
 shape effe1903.state: enum "done"|"failed"|"pending"|"running"|"skipped"|"stopped"
 shape effe1903.timed_out: boolean optional
+shape f0f43d3b.ended_at: string optional
+shape f0f43d3b.finish_reason: string optional
+shape f0f43d3b.first_token_ms: number minimum=0 optional
+shape f0f43d3b.index: integer maximum=9007199254740991 exclusiveMinimum=0
+shape f0f43d3b.outcome: enum "completed"|"failed"|"interrupted"
+shape f0f43d3b.started_at: string
+shape f0f43d3b.stream_ms: number minimum=0 optional
+shape f0f43d3b.usage: shape 87f50821 optional
 shape f48e15d7.content: array
 shape f48e15d7.content[]: oneOf
 shape f48e15d7.content[]<file>: shape 89bafe20

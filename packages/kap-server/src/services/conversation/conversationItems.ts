@@ -230,6 +230,8 @@ export function stepSummary(
     ended_at: isoTime(endedAt),
     finish_reason: end.finishReason,
     usage: usageOf(end),
+    ...(end.llmFirstTokenLatencyMs === undefined ? {} : { first_token_ms: end.llmFirstTokenLatencyMs }),
+    ...(end.llmStreamDurationMs === undefined ? {} : { stream_ms: end.llmStreamDurationMs }),
   };
 }
 

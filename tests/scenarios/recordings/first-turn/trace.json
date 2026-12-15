@@ -121,9 +121,11 @@
               "step": {
                 "ended_at": "2000-01-01T00:00:00.000Z",
                 "finish_reason": "end_turn",
+                "first_token_ms": 0,
                 "index": 1,
                 "outcome": "completed",
                 "started_at": "2000-01-01T00:00:00.000Z",
+                "stream_ms": 0,
                 "usage": {
                   "input_cache_creation": 0,
                   "input_cache_read": 0,
@@ -151,9 +153,11 @@
                   {
                     "ended_at": "2000-01-01T00:00:00.000Z",
                     "finish_reason": "end_turn",
+                    "first_token_ms": 0,
                     "index": 1,
                     "outcome": "completed",
                     "started_at": "2000-01-01T00:00:00.000Z",
+                    "stream_ms": 0,
                     "usage": {
                       "input_cache_creation": 0,
                       "input_cache_read": 0,
@@ -241,9 +245,11 @@
               {
                 "ended_at": "2000-01-01T00:00:00.000Z",
                 "finish_reason": "end_turn",
+                "first_token_ms": 0,
                 "index": 1,
                 "outcome": "completed",
                 "started_at": "2000-01-01T00:00:00.000Z",
+                "stream_ms": 0,
                 "usage": {
                   "input_cache_creation": 0,
                   "input_cache_read": 0,
@@ -449,9 +455,11 @@
               "step": {
                 "ended_at": "2000-01-01T00:00:00.000Z",
                 "finish_reason": "end_turn",
+                "first_token_ms": 0,
                 "index": 1,
                 "outcome": "completed",
                 "started_at": "2000-01-01T00:00:00.000Z",
+                "stream_ms": 0,
                 "usage": {
                   "input_cache_creation": 0,
                   "input_cache_read": 0,
@@ -479,9 +487,11 @@
                   {
                     "ended_at": "2000-01-01T00:00:00.000Z",
                     "finish_reason": "end_turn",
+                    "first_token_ms": 0,
                     "index": 1,
                     "outcome": "completed",
                     "started_at": "2000-01-01T00:00:00.000Z",
+                    "stream_ms": 0,
                     "usage": {
                       "input_cache_creation": 0,
                       "input_cache_read": 0,
@@ -569,9 +579,11 @@
               {
                 "ended_at": "2000-01-01T00:00:00.000Z",
                 "finish_reason": "end_turn",
+                "first_token_ms": 0,
                 "index": 1,
                 "outcome": "completed",
                 "started_at": "2000-01-01T00:00:00.000Z",
+                "stream_ms": 0,
                 "usage": {
                   "input_cache_creation": 0,
                   "input_cache_read": 0,

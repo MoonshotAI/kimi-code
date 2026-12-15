@@ -129,7 +129,22 @@ describe('conversation over KAP', () => {
     expect(frames.some((frame) => frame.type === 'item.started' && itemOf(frame)?.item_id === answer?.item_id)).toBe(true);
     expect(frames.some((frame) => frame.type === 'item.delta' && frame['item_id'] === answer?.item_id && frame['field'] === 'text')).toBe(true);
     expect(frames.filter((frame) => frame.type === 'turn.updated').map((frame) => (frame['step'] as { readonly index?: number } | undefined)?.index)).toEqual([1]);
+    const liveStep = frames.find((frame) => frame.type === 'turn.updated')?.['step'] as Record<string, unknown>;
+    expect(liveStep).toMatchObject({
+      first_token_ms: expect.any(Number),
+      stream_ms: expect.any(Number),
+    });
+    expect(liveStep['first_token_ms']).toBeGreaterThanOrEqual(0);
+    expect(liveStep['stream_ms']).toBeGreaterThanOrEqual(0);
+    expect(turnOf(turnEnd)?.['steps']).toEqual([liveStep]);
+    expect(steps).toEqual([liveStep]);
     expect(socket.turns(session.id)).toEqual(turns);
+
+    const replaySocket = await kap.connect();
+    await replaySocket.subscribe(session.id);
+    const replayTurns = (snapshotOf(replaySocket, session.id)?.['turns'] ?? []) as ReadonlyArray<Record<string, unknown>>;
+    expect(replayTurns[0]?.['steps']).toEqual([liveStep]);
+    await replaySocket.close();
 
     const running = await socket.waitFor((frame) => isMainAgentFrame(frame, session.id) && frame['status'] === 'running');
     const idle = await socket.waitFor((frame) => isMainAgentFrame(frame, session.id) && frame['status'] === 'idle', {

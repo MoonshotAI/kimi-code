@@ -3256,6 +3256,10 @@
           "finish_reason": {
             "type": "string"
           },
+          "first_token_ms": {
+            "minimum": 0,
+            "type": "number"
+          },
           "index": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -3271,6 +3275,10 @@
           },
           "started_at": {
             "type": "string"
+          },
+          "stream_ms": {
+            "minimum": 0,
+            "type": "number"
           },
           "usage": {
             "$ref": "#/components/schemas/TurnsTurnUsage"
