@@ -1,0 +1,100 @@
+name: Queue recovery verification
+
+on:
+  pull_request:
+    paths:
+      - tests/e2e/**
+      - tests/scenarios/queue-recovery.test.ts
+      - .github/workflows/verify-queue-recovery.yml
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: queue-recovery-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Queue recovery (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-cli
+          path: apps/kimi-code
+          run-id: 49556831160
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-desktop
+          path: apps/desktop
+          run-id: 49556831160
+          github-token: ${{ github.token }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - if: runner.os == 'Windows'
+        uses: actions/cache@v5
+        with:
+          path: apps/desktop/resources-stage/windows-bash-cache
+          key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
+      - if: runner.os == 'Windows'
+        run: pnpm --filter kimi-code-app run prepare:windows-bash
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
+      - name: Verify the queue and compaction on reconnect
+        env:
+          TESTKIT_CLI_BUILD: dist
+        run: pnpm --filter @moonshot-ai/scenarios exec vitest run queue-recovery.test.ts loop-quiescence.test.ts session-isolation.test.ts
+      - name: Exercise the changed and adjacent journeys
+        shell: bash
+        env:
+          TESTKIT_CLI_BUILD: dist
+          E2E_COMMIT: ${{ github.event.pull_request.head.sha }}
+          E2E_DESKTOP_SOFTWARE_RENDERING: ${{ runner.os == 'Linux' && '1' || '' }}
+          E2E_EXPECT_WINDOWS_BASH: ${{ runner.os == 'Windows' && 'fallback' || '' }}
+          E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+        run: |
+          projects=(--project=tui --project=web --project=desktop --project=acp)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            projects+=(--project=tui-dom --project=tui-regular --project=tui-kitty --project=acp-bare)
+          fi
+          command=(pnpm --filter @moonshot-ai/e2e exec playwright test --workers=1 "${projects[@]}" pinned-conversation-stays-separate queued-message-can-steer editor-resume-keeps-the-configured queued-messages-run-in-order queued-message-is-steered pinned-session-stays-pinned-on-another-web-port editor-resumes-a-session-after-the-agent-restarts subagents-use-the-model-picked-for-them two-tabs-take-turns-queueing-messages)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" "${command[@]}"
+          else
+            "${command[@]}"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: queue-results-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/e2e-results.json
+            ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: error
+          retention-days: 7
