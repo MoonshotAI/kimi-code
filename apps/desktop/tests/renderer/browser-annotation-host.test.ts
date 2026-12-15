@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ref } from 'vue';
 import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import type { BrowserReferenceComposerTarget } from '@moonshot-ai/app-components';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
@@ -32,12 +33,77 @@ beforeEach(() => {
   dialogs.handlers = null;
   vi.stubGlobal('document', { activeElement: null, documentElement: {} });
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
-  vi.stubGlobal('window', { localStorage: { length: 0 }, matchMedia: () => ({ matches: false }), kimiDesktop: { browserCollectAnnotationAssets: vi.fn(async () => {}), browserPickAnnotation: vi.fn(), browserCancelAnnotationPick: vi.fn(), browserReadAnnotationAsset: vi.fn(), browserCompleteAnnotationCapture: vi.fn(async () => {}), browserShowAnnotation: vi.fn(), browserHideAnnotation: vi.fn() } });
+  vi.stubGlobal('window', { localStorage: { length: 0 }, matchMedia: () => ({ matches: false }), requestAnimationFrame: (cb: () => void) => { cb(); return 1; }, kimiDesktop: { browserCollectAnnotationAssets: vi.fn(async () => {}), browserPickAnnotation: vi.fn(), browserCancelAnnotationPick: vi.fn(), browserReadAnnotationAsset: vi.fn(), browserCompleteAnnotationCapture: vi.fn(async () => {}), browserShowAnnotation: vi.fn(), browserHideAnnotation: vi.fn() } });
 });
 
 function host(notify = vi.fn()) {
   return createBrowserAnnotationHost({ context: () => 'session-a', revealBrowser: () => false, t: (key) => key, notify })!;
 }
+
+describe('browser annotation pill editing and locating', () => {
+  it('opens pill edits anchored to the pill and saves comments without requiring a live browser page', async () => {
+    const bridge = picker();
+    const editorHost = host();
+    const anchor = { x: 80, y: 660, width: 140, height: 24 };
+    const withScreenshot = { ...capture, screenshot: { attachmentId: 'shot', crop: { x: 0, y: 0, width: 800, height: 600 }, pixelWidth: 800, pixelHeight: 600 } };
+    const reactiveCapture = ref<BrowserCapture[]>([withScreenshot]).value[0]!;
+    const editing = editorHost.edit(reference, reactiveCapture, undefined, false, undefined, anchor);
+    const shown = dialogs.show.mock.lastCall?.[0];
+    expect(() => structuredClone(shown)).not.toThrow();
+    expect(structuredClone(shown)).toEqual(shown);
+    expect(shown).toEqual(expect.objectContaining({
+      title: withScreenshot.label,
+      annotation: expect.objectContaining({ capture: withScreenshot }),
+      placementSource: 'anchor',
+      anchor,
+      input: expect.objectContaining({ value: 'Original comment' }),
+      checkbox: expect.objectContaining({ checked: true }),
+    }));
+    (dialogs.handlers as unknown as { onConfirm(value?: string, checked?: boolean): void }).onConfirm('Updated comment', false);
+    await expect(editing).resolves.toEqual({ comment: 'Updated comment', locate: false, includeScreenshot: false });
+    expect(bridge.browserShowAnnotation).not.toHaveBeenCalled();
+    editorHost.dispose();
+  });
+
+  it('opens newly picked annotations anchored to the page element', async () => {
+    const bridge = picker();
+    const anchor = { x: 700, y: 200, width: 100, height: 30 };
+    bridge.browserPickAnnotation.mockResolvedValue({ capture, anchor });
+    const editorHost = host();
+    editorHost.registerTarget(target('origin').value);
+    const picking = editorHost.beginPick('page');
+    await vi.waitFor(() => expect(dialogs.handlers).not.toBeNull());
+    expect(dialogs.show).toHaveBeenCalledWith(expect.objectContaining({ placementSource: 'page', anchor }));
+    dialogs.handlers!.onConfirm('New comment');
+    await picking;
+    editorHost.dispose();
+  });
+
+  it('reveals the tab and retries locating when the page is initially hidden', async () => {
+    const bridge = picker();
+    const revealBrowser = vi.fn((id: string) => id === 'page');
+    bridge.browserShowAnnotation
+      .mockResolvedValueOnce({ located: false, browserId: 'page' })
+      .mockResolvedValueOnce({ located: true, browserId: 'page' });
+    const editorHost = createBrowserAnnotationHost({ context: () => 'session-a', revealBrowser, t: (key) => key, notify: vi.fn() })!;
+    await expect(editorHost.locate(capture)).resolves.toBe(true);
+    expect(revealBrowser).toHaveBeenCalledExactlyOnceWith('page');
+    expect(bridge.browserShowAnnotation).toHaveBeenCalledTimes(2);
+    editorHost.dispose();
+  });
+
+  it('degrades to false when the tab is closed or locating fails', async () => {
+    const bridge = picker();
+    const revealBrowser = vi.fn(() => false);
+    const editorHost = createBrowserAnnotationHost({ context: () => 'session-a', revealBrowser, t: (key) => key, notify: vi.fn() })!;
+    bridge.browserShowAnnotation.mockResolvedValueOnce({ located: false });
+    await expect(editorHost.locate(capture)).resolves.toBe(false);
+    expect(revealBrowser).not.toHaveBeenCalled();
+    bridge.browserShowAnnotation.mockRejectedValueOnce(new Error('tab destroyed'));
+    await expect(editorHost.locate(capture)).resolves.toBe(false);
+    editorHost.dispose();
+  });
+});
 
 describe('browser annotation screenshot recovery controls', () => {
   it('shows the screenshot failure and retries without discarding the edited comment', async () => {

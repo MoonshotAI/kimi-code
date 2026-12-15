@@ -23,6 +23,7 @@ import {
   type BrowserOverlayDialogAction,
   type BrowserOverlayFormAction,
   type BrowserOverlayDialogClosed,
+  type BrowserOverlayDialogConfig,
   type BrowserOverlayDialogRequest,
   type BrowserOverlayMenuConfig,
   type BrowserOverlayMenuRequest,
@@ -170,15 +171,22 @@ function destroyEntry(entry: BrowserOverlayEntry | null = overlayEntry, reason: 
   if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
 }
 
+function isBrowserViewportAnnotation(
+  config: BrowserOverlayConfig,
+): config is BrowserOverlayDialogConfig & { annotation: NonNullable<BrowserOverlayDialogConfig['annotation']> } {
+  return config.kind === 'dialog' && config.annotation !== undefined && config.placementSource !== 'anchor';
+}
+
 function flushConfig(entry: BrowserOverlayEntry): void {
   const current = entry.current;
   if (!entry.ready || current === null || entry.view.webContents.isDestroyed()) return;
   entry.zoom = current.kind === 'menu' ? entry.host.webContents.getZoomFactor() : 1;
   entry.view.webContents.setZoomFactor(entry.zoom);
   if (current.kind === 'dialog') {
-    if (current.annotation) current.boundary = browserAnnotationViewBounds(browserCaptureBindingId(current.annotation.capture));
+    const browserConfined = isBrowserViewportAnnotation(current);
+    if (browserConfined) current.boundary = browserAnnotationViewBounds(browserCaptureBindingId(current.annotation.capture));
     const size = hostContentSize(entry.host, current.viewport);
-    if (current.annotation && current.anchor !== undefined) entry.view.setBounds(current.boundary ?? { x: 0, y: 0, width: size[0], height: size[1] });
+    if (browserConfined && current.anchor !== undefined) entry.view.setBounds(current.boundary ?? { x: 0, y: 0, width: size[0], height: size[1] });
     else if (!entry.visible || !current.annotation) entry.view.setBounds(current.anchor === undefined && current.boundary ? current.boundary : { x: 0, y: 0, width: current.anchor === undefined ? size[0] : Math.min(PROVISIONAL_HEIGHT, size[0]), height: current.anchor === undefined ? size[1] : Math.min(PROVISIONAL_HEIGHT, size[1]) });
 
 
@@ -502,7 +510,8 @@ export function showBrowserOverlayRendered(
   const current = entry.current;
   if (current === null) return;
   if (entry.view.webContents !== contents || current.requestId !== rendered.requestId) return;
-  if (current.kind === 'dialog' && current.annotation && current.anchor !== undefined) {
+  const browserConfined = isBrowserViewportAnnotation(current);
+  if (browserConfined && current.anchor !== undefined) {
     if (entry.visible) return;
     entry.host.contentView.removeChildView(entry.view);
     entry.host.contentView.addChildView(entry.view);
@@ -574,7 +583,7 @@ export function showBrowserOverlayRendered(
     contentWidth: boundary?.width ?? contentWidth / entry.zoom,
     contentHeight: boundary?.height ?? contentHeight / entry.zoom,
     config: current.kind === 'dialog' ? { anchor: { ...current.anchor!, x: current.anchor!.x - (boundary?.x ?? 0), y: current.anchor!.y - (boundary?.y ?? 0) }, placement: 'bottom-start' } : current,
-    allowFlip: current.kind !== 'dialog' || !current.annotation,
+    allowFlip: !browserConfined,
     cardWidth: rendered.width,
     cardHeight: rendered.height,
   });
@@ -706,7 +715,7 @@ export function destroyBrowserOverlay(): void {
 export function refreshBrowserAnnotationOverlay(): void {
   const entry = liveEntry();
   const current = entry?.current;
-  if (!entry || current?.kind !== 'dialog' || !current.annotation) return;
+  if (!entry || !current || !isBrowserViewportAnnotation(current)) return;
   const boundary = browserAnnotationViewBounds(browserCaptureBindingId(current.annotation.capture));
   if (JSON.stringify(boundary) !== JSON.stringify(current.boundary)) flushConfig(entry);
 }
