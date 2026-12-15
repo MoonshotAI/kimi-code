@@ -106,6 +106,8 @@
         "K104",
         "L01",
         "L03",
+        "L04",
+        "L05",
         "L06"
       ],
       "dimensions": [
@@ -119,6 +121,7 @@
           "dimension": "restart",
           "scenarios": [
             "files/file-tool-cards-survive-restart.spec.ts",
+            "files/search-results-lead-to-the-same-file-after-restart.spec.ts",
             "changes/turn-change-cards-follow-restart-and-undo.spec.ts",
             "shell/command-card-survives-restart.spec.ts"
           ]
