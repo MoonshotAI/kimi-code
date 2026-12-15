@@ -97,12 +97,19 @@ export function turnHasOutput(turn: ChatTurn): boolean {
   );
 }
 
-export function continuationChains(groups: Iterable<ChatTurn[]>): ChatTurn[][][] {
+export function continuationChains(
+  groups: Iterable<ChatTurn[]>,
+  followsSteer?: (group: readonly ChatTurn[]) => boolean,
+): ChatTurn[][][] {
   const chains: ChatTurn[][][] = [];
   for (const group of groups) {
     const previous = chains.at(-1);
-    if (previous?.at(-1)?.at(-1)?.daemonTurnContinuation === 'turn') previous.push(group);
-    else chains.push([group]);
+    const previousTail = previous?.at(-1);
+    if (previous !== undefined && previousTail !== undefined && (previousTail.at(-1)?.daemonTurnContinuation === 'turn' || followsSteer?.(previousTail) === true)) {
+      previous.push(group);
+    } else {
+      chains.push([group]);
+    }
   }
   return chains;
 }
@@ -111,13 +118,18 @@ export function latestSettledDaemonTurnIds(
   chains: readonly (readonly ChatTurn[][])[],
   isSettled: (group: readonly ChatTurn[]) => boolean,
   limit: number,
+  isChainSettled?: (chain: readonly ChatTurn[][]) => boolean,
 ): number[] {
   const ids: number[] = [];
   let settledChains = 0;
   for (let i = chains.length - 1; i >= 0 && settledChains < limit; i -= 1) {
     const chain = chains[i]!;
     const tail = chain.at(-1);
-    if (tail === undefined || tail.at(-1)?.daemonTurnContinuation === 'turn' || !isSettled(tail)) continue;
+    if (tail === undefined) continue;
+    const settled = isChainSettled
+      ? isChainSettled(chain)
+      : tail.at(-1)?.daemonTurnContinuation !== 'turn' && isSettled(tail);
+    if (!settled) continue;
     const chainIds = chain.flatMap((group) => {
       const turnId = group[0]?.daemonTurnId;
       return turnId === undefined ? [] : [turnId];

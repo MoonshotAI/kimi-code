@@ -291,19 +291,43 @@ function groupSettled(group: readonly ChatTurn[]): boolean {
   return lastAssistantGroup.value !== group;
 }
 
-const assistantTurnChains = computed(() => continuationChains(assistantTurnGroups.value.values()));
+function steerHandoffTarget(index: number): 'none' | 'pending' | 'assistant' {
+  let sawSteer = false;
+  for (let i = index + 1; i < props.turns.length; i += 1) {
+    const candidate = props.turns[i]!;
+    if (candidate.role === 'assistant') return sawSteer ? 'assistant' : 'none';
+    if (candidate.role !== 'user' || candidate.steered !== true) return 'none';
+    sawSteer = true;
+  }
+  return sawSteer ? 'pending' : 'none';
+}
+
+function followsSteerHandoff(group: readonly ChatTurn[]): boolean {
+  const last = group.at(-1);
+  if (last === undefined) return false;
+  const index = props.turns.indexOf(last);
+  return index >= 0 && steerHandoffTarget(index) !== 'none';
+}
+
+const assistantTurnChains = computed(() => continuationChains(assistantTurnGroups.value.values(), followsSteerHandoff));
+
+function isOpenContinuation(group: readonly ChatTurn[]): boolean {
+  if (group.at(-1)?.daemonTurnContinuation !== 'turn') return false;
+  return props.working || lastAssistantGroup.value !== group;
+}
 
 function chainSettled(chain: readonly ChatTurn[][]): boolean {
   const tail = chain.at(-1);
-  if (tail === undefined || tail.at(-1)?.daemonTurnContinuation === 'turn') return false;
+  if (tail === undefined || isOpenContinuation(tail)) return false;
+  if (props.working && followsSteerHandoff(tail)) return false;
   return groupSettled(tail);
 }
 
 function forkEntryAvailable(turn: ChatTurn): boolean {
   if (!props.forkEnabled || props.readOnly || props.inspector || turn.daemonTurnId === undefined || turn.forkTurnIndex === undefined) return false;
-  if (turn.daemonTurnContinuation === 'turn') return false;
   const group = assistantTurnGroups.value.get(`d${turn.daemonTurnId}`);
-  return group?.at(-1)?.id === turn.id && groupSettled(group);
+  if (group === undefined || isOpenContinuation(group)) return false;
+  return group.at(-1)?.id === turn.id && groupSettled(group);
 }
 
 function forkAssistantRun(turn: ChatTurn): void {
@@ -388,7 +412,7 @@ const ratingStandalone = computed(() => {
 });
 const TURN_FILE_STATS_LIMIT = 3;
 const fetchedFileStats = useTurnFileStats(
-  () => latestSettledDaemonTurnIds(assistantTurnChains.value, groupSettled, TURN_FILE_STATS_LIMIT),
+  () => latestSettledDaemonTurnIds(assistantTurnChains.value, groupSettled, TURN_FILE_STATS_LIMIT, chainSettled),
   () => !props.inspector,
   fetchTurnFileChanges,
 );
@@ -1264,6 +1288,15 @@ function isAssistantRunEnd(index: number): boolean {
   return !next || next.role !== 'assistant';
 }
 
+function isMidChainAssistant(index: number): boolean {
+  const turn = props.turns[index];
+  if (turn?.role !== 'assistant') return false;
+  const group = turn.daemonTurnId === undefined ? [turn] : assistantTurnGroups.value.get(`d${turn.daemonTurnId}`) ?? [turn];
+  if (isOpenContinuation(group)) return true;
+  const target = steerHandoffTarget(index);
+  return target === 'assistant' || (target === 'pending' && props.working);
+}
+
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 function copyAssistantRun(index: number): void {
   const turn = props.turns[index];
@@ -1803,7 +1836,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
         <BrowserSources
-          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn'"
+          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && !isMidChainAssistant(ti)"
           :turns="stableAssistantRun(ti)"
         />
         <!-- Per-turn file-change summary — suppressed in inspector mode: the
@@ -1819,7 +1852,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :cwd="props.cwd"
           :interactive="turnFilesInteractive"
         />
-        <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
+        <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && (!isMidChainAssistant(ti) || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
             <Tooltip :text="t('filePreview.copy')">
             <button

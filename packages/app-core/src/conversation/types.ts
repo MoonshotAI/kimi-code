@@ -109,6 +109,7 @@ export interface UserMessageItem extends ConversationItemBase {
   readonly type: 'user_message';
   readonly prompt_ids: readonly string[];
   readonly placement: 'opener' | 'steer';
+  readonly steered?: boolean;
   readonly origin: ConversationOrigin;
   readonly text: string;
   readonly attachments: readonly ConversationAttachment[];

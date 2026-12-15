@@ -211,6 +211,22 @@ describe('conversation fold', () => {
     expect(state.turns.map((turn) => turn.continuation)).toEqual(['turn', 'background', 'none', undefined]);
   });
 
+  it('marks a turn-opening steer prompt as steered while keeping its opener placement', () => {
+    const state = fold([
+      turnPrompt(0, 'p0'), userMessage('p0', 'first'), turnEnded(0, 'completed', { continuation: 'turn' }),
+      record('turn.prompt', { turnId: 1, promptId: 'p1', trigger: 'notify', origin: { kind: 'user' }, input: [] }),
+      userMessage('p1', 'steer follow-up'),
+      turnEnded(1, 'completed', { continuation: 'none' }),
+      record('turn.prompt', { turnId: 2, promptId: 'p2', trigger: 'normal', origin: { kind: 'user' }, input: [] }),
+      userMessage('p2', 'normal next'),
+      turnEnded(2, 'completed', { continuation: 'none' }),
+    ]);
+
+    expect(state.turns[1]?.items[0]).toMatchObject({ item_id: 'p1', placement: 'opener', steered: true, prompt_ids: ['p1'] });
+    expect(state.turns[0]?.items[0]).not.toHaveProperty('steered');
+    expect(state.turns[2]?.items[0]).not.toHaveProperty('steered');
+  });
+
   it('appends the parts of a step without rescanning the items already in its turn', () => {
     const state = fold([turnPrompt(0, 'p1'), userMessage('p1', 'hello'), stepBegin(0, 1, 's1')]);
     const turn = state.turns[0]!;

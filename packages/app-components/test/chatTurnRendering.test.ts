@@ -146,6 +146,16 @@ describe('continuationChains', () => {
       ['a3', 'a4'],
     ]);
   });
+
+  it('links assistant groups across a steer handoff even without continuation metadata', () => {
+    const a = [turn({ id: 'a1', role: 'assistant', daemonTurnId: 1 })];
+    const b = [turn({ id: 'a2', role: 'assistant', daemonTurnId: 2 })];
+    const c = [turn({ id: 'a3', role: 'assistant', daemonTurnId: 3 })];
+    expect(continuationChains([a, b, c], (group) => group[0]!.id === 'a1').map((chain) => chain.map((g) => g[0]!.id))).toEqual([
+      ['a1', 'a2'],
+      ['a3'],
+    ]);
+  });
 });
 
 describe('mergeChainFileChanges', () => {

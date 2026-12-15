@@ -88,6 +88,7 @@ interface PendingPrompt {
   readonly turnNumber?: number;
   readonly promptId?: string;
   readonly originKind?: string;
+  readonly steered?: boolean;
 }
 
 interface UndoAnchor {
@@ -193,6 +194,7 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
         turnNumber,
         promptId,
         originKind: stringField((record['origin'] as { kind?: unknown } | undefined)?.kind),
+        steered: record['trigger'] === 'notify',
       };
       return;
     }
@@ -480,12 +482,13 @@ function applyMessage(state: ConversationState, message: ContextMessage | undefi
   }
   const owned = state.pendingPrompt !== undefined;
   const promptId = message.id ?? state.pendingPrompt?.promptId;
+  const steeredOpener = state.pendingPrompt?.steered === true;
   const turn = owned ? startTurn(state, time) : addTurn(state, time);
   if (isUndoAnchorOrigin(message.origin)) state.anchors.push({ turnId: turn.turn_id, itemCount: 0, stepCount: 0, contextCount: 0 });
   if (notification) {
     turn.items.push(...notificationItems(turn, message, time));
   } else {
-    turn.items.push(userMessage(promptId ?? nextItemId(turn), 'opener', promptId, message, time));
+    turn.items.push(userMessage(promptId ?? nextItemId(turn), 'opener', promptId, message, time, steeredOpener));
     recordUserMessageContext(state, turn, message, time);
   }
   if (!owned) endTurn(state, turn, COMPLETED, time);
@@ -539,11 +542,12 @@ function userMessage(
   promptId: string | undefined,
   message: ContextMessage,
   time: number,
+  steered = false,
 ): UserMessageItem {
   const origin = message.origin;
   const hidden = origin?.kind === 'retry' || (origin?.kind === 'system_trigger' && origin.name !== 'subagent');
   const content = hidden ? [] : stripBundledSkillBlocks(message).filter((part) => !isUserPromptSubmitHookPart(part));
-  return userMessageItem(id, placement, promptId, origin, content, time);
+  return userMessageItem(id, placement, promptId, origin, content, time, steered);
 }
 
 function notificationItems(turn: ConversationTurn, message: ContextMessage, time: number): NotificationItem[] {
