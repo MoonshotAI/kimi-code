@@ -1,11 +1,13 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { modelFixtures, verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { afterEach, beforeEach, expect, test as base } from 'vitest';
 
+import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
@@ -38,8 +40,8 @@ beforeEach(() => {
   homeDir = mkdtempSync(join(tmpdir(), 'blobref-resume-'));
 });
 
-afterEach(() => {
-  rmSync(homeDir, { recursive: true, force: true });
+afterEach(async () => {
+  await removeDirectory(homeDir);
 });
 
 const resumeTest = base.extend<TestkitAgentFixtures>({
@@ -52,6 +54,7 @@ const resumeTest = base.extend<TestkitAgentFixtures>({
       verifyModelOnce(model);
     } finally {
       await agent.dispose();
+      await drainAppendLogRetirements();
     }
   },
 });
