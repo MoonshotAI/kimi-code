@@ -1,4 +1,5 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createConnection } from 'node:net';
@@ -10,7 +11,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import Fastify from 'fastify';
-import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME, KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/kimi-code-oauth';
+import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME, KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/kimi-code-account';
 import { IConfigService, IOAuthService, hostIdSchema, hostsSectionSchema } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
@@ -21,7 +22,7 @@ import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
 import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
-import { JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
+import { HOST_BRIDGE_REMOTE_ADDRESS, JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
 import { startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import {
@@ -38,6 +39,48 @@ import {
   startUnixRpcServer,
 } from '../src/transport/stdioRpc';
 
+const fakeSshChildren = vi.hoisted(() => new Map<string, { child: ChildProcess; closed: Promise<void> }[]>());
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...original,
+    spawn: (command: string, ...args: [args?: string[], options?: SpawnOptions] | [options?: SpawnOptions]) => {
+      const children = fakeSshChildren.get(command);
+      if (!children) return Reflect.apply(original.spawn, undefined, [command, ...args]);
+      const [argsOrOptions, options] = args;
+      const child = Array.isArray(argsOrOptions)
+        ? original.spawn(process.execPath, [command, ...argsOrOptions], options ?? {})
+        : original.spawn(process.execPath, [command], argsOrOptions ?? {});
+      const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
+      children.push({ child, closed });
+      return child;
+    },
+  };
+});
+
+vi.mock('node:timers/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:timers/promises')>()),
+  setTimeout: (ms: number, value?: unknown, options?: { signal?: AbortSignal; ref?: boolean }) =>
+    new Promise((resolve, reject) => {
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve(value);
+      }, ms);
+      if (options?.ref === false) timer.unref?.();
+      signal?.addEventListener('abort', abort, { once: true });
+    }),
+}));
+
 function thrown(run: () => unknown): HostConnectError {
   try {
     run();
@@ -53,12 +96,18 @@ async function withFakeSsh(
   run: (ssh: string, dir: string) => Promise<void>,
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'kimi-fake-ssh-'));
+  const ssh = join(dir, 'fake-ssh.mjs');
+  const children: { child: ChildProcess; closed: Promise<void> }[] = [];
+  fakeSshChildren.set(ssh, children);
   try {
-    const ssh = join(dir, 'ssh');
     writeFileSync(ssh, typeof script === 'function' ? script(dir) : script);
-    chmodSync(ssh, 0o755);
     await run(ssh, dir);
   } finally {
+    for (const { child } of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    }
+    await Promise.all(children.map(({ closed }) => closed));
+    fakeSshChildren.delete(ssh);
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -94,6 +143,23 @@ describe('host proxy path', () => {
     ).toEqual({
       host: '127.0.0.1',
       'x-kimi-client-id': 'client',
+      'x-kimi-caller-client-kind': undefined,
+    });
+  });
+
+  it('replaces a spoofed caller client kind with the proxy host client kind', () => {
+    expect(
+      upstreamHeaders(
+        {
+          'x-kimi-caller-client-kind': 'acp',
+          'x-kimi-access-channel': 'rc',
+        },
+        'desktop',
+      ),
+    ).toEqual({
+      host: '127.0.0.1',
+      'x-kimi-access-channel': 'rc',
+      'x-kimi-caller-client-kind': 'desktop',
     });
   });
 });
@@ -172,8 +238,13 @@ describe('ssh bootstrap', () => {
     expect(checkBootstrapOutput(`__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"2.0.0"}\n`)).toBe(true);
   });
 
-  it.skipIf(process.platform === 'win32')('reports an older kimi without the probe as outdated with its version', () =>
-    withFakeSsh("#!/bin/sh\necho 'motd line'\necho '0.40.0'\necho \"error: unknown option '--probe'\" >&2\nexit 1\n", async (ssh) => {
+  it('reports an older kimi without the probe as outdated with its version', () =>
+    withFakeSsh(`
+console.log('motd line');
+console.log('0.40.0');
+console.error("error: unknown option '--probe'");
+process.exitCode = 1;
+`, async (ssh) => {
       const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
       const error = await bridge.probe().catch((error: unknown) => error);
       expect(error).toBeInstanceOf(HostConnectError);
@@ -199,9 +270,54 @@ describe('ssh bootstrap', () => {
     expect(classifySshFailure(stderr, code)).toBe(failure);
   });
 
-  it.skipIf(process.platform === 'win32')('kills a bootstrap ssh when disposed before it finishes', () =>
+  it('shows stdout when the SSH server merges stderr into stdout and exits 0 without a marker', () =>
+    withFakeSsh(`
+console.log('bash: /home/user/.kimi-code/bin/kimi: No such file or directory');
+`, async (ssh) => {
+      const probeBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      const probeError = await probeBridge.probe().catch((error: unknown) => error);
+      expect(probeError).toBeInstanceOf(HostConnectError);
+      expect((probeError as HostConnectError).message).toBe('bash: /home/user/.kimi-code/bin/kimi: No such file or directory');
+
+      const connectBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      try {
+        const connectError = await connectBridge.connect().catch((error: unknown) => error);
+        expect(connectError).toBeInstanceOf(HostConnectError);
+        expect((connectError as HostConnectError).message).toBe('bash: /home/user/.kimi-code/bin/kimi: No such file or directory');
+      } finally {
+        connectBridge.dispose();
+      }
+    }),
+  );
+
+  it('bounds stdout diagnostics and keeps the exit-code fallback when both streams are empty', () =>
+    withFakeSsh(`
+if (process.argv.some((arg) => arg.includes('--probe'))) process.stdout.write('x'.repeat(5000) + 'tail error line\\n');
+`, async (ssh) => {
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      const probeError = await bridge.probe().catch((error: unknown) => error);
+      expect(probeError).toBeInstanceOf(HostConnectError);
+      expect((probeError as HostConnectError).message).toHaveLength(2048);
+      expect((probeError as HostConnectError).message.endsWith('tail error line')).toBe(true);
+
+      const connectBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      try {
+        const connectError = await connectBridge.connect().catch((error: unknown) => error);
+        expect(connectError).toBeInstanceOf(HostConnectError);
+        expect((connectError as HostConnectError).message).toBe('ssh exited with code 0');
+      } finally {
+        connectBridge.dispose();
+      }
+    }),
+  );
+
+  it('kills a bootstrap ssh when disposed before it finishes', () =>
     withFakeSsh(
-      (dir) => `#!/bin/sh\necho $$ > '${join(dir, 'pid')}'\nexec sleep 30\n`,
+      (dir) => `
+import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(join(dir, 'pid'))}, String(process.pid));
+setInterval(() => {}, 2 ** 30);
+`,
       async (ssh, dir) => {
         const pidfile = join(dir, 'pid');
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
@@ -213,17 +329,23 @@ describe('ssh bootstrap', () => {
         });
         bridge.dispose();
         await expect(pending).rejects.toBeInstanceOf(HostConnectError);
+        await Promise.all(fakeSshChildren.get(ssh)!.map(({ closed }) => closed));
         expect(() => process.kill(pid, 0)).toThrow();
       },
     ),
   );
 
-  it.skipIf(process.platform === 'win32')('continues after an unmatched frame in the same stdout chunk as the marker', () =>
+  it('continues after an unmatched frame in the same stdout chunk as the marker', () =>
     withFakeSsh(
-      `#!/bin/sh
-printf '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}\\n{"type":"http.res","id":"early","status":200,"headers":{},"body":"e30="}\\n'
-read line
-printf '{"type":"http.res","id":"1","status":200,"headers":{},"body":"e30="}\\n'
+      `
+import { createInterface } from 'node:readline';
+process.stdout.write(${JSON.stringify(`__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}\n{"type":"http.res","id":"early","status":200,"headers":{},"body":"e30="}\n`)});
+for await (const line of createInterface({ input: process.stdin })) {
+  const frame = JSON.parse(line);
+  console.log(JSON.stringify({ type: 'http.res', id: frame.id, status: 200, headers: {}, body: 'e30=' }));
+  break;
+}
+process.stdin.destroy();
 `,
       async (ssh) => {
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
@@ -238,9 +360,9 @@ printf '{"type":"http.res","id":"1","status":200,"headers":{},"body":"e30="}\\n'
     ),
   );
 
-  it.skipIf(process.platform === 'win32')('preserves UTF-8 bytes when the handshake splits a character', () =>
+  it('preserves UTF-8 bytes when the handshake splits a character', () =>
     withFakeSsh(
-      `#!/usr/bin/env node
+      `
 const output = Buffer.from(${JSON.stringify(`__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION, api_level: HOST_API_LEVEL, version: '版本1.2.3' })}\n`)});
 const split = output.indexOf(Buffer.from('版本')) + 1;
 process.stdout.write(output.subarray(0, split));
@@ -272,23 +394,24 @@ process.stdin.resume();
     ),
   );
 
-  it.skipIf(process.platform === 'win32')('multiplexes HTTP and WebSocket frames over ssh stdio and re-establishes after a clean idle exit', () =>
+  it('multiplexes HTTP and WebSocket frames over ssh stdio and re-establishes after a clean idle exit', () =>
     withFakeSsh(
-      (dir) => `#!/bin/sh
-echo x >> '${join(dir, 'count')}'
-echo '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}'
-while IFS= read -r line; do
-  case "$line" in
-    *'"type":"http.req"'*)
-      body=$(printf '{"ok":true}' | base64 | tr -d '\\n')
-      echo "{\\"type\\":\\"http.res\\",\\"id\\":\\"1\\",\\"status\\":200,\\"headers\\":{\\"content-type\\":\\"application/json\\"},\\"body\\":\\"$body\\"}"
-      ;;
-    *'"type":"ws.open"'*)
-      echo '{"type":"ws.msg","id":"2","data":"hello"}'
-      exit 0
-      ;;
-  esac
-done
+      (dir) => `
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+appendFileSync(${JSON.stringify(join(dir, 'count'))}, 'x\\n');
+console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
+for await (const line of createInterface({ input: process.stdin })) {
+  const frame = JSON.parse(line);
+  if (frame.type === 'http.req') {
+    const body = Buffer.from(JSON.stringify({ ok: true })).toString('base64');
+    console.log(JSON.stringify({ type: 'http.res', id: frame.id, status: 200, headers: { 'content-type': 'application/json' }, body }));
+  } else if (frame.type === 'ws.open') {
+    console.log(JSON.stringify({ type: 'ws.msg', id: frame.id, data: 'hello' }));
+    break;
+  }
+}
+process.stdin.destroy();
 `,
       async (ssh, dir) => {
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
@@ -325,47 +448,71 @@ done
     ),
   );
 
-  it.skipIf(process.platform === 'win32')('keeps retrying with backoff after an abnormal exit until the host is reachable again', () =>
+  it('keeps retrying with backoff after an abnormal exit until the host is reachable again', () =>
     withFakeSsh(
-      (dir) => `#!/bin/sh
-echo x >> '${join(dir, 'count')}'
-attempt=$(wc -l < '${join(dir, 'count')}' | tr -d ' ')
-if [ "$attempt" = 2 ]; then
-  echo 'ssh: connect to host dev port 22: Connection refused' >&2
-  exit 255
-fi
-echo '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}'
-if [ "$attempt" = 1 ]; then exit 1; fi
-while IFS= read -r line; do :; done
+      (dir) => `
+import { appendFileSync, readFileSync } from 'node:fs';
+const count = ${JSON.stringify(join(dir, 'count'))};
+appendFileSync(count, 'x\\n');
+const attempt = readFileSync(count, 'utf8').trim().split('\\n').length;
+if (attempt === 2) {
+  console.error('ssh: connect to host dev port 22: Connection refused');
+  process.exitCode = 255;
+} else {
+  console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
+  if (attempt === 1) process.exitCode = 1;
+  else process.stdin.resume();
+}
 `,
       async (ssh, dir) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const attempts = () => readFileSync(join(dir, 'count'), 'utf8').trim().split('\n');
         try {
           await bridge.connect();
           await vi.waitFor(
             () => {
-              expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(3);
+              expect(attempts()).toHaveLength(1);
+              expect(bridge.session).toBeUndefined();
+            },
+            { timeout: 10_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(2);
+              expect(bridge.failure).toBe('connection_refused');
+            },
+            { timeout: 10_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(2_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(3);
               expect(bridge.session).toBeDefined();
               expect(bridge.status).toBe('ready');
             },
-            { timeout: 10_000, interval: 50 },
+            { timeout: 10_000, interval: 10 },
           );
         } finally {
           bridge.dispose();
+          vi.useRealTimers();
         }
       },
     ),
   15_000);
 
-  it.skipIf(process.platform === 'win32')('keeps retrying in the background after an initial or explicit connect fails', () =>
+  it('keeps retrying in the background after an initial or explicit connect fails', () =>
     withFakeSsh(
-      (dir) => `#!/bin/sh
-if [ -e '${join(dir, 'down')}' ]; then
-  echo 'ssh: connect to host dev port 22: Connection refused' >&2
-  exit 255
-fi
-echo '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}'
-while IFS= read -r line; do :; done
+      (dir) => `
+import { existsSync } from 'node:fs';
+if (existsSync(${JSON.stringify(join(dir, 'down'))})) {
+  console.error('ssh: connect to host dev port 22: Connection refused');
+  process.exitCode = 255;
+} else {
+  console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
+  process.stdin.resume();
+}
 `,
       async (ssh, dir) => {
         const down = join(dir, 'down');
@@ -379,48 +526,244 @@ while IFS= read -r line; do :; done
             if (bridge.failure === 'connection_refused') refused = bridge.error;
           },
         });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
           bridge.start();
           await vi.waitFor(
             () => {
-              expect(states).toContainEqual({ status: 'connecting', failure: 'connection_refused', error: refused });
+              expect(states).toContainEqual({ status: 'disconnected', failure: 'connection_refused', error: refused });
             },
-            { timeout: 3_000, interval: 20 },
+            { timeout: 3_000, interval: 10 },
           );
           await expect(bridge.connect()).rejects.toBeInstanceOf(HostConnectError);
           rmSync(down);
+          await vi.advanceTimersByTimeAsync(1_000);
           await vi.waitFor(
             () => {
+              expect(states).toContainEqual({ status: 'connecting', failure: 'connection_refused', error: refused });
               expect(bridge.status).toBe('ready');
               expect(bridge.session).toBeDefined();
             },
-            { timeout: 5_000, interval: 50 },
+            { timeout: 5_000, interval: 10 },
           );
         } finally {
           bridge.dispose();
+          vi.useRealTimers();
         }
       },
     ),
   10_000);
 
-  it.skipIf(process.platform === 'win32')('does not retry a first connection that failed authentication', () =>
+  it('keeps retrying after a transient DNS lookup failure on startup or during reconnect', () =>
     withFakeSsh(
-      (dir) => `#!/bin/sh\necho x >> '${join(dir, 'count')}'\necho 'dev: Permission denied (publickey).' >&2\nexit 255\n`,
+      (dir) => `
+import { appendFileSync, readFileSync } from 'node:fs';
+const count = ${JSON.stringify(join(dir, 'count'))};
+appendFileSync(count, 'x\\n');
+const attempt = readFileSync(count, 'utf8').trim().split('\\n').length;
+if (attempt === 1 || attempt === 3) {
+  console.error('ssh: Could not resolve hostname dev: nodename nor servname provided, or not known');
+  process.exitCode = 255;
+} else {
+  console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
+  if (attempt === 2) process.exitCode = 1;
+  else process.stdin.resume();
+}
+`,
       async (ssh, dir) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const states: string[] = [];
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, onChange: () => states.push(bridge.status) });
+        const attempts = () => readFileSync(join(dir, 'count'), 'utf8').trim().split('\n');
+        try {
+          bridge.start();
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(1);
+              expect(bridge.failure).toBe('host_not_found');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(2);
+              expect(states).toContain('ready');
+              expect(bridge.session).toBeUndefined();
+              expect(bridge.status).toBe('connecting');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(3);
+              expect(bridge.failure).toBe('host_not_found');
+              expect(bridge.status).toBe('disconnected');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(2_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(4);
+              expect(bridge.session).toBeDefined();
+              expect(bridge.status).toBe('ready');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+        } finally {
+          bridge.dispose();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  20_000);
+
+  it('does not retry a first connection that failed authentication', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(join(dir, 'count'))}, 'x\\n');
+console.error('dev: Permission denied (publickey).');
+process.exitCode = 255;
+`,
+      async (ssh, dir) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
         try {
           bridge.start();
           await vi.waitFor(() => {
             expect(bridge.failure).toBe('authentication_failed');
-          });
-          await sleep(1_500);
+          }, { interval: 10 });
+          expect(vi.getTimerCount()).toBe(0);
+          await vi.advanceTimersByTimeAsync(10_000);
           expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
+        } finally {
+          bridge.dispose();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  10_000);
+
+  it('probes active sessions on recover, replaces stalled ones, and leaves idle-exited ones dormant', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+appendFileSync(${JSON.stringify(join(dir, 'count'))}, 'x\\n');
+console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
+for await (const line of createInterface({ input: process.stdin })) {
+  const frame = JSON.parse(line);
+  if (frame.path === '/idle-exit') break;
+  if (frame.type === 'http.req') {
+    if (existsSync(${JSON.stringify(join(dir, 'stall'))})) {
+      writeFileSync(${JSON.stringify(join(dir, 'stalled'))}, frame.path);
+      continue;
+    }
+    const body = Buffer.from(JSON.stringify({ ok: true })).toString('base64');
+    console.log(JSON.stringify({ type: 'http.res', id: frame.id, status: 200, headers: {}, body }));
+  }
+}
+process.stdin.destroy();
+`,
+      async (ssh, dir) => {
+        const stall = join(dir, 'stall');
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          const initial = await bridge.connect();
+          bridge.recover();
+          await vi.waitFor(async () => {
+            const res = await initial.request({ method: 'GET', path: '/api/v1/healthz', headers: {} });
+            expect(res.status).toBe(200);
+          });
+          expect(bridge.session).toBe(initial);
+          expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
+
+          writeFileSync(stall, '');
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          try {
+            bridge.recover();
+            await vi.waitFor(() => expect(readFileSync(join(dir, 'stalled'), 'utf8')).toBe('/api/v1/healthz'));
+            rmSync(stall);
+            await vi.advanceTimersByTimeAsync(3_000);
+          } finally {
+            vi.useRealTimers();
+          }
+
+          await vi.waitFor(() => {
+            expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(2);
+            expect(bridge.session).toBeDefined();
+            expect(bridge.session).not.toBe(initial);
+            expect(bridge.status).toBe('ready');
+          });
+
+          await bridge.session!.request({ method: 'GET', path: '/idle-exit', headers: {} }).catch(() => {});
+          await vi.waitFor(() => {
+            expect(bridge.session).toBeUndefined();
+            expect(bridge.status).toBe('ready');
+          });
+          bridge.recover();
+          expect(bridge.status).toBe('ready');
+          expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(2);
         } finally {
           bridge.dispose();
         }
       },
     ),
-  10_000);
+  15_000);
+
+  it('wakes recoverable disconnected bridges on recover while skipping non-recoverable failures', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync, readFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(join(dir, 'count'))}, 'x\\n');
+const mode = readFileSync(${JSON.stringify(join(dir, 'mode'))}, 'utf8');
+if (mode === 'auth') {
+  console.error('dev: Permission denied (publickey).');
+  process.exitCode = 255;
+} else if (mode === 'hostkey') {
+  console.error('Host key verification failed.');
+  process.exitCode = 255;
+} else {
+  console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
+  process.stdin.resume();
+}
+`,
+      async (ssh, dir) => {
+        const mode = join(dir, 'mode');
+        writeFileSync(mode, 'auth');
+        const authBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          authBridge.start();
+          await vi.waitFor(() => expect(authBridge.failure).toBe('authentication_failed'));
+          writeFileSync(mode, 'ok');
+          authBridge.recover();
+          await vi.waitFor(() => {
+            expect(authBridge.status).toBe('ready');
+            expect(authBridge.session).toBeDefined();
+          });
+        } finally {
+          authBridge.dispose();
+        }
+
+        writeFileSync(mode, 'hostkey');
+        const keyBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          keyBridge.start();
+          await vi.waitFor(() => expect(keyBridge.failure).toBe('host_key_changed'));
+          const before = readFileSync(join(dir, 'count'), 'utf8').trim().split('\n').length;
+          writeFileSync(mode, 'ok');
+          keyBridge.recover();
+          expect(keyBridge.status).toBe('disconnected');
+          expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(before);
+        } finally {
+          keyBridge.dispose();
+        }
+      },
+    ),
+  15_000);
 });
 
 describe('host auto-connect', () => {
@@ -476,6 +819,32 @@ describe('host auto-connect', () => {
       manager.close();
     }
   });
+
+  it('recovers enabled hosts once activated and ignores recover calls while inactive', async () => {
+    const recovered: string[] = [];
+    const start = vi.spyOn(SshKapBridge.prototype, 'start').mockImplementation(() => {});
+    const recover = vi.spyOn(SshKapBridge.prototype, 'recover').mockImplementation(function (this: SshKapBridge) {
+      recovered.push((this as unknown as { entry: { host: string } }).entry.host);
+    });
+    const section: Record<string, { host: string; enabled?: boolean }> = {
+      dev: { host: 'dev-box' },
+      off: { host: 'off-box', enabled: false },
+    };
+    const { manager } = managerWith(section);
+    try {
+      manager.recover();
+      expect(recovered).toEqual([]);
+
+      manager.activate();
+      await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+      manager.recover();
+      expect(recovered).toEqual(['dev-box']);
+    } finally {
+      recover.mockRestore();
+      start.mockRestore();
+      manager.close();
+    }
+  });
 });
 
 describe('host HTTP session', () => {
@@ -493,18 +862,61 @@ describe('host HTTP session', () => {
     await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
   });
 
+  it('rejects concurrent in-flight requests without uncaught EPIPE when ssh exits mid-write', () =>
+    withFakeSsh(
+      `
+console.log('__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION, api_level: HOST_API_LEVEL, version: '1.2.3' })}');
+process.stdin.once('data', () => process.exit(1));
+`,
+      async (ssh) => {
+        const bridge = new SshKapBridge({ host: '192.0.2.1' }, { sshProgram: ssh });
+        try {
+          const session = await bridge.connect();
+          const body = Buffer.alloc(256 * 1024, 'x');
+          await Promise.all(
+            Array.from({ length: 4 }, () =>
+              expect(session.request({ method: 'POST', path: '/upload', headers: {}, body }))
+                .rejects.toMatchObject({ name: 'HostRequestError', failure: 'unavailable' }),
+            ),
+          );
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('closes cleanly when an in-flight write fails after the session closes', async () => {
+    let settleWrite!: (error?: Error | null) => void;
+    const stream = new Duplex({
+      read() {},
+      write(_chunk, _encoding, callback) {
+        settleWrite = callback;
+      },
+    });
+    const session = new StdioHostSession(stream);
+    const pending = session.request({ method: 'GET', path: '/held', headers: {} });
+    const closed = once(stream, 'close');
+    session.close();
+    await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
+    settleWrite(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    await closed;
+    expect(stream.listenerCount('error')).toBe(0);
+  });
+
   it('cancels a timed out request and ignores its late response', () =>
     withFakeSsh(
-      (dir) => `#!/bin/sh
-echo '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}'
-while IFS= read -r line; do
-  case "$line" in
-    *'"type":"http.cancel"'*)
-      echo "$line" > '${join(dir, 'cancel')}'
-      echo '{"type":"http.res","id":"1","status":200,"headers":{}}'
-      ;;
-  esac
-done
+      (dir) => `
+import { writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
+for await (const line of createInterface({ input: process.stdin })) {
+  const frame = JSON.parse(line);
+  if (frame.type === 'http.cancel') {
+    writeFileSync(${JSON.stringify(join(dir, 'cancel'))}, line + '\\n');
+    console.log(JSON.stringify({ type: 'http.res', id: frame.id, status: 200, headers: {} }));
+  }
+}
 `,
       async (ssh, dir) => {
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
@@ -573,6 +985,58 @@ describe('host WebSocket backpressure', () => {
     }
   });
 
+  it('filters hidden remote session and workspace events for a desktop caller while keeping subscribed deletions', async () => {
+    const app = Fastify();
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const address = app.server.address();
+    if (address === null || typeof address === 'string') throw new Error('missing test server address');
+    let push!: (data: string) => void;
+    const sent: string[] = [];
+    const session = {
+      request: async () => { throw new Error('unexpected HTTP request'); },
+      openWebSocket: (_path: string, handlers: { onMessage(data: string): void }) => {
+        push = handlers.onMessage;
+        return { send: (data: string) => { sent.push(data); }, close() {} };
+      },
+    };
+    app.server.on('upgrade', (req, upgradeSocket, head) => {
+      void proxyHostWebSocket(
+        { session: () => session } as never,
+        { hostId: 'dev', path: '/api/v1/ws' },
+        req,
+        upgradeSocket,
+        head,
+        'desktop',
+      );
+    });
+    const ws = new WebSocketClient(`ws://127.0.0.1:${address.port}/api/v1/hosts/dev/proxy/api/v1/ws`);
+    const frames: Record<string, unknown>[] = [];
+    ws.on('message', (raw) => {
+      const text = Array.isArray(raw) ? Buffer.concat(raw).toString('utf8') : Buffer.from(raw as Buffer).toString('utf8');
+      frames.push(JSON.parse(text) as Record<string, unknown>);
+    });
+    try {
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'subscribe', request_id: 'r1', session_id: 's-hidden' }));
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+
+      push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-hidden', visibility: ['cli'] } }));
+      push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-web', visibility: ['desktop', 'cli'] } }));
+      push(JSON.stringify({ type: 'workspace', change: 'created', workspace: { id: 'wd_1', visibility: ['cli'] } }));
+      push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-other-hidden', visibility: ['cli'] } }));
+      push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-hidden', visibility: ['cli'] } }));
+
+      await vi.waitFor(() => expect(frames).toHaveLength(2));
+      expect(frames).toEqual([
+        { type: 'session', change: 'created', session: { id: 's-web', visibility: ['desktop', 'cli'] } },
+        { type: 'session', change: 'deleted', session: { id: 's-hidden', visibility: ['cli'] } },
+      ]);
+    } finally {
+      ws.terminate();
+      await app.close();
+    }
+  });
+
   it('buffers a maximum-size body frame and closes the RPC stream once its send buffer exceeds the limit', async () => {
     const stream = new Duplex({ read() {}, write() {} });
     const onClose = vi.fn();
@@ -583,6 +1047,45 @@ describe('host WebSocket backpressure', () => {
     for (let frame = 0; frame < 3; frame += 1) rpc.write({ type: 'http.res', body });
     expect(stream.destroyed).toBe(true);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ name: 'RpcBackpressureError' })));
+  });
+});
+
+describe('jsonl rpc stream', () => {
+  it('reports a transport error through onClose without an unhandled readline error', async () => {
+    const stream = new PassThrough();
+    const onClose = vi.fn();
+    new JsonlRpcStream(stream, () => {}, () => {}, onClose);
+    const closed = new Promise<void>((resolve) => {
+      stream.once('close', resolve);
+    });
+    const failure = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+    stream.destroy(failure);
+    await closed;
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledWith(failure);
+    expect(stream.listenerCount('error')).toBe(0);
+  });
+
+  it('guards against late in-flight write errors after dispose until the stream closes', async () => {
+    let settleWrite!: (error?: Error | null) => void;
+    const stream = new Duplex({
+      read() {},
+      write(_chunk, _encoding, callback) {
+        settleWrite = callback;
+      },
+    });
+    const onClose = vi.fn();
+    const rpc = new JsonlRpcStream(stream, () => {}, () => {}, onClose);
+    rpc.write({ type: 'http.req' });
+    rpc.dispose();
+    expect(stream.listenerCount('error')).toBeGreaterThan(0);
+    const closed = new Promise<void>((resolve) => {
+      stream.once('close', resolve);
+    });
+    settleWrite(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    await closed;
+    expect(onClose).not.toHaveBeenCalled();
+    expect(stream.listenerCount('error')).toBe(0);
   });
 });
 
@@ -631,23 +1134,31 @@ describe('host management routes', () => {
 });
 
 describe('host aggregation after idle exit', () => {
-  it.skipIf(process.platform === 'win32').each([false, true])(
+  it.each([false, true])(
     'uses one on-demand SSH connection for concurrent listings (slow startup: %s)',
     (slow) => withFakeSsh(
-      (dir) => `#!/usr/bin/env node
-const { appendFileSync, existsSync } = require('node:fs');
-const { createInterface } = require('node:readline');
+      (dir) => `
+import { appendFileSync, existsSync, watch } from 'node:fs';
+import { createInterface } from 'node:readline';
 const count = ${JSON.stringify(join(dir, 'count'))};
 const waking = existsSync(count);
 appendFileSync(count, 'x');
 async function serve() {
-  while (waking && existsSync(${JSON.stringify(join(dir, 'hold'))})) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  if (waking) {
+    await new Promise((resolve) => {
+      const watcher = watch(${JSON.stringify(dir)}, check);
+      function check() {
+        if (existsSync(${JSON.stringify(join(dir, 'hold'))})) return;
+        watcher.close();
+        resolve();
+      }
+      check();
+    });
   }
   console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
   for await (const line of createInterface({ input: process.stdin })) {
     const frame = JSON.parse(line);
-    if (!waking) process.exit(0);
+    if (!waking) break;
     const items = frame.path === '/api/v1/workspaces' ? [{
       id: 'wm_00000000-0000-4000-8000-000000000001', kind: 'managed', root: '/srv/example',
       name: 'example', additional_dirs: [], created_at: '2026-01-01T00:00:00.000Z',
@@ -656,6 +1167,7 @@ async function serve() {
     const body = Buffer.from(JSON.stringify({ code: 0, data: { items, total: items.length, has_more: false } })).toString('base64');
     console.log(JSON.stringify({ type: 'http.res', id: frame.id, status: 200, headers: {}, body }));
   }
+  process.stdin.destroy();
 }
 void serve();
 `,
@@ -681,7 +1193,19 @@ void serve();
           await vi.waitFor(() => expect(bridge.session).toBeUndefined());
           const listWorkspaces = () => get('/api/v1/workspaces?hosts=include');
           const listSessions = () => get('/api/v1/sessions?hosts=include');
-          const first = await Promise.all([listWorkspaces(), listSessions()]);
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          const resume = vi.spyOn(bridge, 'resumeIfIdle');
+          const pendingFirst = Promise.all([listWorkspaces(), listSessions()]);
+          await vi.waitFor(
+            () => {
+              expect(resume).toHaveBeenCalledTimes(2);
+              expect(readFileSync(join(dir, 'count'), 'utf8')).toBe('xx');
+            },
+            { timeout: 5_000, interval: 10 },
+          );
+          resume.mockRestore();
+          if (slow) await vi.advanceTimersByTimeAsync(2_000);
+          const first = await pendingFirst;
           const connected = bridge.session !== undefined;
           if (slow) rmSync(hold);
           const recovered = slow
@@ -699,6 +1223,7 @@ void serve();
           expect(recovered).toMatchObject(available);
           expect(readFileSync(join(dir, 'count'), 'utf8')).toBe('xx');
         } finally {
+          vi.useRealTimers();
           list.mockRestore();
           bridge.dispose();
           await server.close();
@@ -1086,7 +1611,9 @@ describe('stdio rpc transport', () => {
     await app.ready();
 
     const wssV1 = new WebSocketServer({ noServer: true });
-    wssV1.on('connection', (ws) => {
+    const remoteAddresses: (string | undefined)[] = [];
+    wssV1.on('connection', (ws, req) => {
+      remoteAddresses.push(req.socket.remoteAddress);
       ws.on('message', (data) => {
         ws.send(`ack:${Buffer.isBuffer(data) ? data.toString('utf8') : ''}`);
       });
@@ -1114,6 +1641,7 @@ describe('stdio rpc transport', () => {
       client.send({ type: 'ws.open', id: 'ws-1', path: '/api/v1/ws' });
       client.send({ type: 'ws.msg', id: 'ws-1', data: 'hi' });
       expect(await client.next()).toEqual({ type: 'ws.msg', id: 'ws-1', data: 'ack:hi' });
+      expect(remoteAddresses).toEqual([HOST_BRIDGE_REMOTE_ADDRESS]);
     } finally {
       client.socket.destroy();
       await rpcServer.close();

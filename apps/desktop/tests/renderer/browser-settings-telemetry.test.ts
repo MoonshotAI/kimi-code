@@ -63,7 +63,6 @@ afterEach(() => {
   host.remove();
   document.body.innerHTML = '';
   vi.clearAllMocks();
-  vi.unstubAllGlobals();
 });
 
 async function settle(): Promise<void> {

@@ -113,7 +113,7 @@ describe('kimi web', () => {
     expect(longs).toContain('--allow-remote-shutdown');
     expect(longs).toContain('--dangerous-bypass-auth');
     expect(longs).toContain('--log-level');
-    expect(longs).toContain('--debug-endpoints');
+    expect(longs).not.toContain('--debug-endpoints');
     expect(longs).toContain('--web-title');
     const remoteControl = web!.options.find((option) => option.long === '--remote-control');
     expect(remoteControl?.short).toBe('--rc');
@@ -326,7 +326,6 @@ describe('ready banner reflects the bind class', () => {
 
 describe('`kimi web` opens the browser', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
     resetCapabilitiesCache();
   });
 
@@ -368,6 +367,26 @@ describe('`kimi web` opens the browser', () => {
     );
 
     expect(openUrl).toHaveBeenCalledWith('http://127.0.0.1:58627');
+  });
+
+  it('opens the page locked into debug mode when KIMI_CODE_DEBUG=1 is set, keeping the token in the fragment', async () => {
+    vi.stubEnv('KIMI_CODE_DEBUG', '1');
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { stdout, stderr } = makeIo();
+    const withToken = vi.fn();
+    const withoutToken = vi.fn();
+
+    await handleWebCommand(
+      { port: '58627', open: true },
+      { startServerForeground: makeRunner().runner, resolveToken: () => 'tok-xyz', openUrl: withToken, stdout, stderr },
+    );
+    await handleWebCommand(
+      { port: '58627', open: true },
+      { startServerForeground: makeRunner().runner, resolveToken: () => undefined, openUrl: withoutToken, stdout, stderr },
+    );
+
+    expect(withToken).toHaveBeenCalledWith('http://127.0.0.1:58627/?kimi_debug=1#token=tok-xyz');
+    expect(withoutToken).toHaveBeenCalledWith('http://127.0.0.1:58627/?kimi_debug=1');
   });
 
   it('opens localhost rather than the wildcard bind address', async () => {
@@ -549,10 +568,6 @@ describe('`kimi web` opens the browser', () => {
 });
 
 describe('kimi rc', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it('registers `rc` with the `remote` alias and the web server options, without a --remote-control flag', () => {
     const program = makeProgram();
     const rc = program.commands.find((c) => c.name() === 'rc');
@@ -604,7 +619,6 @@ describe('`kimi web` option threading', () => {
         insecureNoTls: true,
         allowedHost: ['.example.com'],
         dangerousBypassAuth: true,
-        debugEndpoints: true,
         allowRemoteShutdown: true,
         open: false,
       },
@@ -615,7 +629,6 @@ describe('`kimi web` option threading', () => {
       host: '0.0.0.0',
       port: 59000,
       logLevel: 'silent',
-      debugEndpoints: true,
       insecureNoTls: true,
       allowRemoteShutdown: true,
       dangerousBypassAuth: true,
@@ -1266,21 +1279,14 @@ describe('`kimi server ensure-daemon`', () => {
 
 describe('`kimi web rotate-token`', () => {
   let dir: string;
-  let prevHome: string | undefined;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'kimi-rotate-'));
-    prevHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
     vi.resetModules();
   });
 
   afterEach(() => {
-    if (prevHome === undefined) {
-      delete process.env['KIMI_CODE_HOME'];
-    } else {
-      process.env['KIMI_CODE_HOME'] = prevHome;
-    }
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -1426,7 +1432,6 @@ describe('kimi web --json', () => {
     for (const [opts, pattern] of [
       [{ json: true, remoteControl: true }, /--json cannot be combined with --remote-control/],
       [{ json: true, dangerousBypassAuth: true }, /--json cannot be combined with --dangerous-bypass-auth/],
-      [{ json: true, debugEndpoints: true }, /--json cannot be combined with --debug-endpoints/],
       [{ json: true, allowRemoteShutdown: true }, /--json cannot be combined with --allow-remote-shutdown/],
     ] as const) {
       await expect(

@@ -312,7 +312,6 @@ describe('renderer error telemetry', () => {
 
   afterEach(() => {
     dispose();
-    vi.unstubAllGlobals();
   });
 
   function windowError(message: string, error: Error | null = null): void {

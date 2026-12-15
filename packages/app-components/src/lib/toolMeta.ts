@@ -9,25 +9,25 @@ import {
   type ToolArgField,
   type ToolChipInput,
 } from '@moonshot-ai/app-core/lib';
-import { t } from '@moonshot-ai/app-client/client';
+import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { iconSvg, type IconName } from '@moonshot-ai/app-ui/icons';
 
 export { normalizeToolName };
 export type { ToolArgField, ToolChipInput };
 
-export function toolLabel(name: string, arg?: string): string {
+export function toolLabel(t: Translator, name: string, arg?: string): string {
   return toolLabelBase(t, name, arg);
 }
 
-export function toolSummary(name: string, arg: string, full = false): string {
+export function toolSummary(t: Translator, name: string, arg: string, full = false): string {
   return toolSummaryBase(t, name, arg, full);
 }
 
-export function computerUseArgFields(name: string, arg: string): ToolArgField[] {
+export function computerUseArgFields(t: Translator, name: string, arg: string): ToolArgField[] {
   return computerUseArgFieldsBase(t, name, arg);
 }
 
-export function toolChip(tool: ToolChipInput): string {
+export function toolChip(t: Translator, tool: ToolChipInput): string {
   return toolChipBase(t, tool);
 }
 

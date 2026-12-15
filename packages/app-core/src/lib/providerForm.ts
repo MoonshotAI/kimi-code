@@ -1,5 +1,5 @@
 
-import type { AddProviderInput, AddProviderModelInput, AppCatalogModel, AppProvider, UpdateProviderInput } from '../api/types';
+import type { AddProviderInput, AddProviderModelInput, AppCatalogModel, AppProvider, ProviderModelProtocol, UpdateProviderInput } from '../api/types';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../api/types';
 
 export const PROVIDER_TYPES = [
@@ -18,10 +18,15 @@ export interface ModelRow {
   capabilities: string[];
   supportEfforts: string[];
   adaptiveThinking?: boolean;
+  protocol?: ProviderModelProtocol;
+  maxOutputSize?: number;
 }
+
+const MODEL_PROTOCOLS: readonly ProviderModelProtocol[] = ['anthropic', 'openai', 'openai_responses'];
 
 export interface ProviderFormState {
   id: string;
+  displayName?: string;
   type: string;
   apiKey: string;
   baseUrl: string;
@@ -48,11 +53,18 @@ export function providerModelRows(
     if (raw === null || typeof raw !== 'object') continue;
     const record = raw as Record<string, unknown>;
     if (record['provider'] !== provider.id) continue;
+    const protocol = MODEL_PROTOCOLS.find((candidate) => candidate === record['protocol']);
+    const overrides = record['overrides'];
+    const overriddenName =
+      overrides !== null && typeof overrides === 'object'
+        ? (overrides as Record<string, unknown>)['displayName']
+        : undefined;
+    const displayName = typeof overriddenName === 'string' ? overriddenName : record['displayName'];
     rows.push({
       model: typeof record['model'] === 'string' ? record['model'] : '',
       maxContextSize:
         typeof record['maxContextSize'] === 'number' ? String(record['maxContextSize']) : '',
-      displayName: typeof record['displayName'] === 'string' ? record['displayName'] : '',
+      displayName: typeof displayName === 'string' ? displayName : '',
       capabilities: Array.isArray(record['capabilities'])
         ? record['capabilities'].filter((c): c is string => typeof c === 'string')
         : [],
@@ -62,12 +74,15 @@ export function providerModelRows(
       ...(typeof record['adaptiveThinking'] === 'boolean'
         ? { adaptiveThinking: record['adaptiveThinking'] }
         : {}),
+      ...(protocol !== undefined ? { protocol } : {}),
+      ...(typeof record['maxOutputSize'] === 'number' ? { maxOutputSize: record['maxOutputSize'] } : {}),
     });
   }
   return rows;
 }
 
 export type ProviderFormError =
+  | 'nameRequired'
   | 'idRequired'
   | 'idInvalid'
   | 'apiKeyRequired'
@@ -77,6 +92,33 @@ export type ProviderFormError =
   | 'contextSizeInvalid';
 
 export const PROVIDER_ID_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}\-_ ]*$/u;
+
+const FALLBACK_PROVIDER_ID = 'provider';
+
+export function providerIdFromName(name: string, takenIds: ReadonlySet<string>): string {
+  if (name.trim() === '') return '';
+  const cleaned = name
+    .replace(/[^\p{L}\p{N}\-_ ]+/gu, ' ')
+    .replace(/^[-_ ]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const base = PROVIDER_ID_PATTERN.test(cleaned) ? cleaned : FALLBACK_PROVIDER_ID;
+  if (!takenIds.has(base)) return base;
+  let suffix = 2;
+  while (takenIds.has(`${base}-${suffix}`)) suffix += 1;
+  return `${base}-${suffix}`;
+}
+
+export function importedProviderDisplayName(
+  name: string,
+  id: string,
+  opts: { existing: boolean; nameEdited: boolean },
+): string | undefined {
+  if (opts.existing && !opts.nameEdited) return undefined;
+  const trimmed = name.trim();
+  if (trimmed !== id) return trimmed;
+  return opts.existing ? '' : undefined;
+}
 
 export function adaptBaseUrlForType(baseUrl: string, type: string): string {
   return type === 'anthropic' ? baseUrl.replace(/\/v1\/?$/, '') : baseUrl;
@@ -95,11 +137,14 @@ export function catalogModelToRow(model: AppCatalogModel): ModelRow {
 
 export function validateProviderForm(
   state: ProviderFormState,
-  opts: { requireApiKey?: boolean; requireBaseUrl?: boolean } = {},
+  opts: { requireApiKey?: boolean; requireBaseUrl?: boolean; editing?: boolean } = {},
 ): ProviderFormError | null {
-  const id = state.id.trim();
-  if (id === '') return 'idRequired';
-  if (!PROVIDER_ID_PATTERN.test(id)) return 'idInvalid';
+  if ((state.displayName ?? '').trim() === '') return 'nameRequired';
+  if (opts.editing !== true) {
+    const id = state.id.trim();
+    if (id === '') return 'idRequired';
+    if (!PROVIDER_ID_PATTERN.test(id)) return 'idInvalid';
+  }
   if (opts.requireApiKey === true && state.apiKey.trim() === '') return 'apiKeyRequired';
   if (opts.requireBaseUrl === true && state.baseUrl.trim() === '') return 'baseUrlRequired';
   if (state.models.length === 0) return 'modelRequired';
@@ -121,16 +166,21 @@ function buildModels(rows: ModelRow[]): AddProviderModelInput[] {
       ...(row.capabilities.length > 0 ? { capabilities: [...row.capabilities] } : {}),
       ...(row.supportEfforts.length > 0 ? { supportEfforts: [...row.supportEfforts] } : {}),
       ...(row.adaptiveThinking !== undefined ? { adaptiveThinking: row.adaptiveThinking } : {}),
+      ...(row.protocol !== undefined ? { protocol: row.protocol } : {}),
+      ...(row.maxOutputSize !== undefined ? { maxOutputSize: row.maxOutputSize } : {}),
       ...(displayName === '' ? {} : { displayName }),
     };
   });
 }
 
 export function buildAddProviderInput(state: ProviderFormState): AddProviderInput {
+  const id = state.id.trim();
+  const displayName = (state.displayName ?? '').trim();
   const apiKey = state.apiKey.trim();
   const baseUrl = state.baseUrl.trim();
   return {
-    id: state.id.trim(),
+    id,
+    ...(displayName === '' || displayName === id ? {} : { displayName }),
     type: state.type,
     models: buildModels(state.models),
     ...(apiKey === '' ? {} : { apiKey }),
@@ -144,7 +194,7 @@ export function buildUpdateProviderInput(
   opts?: { includeBlankApiKey?: boolean; existingDefaultModel?: string },
 ): UpdateProviderInput {
   const models = buildModels(state.models);
-  const newId = state.id.trim();
+  const displayName = (state.displayName ?? '').trim();
   const apiKey = state.apiKey.trim();
   const baseUrl = state.baseUrl.trim();
   const configuredDefault = opts?.existingDefaultModel?.trim() ?? '';
@@ -153,7 +203,9 @@ export function buildUpdateProviderInput(
       ? configuredDefault.slice(configuredDefault.indexOf('/') + 1)
       : configuredDefault;
   return {
-    ...(existing !== undefined && newId !== '' && newId !== existing.id ? { newId } : {}),
+    ...(existing !== undefined && displayName !== ''
+      ? { displayName: displayName === existing.id ? '' : displayName }
+      : {}),
     type: state.type,
     models,
     ...(apiKey === '' && opts?.includeBlankApiKey !== true ? {} : { apiKey }),

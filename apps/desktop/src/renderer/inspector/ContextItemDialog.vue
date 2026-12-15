@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Dialog, EmptyState, Icon, IconButton, ScrollArea, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
-import { getKimiWebApi } from '@moonshot-ai/app-client/client';
+import { Badge, Button, Dialog, EmptyState, Icon, IconButton, Link, ScrollArea, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
+import { getClientApi } from '@moonshot-ai/app-client/client';
 import { copyTextToClipboard, formatTokens } from '@moonshot-ai/app-core/lib';
 import type { SessionContextItemDetail, SessionContextItemSummary } from '@moonshot-ai/app-core/api';
 import ContextPartView from './ContextPartView.vue';
@@ -37,7 +37,7 @@ async function loadDetail(): Promise<void> {
   loading.value = true;
   error.value = '';
   try {
-    const res = await getKimiWebApi().getSessionContextItem(sid, itemId);
+    const res = await getClientApi().getSessionContextItem(sid, itemId);
     if (seq !== fetchSeq) return;
     detail.value = res;
   } catch (err) {
@@ -175,16 +175,16 @@ function onKeydown(event: KeyboardEvent): void {
         <SegmentedControl v-model="mode" :options="modeOptions" size="xs" :aria-label="title" />
         <div class="message-actions">
           <span class="message-tokens">{{ t('inspector.tokens', { n: formatTokens(item.tokens) }) }}</span>
-          <Button size="xs" variant="text" :disabled="!detail" @click="copyCurrentView">
+          <Link class="cid-copy" :disabled="!detail" @click="copyCurrentView">
             <Icon :name="copyState === 'copied' ? 'check' : copyState === 'failed' ? 'close' : 'copy'" size="sm" />
             {{ copyLabel }}
-          </Button>
+          </Link>
         </div>
       </div>
       <div v-if="loading && !detail" class="message-loading"><Spinner size="sm" /></div>
       <div v-else-if="error && !detail" class="message-error" role="alert">
         <span>{{ error }}</span>
-        <Button size="sm" variant="ghost" @click="loadDetail()">{{ t('inspector.retry') }}</Button>
+        <Button variant="secondary" @click="loadDetail()">{{ t('inspector.retry') }}</Button>
       </div>
       <ScrollArea v-else-if="detail && mode === 'parsed'" class="message-body">
         <div v-if="toolDefinition" class="tool-view">

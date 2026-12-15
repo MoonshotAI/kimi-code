@@ -464,7 +464,8 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     switch (intent.kind) {
       case 'scroll':
         if (intent.source === 'touch') touching = touchActive = true;
-        if (animation || state.mode.kind === 'navigating') interrupt();
+        if (isUnexpectedScroll(scroller.scrollTop, expectedTop)) handleScroll();
+        else if (animation || state.mode.kind === 'navigating') interrupt();
         else if (intent.direction < 0 && state.mode.kind === 'follow' && maxTop() > 1) anchorHere();
         break;
       case 'press':

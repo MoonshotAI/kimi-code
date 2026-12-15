@@ -1,8 +1,9 @@
 export const MODEL_MENU_MIN_WIDTH = 240;
 export const MODEL_MENU_MAX_WIDTH = 360;
-export const MODEL_MENU_PROVIDER_MAX_WIDTH = 112;
+export const MODEL_MENU_FLYOUT_WIDTH = 200;
 export const MODEL_MENU_MAX_HEIGHT = 480;
-export const MODEL_MENU_ROW_HEIGHT = 32;
+export const MODEL_MENU_ROW_HEIGHT = 28;
+export const MODEL_MENU_TWO_LINE_ROW_HEIGHT = 46;
 export const SEARCH_MENU_MAX_ITEMS = 8;
 export const VIEWPORT_EDGE_GAP = 8;
 export const SUBMENU_GAP = 4;

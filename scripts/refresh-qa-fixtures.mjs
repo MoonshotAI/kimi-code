@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 const TESTS = {
   replay: 'tests/scenarios/replay.test.ts',
+  'request-cost': 'tests/scenarios/request-cost.test.ts',
   schema: 'packages/kap-server/test/apiSurface.test.ts',
 };
 

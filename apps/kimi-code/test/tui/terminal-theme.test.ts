@@ -15,7 +15,6 @@ import {
   TERMINAL_THEME_DARK,
   TERMINAL_THEME_LIGHT,
   createTerminalThemeInputState,
-  hasTerminalThemeReport,
   handleTerminalThemeInput,
   installTerminalThemeTracking,
 } from "#/tui/utils/terminal-theme";
@@ -29,13 +28,6 @@ describe("terminal theme tracking", () => {
     expect(parseOsc11Background(DARK_OSC11_REPORT)).toBe("#282C34");
     expect(parseOsc11Background(LIGHT_OSC11_REPORT)).toBe("#FAFBFC");
     expect(parseOsc11Background("not a color report")).toBeNull();
-  });
-
-  it("recognizes terminal theme reports as change notifications", () => {
-    expect(hasTerminalThemeReport(TERMINAL_THEME_DARK)).toBe(true);
-    expect(hasTerminalThemeReport(TERMINAL_THEME_LIGHT)).toBe(true);
-    expect(hasTerminalThemeReport(`x${TERMINAL_THEME_LIGHT}y`)).toBe(true);
-    expect(hasTerminalThemeReport("x")).toBe(false);
   });
 
   it("consumes theme reports by querying the terminal background", () => {

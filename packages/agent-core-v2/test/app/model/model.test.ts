@@ -2,16 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import { ConfigRegistry } from '#/app/config/configService';
 import { ErrorCodes, Error2 } from '#/errors';
-import { kimiModelEnvOverlay, ENV_MODEL_ALIAS_KEY } from '#/app/kosongConfig/envOverlay';
+import { kimiModelEnvOverlay, ENV_MODEL_ALIAS_KEY } from '#/features/providerCatalog/config/envOverlay';
 import {
   ENV_MODEL_PROVIDER_KEY,
   MODELS_SECTION,
   ModelsSectionSchema,
   modelsFromToml,
   modelsToToml,
-} from '#/app/kosongConfig/configSection';
-import { type ModelRecord } from '#/provider-catalog/model/model';
-import { effectiveModelConfig } from '#/provider-catalog/model/model-auth';
+} from '#/features/providerCatalog/config/configSection';
+import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
+import { effectiveModelConfig } from '#/features/providerCatalog/catalog/model/model-auth';
 
 describe('effectiveModelConfig', () => {
   it('clamps the input cap to the effective total window without mutating the source', () => {

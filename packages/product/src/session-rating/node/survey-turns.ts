@@ -116,13 +116,9 @@ export function mountSurveyTurnCounter(dispatcher: IEventDispatcher): MountedSur
     if (attachment.phase === 'disposed') registration.dispose();
     else attachment = { phase: 'attached', registration };
   };
-  let whenAttached: Promise<void>;
-  if (dispatcher.restorePhase === 'new') {
+  const whenAttached = Promise.resolve().then(() => {
     register(dispatcher.attach(participant));
-    whenAttached = Promise.resolve();
-  } else {
-    whenAttached = dispatcher.attachLate(participant).then(register);
-  }
+  });
   return {
     whenAttached,
     get count() {

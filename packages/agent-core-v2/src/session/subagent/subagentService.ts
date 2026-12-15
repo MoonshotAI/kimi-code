@@ -1,11 +1,8 @@
 import { Service } from '#/_base/di/service';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { Error2, ErrorCodes } from '#/errors';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  type IAgentScopeHandle,
-  ScopeActivation,
-  registerScopedService,
+  type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
 import { applyProfilePromptPrefix } from '#/app/agentProfileCatalog/promptPrefix';
@@ -22,7 +19,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type { Environment } from '#/environment/environment';
 import { IConfigService } from '#/app/config/config';
-import { type Model } from '#/provider-catalog/model/catalog';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { ILogService } from '#/_base/log/log';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -50,7 +47,7 @@ import {
   type SubagentSpawnPlan,
   type SubagentSpawnPlanInput,
 } from './spawn';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export class SessionSubagentService extends Service implements ISessionSubagentService {
   declare readonly _serviceBrand: undefined;
@@ -216,11 +213,3 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     return handle;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionSubagentService,
-  SessionSubagentService,
-  ScopeActivation.OnScopeCreated,
-  'subagent',
-);

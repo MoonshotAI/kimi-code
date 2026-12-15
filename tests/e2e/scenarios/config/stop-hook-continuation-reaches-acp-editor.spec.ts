@@ -30,7 +30,7 @@ scenario(
     await workspace.expectFile('stop-hook.log', 'stop\n');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(2);
-    expect(requests[1]?.userTextsSinceReply.join('\n')).toContain(REASON);
+    expect(requests, 'Stop hook 拦下后只让模型续跑一次').toHaveLength(2);
+    expect(requests[1]?.userTextsSinceReply.join('\n'), 'Stop hook 拦下的理由交给了模型').toContain(REASON);
   },
 );

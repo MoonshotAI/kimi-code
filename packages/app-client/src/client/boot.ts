@@ -1,7 +1,9 @@
+import { getClientApi } from './api';
 import { ref } from 'vue';
+import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
-import { isSessionAdminLocation, logError, logInfo, logWarn, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, traceKeyEvent } from './deps';
+import { logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import { traceKeyEvent } from '../lib/trace';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
@@ -10,14 +12,17 @@ import { effortSwitchStore } from '../stores/effortSwitch';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
-import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
+import { useFlatSessions } from '../composables/useFlatSessions';
+import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
+import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import type { UseModelProviderState } from './useModelProviderState';
 import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
 import { routeLocation } from './sessionRoute';
 import { resetObservationScopes } from './observationScope';
-import { loadPinnedSessions } from '@moonshot-ai/app-core/lib';
+import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '@moonshot-ai/app-core/lib';
 
 const FIRST_LOAD_AUTH_RETRY_MS = 2000;
 const BOOT_STEP_PENDING_LOG_MS = 10_000;
@@ -89,21 +94,37 @@ async function traceBootStep<T>(
 export interface WorkspaceBootDeps {
   connectEventsIfNeeded?: () => void;
   modelProvider: UseModelProviderState;
-  bindSessionRoute: () => void;
-  writeSessionUrl: (sessionId: string | undefined, mode: 'push' | 'replace') => void;
+  bindSessionRoute: () => Promise<void>;
+  leaveToDraft: () => void;
   unpinSessions: (ids: string[]) => void;
-  setActiveSessionId: (id: string | undefined) => void;
   sessionSelection: UseSessionSelection;
   resumeObservationReads?: () => void;
 }
 
 export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
+  const { pushOperationFailure } = useWarningActions();
+  const { loadWorkspaces } = useWorkspaceLoader();
+  const { fetchFlatSessionsFirstPage } = useFlatSessions();
+  const { mergedWorkspaces } = useWorkspaceViews();
   const initialized = ref(false);
   const bootStage = ref<BootStage>('auth');
   const bootRetries = ref(0);
 
   let controller: AbortController | undefined;
   let loadGeneration = 0;
+
+  function backfillPinnedSessions(options: ReadRequestOptions & { signal: AbortSignal }): void {
+    for (const id of loadPinnedSessions()) {
+      if (sessionsStore().sessions.some((s) => s.id === id)) continue;
+      void deps.sessionSelection.backfillPinnedSession(id, options).then((outcome) => {
+        if (!options.signal.aborted && outcome === 'stale') deps.unpinSessions([id]);
+      }).catch(() => {});
+    }
+  }
+
+  followUiPreferences([UI_PREFERENCE_KEYS.sidebarPinnedSessions], () => {
+    if (initialized.value && !rawState.loading) backfillPinnedSessions(sessionListStore().backgroundReadOptions());
+  });
 
   function cancel(): void {
     controller?.abort();
@@ -164,10 +185,11 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
       options.signal.throwIfAborted();
       bootRetries.value = 0;
-      const api = getKimiWebApi();
+      const api = getClientApi();
       deps.connectEventsIfNeeded?.();
       bootStage.value = 'server';
       void modelsStore().loadCatalogProviders();
+      void deps.modelProvider.loadProviders();
       void modelSwitchConfirmStore().refresh({ signal: run.signal });
       void effortSwitchStore().refresh({ signal: run.signal });
       await Promise.all([
@@ -190,7 +212,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         return firedGroups.firstPage;
       });
       options.signal = firedGroups.signal;
-      await workspacesStore().loadWorkspaces((step, request) => trace('sessions', `workspaces.${step}`, request));
+      await loadWorkspaces((step, request) => trace('sessions', `workspaces.${step}`, request));
       options.signal.throwIfAborted();
       const initialLoad = await trace('sessions', 'initial', (reportError) =>
         sessionListStore().loadInitialSessionsByWorkspace({ ...firedGroups, firstPage }, reportError));
@@ -217,8 +239,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         const outcome = await trace(bootStage.value, 'fetch', () => deps.sessionSelection.fetchSessionIntoList(missingActiveId, options));
         options.signal.throwIfAborted();
         if (outcome === 'not-found' && sessionsStore().activeSessionId === missingActiveId) {
-          deps.setActiveSessionId(undefined);
-          deps.writeSessionUrl(undefined, 'replace');
+          deps.leaveToDraft();
         }
       }
       const statusActiveId = sessionsStore().activeSessionId;
@@ -231,15 +252,14 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       const mostRecent = sessionsStore().sessions[0];
       const persisted = workspacesStore().storedActiveWorkspaceId;
       const persistedStillExists =
-        persisted !== null && workspacesStore().mergedWorkspaces.some((w) => w.id === persisted);
+        persisted !== null && mergedWorkspaces.value.some((w) => w.id === persisted);
       if (!persistedStillExists && mostRecent) {
         workspacesStore().selectWorkspace(workspacesStore().workspaceIdForSession(mostRecent));
       }
 
-      deps.bindSessionRoute();
-      const sessionAdminDeepLink =
-        typeof window !== 'undefined' && isSessionAdminLocation(routeLocation());
-      if (sessionAdminDeepLink) rawState.mainView = 'sessionAdmin';
+      await deps.bindSessionRoute();
+      const deepLinkMainView = typeof window !== 'undefined' ? mainViewFromLocation(routeLocation()) : 'chat';
+      rawState.mainView = deepLinkMainView;
       const urlSessionId =
         typeof window !== 'undefined' ? readSessionIdFromLocation(routeLocation()) : undefined;
       let allowMostRecent = true;
@@ -263,7 +283,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         await hydrateTarget(nextSession.id);
         if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
           await trace('session', 'select', () => deps.sessionSelection.selectSession(nextSession.id, {
-            urlMode: sessionAdminDeepLink ? 'none' : 'replace',
+            urlMode: deepLinkMainView !== 'chat' ? 'none' : 'replace',
             skipTrack: true,
           }));
           options.signal.throwIfAborted();
@@ -282,24 +302,19 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
             sessionListStore().hasArchiveTombstone(id)) return;
         });
       }
-      for (const id of loadPinnedSessions()) {
-        if (sessionsStore().sessions.some((s) => s.id === id)) continue;
-        void deps.sessionSelection.backfillPinnedSession(id, backgroundOptions).then((outcome) => {
-          if (!backgroundOptions.signal.aborted && outcome === 'stale') deps.unpinSessions([id]);
-        }).catch(() => {});
-      }
+      backfillPinnedSessions(backgroundOptions);
       if (refreshFlat) {
         rawState.flatSessionsSeeded = false;
         rawState.flatSessionsNextPageToken = null;
         rawState.flatSessionsHasMore = true;
         sessionViewsStore().setFlatSessionsFrontier(null);
-        void sessionListStore().fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
-          if (!backgroundOptions.signal.aborted) warningsStore().pushOperationFailure('ensureFlatSessions', err);
+        void fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
+          if (!backgroundOptions.signal.aborted) pushOperationFailure('ensureFlatSessions', err);
         });
       }
     } catch (err) {
       traceStatus = options.signal.aborted ? 'cancelled' : 'failed';
-      if (!options.signal.aborted) warningsStore().pushOperationFailure('load', err);
+      if (!options.signal.aborted) pushOperationFailure('load', err);
     } finally {
       if (controller === run && !options.signal.aborted) {
         rawState.loading = false;

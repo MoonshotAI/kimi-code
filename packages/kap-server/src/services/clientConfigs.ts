@@ -1,4 +1,4 @@
-import { KIMI_REGION_PROFILES, type KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_REGION_PROFILES, type KimiRegion } from '@moonshot-ai/kimi-code-account';
 import {
   CLIENT_UPGRADE_POLICY_CONFIG_NAME,
   clientUpgradePolicySchema,

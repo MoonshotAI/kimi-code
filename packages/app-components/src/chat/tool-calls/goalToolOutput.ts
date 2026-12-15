@@ -52,7 +52,7 @@ export function goalVisibleOutput(lines: readonly string[], kind: string): strin
 }
 
 export function useGoalToolCard(props: ToolCardProps, t: Translate) {
-  const card = useToolCard(props);
+  const card = useToolCard(props, t);
   const { kind, args, hasOutput } = card;
   const objective = computed(() => str(args.value?.objective) ?? '');
   const criterion = computed(() => str(args.value?.completionCriterion) ?? str(args.value?.completion_criterion) ?? '');

@@ -1,5 +1,3 @@
-import { type SpawnOptionsWithoutStdio } from 'node:child_process';
-
 import { z } from 'zod';
 
 import { type IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
@@ -11,20 +9,6 @@ export interface RunHookOptions {
   readonly cwd?: string;
   readonly env?: Record<string, string>;
   readonly signal?: AbortSignal;
-}
-
-export function buildHookSpawnOptions(options: {
-  cwd?: string;
-  env?: Record<string, string>;
-}): SpawnOptionsWithoutStdio {
-  return {
-    shell: true,
-    cwd: options.cwd,
-    stdio: 'pipe',
-    detached: process.platform !== 'win32',
-    windowsHide: true,
-    env: options.env === undefined ? undefined : { ...process.env, ...options.env },
-  };
 }
 
 const DEFAULT_TIMEOUT_SECONDS = 30;

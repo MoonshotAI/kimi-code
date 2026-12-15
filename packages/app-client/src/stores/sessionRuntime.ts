@@ -48,7 +48,7 @@ export const useSessionRuntimeStore = defineStore('kimi.sessionRuntime', () => {
     if (token !== undefined && entry?.pendingModel === token) entry.pendingModel = undefined;
   }
 
-  function dispose(sessionId: string): void {
+  function $resetSession(sessionId: string): void {
     runtimes.delete(sessionId);
     delete lastTurnReasonChangeBySession.value[sessionId];
     delete forkInFlightBySession.value[sessionId];
@@ -68,7 +68,7 @@ export const useSessionRuntimeStore = defineStore('kimi.sessionRuntime', () => {
     peekRuntime,
     markModelPending,
     ackModelPending,
-    dispose,
+    $resetSession,
     noteLastTurnReasonChange,
   };
 });

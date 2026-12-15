@@ -2,10 +2,21 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+import { loopControlToToml } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
+import {
+  permissionFromToml,
+  permissionToToml,
+} from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
 import {
   experimentalFromToml,
   experimentalToToml as coreExperimentalToToml,
-} from '@moonshot-ai/agent-core-v2/app/flag/flag';
+} from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
+import { cloneRecord, cloneTomlData } from '@moonshot-ai/agent-core-v2/app/config/toml';
+import {
+  type DomainUpdate,
+  planConfigWriteback,
+} from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
+import { hooksFromToml, hooksToToml } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
 import { ErrorCodes, KimiError } from '#/errors';
@@ -21,12 +32,10 @@ import {
   type HookDefConfig,
   type ImageConfig,
   type KimiConfig,
-  type LoopControl,
   type McpConfig,
   type ModelAlias,
   type MoonshotServiceConfig,
   type OAuthRef,
-  type PermissionConfig,
   type ProviderConfig,
   type SecondaryModelConfig,
   type ServicesConfig,
@@ -76,14 +85,18 @@ export function readConfigFileForUpdate(filePath: string): KimiConfig {
     return readConfigFile(filePath);
   } catch (error) {
     if (error instanceof KimiError && error.code === ErrorCodes.CONFIG_INVALID) {
-      throw new KimiError(
-        ErrorCodes.CONFIG_INVALID,
-        `Cannot change settings while ${filePath} is invalid — fix it first (run \`kimi doctor\` for details).`,
-        { cause: error },
-      );
+      throw invalidConfigForUpdateError(filePath, error);
     }
     throw error;
   }
+}
+
+export function invalidConfigForUpdateError(filePath: string, cause: unknown): KimiError {
+  return new KimiError(
+    ErrorCodes.CONFIG_INVALID,
+    `Cannot change settings while ${filePath} is invalid — fix it first (run \`kimi doctor\` for details).`,
+    { cause },
+  );
 }
 
 export function loadRuntimeConfig(
@@ -264,17 +277,17 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
     const targetKey = snakeToCamel(key);
 
     if (targetKey === 'providers' && isPlainObject(value)) {
-      result[targetKey] = transformRecord(value, transformProviderData);
+      result[targetKey] = transformRecord(value, transformCredentialEntryData);
     } else if (targetKey === 'models' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformModelData);
     } else if (targetKey === 'thinking' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'permission' && isPlainObject(value)) {
-      result[targetKey] = transformPermissionData(value);
+      result[targetKey] = permissionFromToml(value);
     } else if (targetKey === 'services' && isPlainObject(value)) {
-      result[targetKey] = transformRecord(value, transformServiceData, snakeToCamel);
+      result[targetKey] = transformRecord(value, transformCredentialEntryData, snakeToCamel);
     } else if (targetKey === 'loopControl' && isPlainObject(value)) {
-      result[targetKey] = transformLoopControlData(value);
+      result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'background' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'image' && isPlainObject(value)) {
@@ -289,6 +302,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'mcp' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
+    } else if (targetKey === 'hooks' && Array.isArray(value)) {
+      result[targetKey] = hooksFromToml(value);
     } else if (!isPlainObject(value)) {
       result[targetKey] = value;
     }
@@ -318,14 +333,14 @@ function transformPlainObject(data: Record<string, unknown>): Record<string, unk
   return out;
 }
 
-function transformProviderData(data: Record<string, unknown>): Record<string, unknown> {
+function transformCredentialEntryData(data: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(data)) {
     const targetKey = snakeToCamel(key);
-    if (targetKey === 'oauth') {
-      out[targetKey] = isPlainObject(value) ? transformPlainObject(value) : value;
+    if (targetKey === 'oauth' && isPlainObject(value)) {
+      out[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'env' || targetKey === 'customHeaders') {
-      out[targetKey] = cloneObjectValue(value);
+      out[targetKey] = cloneTomlData(value);
     } else {
       out[targetKey] = value;
     }
@@ -344,88 +359,37 @@ function transformModelData(data: Record<string, unknown>): Record<string, unkno
   return out;
 }
 
-function transformPermissionData(data: Record<string, unknown>): Record<string, unknown> {
-  const raw = transformPlainObject(data);
-  const out: Record<string, unknown> = {};
-
-  const rules: unknown[] = [];
-  appendPermissionRules(rules, raw['rules']);
-  appendPermissionRules(rules, raw['deny'], 'deny');
-  appendPermissionRules(rules, raw['allow'], 'allow');
-  appendPermissionRules(rules, raw['ask'], 'ask');
-  if (rules.length > 0) {
-    out['rules'] = rules;
-  }
-  return out;
-}
-
-function appendPermissionRules(
-  target: unknown[],
-  value: unknown,
-  decision?: 'allow' | 'deny' | 'ask',
-): void {
-  if (value === undefined) return;
-  const entries = Array.isArray(value) ? value : [value];
-  for (const entry of entries) {
-    target.push(transformPermissionRule(entry, decision));
-  }
-}
-
-function transformPermissionRule(value: unknown, decision?: 'allow' | 'deny' | 'ask'): unknown {
-  if (!isPlainObject(value)) return value;
-
-  const rule = transformPlainObject(value);
-  const tool = rule['tool'];
-  const match = rule['match'];
-  const pattern = rule['pattern'];
-  const out: Record<string, unknown> = {};
-
-  if (decision !== undefined) {
-    out['decision'] = decision;
-  } else {
-    out['decision'] = rule['decision'];
-  }
-  out['scope'] = rule['scope'];
-  out['reason'] = rule['reason'];
-
-  if (typeof tool === 'string') {
-    const argPattern = typeof match === 'string' ? match : pattern;
-    out['pattern'] = typeof argPattern === 'string' ? `${tool}(${argPattern})` : tool;
-  } else {
-    out['pattern'] = pattern;
-  }
-
-  return out;
-}
-
-function transformServiceData(data: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) {
-    const targetKey = snakeToCamel(key);
-    if (targetKey === 'oauth') {
-      out[targetKey] = isPlainObject(value) ? transformPlainObject(value) : value;
-    } else if (targetKey === 'customHeaders') {
-      out[targetKey] = cloneObjectValue(value);
-    } else {
-      out[targetKey] = value;
-    }
-  }
-  return out;
-}
-
-function transformLoopControlData(data: Record<string, unknown>): Record<string, unknown> {
-  const out = transformPlainObject(data);
-  if (out['maxStepsPerTurn'] === undefined && out['maxStepsPerRun'] !== undefined) {
-    out['maxStepsPerTurn'] = out['maxStepsPerRun'];
-  }
-  delete out['maxStepsPerRun'];
-  return out;
-}
-
 export async function writeConfigFile(filePath: string, config: KimiConfig): Promise<void> {
   const validated = validateConfig(stripEnvModelConfig(config));
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
-  await atomicWrite(filePath, `${stringifyToml(configToTomlData(validated))}\n`);
+  const nextData = configToTomlData(validated);
+  if (!existsSync(filePath)) {
+    await atomicWrite(filePath, `${stringifyToml(nextData)}\n`);
+    return;
+  }
+  const originalText = readFileSync(filePath, 'utf-8');
+  if (originalText.trim().length === 0) {
+    const rendered = stringifyToml(nextData);
+    await atomicWrite(filePath, rendered.length > 0 ? `${rendered}\n` : rendered);
+    return;
+  }
+  let previousData: Record<string, unknown>;
+  try {
+    previousData = parseToml(originalText) as Record<string, unknown>;
+  } catch (error) {
+    throw new KimiError(ErrorCodes.CONFIG_INVALID, `Invalid TOML in ${filePath}: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
+  }
+  const keys = [...new Set([...Object.keys(previousData), ...Object.keys(nextData)])];
+  const updates: DomainUpdate[] = keys.map((snakeKey) => ({
+    snakeKey,
+    previousValue: previousData[snakeKey],
+    nextValue: nextData[snakeKey],
+  }));
+  const planned = planConfigWriteback(originalText, updates, nextData);
+  if (planned === originalText) return;
+  await atomicWrite(filePath, planned ?? `${stringifyToml(nextData)}\n`);
 }
 
 export function configToTomlData(config: KimiConfig): Record<string, unknown> {
@@ -459,14 +423,26 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   setRecordSection(out, 'models', config.models, modelToToml);
   setSection(out, 'thinking', config.thinking, thinkingToToml);
   setSection(out, 'services', config.services, servicesToToml);
-  setSection(out, 'loop_control', config.loopControl, loopControlToToml);
+  setSection(
+    out,
+    'loop_control',
+    config.loopControl,
+    (loopControl, rawLoopControl) =>
+      loopControlToToml(loopControl, rawLoopControl) as Record<string, unknown>,
+  );
   setSection(out, 'background', config.background, backgroundToToml);
   setSection(out, 'subagent', config.subagent, subagentToToml);
   setSection(out, 'secondary_model', config.secondaryModel, secondaryModelToToml);
   setSection(out, 'mcp', config.mcp, mcpToToml);
   setSection(out, 'image', config.image, imageToToml);
   setSection(out, 'experimental', config.experimental, experimentalToToml);
-  setSection(out, 'permission', config.permission, permissionToToml);
+  setSection(
+    out,
+    'permission',
+    config.permission,
+    (permission, rawPermission) =>
+      permissionToToml(permission, rawPermission) as Record<string, unknown>,
+  );
   setHooks(out, config.hooks);
 
   return out;
@@ -524,7 +500,7 @@ function providerToToml(provider: ProviderConfig, rawProvider: unknown): Record<
     if (key === 'oauth' && value !== undefined) {
       out[camelToSnake(key)] = oauthToToml(value as OAuthRef);
     } else if ((key === 'env' || key === 'customHeaders') && value !== undefined) {
-      out[camelToSnake(key)] = cloneUnknown(value);
+      out[camelToSnake(key)] = cloneTomlData(value);
     } else {
       setDefined(out, camelToSnake(key), value);
     }
@@ -582,33 +558,6 @@ function thinkingToToml(thinking: ThinkingConfig, rawThinking: unknown): Record<
   return out;
 }
 
-function permissionToToml(
-  permission: PermissionConfig,
-  rawPermission: unknown,
-): Record<string, unknown> {
-  const out = cloneRecord(rawPermission);
-  delete out['deny'];
-  delete out['allow'];
-  delete out['ask'];
-
-  if (permission.rules !== undefined) {
-    out['rules'] = permission.rules.map(permissionRuleToToml);
-  } else {
-    delete out['rules'];
-  }
-  return out;
-}
-
-function permissionRuleToToml(
-  rule: NonNullable<PermissionConfig['rules']>[number],
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(rule)) {
-    setDefined(out, camelToSnake(key), value);
-  }
-  return out;
-}
-
 function servicesToToml(services: ServicesConfig, rawServices: unknown): Record<string, unknown> {
   const out = cloneRecord(rawServices);
   if (services.moonshotSearch !== undefined) {
@@ -630,21 +579,10 @@ function serviceToToml(service: MoonshotServiceConfig): Record<string, unknown> 
     if (key === 'oauth' && value !== undefined) {
       out[camelToSnake(key)] = oauthToToml(value as OAuthRef);
     } else if (key === 'customHeaders' && value !== undefined) {
-      out[camelToSnake(key)] = cloneUnknown(value);
+      out[camelToSnake(key)] = cloneTomlData(value);
     } else {
       setDefined(out, camelToSnake(key), value);
     }
-  }
-  return out;
-}
-
-function loopControlToToml(
-  loopControl: LoopControl,
-  rawLoopControl: unknown,
-): Record<string, unknown> {
-  const out = cloneRecord(rawLoopControl);
-  for (const [key, value] of Object.entries(loopControl)) {
-    setDefined(out, camelToSnake(key), value);
   }
   return out;
 }
@@ -707,15 +645,7 @@ function setHooks(out: Record<string, unknown>, hooks: readonly HookDefConfig[] 
     delete out['hooks'];
     return;
   }
-  out['hooks'] = hooks.map(hookToToml);
-}
-
-function hookToToml(hook: HookDefConfig): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(hook)) {
-    setDefined(out, camelToSnake(key), value);
-  }
-  return out;
+  out['hooks'] = hooksToToml(hooks, out['hooks']);
 }
 
 function oauthToToml(oauth: OAuthRef): Record<string, unknown> {
@@ -728,19 +658,6 @@ function oauthToToml(oauth: OAuthRef): Record<string, unknown> {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function cloneRecord(value: unknown): Record<string, unknown> {
-  if (!isPlainObject(value)) return {};
-  return cloneUnknown(value);
-}
-
-function cloneUnknown<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
-function cloneObjectValue(value: unknown): unknown {
-  return isPlainObject(value) ? cloneUnknown(value) : value;
 }
 
 function setDefined(target: Record<string, unknown>, key: string, value: unknown): void {

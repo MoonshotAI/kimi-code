@@ -27,7 +27,7 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       detachTask: vi.fn(),
       unqueue: vi.fn(),
     }),
-    getKimiWebApi: () => ({}),
+    getClientApi: () => ({}),
     t: (key: string) => key,
   };
 });
@@ -90,7 +90,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 it('reserves the turn diff card while changes load and fills it in place', async () => {

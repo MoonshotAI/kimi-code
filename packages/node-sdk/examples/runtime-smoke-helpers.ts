@@ -1,4 +1,4 @@
-import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 import { type KimiHarness, type Session, type Event } from '@moonshot-ai/kimi-code-sdk';
 
 export function smokeIdentityFromEnv(): KimiHostIdentity {

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '#/errors';
 import { deferred } from '#/fixtures/wait';
+import { requestCost } from '#/model/cost';
 import { createFakeModel, type FakeModel } from '#/model/fake-model';
 import {
   after,
@@ -27,8 +28,9 @@ import {
   thinkSigned,
   withUsage,
 } from '#/model/steps';
-import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal } from '#/model/tools';
+import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal, write, writePlan } from '#/model/tools';
 import type { ModelRequest, ReplyStep, StepContext } from '#/model/types';
+import { historyFeatures } from '#/model/view';
 
 const models: FakeModel[] = [];
 
@@ -67,6 +69,51 @@ function contentOf(chunks: readonly ChatCompletionChunk[]): string {
 }
 
 describe('replies', () => {
+  it('records when each complete request starts being handled', async () => {
+    const model = fakeModel();
+    model.script(say('first'), say('second'));
+    const messages: ChatCompletionMessageParam[] = [];
+    const before = performance.now();
+    for (const prompt of ['first', 'second']) {
+      messages.push({ role: 'user', content: prompt });
+      const response = await model.fetch('http://testkit.invalid/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'testkit-model', messages, tools: TOOLS }),
+      });
+      await response.text();
+      messages.push({ role: 'assistant', content: prompt });
+    }
+    const after = performance.now();
+    const first = model.request(0);
+    const second = model.request(1);
+    expect(first.receivedAt).toBeGreaterThanOrEqual(before);
+    expect(second.receivedAt).toBeGreaterThanOrEqual(first.receivedAt);
+    expect(after).toBeGreaterThanOrEqual(second.receivedAt);
+    model.verify();
+  });
+
+  it('records when the reply to a request starts and when the request settles, on the same clock', async () => {
+    const model = fakeModel();
+    model.script(say('done'), held('wait', say('late')));
+    await collect(clientOf(model));
+    const finished = model.request(0);
+    expect(finished.replyStartedAt).toBeGreaterThanOrEqual(finished.receivedAt);
+    expect(finished.settledAt).toBeGreaterThanOrEqual(finished.replyStartedAt ?? Number.POSITIVE_INFINITY);
+    const controller = new AbortController();
+    const reading = collect(clientOf(model), undefined, { signal: controller.signal });
+    await model.hold('wait').reached();
+    const waiting = model.request(1);
+    expect(waiting.replyStartedAt).toBeGreaterThanOrEqual(waiting.receivedAt);
+    expect(waiting.settledAt).toBeUndefined();
+    const aborted = performance.now();
+    controller.abort();
+    await expect(reading).rejects.toThrow();
+    await expect.poll(() => model.request(1).state).toBe('aborted');
+    expect(model.request(1).settledAt).toBeGreaterThanOrEqual(aborted);
+    model.verify();
+  });
+
   it('streams text chunks with a stop finish reason and usage', async () => {
     const model = fakeModel();
     model.script(withUsage({ input: 7, output: 3, cacheRead: 5 }, say(['Hel', 'lo'])));
@@ -386,10 +433,10 @@ describe('routing', () => {
     model.script(say('main'));
     model.lane('compaction').script(say('summary'));
     model.lane('subagent').script(say('sub'));
-    expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'subagent', step_reason: 'turn_start' }))))).toBe('sub');
+    expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'subagent', step_reason: 'turn_start', session_mode: 'non_interactive' }))))).toBe('sub');
     expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'main', step_reason: 'compact' }))))).toBe('summary');
     expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'main', step_reason: 'turn_start' }))))).toBe('main');
-    expect(model.request(0).metadata).toEqual({ agentRole: 'subagent', stepReason: 'turn_start' });
+    expect(model.request(0).metadata).toEqual({ agentRole: 'subagent', stepReason: 'turn_start', sessionMode: 'non_interactive' });
     expect(model.requests().map((request) => request.lane)).toEqual(['subagent', 'compaction', 'main']);
   });
 
@@ -474,6 +521,58 @@ describe('requests', () => {
     expect(request.userTextsSinceReply).toEqual(['next']);
     expect(request.remindersSinceReply).toEqual(['stay focused']);
     expect(request.texts('assistant')).toEqual(['', 'done']);
+    model.verify();
+  });
+
+  it('measures the system prompt, the tool definitions and the messages of a request apart', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const system: ChatCompletionMessageParam = { role: 'system', content: 'You are a test.' };
+    const user: ChatCompletionMessageParam = { role: 'user', content: 'hello' };
+    await collect(clientOf(model), [system, user]);
+    const request = model.request(0);
+    expect(requestCost(request)).toEqual({
+      lane: 'main',
+      bytes: Buffer.byteLength(request.rawBody),
+      systemBytes: Buffer.byteLength(JSON.stringify(system)),
+      toolCount: 1,
+      toolBytes: Buffer.byteLength(JSON.stringify(TOOLS[0])),
+      messageCount: 1,
+      messageBytes: Buffer.byteLength(JSON.stringify(user)),
+    });
+  });
+
+  it('names the kinds of history items a request carries', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const twoCalls = [
+      { id: 'c1', type: 'function' as const, function: { name: 'Bash', arguments: '{}' } },
+      { id: 'c2', type: 'function' as const, function: { name: 'Read', arguments: '{}' } },
+    ];
+    await collect(clientOf(model), [
+      { role: 'system', content: 'You are a test.' },
+      { role: 'user', content: 'run it <system-reminder>\nToday is 2030-01-01, stay focused.\n</system-reminder><system-reminder>Context compaction is complete — the summary follows.</system-reminder>' },
+      { role: 'assistant', content: 'Running both.', reasoning_content: 'Both are needed.', tool_calls: twoCalls } as ChatCompletionMessageParam,
+      { role: 'tool', tool_call_id: 'c1', content: [{ type: 'text', text: 'line one' }, { type: 'text', text: 'line two' }] },
+      { role: 'tool', tool_call_id: 'c2', content: '' },
+      { role: 'user', content: [{ type: 'text', text: '<system-reminder>The previous turn was interrupted by the user.</system-reminder>' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+    ]);
+    expect(historyFeatures(model.request(0).view.messages)).toEqual([
+      'assistant: call Bash',
+      'assistant: call Read',
+      'assistant: parallel calls',
+      'assistant: text',
+      'assistant: thinking',
+      'reminder: Context compaction is complete',
+      'reminder: The previous turn was interrupted',
+      'reminder: Today is',
+      'tool result: Bash',
+      'tool result: Bash in several text parts',
+      'tool result: Read',
+      'tool result: Read without text',
+      'user: image',
+      'user: text',
+    ]);
     model.verify();
   });
 
@@ -566,6 +665,30 @@ describe('requests', () => {
       { type: 'text', text: 'Delegating' },
       { type: 'call', call: { name: 'Agent', args: { prompt: 'look', description: 'scout' } } },
     ]);
+  });
+
+  it('writes the plan to the plan file that the latest reminder names', async () => {
+    const model = fakeModel();
+    model.script(say('Planning.'));
+    await collect(clientOf(model), [
+      { role: 'user', content: 'Plan it.\n<system-reminder>\nPlan mode is active.\n\nPlan file: /plans/first.md\n</system-reminder>' },
+      { role: 'assistant', content: 'Noted.' },
+      { role: 'user', content: '<system-reminder>\nPlan mode is still active.\n\nPlan file: /plans/second.md\n</system-reminder>' },
+    ]);
+    const [request] = model.requests();
+    if (request === undefined) throw new Error('the model recorded no request');
+    const context: StepContext = { lane: 'main', call: 0, signal: new AbortController().signal };
+    expect(await writePlan('# Plan\n')(request, context)).toEqual(write({ path: '/plans/second.md', content: '# Plan\n' }));
+  });
+
+  it('refuses to write a plan when no reminder names a plan file', async () => {
+    const model = fakeModel();
+    model.script(say('Hello.'));
+    await collect(clientOf(model));
+    const [request] = model.requests();
+    if (request === undefined) throw new Error('the model recorded no request');
+    const context: StepContext = { lane: 'main', call: 0, signal: new AbortController().signal };
+    expect(() => writePlan('# Plan\n')(request, context)).toThrow(/found no "Plan file: <path>" line/);
   });
 
   it('waits for requests by index or predicate with a clear timeout', async () => {

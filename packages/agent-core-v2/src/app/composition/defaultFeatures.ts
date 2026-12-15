@@ -1,0 +1,62 @@
+import type { ServiceClassRecipe } from '#/_base/di/fiber';
+import { AuthFeature } from '#/features/auth/authFeature';
+import { BtwFeature } from '#/features/btw/btwFeature';
+import { CronFeature } from '#/features/cron/cronFeature';
+import { DateChangeFeature } from '#/features/dateChange/dateChangeFeature';
+import { DebugFeature } from '#/features/debug/debugFeature';
+import { DebugEventsFeature } from '#/features/debugEvents/debugEventsFeature';
+import { ExternalHooksFeature } from '#/features/externalHooks/externalHooksFeature';
+import { FeedbackFeature } from '#/features/feedback/feedbackFeature';
+import { FileHistoryFeature } from '#/features/fileHistory/fileHistoryFeature';
+import { GoalFeature } from '#/features/goal/goalFeature';
+import { InteractionFeature } from '#/features/interaction/interactionFeature';
+import { InterruptionReminderFeature } from '#/features/interruptionReminder/interruptionReminderFeature';
+import { NotifyFeature } from '#/features/notify/notifyFeature';
+import { PlanFeature } from '#/features/plan/planFeature';
+import { PromptPredictionFeature } from '#/features/promptPrediction/promptPredictionFeature';
+import { ProviderCatalogFeature } from '#/features/providerCatalog/providerCatalogFeature';
+import { ReminderFeature } from '#/features/reminder/reminderFeature';
+import { SessionExportFeature } from '#/features/sessionExport/sessionExportFeature';
+import { SessionInitFeature } from '#/features/sessionInit/sessionInitFeature';
+import { SessionTitleFeature } from '#/features/sessionTitle/sessionTitleFeature';
+import { SkillFeature } from '#/features/skill/skillFeature';
+import { SwarmFeature } from '#/features/swarm/swarmFeature';
+import { TodoFeature } from '#/features/todo/todoFeature';
+import { TokenCountingFeature } from '#/features/tokenCounting/tokenCountingFeature';
+import { ToolSelectFeature } from '#/features/toolSelect/toolSelectFeature';
+import { TowerFeature } from '#/features/tower/towerFeature';
+import { UsageFeature } from '#/features/usage/usageFeature';
+import { WebFeature } from '#/features/web/webFeature';
+import { WorktreeFeature } from '#/features/worktree/worktreeFeature';
+
+export const defaultFeatures: readonly ServiceClassRecipe[] = [
+  TowerFeature,
+  SessionTitleFeature,
+  ProviderCatalogFeature,
+  DebugFeature,
+  SkillFeature,
+  BtwFeature,
+  PromptPredictionFeature,
+  DateChangeFeature,
+  PlanFeature,
+  FileHistoryFeature,
+  ExternalHooksFeature,
+  DebugEventsFeature,
+  SwarmFeature,
+  GoalFeature,
+  UsageFeature,
+  ToolSelectFeature,
+  CronFeature,
+  SessionExportFeature,
+  InteractionFeature,
+  WorktreeFeature,
+  AuthFeature,
+  FeedbackFeature,
+  WebFeature,
+  ReminderFeature,
+  TokenCountingFeature,
+  InterruptionReminderFeature,
+  SessionInitFeature,
+  TodoFeature,
+  NotifyFeature,
+];

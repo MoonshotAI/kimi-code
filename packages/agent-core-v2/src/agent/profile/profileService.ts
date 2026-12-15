@@ -1,93 +1,107 @@
-import { Disposable } from '#/_base/di/lifecycle';
+import type { CollectionView } from '#/_base/di/collection';
 import { IInstantiationService } from '#/_base/di/instantiation';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { defineState } from '#/state/state';
-import type { LlmSampling, ThinkingEffort } from '@moonshot-ai/core/llm/request';
-import { fromLlmModelSpec, UNKNOWN_CAPABILITY, type ModelCapability } from '#/provider-catalog/capability';
-import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
-import {
-  modelSupportsThinkingEffort,
-  normalizeRequestedThinkingEffort,
-  resolveForcedThinkingEffort,
-  resolveThinkingEffortForModel,
-  resolveThinkingKeep,
-} from '@moonshot-ai/core/llm/thinking';
-import { type Model } from '#/provider-catalog/model/catalog';
-import { type ModelOverrides } from '#/provider-catalog/model/model.types';
-import {
-  drivesThinkingThroughTraits,
-  requiresStrictThinkingValidation,
-  type ThinkingConfig,
-} from '#/provider-catalog/model/thinking';
-import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
-import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
-import { ErrorCodes, Error2 } from "#/errors";
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IConfigService } from '#/app/config/config';
-import type { LoopControl } from '#/agent/loop/configSection';
+import { Disposable } from '#/_base/di/lifecycle';
+import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
+import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import type { ToolSource } from '#/tool/toolContract';
-import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
-import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
-import { IPluginService } from '#/app/plugin/plugin';
+import type { LoopControl } from '#/agent/loop/loopControlConfig';
 import type { ResolvedAgentProfile, SystemPromptContext } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
-import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
-
-import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
+import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import {
-  extractAgentsMdPathsFromSystemPrompt,
-  prepareSystemPromptContext,
-  splitAgentsMdFiles,
-  type LoadedAgentsMd,
-} from './context';
-import type {
-  ApplyProfileOptions,
-  BindAgentInput,
-  ProfileBindingSnapshot,
-  ProfileData,
-  ProfileModelContext,
-  ProfileServiceOptions,
-  ProfileSetModelResult,
-  ProfileUpdateData,
-} from './profile';
-import { IAgentProfileService, ProfileError, ProfileErrors } from './profile';
+    blockedErrorMessage,
+    IManagedPolicyService,
+    modelPolicyViolation,
+    type ManagedModelsPolicy,
+} from '#/app/managedPolicy/managedPolicy';
+import { IPluginService } from '#/app/plugin/plugin';
+import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
+import { Error2, ErrorCodes } from '#/errors';
+import { fromLlmModelSpec, UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
+import type { ModelsSection } from '#/features/providerCatalog/catalog/model/model';
+import { type ModelOverrides } from '#/features/providerCatalog/catalog/model/model.types';
+import {
+    drivesThinkingThroughTraits,
+    requiresStrictThinkingValidation,
+    type ThinkingConfig,
+} from '#/features/providerCatalog/catalog/model/thinking';
+import {
+    DEFAULT_MODEL_SECTION,
+    MODELS_SECTION,
+    THINKING_SECTION,
+} from '#/features/providerCatalog/config/configSection';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
+import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
+import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
+import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+import { defineState } from '#/state/state';
+import type { ToolSource } from '#/tool/toolContract';
+import type { LlmSampling, ThinkingEffort } from '@moonshot-ai/core/llm/request';
+import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
+import {
+    modelSupportsThinkingEffort,
+    normalizeRequestedThinkingEffort,
+    resolveForcedThinkingEffort,
+    resolveThinkingEffortForModel,
+    resolveThinkingKeep,
+} from '@moonshot-ai/core/llm/thinking';
+
 import { TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
-import { isToolActiveComposed, findInactiveToolPatterns, literalToolNames, type InactiveToolPattern } from '#/agent/toolPolicy/evaluate';
+import { findInactiveToolPatterns, isToolActive, isToolActiveComposed, literalToolNames, type InactiveToolPattern } from '#/agent/toolPolicy/evaluate';
+import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import {
+    renderAgentProfilePrompt,
+    rootDelegationExtras,
+    subagentAllowlistFor,
+    withoutDelegatingTargets,
+} from '#/app/agentProfileCatalog/profile-shared';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { NOTIFY_USER_TOOL_NAME } from '#/features/notify/tools/notify-user/notify-user';
 import { EXIT_PLAN_MODE_TOOL_NAME } from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
 import { TODO_LIST_TOOL_NAME } from '#/features/todo/todoItem';
-import {
-  renderAgentProfilePrompt,
-  rootDelegationExtras,
-  subagentAllowlistFor,
-  withoutDelegatingTargets,
-} from '#/app/agentProfileCatalog/profile-shared';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { getAgentToolContributions } from '#/agent/toolRegistry/toolContribution';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
-  ToolsResetActiveTools,
-  ToolsSetActiveTools,
-  WarningIssued,
-  type ConfigUpdatePayload,
+    extractAgentsMdPathsFromSystemPrompt,
+    prepareSystemPromptContext,
+    splitAgentsMdFiles,
+    type LoadedAgentsMd,
+} from './context';
+import {
+    type ApplyProfileOptions,
+    type BindAgentInput,
+    IAgentProfileService,
+    type ProfileBindingSnapshot,
+    type ProfileData,
+    ProfileError, ProfileErrors,
+    type ProfileModelContext,
+    type ProfileServiceOptions,
+    type ProfileSetModelResult,
+    type ProfileUpdateData
+} from './profile';
+import {
+    profileManagedFallbackWarningsKey,
+    ToolsResetActiveTools,
+    ToolsSetActiveTools,
+    WarningIssued,
+    type ConfigUpdatePayload,
 } from './profileOps';
 
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 
 export type { WarningEvent } from '#/errors';
 
@@ -153,6 +167,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @ISessionToolPolicy private readonly sessionToolPolicy: ISessionToolPolicy,
     @ISessionToolPolicyGate private readonly toolPolicyGate: ISessionToolPolicyGate,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @AgentToolContribution private readonly toolContributions: CollectionView<AgentToolContribution>,
     @IBuiltinAgentProfileLoader private readonly builtinProfiles: IBuiltinAgentProfileLoader,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
@@ -161,6 +176,8 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IAgentAgentsMdReminderService private readonly agentsMdReminder: IAgentAgentsMdReminderService,
     @IProviderDiscoveryService private readonly discovery: IProviderDiscoveryService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @ISessionSnapshotService private readonly sessionSnapshots: ISessionSnapshotService,
   ) {
     super();
     this.states.contributeState(profileAgentsMdWarningKey);
@@ -244,7 +261,95 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     const agentsMdPaths =
       snapshot.agentsMdPaths ?? extractAgentsMdPathsFromSystemPrompt(snapshot.systemPrompt);
     this.agentsMdReminder.seedInjected(agentsMdPaths, this.workspace.workDir);
-    return { ...snapshot, agentsMdPaths };
+    if (snapshot.modelAlias === undefined) return { ...snapshot, agentsMdPaths };
+    const aligned = this.alignRestoredModel(snapshot.modelAlias);
+    if (aligned.violation === undefined || aligned.modelAlias === snapshot.modelAlias) {
+      return { ...snapshot, agentsMdPaths };
+    }
+    this.warnManagedFallback(
+      `Restored model "${snapshot.modelAlias}" is blocked by managed policy (${aligned.violation}); using "${aligned.modelAlias}".`,
+    );
+    return { ...snapshot, modelAlias: aligned.modelAlias, agentsMdPaths };
+  }
+
+  warnManagedFallback(message: string): void {
+    this.states.get(profileManagedFallbackWarningsKey).add(message);
+    void this.dispatcher.dispatch(
+      new WarningIssued({
+        agentId: this.scopeContext.agentId,
+        code: 'managed-policy-fallback',
+        message,
+      }),
+    );
+  }
+
+  getManagedFallbackWarnings(): readonly string[] {
+    return [...this.states.get(profileManagedFallbackWarningsKey)];
+  }
+
+  private get managedModelsPolicy(): ManagedModelsPolicy {
+    return this.managedPolicy?.policy?.models ?? {};
+  }
+
+  private get pinnedModelAlias(): string | undefined {
+    const pinned = this.managedPolicy?.managedConfig?.[DEFAULT_MODEL_SECTION];
+    return typeof pinned === 'string' && pinned.length > 0 ? pinned : undefined;
+  }
+
+  private modelViolation(alias: string, model: Model): string | undefined {
+    const pinned = this.pinnedModelAlias;
+    if (pinned !== undefined && alias !== pinned) {
+      const displayName = this.resolveModelForThinking(pinned)?.displayName;
+      const target =
+        displayName !== undefined && displayName.length > 0 && displayName !== pinned
+          ? `"${displayName}" (${pinned})`
+          : `"${pinned}"`;
+      return `model is pinned to ${target}`;
+    }
+    return modelPolicyViolation(this.managedModelsPolicy, {
+      alias,
+      id: model.id,
+      providerName: model.providerName,
+      providerType: model.providerType,
+    });
+  }
+
+  private assertModelAllowed(alias: string): Model {
+    const model = this.modelCatalog.get(alias);
+    const violation = this.modelViolation(alias, model);
+    if (violation !== undefined) {
+      throw new Error2(
+        ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
+        blockedErrorMessage(violation),
+      );
+    }
+    return model;
+  }
+
+  alignRestoredModel(alias: string): { readonly modelAlias: string; readonly violation?: string } {
+    const existing = this.resolveModelForThinking(alias);
+    if (existing === undefined) return { modelAlias: alias };
+    const violation = this.modelViolation(alias, existing);
+    if (violation === undefined) return { modelAlias: alias };
+    return { modelAlias: this.findManagedFallbackModel(), violation };
+  }
+
+  private findManagedFallbackModel(): string {
+    const pinned = this.pinnedModelAlias;
+    const candidates =
+      pinned !== undefined
+        ? [pinned]
+        : Object.keys(this.config.get<ModelsSection>(MODELS_SECTION) ?? {});
+    for (const candidate of candidates) {
+      const model = this.resolveModelForThinking(candidate);
+      if (model !== undefined && this.modelViolation(candidate, model) === undefined) {
+        return candidate;
+      }
+    }
+    throw new Error2(
+      ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
+      blockedErrorMessage('no configured model satisfies the managed model policy'),
+    );
   }
 
   defaultProfile(): ProfileBindingSnapshot {
@@ -320,14 +425,23 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         { profile: input.profile, available },
       );
     }
-    const alias = input.model ?? this.config.get<string>('defaultModel');
+    let alias = input.model ?? this.config.get<string>('defaultModel');
     if (alias === undefined || alias === '') {
       throw new ProfileError(
         ProfileErrors.codes.MODEL_NOT_CONFIGURED,
         `model is required to bind profile "${input.profile}" (no default model configured)`,
       );
     }
-    const model = this.modelCatalog.get(alias);
+    if (input.model === undefined) {
+      const aligned = this.alignRestoredModel(alias);
+      if (aligned.violation !== undefined && aligned.modelAlias !== alias) {
+        this.warnManagedFallback(
+          `Default model "${alias}" is blocked by managed policy (${aligned.violation}); using "${aligned.modelAlias}".`,
+        );
+        alias = aligned.modelAlias;
+      }
+    }
+    const model = this.assertModelAllowed(alias);
     if (input.strictThinking === true && input.thinking !== undefined) {
       this.assertThinkingEffortSupported(input.thinking, model, alias);
     }
@@ -370,7 +484,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
   }
 
   resolveModel(alias: string): ProfileSetModelResult {
-    return { model: alias, providerName: this.modelCatalog.get(alias).providerName };
+    return { model: alias, providerName: this.assertModelAllowed(alias).providerName };
   }
 
   resolveThinkingLevel(level: string, current?: ProfileBindingSnapshot): string {
@@ -473,7 +587,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
   resolveModelContext(snapshot: ProfileBindingSnapshot = this.profileState): ProfileModelContext {
     const modelAlias = snapshot.modelAlias;
     if (modelAlias === undefined) throw new Error2(ErrorCodes.MODEL_NOT_CONFIGURED, 'Model not set');
-    const model = this.modelCatalog.get(modelAlias);
+    const model = this.assertModelAllowed(modelAlias);
     const loopControl = this.config.get<LoopControl>('loopControl');
     return {
       modelAlias,
@@ -758,7 +872,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   private publishToolPatternWarnings(profile?: ResolvedAgentProfile): void {
     const known = new Set<string>();
-    for (const contribution of getAgentToolContributions()) known.add(contribution.options.name);
+    for (const contribution of this.toolContributions.items) known.add(contribution.options.name);
     for (const ref of this.toolRegistry.listReferences()) known.add(ref.name);
     for (const builtin of this.builtinProfiles.list()) {
       for (const name of literalToolNames([
@@ -810,6 +924,8 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     options?: ApplyProfileOptions,
   ): Promise<SystemPromptContext> {
     await this.notify.ready;
+    const organizationInstructions =
+      (await this.sessionSnapshots.get('organizationInstructions')) ?? undefined;
     const preloadedAgentsMd = await this.workspaceInstructionsSnapshot();
     const fsAvailable = this.environment.isAvailable(['fs']);
     const lease = this.environment.acquire(fsAvailable ? ['fs'] : []);
@@ -844,6 +960,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       shellPath: env.shellPath,
       skills,
       pluginSections,
+      organizationInstructions,
       skillActive: this.isToolActiveForProfile(profile, 'Skill'),
       productName: (await this.identity.resolved()).displayName,
       replyStyleGuide: this.bootstrap.args.replyStyleGuide,
@@ -872,6 +989,13 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     name: string,
     source: ToolSource = 'builtin',
   ): boolean {
+    const managedDisabled = this.managedPolicy?.policy?.tools?.disabled;
+    if (
+      managedDisabled !== undefined &&
+      !isToolActive({ disallowedTools: managedDisabled }, name, source)
+    ) {
+      return false;
+    }
     return isToolActiveComposed(
       {
         workspaceDisabledTools: this.toolPolicyGate.disabledTools,
@@ -932,11 +1056,3 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     return resolved;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentProfileService,
-  AgentProfileService,
-  ScopeActivation.OnScopeCreated,
-  'profile',
-);

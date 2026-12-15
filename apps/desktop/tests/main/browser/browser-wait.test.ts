@@ -16,7 +16,7 @@ vi.mock('node:timers/promises', () => ({ setTimeout: (ms: number, _value: unknow
 }) }));
 const base = { protocol: 'kimi.browser/1.0.0' as const, operation: 'page.wait_for' as const, tabId: 'tab' };
 beforeEach(() => { vi.useFakeTimers(); mocks.execute.mockReset(); mocks.url = 'https://example.com/login'; });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); });
 
 it('requires continuously satisfied conditions and returns bounded evidence', async () => {
   const request = { ...base, condition: { kind: 'url' as const, value: 'https://example.com/home', match: 'exact' as const }, timeoutMs: 1000, stableForMs: 200 };
