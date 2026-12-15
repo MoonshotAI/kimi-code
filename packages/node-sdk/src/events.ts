@@ -83,6 +83,7 @@ export type { SubagentSuspendedEvent } from '@moonshot-ai/agent-core-v2/features
 export type {
   CompactionStartedEvent,
   CompactionBlockedEvent,
+  CompactionScheduleChangedEvent,
   CompactionCancelledEvent,
   CompactionCompletedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/fullCompaction/compactionOps';

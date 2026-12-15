@@ -1,19 +1,16 @@
 import { createHash } from 'node:crypto';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import type { ToolDescription as KosongTool } from '@moonshot-ai/core/llm/message';
 
-import { type IDisposable } from "#/_base/di/lifecycle";
-import { Service } from "#/_base/di/service";
+import { type IDisposable } from '#/_base/di/lifecycle';
+import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
-import { ErrorCodes, makeErrorPayload } from "#/errors";
+import { ErrorCodes, makeErrorPayload } from '#/errors';
 import { abortable } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IConfigService } from '#/app/config/config';
 import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { environmentTempTarget, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -71,7 +68,6 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
-    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
   ) {
     super();
     this.states.contributeState(mcpDiscoveryKey);
@@ -369,7 +365,6 @@ export class AgentMcpService extends Service implements IAgentMcpService {
           createMcpTool(qualified, tool, client, {
             serverName,
             attachmentStore: this.attachmentStore,
-            originals: () => environmentTempTarget(this.environment, 'original-images'),
             telemetry: this.telemetry,
             providerType: () => this.loop.getModelProviderType(),
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
@@ -476,11 +471,3 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     );
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentMcpService,
-  AgentMcpService,
-  ScopeActivation.OnScopeCreated,
-  'mcp',
-);

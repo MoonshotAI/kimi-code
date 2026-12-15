@@ -482,12 +482,14 @@ Both values must be positive integers. A call's `max_chars` overrides the defaul
 
 ## `image`
 
-`image` controls how images are compressed before being sent to the model, across every ingestion point (pasted images, `ReadMediaFile` reads, images in MCP tool results, and so on).
+`image` controls how images are compressed before being sent to the model, across every ingestion point (pasted or attached images, `Read` / `ReadMediaFile` reads, images in MCP tool results, and so on). Images are stored losslessly when they enter the session and fitted once from the original when each model request is built for its delivery channel.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `max_edge_px` | `integer` | `2000` | Longest-edge ceiling in pixels; larger images scale down proportionally. Raising it preserves more detail at the cost of larger request bodies |
-| `read_byte_budget` | `integer` | `262144` (256 KB) | Per-image byte budget for images the model reads for itself (`ReadMediaFile` default reads); `region` and `full_resolution` read-backs are exempt |
+| `read_byte_budget` | `integer` | `512000` (500 KB) | Per-image byte budget when images are sent inline (base64-encoded in the request body); larger images are compressed before sending. Images uploaded to the model as files (for example with Kimi models) do not count toward the request body, so they are exempt and bounded only by `max_edge_px`; images read with `full_resolution` skip default fitting and are omitted with cropping guidance if they exceed the provider inline byte limit (or `read_byte_budget` when configured higher), or uploaded as-is when file upload is used |
+
+Images that cannot be re-encoded (such as GIF, animated WebP, or images the decoder cannot read) skip compression and are sent inline as-is up to the provider's inline byte limit, regardless of `read_byte_budget`.
 
 `max_edge_px` can be overridden by the `KIMI_IMAGE_MAX_EDGE_PX` environment variable and `read_byte_budget` by `KIMI_IMAGE_READ_BYTE_BUDGET`; both take higher priority than `config.toml`.
 

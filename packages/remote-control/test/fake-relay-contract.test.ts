@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME, resolveKimiTokenStorageName } from '@moonshot-ai/kimi-code-oauth';
+import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME, resolveKimiTokenStorageName } from '@moonshot-ai/kimi-code-account';
 import {
   registrationRejected,
   serviceError,

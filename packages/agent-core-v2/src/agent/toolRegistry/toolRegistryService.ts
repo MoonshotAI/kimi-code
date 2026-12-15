@@ -1,6 +1,4 @@
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import {
   type ExecutableTool,
   type ToolDisclosure,
@@ -14,8 +12,6 @@ import {
   type ToolRegistrationOptions,
   type ToolRegistryChange,
 } from './toolRegistry';
-
-import './builtinToolAssemblyService';
 
 interface ToolEntry {
   readonly tool: ExecutableTool;
@@ -137,11 +133,3 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
     };
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolRegistryService,
-  AgentToolRegistryService,
-  ScopeActivation.OnScopeCreated,
-  'toolRegistry',
-);

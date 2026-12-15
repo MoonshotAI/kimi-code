@@ -147,7 +147,7 @@ import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/towe
 import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
-import { fsSuggestRequestSchema } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+import type { FsSuggestRequest } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
@@ -258,6 +258,7 @@ import {
   type ProjectInstance,
   type ProjectInstanceLease,
   type ClientKind,
+  IImageLimitsService,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -270,7 +271,7 @@ import {
 } from '@moonshot-ai/klient';
 import { RegistryImportError } from '#/catalog';
 import { createKlient } from '@moonshot-ai/klient/memory';
-import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
+import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-account';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
@@ -316,6 +317,7 @@ import type {
   CapabilityInstallOptions,
   CapabilityStatus,
   CompactOptions,
+  CompactResult,
   ConfigDiagnostics,
   CreateGoalInput,
   EditGoalObjectiveInput,
@@ -406,6 +408,13 @@ import type {
   WorktreeRemovalCheck,
 } from '#/worktree';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { z } from 'zod';
+
+const suggestFilesInputSchema = z.object({
+  query: z.string(),
+  limit: z.number().int().min(1).max(200).optional(),
+  followGitignore: z.boolean().optional(),
+});
 
 export interface SDKRpcClientV2Options {
   readonly homeDir?: string;
@@ -824,12 +833,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * workspace instance's local fs or a live session's own working directory.
    */
   override async suggestFiles(workDir: string, input: SuggestFilesInput): Promise<SuggestFilesResult | undefined> {
-    const parsed = fsSuggestRequestSchema.safeParse({
-      query: input.query,
-      limit: input.limit ?? 50,
-      follow_gitignore: input.followGitignore ?? true,
-      show_hidden: false,
-    });
+    const parsed = suggestFilesInputSchema.safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const where = issue !== undefined && issue.path.length > 0 ? `${String(issue.path[0])}: ` : '';
@@ -838,8 +842,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         `suggestFiles ${where}${issue?.message ?? 'invalid input'}`,
       );
     }
-    const suggest = async (fs: { suggest(input: typeof parsed.data): Promise<{ items: readonly { path: string; name: string; kind: 'file' | 'directory' | 'symlink'; match_positions: readonly number[] }[]; truncated: boolean }> }) => {
-      const result = await fs.suggest(parsed.data);
+    const request: FsSuggestRequest = {
+      query: parsed.data.query,
+      limit: parsed.data.limit ?? 50,
+      follow_gitignore: parsed.data.followGitignore ?? true,
+      show_hidden: false,
+    };
+    const suggest = async (fs: { suggest(input: FsSuggestRequest): Promise<{ items: readonly { path: string; name: string; kind: 'file' | 'directory' | 'symlink'; match_positions: readonly number[] }[]; truncated: boolean }> }) => {
+      const result = await fs.suggest(request);
       return {
         items: result.items.map((item) => ({
           path: item.path,
@@ -1980,10 +1990,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
               { details: { sessionId } },
             );
           }
-          if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+          const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+          if (compaction.compacting !== null || compaction.pendingManual !== null) {
             throw new KimiError(
               ErrorCodes.TURN_AGENT_BUSY,
-              `Session "${sessionId}" cannot be reloaded while compaction is running`,
+              `Session "${sessionId}" cannot be reloaded while compaction is scheduled or running`,
               { details: { sessionId } },
             );
           }
@@ -2421,26 +2432,25 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Through the agent scope (`IAgentFullCompactionService.begin`) — no klient
-   * facade exists. Same semantics as v1's `beginCompaction`: a manual
-   * compaction launches the summarizer immediately in the background, is a
-   * silent no-op while one is already running, and rejects with
-   * `compaction.unable` on an empty history or an active turn.
+   * Through the agent scope (`IAgentFullCompactionService.submitManual`):
+   * starts immediately when idle, or schedules a turn-boundary compaction
+   * after the active turn while holding queued prompts until it finishes.
    */
-  override async compact(input: SessionIdRpcInput & CompactOptions): Promise<void> {
-    await this.withStaleReload(input.sessionId, async () => {
+  override async compact(input: SessionIdRpcInput & CompactOptions): Promise<CompactResult> {
+    return this.withStaleReload(input.sessionId, async () => {
       const agent = await this.agentScope(input.sessionId);
-      agent.accessor.get(IAgentFullCompactionService).begin({
-        source: 'manual',
+      const ack = agent.accessor.get(IAgentFullCompactionService).submitManual({
+        ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
         instruction: input.instruction,
       });
+      return { promptId: ack.promptId, acceptedAs: ack.acceptedAs };
     });
   }
 
   /**
    * Through the agent scope (`IAgentFullCompactionService.cancel`) — no
-   * klient facade exists. Aborts the in-flight compaction; a no-op when idle,
-   * like v1.
+   * klient facade exists. Cancels a scheduled turn-boundary compaction or
+   * aborts the in-flight compaction; a no-op when idle, like v1.
    */
   override async cancelCompaction(input: SessionIdRpcInput): Promise<void> {
     const agent = await this.agentScope(input.sessionId);
@@ -3347,7 +3357,7 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     telemetry: rpc.telemetry,
     ensureConfigFile: () => rpc.ensureConfigFile(),
     onClose: () => rpc.close(),
-    imageLimits: undefined,
+    imageLimits: rpc.engineAccessor.get(IImageLimitsService),
     sessionStartedProperties: options.sessionStartedProperties,
     sessionStartedDynamicProperties: async ({ sessionId }) => {
       const session = getLiveSessionById(rpc.engineAccessor, sessionId);

@@ -52,7 +52,7 @@ import {
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { SDKRpcClientV2, type CreatedWorktree, type WorkspaceTrustMcpServerInfo } from '@moonshot-ai/kimi-code-sdk';
 import {
   initializeTelemetry,

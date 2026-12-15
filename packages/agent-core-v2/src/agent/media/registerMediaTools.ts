@@ -21,7 +21,12 @@ export function registerMediaTools(
   deps: RegisterMediaToolsDeps,
 ): IDisposable {
   return toolRegistry.register(
-    new ReadMediaFileTool(deps.environment, deps.workspace, deps.attachmentStore, deps.telemetry),
+    new ReadMediaFileTool(
+      deps.environment,
+      deps.workspace,
+      deps.attachmentStore,
+      deps.telemetry,
+    ),
   );
 }
 

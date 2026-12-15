@@ -76,6 +76,7 @@ describe('product entry points', () => {
 
   it.each([
     ['client-configs/node', 'client-configs/node/index.ts'],
+    ['provider-models', 'provider-models/common/index.ts'],
     ['session-rating', 'session-rating/common/index.ts'],
     ['session-rating/node', 'session-rating/node/index.ts'],
     ['skill-menu', 'skill-menu/common/index.ts'],
@@ -99,6 +100,7 @@ describe('product entry points', () => {
     `);
     const configPath = writeConfig('tsconfig.contract.json', [
       ...sourceFiles(join(sourceRoot, 'session-rating/common')),
+      ...sourceFiles(join(sourceRoot, 'provider-models/common')),
       ...sourceFiles(join(sourceRoot, 'skill-menu/common')),
       consumerPath,
     ], []);
@@ -107,6 +109,7 @@ describe('product entry points', () => {
     expect(diagnostics).toEqual([]);
     expect(productSources(files).filter((path) =>
       !path.startsWith('session-rating/common/') &&
+      !path.startsWith('provider-models/common/') &&
       !path.startsWith('skill-menu/common/') &&
       !path.startsWith('shared/common/'),
     )).toEqual([]);

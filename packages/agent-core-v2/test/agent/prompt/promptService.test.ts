@@ -197,7 +197,7 @@ describe('prompt queue', () => {
   it('publishes prompt.queued only for prompts that cannot launch immediately', async () => {
     await setup();
     const hold = holdNextStep();
-    model().script(say('active'));
+    model().script(say('steered reply'), say('waiting reply'));
     const queued: Array<{ promptId: string; queueLength: number }> = [];
     ctx.get(IEventBus).subscribe(PromptQueued, (event) => {
       queued.push({ promptId: event.promptId, queueLength: event.queueLength });
@@ -232,6 +232,9 @@ describe('prompt queue', () => {
       steered: true,
     });
     await loop.settled();
+    expect(model().requests()).toHaveLength(2);
+    expect(model().requests()[0]?.userTextsSinceReply).toEqual(['active', 'steer']);
+    expect(model().requests()[1]?.userTextsSinceReply).toEqual(['waiting']);
   });
 
   it('publishes prompt.submitted with its origin and prompt.started on launch', async () => {
@@ -530,11 +533,11 @@ describe('prompt queue', () => {
     ]);
   });
 
-  it('accepts new and queued steers during any active turn without overtaking normal FIFO', async () => {
+  it('runs new and queued steers ahead of the remaining FIFO while preserving queued prompt turns', async () => {
     await setup();
     await ctx.restorePersisted();
     const hold = holdNextStep();
-    model().script(say('continuation'));
+    model().script(say('steered reply'), say('normal reply'));
     const prompts: TurnPromptEvent[] = [];
     onTurnPrompt((event) => prompts.push(event));
     const interrupted = collectStepInterrupted();
@@ -559,26 +562,32 @@ describe('prompt queue', () => {
       prompt_id: expect.any(String),
       state: 'running',
       steered: true,
-      turn_id: 3,
+      turn_id: 2,
     });
     expect(prompts.slice(1).map((event) => [event.turnId, event.trigger, event.promptId])).toEqual([
-      [1, 'normal', normal.id],
-      [2, 'notify', steered.id],
-      [3, 'notify', result.prompt_id],
+      [1, 'notify', steered.id],
+      [2, 'notify', result.prompt_id],
+      [3, 'normal', normal.id],
     ]);
     expect(ctx.allEvents).toContainEqual(expect.objectContaining({
       event: 'turn.ended',
       args: expect.objectContaining({ turnId: 0, reason: 'completed' }),
     }));
     expect(interrupted).toMatchObject([{ turnId: 0, step: 1, stepId: expect.any(String), reason: 'steered' }]);
-    expect(model().requests()).toHaveLength(1);
+    expect(model().requests()).toHaveLength(2);
     expect(model().requests()[0]?.view.messages.filter((entry) => entry.role === 'user')).toMatchObject([
       { text: 'continuation' },
-      { text: 'normal' },
       { text: 'steered' },
       { text: 'direct steer' },
     ]);
     expect(model().requests()[0]?.view.messages.some((entry) => entry.role === 'assistant')).toBe(false);
+    expect(model().requests()[1]?.view.messages.filter((entry) => entry.role === 'user')).toMatchObject([
+      { text: 'continuation' },
+      { text: 'steered' },
+      { text: 'direct steer' },
+      { text: 'normal' },
+    ]);
+    expect(model().requests()[1]?.view.messages.some((entry) => entry.role === 'assistant' && entry.text.includes('steered reply'))).toBe(true);
   });
 
   it('publishes turn.prompt when an unconsumed steer seeds the next turn after cancel', async () => {

@@ -41,6 +41,9 @@ export type LoopRecordedEvent =
       readonly messageId?: string;
       readonly providerFinishReason?: FinishReason;
       readonly rawFinishReason?: string;
+      readonly provider?: string;
+      readonly model?: string;
+      readonly requestId?: string;
     }
   | {
       readonly type: 'content.part';

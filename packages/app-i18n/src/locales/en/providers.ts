@@ -128,12 +128,14 @@ export default {
     empty: 'The endpoint returned no models',
     unsupportedType: 'Vertex AI does not support fetching model lists',
     error: {
+      request: 'Failed to fetch model list',
       auth: 'Authentication failed. Check your API Key.',
       notFound: 'No model list endpoint found. Check the Base URL.',
-      network: 'Request failed. The endpoint may be unreachable or blocked by CORS.',
+      network: 'Request failed. Check network connectivity from the server to the Base URL.',
       timeout: 'Request timed out. Retry later.',
       parse: 'Unrecognized response format.',
       http: 'Request failed (HTTP {status})',
+      tooLarge: 'Model list response is too large (over 2 MB)',
     },
   },
   error: {

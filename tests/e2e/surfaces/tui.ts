@@ -64,6 +64,7 @@ import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Reco
 import { productEnv } from './environment';
 import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
+import { sessionMismatch } from './session-list';
 import { approveAuthorizationPage, authorizationPageTitle, loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { lagged } from './terminal-lag';
 import { killTerminal, loadNodePty } from './terminal-process';
@@ -591,7 +592,7 @@ function paste(text: string): string {
   return `\x1b[200~${text}\x1b[201~`;
 }
 
-function screenOf(rows: readonly string[], viewport: readonly string[]): Screen {
+export function screenOf(rows: readonly string[], viewport: readonly string[]): Screen {
   const lines = rows.map((row) => row.trim());
   const startedSession = lines.findLast((line) => line.startsWith(NEW_SESSION_NOTICE));
   const frame = { text: rows.join('\n'), height: rows.length, viewport, startedSession };
@@ -1290,7 +1291,7 @@ function outputLines(lines: readonly string[]): string[] {
   return (note < 0 ? lines : lines.slice(0, note)).map((line) => (line.startsWith(EARLIER_LINES_HIDDEN) ? line.slice(EARLIER_LINES_HIDDEN.length) : line));
 }
 
-function showsTool(screen: Screen, expectation: ToolExpectation, steered: readonly string[]): boolean {
+export function showsTool(screen: Screen, expectation: ToolExpectation, steered: readonly string[]): boolean {
   if (expectation.name === 'WaitFor') return showsWait(screen, expectation, steered);
   const head = toolHead(expectation);
   const output = wantedOutput(expectation);
@@ -1418,7 +1419,7 @@ function cellsOf(row: string): number {
   return row.length + (row.match(TWO_CELL_BMP_CHARACTERS)?.length ?? 0);
 }
 
-function withoutScrollbar(row: string, columns: number): string {
+export function withoutScrollbar(row: string, columns: number): string {
   return cellsOf(row) >= columns && SCROLLBAR.test(row) ? row.slice(0, -1).trimEnd() : row;
 }
 
@@ -1433,6 +1434,10 @@ function stitchRows(upper: readonly string[], lower: readonly string[]): readonl
     if (upper.slice(-overlap).every((row, index) => row === lower[index])) return [...upper, ...lower.slice(overlap)];
   }
   return [...upper, ...lower];
+}
+
+export function acrossPages(pages: readonly Screen[]): readonly string[] {
+  return ['', ...pages.map(scrolledRows).reduce((upper, lower) => stitchRows(upper, lower))];
 }
 
 function showsTurnStart(screen: Screen, steered: readonly string[]): boolean {
@@ -1477,7 +1482,7 @@ function showsReply(screen: Screen, text: string, isGroup: IsGroup = noGroups): 
   return latestTurn(screen).some((block) => isReply(block, isGroup) && squash(block.text).includes(squash(text)));
 }
 
-function replyCount(screen: Screen, text: string, isGroup: IsGroup = noGroups): number {
+export function replyCount(screen: Screen, text: string, isGroup: IsGroup = noGroups): number {
   return latestTurn(screen)
     .filter((block) => isReply(block, isGroup))
     .reduce((sum, block) => sum + squash(block.text).split(squash(text)).length - 1, 0);
@@ -1487,7 +1492,7 @@ function conversationBlocks(screen: Screen, isGroup: IsGroup = noGroups): Block[
   return blocksOf(screen).filter((block) => block.mark === USER_MARK || isReply(block, isGroup));
 }
 
-function transcriptCount(screen: Screen, text: string, isGroup: IsGroup = noGroups): number {
+export function transcriptCount(screen: Screen, text: string, isGroup: IsGroup = noGroups): number {
   return conversationBlocks(screen, isGroup).reduce((sum, block) => sum + squash(block.text).split(squash(text)).length - 1, 0);
 }
 
@@ -1788,18 +1793,22 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async expectSessions(titles: readonly string[]): Promise<void> {
-    const wanted = titles.toSorted();
     const deadline = Date.now() + TIMEOUTS.server;
     for (;;) {
       const cards = await this.openSessionPicker('expectSessions()');
-      const shown = await this.read();
-      await this.closeSessionPicker();
+      let shown: Screen;
+      try {
+        shown = await this.read();
+      } finally {
+        await this.closeSessionPicker();
+      }
       if (shown.viewport.some((row) => SESSION_LIST_WINDOW.test(row.trim()))) {
         throw this.failure('expectSessions() can read only the sessions /sessions shows at once; keep the scenario to fewer sessions.', shown);
       }
-      const listed = cards.map((card) => card.title).toSorted();
-      if (JSON.stringify(listed) === JSON.stringify(wanted)) return;
+      const mismatch = sessionMismatch(titles, cards.map((card) => card.title));
+      if (mismatch === undefined) return;
       if (Date.now() >= deadline) {
+        const { wanted, listed } = mismatch;
         throw this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(wanted)}, but it still listed ${JSON.stringify(listed)} after ${TIMEOUTS.server} ms.`, shown);
       }
     }
@@ -3609,8 +3618,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       throw error;
     }
     await backAtEnd();
-    const rows = pages.map(scrolledRows).reduce((upper, lower) => stitchRows(upper, lower));
-    return { ...bottom, transcript: ['', ...rows] };
+    return { ...bottom, transcript: acrossPages(pages) };
   }
 
   private async missingGroupedRead(expectation: TargetedToolExpectation, wanted: string): Promise<Screen | undefined> {
@@ -3996,6 +4004,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
     TMUX: undefined,
     TERMUX_VERSION: undefined,
     KIMI_CODE_TUI_FULL_SCREEN: variant === 'regular' ? '0' : undefined,
+    KIMI_CODE_EXPERIMENTAL_TUI_DOM: variant === 'dom' ? '1' : undefined,
     ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
   });
   const clipboard = await standInClipboard(home.root);

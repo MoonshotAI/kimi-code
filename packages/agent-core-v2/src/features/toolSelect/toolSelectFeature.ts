@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 import { ISelectToolsTool } from '#/features/toolSelect/tools/select-tools/select-tools';
 import { SelectToolsTool } from '#/features/toolSelect/tools/select-tools/selectToolsTool';
 import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
@@ -20,5 +19,3 @@ export class ToolSelectFeature extends Feature {
     });
   }
 }
-
-registerFeature(ToolSelectFeature);

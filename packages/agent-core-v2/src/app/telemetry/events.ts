@@ -594,6 +594,7 @@ export interface ImageCompressEvent {
   final_width: number;
   final_height: number;
   exif_transposed: boolean;
+  jpeg_quality?: number;
   duration_ms: number;
 }
 
@@ -732,7 +733,7 @@ export interface WebFetchFallbackEvent {
 
 export interface MediaResolveFallbackEvent {
   kind: 'image' | 'video';
-  reason: 'unsupported' | 'read_failed' | 'upload_failed' | 'invalid';
+  reason: 'unsupported' | 'read_failed' | 'upload_failed' | 'invalid' | 'over_budget';
   model?: string;
 }
 
@@ -1618,6 +1619,7 @@ export const telemetryEventDefinitions = {
       final_width: 'Output width in pixels',
       final_height: 'Output height in pixels',
       exif_transposed: 'Whether EXIF orientation was applied',
+      jpeg_quality: 'JPEG quality of the sent image; absent unless the output was re-encoded as JPEG',
       duration_ms: 'Compression wall-clock time in milliseconds',
     },
   }),

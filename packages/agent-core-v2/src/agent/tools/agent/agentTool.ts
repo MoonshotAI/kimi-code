@@ -36,8 +36,7 @@ import {
 } from '#/tool/toolContract';
 import {
   AgentToolContribution,
-  registerAgentToolService,
-} from '#/agent/toolRegistry/toolContribution';
+  } from '#/agent/toolRegistry/toolContribution';
 import { isToolAvailable } from '#/agent/toolActivation/toolAvailability';
 import { IAgentToolRegistryService, type ToolReference } from '#/agent/toolRegistry/toolRegistry';
 import { type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
@@ -761,11 +760,6 @@ function truncateReason(reason: string): string {
   return `${sliceOnCodePointBoundary(reason, REASON_MAX_CHARS)}… [truncated]`;
 }
 
-registerAgentToolService(ISubagentTool, SubagentTool, {
-  name: 'Agent',
-  domain: 'subagent',
-  requiredEnvironmentCapabilities: ['process'],
-});
 
 function buildProfileDescriptions(
   profiles: readonly AgentProfile[],

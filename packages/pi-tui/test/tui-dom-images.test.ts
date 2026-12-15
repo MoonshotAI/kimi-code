@@ -1,0 +1,224 @@
+import assert from "node:assert";
+import { after, before, describe, it } from "node:test";
+import { Box } from "../src/components/box.ts";
+import { HStack } from "../src/components/h-stack.ts";
+import { Image } from "../src/components/image.ts";
+import { ScrollView } from "../src/components/scroll-view.ts";
+import { VStack } from "../src/components/v-stack.ts";
+import {
+	encodeKitty,
+	registerKittyImageMetadata,
+	resetCapabilitiesCache,
+	setCapabilities,
+	type TerminalCapabilities,
+} from "../src/terminal-image.ts";
+import type { Component } from "../src/tui.ts";
+import { type AltScreenTuiBase, MAX_CACHED_OFFSCREEN_KITTY_IMAGES, TuiAltScreen } from "../src/tui-alt-screen.ts";
+import { TuiDomScreen } from "../src/tui-dom-screen.ts";
+import { RecordingTerminal } from "./test-tui.ts";
+import type { VirtualTerminalCell } from "./virtual-terminal.ts";
+
+const COLUMNS = 30;
+const ROWS = 12;
+const IMAGE_COUNT = MAX_CACHED_OFFSCREEN_KITTY_IMAGES + 4;
+const FIRST_IMAGE_ID = 7100;
+const KITTY: TerminalCapabilities = { images: "kitty", trueColor: true, hyperlinks: true };
+const ITERM2: TerminalCapabilities = { images: "iterm2", trueColor: true, hyperlinks: true };
+
+class Lines implements Component {
+	private lines: readonly string[];
+
+	constructor(lines: readonly string[]) {
+		this.lines = lines;
+	}
+
+	setLines(lines: readonly string[]): void {
+		this.lines = lines;
+	}
+
+	render(): readonly string[] {
+		return this.lines;
+	}
+
+	invalidate(): void {}
+}
+
+function imageLines(index: number): string[] {
+	const imageId = FIRST_IMAGE_ID + index;
+	return [encodeKitty("AAAA", { columns: 4, rows: 3, imageId, moveCursor: false }), "", ""];
+}
+
+interface Fixture {
+	readonly root: Component;
+	readonly transcript: ScrollView;
+	readonly messages: Lines[];
+	readonly beside: Lines;
+}
+
+function buildFixture(): Fixture {
+	const messages: Lines[] = [];
+	const entries: Component[] = [];
+	for (let index = 0; index < IMAGE_COUNT; index++) {
+		const message = new Lines([`message ${index}`]);
+		messages.push(message);
+		entries.push(message);
+		const image = new Lines(imageLines(index));
+		if (index % 3 !== 0) {
+			entries.push(image);
+			continue;
+		}
+		const box = new Box({ border: true, padding: { left: 1 } });
+		box.addChild(image);
+		entries.push(box);
+	}
+	const transcript = new ScrollView(new VStack(entries), { follow: "end", primary: true, scrollbar: "always" });
+	const beside = new Lines(["beside", "the", "image"]);
+	const footer = new HStack([
+		{ component: new Lines(imageLines(IMAGE_COUNT)), basis: 5, shrink: 0 },
+		{ component: beside, basis: 0, grow: 1 },
+	]);
+	const root = new VStack([
+		{ component: transcript, basis: 0, grow: 1, minSize: 1 },
+		{ component: footer, basis: "auto" },
+	]);
+	return { root, transcript, messages, beside };
+}
+
+interface ITerm2Fixture {
+	readonly root: Component;
+	readonly transcript: ScrollView;
+}
+
+function buildITerm2Fixture(): ITerm2Fixture {
+	const image = "\x1b]1337;File=inline=1;width=2;height=auto:AAAA\x07";
+	const lines = Array.from({ length: ROWS * 2 }, (_, index) => `line ${index}`);
+	const transcript = new ScrollView(new Lines([image, "", "", ...lines]), {
+		follow: "end",
+		primary: true,
+		scrollbar: "always",
+	});
+	const component = new Image("AAAA", "image/png", { fallbackColor: (text) => text }, { filename: "example.png" });
+	const root = new VStack([
+		{ component: transcript, basis: 0, grow: 1, minSize: 1 },
+		{ component, basis: "auto" },
+	]);
+	return { root, transcript };
+}
+
+interface Side<F> {
+	readonly terminal: RecordingTerminal;
+	readonly tui: AltScreenTuiBase;
+	readonly fixture: F;
+}
+
+function createSide<F extends { readonly root: Component }>(host: "alt" | "dom", fixture: F): Side<F> {
+	const terminal = new RecordingTerminal(COLUMNS, ROWS, { matchVisibleWidth: true });
+	const tui = host === "alt" ? new TuiAltScreen(terminal) : new TuiDomScreen(terminal);
+	tui.setLayoutRoot(fixture.root);
+	tui.start();
+	return { terminal, tui, fixture };
+}
+
+function imageCommands(output: string): string[] {
+	const commands: string[] = [];
+	let row = "none";
+	const pattern = /\x1b\[(\d+);\d+H|\x1b\[2J|\x1b_G[^\x1b]*\x1b\\|\x1b\]1337;File=[^\x07]*\x07/g;
+	for (const match of output.matchAll(pattern)) {
+		const [sequence, cursorRow] = match;
+		if (cursorRow !== undefined) {
+			row = cursorRow;
+		} else if (sequence === "\x1b[2J") {
+			commands.push("clear screen");
+		} else {
+			const erasedAfter = output.slice(match.index + sequence.length).split("\x1b[2K").length - 1;
+			commands.push(`row ${row}, ${erasedAfter} rows erased after: ${sequence}`);
+		}
+	}
+	return commands;
+}
+
+function cellsOf(side: Side<unknown>): VirtualTerminalCell[][] {
+	const { terminal } = side;
+	return Array.from({ length: terminal.rows }, (_, row) =>
+		Array.from({ length: terminal.columns }, (_, column) => terminal.getCell(column, row)),
+	);
+}
+
+class Pair<F extends { readonly root: Component }> {
+	readonly alt: Side<F>;
+	readonly dom: Side<F>;
+	private written = { alt: 0, dom: 0 };
+
+	constructor(build: () => F, capabilities: TerminalCapabilities) {
+		setCapabilities(capabilities);
+		this.alt = createSide("alt", build());
+		setCapabilities(capabilities);
+		this.dom = createSide("dom", build());
+	}
+
+	async step(where: string, act: (side: Side<F>) => void): Promise<void> {
+		for (const side of [this.alt, this.dom]) {
+			act(side);
+			side.tui.renderNow();
+		}
+		await this.compare(where);
+	}
+
+	async stop(): Promise<void> {
+		for (const side of [this.alt, this.dom]) side.tui.stop();
+		await this.compare("stop");
+	}
+
+	private async compare(where: string): Promise<void> {
+		await this.alt.terminal.flush();
+		await this.dom.terminal.flush();
+		const alt = this.alt.terminal.writes.slice(this.written.alt);
+		const dom = this.dom.terminal.writes.slice(this.written.dom);
+		this.written = { alt: this.alt.terminal.writes.length, dom: this.dom.terminal.writes.length };
+		assert.deepStrictEqual(dom.flatMap(imageCommands), alt.flatMap(imageCommands), `${where}: image commands`);
+		const screen = (side: Side<F>) => side.terminal.getViewport().map((line) => line.trimEnd());
+		assert.deepStrictEqual(screen(this.dom), screen(this.alt), `${where}: screen`);
+		assert.deepStrictEqual(cellsOf(this.dom), cellsOf(this.alt), `${where}: cells`);
+	}
+}
+
+describe("TuiDomScreen images", () => {
+	before(() => {
+		for (let index = 0; index <= IMAGE_COUNT; index++) {
+			registerKittyImageMetadata({ imageId: FIRST_IMAGE_ID + index, columns: 4, rows: 3, widthPx: 100, heightPx: 100 });
+		}
+	});
+	after(() => resetCapabilitiesCache());
+
+	it("uploads, places, reuses, evicts and deletes Kitty images as TuiAltScreen does", async () => {
+		const pair = new Pair(buildFixture, KITTY);
+		await pair.step("first frame", () => {});
+		assert.ok(pair.alt.terminal.writes.some((write) => write.includes("\x1b_Ga=T")));
+
+		await pair.step("scroll an image partly above the transcript", (side) => side.fixture.transcript.scrollBy(-2));
+		await pair.step("content above the images grows", (side) =>
+			side.fixture.messages[IMAGE_COUNT - 2]!.setLines(["message", "grown"]),
+		);
+		await pair.step("text beside an image changes", (side) => side.fixture.beside.setLines(["beside", "a", "change"]));
+		for (let page = 1; pair.alt.fixture.transcript.scrollTop > 0; page++) {
+			await pair.step(`scroll up, page ${page}`, (side) => side.fixture.transcript.scrollBy(-9));
+		}
+		assert.ok(pair.alt.terminal.writes.some((write) => write.includes("\x1b_Ga=d,d=I")));
+		await pair.step("scroll to the end", (side) => side.fixture.transcript.scrollToEnd());
+		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
+		await pair.step("forced full redraw", (side) => side.tui.requestRender(true));
+		await pair.stop();
+	});
+
+	it("shows iTerm2 images as text and clears raw ones that move as TuiAltScreen does", async () => {
+		const pair = new Pair(buildITerm2Fixture, ITERM2);
+		await pair.step("first frame", () => {});
+		assert.ok(pair.alt.terminal.getViewport().some((line) => line.includes("[Image:")));
+		await pair.step("scroll to the raw image", (side) => side.fixture.transcript.scrollToStart());
+		await pair.step("scroll the raw image away", (side) => side.fixture.transcript.scrollBy(1));
+		assert.ok(pair.alt.terminal.writes.at(-1)?.includes("\x1b[2J"));
+		await pair.step("scroll the raw image back", (side) => side.fixture.transcript.scrollBy(-1));
+		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
+		await pair.stop();
+	});
+});

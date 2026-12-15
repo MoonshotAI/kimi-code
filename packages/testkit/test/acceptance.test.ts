@@ -38,12 +38,13 @@ describe('Kimi requests', () => {
   it.each([
     ['a tool name that starts with a digit', { tools: [chatTool('1tool', OBJECT)], messages: [USER] }, /^tools\[0\] has the name "1tool", which Kimi rejects/],
     ['a tool without parameters', { tools: [chatTool('Probe')], messages: [USER] }, /"Probe" has no parameters, which Kimi rejects$/],
-    ['parameters whose root is a union', { tools: [chatTool('Probe', { anyOf: [OBJECT] })], messages: [USER] }, /root is not an object schema, which Kimi rejects/],
+    ['parameters whose root is a union without an object type', { tools: [chatTool('Probe', { anyOf: [OBJECT] })], messages: [USER] }, /root is not an object schema, which Kimi rejects/],
+    ['parameters whose root wraps an object in allOf without a root type', { tools: [chatTool('Probe', { allOf: [OBJECT] })], messages: [USER] }, /root is not an object schema, which Kimi rejects/],
+    ['parameters with an empty root schema', { tools: [chatTool('Probe', {})], messages: [USER] }, /root is not an object schema, which Kimi rejects/],
     ['a type array', kimiParameters({ type: ['string', 'null'] }), /parameters\.properties\.value: type is the array \["string","null"\]/],
     ['an enum that mixes strings and numbers', kimiParameters({ enum: ['auto', 0] }), /enum \["auto",0\] mixes strings and numbers/],
     ['an enum holding a boolean', kimiParameters({ enum: [true] }), /holds a value that is neither a string nor a number/],
     ['an enum that contradicts its type', kimiParameters({ type: 'object', enum: ['circle'] }), /enum \["circle"\] does not match type "object"/],
-    ['a type next to anyOf', kimiParameters({ type: 'string', anyOf: [{ minLength: 1 }] }), /type "string" sits next to anyOf/],
     ['a required name that properties does not define', kimiParameters({ type: 'string' }, { required: ['missing'] }), /required names "missing", which properties does not define/],
     ['a dynamic tool message with content', { messages: [USER, { role: 'system', content: '', tools: [chatTool('Load', OBJECT)] }] }, /carries content next to its tool declarations/],
     ['unloading a tool nothing declares', { messages: [USER, { role: 'system', unload_tools: ['Ghost'] }] }, /unloads tool "Ghost", which no earlier part of the request declares/],
@@ -60,7 +61,11 @@ describe('Kimi requests', () => {
     const body = {
       tools: [
         { type: 'builtin_function', function: { name: '$web_search' } },
-        chatTool('Composite', { allOf: [{ type: 'object', properties: { a: { type: 'integer', enum: [1, 2] } } }] }),
+        chatTool('RootUnion', {
+          type: 'object',
+          properties: { a: { type: 'integer', enum: [1, 2] }, b: { type: 'string' } },
+          anyOf: [{ required: ['a'] }, { type: 'string', anyOf: [{ minLength: 1 }] }],
+        }),
         chatTool('Recursive', { type: 'object', properties: { child: { $ref: '#' } }, required: ['child'] }),
       ],
       messages: [

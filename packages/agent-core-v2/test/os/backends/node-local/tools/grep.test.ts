@@ -15,12 +15,7 @@ import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivati
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { stubLoopWithHooks } from '../../../../agent/loop/stubs';
-import {
-  _clearAgentToolContributionsForTests,
-  AgentToolContribution,
-  getAgentToolContributions,
-  overrideAgentToolService,
-} from '#/agent/toolRegistry/toolContribution';
+import { AgentToolContribution, type AgentToolContribution as AgentToolContributionRecord } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -65,9 +60,9 @@ vi.mock('#/os/backends/node-local/tools/rgLocator', () => ({
 const signal = new AbortController().signal;
 
 class TestContributionAssembly extends Service {
-  constructor() {
+  constructor(records: readonly AgentToolContributionRecord[]) {
     super();
-    for (const record of getAgentToolContributions()) {
+    for (const record of records) {
       this.provide(AgentToolContribution, record);
     }
   }
@@ -321,15 +316,13 @@ afterEach(() => {
 
 describe('GrepTool', () => {
   it('registers contribution metadata through the production DI path', async () => {
-    const savedContributions = [...getAgentToolContributions()];
     const disposables = new DisposableStore();
     try {
-      _clearAgentToolContributionsForTests();
-      overrideAgentToolService(IGrepTool, ProductionGrepTool, {
-        name: 'Grep',
-        source: 'user',
-        disclosure: 'deferred',
-      });
+      const contributions: AgentToolContributionRecord[] = [{
+        id: IGrepTool,
+        ctor: ProductionGrepTool,
+        options: { name: 'Grep', source: 'user', disclosure: 'deferred' },
+      }];
 
       const ix = createServices(disposables, {
         strict: true,
@@ -380,7 +373,7 @@ describe('GrepTool', () => {
         },
       });
 
-      disposables.add(ix.createInstance(TestContributionAssembly));
+      disposables.add(ix.createInstance(TestContributionAssembly, contributions));
       await ix.get(IAgentToolActivationService).activate();
       const tool = ix.get(IAgentToolRegistryService).resolve('Grep');
       const info = ix.get(IAgentToolRegistryService).list().find((entry) => entry.name === 'Grep');
@@ -390,10 +383,6 @@ describe('GrepTool', () => {
       expect(info).toMatchObject({ source: 'user', disclosure: 'deferred' });
     } finally {
       disposables.dispose();
-      _clearAgentToolContributionsForTests();
-      for (const contribution of savedContributions) {
-        overrideAgentToolService(contribution.id, contribution.ctor, contribution.options);
-      }
     }
   });
 

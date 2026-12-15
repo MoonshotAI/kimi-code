@@ -8,6 +8,7 @@ agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管�
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `allow-once-uploads-only-the-selected-receipt` | 同名同大小文件中，页面拿到的是获批的外部文件。原页再次请求同一文件时需要重新批准，拒绝后没有第二次接收 | 延伸 #6069 工作区外上传审批 | 测试页在浏览器里计算样本 batch-02 的 SHA-256 并清空选择框。先等待站点收到选择记录，再读页面摘要。两次都检查审批和实际接收次数。 |
 | `taking-over-prevents-the-next-browser-action` | 模型打开并读 Save 页面，回合结束后控制工具栏消失；下一回合模型重新拿到标签、在点击前挂起，用户接管后点击被拒绝，服务端保存次数为零，模型收到 BROWSER_USER_TAKEOVER，后续回复显示出来 | #6069 | 契约：回合结束就交还浏览器；接管立即阻止本回合的后续操作，模型必须知道原因。现状：Agent is in control 工具栏和 Take over 按钮的文案。造景：页面、提示词和回复 |
 | `outside-workspace-uploads-need-user-approval` | 工作区文件直接上传；工作区外文件先返回 WAITING_FOR_USER，拒绝时页面收不到文件且模型知道已拒绝，允许一次时服务端只收到获批文件名；源文件不变 | #6069 | 契约：未批准的文件不能到页面，批准必须对应完整路径，决定交给模型。现状：Allow upload?、Allow once、Deny 文案。造景：文件名、内容、回复；工作区外的文件放在测试根目录的 `outside/`，不在工作区、用户目录和下载目录里，各平台都必须问用户 |
 | `agent-answers-a-confirm-it-opened-and-other-page-work-waits` | agent 点了会弹 `confirm` 的按钮，工具结果里有这个待回答的对话框（回答者是 agent），浮层上用户看得到它、标着 agent；没回答之前 agent 读页面被拒绝（`DIALOG_OPEN`），页面也还没拿到结果；agent 用 `page.dialog.respond` 接受之后页面才收到「确定」 | #6108 | 契约：对话框挂着时页面一直等、agent 不能接着操作页面，回答只到达页面一次。现状：工具结果的表格写法、`DIALOG_OPEN` 错误码、`Agent in control` 标记。造景：测试站点的 `/desk` 页，页面把结果报给站点服务端 |

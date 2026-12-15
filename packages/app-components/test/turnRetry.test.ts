@@ -143,7 +143,7 @@ describe('ChatPane retry indicator', () => {
       label: '正在重试（2/10） · 5s',
       reason: '429 · request reached user+model max RPM: 50',
     });
-    expect(await hoverRetry()).toBe('rate_limit · HTTP 429\nrequest reached user+model max RPM: 50\n第 2/10 次尝试 · 4200ms 后重试');
+    expect(await hoverRetry()).toBe('rate_limit · HTTP 429\nrequest reached user+model max RPM: 50\n第 2/10 次尝试 · 5s 后重试');
   });
 
   it('cleans provider, APIStatusError and duplicate HTTP prefixes from 429 slow down JSON', async () => {
@@ -158,7 +158,7 @@ describe('ChatPane retry indicator', () => {
     await nextTick();
 
     expect(renderedRetry()).toEqual({ label: 'Retrying (3/10) · 2s', reason: '429 · slow down' });
-    expect(await hoverRetry()).toBe('rate_limit · HTTP 429\nslow down\nAttempt 3/10 · retrying in 2000ms');
+    expect(await hoverRetry()).toBe('rate_limit · HTTP 429\nslow down\nAttempt 3/10 · retrying in 2s');
   });
 
   it('shows the raw status code and message for overloaded errors', async () => {
@@ -172,45 +172,45 @@ describe('ChatPane retry indicator', () => {
     });
     await nextTick();
     expect(renderedRetry()).toEqual({ label: '正在重试（2/10） · 8s', reason: '529 · Overloaded: backend anthropic failure' });
-    expect(await hoverRetry()).toBe('overloaded · HTTP 529\nOverloaded: backend anthropic failure\n第 2/10 次尝试 · 8000ms 后重试');
+    expect(await hoverRetry()).toBe('overloaded · HTTP 529\nOverloaded: backend anthropic failure\n第 2/10 次尝试 · 8s 后重试');
 
     app?.unmount();
     mount({ nextAttempt: 2, maxAttempts: 10, delayMs: 4000, statusCode: 503, errorName: 'overloaded' }, 'en');
     await nextTick();
     expect(renderedRetry()).toEqual({ label: 'Retrying (2/10) · 4s', reason: '503' });
-    expect(await hoverRetry()).toBe('overloaded · HTTP 503\n(No detailed error message)\nAttempt 2/10 · retrying in 4000ms');
+    expect(await hoverRetry()).toBe('overloaded · HTTP 503\nAttempt 2/10 · retrying in 4s');
 
     app?.unmount();
     mount({ nextAttempt: 2, maxAttempts: 10, delayMs: 4000, errorName: 'overloaded' }, 'en');
     await nextTick();
     expect(renderedRetry()).toEqual({ label: 'Retrying (2/10) · 4s', reason: 'overloaded' });
-    expect(await hoverRetry()).toBe('overloaded\n(No detailed error message)\nAttempt 2/10 · retrying in 4000ms');
+    expect(await hoverRetry()).toBe('overloaded\nAttempt 2/10 · retrying in 4s');
   });
 
   it('shows only the status code on the main line when a 500 has an empty message', async () => {
     mount({ nextAttempt: 1, maxAttempts: 10, delayMs: 500, statusCode: 500, errorName: 'status', errorMessage: '   ' });
     await nextTick();
     expect(renderedRetry()).toEqual({ label: '正在重试（1/10） · 1s', reason: '500' });
-    expect(await hoverRetry()).toBe('status · HTTP 500\n（无详细错误信息）\n第 1/10 次尝试 · 500ms 后重试');
+    expect(await hoverRetry()).toBe('status · HTTP 500\n第 1/10 次尝试 · 1s 后重试');
   });
 
   it('shows raw connection and timeout messages without an HTTP status code', async () => {
     mount({ nextAttempt: 2, maxAttempts: 10, delayMs: 1500, errorName: 'connection', errorMessage: 'fetch failed' });
     await nextTick();
     expect(renderedRetry()).toEqual({ label: '正在重试（2/10） · 2s', reason: 'fetch failed' });
-    expect(await hoverRetry()).toBe('connection\nfetch failed\n第 2/10 次尝试 · 1500ms 后重试');
+    expect(await hoverRetry()).toBe('connection\nfetch failed\n第 2/10 次尝试 · 2s 后重试');
 
     app?.unmount();
     mount({ nextAttempt: 3, maxAttempts: 10, delayMs: 4100, errorName: 'TypeError', errorMessage: 'fetch failed' }, 'en');
     await nextTick();
     expect(renderedRetry()).toEqual({ label: 'Retrying (3/10) · 5s', reason: 'fetch failed' });
-    expect(await hoverRetry()).toBe('TypeError\nfetch failed\nAttempt 3/10 · retrying in 4100ms');
+    expect(await hoverRetry()).toBe('TypeError\nfetch failed\nAttempt 3/10 · retrying in 5s');
 
     app?.unmount();
     mount({ nextAttempt: 4, maxAttempts: 10, delayMs: 16000, errorName: 'timeout', errorMessage: 'Request timed out.' }, 'en');
     await nextTick();
     expect(renderedRetry()).toEqual({ label: 'Retrying (4/10) · 16s', reason: 'Request timed out.' });
-    expect(await hoverRetry()).toBe('timeout\nRequest timed out.\nAttempt 4/10 · retrying in 16000ms');
+    expect(await hoverRetry()).toBe('timeout\nRequest timed out.\nAttempt 4/10 · retrying in 16s');
   });
 
   it('keeps the full raw reason in one flex row for narrow-column ellipsis and reveals it on hover', async () => {
@@ -236,7 +236,7 @@ describe('ChatPane retry indicator', () => {
     Object.defineProperty(reasonEl, 'clientWidth', { value: 92, configurable: true });
     Object.defineProperty(reasonEl, 'scrollWidth', { value: 680, configurable: true });
     expect(reasonEl.scrollWidth).toBeGreaterThan(reasonEl.clientWidth);
-    expect(await hoverRetry()).toBe(`rate_limit · HTTP 429\n${longMessage}\n第 2/10 次尝试 · 8000ms 后重试`);
+    expect(await hoverRetry()).toBe(`rate_limit · HTTP 429\n${longMessage}\n第 2/10 次尝试 · 8s 后重试`);
   });
 
   it('shows the immediate retry state when delayMs is zero', async () => {
@@ -376,11 +376,14 @@ describe('cleanRetryErrorMessage', () => {
     );
   });
 
-  it('falls back to generic error metadata and localized no-detail text in tooltips', () => {
+  it('falls back to generic error metadata and omits empty detail in tooltips', () => {
     const t = (key: string, params?: Record<string, unknown>) =>
-      key === 'conversation.retryNoDetail'
-        ? '(No detailed error message)'
-        : `Attempt ${String(params?.n)}/${String(params?.max)}`;
-    expect(retryTooltipText({ nextAttempt: 1, maxAttempts: 10 }, t)).toBe('error\n(No detailed error message)\nAttempt 1/10');
+      key === 'conversation.retrySending'
+        ? 'Sending…'
+        : `Attempt ${String(params?.n)}/${String(params?.max)} · retrying in ${String(params?.secs)}s`;
+    expect(retryTooltipText({ nextAttempt: 1, maxAttempts: 10 }, t)).toBe('error\nSending…');
+    expect(retryTooltipText({ nextAttempt: 1, maxAttempts: 10, delayMs: 500 }, t)).toBe(
+      'error\nAttempt 1/10 · retrying in 1s',
+    );
   });
 });

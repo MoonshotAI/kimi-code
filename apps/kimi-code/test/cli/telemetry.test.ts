@@ -26,8 +26,8 @@ vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   withTelemetryContext: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-oauth')>();
+vi.mock('@moonshot-ai/kimi-code-account', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-account')>();
   return {
     ...actual,
     createKimiDeviceId: mocks.createKimiDeviceId,

@@ -1,12 +1,12 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 import {
+  baseUpdateSessionProfileRequestSchema,
   sessionAgentConfigPartialSchema,
   sessionWarningSchema,
   sessionWarningsResponseSchema,
-  updateSessionProfileRequestSchema as engineUpdateSessionProfileRequestSchema,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
 import { ErrorCode } from './error-codes';
 import { pendingInteractionSchema } from './interaction';
@@ -25,9 +25,9 @@ export { sessionWarningSchema, sessionWarningsResponseSchema };
 export type {
   SessionWarning,
   SessionWarningsResponse,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
-export const updateSessionProfileRequestSchema = engineUpdateSessionProfileRequestSchema.extend({
+export const updateSessionProfileRequestSchema = baseUpdateSessionProfileRequestSchema.extend({
   agent_config: sessionAgentConfigPartialSchema
     .extend({ profile: creationOnlyProfileSchema })
     .optional(),
@@ -452,6 +452,7 @@ export type CancelPromptPredictionResponse = z.infer<typeof cancelPromptPredicti
 
 export const compactSessionBodySchema = z.object({
   instruction: z.string().optional(),
+  prompt_id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
 });
 
 export const compactSessionRequestSchema = z.preprocess(
@@ -460,7 +461,10 @@ export const compactSessionRequestSchema = z.preprocess(
 );
 export type CompactSessionRequest = z.infer<typeof compactSessionRequestSchema>;
 
-export const compactSessionResponseSchema = z.object({});
+export const compactSessionResponseSchema = z.object({
+  accepted_as: z.enum(['compact', 'queue']),
+  prompt_id: z.string().min(1),
+});
 export type CompactSessionResponse = z.infer<typeof compactSessionResponseSchema>;
 
 export const undoSessionRequestSchema = z.object({

@@ -4,6 +4,7 @@ import {
   MAX_USER_LEVEL,
   formatQuotaLabel,
   formatResetAt,
+  isCodeMembershipPlan,
   isFreePlan,
   moneyParts,
   monthlyBreakdown,
@@ -172,6 +173,23 @@ describe('isFreePlan', () => {
     expect(isFreePlan(11, 2)).toBe(true);
     expect(isFreePlan(16, 2)).toBe(false);
     expect(isFreePlan(30, 2)).toBe(false);
+  });
+});
+
+describe('isCodeMembershipPlan', () => {
+  it.each<[number, number | undefined, boolean]>([
+    [10, 1, false],
+    [10, undefined, false],
+    [11, 1, true],
+    [20, 1, true],
+    [30, 1, true],
+    [10, 2, false],
+    [15, 2, false],
+    [16, 2, true],
+    [20, 2, true],
+    [30, 2, true],
+  ])('treats userLevel %i with goodsVersion %s as code membership: %s', (userLevel, goodsVersion, expected) => {
+    expect(isCodeMembershipPlan(userLevel, goodsVersion)).toBe(expected);
   });
 });
 

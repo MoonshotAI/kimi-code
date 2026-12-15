@@ -1,13 +1,13 @@
 import { z } from 'zod';
 
-import { CLIENT_KINDS, IMPORTABLE_CLIENT_KINDS, VISIBILITY_CLIENT_KINDS } from '@moonshot-ai/agent-core-v2';
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import {
+  clientKindSchema,
+  importableClientKindSchema,
+  isoDateTimeSchema,
+  visibilityClientKindSchema,
+} from './primitives';
 
-export const clientKindSchema = z.enum(CLIENT_KINDS);
-
-export const visibilityClientKindSchema = z.enum(VISIBILITY_CLIENT_KINDS);
-
-export const importableClientKindSchema = z.enum(IMPORTABLE_CLIENT_KINDS);
+export { clientKindSchema, importableClientKindSchema, visibilityClientKindSchema };
 
 export const workspaceIdSchema = z
   .string()

@@ -210,4 +210,50 @@ describe('calibrated token estimation', () => {
     expect(anchored).toBe(3050 + estimateMessageTokens(history[2]!));
     expect(estimateUsedContextTokens([createUserMessage('Hi')], { systemPrompt: 'sys' })).toBeGreaterThan(estimateTextTokens('Hi'));
   });
+
+  it('anchors request input estimation on the latest assistant usage and estimates only the suffix', () => {
+    const tail: Message = { role: 'tool', toolCallId: 't1', content: [{ type: 'text', text: 'ok' }] };
+    const messages: Message[] = [
+      createUserMessage('{"q":0}'.repeat(5_000)),
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"a":1}'.repeat(20_000) }],
+        toolCalls: [],
+        attributes: { usage: { inputOther: 30_000, output: 20_000, inputCacheCreation: 0 } },
+      },
+      tail,
+    ];
+    const request = {
+      model: { spec: { provider: 'kimi', name: 'kimi-k3.1-pro' } },
+      protocol: { base: { name: 'openai' } },
+      profile: { systemPrompt: 'system prompt', tools: [] },
+      content: { messages },
+    } as unknown as LlmRequest;
+    expect(estimateRequestInputTokens(request)).toBe(50_000 + estimateMessageTokens(tail));
+  });
+
+  it('keeps unanchored thinking tokens only when thinking keep is all and effort is enabled', () => {
+    const messages: Message[] = [
+      createUserMessage('Hi'),
+      {
+        role: 'assistant',
+        content: [
+          { type: 'think', think: 'Let me think about this carefully.' },
+          { type: 'text', text: 'Hello' },
+        ],
+        toolCalls: [],
+      },
+    ];
+    const requestWith = (thinking?: { keep: string; effort: string }): LlmRequest => ({
+      model: { spec: { provider: 'kimi', name: 'kimi-k3.1-pro' }, thinking },
+      protocol: { base: { name: 'openai' } },
+      content: { messages },
+    } as unknown as LlmRequest);
+
+    const withoutThinking = estimateRequestInputTokens(requestWith());
+    const withThinking = estimateRequestInputTokens(requestWith({ keep: 'all', effort: 'high' }));
+    const effortOff = estimateRequestInputTokens(requestWith({ keep: 'all', effort: 'off' }));
+    expect(withThinking).toBeGreaterThan(withoutThinking);
+    expect(effortOff).toBe(withoutThinking);
+  });
 });
