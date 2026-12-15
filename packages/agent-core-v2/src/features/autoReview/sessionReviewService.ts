@@ -25,12 +25,7 @@ import {
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
-import {
-  assertModelSupportsConfiguredEffort,
-  resolveSubagentModelPool,
-  SECONDARY_MODEL_SECTION,
-  type SecondaryModelConfig,
-} from '#/session/subagent/configSection';
+import { assertModelSupportsConfiguredEffort } from '#/session/subagent/configSection';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
@@ -158,23 +153,19 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
   }
 
   assertConfigValid(): void {
-    const configured = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION)?.model
-      ?? resolveSubagentModelPool(this.configService)?.defaultModel;
+    const configured = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION)?.model;
     if (configured !== undefined) this.assertReviewModelValid(configured);
   }
 
   private bindingFor(mainModelAlias: string): ReviewBinding {
     const config = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION);
     if (config?.model !== undefined) return { modelAlias: config.model, effort: config.effort };
-    const pooled = resolveSubagentModelPool(this.configService)?.defaultModel;
-    if (pooled === undefined) return { modelAlias: mainModelAlias, effort: config?.effort };
-    const secondary = this.configService.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION);
-    return { modelAlias: pooled, effort: config?.effort ?? secondary?.defaultEffort };
+    return { modelAlias: mainModelAlias, effort: config?.effort };
   }
 
   private assertReviewModelValid(modelAlias: string): void {
     const config = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION);
-    const configured = config?.model ?? resolveSubagentModelPool(this.configService)?.defaultModel;
+    const configured = config?.model;
     const pinned = this.managedPolicy?.managedConfig?.[DEFAULT_MODEL_SECTION];
     if (typeof pinned === 'string' && pinned.length > 0 && modelAlias !== pinned) {
       throw managedModelBlocked(modelAlias, `model is pinned to "${pinned}"`);

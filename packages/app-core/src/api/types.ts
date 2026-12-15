@@ -1138,6 +1138,11 @@ export interface AppConfig {
     force?: boolean;
     defaultEffort?: string;
   } | null;
+  autoReview?: {
+    model?: string;
+    effort?: string;
+    timeoutMs?: number;
+  };
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };
   planMode?: boolean;

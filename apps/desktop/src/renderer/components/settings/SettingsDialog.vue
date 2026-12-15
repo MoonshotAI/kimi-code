@@ -236,6 +236,15 @@ async function onTowerChange(on: boolean): Promise<void> {
 async function onAutoReviewChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('auto_review', on)) {
     track('settings_changed', { key: 'auto-review', value: on ? 'on' : 'off', source_panel: 'settings' });
+    if (on && showAutoReviewFallbackNotice.value) {
+      void confirm({
+        title: t('settings.lab.autoReviewFallbackNoticeTitle'),
+        message: t('settings.lab.autoReviewFallbackNoticeMessage'),
+        confirmLabel: t('settings.lab.autoReviewFallbackNoticeConfirm'),
+        variant: 'primary',
+        hideCancel: true,
+      });
+    }
   }
 }
 
@@ -669,6 +678,15 @@ const secondaryModelEffort = computed(() => props.config?.secondaryModel?.defaul
 
 const modelInfoById = computed(() =>
   Object.fromEntries((props.models ?? []).map((model) => [model.id, model])),
+);
+
+const effectiveConfig = computed(() => configStore().config ?? props.config ?? null);
+const hasConfiguredAutoReview = computed(() => {
+  const model = effectiveConfig.value?.autoReview?.model;
+  return typeof model === 'string' && model.trim().length > 0;
+});
+const showAutoReviewFallbackNotice = computed(
+  () => !signedIn.value && !hasConfiguredAutoReview.value,
 );
 
 async function setSecondaryModel(value: { model: string | null; effort?: string }): Promise<void> {

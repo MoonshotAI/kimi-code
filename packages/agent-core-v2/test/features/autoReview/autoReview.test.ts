@@ -361,13 +361,13 @@ describe('SessionAutoReviewService', () => {
     ['[auto_review].effort = off when explicitly configured', { effort: 'off' }, 'off'],
     ['[auto_review].effort while thinking is disabled', { effort: 'high', thinking: { enabled: false } }, 'high'],
     ['[auto_review].effort over forced effort on a trait-driven provider', { effort: 'low', thinking: { forcedEffort: 'max' }, providerType: 'kimi' }, 'low'],
-    ['[secondary_model].default_effort with the borrowed secondary model', { configured: false, secondaryModel: pooled }, 'high'],
-    ['[auto_review].effort over the borrowed [secondary_model].default_effort', { effort: 'max', secondaryModel: pooled }, 'max'],
+    ['the main model lowest non-off effort without borrowing [secondary_model]', { configured: false, secondaryModel: pooled }, 'low'],
     ['the review model lowest non-off effort without borrowing [secondary_model].default_effort', { model: 'review-model', secondaryModel: pooled }, 'low'],
   ] as const)('requests %s', async (_label, options, effort) => {
     const { providerType, ...rest } = options as typeof options & { readonly providerType?: string };
     const catalogModel = effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' }, providerType);
-    await execute(makeSessionService({ catalogModel, ...rest }));
+    const result = await execute(makeSessionService({ catalogModel, ...rest }));
+    expect(result.modelAlias).toBe('model' in rest ? rest.model : 'main-model');
     expect(requestedEfforts).toEqual([effort]);
   });
 
@@ -375,9 +375,7 @@ describe('SessionAutoReviewService', () => {
     const catalogModel = effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' });
     expect(() => makeSessionService({ catalogModel, model: 'review-model', effort: 'xhigh' }))
       .toThrow('[auto_review].effort "xhigh" is not supported by model "review-model"');
-    expect(() => makeSessionService({ catalogModel, secondaryModel: { defaultModel: 'secondary-model' }, effort: 'xhigh' }))
-      .toThrow('[auto_review].effort "xhigh" is not supported by model "secondary-model"');
-    await expect(execute(makeSessionService({ catalogModel, effort: 'xhigh' })))
+    await expect(execute(makeSessionService({ catalogModel, secondaryModel: { defaultModel: 'secondary-model' }, effort: 'xhigh' })))
       .rejects.toThrow('[auto_review].effort "xhigh" is not supported by model "main-model"');
     expect(requestedEfforts).toEqual([]);
   });

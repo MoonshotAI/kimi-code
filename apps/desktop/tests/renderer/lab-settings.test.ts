@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { createApp, defineComponent, h, nextTick, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { ConfirmDialogHost } from '@moonshot-ai/app-components';
@@ -491,6 +491,118 @@ describe('SettingsDialog Lab two-tier layout', () => {
     towerSwitch.click();
     await vi.waitFor(() => expect(towerSwitch.getAttribute('aria-checked')).toBe('true'));
     expect(hints()).toEqual([description]);
+  }, 60_000);
+
+  it('prompts when enabling auto_review without [auto_review].model for non-managed users, and skips the prompt when configured or signed in to managed Kimi Code', async () => {
+    vi.stubGlobal('kimiDesktop', undefined);
+    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
+    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { default: SettingsDialog } = await import(
+      '../../src/renderer/components/settings/SettingsDialog.vue'
+    );
+
+    i18n.global.locale.value = 'zh';
+    const setConfig = vi.fn().mockResolvedValue({ providers: {} });
+    initClientApi(createFakeKimiWebApi({
+      setConfig,
+      getMeta: vi.fn().mockResolvedValue(null),
+    } as never));
+    setKimiClientDeps({ t: (key: string) => key });
+    configStore().experimentalBeta = {
+      profile: 'desktop',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
+    configStore().experimentalFeatures = [
+      {
+        id: 'auto_review',
+        title: 'Auto Review',
+        description: 'Review Bash and MCP tool calls',
+        env: 'KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW',
+        stage: 'experimental',
+        effectTiming: 'immediate',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
+    ];
+
+    const managedStatus = ref<string | null>(null);
+    const host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      render: () =>
+        h('div', [
+          h(SettingsDialog, {
+            colorScheme: 'light',
+            fontScale: 'medium',
+            managedProviderStatus: managedStatus.value,
+            notify: false,
+            notifySound: false,
+            onFetchUsage: async () => ({ kind: 'error' }) as never,
+          }),
+          h(ConfirmDialogHost),
+        ]),
+    });
+    app.use(i18n);
+    app.use(clientPinia);
+    app.provide(KimiI18nKey, { t: (key: string) => key });
+    app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+    app.mount(host);
+    await flush();
+
+    [...document.querySelectorAll<HTMLButtonElement>('button.tab')]
+      .find((btn) => btn.textContent?.includes('实验室'))!
+      .click();
+    await flush();
+
+    const autoReviewSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="自动复核"]',
+    )!;
+    const hints = () =>
+      [...autoReviewSwitch.closest('.row')!.querySelectorAll('.hint')].map((el) => el.textContent?.trim());
+
+    expect(hints()).toHaveLength(1);
+    autoReviewSwitch.click();
+    await flush();
+
+    expect(autoReviewSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(useConfirmDialog().current.value).toMatchObject({
+      title: '将使用主模型复核',
+      hideCancel: true,
+    });
+    expect(hints()).toHaveLength(1);
+    useConfirmDialog().settle(true);
+    await flush();
+
+    autoReviewSwitch.click();
+    await flush();
+    expect(useConfirmDialog().current.value).toBeNull();
+
+    setConfig.mockResolvedValueOnce({
+      providers: {},
+      autoReview: { model: 'custom/fast' },
+    });
+    autoReviewSwitch.click();
+    await flush();
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(hints()).toHaveLength(1);
+
+    autoReviewSwitch.click();
+    await flush();
+    managedStatus.value = 'authenticated';
+    setConfig.mockResolvedValueOnce({
+      providers: {},
+      defaultModel: 'kimi-code/kimi-for-coding',
+    });
+    autoReviewSwitch.click();
+    await flush();
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(hints()).toHaveLength(1);
   }, 60_000);
 });
 
