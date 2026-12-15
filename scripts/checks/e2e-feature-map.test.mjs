@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { COMMAND_TABLES, CONFIG_MANIFEST } from './e2e-cache-sources.mjs';
-import { codeEntries, layoutProblems, mapLayout, mapProblems, playwrightProjects, readMap } from './e2e-feature-map.mjs';
+import { VERBS_FILE, codeEntries, layoutProblems, mapLayout, mapProblems, playwrightProjects, readMap, verbSurfaces } from './e2e-feature-map.mjs';
 
 const lines = (...rows) => rows.join('\n');
 const byText = (a, b) => a.localeCompare(b);
 const [TUI, APP, ACP] = COMMAND_TABLES.map(({ file }) => file);
+const CLI = 'apps/kimi-code/src/cli/commands.ts';
+const EDITOR_CALLS = 'packages/acp-server/src/acp-client.ts';
 
 const repo = {
   [TUI]: lines('export const BUILTIN_SLASH_COMMANDS: readonly SlashCommand[] = [', "  { name: 'model', aliases: ['m'] },", "  { name: 'compact' },", '];'),
@@ -40,6 +42,33 @@ const repo = {
     'registerFlagDefinition(towerFlag);',
   ),
   'packages/kap-server/src/notify/flag.ts': lines('const notifyFlag = {', "  id: 'notify_user',", '};', '', 'registerFlagDefinition(notifyFlag);'),
+  [EDITOR_CALLS]: lines(
+    'return {',
+    '  sessionUpdate: (params) => client.notify(methods.client.session.update, params),',
+    '  readTextFile: (params) => client.request(methods.client.fs.readTextFile, params),',
+    '};',
+  ),
+  [CLI]: lines(
+    "import { Command, Option } from 'commander';",
+    "const program = new Command('kimi').version('1.0.0');",
+    "program.option('-m, --model <model>', 'Model for this run').option('--rc, --remote-control', 'Let another client drive the session');",
+    "program.addOption(new Option('--debug-dump').hideHelp());",
+    "program.command('vis').option('--port <port>', 'Port to listen on');",
+    "const server = program.command('server', { hidden: true }).option('--open', 'Open the browser');",
+    "server.command('kill');",
+  ),
+  [VERBS_FILE]: lines(
+    "export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;",
+    'export const VERBS = {',
+    '  send: { on: SURFACES, checksInterface: false },',
+    '  switchModel: {',
+    "    on: ['tui', 'desktop', 'web'],",
+    "    absentBecause: { acp: 'An editor only picks among the models the agent offers.' },",
+    '    checksInterface: false,',
+    '  },',
+    "  pinSession: { on: ['desktop', 'web'], checksInterface: false },",
+    '};',
+  ),
 };
 const files = Object.keys(repo);
 const readText = (file) => repo[file];
@@ -58,11 +87,18 @@ const ALL_ENTRIES = [
   'acp-method:initialize',
   'acp-method:session.cancel',
   'acp-method:session/set_model',
+  'acp-client:session.update',
+  'acp-client:fs.readTextFile',
   'kap:GET /api/v1/sessions',
   'kap:HEAD /api/v1/hosts/{id}/proxy',
   'kap-ws:pong',
   'flag:tower',
   'flag:notify_user',
+  'cli:vis',
+  'cli:--model',
+  'cli:--remote-control',
+  'cli:--port',
+  'cli:--version',
 ];
 
 function feature(id, overrides = {}) {
@@ -79,8 +115,8 @@ const PROJECTS = new Map([
 function validMap() {
   return {
     features: [
-      feature('T01', { sources: ['tui-command:model', 'cli:--model'], tests: ['apps/kimi-code/test/model.test.ts'] }),
-      feature('T02', { sources: ALL_ENTRIES.filter((key) => key !== 'tui-command:model' && !key.startsWith('flag:')) }),
+      feature('T01', { surfaces: ['tui', 'cli'], sources: ['tui-command:model', 'cli:--model', 'verb:switchModel'], tests: ['apps/kimi-code/test/model.test.ts'] }),
+      feature('T02', { surfaces: ['tui', 'desktop', 'web', 'acp', 'cli', 'kap'], sources: ALL_ENTRIES.filter((key) => key !== 'tui-command:model' && !key.startsWith('flag:')) }),
       feature('X01', { sources: ['flag:tower'], flag: 'tower', risk: 'P2' }),
       feature('X02', { sources: ['flag:notify_user'], flag: 'notify_user', risk: 'P2' }),
     ],
@@ -115,9 +151,9 @@ function validMap() {
   };
 }
 
-function problemsOf(map, projects = PROJECTS) {
-  const { entries } = codeEntries(files, readText);
-  return mapProblems({ map, entries, specs: SPECS, exists: (file) => file === 'apps/kimi-code/test/model.test.ts', projects });
+function problemsOf(map, projects = PROJECTS, texts = repo) {
+  const { entries, cli, verbs } = codeEntries(Object.keys(texts), (file) => texts[file]);
+  return mapProblems({ map, entries, cli, verbs, specs: SPECS, exists: (file) => file === 'apps/kimi-code/test/model.test.ts', projects });
 }
 
 await test('reads every kind of entry point from the code, the way the product registers it', () => {
@@ -145,6 +181,48 @@ await test('reports a list spread into the tool table that it cannot read, and a
   assert.deepEqual(codeEntries(flagless, readText).problems, ['TOOL_SPREADS lets TOWER_MAIN_EXECUTION_TOOL_NAMES in AGENT_TOOLS stand for flag:tower, which is no longer an entry point in the code']);
 });
 
+await test('reads CLI commands and options the way commander registers them, and leaves hidden ones out of the entry points', () => {
+  const { entries, cli } = codeEntries(files, readText);
+  assert.deepEqual(
+    entries.filter((item) => item.key.startsWith('cli:')).map(({ key, where, aliases }) => [key, where, aliases]),
+    [
+      ['cli:vis', CLI, ['vis']],
+      ['cli:--model', CLI, ['--model']],
+      ['cli:--remote-control', CLI, ['--rc', '--remote-control']],
+      ['cli:--port', CLI, ['--port']],
+      ['cli:--version', CLI, ['--version']],
+    ],
+  );
+  assert.deepEqual([...cli].toSorted(byText), ['--debug-dump', '--model', '--open', '--port', '--rc', '--remote-control', '--version', 'kill', 'server', 'vis'].toSorted(byText));
+  const unlisted = { ...repo, [CLI]: repo[CLI].replace("server.command('kill');", '') };
+  assert.deepEqual(codeEntries(Object.keys(unlisted), (file) => unlisted[file]).problems, ['CLI_UNDER_HIDDEN in scripts/checks/e2e-feature-map.mjs lists kill, which the CLI no longer defines; remove it']);
+});
+
+await test('reports editor calls, a CLI or a verb table it cannot find instead of reading them as empty', () => {
+  const bare = Object.fromEntries(Object.entries(repo).filter(([file]) => ![EDITOR_CALLS, CLI, VERBS_FILE].includes(file)));
+  assert.deepEqual(codeEntries(Object.keys(bare), (file) => bare[file]).problems, [
+    'cannot find any methods.client call in packages/acp-server/src',
+    'cannot find any commander command or option in apps/kimi-code/src',
+    'CLI_UNDER_HIDDEN in scripts/checks/e2e-feature-map.mjs lists kill, which the CLI no longer defines; remove it',
+    'CLI_UNDER_HIDDEN in scripts/checks/e2e-feature-map.mjs lists --open, which the CLI no longer defines; remove it',
+    `cannot read VERBS and SURFACES in ${VERBS_FILE}`,
+  ]);
+});
+
+await test('reads the surfaces each E2E verb runs on from the verb table', () => {
+  assert.deepEqual(
+    verbSurfaces(repo[VERBS_FILE]),
+    new Map([
+      ['send', ['tui', 'acp', 'desktop', 'web']],
+      ['switchModel', ['tui', 'desktop', 'web']],
+      ['pinSession', ['desktop', 'web']],
+    ]),
+  );
+  assert.equal(verbSurfaces(repo[VERBS_FILE].replace("on: ['desktop', 'web']", 'on: APP_SURFACES')).get('pinSession'), undefined);
+  assert.equal(verbSurfaces(repo[VERBS_FILE].replace(/export const SURFACES.*\n/, '')), undefined);
+  assert.equal(verbSurfaces(undefined), undefined);
+});
+
 await test('accepts a map where every entry point has a feature and every scenario is indexed', () => {
   assert.deepEqual(problemsOf(validMap()), []);
 });
@@ -158,15 +236,54 @@ await test('names a new slash command that has no feature, and a source that lef
   ]);
 });
 
-await test('leaves CLI sources to the CLI test but still rejects unknown kinds and missing tests', () => {
+await test('rejects a source of an unknown kind and tests that do not exist', () => {
   const map = validMap();
-  map.features[0].feature.sources = ['tui-command:model', 'cli:--anything', 'slash:model'];
+  map.features[0].feature.sources = ['tui-command:model', 'cli:--model', 'slash:model'];
   map.features[0].feature.tests = ['apps/kimi-code/test/gone.test.ts', 'tests/e2e/scenarios/model/switch.spec.ts'];
   assert.deepEqual(problemsOf(map), [
-    `T01: source slash:model is not one of tui-command, app-command, acp-command, settings-tab, tool, skill, config, acp-method, kap, kap-ws, flag, cli`,
+    `T01: source slash:model is not one of tui-command, app-command, acp-command, settings-tab, tool, skill, config, acp-method, acp-client, kap, kap-ws, flag, cli, verb`,
     'T01: tests lists apps/kimi-code/test/gone.test.ts, which does not exist',
     'T01: tests lists tests/e2e/scenarios/model/switch.spec.ts; E2E scenarios are linked to features in tests/e2e/feature-map/scenarios.json',
   ]);
+});
+
+await test('checks each word of a cli: source against what the CLI defines, hidden or not, and lets either long name of an option claim it', () => {
+  const map = validMap();
+  const sources = map.features[1].feature.sources;
+  map.features[1].feature.sources = [...sources.map((key) => (key === 'cli:--remote-control' ? 'cli:--rc' : key)), 'cli:server --open'];
+  assert.deepEqual(problemsOf(map), []);
+  map.features[1].feature.sources = sources.map((key) => (key === 'cli:vis' ? 'cli:vis --nope' : key));
+  assert.deepEqual(problemsOf(map), ['T02: source cli:vis --nope names --nope, which the CLI in apps/kimi-code/src no longer defines; remove it or correct its name']);
+  map.features[1].feature.sources = sources.filter((key) => key !== 'cli:vis');
+  assert.deepEqual(problemsOf(map), [
+    `cli:vis (from ${CLI}) has no feature in tests/e2e/feature-map/features: add one with "sources": ["cli:vis"], and leave "tests" empty if nothing tests it yet`,
+  ]);
+});
+
+await test('requires a feature to list the surface each of its entry points belongs to', () => {
+  const map = validMap();
+  map.features[0].feature.surfaces = ['tui'];
+  map.features[1].feature.surfaces = ['tui', 'desktop', 'acp', 'cli'];
+  assert.deepEqual(problemsOf(map), [
+    'T01: source cli:--model is an entry point of cli, but surfaces lists tui',
+    'T02: source kap:GET /api/v1/sessions is an entry point of kap, but surfaces lists tui, desktop, acp, cli',
+    'T02: source kap:HEAD /api/v1/hosts/{id}/proxy is an entry point of kap, but surfaces lists tui, desktop, acp, cli',
+    'T02: source kap-ws:pong is an entry point of kap, but surfaces lists tui, desktop, acp, cli',
+  ]);
+});
+
+await test('checks verb: sources against the E2E verbs and the surfaces each verb runs on', () => {
+  const map = validMap();
+  map.features[0].feature.sources = ['tui-command:model', 'cli:--model', 'verb:switchModel', 'verb:pinSession', 'verb:flyAway'];
+  assert.deepEqual(problemsOf(map), [
+    'T01: source verb:pinSession names a verb that runs on desktop, web, but surfaces lists tui, cli; name a verb that runs on one of them (cli features run on tui in E2E)',
+    `T01: source verb:flyAway is not a verb in ${VERBS_FILE}; verb sources name the E2E verbs that exercise the feature`,
+  ]);
+  map.features[0].feature.sources = ['tui-command:model', 'cli:--model', 'verb:pinSession'];
+  map.features[0].feature.surfaces = ['tui', 'cli', 'web'];
+  assert.deepEqual(problemsOf(map), []);
+  const unread = { ...repo, [VERBS_FILE]: repo[VERBS_FILE].replace("on: ['desktop', 'web']", 'on: APP_SURFACES') };
+  assert.deepEqual(problemsOf(map, PROJECTS, unread), [`T01: cannot read the surfaces of the verb pinSession in ${VERBS_FILE}; its on must be SURFACES or a list of surface names`]);
 });
 
 await test('finds a scenario that is not indexed, an index entry without a file and an unknown feature id', () => {
@@ -355,8 +472,8 @@ await test('checks that a journey reads each surface from a Playwright project o
 await test('reports a journey that names projects when the Playwright config cannot be read', () => {
   const map = validMap();
   map.journeys[0].projects = { web: 'web-insecure' };
-  const { entries } = codeEntries(files, readText);
-  assert.deepEqual(mapProblems({ map, entries, specs: SPECS, exists: () => true, projects: undefined }), [
+  const { entries, cli, verbs } = codeEntries(files, readText);
+  assert.deepEqual(mapProblems({ map, entries, cli, verbs, specs: SPECS, exists: () => true, projects: undefined }), [
     'tests/e2e/feature-map/journeys.json: J1: cannot read the Playwright projects in tests/e2e/playwright.config.ts',
   ]);
 });
