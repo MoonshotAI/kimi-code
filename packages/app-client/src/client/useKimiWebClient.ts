@@ -91,7 +91,6 @@ import {
   type ModelContextSnapshot,
 } from '@moonshot-ai/app-core/conversation';
 import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import type { AppNoticeDetail } from '@moonshot-ai/app-core/contracts';
 import { shouldNotifyCompletion } from '../composables/useNotification';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
@@ -145,7 +144,7 @@ import { approvalsStore } from '../stores/approvals';
 import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
 import { modeStore } from '../stores/mode';
-import { warningsStore, warningDetail } from '../stores/warnings';
+import { warningsStore } from '../stores/warnings';
 import { goalStore } from '../stores/goal';
 import { configStore, setConfigHooks } from '../stores/config';
 import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferences';
@@ -1518,14 +1517,7 @@ function createOnErrorHandler(): KimiEventHandlers['onError'] {
       errorCode: code,
       fatal,
     });
-    warningsStore().pushWarning({
-      severity: 'error',
-      title: t('warnings.wsTitle'),
-      message: msg,
-      details: [warningDetail('message', msg)].filter(
-        (detail): detail is AppNoticeDetail => detail !== undefined,
-      ),
-    });
+    warningsStore().pushWsError(msg);
   };
 }
 
