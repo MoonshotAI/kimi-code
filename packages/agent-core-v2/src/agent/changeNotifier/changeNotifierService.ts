@@ -673,17 +673,17 @@ function skillsChangeDeltaText(
   previous: Readonly<Record<string, SkillsChangeSnapshotEntry>>,
   current: ReadonlyMap<string, { readonly skill: SkillDefinition; readonly block: string }>,
 ): string | undefined {
-  const added: Array<{ readonly name: string; readonly hash: string; readonly block: string }> = [];
+  const added: Array<{ readonly name: string; readonly workspaceDir?: string; readonly hash: string; readonly block: string }> = [];
   const updated: string[] = [];
   const removed: SkillsChangeSnapshotEntry[] = [];
   for (const [path, { skill, block }] of current) {
     const hash = hashText(block);
     const before = previous[path];
     if (before === undefined) {
-      added.push({ name: skill.name, hash, block });
+      added.push({ name: skill.name, workspaceDir: skill.workspaceDir, hash, block });
     } else if (before.name !== skill.name) {
       removed.push(before);
-      added.push({ name: skill.name, hash, block });
+      added.push({ name: skill.name, workspaceDir: skill.workspaceDir, hash, block });
     } else if (before.hash !== hash) {
       updated.push(block);
     }
@@ -693,7 +693,9 @@ function skillsChangeDeltaText(
   }
   const addedBlocks: string[] = [];
   for (const entry of added) {
-    const relocatedIndex = removed.findIndex((candidate) => candidate.name === entry.name);
+    const relocatedIndex = removed.findIndex(
+      (candidate) => candidate.name === entry.name && candidate.workspaceDir === entry.workspaceDir,
+    );
     if (relocatedIndex < 0) {
       addedBlocks.push(entry.block);
       continue;

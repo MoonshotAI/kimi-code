@@ -1162,6 +1162,38 @@ describe('skills_change reminder', () => {
     expect(delta).not.toContain('Added:');
   });
 
+  it('keeps added and removed entries when same-name skills change in different folders', async () => {
+    const variant = (workspaceDir: string): SkillDefinition => ({
+      name: 'deploy',
+      description: 'Deploy the service',
+      path: `${workspaceDir}/.agents/skills/deploy/SKILL.md`,
+      dir: `${workspaceDir}/.agents/skills/deploy`,
+      content: '',
+      metadata: {},
+      source: 'project',
+      workspaceDir,
+    });
+    const h = createHarness({
+      profile: makeProfileData({
+        profileName: 'default',
+        systemPrompt: `header\n\n${LISTING_A}\n\nfooter`,
+      }),
+    });
+    h.skillListing.value = `${LISTING_AB}\n### Skill roots\n- \`/work/a/.agents/skills\``;
+    h.skillDefs.value = [variant('/work/a'), variant('/work/b')];
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(1);
+
+    h.skillListing.value = `${LISTING_AB}\n### Skill roots\n- \`/work/c/.agents/skills\``;
+    h.skillDefs.value = [variant('/work/b'), variant('/work/c')];
+    await h.beginStep();
+    expect(h.reminders).toHaveLength(2);
+    const delta = h.reminders[1]!.content;
+    expect(delta).toContain('Added:\n- deploy: Deploy the service\n  Workspace: /work/c');
+    expect(delta).toContain('Removed:\n- deploy\n  Workspace: /work/a');
+    expect(delta).not.toContain('Updated:');
+  });
+
   it('stays silent when only skill roots change after a reminder snapshot exists', async () => {
     const h = createHarness({
       profile: makeProfileData({
