@@ -1,10 +1,8 @@
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus } from '#/app/event/eventBus';
-import { LifecycleScope } from '#/app/scopes';
 import { GoalUpdated } from '#/features/goal/goalOps';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -40,12 +38,6 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
         void this.tower.exit('mode-mutex');
       }),
     );
-    this._register(
-      this.dispatcher.hooks.onDidRestore.register('modeMutex', async (_ctx, next) => {
-        if (this.tower.isActive) await this.beforeTowerEnter();
-        await next();
-      }),
-    );
   }
 
   async beforePlanEnter(): Promise<void> {
@@ -72,11 +64,3 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentModeMutexService,
-  AgentModeMutexService,
-  ScopeActivation.OnScopeCreated,
-  'modeMutex',
-);

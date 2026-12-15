@@ -5,8 +5,6 @@ import { parse as parseToml } from 'smol-toml';
 
 import { type CollectionView } from '#/_base/di/collection';
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { BugIndicatingError, Error2, ErrorCodes, onUnexpectedError } from '#/errors';
@@ -50,6 +48,7 @@ import {
   applySectionToToml,
   camelToSnake,
   cloneRecord,
+  describeInvalidSection,
   describeTomlSyntaxError,
   TomlError,
   transformTomlData,
@@ -747,12 +746,14 @@ export class ConfigService extends Disposable implements IConfigService {
     for (const section of this.registry.listSections()) {
       if (section.collectDiagnostics === undefined) continue;
       const rawSection = nextRawSnake[camelToSnake(section.domain)];
-      for (const diagnostic of section.collectDiagnostics(rawSection)) {
+      for (const diagnostic of section.collectDiagnostics(rawSection, (name) =>
+        this.bootstrap.getEnv(name),
+      )) {
         this.pushDiagnostic(diagnostic);
       }
     }
     if (source !== 'load' && JSON.stringify(nextRawSnake) === JSON.stringify(this.rawSnake)) {
-      const scratch = { ...this.validated };
+      const scratch = this.buildValidated(this.raw, this.validated);
       this.applySectionEnvBindings(scratch, true);
       this.applyEnvOverlay(scratch);
       this.emitDiagnosticsIfChanged();
@@ -817,7 +818,7 @@ export class ConfigService extends Disposable implements IConfigService {
         this.pushDiagnostic({
           domain,
           severity: 'warning',
-          message: `Ignored invalid config section '${domain}': ${describeUnknownError(error)}`,
+          message: describeInvalidSection(domain, this.rawSnake[camelToSnake(domain)], error),
         });
       }
     }
@@ -1071,6 +1072,11 @@ export class ConfigService extends Disposable implements IConfigService {
             stagedRawSnake,
           );
     if (plannedText === undefined) {
+      this.log.warn('config local writeback unavailable; falling back to full-file serialization', {
+        domains: [...domains],
+        reason: onDiskText === undefined ? 'missing_on_disk_text' : 'plan_or_verify_failed',
+        hadComments: onDiskText?.includes('#') ?? false,
+      });
       await this.documentStore.set(CONFIG_SCOPE, this.configKey, stagedRawSnake);
     } else if (plannedText !== onDiskText) {
       await this.documentStore.setText(CONFIG_SCOPE, this.configKey, plannedText);
@@ -1079,18 +1085,3 @@ export class ConfigService extends Disposable implements IConfigService {
     this.raw = stagedRaw;
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IConfigRegistry,
-  ConfigRegistry,
-  ScopeActivation.OnScopeCreated,
-  'config',
-);
-registerScopedService(
-  LifecycleScope.App,
-  IConfigService,
-  ConfigService,
-  ScopeActivation.OnScopeCreated,
-  'config',
-);

@@ -57,10 +57,6 @@ export function useSessionInfo() {
     return store.refreshing(sessionId);
   }
 
-  function refreshError(sessionId: string) {
-    return store.refreshError(sessionId);
-  }
-
   function syncWorktreeMissing(sessionId: string, folders: readonly WorkspaceFolder[]): void {
     const primary = folders.find((folder) => folder.primary);
     if (primary === undefined) return;
@@ -123,7 +119,6 @@ export function useSessionInfo() {
         const batch = await api
           .getGitStatusBatch(sessionId, { roots, includePullRequest: false, includeUntracked: true }, options)
           .finally(() => store.endStatusRequest(sessionId, request));
-        let staleOutput: string | null = null;
         for (const folder of folders) {
           if (!store.isFolderLoadCurrent(sessionId, generation, folder.path, options)) return;
           const value = batch.results[folder.path];
@@ -140,14 +135,12 @@ export function useSessionInfo() {
             store.setFolderState(sessionId, folder.path, { status: 'ready', value: next });
           } else {
             const rootError = batch.errors[folder.path];
-            const kept = store.setFolderLoadError(sessionId, folder.path, {
+            store.setFolderLoadError(sessionId, folder.path, {
               code: rootError?.code,
               output: rootError?.msg ?? '',
             });
-            if (kept) staleOutput = rootError?.msg ?? '';
           }
         }
-        store.setRefreshError(sessionId, staleOutput);
         syncWorktreeMissing(sessionId, folders);
         const prRoots = roots.filter(root => batch.results[root] !== undefined);
         store.setPullRequestLoading(sessionId, roots.filter((root) => !prRoots.includes(root)), false);
@@ -165,12 +158,10 @@ export function useSessionInfo() {
         if (isAbort(error)) return;
         const output = errorOutput(error);
         const code = isDaemonApiError(error) ? error.code : undefined;
-        let stale = false;
         for (const folder of folders) {
           if (!store.isFolderLoadCurrent(sessionId, generation, folder.path, options)) return;
-          if (store.setFolderLoadError(sessionId, folder.path, { code, output })) stale = true;
+          store.setFolderLoadError(sessionId, folder.path, { code, output });
         }
-        store.setRefreshError(sessionId, stale ? output : null);
         store.setPullRequestLoading(sessionId, roots, false);
         syncWorktreeMissing(sessionId, folders);
       }
@@ -313,7 +304,6 @@ export function useSessionInfo() {
     foldersForSession,
     rows,
     refreshing,
-    refreshError,
     contextState,
     observe,
     unobserve,

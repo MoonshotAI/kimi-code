@@ -5,6 +5,7 @@ import type { FsEntry } from '@moonshot-ai/app-core/api';
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import { fileTypeIcon, pathDirname } from '@moonshot-ai/app-core/lib';
 import { filesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceFiles } from '@moonshot-ai/app-client/composables';
 import { Button, Icon, IconButton, Input, MenuItem, ScrollArea, Spinner } from '@moonshot-ai/app-ui';
 import FileTree from './FileTree.vue';
 import { openFileContextMenu } from './chat/fileContextMenu';
@@ -24,6 +25,7 @@ const emit = defineEmits<{
 }>();
 
 const store = filesStore();
+const { loadFileTreeChildren, toggleFileTreeDir, refreshFileTree, searchFiles } = useWorkspaceFiles();
 
 const NO_EXPANDED: Record<string, boolean> = {};
 
@@ -68,32 +70,32 @@ function failedOf(path: string): boolean {
 function ensureRoot(): void {
   const state = store.fileTreeBySession[treeKey.value];
   if (state === undefined || state.children[treeBase.value] === undefined) {
-    void store.loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
+    void loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
   }
 }
 
 function refresh(): void {
   if (treeBase.value === '.') {
-    void store.refreshFileTree(treeKey.value, workspaceScope.value);
+    void refreshFileTree(treeKey.value, workspaceScope.value);
     return;
   }
-  void store.refreshFileTree(treeKey.value, workspaceScope.value).then(() => {
+  void refreshFileTree(treeKey.value, workspaceScope.value).then(() => {
     if (treeBase.value !== '.') {
-      void store.loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
+      void loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
     }
   });
 }
 
 function retryRoot(): void {
-  void store.loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
+  void loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
 }
 
 function onToggle(path: string): void {
-  void store.toggleFileTreeDir(treeKey.value, toStorePath(path), workspaceScope.value);
+  void toggleFileTreeDir(treeKey.value, toStorePath(path), workspaceScope.value);
 }
 
 function onRetry(path: string): void {
-  void store.loadFileTreeChildren(treeKey.value, toStorePath(path), workspaceScope.value);
+  void loadFileTreeChildren(treeKey.value, toStorePath(path), workspaceScope.value);
 }
 
 function onSelect(path: string): void {
@@ -125,7 +127,7 @@ watch(debouncedQuery, async (value) => {
   const seq = ++searchSeq;
   searching.value = true;
   try {
-    const items = await store.searchFiles(value, { root: treeCwd.value });
+    const items = await searchFiles(value, { root: treeCwd.value });
     if (seq === searchSeq) results.value = items.filter((item) => item.kind !== 'directory');
   } finally {
     if (seq === searchSeq) searching.value = false;

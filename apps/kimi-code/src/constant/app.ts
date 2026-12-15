@@ -1,4 +1,4 @@
-import { ErrorCodes, type HostUiCapability } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, type ClientKind, type HostUiCapability } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { currentKimiManagedRuntimeAuth, currentKimiProfile } from '#/utils/region';
 
@@ -8,6 +8,7 @@ export const PROCESS_NAME = 'kimi-code';
 
 export const CLI_USER_AGENT_PRODUCT = 'kimi-code-cli';
 export const CLI_MSH_PLATFORM = 'kimi_code_cli';
+export const CLI_CLIENT_KIND = 'cli' satisfies ClientKind;
 export const CLI_UI_MODE = 'shell';
 export const TUI_HOST_UI_CAPABILITIES: readonly HostUiCapability[] = ['update_panel'];
 export const WEB_UI_MODE = 'web';
@@ -25,7 +26,6 @@ export const NPM_PACKAGE_NAME = '@moonshot-ai/kimi-code';
 
 export const KIMI_CODE_HOME_ENV = 'KIMI_CODE_HOME';
 export const KIMI_CODE_DATA_DIR_NAME = '.kimi-code';
-export const KIMI_CODE_LOG_DIR_NAME = 'logs';
 export const KIMI_CODE_CACHE_DIR_NAME = 'cache';
 export const KIMI_CODE_UPDATE_DIR_NAME = 'updates';
 export const KIMI_CODE_BIN_DIR_NAME = 'bin';
@@ -69,13 +69,16 @@ export function kimiCodeCdnLatestJsonUrl(): string {
 export function kimiCodeCdnCanaryChannelUrl(): string {
   return `${kimiCodeCdnBase()}/channels/canary.json`;
 }
+export function kimiCodeCdnStableChannelUrl(): string {
+  return `${kimiCodeCdnBase()}/channels/stable.json`;
+}
 export function kimiCodeCdnBinariesBase(): string {
   return `${kimiCodeCdnBase()}/binaries`;
 }
 export {
   isTrustedPluginMarketplaceUrl as isTrustedKimiCodePluginMarketplace,
   KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 export function kimiCodePluginMarketplaceUrl(): string {
   const auth = currentKimiManagedRuntimeAuth();
   const baseUrl = (auth.baseUrl ?? currentKimiProfile().baseUrl).trim().replace(/\/+$/, '');

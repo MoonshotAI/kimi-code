@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { effectScope, watch } from 'vue';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import {
   notifySessionDestroyed,
@@ -186,7 +187,7 @@ describe('observation scopes', () => {
     workspaceReadScope.activate('workspace');
     const old = sessionReadScope.options('a');
     const workspace = workspaceReadScope.options('workspace');
-    initClientApi({} as never);
+    initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({ t: key => key });
     expect(old.signal?.aborted).toBe(true);
     expect(workspace.signal?.aborted).toBe(true);

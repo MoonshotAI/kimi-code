@@ -1,7 +1,6 @@
 import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppMessage } from '@moonshot-ai/app-core/api';
-import { warningsStore } from './warnings';
 import type { PromptEnvelope, QueuedPrompt } from '../client/types';
 import { clientPinia } from './pinia';
 
@@ -335,7 +334,6 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
 
   function forgetLocalTurnState(sid: string): void {
     forgetPromptState(sid);
-    warningsStore().forgetSessionWarnings(sid);
   }
 
   function clearQueued(sid: string): void {

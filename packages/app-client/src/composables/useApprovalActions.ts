@@ -3,7 +3,7 @@ import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import { getClientApi } from '../client/api';
 import { approvalsStore } from '../stores/approvals';
 import { sessionsStore } from '../stores/sessions';
-import { warningsStore } from '../stores/warnings';
+import { useWarningActions } from './useWarningActions';
 
 const ALREADY_RESOLVED_CODE = 40902;
 
@@ -13,6 +13,7 @@ function isAlreadyResolvedError(err: unknown): boolean {
 
 export function useApprovalActions() {
   const approvals = approvalsStore();
+  const { pushOperationFailure } = useWarningActions();
 
   async function respondApproval(
     approvalId: string,
@@ -39,7 +40,7 @@ export function useApprovalActions() {
         if (approvals.actionGeneration(sid) === generation) {
           approvals.clearApprovalAnswered(sid, approvalId);
         }
-        warningsStore().pushOperationFailure('respondApproval', err, { sessionId: sid });
+        pushOperationFailure('respondApproval', err, { sessionId: sid });
       }
     } finally {
       if (approvals.actionGeneration(sid) === generation) {
@@ -63,7 +64,7 @@ export function useApprovalActions() {
       if (isAlreadyResolvedError(err)) {
         approvals.removePendingQuestion(sid, questionId);
       } else {
-        warningsStore().pushOperationFailure('respondQuestion', err, { sessionId: sid });
+        pushOperationFailure('respondQuestion', err, { sessionId: sid });
       }
     } finally {
       if (approvals.actionGeneration(sid) === generation) {
@@ -84,7 +85,7 @@ export function useApprovalActions() {
       if (isAlreadyResolvedError(err)) {
         approvals.removePendingQuestion(sid, questionId);
       } else {
-        warningsStore().pushOperationFailure('dismissQuestion', err, { sessionId: sid });
+        pushOperationFailure('dismissQuestion', err, { sessionId: sid });
       }
     } finally {
       if (approvals.actionGeneration(sid) === generation) {

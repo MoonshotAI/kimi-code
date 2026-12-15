@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 
 vi.mock('@moonshot-ai/app-markdown', () => ({
@@ -18,7 +19,6 @@ afterEach(async () => {
   const { useInlineSlashTrigger } = await import('@moonshot-ai/app-client/composables');
   useInlineSlashTrigger().setInlineSlashTrigger(true);
   localStorage.clear();
-  vi.unstubAllGlobals();
   const { configStore } = await import('@moonshot-ai/app-client/stores');
   configStore().resetConfig();
   const { resetClientApi, resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');
@@ -41,7 +41,7 @@ async function mountSettings() {
     '../../src/renderer/components/settings/SettingsDialog.vue'
   );
   i18n.global.locale.value = 'zh';
-  initClientApi({ setConfig: vi.fn().mockResolvedValue({ providers: {} }), getMeta: vi.fn().mockResolvedValue(null) } as never);
+  initClientApi(createFakeKimiWebApi({ setConfig: vi.fn().mockResolvedValue({ providers: {} }), getMeta: vi.fn().mockResolvedValue(null) } as never));
   setKimiClientDeps({ t: (key: string) => key } as never);
 
   const host = document.createElement('div');

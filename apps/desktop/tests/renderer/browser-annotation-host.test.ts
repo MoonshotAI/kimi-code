@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import type { BrowserReferenceComposerTarget } from '@moonshot-ai/app-components';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
@@ -28,7 +28,6 @@ beforeEach(() => {
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
   vi.stubGlobal('window', { localStorage: { length: 0 }, matchMedia: () => ({ matches: false }), kimiDesktop: { browserCollectAnnotationAssets: vi.fn(async () => {}), browserPickAnnotation: vi.fn(), browserCancelAnnotationPick: vi.fn(), browserReadAnnotationAsset: vi.fn(), browserCompleteAnnotationCapture: vi.fn(async () => {}), browserShowAnnotation: vi.fn(), browserHideAnnotation: vi.fn() } });
 });
-afterEach(() => vi.unstubAllGlobals());
 
 function host(notify = vi.fn()) {
   return createBrowserAnnotationHost({ context: () => 'session-a', revealBrowser: () => false, t: (key) => key, notify })!;

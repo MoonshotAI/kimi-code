@@ -1,5 +1,5 @@
 import type { IWaitUntil } from '#/_base/event';
-import type { HookDefConfig } from '#/features/externalHooks/configSection';
+import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 
 export type PluginDiagnosticSeverity = 'error' | 'warn' | 'info';

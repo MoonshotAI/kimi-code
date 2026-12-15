@@ -5,6 +5,7 @@ import { OUTCOME_GLANCE_SAMPLES, OUTCOME_ROW_INDENT } from '#/tui/constant/rende
 import { currentTheme } from '#/tui/theme';
 
 import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
+import { parseReadMediaOutput, readMediaSummary } from './media';
 import { outcomeRow, outcomeRows } from './outcome';
 import { renderTruncated } from './truncated';
 import { CardOnly, isSpilledToolOutput, type ResultRenderer } from './types';
@@ -63,7 +64,11 @@ const globGlance: GlanceFn = (toolCall, result) => {
   return sampleList(parseGlobOutput(result.output).entries);
 };
 
-export const readSummary: ResultRenderer = withGlance(null);
+const textReadSummary = withGlance(null);
+export const readSummary: ResultRenderer = (toolCall, result, ctx) =>
+  !result.is_error && parseReadMediaOutput(result.output) !== null
+    ? readMediaSummary(toolCall, result, ctx)
+    : textReadSummary(toolCall, result, ctx);
 export const fetchSummary: ResultRenderer = withGlance(null);
 export const webSearchSummary: ResultRenderer = withGlance(null);
 export const thinkSummary: ResultRenderer = withGlance(null);

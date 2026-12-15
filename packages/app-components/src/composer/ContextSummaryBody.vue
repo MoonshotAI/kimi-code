@@ -54,7 +54,7 @@ const compactLabel = computed(() => {
 
 <template>
   <div class="ctx-summary">
-    <div class="ctx-summary-body" :class="{ 'is-refreshing': loading && snapshot }">
+    <div class="ctx-summary-body">
       <ContextComposition :snapshot="snapshot" :ctx-used="ctxUsed" :ctx-max="ctxMax" />
       <div v-if="loading && !snapshot" class="ctx-summary-loading">
         <Spinner size="sm" />
@@ -79,11 +79,12 @@ const compactLabel = computed(() => {
           'is-compacting': compactPhase === 'compacting',
           'is-queued': compactPhase === 'queued',
         }"
-        :loading="compactPhase === 'compacting'"
         :icon="compactPhase === 'queued' ? 'clock' : ''"
         :disabled="compactPhase !== 'idle' || !canCompact"
+        :aria-busy="compactPhase === 'compacting' || undefined"
         @click="emit('compact')"
       >
+        <Spinner v-if="compactPhase === 'compacting'" size="xs" />
         {{ compactLabel }}
       </Button>
       <Button
@@ -110,9 +111,6 @@ const compactLabel = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-}
-.ctx-summary-body.is-refreshing {
-  opacity: 0.5;
 }
 .ctx-summary-loading {
   display: flex;
@@ -153,7 +151,7 @@ const compactLabel = computed(() => {
   cursor: progress;
 }
 .ctx-summary-btn.is-compacting :deep(.ui-button__content) {
-  opacity: 1;
+  gap: var(--space-1);
 }
 .ctx-summary-btn.is-queued:disabled {
   opacity: 1;

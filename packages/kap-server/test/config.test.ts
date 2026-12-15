@@ -14,10 +14,12 @@ import {
   IManagedPolicyService,
   IManagedPolicyTrustChecker,
   createPosixTrustChecker,
+  createWindowsTrustChecker,
   type ConfigSectionChangedEvent,
   type Event2,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { configResponseSchema, type ConfigResponse } from '../src/protocol/rest-config';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -58,7 +60,7 @@ describe('server-v2 /api/v1/config', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -141,6 +143,25 @@ describe('server-v2 /api/v1/config', () => {
     expect(after.disable_feedback_survey).toBe(true);
   });
 
+  it('GET echoes update_channel from config.toml and POST persists it', async () => {
+    await boot('update_channel = "stable"\n');
+    expect((await getConfig()).update_channel).toBe('stable');
+
+    const cfg = await patchConfig({ update_channel: 'latest' });
+    expect(cfg.update_channel).toBe('latest');
+    expect((await getConfig()).update_channel).toBe('latest');
+
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/config', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ update_channel: 'nightly' }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { code: number };
+    expect(body.code).not.toBe(0);
+    expect((await getConfig()).update_channel).toBe('latest');
+  });
+
   it('POST { secondary_model } persists the subagent model pool and GET echoes it', async () => {
     await boot();
     const cfg = await patchConfig({
@@ -218,17 +239,13 @@ describe('server-v2 /api/v1/config', () => {
 
   it('GET reports has_api_key for an api_key_env provider only while the variable is set', async () => {
     await boot('[providers.acme]\ntype = "openai"\napi_key_env = "KIMI_TEST_CONFIG_ROUTE_KEY"\n');
-    try {
-      vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_KEY', 'sk-live');
-      const live = await getConfig();
-      expect(live.providers['acme']).toMatchObject({ has_api_key: true });
+    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_KEY', 'sk-live');
+    const live = await getConfig();
+    expect(live.providers['acme']).toMatchObject({ has_api_key: true });
 
-      vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_KEY', '');
-      const empty = await getConfig();
-      expect(empty.providers['acme']).toMatchObject({ has_api_key: false });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_KEY', '');
+    const empty = await getConfig();
+    expect(empty.providers['acme']).toMatchObject({ has_api_key: false });
   });
 
   it('session create with a broken subagent model pool still succeeds', async () => {
@@ -383,6 +400,32 @@ describe('server-v2 config changed WS notifications', () => {
     subscription.dispose();
   });
 
+  it('sends the current config warnings to a client that connects after config.toml was broken', async () => {
+    await boot('[permission]\nrules = "deny everything"\n');
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    const frames = await openWs();
+
+    await vi.waitFor(() => expect(frames.filter((frame) => frame.warnings !== undefined)).toHaveLength(1));
+    expect(frames.find((frame) => frame.warnings !== undefined)?.warnings).toEqual([
+      {
+        domain: 'permission',
+        message:
+          'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
+      },
+    ]);
+  });
+
+  it('sends no config warnings to a client that connects while config.toml is valid', async () => {
+    await boot('default_permission_mode = "auto"\n');
+    const frames = await openWs();
+
+    await patchConfig({ yolo: true });
+
+    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
+    expect(frames.filter((frame) => frame.warnings !== undefined)).toEqual([]);
+  });
+
   it('returns startup managed diagnostics in GET /config for clients that connect after startup', async () => {
     const root = await mkdtemp(join(tmpdir(), 'kimi-server-v2-config-managed-'));
     const managedDir = join(root, 'managed');
@@ -405,7 +448,7 @@ describe('server-v2 config changed WS notifications', () => {
         logLevel: 'silent',
         seeds: [
           [IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir }],
-          [IManagedPolicyTrustChecker, createPosixTrustChecker(uid)],
+          [IManagedPolicyTrustChecker, process.platform === 'win32' ? createWindowsTrustChecker() : createPosixTrustChecker(uid)],
         ],
       });
       await managedServer.core.accessor.get(IConfigService).ready;

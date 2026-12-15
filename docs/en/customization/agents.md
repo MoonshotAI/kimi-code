@@ -198,6 +198,8 @@ ${plugin_sections}
 
 ## Instruction Files
 
+Administrators of a business workspace can publish organization-level system instructions. After you sign in to that workspace, Kimi Code freezes the currently available version when creating a new session and applies the same version to the main agent and its sub-agents. Resumed sessions keep the version captured when they were created. Organization instructions take priority over personal and project instructions and require no local configuration.
+
 Global Kimi-specific instructions can live at `$KIMI_CODE_HOME/AGENTS.md` (default: `~/.kimi-code/AGENTS.md`). When you relocate the data root with `KIMI_CODE_HOME`, this global instruction file moves with it. Generic cross-tool instructions can still live under `~/.agents/AGENTS.md` in the real OS home, and project-level instructions remain under the project tree, for example `.kimi-code/AGENTS.md` or `AGENTS.md`.
 
 ## Storage Location in the Session Directory

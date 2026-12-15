@@ -1,20 +1,17 @@
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { BugIndicatingError } from '#/errors';
 
-import type { AgentProfile } from './agentProfileCatalog';
-import { DEFAULT_AGENT_PROFILE_NAME } from './agentProfileCatalog';
+import { type AgentProfile, DEFAULT_AGENT_PROFILE_NAME } from './agentProfileCatalog';
 import {
-  AGENT_PROFILE_SOURCE_PRIORITY,
-  AgentProfileContribution,
-  type AgentProfileContributionRecord,
+    AGENT_PROFILE_SOURCE_PRIORITY,
+    AgentProfileContribution,
+    type AgentProfileContributionRecord,
 } from './agentProfileContribution';
 import {
-  BUILTIN_AGENT_PROFILE_SOURCE_ID,
-  IBuiltinAgentProfileLoader,
+    BUILTIN_AGENT_PROFILE_SOURCE_ID,
+    IBuiltinAgentProfileLoader,
 } from './builtinAgentProfileLoader';
 import { getAgentProfileContributions } from './contribution';
 
@@ -66,11 +63,3 @@ class BuiltinAgentProfileContributionUnit extends Service {
     this.provide(AgentProfileContribution, record);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IBuiltinAgentProfileLoader,
-  BuiltinAgentProfileLoaderService,
-  ScopeActivation.OnScopeCreated,
-  'agentProfileCatalog',
-);

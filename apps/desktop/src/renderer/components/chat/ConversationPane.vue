@@ -8,7 +8,6 @@ import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { ChatPane, JumpToBottomPill } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
-import { isWideTableLayoutActive, useWideTableToc } from '@moonshot-ai/app-components';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -16,7 +15,7 @@ import { Composer } from '@moonshot-ai/app-components';
 import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
-import { useSessionInfoLayout } from '../../composables/useSessionInfoLayout';
+import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
@@ -25,22 +24,29 @@ import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-comp
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
 import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
-import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
-import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
-import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import {
+  closestRegion,
+  filterWorkspaces,
+  isEditableTarget,
+  isFindKeyEvent,
+  isMacosDesktop,
+  isSelectAllKeyEvent,
+  safeRemove,
+  selectContentsOf,
+  STORAGE_KEYS,
+  type MainView,
+} from '@moonshot-ai/app-core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
-import { closestRegion, isEditableTarget, isSelectAllKeyEvent, selectContentsOf } from '@moonshot-ai/app-core/lib';
-import { isFindKeyEvent } from '@moonshot-ai/app-core/lib';
 import { reviveQuoteBlockLinks } from '@moonshot-ai/app-composer/model';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
 import { track } from '../../lib/track';
-import { useComposerAutoFocus, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
+import { useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { workspacesStore, sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
+import { sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
@@ -72,7 +78,9 @@ const props = defineProps<{
   mobile?: boolean;
   loadingMoreError?: boolean;
   rightPanelOpen?: boolean;
-  mainView?: 'chat' | 'sessionAdmin';
+  conversationWidth?: number;
+  layoutMoving?: boolean;
+  mainView?: MainView;
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
 }>();
@@ -120,8 +128,10 @@ const screenshotProps = computed(() => ({
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
+const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const turns = client.turns;
+const modelContext = client.activeModelContext;
 const approvals = client.pendingApprovals;
 const tasks = client.tasks;
 const todos = client.todos;
@@ -141,7 +151,7 @@ const draftEntry = client.draftEntry;
 const workspaceName = computed(() => client.visibleWorkspace.value?.name);
 const activeHostId = computed(() => client.visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
-const panelRoots = computed(() => workspacesStore().activePanelRoots);
+const { activePanelRoots: panelRoots } = useWorkspaceViews();
 const sessionWorktree = client.activeSessionWorktree;
 const interruptible = computed(
   () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
@@ -179,21 +189,21 @@ const showTrustDialog = computed(
   () => trustDenied.value && (trustGateOpen.value || (isEmptyDraft.value && !trustRejected.value)),
 );
 
-const conversationRootRef = ref<HTMLElement | null>(null);
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
-  !props.mobile && props.mainView !== 'sessionAdmin' && !isEmptyDraft.value,
+  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
 );
+const conversationWidth = computed(() => props.conversationWidth ?? 0);
+const activeSessionId = computed(() => props.sessionId);
+const rightPanelOpen = computed(() => props.rightPanelOpen === true);
 const {
-  hostWidth: conversationHostWidth,
   mode: sessionInfoMode,
   visible: sessionInfoVisible,
-  switching: sessionInfoSwitching,
   toggle: toggleSessionInfo,
 } = useSessionInfoLayout({
-  host: conversationRootRef,
-  activeSessionId: computed(() => props.sessionId),
-  rightPanelOpen: computed(() => props.rightPanelOpen === true),
+  conversationWidth,
+  activeSessionId,
+  rightPanelOpen,
   eligible: sessionInfoEligible,
 });
 
@@ -388,8 +398,8 @@ function resolveAgentTaskId(toolCallId: string): string | undefined {
   return undefined;
 }
 provide(ResolveAgentTaskIdKey, resolveAgentTaskId);
-const modelDisplay = inject(ModelDisplayKey);
-const subagentEffort = inject(SubagentEffortKey);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 function resolveAgentModel(
   toolCallId: string,
   agentId?: string,
@@ -478,13 +488,14 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
     })),
 );
 
-const { tocHidden: tocHiddenByWideTable, syncWideTable } = useWideTableToc();
-const wideTableActive = computed(() => isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value));
-const sessionInfoPanelVisible = computed(() => sessionInfoVisible.value && !wideTableActive.value);
-
-function syncWideTableToc(): void {
-  syncWideTable(panesRef.value);
-}
+const sessionInfoAnimated = useSessionInfoMotion({
+  shown: sessionInfoVisible,
+  mode: sessionInfoMode,
+  activeSessionId,
+  eligible: sessionInfoEligible,
+  rightPanelOpen,
+  layoutMoving: computed(() => props.layoutMoving === true),
+});
 
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   questions.value.length > 0 ? questions.value[0] : undefined,
@@ -569,8 +580,7 @@ const {
   loadingMore,
   conversationTocItems,
   loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
-  syncWideTableToc,
-  keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
+  keyScrollBlocked: (event) => isImeKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
 type ComposerHandle = {
@@ -747,8 +757,6 @@ function composerPopupOpen(): boolean {
   return (dockedComposerRef.value?.anyPopupOpen ?? emptyComposerRef.value?.anyPopupOpen) === true;
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-
 let lastPointerTarget: EventTarget | null = null;
 function onDocumentPointerDown(event: PointerEvent): void {
   lastPointerTarget = event.target;
@@ -783,7 +791,7 @@ function onKeyDown(event: KeyboardEvent): void {
     !composerPopupOpen() &&
     !event.defaultPrevented &&
     !event.repeat &&
-    !isComposingKeyEvent(event)
+    !isImeKeyEvent(event)
   ) {
     if (interruptible.value) {
       event.preventDefault();
@@ -808,8 +816,6 @@ onMounted(() => {
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', onKeyDown);
       document.addEventListener('pointerdown', onDocumentPointerDown, true);
-      document.addEventListener('compositionstart', handleCompositionStart);
-      document.addEventListener('compositionend', handleCompositionEnd);
     }
   });
 });
@@ -819,8 +825,6 @@ onUnmounted(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('keydown', onKeyDown);
     document.removeEventListener('pointerdown', onDocumentPointerDown, true);
-    document.removeEventListener('compositionstart', handleCompositionStart);
-    document.removeEventListener('compositionend', handleCompositionEnd);
   }
 });
 
@@ -848,15 +852,17 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 </script>
 
 <template>
-  <section ref="conversationRootRef" class="con" :class="{ mobile }">
+  <section class="con" :class="{ mobile }">
     <ChatHeader
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
-      :session-info-enabled="sessionInfoPanelVisible"
-      :session-info-disabled="wideTableActive"
+      :session-info-enabled="sessionInfoVisible"
+      :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
+      :debug-context-active="showDebugContext"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
       @toggle-session-info="toggleSessionInfo"
+      @toggle-debug-context="toggleDebugContext"
     />
     <div
       v-else-if="!mobile"
@@ -871,7 +877,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       :active-turn-id="activeTurnId"
       :mobile="mobile"
       :session-loading="sessionLoading"
-      :table-expanded="wideTableActive"
       :window-history="!mobile && turns.length > 40"
       @select="scrollToTurn"
     />
@@ -882,6 +887,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :ref="bindChatPane"
         class="panes chat-scroll"
         :class="{
+          'is-transcript': !isEmptyDraft,
           'is-following': following,
           scrolling: panesScrolling,
         }"
@@ -1043,6 +1049,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :turn-failed="turnFailed"
               :turn-error="turnError"
               :turn-retry="turnRetry"
+              :model-context="modelContext"
               @resume-turn="handleResumeTurn"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"
@@ -1114,9 +1121,9 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @click="scrollToBottom(true)"
       />
       </div>
-      <Transition name="session-info-slide" :css="!sessionInfoSwitching">
+      <Transition name="session-info-slide" :css="sessionInfoAnimated">
       <SessionInfoPanel
-        v-if="sessionInfoPanelVisible"
+        v-if="sessionInfoVisible"
         :key="sessionInfoMode"
         :session-id="sessionInfoSessionId"
         :mode="sessionInfoMode"
@@ -1162,6 +1169,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 <style scoped>
 .con {
   --read-max: 760px;
+  --transcript-gutter: 36px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1196,6 +1204,12 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   overflow-y: auto;
   overflow-anchor: none;
   scrollbar-gutter: stable;
+}
+.panes.is-transcript {
+  container-type: inline-size;
+}
+.con:not(.mobile) .panes.is-transcript {
+  padding-inline: var(--transcript-gutter);
 }
 
 .panes::-webkit-scrollbar {
@@ -1235,7 +1249,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;
-  transition: width var(--duration-slow) var(--ease-in-out);
+  transition: width var(--motion-layout);
 }
 .chat-layout > .session-info-slide-enter-from.is-sidebar,
 .chat-layout > .session-info-slide-leave-to.is-sidebar {
@@ -1273,6 +1287,33 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   .content-wrap.align-mobile {
     width: 100%;
     min-width: 0;
+  }
+  .con.mobile .ws-pill-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+    height: auto;
+    padding: 0 var(--dock-inline-right, max(12px, var(--safe-right))) var(--space-1) var(--dock-inline-left, max(12px, var(--safe-left)));
+  }
+  .con.mobile .ws-pill-row :deep(.chip-trigger) {
+    height: 32px;
+    margin-bottom: 0;
+    padding: 0 var(--space-3);
+    font-size: var(--text-sm);
+  }
+  .con.mobile .ws-anchor,
+  .con.mobile .ws-pill-row :deep(.wsb) {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .con.mobile .ws-mascot {
+    display: none;
+  }
+  .con.mobile .empty-host-notice {
+    flex: 1 1 100%;
+    order: 1;
+    margin: 0;
   }
 }
 

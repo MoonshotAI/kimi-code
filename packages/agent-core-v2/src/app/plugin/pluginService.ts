@@ -1,64 +1,54 @@
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { AsyncEmitter, Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import type { HookDef } from '#/features/externalHooks/internal/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import { IRegionService } from '#/app/region/region';
-import { LifecycleScope } from '#/app/scopes';
 import type { PluginToggleEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
+import type { HookDef } from '#/features/externalHooks/internal/types';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { SkillRoot } from '#/features/skill/catalog/types';
-import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from './availability';
 import { PluginManager } from './manager';
 import {
-  pluginClientForIdentity,
-  type PluginClient,
-  type PluginMarketplace,
+    pluginClientForIdentity,
+    type PluginClient,
+    type PluginMarketplace,
 } from './marketplace';
 import {
-  type MarketplacePluginInstall,
-  PluginMarketplaceService,
+    PluginMarketplaceService,
+    type MarketplacePluginInstall,
 } from './marketplaceService';
 import {
-  type GetPluginInfoInput,
-  type InstallPluginInput,
-  type PreviewPluginInput,
-  IPluginService,
-  type RemovePluginInput,
-  type SetPluginEnabledInput,
-  type SetPluginMcpServerEnabledInput,
+    IPluginService,
+    type GetPluginInfoInput,
+    type InstallPluginInput,
+    type PreviewPluginInput,
+    type RemovePluginInput,
+    type SetPluginEnabledInput,
+    type SetPluginMcpServerEnabledInput,
 } from './plugin';
-import { normalizePluginId } from './types';
-import type {
-  EnabledPluginSessionStart,
-  EnabledPluginSystemPrompt,
-  PluginCapabilities,
-  PluginCommandDef,
-  PluginInfo,
-  PluginAgentRoot,
-  PluginMcpServerEntry,
-  PluginMutation,
-  PluginMutationSummary,
-  PluginReloadEvent,
-  PluginSummary,
-  PluginUpdateStatus,
-  ReloadSummary,
-} from './types';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { type EnabledPluginSessionStart, type EnabledPluginSystemPrompt, type PluginAgentRoot, type PluginCapabilities, type PluginCommandDef, type PluginInfo, type PluginMcpServerEntry, type PluginMutation, type PluginMutationSummary, type PluginReloadEvent, type PluginSummary, type PluginUpdateStatus, type ReloadSummary, normalizePluginId } from './types';
 
 const KIMI_CODE_BASE_URL_ENV = 'KIMI_CODE_BASE_URL';
 const KIMI_CODE_OAUTH_HOST_ENV = 'KIMI_CODE_OAUTH_HOST';
 const KIMI_OAUTH_HOST_ENV = 'KIMI_OAUTH_HOST';
+const HOST_IDENTITY_ENV_BY_HEADER: Readonly<Record<string, string>> = {
+  'X-Msh-Platform': 'KIMI_MSH_PLATFORM',
+  'X-Msh-Version': 'KIMI_MSH_VERSION',
+  'X-Msh-Device-Name': 'KIMI_MSH_DEVICE_NAME',
+  'X-Msh-Device-Model': 'KIMI_MSH_DEVICE_MODEL',
+  'X-Msh-Os-Version': 'KIMI_MSH_OS_VERSION',
+  'X-Msh-Device-Id': 'KIMI_MSH_DEVICE_ID',
+};
 const NO_ABORT = new AbortController().signal;
 
 interface PluginReloadNotification {
@@ -82,6 +72,7 @@ export class PluginService extends Service implements IPluginService {
   private readonly homeDir: string;
   private readonly envBaseUrl: string | undefined;
   private readonly envOAuthHost: string | undefined;
+  private readonly hostIdentityEnv: Readonly<Record<string, string>>;
   private readonly manager: PluginManager;
   private readonly marketplace: PluginMarketplaceService;
   private readonly availability: PluginAvailabilityStore;
@@ -114,6 +105,7 @@ export class PluginService extends Service implements IPluginService {
     this.envBaseUrl = bootstrap.getEnv(KIMI_CODE_BASE_URL_ENV);
     this.envOAuthHost =
       bootstrap.getEnv(KIMI_CODE_OAUTH_HOST_ENV) ?? bootstrap.getEnv(KIMI_OAUTH_HOST_ENV);
+    this.hostIdentityEnv = hostIdentityEnvForPlugins(bootstrap);
     this.availability = new PluginAvailabilityStore(this.homeDir);
     this.client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
     this.platform = bootstrap.platform;
@@ -538,7 +530,7 @@ export class PluginService extends Service implements IPluginService {
     const hasEnvOverride = envBaseUrl !== undefined || envOAuthHost !== undefined;
     const baseUrl = envBaseUrl !== undefined ? envBaseUrl.replace(/\/+$/, '') : provider?.baseUrl;
     const oauthHost = hasEnvOverride ? envOAuthHost : provider?.oauth?.oauthHost;
-    const env: Record<string, string> = {};
+    const env: Record<string, string> = { ...this.hostIdentityEnv };
     if (baseUrl !== undefined) env[KIMI_CODE_BASE_URL_ENV] = baseUrl;
     if (oauthHost !== undefined) env[KIMI_CODE_OAUTH_HOST_ENV] = oauthHost;
     return env;
@@ -558,6 +550,15 @@ export function installResolvedMarketplacePlugin(
     ): Promise<PluginSummary>;
   };
   return service.installPlugin(input, { resolved, requiredSkill });
+}
+
+function hostIdentityEnvForPlugins(bootstrap: IBootstrapService): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [header, name] of Object.entries(HOST_IDENTITY_ENV_BY_HEADER)) {
+    const value = bootstrap.getEnv(name) ?? bootstrap.args.requestHeaders[header];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
 }
 
 function withManagedKimiPluginEnv(
@@ -584,11 +585,3 @@ function withManagedKimiPluginEnvOnEntries(
       : entry,
   );
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IPluginService,
-  PluginService,
-  ScopeActivation.OnScopeCreated,
-  'plugin',
-);

@@ -4,5 +4,6 @@ export default defineConfig({
   test: {
     name: 'kimi-telemetry',
     include: ['test/**/*.test.ts'],
+    setupFiles: ['test/setup.ts'],
   },
 });

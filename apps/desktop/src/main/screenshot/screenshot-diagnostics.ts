@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { app, BrowserWindow, desktopCapturer, nativeImage, screen, systemPreferences } from 'electron';
 import { captureNativeScreenshotFrames, configureScreenshotOverlay } from './screenshot-native';
 import { registerRendererProtocol } from '../app/protocol';
-import { listScreenshotWindows } from './screenshot-windows';
+import { resolvePrPreviewRendererDistRoot } from '../release/pr-preview-runtime';
+import { listScreenshotWindows, screenshotWindowListExecutablePath } from './screenshot-windows';
 import { encodeScreenshotBitmap, screenshotBitmapFrame } from './screenshot-frame';
 import { findSingleDisplaySourceFallback } from './screenshot-source';
 
@@ -73,7 +74,7 @@ export async function runScreenshotDiagnostics(): Promise<void> {
     }
     const overlays: Array<{ durationMs: number; frames: Array<{ bounds: Electron.Rectangle; contentBounds: Electron.Rectangle; viewport: { width: number; height: number }; native: unknown; edgeDifference: number; file: string; desktopFile: string }> }> = [];
     if (process.argv.includes('--screenshot-diagnostics-overlay')) {
-      registerRendererProtocol(() => app.isPackaged ? join(process.resourcesPath, 'desktop-dist') : join(app.getAppPath(), 'desktop-dist'));
+      registerRendererProtocol(() => resolvePrPreviewRendererDistRoot() ?? (app.isPackaged ? join(process.resourcesPath, 'desktop-dist') : join(app.getAppPath(), 'desktop-dist')));
       const { initScreenshot, captureScreenshot, cancelScreenshotCapture } = await import('./controller');
       initScreenshot();
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -101,7 +102,7 @@ export async function runScreenshotDiagnostics(): Promise<void> {
             if (process.platform === 'win32') {
               const handle = window.getNativeWindowHandle();
               const hwnd = (handle.length >= 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE())).toString();
-              const executable = app.isPackaged ? join(process.resourcesPath, 'screenshot-window-list', 'screenshot-window-list.exe') : join(app.getAppPath(), 'native', 'screenshot-window-list', 'dist', 'screenshot-window-list.exe');
+              const executable = screenshotWindowListExecutablePath('screenshot-window-list.exe');
               const { stdout } = await promisify(execFile)(executable, ['inspect', hwnd, String(process.pid)], { windowsHide: true, timeout: 2_000 });
               const inspection = JSON.parse(stdout) as { covered: boolean; window: Electron.Rectangle; monitor: Electron.Rectangle };
               native = inspection;

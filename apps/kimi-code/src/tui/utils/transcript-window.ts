@@ -30,7 +30,10 @@ export interface TranscriptTurn {
   readonly entries: TranscriptEntry[];
 }
 
-export function groupTurns(entries: readonly TranscriptEntry[]): TranscriptTurn[] {
+export function groupTurns(
+  entries: readonly TranscriptEntry[],
+  backgroundTurnIds?: ReadonlySet<string>,
+): TranscriptTurn[] {
   const turns: TranscriptTurn[] = [];
   let current: TranscriptTurn | undefined;
   let pendingUndefined: TranscriptEntry[] = [];
@@ -39,6 +42,11 @@ export function groupTurns(entries: readonly TranscriptEntry[]): TranscriptTurn[
     const turnId = entry.turnId;
     if (turnId === undefined) {
       pendingUndefined.push(entry);
+      continue;
+    }
+    if (backgroundTurnIds?.has(turnId) === true) {
+      if (current !== undefined) current.entries.push(entry);
+      else pendingUndefined.push(entry);
       continue;
     }
     if (current !== undefined && current.turnId === turnId) {

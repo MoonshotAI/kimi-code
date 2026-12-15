@@ -13,7 +13,7 @@ import {
   type FeedbackAttachmentUploadEvent,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import {
   createProxyDispatcher,
   isProxyConfigured,
@@ -25,7 +25,7 @@ import {
   UploadPartHttpError,
   UploadPartMissingEtagError,
   UploadPartTimeoutError,
-} from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
+} from '@moonshot-ai/agent-core-v2/features/feedback/upload';
 import {
   FEEDBACK_COMPLETE_TIMEOUT_MS,
   FEEDBACK_PRESIGN_TIMEOUT_MS,
@@ -42,7 +42,7 @@ import {
   type FetchSubmitFeedbackError,
   type ManagedKimiOAuthRef,
   type SubmitFeedbackBody,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type { z } from 'zod';
 
 import { ErrorCode, type ErrorCode as FeedbackErrorCode } from '../../protocol/error-codes';

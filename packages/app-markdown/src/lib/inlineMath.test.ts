@@ -3,7 +3,6 @@ import { getMarkdown } from 'stream-markdown-parser';
 import {
   configureMarkdownIt,
   createInlineMathMatcher,
-  matchInlineMath,
   mathInlineRule,
 } from './inlineMath';
 
@@ -18,7 +17,7 @@ function extractMath(text: string): string[] {
       continue;
     }
     if (text[pos] === '$') {
-      const match = matchInlineMath(text, pos, lastEnd);
+      const match = createInlineMathMatcher(text)(pos, lastEnd);
       if (match) {
         spans.push(match.content);
         pos = match.end;
@@ -65,7 +64,7 @@ function codeSpanEnd(text: string, pos: number): number | null {
   return null;
 }
 
-describe('matchInlineMath', () => {
+describe('inline math matching', () => {
   it('renders real math', () => {
     expect(extractMath('$x$')).toEqual(['x']);
     expect(extractMath('$E=mc^2$')).toEqual(['E=mc^2']);
@@ -758,7 +757,7 @@ describe('matchInlineMath', () => {
     expect(extractMath('<a b==$x$>')).toEqual(['x']);
     expect(extractMath('<a b=c"$x$>')).toEqual(['x']);
     expect(extractMath('见 <a b=<$x$> 与 <a b==$y$>')).toEqual(['x', 'y']);
-    expect(matchInlineMath('<a b=`$x$`>', 6)?.content).toBe('x');
+    expect(createInlineMathMatcher('<a b=`$x$`>')(6)?.content).toBe('x');
     expect(extractMath("公式 $x 未闭合，见 <a b='$y$'> 链接")).toEqual([]);
   });
 

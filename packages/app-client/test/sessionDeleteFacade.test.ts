@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, AppSessionWorktree } from '@moonshot-ai/app-core/api';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps, type KimiClientDeps } from '../src/client/deps';
 import { appSession, sessionWorktree } from '../src/testing/worktreeFixtures';
 import {
@@ -12,7 +13,7 @@ import {
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   clientApiMock.connectEvents = vi.fn(() => ({
@@ -34,7 +35,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   setSessionLifecycleHandlers(null);
-  vi.unstubAllGlobals();
 });
 
 async function freshFacade(options?: { deps?: Partial<KimiClientDeps>; lifecycle?: SessionLifecycleHandlers }) {
@@ -43,7 +43,7 @@ async function freshFacade(options?: { deps?: Partial<KimiClientDeps>; lifecycle
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
   const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
   const { setSessionLifecycleHandlers: setFreshSessionLifecycleHandlers } = await import('../src/client/sessionLifecycle');
-  initFreshClientApi(clientApiMock as never);
+  initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   setFreshKimiClientDeps({ t: (key) => key, ...options?.deps });
   setFreshSessionLifecycleHandlers(options?.lifecycle ?? null);
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
@@ -349,7 +349,6 @@ describe('deleteSessionWithToast', () => {
       expect(stored.get('kimi-web.draft.s2')).toBe('other draft');
     } finally {
       scope.stop();
-      vi.unstubAllGlobals();
     }
   });
 

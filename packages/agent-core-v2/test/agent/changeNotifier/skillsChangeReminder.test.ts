@@ -1,0 +1,91 @@
+import { say } from '@moonshot-ai/testkit/model';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { Emitter } from '#/_base/event';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { IWireService } from '#/wire/wire';
+import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { summarizeSkill, type SkillDefinition } from '#/features/skill/catalog/types';
+import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+
+import { openTestAgent, skillServices, useTestkitModel, type TestAgentContext } from '../../harness';
+
+function userSkill(name: string): SkillDefinition {
+  return {
+    name,
+    description: `Does ${name}`,
+    path: `/skills/${name}/SKILL.md`,
+    dir: `/skills/${name}`,
+    content: `Use ${name}.`,
+    metadata: {},
+    source: 'user',
+  };
+}
+
+function catalogWith(...names: readonly string[]): InMemorySkillCatalog {
+  const catalog = new InMemorySkillCatalog();
+  for (const name of names) catalog.register(userSkill(name));
+  return catalog;
+}
+
+describe('skills_change reminder delivery', () => {
+  let ctx: TestAgentContext | undefined;
+  const model = useTestkitModel();
+
+  afterEach(async () => {
+    if (ctx !== undefined) await ctx.dispose();
+    ctx = undefined;
+  });
+
+  it('skips transient catalog churn between turns and reminds once for the settled change', async () => {
+    let catalog = catalogWith('alpha');
+    const change = new Emitter<string>();
+    const skillCatalog: ISessionSkillCatalog = {
+      _serviceBrand: undefined,
+      get catalog() {
+        return catalog;
+      },
+      ready: Promise.resolve(),
+      onDidChange: change.event,
+      load: async () => {},
+      reload: async () => {},
+      list: async () => catalog.listSkills().map(summarizeSkill),
+    };
+
+    ctx = await openTestAgent({ autoConfigure: true, model: model() }, skillServices(skillCatalog));
+    await ctx.restorePersisted();
+    await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'mock-model' });
+
+    model().script(say('first'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+    await ctx.untilTurnEnd();
+
+    const withBeta = catalogWith('alpha', 'beta');
+    catalog = withBeta;
+    change.fire('user');
+    await ctx.get(IWireService).flush();
+    catalog = catalogWith('alpha');
+    change.fire('user');
+    await ctx.get(IWireService).flush();
+
+    model().script(say('second'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'again' }] });
+    await ctx.untilTurnEnd();
+
+    expect(model().requests()).toHaveLength(2);
+    expect(model().requests()[1]!.texts('user').join('\n')).not.toContain('The skill catalog changed');
+
+    catalog = withBeta;
+    change.fire('user');
+    model().script(say('third'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'once more' }] });
+    await ctx.untilTurnEnd();
+
+    expect(model().requests()).toHaveLength(3);
+    const thirdRequest = model().requests()[2]!.texts('user').join('\n');
+    expect(thirdRequest.match(/The skill catalog changed/g)).toHaveLength(1);
+    expect(thirdRequest).toContain('- beta: Does beta');
+    model().verify();
+  });
+});

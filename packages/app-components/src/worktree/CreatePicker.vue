@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue';
+import { useIsMobile } from '@moonshot-ai/app-client/composables';
 import { Icon, Menu } from '@moonshot-ai/app-ui';
+import BottomSheet from '../dialogs/BottomSheet.vue';
 
 const props = defineProps<{
   label: string;
@@ -17,6 +19,7 @@ const emit = defineEmits<{
 }>();
 
 const open = defineModel<boolean>('open', { default: false });
+const isMobile = useIsMobile();
 
 const VIEWPORT_MARGIN = 8;
 const ANCHOR_GAP = 4;
@@ -76,7 +79,8 @@ function listen(active: boolean): void {
   window.addEventListener('resize', place);
 }
 
-watch(open, (isOpen) => listen(isOpen));
+watch([open, isMobile], ([isOpen, mobile]) => listen(isOpen && !mobile));
+watch(isMobile, () => close());
 onScopeDispose(() => listen(false));
 
 function toggle(): void {
@@ -84,7 +88,7 @@ function toggle(): void {
     close();
     return;
   }
-  place();
+  if (!isMobile.value) place();
   open.value = true;
 }
 
@@ -95,6 +99,7 @@ function close(options?: { focusTrigger?: boolean }): void {
 }
 
 function focusPanel(): void {
+  if (isMobile.value) return;
   panelRef.value?.el?.focus({ preventScroll: true });
 }
 
@@ -108,7 +113,7 @@ defineExpose({ close, focusPanel });
       type="button"
       class="chip-trigger cp-chip"
       :class="[chipClass, { open }]"
-      :aria-haspopup="popup"
+      :aria-haspopup="isMobile ? 'dialog' : popup"
       :aria-expanded="open"
       :aria-label="label"
       @click.stop="toggle"
@@ -117,7 +122,7 @@ defineExpose({ close, focusPanel });
       <Icon class="chip-trigger-chev" name="chevron-down" size="sm" />
     </button>
     <slot name="extra" />
-    <Transition name="ui-menu-pop">
+    <Transition v-if="!isMobile" name="ui-menu-pop">
       <Menu
         v-if="open"
         ref="panelRef"
@@ -133,6 +138,19 @@ defineExpose({ close, focusPanel });
         <slot />
       </Menu>
     </Transition>
+    <Teleport v-else to="body">
+      <BottomSheet v-model="open" :title="panelLabel" :body-scroll="false">
+        <div
+          class="cp-sheet"
+          :class="panelClass"
+          :role="popup === 'menu' ? 'menu' : undefined"
+          :aria-label="popup === 'menu' ? panelLabel : undefined"
+          @keydown="emit('panelKeydown', $event)"
+        >
+          <slot />
+        </div>
+      </BottomSheet>
+    </Teleport>
   </div>
 </template>
 
@@ -164,5 +182,14 @@ defineExpose({ close, focusPanel });
 .cp-panel.up {
   top: auto;
   bottom: calc(100% + var(--space-1));
+}
+.cp-sheet {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  padding: 0 var(--space-2) max(var(--space-2), var(--safe-bottom, 0px));
+  font-family: var(--font-ui);
 }
 </style>

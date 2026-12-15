@@ -3,7 +3,7 @@ import { UI_PREFERENCE_KEYS, type UiPreferenceKey } from '@moonshot-ai/kimi-code
 
 import type { WorkspaceSortMode } from './workspaceOrder';
 import { workspaceRootKey } from './rootKey';
-import { uiPreferences } from './uiPreferences';
+import { UI_PREFERENCES_IMPORT_VERSION, uiPreferences } from './uiPreferences';
 import { safeGetString, safeRemove, safeSetJson, safeSetString } from './safeStorage';
 
 export { safeGetString, safeRemove, safeSetJson, safeSetString } from './safeStorage';
@@ -22,9 +22,13 @@ export const STORAGE_KEYS = {
   fontScale: 'kimi-web.font-scale',
   fontPrefs: 'kimi-web.fonts',
   recentModels: 'kimi-web.recent-models',
+  recentEmojis: 'kimi-web.recent-emojis',
+  runningSendMode: 'kimi-web.running-send-mode',
+  runningSendSteerTipSeen: 'kimi-web.running-send-steer-tip-seen',
   unread: 'kimi-web.unread',
   manualUnread: 'kimi-web.manual-unread',
   onboarded: 'kimi-web.onboarded',
+  cliSessionImportNoticeDismissed: 'kimi-web.cli-session-import-notice-dismissed',
   colorScheme: 'kimi-web.color-scheme',
   hiddenWorkspaces: 'kimi-web.hidden-workspaces',
   hiddenWorkspaceIds: 'kimi-web.hidden-workspace-ids',
@@ -46,6 +50,7 @@ export const STORAGE_KEYS = {
   locale: 'kimi-locale',
   clientId: 'kimi-web.client-id',
   debug: 'kimi-web.debug',
+  debugContextHidden: 'kimi-web.debug-context-hidden',
   openInDefaultTarget: 'kimi-web.open-in.default-target',
   openInLastTarget: 'kimi-web.open-in.last-target',
   sidebarCollapsed: 'kimi-web.sidebar-collapsed',
@@ -69,6 +74,7 @@ export const STORAGE_KEYS = {
   notifyOnApproval: 'kimi-web.notify-on-approval',
   soundOnComplete: 'kimi-web.sound-on-complete',
   sessionInfoPanel: 'kimi-web.session-info-panel',
+  sessionInfoBesidePanel: 'kimi-web.session-info-beside-panel',
   contextInspector: 'kimi-web.context-inspector',
   browserTabTitle: 'kimi-web.browser-tab-title',
   worktreeSourceByWorkspace: 'kimi-web.worktree-source-by-workspace',
@@ -196,6 +202,44 @@ const PREF = {
     fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
     toLegacyString: (done) => (done ? '1' : '0'),
   }),
+  cliSessionImportNoticeDismissed: binding(
+    UI_PREFERENCE_KEYS.cliSessionImportNoticeDismissed,
+    STORAGE_KEYS.cliSessionImportNoticeDismissed,
+    'string',
+    decodeBoolean,
+    {
+      fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
+      toLegacyString: (done) => (done ? '1' : '0'),
+    },
+  ),
+  recentEmojis: binding(
+    UI_PREFERENCE_KEYS.sidebarRecentEmojis,
+    STORAGE_KEYS.recentEmojis,
+    'json',
+    decodeStringList,
+  ),
+  recentModels: binding(
+    UI_PREFERENCE_KEYS.modelsRecentIds,
+    STORAGE_KEYS.recentModels,
+    'json',
+    decodeStringList,
+  ),
+  runningSendMode: binding(
+    UI_PREFERENCE_KEYS.composerRunningSendMode,
+    STORAGE_KEYS.runningSendMode,
+    'string',
+    decodeOneOf<RunningSendMode>('steer', 'queue'),
+  ),
+  runningSendSteerTipSeen: binding(
+    UI_PREFERENCE_KEYS.runningSendSteerTipDismissed,
+    STORAGE_KEYS.runningSendSteerTipSeen,
+    'string',
+    decodeBoolean,
+    {
+      fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
+      toLegacyString: (seen) => (seen ? '1' : '0'),
+    },
+  ),
 } as const;
 
 function readLegacyPreference<T>(pref: UiPreferenceBinding<T>): T | undefined {
@@ -208,10 +252,21 @@ function readLegacyPreference<T>(pref: UiPreferenceBinding<T>): T | undefined {
   return pref.decode(pref.fromLegacyString === undefined ? raw : pref.fromLegacyString(raw));
 }
 
+export const V2_UI_PREFERENCE_KEYS: ReadonlySet<string> = new Set([
+  UI_PREFERENCE_KEYS.sidebarRecentEmojis,
+  UI_PREFERENCE_KEYS.modelsRecentIds,
+  UI_PREFERENCE_KEYS.composerRunningSendMode,
+  UI_PREFERENCE_KEYS.runningSendSteerTipDismissed,
+]);
+
 function readPreference<T>(pref: UiPreferenceBinding<T>): T | undefined {
   if (uiPreferences.mode !== 'server') return readLegacyPreference(pref);
   const value = uiPreferences.value(pref.key);
-  return value === undefined ? undefined : pref.decode(value);
+  if (value !== undefined) return pref.decode(value);
+  if (V2_UI_PREFERENCE_KEYS.has(pref.key) && uiPreferences.importedVersion < UI_PREFERENCES_IMPORT_VERSION) {
+    return readLegacyPreference(pref);
+  }
+  return undefined;
 }
 
 function writeLegacyPreference<T>(pref: UiPreferenceBinding<T>, value: T | undefined): void {
@@ -221,8 +276,8 @@ function writeLegacyPreference<T>(pref: UiPreferenceBinding<T>, value: T | undef
 }
 
 function writePreference<T>(pref: UiPreferenceBinding<T>, value: T): void {
-  if (uiPreferences.write(pref.key, value)) return;
-  writeLegacyPreference(pref, value);
+  const queued = uiPreferences.write(pref.key, value);
+  if (!queued || uiPreferences.mode !== 'server') writeLegacyPreference(pref, value);
 }
 
 uiPreferences.onChange((keys) => {
@@ -233,9 +288,10 @@ uiPreferences.onChange((keys) => {
   }
 });
 
-export function legacyUiPreferenceValues(): Record<string, unknown> {
+export function legacyUiPreferenceValues(onlyKeys?: ReadonlySet<string>): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const pref of Object.values(PREF) as readonly UiPreferenceBinding<unknown>[]) {
+    if (onlyKeys !== undefined && !onlyKeys.has(pref.key)) continue;
     const value = readLegacyPreference(pref);
     if (value !== undefined) values[pref.key] = value;
   }
@@ -336,6 +392,14 @@ export function loadSessionInfoPanelEnabled(): boolean {
 
 export function saveSessionInfoPanelEnabled(enabled: boolean): void {
   safeSetJson(STORAGE_KEYS.sessionInfoPanel, enabled);
+}
+
+export function loadSessionInfoBesidePanel(): boolean {
+  return safeGetJson<boolean>(STORAGE_KEYS.sessionInfoBesidePanel) === true;
+}
+
+export function saveSessionInfoBesidePanel(beside: boolean): void {
+  safeSetJson(STORAGE_KEYS.sessionInfoBesidePanel, beside);
 }
 
 export type BrowserTabTitleToken = 'workspace' | 'session';
@@ -482,6 +546,51 @@ export function loadOnboarded(): boolean {
 
 export function saveOnboarded(done: boolean): void {
   writePreference(PREF.onboarded, done);
+}
+
+export function loadCliSessionImportNoticeDismissed(): boolean {
+  return readPreference(PREF.cliSessionImportNoticeDismissed) === true;
+}
+
+export function saveCliSessionImportNoticeDismissed(done: boolean): void {
+  writePreference(PREF.cliSessionImportNoticeDismissed, done);
+}
+
+export function loadRecentEmojis(): string[] {
+  return readPreference(PREF.recentEmojis) ?? [];
+}
+
+export function saveRecentEmojis(emojis: Iterable<string>): void {
+  writePreference(PREF.recentEmojis, Array.from(emojis));
+}
+
+export function loadRecentModels(): string[] {
+  return readPreference(PREF.recentModels) ?? [];
+}
+
+export function saveRecentModels(ids: Iterable<string>): void {
+  writePreference(PREF.recentModels, Array.from(ids));
+}
+
+export type RunningSendMode = 'steer' | 'queue';
+
+export function loadRunningSendMode(): RunningSendMode {
+  return readPreference(PREF.runningSendMode) ?? 'steer';
+}
+
+export function saveRunningSendMode(mode: RunningSendMode): void {
+  writePreference(PREF.runningSendMode, mode);
+}
+
+export function loadRunningSendSteerTipSeen(): boolean {
+  return (
+    readPreference(PREF.runningSendSteerTipSeen) === true ||
+    readPreference(PREF.runningSendMode) !== undefined
+  );
+}
+
+export function saveRunningSendSteerTipSeen(seen: boolean): void {
+  writePreference(PREF.runningSendSteerTipSeen, seen);
 }
 
 export function loadWorkspaceNameOverridesById(): Record<string, string> {

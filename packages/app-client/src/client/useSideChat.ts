@@ -190,7 +190,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     if (parentId === undefined) return undefined;
     const entry = conversations.getEntry(parentId, agentId);
     if (entry === undefined) return undefined;
-    void entry.version.value;
+    const _trackedVersion = entry.version.value;
     return entry.view.turns;
   }
 
@@ -319,7 +319,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     }
     if (sideChatDraftBySession.value[sessionId] === undefined) return;
     const { [sessionId]: _removed, ...rest } = sideChatDraftBySession.value;
-    void _removed;
     sideChatDraftBySession.value = rest;
   }
 
@@ -330,7 +329,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
   function clearSideChatDraftIfUnchanged(sessionId: string, snapshot: string): void {
     if (sideChatDraftBySession.value[sessionId] !== snapshot) return;
     const { [sessionId]: _removed, ...rest } = sideChatDraftBySession.value;
-    void _removed;
     sideChatDraftBySession.value = rest;
   }
 
@@ -451,7 +449,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     persistComposerDraftSnapshot(`sidechat:${agentId}`, '', []);
     forgetInputHistory(`sidechat:${agentId}`);
     const { [sideAgentKey(sessionId, agentId)]: _pending, ...restPending } = pendingMessagesByAgent.value;
-    void _pending;
     pendingMessagesByAgent.value = restPending;
   }
 
@@ -579,7 +576,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
       requestDaemonClose(sid, target.agentId, 'closeSideChats');
     }
     const { [sid]: _removed, ...rest } = sideChatTargetBySession.value;
-    void _removed;
     sideChatTargetBySession.value = rest;
   }
 
@@ -634,7 +630,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     delete sideChatSeqBySession[sessionId];
     if (sideChatDraftBySession.value[sessionId] !== undefined) {
       const { [sessionId]: _draft, ...restDrafts } = sideChatDraftBySession.value;
-      void _draft;
       sideChatDraftBySession.value = restDrafts;
     }
 
@@ -654,7 +649,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     }
     removePendingCloses(removedKeys);
     const { [sessionId]: _removed, ...rest } = sideChatTargetBySession.value;
-    void _removed;
     sideChatTargetBySession.value = rest;
   }
 

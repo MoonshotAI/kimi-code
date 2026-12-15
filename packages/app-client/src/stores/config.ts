@@ -3,6 +3,7 @@ import { nextTick, ref } from 'vue';
 import { defineStore } from 'pinia';
 import {
   setContextInspectorEnabled,
+  setServerHostProfile,
   setSessionMentions,
   setSidebarTabs,
 } from '@moonshot-ai/app-core/composables';
@@ -20,15 +21,12 @@ import {
   safeRemove,
   safeSetString,
 } from '@moonshot-ai/app-core/lib';
+import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { modelsStore } from './models';
 
 export interface ConfigHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
   pushConfigWarnings: (warnings: readonly { domain?: string; message: string }[]) => void;
 }
 
@@ -144,6 +142,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
   }
 
   function syncClientExperimentalSignals(): void {
+    setServerHostProfile(experimentalBeta.value?.profile ?? null);
     const contextFeature = experimentalFeatures.value.find(
       (feature) => feature.id === 'context_inspector',
     );

@@ -19,6 +19,7 @@ function connection() {
   return {
     subscribeConversation: vi.fn(),
     unsubscribeConversation: vi.fn(),
+    setDebugContext: vi.fn(),
     watchTaskOutput: vi.fn(),
     unwatchTaskOutput: vi.fn(),
     stopTask: vi.fn(),
@@ -54,6 +55,8 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       listCapabilities: vi.fn(async () => []),
       getAuth: vi.fn(async () => ({})),
       getUserInfo: vi.fn(async () => ({})),
+      listManagedWorkspaces: vi.fn(async () => ({ kind: 'ok', workspaces: [] })),
+      switchManagedWorkspace: vi.fn(async () => ({ kind: 'ok', provider: 'kimi-code', target: { kind: 'personal' } })),
       getUsage: vi.fn(async () => ({})),
       deleteWorkspace: vi.fn(async () => undefined),
       openInApp: vi.fn(async () => undefined),
@@ -434,6 +437,22 @@ describe('HostRouter', () => {
     expect(handlers.onConnectionChange).not.toHaveBeenCalledWith(false);
   });
 
+  it('names the host whose stream connected and leaves the local stream unnamed', async () => {
+    const { api, local, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+
+    api.connectEvents(handlers);
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    hostHandlers.onConnectionChange(false);
+    hostHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, 'dev');
+
+    const localHandlers = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    localHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, undefined);
+  });
+
   it('dispatches conversation subscriptions to the stream of the session host', async () => {
     const { api, local, remote } = await setup();
     await api.listWorkspaces();
@@ -516,5 +535,36 @@ describe('HostRouter', () => {
     expect(remote.stream.subscribeConversation).toHaveBeenCalledWith(session.id, 'main');
     expect(remote.stream.subscribeConversation).toHaveBeenCalledWith(session.id, 'sub-1');
     expect(remote.stream.watchTaskOutput).toHaveBeenCalledWith(session.id, 'main', 'task-1');
+  });
+
+  it('asks every host stream for the debug context, including one that reconnects later', async () => {
+    const { api, local, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+    let localHandlers: KimiEventHandlers | undefined;
+    local.api.connectEvents.mockImplementation((next: KimiEventHandlers) => {
+      localHandlers = next;
+      return local.stream;
+    });
+
+    const events = api.connectEvents(handlers);
+    events.setDebugContext(true);
+    expect(local.stream.setDebugContext).toHaveBeenCalledExactlyOnceWith(true);
+    expect(remote.stream.setDebugContext).toHaveBeenCalledExactlyOnceWith(true);
+
+    localHandlers!.onEvent(
+      { type: 'hostsChanged', hosts: [{ id: 'dev', host: 'dev.example.test', status: 'disconnected', connectError: 'Connection reset' }] },
+      { sessionId: '' },
+    );
+    remote.stream.setDebugContext.mockClear();
+    localHandlers!.onEvent(
+      { type: 'hostsChanged', hosts: [{ id: 'dev', host: 'dev.example.test', status: 'ready' }] },
+      { sessionId: '' },
+    );
+    expect(remote.stream.setDebugContext).toHaveBeenCalledExactlyOnceWith(true);
+
+    events.setDebugContext(false);
+    expect(local.stream.setDebugContext).toHaveBeenLastCalledWith(false);
+    expect(remote.stream.setDebugContext).toHaveBeenLastCalledWith(false);
   });
 });

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { WORKTREE_NOT_FOUND_CODE, type WorktreeInspection } from '@moonshot-ai/app-core/api';
 import { t } from '../client/deps';
 import { toast } from '../client/toast';
+import { track } from '../contracts';
 import {
   worktreeRemovalProgress,
   worktreeRemovalSummaryText,
@@ -278,6 +279,7 @@ function confirmDeletion(): void {
     state.targets.map((target) => ({
       path: target.path,
       deleteBranch: state.deleteBranch && target.branch !== undefined,
+      batchCount: state.targets.length,
     })),
   );
 }
@@ -302,8 +304,25 @@ function closeDeleteDialog(): void {
   if (state.kind === 'session') {
     if (state.busy) return;
     deleteDialog.value = null;
+    track('worktree_remove_finished', {
+      trigger: 'delete_session',
+      outcome: 'cancelled',
+      batch_count: 1,
+      delete_branch: state.deleteBranch && state.branch !== undefined && state.otherSessions === 0,
+      duration_ms: 0,
+      worktree_origin: 'product',
+    });
     sessionCancel?.();
     return;
+  }
+  if (state.phase === 'confirm') {
+    track('worktree_remove_finished', {
+      trigger: 'manage_panel',
+      outcome: 'cancelled',
+      batch_count: state.targets.length,
+      delete_branch: state.deleteBranch,
+      duration_ms: 0,
+    });
   }
   if (state.phase === 'result') dropBatch(state.batchId);
   deleteDialog.value = null;

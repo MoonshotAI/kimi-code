@@ -1,5 +1,5 @@
-import { TuiAltScreen, type Component, type Focusable } from '@moonshot-ai/pi-tui';
-import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
+import { isViewportTUI, type Component, type Focusable } from '@moonshot-ai/pi-tui';
+import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import type { ReverseRpcModalOwner } from '../reverse-rpc/modal-coordinator';
 
 import type { KimiHarness, Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
@@ -76,6 +76,7 @@ import { handleSwarmCommand } from './swarm';
 import { handleTowerCommand } from './tower';
 import { handleUndoCommand } from './undo';
 import { handleRemoteControlCommand, handleWebCommand } from './web';
+import { handleWorkspaceCommand } from './workspace';
 
 export { handleLoginCommand, handleLogoutCommand } from './auth';
 export { handleBtwCommand } from './btw';
@@ -110,6 +111,7 @@ export {
 } from './session';
 export { handleUndoCommand } from './undo';
 export { handleRemoteControlCommand, handleWebCommand } from './web';
+export { handleWorkspaceCommand } from './workspace';
 
 export interface SlashCommandHost {
   state: TUIState;
@@ -364,7 +366,7 @@ async function handleBuiltInSlashCommand(
       host.showHelpPanel();
       return;
     case 'find': {
-      if (host.state.ui instanceof TuiAltScreen) {
+      if (isViewportTUI(host.state.ui)) {
         const query = args.trim();
         host.state.ui.openSearch(query.length > 0 ? query : undefined);
       }
@@ -447,6 +449,9 @@ async function handleBuiltInSlashCommand(
       return;
     case 'status':
       void showStatusReport(host);
+      return;
+    case 'workspace':
+      await handleWorkspaceCommand(host);
       return;
     case 'feedback':
       await handleFeedbackCommand(host);

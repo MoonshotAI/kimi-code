@@ -25,7 +25,7 @@ import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../_base/log/stubs';
 import { deferredAgentIdentityStub, stubAgentIdentity } from '../app/agentIdentity/stubs';
-import { createMemoryMcpOAuthStore, cwdStdioServer, mockStdioServer } from '../mcpCore/stubs';
+import { createMemoryMcpOAuthStore, cwdStdioServer, hostPathClass, mockStdioServer } from '../mcpCore/stubs';
 
 const PROCESS_TIMEOUT_MS = 20_000;
 
@@ -64,7 +64,6 @@ describe('ProgramMcp', () => {
     await mcp.dispose();
     await oauth.dispose();
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
     await Promise.all([homeDir, primary].map((dir) => rm(dir, { recursive: true, force: true })));
   });
 
@@ -74,7 +73,7 @@ describe('ProgramMcp', () => {
 
   function createMcp(overrides: Partial<ProgramDependencies> = {}): ProgramMcp {
     const environment = Object.assign(
-      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] }),
+      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'], pathClass: hostPathClass }),
       { process: new HostProcessService() },
     );
     const lease = { environment, track: <T,>(resource: T): T => resource, dispose: () => {} };

@@ -10,12 +10,11 @@ import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { AgentPermissionRulesService } from '#/agent/permissionRules/permissionRulesService';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
 import { ProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRulesService';
+import { PERMISSION_SECTION, readUserPermissionRules } from '#/agent/permissionRules/configSection';
 import {
-  PERMISSION_SECTION,
   PermissionConfigSchema,
-  readUserPermissionRules,
   type PermissionConfig,
-} from '#/agent/permissionRules/configSection';
+} from '#/agent/permissionRules/permissionConfig';
 import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
 import { UserConfiguredDenyPermissionPolicyService } from '#/agent/permissionPolicy/policies/user-configured-deny';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';

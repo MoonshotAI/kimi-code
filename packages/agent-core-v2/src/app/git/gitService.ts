@@ -1,21 +1,17 @@
-import type {
-  FsDiffResponse,
-  FsGitStatusResponse,
-  FsPullRequest,
-  FsPullRequestLookup,
-  GitStatusOptions,
-} from './git';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { join } from 'pathe';
+import {
+    type FsDiffResponse,
+    type FsGitStatusResponse,
+    type FsPullRequest,
+    type FsPullRequestLookup,
+    type GitStatusOptions, IGitService, READ_ONLY_GIT_ENV
+} from './git';
 
-import { ErrorCodes, Error2 } from '#/errors';
-import { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { resolveProgramPath } from '#/environment/programPath';
-import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
-
-import { IGitService } from './git';
+import { Error2, ErrorCodes } from '#/errors';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { countTextLines, parseNumstat, parsePorcelain, parsePullRequest } from './gitParsers';
 import { findGitWorkTree, type GitWorkTree } from './workTree';
 
@@ -77,7 +73,7 @@ export class GitService implements IGitService {
       if (hasHead) {
         const numstat = await this.runCommand(
           'git',
-          ['diff', '--no-color', '--numstat', 'HEAD', '--', ...scope],
+          ['diff-index', '-M', '--numstat', 'HEAD', '--', ...scope],
           cwd,
         );
         if (numstat.exitCode === 0) {
@@ -180,7 +176,7 @@ export class GitService implements IGitService {
       }
       diffStdout = res.stdout;
     } else {
-      const res = await this.runCommand('git', ['diff', '--no-color', 'HEAD', '--', relPath], cwd);
+      const res = await this.runCommand('git', ['diff-index', '-M', '-p', '--no-color', 'HEAD', '--', relPath], cwd);
       if (res.exitCode !== 0) {
         throw this.gitUnavailable(cwd, res.stderr.trim() || `git diff exit ${res.exitCode}`);
       }
@@ -244,7 +240,7 @@ export class GitService implements IGitService {
     }
     const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
     const spawned = await lease.environment.process!
-      .spawn(program, args, { cwd, env: options.env })
+      .spawn(program, args, { cwd, env: { ...READ_ONLY_GIT_ENV, ...options.env } })
       .then(
         (proc) => ({ ok: true as const, proc }),
         () => ({ ok: false as const }),
@@ -355,5 +351,3 @@ async function collect(stream: AsyncIterable<Uint8Array | string>): Promise<stri
   out += decoder.decode();
   return out;
 }
-
-registerScopedService(LifecycleScope.App, IGitService, GitService, ScopeActivation.OnScopeCreated, 'git');

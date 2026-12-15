@@ -7,9 +7,9 @@ import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
-import { warningsStore } from '../stores/warnings';
-import { workspacesStore } from '../stores/workspaces';
 import { useConfirmDialog } from './useConfirmDialog';
+import { useWarningActions } from './useWarningActions';
+import { useWorkspaceViews } from './useWorkspaceViews';
 
 const GOAL_ERROR_KEYS: Record<number, string> = {
   40913: 'warnings.goal.alreadyExists',
@@ -56,6 +56,8 @@ export interface UseGoalActionsOptions {
 
 export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
   const { confirm } = useConfirmDialog();
+  const { pushOperationFailure } = useWarningActions();
+  const { activeWorkspaceId } = useWorkspaceViews();
 
   async function createGoalObjective(sessionId: string, objective: string): Promise<boolean> {
     try {
@@ -70,7 +72,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
         modeStore().saveTowerModeToStorage();
       }
     } catch (err) {
-      warningsStore().pushOperationFailure('createGoal', err, {
+      pushOperationFailure('createGoal', err, {
         sessionId,
         message: goalErrorMessage(t, err),
       });
@@ -99,7 +101,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
         }
       })
       .catch((err: unknown) => {
-        warningsStore().pushOperationFailure('controlGoal', err, {
+        pushOperationFailure('controlGoal', err, {
           sessionId: sid,
           message: goalErrorMessage(t, err),
         });
@@ -114,7 +116,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
     try {
       await getClientApi().updateSession(sid, { goalControl: 'edit', goalObjective: trimmed });
     } catch (err) {
-      warningsStore().pushOperationFailure('editGoal', err, {
+      pushOperationFailure('editGoal', err, {
         sessionId: sid,
         message: goalErrorMessage(t, err, GOAL_EDIT_ERROR_KEYS),
       });
@@ -132,7 +134,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
     if (!trimmed) return { sessionId: null, promptRejected: false };
     const objectiveText = (input.snapshot === undefined ? '' : composerDisplayText(input.snapshot).trim()) || trimmed;
     const activeSid = sessionsStore().activeSessionId ?? undefined;
-    const activeWid = workspacesStore().activeWorkspaceId;
+    const activeWid = activeWorkspaceId.value;
     const activeDraftGen = permissionsStore().draftGeneration;
     const permissionMode =
       activeSid !== undefined
@@ -152,7 +154,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
     if (activeSid === undefined && (sessionsStore().activeSessionId ?? undefined) !== undefined) {
       return { sessionId: null, promptRejected: false };
     }
-    if (activeSid === undefined && workspacesStore().activeWorkspaceId !== activeWid) {
+    if (activeSid === undefined && activeWorkspaceId.value !== activeWid) {
       return { sessionId: null, promptRejected: false };
     }
     if (activeSid === undefined && permissionsStore().draftGeneration !== activeDraftGen) {
@@ -167,7 +169,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
         sid = (await promptPipeline.createDraftSession(wsId)) ?? undefined;
         createdId = sid ?? null;
       } catch (err) {
-        warningsStore().pushOperationFailure('createGoal', err);
+        pushOperationFailure('createGoal', err);
         return { sessionId: null, promptRejected: false };
       }
       if (!sid) return { sessionId: null, promptRejected: false };

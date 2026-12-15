@@ -46,7 +46,7 @@ import { isRestorableBrowserUrl, type BrowserPagePersistence } from './browser-s
 import { browserDebuggerGeneration, browserFocusEmulationEnabled, setBrowserFocusEmulation, isBrowserInputActive, ensureBrowserDebugger, releaseBrowserDebugger, setBrowserMouseTouchEmulation } from './browser-debugger';
 import { activeBrowserUserAgent, customBrowserUserAgent, electronUserAgent, resetCustomBrowserUserAgentCache } from './browser-user-agent';
 import { baseBrowserUserAgent, createBrowserUserAgentSync, syncContentsUserAgent, type BrowserUserAgentSync } from './browser-user-agent-sync';
-import { rewriteBrowserRequestHeaders, strippedBrowserUserAgent } from '../../shared/browser-user-agent';
+import { rewriteBrowserRequestHeaders } from '../../shared/browser-user-agent';
 import { log, redactUrlForLog } from '../diagnostics/log';
 import { localFileAddressUrl } from './browser-local-file';
 import {
@@ -723,11 +723,6 @@ export function normalizeBrowserAddress(value: string): string {
   }
   return normalized;
 }
-
-
-
-
-export { strippedBrowserUserAgent as browserUserAgent };
 
 function deviceModeContents(webContentsId: number | undefined): boolean {
   if (webContentsId === undefined) return false;

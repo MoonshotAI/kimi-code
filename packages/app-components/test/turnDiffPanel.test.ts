@@ -42,7 +42,6 @@ afterEach(() => {
   host?.remove();
   app = undefined;
   host = undefined;
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

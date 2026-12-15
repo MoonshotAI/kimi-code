@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { IntervalTimer } from '#/_base/utils/timer';
+import { IntervalTimer, TimeoutTimer } from '#/_base/utils/timer';
 
 describe('IntervalTimer', () => {
   beforeEach(() => {
@@ -72,6 +72,34 @@ describe('IntervalTimer', () => {
   it('cancel on a fresh timer is a no-op', () => {
     const timer = new IntervalTimer();
     expect(() => timer.cancel()).not.toThrow();
+    expect(timer.isSet()).toBe(false);
+  });
+});
+
+describe('TimeoutTimer', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reports a pending timeout until it fires or is cancelled', () => {
+    const timer = new TimeoutTimer();
+    expect(timer.isSet()).toBe(false);
+
+    let setInsideRunner: boolean | undefined;
+    timer.cancelAndSet(() => {
+      setInsideRunner = timer.isSet();
+    }, 100);
+    expect(timer.isSet()).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(setInsideRunner).toBe(false);
+    expect(timer.isSet()).toBe(false);
+
+    timer.cancelAndSet(() => {}, 100);
+    timer.cancel();
     expect(timer.isSet()).toBe(false);
   });
 });

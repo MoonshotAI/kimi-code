@@ -6,6 +6,7 @@ import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } from '@moonshot-ai/app-composer/model';
 import type { AppSession, AppSessionWorktree, AppWorktreeHeldPrompt } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { buildPromptContent, buildPromptMetadata } from '../src/lib/browserReferenceSubmission';
 import { createWorkspaceRig, type WorkspaceRig } from '../src/testing/workspaceRig';
@@ -135,7 +136,7 @@ async function createRig(options: { worktree?: boolean } = {}) {
     cancelSession: vi.fn(async () => ({ cancelled: true })),
     sessionWorktreeAction: vi.fn(async (): Promise<AppSession> => session({ worktree: worktree('stopped') })),
   };
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key) => key });
 
   const rawState = {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -141,6 +141,22 @@ await test('checks only the given files unless .commentignore is among them', ()
   assert.equal(run(dir, ['src/b.ts', 'vendor/c.ts', 'README.md']).status, 0);
   assert.equal(run(dir, [join(dir, 'src/a.ts')]).status, 1);
   assert.equal(run(dir, ['.commentignore']).status, 1);
+});
+
+await test('checks given files reached through a link to the repository', () => {
+  const dir = repo({
+    'src/a.ts': '// note\nexport const a = 1;\n',
+    'src/b.ts': 'export const b = 2;\n',
+    'src/c.ts': '// other\nexport const c = 3;\n',
+  });
+  const link = `${dir}-link`;
+  symlinkSync(dir, link, 'junction');
+  dirs.push(link);
+  const result = run(dir, [join(link, 'src/a.ts'), 'src/b.ts']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^src[\\/]a\.ts:1:1: \/\/ note$/m);
+  assert.doesNotMatch(result.stderr, /c\.ts/);
+  assert.equal(run(link, ['src/b.ts']).status, 0);
 });
 
 await test('fails on files it cannot parse', () => {

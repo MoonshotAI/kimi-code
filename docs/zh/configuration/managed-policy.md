@@ -58,7 +58,7 @@
 
 ### 可配置内容清单
 
-受管目录下的 `config.toml` 与 `config.d/*.toml` 可以覆盖用户 `config.toml` 中的全部配置节。其中 32 个已注册配置节会经过严格的 schema 校验，写错类型或字段会直接阻断启动：
+受管目录下的 `config.toml` 与 `config.d/*.toml` 可以覆盖用户 `config.toml` 中的全部配置节。其中 33 个已注册配置节会经过严格的 schema 校验，写错类型或字段会直接阻断启动：
 
 | 分类 | 配置节 / 顶层字段 | 说明 |
 | --- | --- | --- |
@@ -68,7 +68,7 @@
 | 循环与后台任务 | `[loop_control]`、`[task]`、`[background]`、`[subagent]`、`[swarm]`、`[cron]` | 单轮步数、重试与压缩阈值、后台任务保留与超时、subagent / swarm 超时、定时任务开关 |
 | MCP 与外部服务 | `[mcp]`、`[services]`、`[environments]` | MCP 全局超时与按需加载默认值、内置搜索 / 抓取服务端点、远程环境声明 |
 | 工具与媒体 | `[read]`、`[image]`、`[token_counting]` | `Read` 字符额度、图片压缩与读取预算、上下文 token 计数策略 |
-| 系统与身份 | `telemetry`、`auto_session_title`、`disable_feedback_survey`、`[identity]`、`[database]`、`[watch]` | 遥测开关、自动会话标题、评分弹窗、Agent 身份名称与 slug、会话索引、文件热更新总开关 |
+| 系统与身份 | `telemetry`、`auto_session_title`、`disable_feedback_survey`、`update_channel`、`[identity]`、`[database]`、`[watch]` | 遥测开关、自动会话标题、评分弹窗、更新渠道、Agent 身份名称与 slug、会话索引、文件热更新总开关 |
 
 各配置节的字段定义见[配置文件](./config-files.md)。
 
@@ -84,6 +84,26 @@
 | --- | --- |
 | `default_model = "<alias>"` | 拦截 CLI `-m` / `--model`、TUI `/model`、会话内模型切换、subagent 模型选择以及恢复旧会话时的越界模型 |
 | `default_permission_mode = "manual" \| "auto" \| "yolo"` | 拦截 CLI `--yolo` / `--auto`、TUI 权限模式切换、subagent / Tower / goal 模式的权限继承与修改 |
+
+### 受管更新渠道（`update_channel`）
+
+管理员可以在受管 `config.toml` 或 `config.d/*.toml` 中设置 `update_channel`，统一指定设备的更新渠道：
+
+```toml
+update_channel = "stable"
+```
+
+| 取值 | 行为 |
+| --- | --- |
+| `"latest"` | 使用最新版渠道 |
+| `"canary"` | 使用 Canary 渠道 |
+| `"stable"` | 使用受管稳定渠道：只接收经过观察期验证后推进的正式版，发布频率更低 |
+
+- **优先级最高**：受管层设置后覆盖用户 `config.toml` 和 CLI 的 `KIMI_CODE_UPDATE_CHANNEL` 环境变量（该环境变量只接受 `"latest"` 和 `"canary"`）。
+- **不自动降级**：进入 `"stable"` 渠道后，如果本机当前版本高于或等于稳定渠道指针版本，客户端会原地等待，等稳定渠道推出更高版本后再升级，不会自动降级。
+- **指针尚未发布**：如果 `"stable"` 渠道指针尚未发布（HTTP 404），客户端按暂无可用更新处理，不报错，也不回退到 `"latest"`。
+- **生效范围**：CLI（启动更新检查、后台安装、`kimi upgrade`）和 Desktop（打包最新版更新检查与强制升级弹窗）都通过标准配置接口读取合并后的最终值；Desktop 的 Canary 和 Preview 构建仍按各自构建版本行为处理。
+- **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` 单独配置稳定渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。
 
 ### 受管 hooks（`[[hooks]]`）
 

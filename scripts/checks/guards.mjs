@@ -6,11 +6,12 @@ import { dirname, join, resolve } from 'node:path';
 
 import { parse } from 'yaml';
 
+import { describeFiles, levelOf } from './ratchet.mjs';
+
 const ROOT = resolve(import.meta.dirname, '../..');
 const GUARDS_FILE = 'scripts/checks/guards.mjs';
 const SNAPSHOT_FILE = 'scripts/checks/baselines/oxlint-config.json';
 const REGISTRY_FILE = 'scripts/checks/registry.json';
-const LEVEL_NAMES = { allow: 'off', off: 'off', warn: 'warn', deny: 'error', error: 'error' };
 const LEVEL_RANKS = { off: 0, warn: 1, error: 2 };
 const KIND_ORDER = { weakened: 0, changed: 1, strengthened: 2 };
 const DIFFED_KEYS = new Set(['$schema', 'categories', 'plugins', 'jsPlugins', 'rules', 'overrides', 'ignorePatterns']);
@@ -24,15 +25,6 @@ function sortKeys(value) {
       .toSorted()
       .map((key) => [key, sortKeys(value[key])]),
   );
-}
-
-function levelOf(setting) {
-  const level = Array.isArray(setting) ? setting[0] : setting;
-  return LEVEL_NAMES[level] ?? 'off';
-}
-
-function describeFiles(files) {
-  return files.length <= 2 ? files.join(', ') : `${files[0]} (+${files.length - 1} more)`;
 }
 
 function diffRules(beforeRules, afterRules, scope) {

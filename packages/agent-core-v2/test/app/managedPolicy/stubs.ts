@@ -3,6 +3,11 @@ import {
   EMPTY_MANAGED_POLICY,
   type IManagedPolicyService,
 } from '#/app/managedPolicy/managedPolicy';
+import {
+  createPosixTrustChecker,
+  createWindowsTrustChecker,
+  type IManagedPolicyTrustChecker,
+} from '#/app/managedPolicy/trust';
 
 export function stubManagedPolicyService(
   overrides: Partial<IManagedPolicyService> = {},
@@ -28,4 +33,9 @@ export function stubManagedPolicyService(
     reload: async () => {},
     ...overrides,
   };
+}
+
+export function hostTrustChecker(): IManagedPolicyTrustChecker {
+  if (process.platform === 'win32') return createWindowsTrustChecker();
+  return createPosixTrustChecker(typeof process.getuid === 'function' ? process.getuid() : 0);
 }

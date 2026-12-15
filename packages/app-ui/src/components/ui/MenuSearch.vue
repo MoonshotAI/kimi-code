@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import Icon from './Icon.vue';
-import { useImeComposition } from '../../composables/useImeComposition';
+import { isImeKeyEvent } from '../../composables/imeComposition';
 
 defineProps<{
   modelValue: string;
@@ -19,7 +19,6 @@ const emit = defineEmits<{
 }>();
 
 const input = ref<HTMLInputElement>();
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 function focus(): void {
   input.value?.focus();
@@ -28,7 +27,7 @@ function focus(): void {
 defineExpose({ focus });
 
 function onKeydown(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     emit('escape');
@@ -53,8 +52,6 @@ function onKeydown(event: KeyboardEvent): void {
       :aria-activedescendant="activeDescendant"
       :aria-controls="controls"
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
-      @compositionstart="handleCompositionStart"
-      @compositionend="handleCompositionEnd"
       @keydown="onKeydown"
     />
   </div>
@@ -88,7 +85,7 @@ function onKeydown(event: KeyboardEvent): void {
   background: transparent;
   color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   line-height: var(--leading-tight);
 }
 .ui-menu-search__input::placeholder { color: var(--color-text-faint); }

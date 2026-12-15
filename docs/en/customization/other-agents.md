@@ -24,12 +24,12 @@ You can install the `use-kimi-code` Skill:
 Install via CLI:
 
 ```sh
-npx skills add https://code.kimi.com/kimi-code/skills/use-kimi-code.md -g
+npx skills add https://code.kimi.ai/kimi-code/skills/use-kimi-code.md -g
 ```
 
 Install via your agent:
 
-> Read `https://code.kimi.com/kimi-code/skills/use-kimi-code.md` and save it as a local `use-kimi-code` skill.
+> Read `https://code.kimi.ai/kimi-code/skills/use-kimi-code.md` and save it as a local `use-kimi-code` skill.
 
 ### Example 1: Session Handoff
 

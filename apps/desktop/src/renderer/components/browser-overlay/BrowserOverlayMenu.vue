@@ -18,8 +18,8 @@ import {
 import AnnotationDetails from './AnnotationDetails.vue';
 import AnnotationScroll from './AnnotationScroll.vue';
 import BrowserOverlayMenuEntry from './BrowserOverlayMenuEntry.vue';
-import { ModelQuickMenu } from '@moonshot-ai/app-components';
-import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
+import { ModelSelectMenu } from '@moonshot-ai/app-components';
+import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 import { measureBrowserOverlayCard } from '../../lib/browserOverlaySize';
 
 interface BrowserOverlayRendererBridge {
@@ -40,7 +40,7 @@ const bridge = (
 const config = ref<BrowserOverlayConfig | null>(null);
 const stageRef = ref<HTMLElement | null>(null);
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
-const modelMenuRef = ref<InstanceType<typeof ModelQuickMenu> | null>(null);
+const modelMenuRef = ref<InstanceType<typeof ModelSelectMenu> | null>(null);
 const modelMenuOffset = ref<{ x: number; y: number } | null>(null);
 const modelMenuBottom = ref<number | null>(null);
 const modelViewOrigin = ref<{ x: number; y: number } | null>(null);
@@ -404,26 +404,16 @@ onUnmounted(() => {
     :style="stageStyle"
     @mousedown.self="dismiss('dismiss')"
   >
-    <ModelQuickMenu
+    <ModelSelectMenu
       v-if="config?.kind === 'menu' && config.modelMenu !== undefined"
       ref="modelMenuRef"
       class="browser-overlay-menu browser-overlay-model-menu"
       :class="{ 'is-presented': presented, 'is-closing': closing }"
       :style="modelMenuPositionStyle"
-      :models="config.modelMenu.models"
-      :recent-models="config.modelMenu.recentModels"
-      :provider-models="config.modelMenu.providerModels"
-      :providers="config.modelMenu.providers"
-      :active-provider="config.modelMenu.activeProvider"
-      :active-provider-label="config.modelMenu.activeProviderLabel"
-      :current-model-id="config.modelMenu.currentModelId"
-      :current-effort="config.modelMenu.currentEffort"
-      :effort-descriptions="config.modelMenu.effortDescriptions"
+      :payload="config.modelMenu"
       :max-height="config.maxHeight ?? 480"
       :host-frame="modelMenuFrame ?? undefined"
-      @select-model="(modelId, effort, fromSearch) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) } satisfies QuickModelMenuAction })"
-      @select-effort="(effort) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'select-effort', effort } satisfies QuickModelMenuAction })"
-      @select-provider="(providerId) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'select-provider', providerId } satisfies QuickModelMenuAction })"
+      @action="(modelAction: ModelSelectMenuAction) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction })"
       @dismiss="dismiss('escape')"
     />
     <Menu
@@ -496,14 +486,15 @@ onUnmounted(() => {
         </label>
       </div>
       <footer class="browser-overlay-dialog__foot">
-        <Button v-if="config.auxiliary" :size="config.anchor ? 'sm' : 'md'" variant="ghost" :disabled="config.loading || config.auxiliary.disabled" @click="activate('auxiliary')">{{ config.auxiliary.label }}</Button>
-        <Button v-if="!config.singleAction" class="browser-overlay-dialog__cancel" :size="config.anchor ? 'sm' : 'md'" variant="secondary" :disabled="config.loading" @click="activate('cancel')">
+        <Button v-if="config.auxiliary" size="md" variant="secondary" :disabled="config.loading || config.auxiliary.disabled" @click="activate('auxiliary')">{{ config.auxiliary.label }}</Button>
+        <Button v-if="!config.singleAction" class="browser-overlay-dialog__cancel" size="md" variant="secondary" :disabled="config.loading" @click="activate('cancel')">
           {{ config.cancelLabel }}
         </Button>
         <Button
           class="browser-overlay-dialog__confirm"
-          :size="config.anchor ? 'sm' : 'md'"
-          :variant="config.annotation ? 'primary' : config.variant ?? 'danger'"
+          size="md"
+          variant="primary"
+          :danger="!config.annotation && (config.variant ?? 'danger') === 'danger'"
           :loading="config.loading"
           @click="activate('confirm')"
         >

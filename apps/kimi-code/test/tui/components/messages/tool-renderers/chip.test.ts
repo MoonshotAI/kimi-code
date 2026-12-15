@@ -53,6 +53,15 @@ describe('chip registry', () => {
     expect(chipFor('Read', { path: 'a.ts' }, result('1\tfoo'))).toBe('1 line');
   });
 
+  it('Read chip describes media results instead of line counts', () => {
+    const mediaOutput = JSON.stringify([
+      { type: 'text', text: '<image path="/tmp/shot.png">' },
+      { type: 'image_url', imageUrl: { url: 'kimi-file://f_1' } },
+      { type: 'text', text: '</image>' },
+    ]);
+    expect(chipFor('Read', { path: '/tmp/shot.png' }, result(mediaOutput))).toBe('image · uploaded');
+  });
+
   it('Grep chip counts files in the default files_with_matches mode', () => {
     expect(chipFor('Grep', { pattern: 'foo' }, result('a.ts\nb.ts\nc.ts'))).toBe('3 files');
     expect(chipFor('Grep', { pattern: 'foo' }, result('a.ts'))).toBe('1 file');

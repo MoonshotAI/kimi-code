@@ -3,7 +3,8 @@ import { nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
-import { clientPinia } from '@moonshot-ai/app-client/stores';
+import { clientPinia, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import SessionRow from '../src/SessionRow.vue';
 import { cleanup, msg, render, screen, within, type Rendered } from './helpers/dom';
 
@@ -166,9 +167,63 @@ describe('SessionRow pull request tag', () => {
 
   it('opens the pull request in the system browser without a built-in browser', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    mountRow(session({ pullRequest, cwdLabel: 'project' }));
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      mountRow(session({ pullRequest, cwdLabel: 'project' }));
 
-    tag().click();
-    expect(open).toHaveBeenCalledExactlyOnceWith(pullRequest.url, '_blank', 'noopener');
+      tag().click();
+      expect(open).toHaveBeenCalledExactlyOnceWith(pullRequest.url, '_blank', 'noopener');
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('session_menu_action', { action: 'openPr' });
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
+  it('tracks pull request clicks on worktree session rows without leaking the URL or branch', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      sessionsStore().setSessions([
+        {
+          id: 's1',
+          title: 'Fix login redirect',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          busy: false,
+          archived: false,
+          cwd: '/Users/me/project',
+          model: 'kimi',
+          messageCount: 1,
+          worktree: {
+            path: '/Users/me/.kimi-code/worktrees/wd/secret-wt',
+            branch: 'kimi/secret-branch',
+            setup: {
+              status: 'ready',
+              purpose: 'create',
+              request: { sourceBranch: 'main' },
+              steps: [],
+              commandsRan: 1,
+              startedAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        } as never,
+      ]);
+      mountRow(session({ pullRequest, cwdLabel: 'project' }));
+
+      tag().click();
+      expect(open).toHaveBeenCalledExactlyOnceWith(pullRequest.url, '_blank', 'noopener');
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('worktree_artifact_opened', {
+        target: 'pr',
+        source: 'session_row',
+        outcome: 'ok',
+      });
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('secret-branch');
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('github.com');
+    } finally {
+      sessionsStore().setSessions([]);
+      setProductTracker(noopProductTracker);
+    }
   });
 });
