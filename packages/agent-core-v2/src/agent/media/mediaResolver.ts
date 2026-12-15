@@ -15,6 +15,13 @@ export interface IAgentMediaResolverService {
     request: LlmRequest,
     signal?: AbortSignal,
   ): Promise<boolean>;
+  rejectUndownloadableMedia(
+    messages: readonly Message[],
+    resolvedMessages: readonly Message[],
+    request: LlmRequest,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
+  clearDownloadRejections(): Promise<void>;
 }
 
 export const IAgentMediaResolverService = createDecorator<IAgentMediaResolverService>(

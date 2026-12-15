@@ -90,6 +90,7 @@ import {
 const VIDEO_CACHE_SCOPE = 'video-upload-cache';
 const IMAGE_CACHE_SCOPE = 'image-upload-cache';
 const IMAGE_FIT_CACHE_SCOPE = 'image-fit-cache';
+const DOWNLOAD_REJECTED_CACHE_SCOPE = 'media-download-rejected';
 const UPLOAD_STATUS_CHECK_CONCURRENCY = 4;
 const UPLOAD_STATUS_CHECK_TIMEOUT_MS = 5_000;
 const PROVIDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -191,6 +192,7 @@ interface CachedUploadRecord {
 export class AgentMediaResolverService implements IAgentMediaResolverService {
   declare readonly _serviceBrand: undefined;
   private readonly fitCacheScope: string;
+  private readonly downloadRejectedScope: string;
 
   constructor(
     @IFileService private readonly files: IFileService,
@@ -206,6 +208,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     @ISessionContext sessionContext: ISessionContext,
   ) {
     this.fitCacheScope = sessionContext.scope(IMAGE_FIT_CACHE_SCOPE);
+    this.downloadRejectedScope = sessionContext.scope(DOWNLOAD_REJECTED_CACHE_SCOPE);
     this.states.contributeState(mediaResolvedKey);
     this.states.contributeState(mediaBudgetDroppedKey);
   }
@@ -226,6 +229,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly imageUploadUnsupported = new Set<string>();
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly inlineOnlyUploads = new Set<string>();
+  private readonly downloadRejected = new Set<string>();
   private readonly materializedBlobRefs = new Map<string, Promise<DaemonFileRef | null>>();
   private readonly localizedRemoteImages = new Map<string, Promise<DaemonFileRef>>();
   private readonly persistedInlineOriginals = new Map<string, Promise<string | undefined>>();
@@ -327,9 +331,24 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           changedMessages.add(messageIndex);
           continue;
         }
+        if (
+          daemonRef !== undefined &&
+          ((await this.isDownloadRejected(daemonRef.fileId, request)) ||
+            (await this.isDownloadRejected(inlineMediaSourceId(part), request)))
+        ) {
+          messageSlots.push([omittedMediaText(kind, 'stripped', label)]);
+          changedMessages.add(messageIndex);
+          continue;
+        }
         if (daemonRef === undefined) {
           const dataImage =
             part.type === 'image_url' ? this.inlineDataImageSource(part, explicitName) : undefined;
+          const sourceId = dataImage?.cacheId ?? inlineMediaSourceId(part);
+          if (await this.isDownloadRejected(sourceId, request)) {
+            messageSlots.push([omittedMediaText(kind, 'stripped', label)]);
+            changedMessages.add(messageIndex);
+            continue;
+          }
           if (dataImage === undefined) {
             const entry = inlineMediaBudgetEntry(part, kind, label, messageIndex, messageSlots.length);
             if (entry !== undefined) budgetEntries.push(entry);
@@ -425,6 +444,62 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     );
     signal?.throwIfAborted();
     return recovered;
+  }
+
+  async rejectUndownloadableMedia(
+    messages: readonly Message[],
+    resolvedMessages: readonly Message[],
+    request: LlmRequest,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const routeKey = downloadRouteKey(request);
+    let rejected = false;
+    for (const message of messages) {
+      signal?.throwIfAborted();
+      for (const part of message.content) {
+        if (!isMediaPart(part) || mediaOmissionOf(part) !== undefined) continue;
+        const daemonRef =
+          part.type === 'audio_url'
+            ? parseDaemonFileUrl(part.audioUrl.url)
+            : daemonFileRefFromPart(part)?.ref;
+        const dataImage =
+          daemonRef === undefined && part.type === 'image_url'
+            ? this.inlineDataImageSource(part, part.imageUrl.name)
+            : undefined;
+        const sourceId = daemonRef?.fileId ?? dataImage?.cacheId ?? inlineMediaSourceId(part);
+        const key = downloadRejectedKey(routeKey, sourceId);
+        this.downloadRejected.add(key);
+        await this.blobs
+          .put(this.downloadRejectedScope, blobKey(key), new Uint8Array([1]))
+          .catch(() => undefined);
+        rejected = true;
+      }
+    }
+    for (const message of resolvedMessages) {
+      for (const part of message.content) {
+        if (!isMediaPart(part)) continue;
+        const coords = this.uploadCoords.get(part);
+        if (coords !== undefined) await this.markUploadInlineOnly(coords);
+      }
+    }
+    signal?.throwIfAborted();
+    return rejected;
+  }
+
+  async clearDownloadRejections(): Promise<void> {
+    this.downloadRejected.clear();
+    const keys = await this.blobs.list(this.downloadRejectedScope).catch(() => []);
+    await Promise.all(
+      keys.map((key) => this.blobs.delete(this.downloadRejectedScope, key).catch(() => undefined)),
+    );
+  }
+
+  private async isDownloadRejected(sourceId: string, request: LlmRequest): Promise<boolean> {
+    const key = downloadRejectedKey(downloadRouteKey(request), sourceId);
+    if (this.downloadRejected.has(key)) return true;
+    const rejected = await this.blobs.has(this.downloadRejectedScope, blobKey(key)).catch(() => false);
+    if (rejected) this.downloadRejected.add(key);
+    return rejected;
   }
 
   private async isUploadInlineOnly(coords: UploadCoords): Promise<boolean> {
@@ -1530,6 +1605,21 @@ function overBudgetImageNotice(
 
 function blobKey(cacheKey: string): string {
   return createHash('sha256').update(cacheKey).digest('hex');
+}
+
+function downloadRouteKey(request: LlmRequest): string {
+  const model = requestModelOf(request);
+  return `${model.providerType ?? model.protocol}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}`;
+}
+
+function downloadRejectedKey(routeKey: string, sourceId: string): string {
+  return `${routeKey}\0${sourceId}`;
+}
+
+function inlineMediaSourceId(part: MediaPart): string {
+  const url = mediaUrlOf(part);
+  const hash = createHash('sha256').update(mediaKindOfPart(part)).update('\0').update(url).digest('hex');
+  return `inline\0${hash}`;
 }
 
 function fitKeySuffix(fit: ImageFitSpec | undefined): string {

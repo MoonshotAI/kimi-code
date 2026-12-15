@@ -42,6 +42,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { type GetResult, IFileService } from '#/app/file/fileService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ContentPart, ImageURLPart, Message, VideoURLPart } from '@moonshot-ai/core/llm/message';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import type { Protocol } from '#/features/providerCatalog/catalog/protocol/protocol';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
@@ -1406,6 +1407,106 @@ describe('AgentMediaResolverService image upload', () => {
     expect(uploads).toEqual(['ready', ...badImageIds, 'ready', ...badImageIds]);
   });
 
+  it.each([
+    { name: 'an inconclusive file probe', fileStatus: 200, firstTurnBodies: 2 },
+    { name: 'a missing uploaded file whose inline retry is also rejected', fileStatus: 404, firstTurnBodies: 3 },
+  ])('recovers from an explicit HTTP 422 media download failure with $name and keeps later requests usable', async ({ fileStatus, firstTurnBodies }) => {
+    const files = new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]);
+    const blobs = blobStore();
+    const service = resolver(files, sessionDir, undefined, [], LOCAL_ENVIRONMENT_ID, blobs);
+    const bodies: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        return Response.json({ id: 'canva-img', status: 'ready' });
+      }
+      if (pathname.startsWith('/v1/files/')) {
+        if (fileStatus === 404) {
+          return Response.json({ error: { message: 'not found', type: 'not_found' } }, { status: 404 });
+        }
+        return Response.json({ id: 'canva-img', status: 'ready' });
+      }
+      expect(pathname).toBe('/v1/chat/completions');
+      const body = await request.text();
+      bodies.push(body);
+      if (body.includes('ms://canva-img') || body.includes(PNG_DATA_URL)) {
+        return Response.json(
+          { error: { message: 'media could not be downloaded', type: 'invalid_request_error' } },
+          { status: 422 },
+        );
+      }
+      return mockCompletion();
+    };
+    const { model } = requester({
+      providerType: 'kimi',
+      baseUrl: 'https://example.test/v1',
+      credentialProvider: createStaticCredentialProvider('YOUR_API_KEY'),
+    });
+    const routed = new ProviderCatalogService()
+      .createRequester(model, { protocol: { stream: false } })
+      .with({
+        endpoint: {
+          fetch: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+            input === 'data:,' ? Promise.resolve(new Response()) : mockFetch(input, init),
+        },
+      });
+    const policy = createPolicyRegistry();
+    registerAgentMediaTools(policy);
+    registerAgentMediaPolicy(policy, service);
+    const runOnce = (content: readonly Message[]): Promise<LlmOutcome> =>
+      routed.generate(
+        { profile: { systemPrompt: '' }, content: { messages: content }, policy: policy.asPolicy() },
+        { signal: new AbortController().signal },
+      );
+    const history = [imageMessage(buildDaemonFileUrl(FILE_ID))];
+
+    const first = await runOnce(history);
+    expect(first.type).toBe('done');
+    expect(bodies).toHaveLength(firstTurnBodies);
+    expect(bodies[0]).toContain('ms://canva-img');
+    expect(bodies[firstTurnBodies - 1]).not.toContain('ms://canva-img');
+    expect(bodies[firstTurnBodies - 1]).not.toContain(PNG_DATA_URL);
+    expect(bodies[firstTurnBodies - 1]).toContain('image omitted');
+
+    const followUp = await runOnce([
+      ...history,
+      { role: 'assistant', content: [{ type: 'text', text: 'Generated.' }], toolCalls: [] },
+      createUserMessage([{ type: 'text', text: 'continue without downloading again' }]),
+    ]);
+    expect(followUp.type).toBe('done');
+    expect(bodies).toHaveLength(firstTurnBodies + 1);
+    expect(bodies[firstTurnBodies]).not.toContain('ms://canva-img');
+    expect(bodies[firstTurnBodies]).not.toContain(PNG_DATA_URL);
+    expect(bodies[firstTurnBodies]).toContain('continue without downloading again');
+
+    const resumedService = resolver(files, sessionDir, undefined, [], LOCAL_ENVIRONMENT_ID, blobs);
+    const resumedPolicy = createPolicyRegistry();
+    registerAgentMediaTools(resumedPolicy);
+    registerAgentMediaPolicy(resumedPolicy, resumedService);
+    const resumedRouted = new ProviderCatalogService()
+      .createRequester(model, { protocol: { stream: false } })
+      .with({
+        endpoint: {
+          fetch: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+            input === 'data:,' ? Promise.resolve(new Response()) : mockFetch(input, init),
+        },
+      });
+    const resumed = await resumedRouted.generate(
+      {
+        profile: { systemPrompt: '' },
+        content: { messages: [...history, createUserMessage([{ type: 'text', text: 'after restart' }])] },
+        policy: resumedPolicy.asPolicy(),
+      },
+      { signal: new AbortController().signal },
+    );
+    expect(resumed.type).toBe('done');
+    expect(bodies).toHaveLength(firstTurnBodies + 2);
+    expect(bodies[firstTurnBodies + 1]).not.toContain('ms://canva-img');
+    expect(bodies[firstTurnBodies + 1]).not.toContain(PNG_DATA_URL);
+    expect(bodies[firstTurnBodies + 1]).toContain('after restart');
+  });
+
   it('preserves the original error and upload cache when file checks are inconclusive', async () => {
     const ids = ['pending', 'unauthorized', 'connection-failed'];
     const files = new Map(ids.map((id) => [id, { name: `${id}.png`, bytes: PNG_BYTES }]));
@@ -2617,6 +2718,76 @@ describe('AgentMediaResolverService blobref hydration', () => {
     expect(first[0]!.content).toEqual(expected);
     expect(second[0]!.content).toEqual(expected);
     expect(blobs.get.mock.calls.filter(([scope]) => scope === 'blobs')).toHaveLength(1);
+  });
+
+  it('keeps a blobref image rejected with 422 omitted across a cold resolver and requester restart', async () => {
+    const store = diskMediaStore(sessionDir);
+    const { url, hash } = blobRefFor('image/png', PNG_BYTES);
+    const blobs = blobStore();
+    await blobs.put('blobs', hash, PNG_BYTES);
+    const bodies: string[] = [];
+    let uploads = 0;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        uploads += 1;
+        return Response.json({ id: 'spilled-img', status: 'ready' });
+      }
+      if (pathname.startsWith('/v1/files/')) {
+        return Response.json({ id: 'spilled-img', status: 'ready' });
+      }
+      const body = await request.text();
+      bodies.push(body);
+      if (body.includes('ms://spilled-img') || body.includes(PNG_DATA_URL)) {
+        return Response.json(
+          { error: { message: 'media could not be downloaded', type: 'invalid_request_error' } },
+          { status: 422 },
+        );
+      }
+      return mockCompletion();
+    };
+    const { model } = requester({
+      providerType: 'kimi',
+      baseUrl: 'https://example.test/v1',
+      credentialProvider: createStaticCredentialProvider('YOUR_API_KEY'),
+    });
+    const makeRun = (messages: readonly Message[]): Promise<LlmOutcome> => {
+      const service = resolver(new Map(), sessionDir, store, [], LOCAL_ENVIRONMENT_ID, blobs);
+      const policy = createPolicyRegistry();
+      registerAgentMediaTools(policy);
+      registerAgentMediaPolicy(policy, service);
+      const routed = new ProviderCatalogService()
+        .createRequester(model, { protocol: { stream: false } })
+        .with({
+          endpoint: {
+            fetch: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+              input === 'data:,' ? Promise.resolve(new Response()) : mockFetch(input, init),
+          },
+        });
+      return routed.generate(
+        { profile: { systemPrompt: '' }, content: { messages }, policy: policy.asPolicy() },
+        { signal: new AbortController().signal },
+      );
+    };
+    const message: Message = {
+      role: 'tool',
+      toolCallId: 'call_1',
+      content: [{ type: 'image_url', imageUrl: { url } }],
+    };
+
+    const first = await makeRun([message]);
+    expect(first.type).toBe('done');
+    expect(bodies).toHaveLength(2);
+    expect(uploads).toBe(1);
+
+    const resumed = await makeRun([message, createUserMessage([{ type: 'text', text: 'after restart' }])]);
+    expect(resumed.type).toBe('done');
+    expect(bodies).toHaveLength(3);
+    expect(uploads).toBe(1);
+    expect(bodies[2]).not.toContain('ms://spilled-img');
+    expect(bodies[2]).not.toContain(PNG_DATA_URL);
+    expect(bodies[2]).toContain('<image path=');
   });
 
   it('uploads a hydrated blobref video with its session media path', async () => {
