@@ -12,7 +12,7 @@ export type Surface = (typeof SURFACES)[number];
 
 export type Platform = 'darwin' | 'linux' | 'win32';
 
-export const VARIANTS = { 'kitty-keyboard': 'tui', regular: 'tui', 'bare-editor': 'acp', 'insecure-origin': 'web' } as const satisfies Readonly<Record<string, Surface>>;
+export const VARIANTS = { 'kitty-keyboard': 'tui', regular: 'tui', dom: 'tui', 'bare-editor': 'acp', 'insecure-origin': 'web' } as const satisfies Readonly<Record<string, Surface>>;
 
 export type Variant = keyof typeof VARIANTS;
 
@@ -315,6 +315,7 @@ export const VERBS = {
   expectGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: true },
   expectTodos: { on: SURFACES, checksInterface: true },
   addProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
+  editProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   deleteProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   sendWithoutModel: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: true },
   sendWithoutSignIn: { on: ['desktop', 'web'], absentBecause: SIGN_IN_BEFORE_THE_FIRST_MESSAGE, checksInterface: true },
@@ -583,6 +584,8 @@ export interface ProviderModel {
   readonly displayName?: string;
 }
 
+export type ProviderEdit = { readonly displayName: string } | { readonly apiKey: string };
+
 export interface CustomProvider {
   readonly name: string;
   readonly apiKey: string;
@@ -705,6 +708,7 @@ interface VerbSignatures {
   expectGoal(state: GoalState): Promise<void>;
   expectTodos(todos: readonly TodoItem[]): Promise<void>;
   addProvider(provider: CustomProvider): Promise<void>;
+  editProvider(name: string, change: ProviderEdit): Promise<void>;
   deleteProvider(name: string): Promise<void>;
   sendWithoutModel(text: string): Promise<void>;
   sendWithoutSignIn(text: string): Promise<void>;
@@ -851,7 +855,7 @@ export interface SurfaceLaunch {
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
   readonly configuredModel?: string;
-  readonly serverToken?: 'typed';
+  readonly serverToken?: 'typed' | 'corrected';
   readonly kimiCliMigration?: 'with-sessions';
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;

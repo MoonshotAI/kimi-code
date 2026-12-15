@@ -72,7 +72,6 @@ export const builtinToolContributions: readonly AgentToolContribution[] = [
       name: 'WaitFor',
       domain: 'agentTask',
       when: (accessor) => accessor.get(IFlagService).enabled(WAIT_FOR_FLAG_ID),
-      reconcileOnFlagChange: true,
     },
   },
   {

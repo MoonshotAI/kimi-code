@@ -1,28 +1,31 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type {
   ApprovalResponse,
+  PermissionPolicyContext,
   PermissionPolicyResolution,
   PermissionPolicyResult,
+  ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+
+export function denyToolExecution(reason: string): AgentToolResultData {
+  return { output: reason, isError: true };
+}
 
 export interface IAgentToolApprovalService {
   readonly _serviceBrand: undefined;
 
   resolvePermissionResolution(
     result: PermissionPolicyResolution,
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     origin: string,
-  ): Promise<BeforeExecuteDecision | undefined>;
+  ): Promise<ToolAuthorizationDecision | undefined>;
 
   requestToolApproval(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     result: Extract<PermissionPolicyResult, { kind: 'ask' }>,
     origin: string,
-  ): Promise<BeforeExecuteDecision | undefined>;
+  ): Promise<ToolAuthorizationDecision | undefined>;
 
   formatDenyMessage(message: string): string;
 

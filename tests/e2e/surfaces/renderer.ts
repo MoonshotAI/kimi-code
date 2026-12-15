@@ -48,6 +48,7 @@ import {
   type ToolName,
   type ToolStatus,
   type CustomProvider,
+  type ProviderEdit,
   type FeedbackOptions,
   type FileChange,
   type GitChanges,
@@ -57,6 +58,7 @@ import {
   type ReplyRating,
   type TurnChanges,
 } from '../support/verbs';
+import { waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
@@ -141,7 +143,8 @@ const DELETE_WORKTREE = 'Delete Worktree';
 const WORKTREES_LOADING = 'Loading Worktrees…';
 const WORKTREES_LOAD_FAILED = 'Couldn’t load Worktrees.';
 const WORKTREES_REFRESH = 'Refresh';
-const WORKTREE_READY = /^(?:Worktree created|Switched to Local Mode)$/;
+const WORKTREE_DRAFT = 'Environment: Worktree';
+const WORKTREE_PENDING_TURN = /^(?:Creating Worktree|Worktree created|Switched to Local Mode)$/;
 const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed changes)\./;
 const UNRECOVERABLE = 'cannot be recovered after deletion.';
 const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
@@ -328,7 +331,7 @@ const FEEDBACK_LABEL = 'feedback';
 const FEEDBACK_DIALOG = 'Send feedback';
 const FEEDBACK_DESCRIPTION = 'Description';
 const FEEDBACK_CONVERSATION = 'Submit this conversation';
-const FEEDBACK_DIAGNOSTICS = 'Submit diagnostic logs';
+const FEEDBACK_DIAGNOSTICS = 'Submit diagnostics (logs and crash reports)';
 const ADD_FEEDBACK_MEDIA = 'Add media';
 const SUBMIT_FEEDBACK = 'Submit';
 const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/;
@@ -545,6 +548,23 @@ function missingPositions(read: ReadonlyMap<number, readonly string[]>, size: nu
 interface SessionRowReading {
   readonly id: string;
   readonly title: string;
+}
+
+export async function readSidebar(sidebar: Locator): Promise<SessionRowReading[] | undefined> {
+  const read = await sidebar.evaluateAll(
+    (sidebars, selectors) => {
+      if (sidebars.length === 0) return undefined;
+      return sidebars.flatMap((element) =>
+        [...element.querySelectorAll(`[${selectors.id}]`)].map((row) => ({
+          id: row.getAttribute(selectors.id) ?? '',
+          title: (row.querySelector(selectors.title)?.textContent ?? '').trim(),
+        })),
+      );
+    },
+    { id: SESSION_ID, title: SESSION_TITLE },
+  );
+  if (read === undefined) return undefined;
+  return read.filter((row, index) => read.findIndex((other) => other.id === row.id) === index);
 }
 
 function describeRows(rows: readonly SessionRowReading[], current: string | undefined): string {
@@ -780,8 +800,28 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async enter(text: string, before: number): Promise<void> {
+    const worktree = before === 0 && await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible();
     await this.pressSend();
-    await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
+    const position = await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
+    if (worktree) await this.waitForWorktreeSetup(position);
+  }
+
+  private async waitForWorktreeSetup(position: number): Promise<void> {
+    const block = this.rowAt(position).locator('[data-worktree-create-block]');
+    const checkout = block.locator('[data-step="create"][data-state="done"]');
+    const outcome = block.getByRole('status').filter({ hasNotText: /^Creating Worktree$/ });
+    let phase = 'Git to create the checkout';
+    let status: string;
+    try {
+      await checkout.or(outcome).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+      phase = 'the session to switch to the new checkout';
+      status = (await outcome.innerText({ timeout: TIMEOUTS.server })).trim();
+    } catch (cause) {
+      throw new Error(`Waiting for ${phase} failed: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    if (status !== 'Worktree created') {
+      throw new Error(`The new session could not start in its worktree: ${status}\n${await this.describe()}`);
+    }
   }
 
   private async focusComposer(verb: string): Promise<void> {
@@ -1822,7 +1862,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async turnAwaitsWorktree(): Promise<boolean> {
     if ((await this.turnItems().count()) > 0) return false;
-    return (await this.userRows().last().getByRole('status').filter({ hasText: WORKTREE_READY }).count()) > 0;
+    return (await this.userRows().last().getByRole('status').filter({ hasText: WORKTREE_PENDING_TURN }).count()) > 0;
   }
 
   async describe(): Promise<string> {
@@ -2200,7 +2240,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.press('newWorktreeSession()', 'Worktree in the Environment menu', worktree);
     await this.wait('the environment to become Worktree', async () =>
-      (await this.page.getByRole('button', { name: 'Environment: Worktree', exact: true }).isVisible()) && !(await menu.isVisible()) ? true : undefined,
+      (await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible()) && !(await menu.isVisible()) ? true : undefined,
     );
   }
 
@@ -2317,15 +2357,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectSessions(titles: readonly string[]): Promise<void> {
-    const wanted = titles.toSorted();
-    let shown: readonly string[] = [];
     try {
-      await this.wait(`the sidebar to list the sessions ${JSON.stringify(titles)}`, async () => {
-        shown = (await this.sessionRows()).map((row) => row.title).toSorted();
-        return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
-      });
+      await waitForSidebarSessions(titles, async () => {
+        if (this.page.isClosed()) return 'closed';
+        return (await readSidebar(this.sidebar()))?.map((row) => row.title);
+      }, TIMEOUTS.server);
     } catch (cause) {
-      throw new Error(`expectSessions() wanted the sidebar to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(shown)}.\n${reasonOf(cause)}`, { cause });
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
   }
 
@@ -2429,14 +2467,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async sessionRows(): Promise<SessionRowReading[]> {
-    const read = await this.sidebar()
-      .locator(`[${SESSION_ID}]`)
-      .evaluateAll(
-        (elements, selectors) =>
-          elements.map((element) => ({ id: element.getAttribute(selectors.id) ?? '', title: (element.querySelector(selectors.title)?.textContent ?? '').trim() })),
-        { id: SESSION_ID, title: SESSION_TITLE },
-      );
-    return read.filter((row, index) => read.findIndex((other) => other.id === row.id) === index);
+    return (await readSidebar(this.sidebar())) ?? [];
   }
 
   private openSessionId(): string | undefined {
@@ -2654,12 +2685,20 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const dialog = this.page.getByRole('alertdialog').or(this.page.getByRole('dialog')).filter({ hasText: CLOSE_RUNNING_TERMINALS });
     const closed = async (): Promise<boolean> => !(await panel.isVisible()) || (await tabs.count()) < count;
     const outcome = await this.wait('the terminal tab to close or the product to ask first', async () => ((await dialog.isVisible()) ? 'asked' : (await closed()) ? 'closed' : undefined));
-    if (answer === undefined) {
-      if (outcome === 'closed') return;
-      await this.press(verb, TERMINAL_CLOSE_CHOICES.cancel, dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES.cancel, exact: true }));
-      throw new Error(`${verb} found a program running in the terminal: the product asks ${JSON.stringify(CLOSE_RUNNING_TERMINALS)}. Pass 'cancel' or 'terminate' to answer it.\n${await this.describe()}`);
+    if (outcome === 'closed') {
+      if (answer === undefined) return;
+      throw new Error(`${verb} expected the product to ask before it closes a terminal that runs a program, but it closed the tab without asking.\n${await this.describe()}`);
     }
-    if (outcome === 'closed') throw new Error(`${verb} expected the product to ask before it closes a terminal that runs a program, but it closed the tab without asking.\n${await this.describe()}`);
+    const message = await dialog.innerText();
+    const processes = [...message.matchAll(/(?:^|, )([\w.-]+) \(PID \d+\)/gm)].map(match => match[1]);
+    const uncertain = !processes.length || message.includes('Could not determine process status');
+    if (answer === undefined || uncertain) {
+      await this.press(verb, TERMINAL_CLOSE_CHOICES.cancel, dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES.cancel, exact: true }));
+      if (uncertain) {
+        throw new Error(`${verb} could not confirm a running program from the close dialog. Cancelled the close request.`);
+      }
+      throw new Error(`${verb} found a program running in the terminal: ${processes.join(', ')}. The product asks ${JSON.stringify(CLOSE_RUNNING_TERMINALS)}. Pass 'cancel' or 'terminate' to answer it.\n${await this.describe()}`);
+    }
     await this.press(verb, TERMINAL_CLOSE_CHOICES[answer], dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES[answer], exact: true }));
     await this.wait(`the ${JSON.stringify(CLOSE_RUNNING_TERMINALS)} dialog to close`, async () => ((await dialog.isVisible()) ? undefined : true));
     if (answer === 'terminate') {
@@ -2906,16 +2945,39 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  async deleteProvider(name: string): Promise<void> {
-    const settings = await this.openProviderList('deleteProvider()');
+  async editProvider(name: string, change: ProviderEdit): Promise<void> {
+    const verb = 'editProvider()';
+    const { settings, form } = await this.providerForEdit(verb, name);
+    const expected = 'displayName' in change ? change.displayName : name;
+    if ('displayName' in change) {
+      await this.fill(verb, 'the provider name', form.getByPlaceholder(PROVIDER_NAME_BOX, { exact: true }), change.displayName);
+    } else {
+      const key = form.getByPlaceholder('Set — enter a new key to replace', { exact: true });
+      await this.wait('the saved API key to load before replacing it', async () => (await key.inputValue({ timeout: TIMEOUTS.wait })) !== '' || undefined);
+      await this.fill(verb, 'the replacement API key', key, change.apiKey);
+    }
+    await this.press(verb, 'Save', form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
+    await this.wait(`the provider list to return with ${JSON.stringify(expected)}`, async () =>
+      (await form.isHidden()) && (await this.providerRow(settings, expected).isVisible()) ? true : undefined,
+    );
+    await this.closeSettings(verb, settings);
+  }
+
+  private async providerForEdit(verb: string, name: string): Promise<{ settings: Locator; row: Locator; form: Locator }> {
+    const settings = await this.openProviderList(verb);
     const row = this.providerRow(settings, name);
     if ((await row.count()) === 0) {
       const listed = (await settings.locator(PROVIDER_ROW).locator(PROVIDER_ROW_NAME).allTextContents()).map(squashed);
-      await this.closeSettings('deleteProvider()', settings);
-      throw new Error(`deleteProvider() asked to delete ${JSON.stringify(name)}, but the provider list shows only ${JSON.stringify(listed)}.\n${await this.describe()}`);
+      await this.closeSettings(verb, settings);
+      throw new Error(`${verb} could not find ${JSON.stringify(name)}: the provider list shows only ${JSON.stringify(listed)}.\n${await this.describe()}`);
     }
-    await this.press('deleteProvider()', `the row of ${JSON.stringify(name)}`, row.first());
+    await this.press(verb, `the row of ${JSON.stringify(name)}`, row.first());
     const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
+    return { settings, row, form };
+  }
+
+  async deleteProvider(name: string): Promise<void> {
+    const { settings, row, form } = await this.providerForEdit('deleteProvider()', name);
     await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER)} button`, form.getByRole('button', { name: DELETE_PROVIDER, exact: true }));
     await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER_YES)} confirmation`, form.getByRole('button', { name: DELETE_PROVIDER_YES, exact: true }));
     await this.wait(`the provider list to come back without ${JSON.stringify(name)}`, async () =>

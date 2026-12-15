@@ -101,6 +101,8 @@ describe('SessionMetadata', () => {
     ix.set(ISessionStateService, new SyncDescriptor(SessionStateService));
     ix.set(IFileSystemStorageService, new SyncDescriptor(InMemoryStorageService));
     ix.set(IAtomicDocumentStore, new SyncDescriptor(JsonAtomicDocumentStore));
+    stubProjects();
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     ix.set(ISessionMetadata, new SyncDescriptor(SessionMetadata));
   });
 
@@ -215,7 +217,6 @@ describe('SessionMetadata', () => {
   it('addVisibleClients widens state.json, mirror, session_index.jsonl, and parent project without touching updatedAt', async () => {
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
     const projects = stubProjects(['cli']);
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     const meta = ix.get(ISessionMetadata);
     const before = await meta.read();
     expect(before.visibility).toEqual(['cli']);
@@ -271,7 +272,6 @@ describe('SessionMetadata', () => {
         return project;
       },
     });
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     const meta = ix.get(ISessionMetadata);
     await meta.ready;
 
@@ -291,7 +291,6 @@ describe('SessionMetadata', () => {
   it('addVisibleClients leaves unrestricted legacy sessions and already-visible desktop sessions untouched', async () => {
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'desktop' }));
     const projects = stubProjects();
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     const meta = ix.get(ISessionMetadata);
     await meta.ready;
 
@@ -304,7 +303,6 @@ describe('SessionMetadata', () => {
   it('applyPromptMetadataUpdate widens visibility for the prompting client including attachment-only prompts', async () => {
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
     stubProjects(['cli']);
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     const meta = ix.get(ISessionMetadata);
     await meta.ready;
     const { eventService, published } = recordSessionMetaUpdates();

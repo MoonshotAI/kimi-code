@@ -440,6 +440,7 @@ watch(
   gap: var(--space-1);
   max-width: 100%;
   min-width: 0;
+  overflow: hidden;
   padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-full);
@@ -482,6 +483,15 @@ watch(
     padding: var(--space-1);
   }
   .dbg:not(.dbg--macos):not(.dbg--pr):not(.dbg--test) .dbg-pill-text {
+    display: none;
+  }
+}
+
+@container sidebar-header (max-width: 120px) {
+  .dbg--macos:not(.dbg--pr):not(.dbg--test) .dbg-pill {
+    padding: var(--space-1);
+  }
+  .dbg--macos:not(.dbg--pr):not(.dbg--test) .dbg-pill-text {
     display: none;
   }
 }

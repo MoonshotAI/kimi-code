@@ -43,23 +43,23 @@ describe('committed turn.ended boundary subscribers (testkit engine)', () => {
       swarm.enter('task');
 
       let interactionId = '';
-      const enqueueOnFinalStep = loop.hooks.onDidFinishStep.register(
-        'test-enqueue-interaction',
-        async (ctx, next) => {
-          if (interactionId === '') {
-            interactionId = interactions.enqueue({
-              kind: 'question',
-              payload: { questions: [] },
-              tags: {
-                [INTERACTION_TAG_AGENT_ID]: 'main',
-                [INTERACTION_TAG_SESSION_ID]: sessionId,
-                turnId: ctx.turnId,
-              },
-            }).id;
-          }
-          await next();
+      const enqueueOnFinalStep = loop.addLoopHook({
+        id: 'test-enqueue-interaction',
+        point: 'step.stopping',
+        blocking: false,
+        hook: (ctx) => {
+          if (interactionId !== '') return;
+          interactionId = interactions.enqueue({
+            kind: 'question',
+            payload: { questions: [] },
+            tags: {
+              [INTERACTION_TAG_AGENT_ID]: 'main',
+              [INTERACTION_TAG_SESSION_ID]: sessionId,
+              turnId: ctx.turnId,
+            },
+          }).id;
         },
-      );
+      });
       try {
         model.script(say('answer'));
         await agent.rpc.prompt({ input: [{ type: 'text', text: 'run turn' }] });

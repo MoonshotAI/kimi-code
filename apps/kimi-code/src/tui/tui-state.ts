@@ -2,7 +2,7 @@ import {
   Container,
   ProcessTerminal,
   type Component,
-  TuiAltScreen,
+  isViewportTUI,
   VStack,
   type TUI,
 } from '@moonshot-ai/pi-tui';
@@ -30,6 +30,7 @@ import {
   type KimiTUIOptions,
   type LivePaneState,
   type QueuedMessage,
+  type ScheduledCompaction,
   type TranscriptEntry,
   type TUIStartupState,
 } from './types';
@@ -77,7 +78,7 @@ export class TuiLayoutShell {
     this.disposeLayoutEffect = undefined;
 
     const slotted = editorSlotComponent(state);
-    const fullscreen = state.ui instanceof TuiAltScreen;
+    const fullscreen = isViewportTUI(state.ui);
     setMarkdownAltScreenActive(fullscreen);
     state.footer.setRunningFullscreen(fullscreen);
     state.queuePane.setLayout(fullscreen ? { maxBodyRows: DOCK_QUEUE_ROWS } : undefined);
@@ -94,7 +95,7 @@ export class TuiLayoutShell {
       slot.setGutter(slotGutter);
     }
 
-    if (state.ui instanceof TuiAltScreen) {
+    if (isViewportTUI(state.ui)) {
       const ui = state.ui;
       const fullscreenView = new TranscriptView(state.transcriptContainer);
       const dockContainer = new VStack();
@@ -216,6 +217,7 @@ export interface TUIState {
   tasksBrowser: TasksBrowserState | undefined;
   externalEditorRunning: boolean;
   queuedMessages: QueuedMessage[];
+  scheduledCompaction: ScheduledCompaction | undefined;
   queuedMessageDispatchPending: boolean;
   swarmModeEntry: 'manual' | 'task' | undefined;
 }
@@ -235,6 +237,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     copyOnSelect: (initialAppState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect) !== false,
     wheelScrollLines: resolveWheelScrollLines(initialAppState.wheelScrollLines),
     animationFrameRate: options.animationFrameRate,
+    tuiDom: options.tuiDom,
   });
   const ui = rendererSession.ui;
 
@@ -303,6 +306,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     tasksBrowser: undefined,
     externalEditorRunning: false,
     queuedMessages: [],
+    scheduledCompaction: undefined,
     queuedMessageDispatchPending: false,
     swarmModeEntry: undefined,
   };

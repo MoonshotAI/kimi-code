@@ -1,0 +1,188 @@
+import { expect, test, type Page } from '@playwright/test';
+
+import { readSidebar, RendererSurface } from '../surfaces/renderer';
+
+function renderer(page: Page): RendererSurface {
+  return new RendererSurface(page, '/project', async () => page, undefined, undefined);
+}
+
+test('a closed page cannot satisfy a negative session check', async ({ page }) => {
+  const driver = renderer(page);
+  await page.close();
+  await expect(driver.expectSessions(['missing'])).rejects.toThrow(/^The page closed/);
+});
+
+test('a missing sidebar cannot prove that the session list is empty', async ({ page }) => {
+  await page.setContent('<main>Loading</main>');
+  const sidebar = page.getByRole('complementary');
+  expect(await readSidebar(sidebar)).toBeUndefined();
+  await page.setContent('<aside><button>New Session</button></aside>');
+  expect(await readSidebar(sidebar)).toEqual([]);
+});
+
+test('the sidebar counts distinct sessions with the same title only once per id', async ({ page }) => {
+  await page.setContent(`<aside><button>New Session</button>
+    <div data-session-id="1"><span class="t">First</span></div>
+    <div data-session-id="2"><span class="t">Second</span></div>
+    <div data-session-id="1"><span class="t">First</span></div>
+    <div data-session-id="3"><span class="t">First</span></div></aside>`);
+  await renderer(page).expectSessions(['Second', 'First', 'First']);
+});
+
+const editor = '<input role="combobox" aria-label="Message input">';
+const row = (html: string) => `<div role="listitem">${html}</div>`;
+const reply = (text: string) => row(`<p>${text}</p>`);
+
+function conversation(...turns: [string, string][]): string {
+  const rows = turns.flatMap(([prompt, blocks]) => [
+    `<span>${prompt}</span><button aria-label="Copy"></button>`,
+    `<div role="list">${blocks}</div>`,
+  ]);
+  const messages = rows.map((html, index) =>
+    `<div role="listitem" aria-posinset="${index + 1}" aria-setsize="${rows.length}">${html}</div>`,
+  );
+  return `${editor}<div role="list">${messages.join('')}</div>`;
+}
+
+test('a real empty sidebar can prove the list is empty', async ({ page }) => {
+  await page.setContent('<aside><button>New Session</button></aside>');
+  await renderer(page).expectSessions([]);
+});
+
+test('reply scope ends at the next prompt but transcript scope includes earlier turns', async ({ page }) => {
+  const driver = renderer(page);
+  await page.setContent(conversation(['first', reply('earlier')], ['echo', reply('current')]));
+  await expect(driver.expectReply('earlier')).rejects.toThrow('did not find "earlier" in an assistant reply');
+  await expect(driver.expectReply('echo')).rejects.toThrow('did not find "echo" in an assistant reply');
+  await driver.expectReply('current');
+  await driver.expectTranscript('earlier');
+  await driver.expectTranscript('echo');
+  await page.setContent(conversation(['first', reply('current')], ['next', reply('current')]));
+  await driver.expectReply('current');
+  await expect(driver.expectTranscript('current')).rejects.toThrow('2 times in the conversation');
+});
+
+test('tool titles and output cannot supply a missing reply or join two replies', async ({ page }) => {
+  const driver = renderer(page);
+  const tool = row('<button aria-expanded="false">Read</button><p>tool output</p>');
+  await page.setContent(conversation(['check', reply('before') + tool + reply('after')]));
+  await expect(driver.expectReply('tool output')).rejects.toThrow('did not find "tool output"');
+  await expect(driver.expectTranscript('tool output')).rejects.toThrow('did not find "tool output"');
+  await expect(driver.expectReply('beforeafter')).rejects.toThrow('did not find "beforeafter"');
+  await page.setContent(conversation(['check', reply('Ready') + tool + reply('Ready')]));
+  await expect(driver.expectReply('Ready')).rejects.toThrow('2 times in the replies of this turn');
+  await page.setContent(conversation(['check', reply('Read 2 files before you deploy.')]));
+  await driver.expectReply('Read 2 files');
+});
+
+test('a failed tool or a different path with the same basename cannot prove a successful read', async ({ page }) => {
+  const driver = renderer(page);
+  const file = (path: string) => `<span>Read</span><button data-file-path="${path}">note.txt</button>`;
+  const failed = row(file('a/note.txt') + '<span role="status" aria-label="error">Failed</span>');
+  await page.setContent(conversation(['check', failed + row(file('b/note.txt'))]));
+  const target = { name: 'Read', target: 'a/note.txt' } as const;
+  await expect(driver.expectTool({ ...target, status: 'done' })).rejects.toThrow('did not find Read on "a/note.txt" with status done');
+  await driver.expectTool({ ...target, status: 'failed' });
+  await driver.expectTool({ ...target, target: 'b/note.txt', status: 'done' });
+});
+
+test('waitIdle follows the foreground turn through streaming, queue and pending decisions', async ({ page }) => {
+  const driver = renderer(page);
+  for (const busy of ['<button>Interrupt</button>', '<div>1 waiting to send</div>']) {
+    await page.setContent(editor + busy);
+    expect(await driver.idle()).toBe(false);
+  }
+  await page.setContent(editor + '<button>Approve</button><button>Reject</button>');
+  await expect(driver.waitIdle()).rejects.toThrow('found a pending approval');
+  await page.setContent(editor + '<section><button>Submit</button><button>Minimize</button></section>');
+  await expect(driver.waitIdle()).rejects.toThrow('a question is pending');
+  await page.setContent(editor + '<span>Ready to build with this plan?</span><button>Reject and Exit</button>');
+  await expect(driver.waitIdle()).rejects.toThrow('a plan review is pending');
+  await page.setContent(conversation(['check', row('<span role="status">Failed</span>')]));
+  await driver.waitIdle();
+  await page.setContent(conversation(['again', reply('done')]) + '<div class="dock-workbar"><button aria-label="Tasks 1 running">1</button></div>');
+  await driver.waitIdle();
+});
+
+test('waitIdle observes both a streaming response and a queued message before returning', async ({ page }) => {
+  const readings: boolean[] = [];
+  const frames = [editor + '<div>1 waiting to send</div>', conversation(['again', reply('done')])];
+  class AdvancingRenderer extends RendererSurface {
+    override async idle(): Promise<boolean> {
+      const idle = await super.idle();
+      readings.push(idle);
+      const next = frames.shift();
+      if (next !== undefined) await page.setContent(next);
+      return idle;
+    }
+  }
+  await page.setContent(editor + '<button>Interrupt</button>');
+  const driver = new AdvancingRenderer(page, '/project', async () => page, undefined, undefined);
+  await driver.waitIdle();
+  expect(readings.slice(0, 3)).toEqual([false, false, true]);
+});
+
+async function terminalCloseDialog(page: Page, detail: string): Promise<void> {
+  await page.setContent(`<section aria-label="Terminal">
+    <div role="tablist"><button role="tab" aria-selected="true">Shell</button></div>
+    <button onclick="document.querySelector('dialog').showModal()">Close terminal</button>
+    <dialog>Close running terminals?<p>${detail}</p>
+      <button onclick="this.closest('dialog').close()">Cancel</button>
+      <button onclick="document.querySelector('section').remove()">Terminate and close</button>
+    </dialog>
+  </section>`);
+}
+
+test('unknown terminal activity cannot satisfy a busy check or authorize termination', async ({ page }) => {
+  for (const answer of [undefined, 'cancel', 'terminate'] as const) {
+    await terminalCloseDialog(page, 'Could not determine process status');
+    await expect(renderer(page).closeTerminal(answer)).rejects.toThrow('could not confirm a running program');
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page.getByRole('tab')).toBeVisible();
+  }
+});
+
+test('a close dialog with a process distinguishes cancel, unexpected activity and termination', async ({ page }) => {
+  await terminalCloseDialog(page, 'node (PID 42)');
+  const driver = renderer(page);
+  await driver.closeTerminal('cancel');
+  await expect(driver.closeTerminal()).rejects.toThrow(/found a program running in the terminal.*node/);
+  await driver.closeTerminal('terminate');
+  await expect(page.getByRole('tab')).toBeHidden();
+});
+
+const checkoutCreated = '<ol><li data-step="create" data-state="done">Worktree created from main</li></ol>';
+
+function worktreeRow(status: string, steps = ''): string {
+  return `<div role="list"><div role="listitem" aria-posinset="1" aria-setsize="1">
+    <span>First message</span><button>Copy</button>
+    <div data-worktree-create-block><span role="status">${status}</span>${steps}</div>
+  </div></div>`;
+}
+
+async function worktreeDraft(page: Page, rowHtml: string): Promise<void> {
+  await page.setContent(`<form onsubmit="event.preventDefault(); this.after(document.querySelector('template').content.cloneNode(true))">
+    ${editor}<button>Send ↵</button></form><button>Environment: Worktree</button>
+    <span role="status">Worktree created</span><template>${rowHtml}</template>`);
+}
+
+test('a completed Git step cannot make a worktree turn idle while the session is moving', async ({ page }) => {
+  await page.setContent(editor + worktreeRow('Creating Worktree', checkoutCreated));
+  expect(await renderer(page).idle()).toBe(false);
+});
+
+test('a failed worktree setup cannot release the first send, even with a completed Git step', async ({ page }) => {
+  for (const status of ['Worktree creation failed', 'Worktree creation stopped', 'Switched to Local Mode']) {
+    await worktreeDraft(page, worktreeRow(status, checkoutCreated));
+    await expect(renderer(page).send('First message')).rejects.toThrow(status);
+  }
+});
+
+test('worktree creation releases the send but does not complete the held prompt', async ({ page }) => {
+  await worktreeDraft(page, worktreeRow('Worktree created'));
+  const driver = renderer(page);
+  await driver.send('First message');
+  expect(await driver.idle()).toBe(false);
+  await page.setContent(conversation(['First message', reply('Now done')]));
+  await driver.waitIdle();
+});

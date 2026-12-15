@@ -13,7 +13,7 @@ import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { SkillRoot } from '#/features/skill/catalog/types';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from './availability';

@@ -395,8 +395,9 @@ export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed 
     const record = nightRecord({ run, jobs, results });
     const { history, problems } = await earlierNights(loadHistory, run);
     const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems], featureMap, catalog });
+    if (scores.execution) record.execution = scores.execution;
     write({ record, scorecard: scores });
-    if (!somethingFailed(jobs, results)) return 'passed';
+    if (!somethingFailed(jobs, results)) return scores.execution?.complete === false ? 'incomplete' : 'passed';
     card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs), history, scorecardLine: scores.headline });
   } catch (error) {
     await post(unknownOutcomeCard({ runUrl, reason: error.message, triage, rehearsal }));
@@ -475,7 +476,8 @@ async function main() {
     console.log(card.headline);
   };
   const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, loadHistory, metrics, featureMap: loadFeatureMap(), catalog: readCaseCatalog(values['case-catalog']), write });
-  if (outcome === 'passed') console.log(`Every job of run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
+  if (outcome === 'incomplete') console.warn('::warning::Incomplete E2E evidence. See the run summary for missing reports and cases.');
+  else if (outcome === 'passed') console.log(`Every job of run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
   else console.log(dryRun ? 'Printed the Feishu card above instead of sending it (--dry-run).' : 'Posted the failed jobs and cases to Feishu.');
 }
 

@@ -1,5 +1,5 @@
-import type { IEventDispatcher } from '#/state/eventDispatcher';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
+import { TaskControl } from '@moonshot-ai/core/task/control';
+import type { AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
 import type { SubagentTaskInfo } from '#/agent/task/types';
 
 import type { AgentRunAttemptHandle } from './agentRunBatch';
@@ -7,23 +7,18 @@ import type { SessionSwarmRunResult, SessionSwarmTask } from './sessionSwarm';
 
 type MemberProjection = {
   info: SubagentTaskInfo;
-  announced: boolean;
-  settled: boolean;
+  control?: TaskControl;
 };
 
 export class SwarmMemberTasks {
   private readonly members = new Map<SessionSwarmTask, MemberProjection>();
 
   constructor(
-    private readonly dispatcher: IEventDispatcher | undefined,
-    private readonly agentId: string,
+    private readonly bridge: AgentTaskLifecycleBridge | undefined,
     members: readonly SessionSwarmTask[],
   ) {
-    if (dispatcher === undefined) return;
     for (const member of members) {
       this.members.set(member, {
-        announced: false,
-        settled: false,
         info: {
           taskId: '',
           description: member.description,
@@ -45,8 +40,8 @@ export class SwarmMemberTasks {
 
   started(member: SessionSwarmTask, handle: AgentRunAttemptHandle): void {
     const entry = this.members.get(member);
-    if (entry === undefined || entry.settled) return;
-    const firstStart = !entry.announced;
+    if (entry === undefined || entry.control?.settled === true) return;
+    const firstStart = entry.control === undefined;
     entry.info = {
       ...entry.info,
       taskId: firstStart ? handle.agentId : entry.info.taskId,
@@ -58,20 +53,24 @@ export class SwarmMemberTasks {
       startedAt: firstStart ? Date.now() : entry.info.startedAt,
     };
     if (!firstStart) return;
-    entry.announced = true;
-    void this.dispatcher?.dispatch(new TaskStarted({ agentId: this.agentId, info: entry.info }));
+    const control = new TaskControl({
+      taskId: handle.agentId,
+      onStarted: () => this.bridge?.started(entry.info),
+      onSettled: () => this.bridge?.terminated(entry.info),
+    });
+    entry.control = control;
+    control.start();
   }
 
   suspended(member: SessionSwarmTask, reason: string): void {
     const entry = this.members.get(member);
-    if (entry === undefined || entry.settled) return;
+    if (entry === undefined || entry.control?.settled === true) return;
     entry.info = { ...entry.info, stateReason: reason };
   }
 
   settled(result: SessionSwarmRunResult): void {
     const entry = this.members.get(result.task);
-    if (entry === undefined || !entry.announced || entry.settled) return;
-    entry.settled = true;
+    if (entry === undefined || entry.control?.started !== true) return;
     entry.info = {
       ...entry.info,
       agentId: result.agentId ?? entry.info.agentId,
@@ -81,7 +80,7 @@ export class SwarmMemberTasks {
       stateReason: undefined,
       resultSummary: result.result,
     };
-    void this.dispatcher?.dispatch(new TaskTerminated({ agentId: this.agentId, info: entry.info }));
+    entry.control.seal();
   }
 
   failAll(error: unknown): void {
