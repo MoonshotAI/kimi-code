@@ -6,7 +6,12 @@ import {
 } from 'openai';
 import { v4 as randomUUID } from 'uuid';
 
-import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
+import {
+  headersToRecord,
+  parseRetryAfterMs,
+  parseRetryInMessageMs,
+  parseRetryInfoDelayMs,
+} from '#/llm/protocol/kit/http';
 import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
@@ -463,6 +468,34 @@ function isOpenAIInsufficientQuotaError(error: RawOpenAISDKAPIError): boolean {
   );
 }
 
+interface OpenAIErrorBody {
+  readonly code?: unknown;
+  readonly message?: unknown;
+  readonly type?: unknown;
+  readonly status?: unknown;
+  readonly details?: unknown;
+}
+
+function parseNestedOpenAIErrorBody(
+  message: unknown,
+): { readonly message?: string; readonly status?: string; readonly details?: unknown } | undefined {
+  if (typeof message !== 'string' || !message.trimStart().startsWith('{')) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(message);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+    const nested = (parsed as { error?: unknown }).error;
+    if (typeof nested !== 'object' || nested === null || Array.isArray(nested)) return undefined;
+    const record = nested as OpenAIErrorBody;
+    return {
+      message: typeof record.message === 'string' ? record.message : undefined,
+      status: typeof record.status === 'string' ? record.status : undefined,
+      details: record.details,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMessage {
   if (error instanceof RawOpenAISDKConnectionTimeoutError) {
     return { kind: 'timeout', message: error.message, retryable: true };
@@ -481,18 +514,34 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     };
   }
   if (error instanceof RawOpenAISDKAPIError) {
-    const body = error.error as
-      | { code?: unknown; message?: unknown; type?: unknown }
-      | undefined;
-    const message = typeof body?.message === 'string' ? body.message : '';
+    const body = error.error as OpenAIErrorBody | undefined;
+    const nested = parseNestedOpenAIErrorBody(body?.message);
+    const message =
+      typeof body?.message === 'string'
+        ? nested === undefined
+          ? body.message
+          : (nested.message ?? '')
+        : '';
     const code =
       error.code ?? (typeof body?.code === 'string' ? body.code : undefined);
     const type =
       error.type ?? (typeof body?.type === 'string' ? body.type : undefined);
     const statusCode = source === 'stream' ? undefined : error.status;
+    const googleStatus = body?.status ?? nested?.status;
+    const isRateLimit =
+      error.status === 429 ||
+      googleStatus === 'RESOURCE_EXHAUSTED' ||
+      isOpenAIRateLimitErrorCode(code) ||
+      isOpenAIRateLimitErrorCode(type);
+    const headerRetryAfterMs = parseRetryAfterMs(error.headers);
     const statusInfo = {
       requestId: error.requestID ?? null,
-      retryAfterMs: parseRetryAfterMs(error.headers),
+      retryAfterMs:
+        headerRetryAfterMs ??
+        (isRateLimit
+          ? (parseRetryInfoDelayMs(body?.details ?? nested?.details) ??
+            parseRetryInMessageMs(message))
+          : null),
       headers: headersToRecord(error.headers),
     };
     if (isOpenAIInsufficientQuotaError(error)) {
