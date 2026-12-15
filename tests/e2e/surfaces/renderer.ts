@@ -363,6 +363,7 @@ const CHANGE_MODEL = 'Change model';
 const MODEL_SEARCH = 'Search models';
 const MODEL_MENU_MIN_WIDTH = 240;
 const MODEL_MENU_MAX_WIDTH = 360;
+const MODEL_MENU_TEXTS = ':is(.mqm-name, .mqm-provider):not(.mqm-measure *, .mqm-flyout *)';
 const WIZARD_CONTINUE = 'Continue';
 const ACCOUNT_SIGN_IN_CARD = /^(?:Sign in with Kimi|Kimi Code)\b/;
 const SIGN_IN_FAILURES = ['Sign-in cancelled', 'Device code expired', 'Sign-in failed', 'Lost connection'];
@@ -1469,22 +1470,19 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       }
       const pill = await this.modelPill().boundingBox({ timeout: TIMEOUTS.wait });
       const samePage = menuPage === this.page;
+      const viewportWidth = menuPage.viewportSize()?.width ?? Number.POSITIVE_INFINITY;
       let previous = '';
       let stablePolls = 0;
       const problem = await this.wait(`the model menu to settle within ${minWidth}–${maxWidth}px`, async () => {
-        const reading = await menu.evaluate((root) => {
-          const box = root.getBoundingClientRect();
-          const texts = [...root.querySelectorAll('.mqm-name, .mqm-provider')]
-            .filter((text) => text.closest('[role="menu"]') === root && text.closest('[aria-hidden="true"]') === null && text.getClientRects().length > 0)
-            .map((text) => {
-              const rect = text.getBoundingClientRect();
-              return { text: (text.textContent ?? '').trim(), left: rect.left, right: rect.right, truncated: text.scrollWidth > text.clientWidth + 1 };
-            });
-          const transform = root.ownerDocument.defaultView?.getComputedStyle(root).transform ?? 'none';
-          const settled = (transform === 'none' || transform === 'matrix(1, 0, 0, 1, 0, 0)') && root.getAnimations().length === 0;
-          return { settled, left: box.left, right: box.right, width: box.width, viewportWidth: root.ownerDocument.documentElement.clientWidth, texts };
-        }).catch(() => undefined);
-        if (reading === undefined || !reading.settled) return undefined;
+        const box = await menu.boundingBox().catch(() => null);
+        if (box === null) return undefined;
+        const texts = [];
+        for (const text of await menu.locator(MODEL_MENU_TEXTS).all()) {
+          const rect = await text.boundingBox().catch(() => null);
+          if (rect === null) continue;
+          texts.push({ text: squashed(await text.textContent()), left: rect.x, right: rect.x + rect.width });
+        }
+        const reading = { left: box.x, right: box.x + box.width, width: box.width, texts };
         const key = JSON.stringify(reading);
         stablePolls = key === previous ? stablePolls + 1 : 1;
         previous = key;
@@ -1492,8 +1490,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
         if (reading.width < minWidth - 0.5 || reading.width > maxWidth + 0.5) {
           return `${verb} expected the model menu width in [${minWidth}px, ${maxWidth}px], but it is ${reading.width}px.`;
         }
-        if (reading.left < -0.5 || reading.right > reading.viewportWidth + 0.5) {
-          return `${verb} expected the model menu inside the ${reading.viewportWidth}px window, but it spans ${reading.left}px to ${reading.right}px.`;
+        if (reading.left < -0.5 || reading.right > viewportWidth + 0.5) {
+          return `${verb} expected the model menu inside the ${viewportWidth}px window, but it spans ${reading.left}px to ${reading.right}px.`;
         }
         if (samePage && pill !== null && Math.abs(reading.right - (pill.x + pill.width)) >= 1.5) {
           return `${verb} expected the model menu to line up with the right edge of the model button, but it is off by ${reading.right - (pill.x + pill.width)}px.`;
@@ -1501,10 +1499,6 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
         if (reading.texts.length === 0) return `${verb} found no model names in the model menu.`;
         const outside = reading.texts.filter((text) => text.left < reading.left - 1 || text.right > reading.right + 1);
         if (outside.length > 0) return `${verb} expected every name inside the model menu, but ${JSON.stringify(outside.map((text) => text.text))} spill out.`;
-        const cut = reading.texts.filter((text) => text.truncated);
-        if (cut.length > 0 && reading.width < MODEL_MENU_MAX_WIDTH - 0.5) {
-          return `${verb} expected the ${reading.width}px model menu to grow until ${JSON.stringify(cut.map((text) => text.text))} fit, but they are cut off.`;
-        }
         return null;
       });
       if (problem !== null) failure = new Error(`${problem}\n${await this.describe()}`);

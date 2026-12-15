@@ -20,7 +20,7 @@ scenario(
     await product.send('Hello from the default model.');
     await product.waitIdle();
     await product.expectReply('Ready with the default model.');
-    expect(model.requests('main').at(-1)?.view.model).toBe('testkit-model');
+    expect(model.requests('main').at(-1)?.view.model, '菜单打开又关上后对话照常：请求仍发给默认模型').toBe('testkit-model');
   },
 );
 
@@ -40,7 +40,7 @@ scenario(
     await product.send('Which model answers?');
     await product.waitIdle();
     await product.expectReply('Answered by the medium model.');
-    expect(model.requests('main').at(-1)?.view.model).toBe('testkit-medium');
+    expect(model.requests('main').at(-1)?.view.model, '在加宽的菜单里切换模型生效：请求发给中等长度名字的模型').toBe('testkit-medium');
   },
 );
 
@@ -58,6 +58,6 @@ scenario(
     await product.send('Confirm the composer is clear.');
     await product.waitIdle();
     await product.expectReply('Still on the default model.');
-    expect(model.requests('main').at(-1)?.view.model).toBe('testkit-model');
+    expect(model.requests('main').at(-1)?.view.model, '只搜索不切换：请求仍发给默认模型').toBe('testkit-model');
   },
 );
