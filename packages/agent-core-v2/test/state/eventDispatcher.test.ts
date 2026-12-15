@@ -23,7 +23,6 @@ import { AgentStateService } from '#/agent/state/agentStateService';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { Event2, event2FromRecord } from '#/app/event/event2';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -36,6 +35,7 @@ import { defineState } from '#/state/state';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 
+import { registerAppendLogStore } from '../persistence/appendLog';
 import { noopLogger, registerTestAgentWire, registerTestEventDispatcher, testWireScope } from '../wire/stubs';
 
 const noopBlob: IAgentBlobService = {
@@ -207,6 +207,13 @@ let dispatcher: IEventDispatcher;
 let agentState: IAgentStateService;
 let bus: IEventBus;
 let journal: WireRecord[];
+
+function replayServices(): TestInstantiationService {
+  const replay = disposables.add(new TestInstantiationService());
+  replay.set(ILogService, noopLogger);
+  replay.set(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' }));
+  return replay;
+}
 
 beforeEach(() => {
   disposables = new DisposableStore();
@@ -447,7 +454,7 @@ describe('EventDispatcherService', () => {
     journal.push(new UndoEvent({ count: 1 }).serialize());
     journal.push(new UndoEvent({ count: 1 }).serialize());
 
-    const ix2 = disposables.add(new TestInstantiationService());
+    const ix2 = replayServices();
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.set(IAgentBlobService, noopBlob);
     ix2.set(IWireService, stubWireJournal([...journal]));
@@ -474,7 +481,7 @@ describe('EventDispatcherService', () => {
       new UndoEvent({ count: 1 }).serialize(),
     );
 
-    const ix2 = disposables.add(new TestInstantiationService());
+    const ix2 = replayServices();
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.set(IAgentBlobService, noopBlob);
     ix2.set(IWireService, stubWireJournal([...journal]));
@@ -498,7 +505,7 @@ describe('EventDispatcherService', () => {
     const seen: string[] = [];
     disposables.add(bus.subscribe((event) => seen.push(event.type)));
 
-    const ix2 = disposables.add(new TestInstantiationService());
+    const ix2 = replayServices();
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.set(IAgentBlobService, noopBlob);
     const replayJournal = [...records];
@@ -523,7 +530,7 @@ describe('EventDispatcherService', () => {
       restorable: [replay, ...journal],
       journal: [replay, ...journal],
     });
-    const ix2 = disposables.add(new TestInstantiationService());
+    const ix2 = replayServices();
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.set(IAgentBlobService, noopBlob);
     ix2.set(IWireService, wire);
@@ -572,7 +579,7 @@ describe('EventDispatcherService', () => {
       new UndoEvent({ count: 1 }).serialize(),
     );
 
-    const ix2 = disposables.add(new TestInstantiationService());
+    const ix2 = replayServices();
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.set(IAgentBlobService, noopBlob);
     ix2.set(IWireService, stubWireJournal([...journal]));
@@ -599,7 +606,7 @@ describe('EventDispatcherService', () => {
     const errors: unknown[] = [];
     setUnexpectedErrorHandler((error) => errors.push(error));
     try {
-      const ix2 = disposables.add(new TestInstantiationService());
+      const ix2 = replayServices();
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.set(IAgentBlobService, noopBlob);
       ix2.set(
@@ -726,6 +733,7 @@ describe('EventDispatcherService', () => {
     isolated.set(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' }));
     const scopedState = new AgentStateService();
     isolated.set(IAgentStateService, scopedState);
+    isolated.set(ILogService, noopLogger);
     isolated.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
     const scoped = isolated.get(IEventDispatcher);
 
@@ -839,6 +847,7 @@ describe('EventDispatcherService', () => {
     isolated.set(IWireService, stubWireJournal(records));
     isolated.set(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' }));
     isolated.set(IAgentStateService, new AgentStateService());
+    isolated.set(ILogService, noopLogger);
     isolated.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
     const scoped = isolated.get(IEventDispatcher);
     const prompt = (text: string): TurnPrompt =>
@@ -1150,6 +1159,7 @@ describe('EventDispatcherService', () => {
     isolated.set(IWireService, stubWireJournal([]));
     isolated.set(IAgentScopeContext, scope);
     isolated.set(IAgentStateService, new AgentStateService());
+    isolated.set(ILogService, noopLogger);
     isolated.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
     isolated.get(IEventDispatcher);
 
@@ -1180,7 +1190,7 @@ describe('EventDispatcherService', () => {
     const isolated = disposables.add(new TestInstantiationService());
     const storage = new InMemoryStorageService();
     isolated.stub(IFileSystemStorageService, storage);
-    isolated.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(isolated);
     isolated.set(IEventBus, new SyncDescriptor(EventBusService));
     const log = isolated.get(IAppendLogStore);
     const wire = registerTestAgentWire(isolated, testWireScope('wire', 'late-replica'), { log, storage });

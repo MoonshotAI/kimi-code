@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { say } from '@moonshot-ai/testkit/model';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { appendContext } from '../../agent/contextMemory/stubs';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -50,7 +51,6 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IConfigService } from '#/app/config/config';
 import { normalizeAgentProfile, type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -289,7 +289,7 @@ describe('AgentSwarmService', () => {
       recordTruncation: () => {},
     } as unknown as ISessionTokenCountingService);
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix);
     loop = stubLoopWithHooks();
     ix.stub(IAgentLoopService, loop);
     ix.set(IAgentStateService, new AgentStateService());
@@ -495,7 +495,7 @@ describe('AgentSwarmService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     registerTestAgentWire(ix2, testWireScope('wire', 'swarm-replay'), {
       log: ix2.get(IAppendLogStore),
     });

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
+import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
+import { IBlobStore } from '#/persistence/interface/blobStore';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
@@ -205,6 +207,7 @@ describe('AgentPlanService plan-guard listener', () => {
     ix = createServices(disposables, {
       additionalServices: (reg) => {
         registerTestAgentWireServices(reg, 'wire/main', MAIN_AGENT_ID);
+        reg.define(IBlobStore, BlobStoreService);
         reg.defineInstance(IAgentEnvironmentService, environment);
         reg.definePartialInstance(IHostEnvironment, { pathClass: 'posix' });
         reg.defineInstance(IHostFileSystem, environment.inspect().fs ?? createFakeHostFs());

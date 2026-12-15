@@ -46,6 +46,7 @@ import {
   runLegacyStarting,
   runLegacyBeforeExecute,
 } from '#/agent/toolExecutor/legacyHooks';
+import { registerTestConfigService } from '../../app/config/stubs';
 import { toolExecutorHook } from '../../harness/toolHooks';
 import {
   LegacyExecutableToolAdapter,
@@ -84,7 +85,7 @@ import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentE
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { stubWorkspaceContext } from '../../session/workspaceContext/stub-workspace-context';
 import { stubAgentEnvironment } from '../../environment/stubs';
-import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import { ConfigRegistry } from '#/app/config/configService';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ILogService } from '#/_base/log/log';
@@ -1743,7 +1744,7 @@ describe('truncation pipeline', () => {
     truncationContainer.stub(ILogService, stubLog());
     truncationContainer.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
     truncationContainer.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
-    truncationContainer.set(IConfigService, new SyncDescriptor(ConfigService));
+    registerTestConfigService(truncationContainer);
     readConfig = truncationContainer.get(IConfigService);
     await readConfig.ready;
     globProcess = new HostProcessService();

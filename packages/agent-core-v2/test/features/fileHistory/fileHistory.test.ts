@@ -37,7 +37,6 @@ import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError } from '#/os/interface/hostFsErrors';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -52,6 +51,7 @@ import type { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import type { RunnableToolExecution } from '#/tool/toolContract';
 
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { registerTestAgentWire, registerTestEventDispatcher, testWireScope } from '../../wire/stubs';
@@ -86,7 +86,7 @@ describe('AgentFileHistoryService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix);
     ix.set(IEventBus, new SyncDescriptor(EventBusService));
     registerTestAgentWire(ix, testWireScope(SCOPE, KEY), {
       log: ix.get(IAppendLogStore),
