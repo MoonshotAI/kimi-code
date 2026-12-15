@@ -20,7 +20,7 @@
     {"id": "K018", "feature": "取得服务版本、身份和功能开关状态", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/meta"], "tests": ["packages/kap-server/test/meta.test.ts"], "note": "Web 和桌面端启动时调用"},
     {"id": "K019", "feature": "列出已配置的模型别名和能力", "surfaces": ["kap"], "risk": "P0", "sources": ["kap:GET /api/v1/models"], "tests": ["packages/kap-server/test/modelCatalog.test.ts"]},
     {"id": "K020", "feature": "查询设备码登录的进度和结果", "surfaces": ["kap"], "risk": "P0", "sources": ["kap:GET /api/v1/oauth/login"], "tests": ["packages/kap-server/test/boot.test.ts"]},
-    {"id": "K021", "feature": "取得账户认证使用的区域", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/oauth/region"]},
+    {"id": "K021", "feature": "取得账户认证使用的区域", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/oauth/region"], "tests": ["packages/kap-server/test/oauthRegion.test.ts", "packages/agent-core-v2/test/features/auth/auth.test.ts", "packages/app-core/test/oauthRegionClient.test.ts"]},
     {"id": "K022", "feature": "读取账户套餐额度和用量", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/oauth/usage"], "tests": ["packages/kap-server/test/oauthUsage.test.ts"]},
     {"id": "K023", "feature": "读取当前账户身份信息", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/oauth/userinfo"], "tests": ["packages/kap-server/test/oauthUsage.test.ts"]},
     {"id": "K024", "feature": "列出可用的个人及企业计费空间", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/oauth/workspaces"], "tests": ["packages/kap-server/test/oauthUsage.test.ts"]},
