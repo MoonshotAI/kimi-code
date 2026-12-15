@@ -1,3 +1,4 @@
+import { repeatFiles } from '../e2e-nightly-sample.mjs';
 import { resultPart } from '../nightly-history.mjs';
 import { caseKey, expectedCases } from './plan.mjs';
 
@@ -107,4 +108,51 @@ export function executionMarkdown(audit) {
   }
   lines.push('', '时间按用例累加，含并发。复跑不替代首跑。报告不完整时只列已核对的数据。', '');
   return lines;
+}
+
+export function checkRepeats(record, catalog) {
+  const { day, reports } = catalog.repeat;
+  if (!Number.isSafeInteger(day) || day < 0 || !Array.isArray(reports) || !reports.length
+    || reports.some(item => !item?.source || !Array.isArray(item.projects) || !item.projects.length)
+    || new Set(reports.map(item => item.source)).size !== reports.length) {
+    return { expected: 0, ran: 0, problems: ['额外重复计划无效'] };
+  }
+  const scenarios = catalog.cases.filter(entry => entry.kind === 'scenario');
+  const selected = new Set(repeatFiles([...new Set(scenarios.map(c => c.file))], day));
+  const problems = [];
+  let expected = 0;
+  let ran = 0;
+  for (const result of record.results) {
+    if (resultPart(result) === 'repeat' && !reports.some(item => item.source === result.source)) {
+      problems.push(`额外重复出现计划外报告 ${result.source}`);
+    }
+  }
+  for (const { source, projects } of reports) {
+    const remaining = new Set();
+    for (const entry of scenarios) {
+      if (!selected.has(entry.file) || Object.hasOwn(entry.platforms, 'linux')) continue;
+      for (const { project, runs } of entry.projects) {
+        if (!runs || !projects.includes(project)) continue;
+        for (const n of [0, 1, 2]) remaining.add(JSON.stringify([project, entry.file, entry.title, n]));
+      }
+    }
+    expected += remaining.size;
+    const matches = record.results.filter(result => result.source === source);
+    const result = matches[0];
+    if (matches.length !== 1 || result.commit !== record.run.sha || result.platform !== 'linux'
+      || result.repeatEach !== 3 || result.shard !== null || !['passed', 'failed'].includes(result.status)
+      || !Array.isArray(result.cases) || result.errors?.length) {
+      problems.push(`额外重复 ${source} 缺报、重复或元数据无效`);
+      continue;
+    }
+    let extra = 0;
+    for (const test of result.cases) {
+      if (!['passed', 'failed', 'timedOut'].includes(test.status)) continue;
+      if (remaining.delete(JSON.stringify([test.projectName, test.file, test.title, test.repeat]))) ran++;
+      else extra++;
+    }
+    if (remaining.size || extra) problems.push(`额外重复 ${source} 缺 ${remaining.size} 次，多出或重复 ${extra} 次`);
+  }
+  if (!expected) problems.push('额外重复计划为空');
+  return { expected, ran, problems };
 }

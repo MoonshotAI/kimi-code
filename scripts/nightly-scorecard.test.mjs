@@ -225,7 +225,20 @@ await test('instrumented failures remain visible even when the ordinary checks a
 await test('the scorecard groups matching fixture warnings without changing the unit verdict', () => {
   const unit = { suite: 'unit', files: [], errors: [], failures: [], missingServices: { 'wire → logService': 3 } };
   const record = night(6, 6, ['win32', 'linux'].map(platform => ({ ...unit, platform })), green);
+  record.results[0].files = [{ project: 'engine', file: 'test/wire.test.ts', passed: 1, failed: 0, skipped: 0, missingServices: ['wire → logService'] }];
   const card = scorecard({ record, history: [] });
   assert.match(scorecardMarkdown(card), /wire → logService \| 6/);
+  assert.match(scorecardMarkdown(card), /engine\/test\/wire.test.ts/);
   assert.equal(card.nights[0].green, true);
+});
+
+await test('separates the installed Desktop builds when a canary is published mid-run', () => {
+  const metricDocuments = ['linux', 'darwin'].map((platform, index) => ({
+    platform, source: 'release-artifacts-' + platform, commit: 'sha1',
+    metrics: [{ name: 'artifacts.checks.ran', labels: { artifact: 'desktop', version: 'canary-' + index }, value: 3 }],
+  }));
+  const markdown = scorecardMarkdown(scorecard({ record: night(1, 1, [], green), history: [], metricDocuments }));
+  assert.match(markdown, /linux · canary-0/);
+  assert.match(markdown, /darwin · canary-1/);
+  assert.match(markdown, /canary 版本不同/);
 });
