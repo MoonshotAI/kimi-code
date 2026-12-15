@@ -74,7 +74,8 @@ export class EventSink {
 
   setIdentity(identity: TelemetryIdentity | null): void {
     this.identity = identity;
-    this.identityResolved = true;
+    this.identityResolved = identity === null || identity.businessId !== undefined;
+    if (!this.identityResolved) return;
     for (const pending of this.buffer) {
       if (this.pendingIdentity.delete(pending)) applyIdentity(pending, identity);
     }

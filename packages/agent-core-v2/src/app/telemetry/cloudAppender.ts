@@ -119,7 +119,8 @@ export class CloudAppender implements ITelemetryAppender {
 
   setIdentity(identity: TelemetryIdentity | null): void {
     this.identity = identity;
-    this.identityResolved = true;
+    this.identityResolved = identity === null || identity.businessId !== undefined;
+    if (!this.identityResolved) return;
     this.buffer.forEach((event) => {
       if (this.pendingIdentity.delete(event)) this.applyIdentity(event, true);
     });

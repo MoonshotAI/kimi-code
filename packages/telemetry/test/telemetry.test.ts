@@ -764,6 +764,30 @@ describe('EventSink identity', () => {
     ]);
   });
 
+  it('keeps events pending while the business id is still being looked up', async () => {
+    const transport = new RecordingTransport();
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.track('startup');
+    client.setIdentity({ businessId: undefined });
+    client.track('during_lookup');
+    client.setIdentity({ businessId: 'biz_1' });
+    client.track('resolved');
+    await sink.flush();
+
+    const events = transport.sent.flat().map((e) => [e.event, e.context['business_id']]);
+    expect(events).toEqual([
+      ['startup', 'biz_1'],
+      ['during_lookup', 'biz_1'],
+      ['resolved', 'biz_1'],
+    ]);
+  });
+
   it('does not backfill events recorded while logged out into a later business login', async () => {
     const transport = new RecordingTransport();
     const sink = new EventSink({

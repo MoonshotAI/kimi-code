@@ -349,6 +349,35 @@ describe('CloudAppender', () => {
     ]);
   });
 
+  it('keeps events pending while the business id is still being looked up', async () => {
+    const requests: CapturedRequest[] = [];
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+
+    telemetry.track2('session_renamed', {});
+    telemetry.setIdentity({ businessId: undefined });
+    telemetry.track2('session_deleted', {});
+    telemetry.setIdentity({ businessId: 'biz_1' });
+    telemetry.track2('exit', { duration_ms: 1 });
+    await appender.flush();
+
+    const events = requests.flatMap((req) => req.body.events);
+    expect(events.map((e) => [e['event'], e['context_business_id']])).toEqual([
+      ['kfc_session_renamed', 'biz_1'],
+      ['kfc_session_deleted', 'biz_1'],
+      ['kfc_exit', 'biz_1'],
+    ]);
+  });
+
   it('sends Authorization header when a token is provided', async () => {
     const requests: CapturedRequest[] = [];
     const appender = new CloudAppender(
