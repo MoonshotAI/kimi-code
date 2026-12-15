@@ -3,7 +3,7 @@ import { composerSchema } from './schema';
 import { sessionIdFromMentionPath } from './wireCodec';
 import { parseDraftAttachmentEntry, serializableAttachmentEntry, type AttachmentEntry } from '../features/attachment/entry';
 import { browserCaptureBindingId, isBrowserReferenceId, parseBrowserCapture, parseBrowserReference, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
-import { isLinkKind, parseHttpUrl } from '../features/link/url';
+import { isLinkKind, MAX_LINK_HREF_LENGTH, MAX_LINK_LABEL_LENGTH, parseHttpUrl } from '../features/link/url';
 
 export interface ComposerNodeJson {
   type: string;
@@ -46,8 +46,8 @@ function validInlineNode(node: Record<string, unknown>): boolean {
   }
   if (node.type === 'pasted_text') return typeof attrs.text === 'string' && attrs.text.length > 0;
   if (node.type === 'link') {
-    return typeof attrs.href === 'string' && attrs.href.length <= 8192 && parseHttpUrl(attrs.href) !== null &&
-      typeof attrs.label === 'string' && attrs.label.length > 0 && attrs.label.length <= 512 &&
+    return typeof attrs.href === 'string' && attrs.href.length <= MAX_LINK_HREF_LENGTH && parseHttpUrl(attrs.href) !== null &&
+      typeof attrs.label === 'string' && attrs.label.length > 0 && attrs.label.length <= MAX_LINK_LABEL_LENGTH &&
       isLinkKind(attrs.kind) &&
       (attrs.customLabel === undefined || typeof attrs.customLabel === 'boolean');
   }

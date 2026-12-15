@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createLinkTitleResolver } from '../../src/features/link/metadata';
+import { parseComposerSnapshot } from '../../src/model/snapshot';
 import { createComposerEditor } from '../../src/runtime/createEditor';
 import { runComposerMenuEdit, updateComposerLink } from '../../src/runtime/editorRegistry';
 import type { ComposerEditorApi, ComposerEditorOptions } from '../../src/runtime/contracts';
@@ -239,5 +241,69 @@ describe('pasting links into the composer', () => {
     expect(updateComposerLink(editor.dom.querySelector<HTMLElement>('.link-pill')!, null)).toBe(true);
     expect(editor.dom.querySelector('.link-pill')).toBeNull();
     expect(editor.getText().trimEnd()).toBe(nextUrl);
+  });
+
+  it('bounds long resolved titles and URLs so draft snapshots stay restorable', async () => {
+    const resolver = createLinkTitleResolver(async (href) => href.includes('/long-title') ? `${'Title '.repeat(120)}\u{1F680}` : null);
+    const editor = mountEditor({ resolveLinkTitle: resolver });
+    pasteData(editor, { 'text/plain': 'https://example.com/long-title' });
+    pasteData(editor, { 'text/plain': `https://example.com/${'q'.repeat(700)}` });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const pills = [...editor.dom.querySelectorAll<HTMLElement>('.link-pill')];
+    expect(pills).toHaveLength(2);
+    for (const pill of pills) {
+      expect(pill.dataset.linkLabel!.length).toBeLessThanOrEqual(512);
+      expect(pill.dataset.linkLabel!.endsWith('…')).toBe(true);
+      expect(pill.dataset.linkLabel).toBe(pill.dataset.linkLabel!.toWellFormed());
+    }
+    const snapshot = editor.getSnapshot();
+    expect(parseComposerSnapshot(snapshot)).not.toBeNull();
+    const restored = mountEditor({ initialSnapshot: snapshot });
+    expect(restored.dom.querySelectorAll('.link-pill')).toHaveLength(2);
+
+    const oversized = mountEditor();
+    const hugeUrl = `https://example.com/${'x'.repeat(8200)}`;
+    pasteData(oversized, { 'text/plain': hugeUrl });
+    expect(oversized.dom.querySelector('.link-pill')).toBeNull();
+  });
+
+  it('keeps re-resolving edited link URLs after another editor sharing the resolver is destroyed', async () => {
+    const sharedResolver = vi.fn(async (href: string) => href.endsWith('/77') ? '#77 New PR title' : null);
+    const main = mountEditor({ resolveLinkTitle: sharedResolver });
+    const sideChat = mountEditor({ resolveLinkTitle: sharedResolver });
+    pasteData(main, { 'text/plain': 'https://github.com/example-org/example-repo/pull/5501' });
+    sideChat.destroy();
+
+    const pill = main.dom.querySelector<HTMLElement>('.link-pill')!;
+    expect(updateComposerLink(pill, { href: 'https://github.com/example-org/example-repo/pull/77', label: '#5501', kind: 'github' })).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(main.dom.querySelector<HTMLElement>('.link-pill')?.dataset.linkLabel).toBe('#77 New PR title');
+  });
+
+  it('prefers the HTML anchor label when plain text and uri-list also carry the bare URL', () => {
+    const resolver = vi.fn(async () => 'Fetched title');
+    const editor = mountEditor({ resolveLinkTitle: resolver });
+    const url = 'https://docs.example.com/releases';
+    pasteData(editor, {
+      'text/plain': url,
+      'text/uri-list': url,
+      'text/html': `<meta charset="utf-8"><a href="${url}">Release notes</a>`,
+    });
+    const pill = editor.dom.querySelector<HTMLElement>('.link-pill')!;
+    expect(pill.dataset.linkLabel).toBe('Release notes');
+    expect(pill.dataset.linkCustomLabel).toBe('true');
+    expect(resolver).not.toHaveBeenCalled();
+
+    const mismatch = mountEditor();
+    pasteData(mismatch, {
+      'text/plain': 'First line\nSecond line',
+      'text/html': `<a href="${url}">Release notes</a>`,
+    });
+    expect(mismatch.dom.querySelector('.link-pill')).toBeNull();
+    expect(mismatch.getText()).toBe('First line\nSecond line');
   });
 });

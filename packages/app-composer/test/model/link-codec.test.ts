@@ -10,7 +10,7 @@ import {
 } from '../../src/model/linkCodec';
 import { docToText, textToDoc } from '../../src/model/documentCodec';
 import { createLinkTitleResolver } from '../../src/features/link/metadata';
-import { createLinkAttrs, formatResolvedLinkLabel, linkKindForUrl, serializeLink } from '../../src/features/link/url';
+import { boundLinkLabel, createLinkAttrs, formatResolvedLinkLabel, linkKindForUrl, MAX_LINK_HREF_LENGTH, MAX_LINK_LABEL_LENGTH, serializeLink } from '../../src/features/link/url';
 
 describe('composerLinkCodec', () => {
   it('keeps the canonical destination alphabet and non-ASCII readability', () => {
@@ -130,5 +130,22 @@ describe('composer link pills', () => {
     await expect(second).resolves.toBe('#42 Add link pills');
     await expect(resolver(url)).resolves.toBe('#42 Add link pills');
     expect(fetchTitle).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds labels without splitting surrogate pairs and leaves oversized markdown links literal', () => {
+    const exact = 'a'.repeat(MAX_LINK_LABEL_LENGTH);
+    expect(boundLinkLabel(exact)).toBe(exact);
+    const surrogateBoundary = `${'a'.repeat(MAX_LINK_LABEL_LENGTH - 2)}\u{1F680}tail`;
+    const bounded = boundLinkLabel(surrogateBoundary);
+    expect(bounded.length).toBeLessThanOrEqual(MAX_LINK_LABEL_LENGTH);
+    expect(bounded).toBe(`${'a'.repeat(MAX_LINK_LABEL_LENGTH - 2)}…`);
+
+    const overLabel = `[${'x'.repeat(MAX_LINK_LABEL_LENGTH + 1)}](https://example.com)`;
+    const overHref = `[label](https://example.com/${'x'.repeat(MAX_LINK_HREF_LENGTH)})`;
+    for (const raw of [overLabel, overHref]) {
+      const doc = textToDoc(raw, { reviveMentions: true });
+      expect(doc.firstChild?.childCount).toBe(1);
+      expect(doc.firstChild?.firstChild?.isText).toBe(true);
+    }
   });
 });

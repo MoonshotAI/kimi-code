@@ -1,9 +1,14 @@
 import type { EditorView } from 'prosemirror-view';
 import { composerSchema } from '../../model/schema';
-import { getLinkTitleResolver } from './resolver';
-import { createLinkAttrs, type LinkAttrs } from './url';
+import type { LinkTitleResolver } from './metadata';
+import { boundLinkLabel, createLinkAttrs, parseHttpUrl, type LinkAttrs } from './url';
 
-export function updateLinkPill(view: EditorView, pill: HTMLElement, next: LinkAttrs | null): boolean {
+export function updateLinkPill(
+  view: EditorView,
+  pill: HTMLElement,
+  next: LinkAttrs | null,
+  resolveLinkTitle?: LinkTitleResolver,
+): boolean {
   let pos: number;
   try {
     pos = view.posAtDOM(pill, 0);
@@ -18,12 +23,19 @@ export function updateLinkPill(view: EditorView, pill: HTMLElement, next: LinkAt
   }
   const previous = node.attrs as LinkAttrs;
   const reResolve = next.customLabel !== true && next.href !== previous.href;
-  const applied = reResolve ? createLinkAttrs(next.href)! : next;
+  const applied = reResolve
+    ? createLinkAttrs(next.href)
+    : parseHttpUrl(next.href) === null || next.label.trim() === ''
+      ? null
+      : { ...next, label: boundLinkLabel(next.label.trim()) };
+  if (applied === null) return false;
   view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, applied));
-  const resolver = getLinkTitleResolver();
-  if (!reResolve || resolver === undefined) return true;
-  void resolver(applied.href).then((label) => {
-    if (label === null) return;
+  if (!reResolve || resolveLinkTitle === undefined) return true;
+  void resolveLinkTitle(applied.href).then((rawLabel) => {
+    if (view.isDestroyed || rawLabel === null) return;
+    const trimmed = rawLabel.replace(/\s+/g, ' ').trim();
+    if (trimmed === '') return;
+    const label = boundLinkLabel(trimmed);
     let currentPos: number;
     try {
       currentPos = view.posAtDOM(pill, 0);

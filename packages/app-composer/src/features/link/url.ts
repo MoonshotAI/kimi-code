@@ -72,8 +72,19 @@ export interface GitHubReference {
   number: string;
 }
 
+export const MAX_LINK_HREF_LENGTH = 8192;
+export const MAX_LINK_LABEL_LENGTH = 512;
+
+export function boundLinkLabel(label: string): string {
+  if (label.length <= MAX_LINK_LABEL_LENGTH) return label;
+  const budget = MAX_LINK_LABEL_LENGTH - 1;
+  const code = label.charCodeAt(budget - 1);
+  const end = code >= 0xd800 && code <= 0xdbff ? budget - 1 : budget;
+  return `${label.slice(0, end)}…`;
+}
+
 export function parseHttpUrl(raw: string): URL | null {
-  if (raw === '' || /\s/.test(raw)) return null;
+  if (raw === '' || raw.length > MAX_LINK_HREF_LENGTH || /\s/.test(raw)) return null;
   let url: URL;
   try {
     url = new URL(raw);
@@ -116,7 +127,7 @@ export function createLinkAttrs(href: string, label?: string): LinkAttrs | null 
   const custom = label !== undefined && label.trim() !== '';
   return {
     href,
-    label: custom ? label.trim() : fallbackLinkLabel(href, url),
+    label: boundLinkLabel(custom ? label.trim() : fallbackLinkLabel(href, url)),
     kind: linkKindForUrl(url),
     customLabel: custom ? true : undefined,
   };
@@ -149,8 +160,8 @@ export function formatResolvedLinkLabel(href: string, rawTitle: string | null | 
   const url = parseHttpUrl(href);
   if (url === null) return null;
   const gh = parseGitHubReference(url);
-  if (gh === null) return title;
+  if (gh === null) return boundLinkLabel(title);
   const cleaned = cleanGitHubPageTitle(title);
   if (cleaned === '' || cleaned === `#${gh.number}`) return null;
-  return `#${gh.number} ${cleaned}`;
+  return boundLinkLabel(`#${gh.number} ${cleaned}`);
 }

@@ -235,7 +235,7 @@ quote（划词动作的引用 excerpt）是第三类 inline atom，attrs `{ text
 
 粘贴单个 `http(s)://` URL（`text/plain`、`text/uri-list` 单条，或 `text/html` 中唯一的 `<a href>`）时，`handlePaste` / `handleDrop` 在长文本折叠判断之前插入一个 `link` inline atom，attrs `{ href, label, kind, customLabel? }`。包含多个 URL 或普通文字的段落粘贴保持纯文本。
 
-- 文本形态：`[label](href)`。dest 保留原始 URL（不做路径式的百分号编码，避免破坏 query），仅对 `\`、`(`、`)` 做 Markdown 反转义；含空白时用 `<...>` 包裹。
+- 文本形态：`[label](href)`。dest 保留原始 URL（不做路径式的百分号编码，避免破坏 query），仅对 `\`、`(`、`)` 做 Markdown 反转义；含空白时用 `<...>` 包裹。`href` 上限 8192 字符（超出保持纯文本），`label` 上限 512 字符（创建和标题回填时按 UTF-16 代理对边界截断并补 `…`，超限的 Markdown 字面链接不还原为 pill）。
 - GitHub 两阶段显示：GitHub PR / Issue（`github.com/{owner}/{repo}/pull|issues/{n}`）插入时立即成为 pill 并显示 `#n`；`resolveLinkTitle` 返回后清洗 GitHub `<title>` 的 `by … · Pull Request|Issue #n · owner/repo` 后缀并更新为 `#n 标题`，失败或超时保留 `#n`。更新使用 `addToHistory: false`，不污染撤销栈。
 - 普通网页先以 URL 为文本：其余 URL 插入时立即成为 pill，`label` 为粘贴的原始 URL（不做 `URL` 规范化）；`resolveLinkTitle` 返回页面标题（`og:title` 优先）后原地更新为标题，同样使用 `addToHistory: false`。失败、超时、标题为空或服务端判定跳转到登录页时保留 URL 作为文本。
 - 自定义文本：粘贴时选中了文字、从 HTML `<a>` 带入文本，或在悬停卡片的「编辑链接」就地表单中修改过显示文本时置 `customLabel: true`，不再被异步标题覆盖；仅修改 URL 时重置为 fallback（GitHub 为 `#n`，其余为 URL 本身）并重新抓取。从 Markdown 文本还原的 http(s) 链接同样视为 `customLabel: true`。

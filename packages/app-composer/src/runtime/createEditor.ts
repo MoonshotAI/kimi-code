@@ -9,8 +9,7 @@ import { buildAttachmentWithTextInsertion, buildMentionInsertion, buildQuoteInse
 import { buildLinkInsertion, isLongPastedText, linkBareSessionUrls, pastedTextNode } from '../model';
 import { buildPastedTextPill, type PastedTextMeta } from '../features/pasted-text/pill';
 import { buildLinkPill, updateLinkPillElement } from '../features/link/pill';
-import { parseHttpUrl, parseSingleHttpUrl, type LinkAttrs } from '../features/link/url';
-import { setLinkTitleResolver } from '../features/link/resolver';
+import { boundLinkLabel, parseHttpUrl, parseSingleHttpUrl, type LinkAttrs } from '../features/link/url';
 import { orderedDocAttachments } from '../features/attachment/registry';
 import {
   activateAttachmentStep,
@@ -174,20 +173,34 @@ function parseHtmlLink(raw: string): ClipboardLink | null {
   if (anchors.length !== 1) return null;
   const anchor = anchors[0]!;
   const text = anchor.textContent?.replace(/\s+/g, ' ').trim() ?? '';
-  if ((doc.body.textContent?.trim() ?? '') !== text) return null;
+  if ((doc.body.textContent?.replace(/\s+/g, ' ').trim() ?? '') !== text) return null;
   const href = anchor.getAttribute('href') ?? '';
   if (parseHttpUrl(href) === null) return null;
   return { href, label: text === '' || text === href ? undefined : text };
 }
 
+function sameHttpHref(a: string, b: string): boolean {
+  return a === b || (a !== '' && b !== '' && parseHttpUrl(a)?.href === parseHttpUrl(b)?.href);
+}
+
 function clipboardLinkData(data: DataTransfer | null): ClipboardLink | null {
   if (!data) return null;
   const plain = data.getData('text/plain');
-  if (parseSingleHttpUrl(plain) !== null) return { href: plain.trim() };
+  const plainTrimmed = plain.trim();
+  const plainNormalized = plain.replace(/\s+/g, ' ').trim();
   const uriList = parseUriListUrl(data.getData('text/uri-list'));
-  if (uriList !== undefined) return { href: uriList };
   const html = data.getData('text/html');
-  return html !== '' ? parseHtmlLink(html) : null;
+  const htmlLink = html !== '' ? parseHtmlLink(html) : null;
+  if (
+    htmlLink !== null &&
+    (plainNormalized === '' || plainNormalized === htmlLink.label || sameHttpHref(plainTrimmed, htmlLink.href)) &&
+    (uriList === undefined || sameHttpHref(uriList, htmlLink.href))
+  ) {
+    return htmlLink;
+  }
+  if (parseSingleHttpUrl(plain) !== null) return { href: plainTrimmed };
+  if (uriList !== undefined) return { href: uriList };
+  return null;
 }
 
 export function createComposerEditor(host: HTMLElement, options: ComposerEditorOptions): ComposerEditorApi {
@@ -424,8 +437,12 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
   const resolveLinkLabels = (href: string, initialLabel: string): void => {
     const resolver = options.resolveLinkTitle;
     if (resolver === undefined) return;
-    void resolver(href).then((label) => {
-      if (destroyed || label === null || label === initialLabel) return;
+    void resolver(href).then((rawLabel) => {
+      if (destroyed || rawLabel === null) return;
+      const trimmed = rawLabel.replace(/\s+/g, ' ').trim();
+      if (trimmed === '') return;
+      const label = boundLinkLabel(trimmed);
+      if (label === initialLabel) return;
       const positions: number[] = [];
       view.state.doc.descendants((node, pos) => {
         if (node.type !== composerSchema.nodes.link) return true;
@@ -638,9 +655,8 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
   }
   workModeLaneQuery?.addEventListener('change', scheduleComposerChromeUpdate);
   scheduleComposerChromeUpdate();
-  registerComposerEditorView(view.dom, view);
+  registerComposerEditorView(view.dom, view, options.resolveLinkTitle);
 
-  const releaseLinkTitleResolver = setLinkTitleResolver(options.resolveLinkTitle);
   const releaseAttachmentTooltipResolver = setAttachmentTooltipResolver((attId) => {
     const entry = resourceEntry(attId);
     if (!entry) return null;
@@ -967,7 +983,6 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       view.dom.removeEventListener('compositionstart', onCompositionStart);
       view.dom.removeEventListener('compositionend', onCompositionEnd);
       releaseAttachmentTooltipResolver();
-      releaseLinkTitleResolver();
       releaseResourceSubscription?.();
       view.destroy();
     },
