@@ -6,8 +6,10 @@ import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel'
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
+import { BtwPanelComponent } from '#/tui/components/panes/btw-panel';
 import { DOCK_APPROVAL_ROWS } from '#/tui/constant/rendering';
 import { createTUIState } from '#/tui/kimi-tui';
+import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { mountFooter, setEditorSlot } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
@@ -289,6 +291,36 @@ describe('selection boundaries on the DOM host', () => {
       expect(highlightedRows(vt)).toEqual([]);
       expect(await select(vt, [4, side - 1], [4, side])).toBe('side');
       expect(highlightedRows(vt)).toEqual(['side']);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('starts a drag beside the /btw panel at its nearest text, and keeps a sweep across one row on that row', async () => {
+    const { state, vt, host } = await mountDom();
+    try {
+      const panel = new BtwPanelComponent({
+        fullscreen: true,
+        terminalRows: () => HEIGHT,
+        markdownTheme: createMarkdownTheme(),
+        canUseScrollKeys: () => true,
+        onPrompt: () => {},
+      });
+      panel.submit('side question');
+      panel.appendAnswer(Array.from({ length: 20 }, (_, i) => `side answer ${String(i + 1)}`).join('\n'));
+      panel.markDone();
+      state.btwPanelContainer.addChild(new Spacer(1));
+      state.btwPanelContainer.addChild(panel);
+      host.renderNow();
+      await vt.flush();
+
+      const row = screenRows(vt).findLastIndex((line) => line.includes('side answer'));
+      const text = screenRows(vt)[row]!.match(/side answer \d+/)![0];
+      const column = screenRows(vt)[row]!.indexOf(text);
+      expect(await selectNow(host, vt, [0, row], [column + 3, row])).toBe('side');
+      expect(highlightedRows(vt)).toEqual(['side']);
+      expect(await selectNow(host, vt, [0, row], [WIDTH - 1, row])).toBe(text);
+      expect(highlightedRows(vt)).toEqual([text]);
     } finally {
       state.ui.stop();
     }

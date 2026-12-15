@@ -851,6 +851,27 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("starts a press beside a box set to contain in that box, at the nearest text", async () => {
+		const screen = new Screen(40, 3);
+		try {
+			await screen.show(
+				contained(
+					box(
+						{ flexDirection: "row" },
+						box({ width: 2, flexShrink: 0 }),
+						contained(block("first line"), block("second line")),
+						box({ width: 2, flexShrink: 0 }),
+					),
+				),
+			);
+			assert.strictEqual(await screen.select([0, 1], [7, 1]), "second");
+			assert.strictEqual(await screen.select([0, 0], [39, 0]), "first line");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["first line", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("selects in a box set to contain under one that is not selectable, and does not pass contain on", async () => {
 		const screen = new Screen(20, 4);
 		try {

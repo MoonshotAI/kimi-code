@@ -629,7 +629,12 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 				scope = hit.element;
 				hit = hitTest(scope, hit.rect, hit.clip, column, row, hit.selectable);
 			}
-			return startsSelection(hit, column, row) ? this.pointIn(scope, column, row, undefined) : undefined;
+			if (!startsSelection(hit, column, row)) return undefined;
+			let point = this.pointIn(scope, column, row, undefined);
+			// A press beside a box set to contain starts at the nearest text in it, as on any margin. From the box's edge, a
+			// drag could only take all of the box or none of it.
+			while (point?.kind === "edge") point = this.pointIn(point.box, column, row, undefined);
+			return point;
 		});
 	}
 
