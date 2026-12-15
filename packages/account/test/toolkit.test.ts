@@ -379,6 +379,63 @@ describe('KimiOAuthToolkit', () => {
     await expect(toolkit.getCachedIdentity()).resolves.toEqual({ businessId: 'biz_2' });
   });
 
+  it('resolves identity without blocking auth mutations, shares one lookup per token, and never caches stale or unknown workspaces', async () => {
+    const storage = new MemoryTokenStorage();
+    storage.tokens.set('kimi-code', token('access-1'));
+    const workspacesResponse = (businessCurrent: boolean): Response =>
+      new Response(
+        JSON.stringify({
+          workspaces: [
+            { type: 'personal', current: false, user: { nickname: 'Ada' } },
+            {
+              type: 'business',
+              current: businessCurrent,
+              business: { id: 'biz_1', name: 'Acme', status: 'STATUS_ACTIVE' },
+              roles: ['Member'],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    let workspaces: () => Promise<Response> = async () => new Response('boom', { status: 500 });
+    let workspaceLookups = 0;
+    const fetchImpl = vi.fn(async (input: unknown) => {
+      if (!fetchInputUrl(input).endsWith('/workspaces')) {
+        return new Response('not found', { status: 404 });
+      }
+      workspaceLookups += 1;
+      return workspaces();
+    });
+    const toolkit = new KimiOAuthToolkit({
+      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+      identity: TEST_IDENTITY,
+      storage,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(toolkit.ensureIdentity()).resolves.toEqual({ businessId: undefined });
+    await expect(toolkit.ensureIdentity()).resolves.toEqual({ businessId: undefined });
+    expect(workspaceLookups).toBe(1);
+
+    storage.tokens.set('kimi-code', token('access-2'));
+    let releaseWorkspaces!: (response: Response) => void;
+    workspaces = () =>
+      new Promise((resolve) => {
+        releaseWorkspaces = resolve;
+      });
+    const lookup = toolkit.ensureIdentity();
+    await vi.waitFor(() => expect(workspaceLookups).toBe(2));
+    await toolkit.logout();
+    storage.tokens.set('kimi-code', token('access-3'));
+    releaseWorkspaces(workspacesResponse(true));
+    await expect(lookup).resolves.toBeNull();
+    expect(storage.tokens.get('kimi-code')?.businessId).toBeUndefined();
+
+    workspaces = async () => workspacesResponse(false);
+    await expect(toolkit.ensureIdentity()).resolves.toEqual({ businessId: undefined });
+    expect(storage.tokens.get('kimi-code')?.businessId).toBeUndefined();
+  });
+
   it('provisions managed config after login when an adapter is configured', async () => {
     const storage = new MemoryTokenStorage();
     const order: string[] = [];

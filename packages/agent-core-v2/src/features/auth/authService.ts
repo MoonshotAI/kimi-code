@@ -327,32 +327,27 @@ export class OAuthService extends Disposable implements IOAuthService {
     provider = KIMI_CODE_PROVIDER_NAME,
     waitForResolution = false,
   ): Promise<TelemetryIdentity | null> {
-    const toolkit = this.toolkit;
-    const getCachedIdentity = toolkit.getCachedIdentity?.bind(toolkit);
-    if (provider !== KIMI_CODE_PROVIDER_NAME || getCachedIdentity === undefined) {
-      return null;
-    }
+    if (provider !== KIMI_CODE_PROVIDER_NAME) return null;
     const configured = this.providerService.getProviderConfig(provider);
     const auth = resolveKimiCodeRuntimeAuth({
       configuredBaseUrl: configured?.baseUrl,
       configuredOAuthRef: configured?.oauth,
     });
-    const cached = await getCachedIdentity(provider, auth.oauthRef).catch(() => null);
-    if (cached !== null && cached.businessId === undefined && toolkit.ensureIdentity !== undefined) {
-      const resolving = toolkit
-        .ensureIdentity(provider, { oauthRef: auth.oauthRef, baseUrl: auth.baseUrl })
-        .catch(() => null);
-      if (waitForResolution) {
-        const resolved = await resolving;
-        this.telemetry.setIdentity?.(resolved ?? cached);
-        return resolved ?? cached;
-      }
-      void resolving.then((resolved) => {
-        if (resolved !== null) this.telemetry.setIdentity?.(resolved);
-      });
-    }
-    this.telemetry.setIdentity?.(cached);
+    const cached = await this.toolkit.getCachedIdentity(provider, auth.oauthRef).catch(() => null);
+    if (cached === null || cached.businessId !== undefined) return cached;
+    const resolving = this.toolkit
+      .ensureIdentity(provider, { oauthRef: auth.oauthRef, baseUrl: auth.baseUrl })
+      .catch(() => null);
+    if (waitForResolution) return (await resolving) ?? cached;
+    void resolving.then((resolved) => {
+      if (resolved?.businessId !== undefined) this.telemetry.setIdentity?.(resolved);
+    });
     return cached;
+  }
+
+  private async syncTelemetryIdentity(provider: string, waitForResolution = false): Promise<void> {
+    if (provider !== KIMI_CODE_PROVIDER_NAME) return;
+    this.telemetry.setIdentity?.(await this.getTelemetryIdentity(provider, waitForResolution));
   }
 
   getManagedUsage(provider = KIMI_CODE_PROVIDER_NAME): Promise<AuthManagedUsageResult> {
@@ -483,7 +478,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         );
       }
       const warning = warnings.length > 0 ? warnings.join(' ') : undefined;
-      await this.getTelemetryIdentity(provider);
+      await this.syncTelemetryIdentity(provider);
       trackSwitch('ok');
       return {
         kind: 'ok',
@@ -736,8 +731,9 @@ export class OAuthService extends Disposable implements IOAuthService {
       });
     } finally {
       if (state.status === 'pending') {
-        await this.getTelemetryIdentity(state.provider, true);
-        if (this.flows.get(state.provider) === state) {
+        const identity = await this.getTelemetryIdentity(state.provider, true);
+        if (state.status === 'pending' && this.flows.get(state.provider) === state) {
+          if (state.provider === KIMI_CODE_PROVIDER_NAME) this.telemetry.setIdentity?.(identity);
           this.setTerminal(state, 'authenticated');
         }
       }
@@ -1181,48 +1177,7 @@ function managedModel(
 
 export class OAuthToolkitService extends KimiOAuthToolkit implements IOAuthToolkit {
   declare readonly _serviceBrand: undefined;
-  constructor(
-    @IBootstrapService bootstrap: IBootstrapService,
-    @IProviderCatalogService private readonly providers?: IProviderCatalogService,
-  ) {
+  constructor(@IBootstrapService bootstrap: IBootstrapService) {
     super({ homeDir: bootstrap.homeDir, identity: bootstrap.clientIdentity });
-  }
-
-  override getCachedIdentity(
-    providerName = KIMI_CODE_PROVIDER_NAME,
-    oauthRef?: Parameters<KimiOAuthToolkit['getCachedIdentity']>[1],
-  ) {
-    return super.getCachedIdentity(
-      providerName,
-      providerName === KIMI_CODE_PROVIDER_NAME ? this.runtimeOAuthRef(oauthRef) : oauthRef,
-    );
-  }
-
-  override ensureIdentity(
-    providerName = KIMI_CODE_PROVIDER_NAME,
-    options: Parameters<KimiOAuthToolkit['ensureIdentity']>[1] = {},
-  ) {
-    if (providerName !== KIMI_CODE_PROVIDER_NAME) {
-      return super.ensureIdentity(providerName, options);
-    }
-    const configured = this.providers?.getProviderConfig?.(KIMI_CODE_PROVIDER_NAME);
-    const auth = resolveKimiCodeRuntimeAuth({
-      configuredBaseUrl: configured?.baseUrl,
-      configuredOAuthRef: options.oauthRef ?? configured?.oauth,
-    });
-    return super.ensureIdentity(providerName, {
-      ...options,
-      oauthRef: auth.oauthRef,
-      baseUrl: options.baseUrl ?? auth.baseUrl,
-    });
-  }
-
-  private runtimeOAuthRef(oauthRef?: Parameters<KimiOAuthToolkit['getCachedIdentity']>[1]) {
-    if (oauthRef !== undefined) return oauthRef;
-    const configured = this.providers?.getProviderConfig?.(KIMI_CODE_PROVIDER_NAME);
-    return resolveKimiCodeRuntimeAuth({
-      configuredBaseUrl: configured?.baseUrl,
-      configuredOAuthRef: configured?.oauth,
-    }).oauthRef;
   }
 }

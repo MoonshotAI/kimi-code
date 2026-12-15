@@ -95,6 +95,7 @@ interface FakeToolkit {
   readonly switchWorkspace: ReturnType<typeof vi.fn>;
   readonly getCachedAccessToken: ReturnType<typeof vi.fn>;
   readonly getCachedIdentity: ReturnType<typeof vi.fn>;
+  readonly ensureIdentity: ReturnType<typeof vi.fn>;
   readonly tokenProvider: ReturnType<typeof vi.fn>;
   readonly getManagedUsage: ReturnType<typeof vi.fn>;
   readonly getManagedUserInfo: ReturnType<typeof vi.fn>;
@@ -178,6 +179,7 @@ describe('OAuthService', () => {
       }),
       getCachedAccessToken: vi.fn().mockResolvedValue(undefined),
       getCachedIdentity: vi.fn().mockResolvedValue(null),
+      ensureIdentity: vi.fn().mockResolvedValue(null),
       tokenProvider: vi.fn().mockReturnValue({ getAccessToken: async () => 'access-token' }),
       getManagedUsage: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       getManagedUserInfo: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
@@ -1434,6 +1436,37 @@ describe('OAuthService', () => {
       duration_ms: expect.any(Number),
       already_logged_in: true,
     });
+  });
+
+  it('keeps a login cancelled when it is cancelled while telemetry identity is resolving', async () => {
+    stubManagedModelsFetch();
+    const telemetry = ix.get(ITelemetryService);
+    const track2 = telemetry.track2 as unknown as Mock;
+    const setIdentity = telemetry.setIdentity as unknown as Mock;
+    toolkit.getCachedIdentity.mockResolvedValue({ businessId: undefined });
+    let releaseIdentity!: (identity: { businessId?: string } | null) => void;
+    const identityLookup = new Promise<{ businessId?: string } | null>((resolve) => {
+      releaseIdentity = resolve;
+    });
+    toolkit.ensureIdentity.mockReturnValue(identityLookup);
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    const svc = createService();
+
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() => expect(toolkit.ensureIdentity).toHaveBeenCalledOnce());
+    await svc.cancelLogin(OAUTH_PROVIDER);
+    releaseIdentity({ businessId: 'biz_1' });
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+
+    expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('cancelled');
+    const finished = track2.mock.calls.filter(([event]) => event === 'oauth_login_finished');
+    expect(finished.map(([, payload]) => (payload as { status: string }).status)).toEqual([
+      'cancelled',
+    ]);
+    expect(setIdentity).not.toHaveBeenCalled();
   });
 
   it('reports oauth_login_finished error_type for membership revocation and omits it on cancel', async () => {

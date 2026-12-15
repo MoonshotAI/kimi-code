@@ -81,10 +81,11 @@ export class EventSink {
   setIdentity(identity: TelemetryIdentity | null): void {
     this.identity = identity;
     this.identityResolved = true;
-    if (!identity?.businessId) return;
+    const businessId = identity?.businessId || undefined;
     for (const pending of this.buffer) {
-      if (this.pendingIdentity.delete(pending) && pending.properties['business_id'] === undefined) {
-        pending.properties['business_id'] = identity.businessId;
+      if (!this.pendingIdentity.delete(pending)) continue;
+      if (businessId !== undefined && pending.properties['business_id'] === undefined) {
+        pending.properties['business_id'] = businessId;
       }
     }
   }

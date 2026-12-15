@@ -71,7 +71,7 @@ export interface IOAuthService {
   ): Promise<OAuthWorkspaceSwitchResponse>;
   resolveTokenProvider(provider: string, oauthRef?: OAuthRef): BearerTokenProvider | undefined;
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined>;
-  getTelemetryIdentity?(provider?: string, waitForResolution?: boolean): Promise<TelemetryIdentity | null>;
+  getTelemetryIdentity(provider?: string, waitForResolution?: boolean): Promise<TelemetryIdentity | null>;
   getRegion(): KimiRegion;
   getRegionAsync(): Promise<KimiRegion>;
 }
@@ -88,11 +88,11 @@ export interface IOAuthToolkit {
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<string | undefined>;
-  getCachedIdentity?(
+  getCachedIdentity(
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<KimiTokenIdentity | null>;
-  ensureIdentity?(
+  ensureIdentity(
     providerName?: string,
     options?: KimiOAuthWorkspaceOptions,
   ): Promise<KimiTokenIdentity | null>;

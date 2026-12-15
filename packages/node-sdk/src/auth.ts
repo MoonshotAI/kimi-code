@@ -182,7 +182,7 @@ export class KimiAuthFacade {
       });
       throw error;
     }
-    await this.getTelemetryIdentity(result.providerName, true);
+    await this.syncTelemetryIdentity(result.providerName, true);
     this.options.telemetry?.track('oauth_login_finished', {
       provider: result.providerName,
       status: 'authenticated',
@@ -302,7 +302,7 @@ export class KimiAuthFacade {
       });
       throw error;
     }
-    await this.getTelemetryIdentity(result.providerName);
+    await this.syncTelemetryIdentity(result.providerName);
     this.options.telemetry?.track('oauth_workspace_switch_finished', {
       provider: result.providerName,
       target_type: target.kind,
@@ -354,25 +354,28 @@ export class KimiAuthFacade {
     const cached = await this.toolkit
       .getCachedIdentity(providerName, auth.oauthRef)
       .catch(() => null);
-    if (cached !== null && cached.businessId === undefined) {
-      const resolving = this.toolkit
-        .ensureIdentity(providerName, {
-          oauthRef: auth.oauthRef,
-          ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
-        })
-        .catch(() => null);
-      if (waitForResolution) {
-        const resolved = await resolving;
-        const identity = resolved ?? cached;
-        this.options.telemetry?.setIdentity?.(identity);
-        return identity;
-      }
-      void resolving.then((resolved) => {
-        if (resolved !== null) this.options.telemetry?.setIdentity?.(resolved);
-      });
-    }
-    this.options.telemetry?.setIdentity?.(cached);
+    if (cached === null || cached.businessId !== undefined) return cached;
+    const resolving = this.toolkit
+      .ensureIdentity(providerName, {
+        oauthRef: auth.oauthRef,
+        ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
+      })
+      .catch(() => null);
+    if (waitForResolution) return (await resolving) ?? cached;
+    void resolving.then((resolved) => {
+      if (resolved?.businessId !== undefined) this.options.telemetry?.setIdentity?.(resolved);
+    });
     return cached;
+  }
+
+  private async syncTelemetryIdentity(
+    providerName: string,
+    waitForResolution = false,
+  ): Promise<void> {
+    if (providerName !== KIMI_CODE_PROVIDER_NAME) return;
+    this.options.telemetry?.setIdentity?.(
+      await this.getTelemetryIdentity(providerName, waitForResolution),
+    );
   }
 
   readonly resolveOAuthTokenProvider = (

@@ -27,6 +27,7 @@ vi.mock('@moonshot-ai/kimi-code-sdk', () => ({ resolveKimiHome: resolveKimiHomeM
 vi.mock('@moonshot-ai/agent-core-v2', () => ({
   createCloudAppender: createCloudAppenderMock,
   IConfigService: 'IConfigService',
+  IOAuthService: 'IOAuthService',
   IOAuthToolkit: 'IOAuthToolkit',
   ITelemetryService: 'ITelemetryService',
 }));
@@ -68,17 +69,16 @@ function makeCore(configValue: unknown, opts: { getThrows?: boolean } = {}) {
     track2: vi.fn(),
     shutdown: vi.fn().mockResolvedValue(undefined),
   };
-  const auth = {
-    getCachedAccessToken: vi.fn().mockResolvedValue('tok-1'),
-    getCachedIdentity: vi.fn().mockResolvedValue(null),
-  };
+  const auth = { getCachedAccessToken: vi.fn().mockResolvedValue('tok-1') };
+  const oauth = { getTelemetryIdentity: vi.fn().mockResolvedValue(null) };
   const services: Record<string, unknown> = {
     IConfigService: configService,
     ITelemetryService: telemetryService,
     IOAuthToolkit: auth,
+    IOAuthService: oauth,
   };
   const accessor = { get: vi.fn((token: string) => services[token]) };
-  return { core: { accessor }, configService, telemetryService, auth };
+  return { core: { accessor }, configService, telemetryService, auth, oauth };
 }
 
 function makeAppender() {
@@ -151,7 +151,8 @@ describe('wireDesktopTelemetry', () => {
   it('wires the cloud appender with desktop identity and starts periodic flush + disk retry', async () => {
     const appender = makeAppender();
     createCloudAppenderMock.mockReturnValue(appender);
-    const { core, telemetryService, auth } = makeCore(undefined);
+    const { core, telemetryService, auth, oauth } = makeCore(undefined);
+    oauth.getTelemetryIdentity.mockResolvedValue({ businessId: 'biz_1' });
 
     const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
 
@@ -164,6 +165,8 @@ describe('wireDesktopTelemetry', () => {
     expect(host.uiMode).toBe('desktop');
     await expect(host.getAccessToken()).resolves.toBe('tok-1');
     expect(auth.getCachedAccessToken).toHaveBeenCalledOnce();
+    await expect(host.getIdentity()).resolves.toEqual({ businessId: 'biz_1' });
+    expect(appender.refreshIdentity).toHaveBeenCalledOnce();
 
     expect(telemetryService.addAppender).toHaveBeenCalledWith(appender);
     expect(appender.startPeriodicFlush).toHaveBeenCalledOnce();

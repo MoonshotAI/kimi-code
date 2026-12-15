@@ -13,6 +13,7 @@ import {
   IConfigService,
   IEventBus,
   IEventDispatcher,
+  IOAuthService,
   IOAuthToolkit,
   IProjectAliases,
   IProjectService,
@@ -203,7 +204,8 @@ export async function runV2Print(
   try {
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
-      const getIdentity = () => auth.getCachedIdentity?.() ?? Promise.resolve(null);
+      const oauth = services.get(IOAuthService);
+      const getIdentity = () => oauth.getTelemetryIdentity();
       const appender = createCloudAppender(services, {
         deviceId,
         appName: CLI_USER_AGENT_PRODUCT,

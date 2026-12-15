@@ -761,6 +761,30 @@ describe('EventSink identity', () => {
       ['logged_out', undefined],
     ]);
   });
+
+  it('does not backfill events recorded while logged out into a later business login', async () => {
+    const transport = new RecordingTransport();
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.track('before_identity');
+    client.setIdentity(null);
+    client.track('logged_out');
+    client.setIdentity({ businessId: 'biz_1' });
+    client.track('in_business');
+    await sink.flush();
+
+    const events = transport.sent.flat().map((e) => [e.event, e.properties['business_id']]);
+    expect(events).toEqual([
+      ['before_identity', undefined],
+      ['logged_out', undefined],
+      ['in_business', 'biz_1'],
+    ]);
+  });
 });
 
 describe('AsyncTransport', () => {

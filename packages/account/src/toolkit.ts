@@ -49,6 +49,9 @@ import { OAuthManager, type LoginOptions, type OAuthManagerOptions } from './oau
 import { FileTokenStorage, type TokenStorage } from './storage';
 import type { KimiTokenIdentity, OAuthFlowConfig } from './types';
 
+const IDENTITY_REQUEST_TIMEOUT_MS = 5_000;
+const IDENTITY_RETRY_COOLDOWN_MS = 5 * 60_000;
+
 export interface BearerTokenProvider {
   getAccessToken(options?: { readonly force?: boolean | undefined }): Promise<string>;
   readonly isNonRecoverableErrorCode?: (code: string) => boolean;
@@ -140,6 +143,14 @@ export class KimiOAuthToolkit<TConfig = unknown> {
   >;
   private readonly managers = new Map<string, OAuthManager>();
   private readonly mutationQueues = new Map<string, Promise<unknown>>();
+  private readonly identityAttempts = new Map<
+    string,
+    {
+      readonly accessToken: string;
+      readonly startedAt: number;
+      readonly result: Promise<KimiTokenIdentity | null>;
+    }
+  >();
   private _identityHeaders: Record<string, string> | undefined;
 
   constructor(options: KimiOAuthToolkitOptions<TConfig>) {
@@ -321,20 +332,40 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     providerName?: string,
     options: KimiOAuthWorkspaceOptions = {},
   ): Promise<KimiTokenIdentity | null> {
-    return this.withManagerMutation(providerName, options, async (manager) => {
-      const accessToken = await manager.getCachedAccessToken();
-      if (accessToken === undefined) return null;
-      const cached = await manager.getCachedIdentity();
-      if (cached?.businessId !== undefined) return cached;
-      const result = await fetchManagedWorkspaces(
-        managedWorkspacesUrl(options.baseUrl),
-        accessToken,
-        { ...this.managedRequestInit(), timeoutMs: 5_000 },
-      );
-      if (result.kind === 'error') return cached;
-      const current = result.workspaces.find((entry) => entry.current);
-      const businessId = current?.kind === 'business' ? current.businessId : '';
-      return (await manager.updateIdentity(accessToken, { businessId })) ?? { businessId };
+    const { name, manager, oauthKey, oauthHost } = this.resolveManager(providerName, options);
+    const accessToken = await manager.getCachedAccessToken();
+    if (accessToken === undefined) return null;
+    const cached = await manager.getCachedIdentity();
+    if (cached?.businessId !== undefined) return cached;
+    const key = this.mutationKeyFor(name, oauthKey, oauthHost);
+    const previous = this.identityAttempts.get(key);
+    if (
+      previous?.accessToken === accessToken &&
+      Date.now() - previous.startedAt < IDENTITY_RETRY_COOLDOWN_MS
+    ) {
+      return previous.result;
+    }
+    const result = this.resolveIdentity(manager, accessToken, options.baseUrl).catch(
+      () => cached,
+    );
+    this.identityAttempts.set(key, { accessToken, startedAt: Date.now(), result });
+    return result;
+  }
+
+  private async resolveIdentity(
+    manager: OAuthManager,
+    accessToken: string,
+    baseUrl: string | undefined,
+  ): Promise<KimiTokenIdentity | null> {
+    const result = await fetchManagedWorkspaces(managedWorkspacesUrl(baseUrl), accessToken, {
+      ...this.managedRequestInit(),
+      timeoutMs: IDENTITY_REQUEST_TIMEOUT_MS,
+    });
+    const current =
+      result.kind === 'ok' ? result.workspaces.find((entry) => entry.current) : undefined;
+    if (current === undefined) return manager.getCachedIdentity();
+    return manager.updateIdentity(accessToken, {
+      businessId: current.kind === 'business' ? current.businessId : '',
     });
   }
 

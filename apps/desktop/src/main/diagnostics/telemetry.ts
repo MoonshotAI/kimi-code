@@ -5,6 +5,7 @@ import { nativeTheme } from 'electron';
 import {
   createCloudAppender,
   IConfigService,
+  IOAuthService,
   IOAuthToolkit,
   ITelemetryService,
   type Scope,
@@ -109,12 +110,13 @@ export async function wireDesktopTelemetry(
     const telemetry = core.accessor.get(ITelemetryService);
     const startedAt = Date.now();
     const auth = core.accessor.get(IOAuthToolkit);
+    const oauth = core.accessor.get(IOAuthService);
     const appender = createCloudAppender(core.accessor, {
       deviceId: identity.deviceId,
       appName: DESKTOP_PRODUCT_NAME,
       uiMode: DESKTOP_UI_MODE,
       getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
-      getIdentity: () => auth.getCachedIdentity?.() ?? Promise.resolve(null),
+      getIdentity: () => oauth.getTelemetryIdentity(),
     });
     telemetry.addAppender(appender);
     void appender.refreshIdentity();
