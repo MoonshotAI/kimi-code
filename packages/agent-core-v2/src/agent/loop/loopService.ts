@@ -12,7 +12,7 @@ import {
 } from '#/agent/prompt/promptEvents';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { AgentLoopRequestObserver } from './requestObservation';
+import { AgentLoopRequestObserver, recordLlmContextMutation } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
 import { createStructureRecovery, createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
@@ -666,6 +666,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const ack = this.loop.setContext([...messages], reason);
     if (ack?.type !== 'context.settled') return false;
     onAccepted?.();
+    if (reason === 'clear' || reason === 'context.clear') {
+      recordLlmContextMutation(this.states, { kind: 'clear' });
+    } else if (reason === 'fork') {
+      recordLlmContextMutation(this.states, { kind: 'fork' });
+    }
     void this.dispatcher.dispatch(new ContextSpliced({
       agentId: this.scopeContext.agentId,
       start: 0,
