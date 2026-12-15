@@ -72,6 +72,8 @@ const Visibility = Type.Object({ requestId: BrowserRequestIdSchema });
 const Activate = Type.Object({ ...Visibility.properties, itemId: Id, modelAction: Type.Optional(ModelSelectMenuAction) }, { additionalProperties: false });
 const DialogKind = Type.Object({ kind: Type.Literal('dialog') });
 const Dismiss = Type.Object({ ...Visibility.properties, reason: Type.Enum(['dismiss', 'escape']) }, { additionalProperties: false });
+const HostConfirm = Type.Object({ ...Visibility.properties, open: Type.Boolean() }, { additionalProperties: false });
+const HostConfirmResult = Type.Object({ ...Visibility.properties, confirmed: Type.Boolean() }, { additionalProperties: false });
 
 export type BrowserOverlayPlacement = Static<typeof Placement>;
 export type BrowserOverlayInitialFocus = Static<typeof InitialFocus>;
@@ -85,6 +87,8 @@ export type BrowserOverlayRendered = Static<typeof Rendered>;
 export type BrowserOverlayVisibilityRequest = Static<typeof Visibility>;
 export type BrowserOverlayActivateRequest = Static<typeof Activate>;
 export type BrowserOverlayDismissRequest = Static<typeof Dismiss>;
+export type BrowserOverlayHostConfirm = Static<typeof HostConfirm>;
+export type BrowserOverlayHostConfirmResult = Static<typeof HostConfirmResult>;
 
 const MenuConfig = Type.Object({
   ...MenuFields, kind: Type.Literal('menu'), requestId: BrowserRequestIdSchema,
@@ -122,6 +126,22 @@ export type BrowserOverlayClosed = Static<typeof Closed>;
 export type BrowserOverlayDialogAction = Static<typeof DialogAction>;
 export type BrowserOverlayFormAction = Static<typeof FormAction>;
 export type BrowserOverlayDialogClosed = Static<typeof DialogClosed>;
+
+export interface BrowserOverlayRendererBridge {
+  ready: () => void;
+  rendered: (payload: BrowserOverlayRendered) => void;
+  hidden: (payload: BrowserOverlayVisibilityRequest) => void;
+  activate: (payload: BrowserOverlayActivateRequest) => void;
+  submitForm: (payload: BrowserOverlayFormAction) => void;
+  dismiss: (payload: BrowserOverlayDismissRequest) => void;
+  focus?: () => void;
+  requestHostConfirm?: (payload: BrowserOverlayVisibilityRequest) => void;
+  onConfig: (cb: (config: BrowserOverlayConfig) => void) => () => void;
+  onShown: (cb: (payload: BrowserOverlayShown) => void) => () => void;
+  onHide: (cb: (payload: BrowserOverlayVisibilityRequest) => void) => () => void;
+  onDismissRequest?: (cb: (payload: BrowserOverlayDismissRequest) => void) => () => void;
+  onHostConfirmResult?: (cb: (payload: BrowserOverlayHostConfirmResult) => void) => () => void;
+}
 
 export function isBrowserOverlayConfig(value: unknown): value is BrowserOverlayConfig {
   if (browserValidators.MenuConfig.Check(value)) {
@@ -296,6 +316,18 @@ export function asBrowserOverlayDismissRequest(value: unknown): BrowserOverlayDi
   return browserValidators.Dismiss.Parse(value);
 }
 
+export function isBrowserOverlayDismissRequest(value: unknown): value is BrowserOverlayDismissRequest {
+  return asBrowserOverlayDismissRequest(value) !== null;
+}
+
+export function isBrowserOverlayHostConfirm(value: unknown): value is BrowserOverlayHostConfirm {
+  return browserValidators.HostConfirm.Check(value);
+}
+
+export function asBrowserOverlayHostConfirmResult(value: unknown): BrowserOverlayHostConfirmResult | null {
+  return browserValidators.HostConfirmResult.Parse(value);
+}
+
 export const browserValidators = {
   MenuConfig: defineBrowserValidator(MenuConfig),
   Shown: defineBrowserValidator(Shown),
@@ -312,6 +344,8 @@ export const browserValidators = {
   DialogKind: defineBrowserValidator(DialogKind),
   Activate: defineBrowserValidator(Activate),
   Dismiss: defineBrowserValidator(Dismiss),
+  HostConfirm: defineBrowserValidator(HostConfirm),
+  HostConfirmResult: defineBrowserValidator(HostConfirmResult),
   menuItem0: defineBrowserValidator(MenuItem.anyOf[0]),
   menuItem1: defineBrowserValidator(MenuItem.anyOf[1]),
   menuItem2: defineBrowserValidator(MenuItem.anyOf[2]),

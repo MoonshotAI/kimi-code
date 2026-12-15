@@ -85,6 +85,10 @@ import {
   closeBrowserOverlayDialog,
   closeBrowserOverlayMenu,
   destroyBrowserOverlay,
+  focusBrowserOverlay,
+  requestBrowserOverlayDialogDismiss,
+  requestBrowserOverlayHostConfirm,
+  resolveBrowserOverlayHostConfirm,
   isBrowserOverlaySender,
   markBrowserOverlayHidden,
   markBrowserOverlayReady,
@@ -923,6 +927,165 @@ describe('browser overlay lifecycle', () => {
     expect(setBounds).not.toHaveBeenCalled();
   });
 
+  it('keeps annotation dialogs open on window blur while still closing menus and other popovers', () => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    openBrowserOverlayDialog({
+      dialogId: 'annotation-blur',
+      title: 'Annotation',
+      confirmLabel: 'Add',
+      cancelLabel: 'Cancel',
+      closeLabel: 'Close',
+      anchor: { x: 600, y: 100, width: 80, height: 30 },
+      input: { label: 'Comment', value: '' },
+      annotation: { capture: { id: 'capture-blur' } } as never,
+    });
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 416, height: 300 });
+    host.webContents.send.mockClear();
+    view.webContents.send.mockClear();
+
+    host.emit('blur');
+    expect(view.visible).toBe(true);
+    expect(host.webContents.send).not.toHaveBeenCalled();
+    expect(view.webContents.send).not.toHaveBeenCalledWith(IPC.browserOverlayHide, expect.anything());
+
+    openBrowserOverlayMenu(request);
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 2, width: 220, height: 160 });
+    host.emit('blur');
+    expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayClosed, { menuId: request.menuId, reason: 'window-blur' });
+
+    openBrowserOverlayDialog({
+      dialogId: 'tab-rename',
+      title: 'Rename',
+      confirmLabel: 'Save',
+      cancelLabel: 'Cancel',
+      closeLabel: 'Close',
+      anchor: { x: 100, y: 40, width: 120, height: 28 },
+      input: { label: 'Name', value: 'Tab', singleLine: true },
+    });
+    host.emit('blur');
+    expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayDialogClosed, { dialogId: 'tab-rename', reason: 'window-blur' });
+  });
+
+  it('forwards host dismiss requests to the annotation overlay and focuses it on request', () => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    openBrowserOverlayDialog({
+      dialogId: 'annotation-dismiss',
+      title: 'Annotation',
+      confirmLabel: 'Add',
+      cancelLabel: 'Cancel',
+      closeLabel: 'Close',
+      anchor: { x: 600, y: 100, width: 80, height: 30 },
+      input: { label: 'Comment', value: '' },
+      annotation: { capture: { id: 'capture-dismiss' } } as never,
+    });
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 416, height: 300 });
+    view.webContents.send.mockClear();
+    view.webContents.focus.mockClear();
+
+    requestBrowserOverlayDialogDismiss('other-dialog');
+    expect(view.webContents.send).not.toHaveBeenCalled();
+    requestBrowserOverlayDialogDismiss('annotation-dismiss');
+    expect(view.webContents.send).toHaveBeenCalledExactlyOnceWith(IPC.browserOverlayDismissRequest, { requestId: 1, reason: 'dismiss' });
+    expect(host.webContents.send).not.toHaveBeenCalledWith(IPC.browserOverlayDialogClosed, expect.anything());
+
+    focusBrowserOverlay(view.webContents as never);
+    expect(view.webContents.focus).toHaveBeenCalledOnce();
+    host.focused = false;
+    focusBrowserOverlay(view.webContents as never);
+    expect(view.webContents.focus).toHaveBeenCalledOnce();
+  });
+
+  it('shows the annotation discard confirmation above the overlay without destroying it and restores focus on cancel', () => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    openBrowserOverlayDialog({
+      dialogId: 'annotation-host-confirm',
+      title: 'Annotation',
+      confirmLabel: 'Add',
+      cancelLabel: 'Cancel',
+      closeLabel: 'Close',
+      anchor: { x: 600, y: 100, width: 80, height: 30 },
+      input: { label: 'Comment', value: '' },
+      annotation: { capture: { id: 'capture-host-confirm' } } as never,
+    });
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 416, height: 300 });
+    expect(view.visible).toBe(true);
+    host.webContents.send.mockClear();
+    view.webContents.send.mockClear();
+    view.webContents.focus.mockClear();
+
+    requestBrowserOverlayHostConfirm(view.webContents as never, { requestId: 2 });
+    expect(host.webContents.send).not.toHaveBeenCalled();
+    requestBrowserOverlayHostConfirm(view.webContents as never, { requestId: 1 });
+    expect(view.visible).toBe(false);
+    expect(view.webContents.destroyed).toBe(false);
+    expect(host.contentView.children).toContain(view);
+    expect(host.webContents.focus).toHaveBeenCalledOnce();
+    expect(host.webContents.send).toHaveBeenCalledExactlyOnceWith(IPC.browserOverlayHostConfirm, { requestId: 1, open: true });
+    expect(host.webContents.send).not.toHaveBeenCalledWith(IPC.browserOverlayDialogClosed, expect.anything());
+
+    host.emit('resize');
+    expect(view.visible).toBe(false);
+    requestBrowserOverlayDialogDismiss('annotation-host-confirm');
+    expect(view.webContents.send).not.toHaveBeenCalledWith(IPC.browserOverlayDismissRequest, expect.anything());
+    requestBrowserOverlayHostConfirm(view.webContents as never, { requestId: 1 });
+    expect(host.webContents.send).toHaveBeenCalledTimes(1);
+
+    host.webContents.focus.mockClear();
+    view.webContents.send.mockClear();
+    resolveBrowserOverlayHostConfirm({ requestId: 1, confirmed: false });
+    expect(host.webContents.send).toHaveBeenLastCalledWith(IPC.browserOverlayHostConfirm, { requestId: 1, open: false });
+    expect(view.visible).toBe(true);
+    expect(view.webContents.focus).toHaveBeenCalledOnce();
+    expect(view.webContents.send).toHaveBeenCalledExactlyOnceWith(IPC.browserOverlayHostConfirmResult, { requestId: 1, confirmed: false });
+    expect(host.webContents.send).not.toHaveBeenCalledWith(IPC.browserOverlayDialogClosed, expect.anything());
+
+    requestBrowserOverlayHostConfirm(view.webContents as never, { requestId: 1 });
+    expect(view.visible).toBe(false);
+    view.webContents.focus.mockClear();
+    resolveBrowserOverlayHostConfirm({ requestId: 1, confirmed: true });
+    expect(view.visible).toBe(true);
+    expect(view.webContents.focus).not.toHaveBeenCalled();
+    expect(view.webContents.send).toHaveBeenLastCalledWith(IPC.browserOverlayHostConfirmResult, { requestId: 1, confirmed: true });
+    dismissBrowserOverlay(view.webContents as never, { requestId: 1, reason: 'dismiss' });
+    expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayDialogClosed, { dialogId: 'annotation-host-confirm', reason: 'dismiss' });
+  });
+
+  it('closes the host confirmation immediately when the annotation closes externally', () => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    openBrowserOverlayDialog({
+      dialogId: 'annotation-external-close',
+      title: 'Annotation',
+      confirmLabel: 'Add',
+      cancelLabel: 'Cancel',
+      closeLabel: 'Close',
+      anchor: { x: 600, y: 100, width: 80, height: 30 },
+      input: { label: 'Comment', value: '' },
+      annotation: { capture: { id: 'capture-external-close' } } as never,
+    });
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 416, height: 300 });
+    requestBrowserOverlayHostConfirm(view.webContents as never, { requestId: 1 });
+    expect(view.visible).toBe(false);
+
+    closeBrowserOverlayDialog('annotation-external-close', 'programmatic');
+    expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayHostConfirm, { requestId: 1, open: false });
+    expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayDialogClosed, { dialogId: 'annotation-external-close', reason: 'programmatic' });
+    expect(view.visible).toBe(false);
+    expect(view.webContents.send).not.toHaveBeenCalledWith(IPC.browserOverlayHide, expect.anything());
+  });
+
+
   it('anchors pill-opened annotation popovers to the main window and flips above the pill', () => {
     const host = createHost(1200, 800);
     attachBrowserOverlayWindow(host as never);
@@ -1057,7 +1220,7 @@ describe('browser overlay lifecycle', () => {
     expect(view.bounds).toMatchObject({ x: 88, width: 1024 });
   });
 
-  it('keeps an anchored form within its own view and dismisses it on a page click', () => {
+  it('keeps an anchored form within its own view and asks the overlay to dismiss on a page click', () => {
     const host = createHost();
     attachBrowserOverlayWindow(host as never);
     const view = mocks.FakeWebContentsView.instances[0]!;
@@ -1070,6 +1233,9 @@ describe('browser overlay lifecycle', () => {
     expect(view.bounds.height).toBeLessThan(500);
     observeBrowserOverlayOutsidePointer(host.webContents as never);
     host.webContents.emit('before-mouse-event', {}, { type: 'mouseDown' });
+    expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayDismissRequest, { requestId: 1, reason: 'dismiss' });
+    expect(host.webContents.send).not.toHaveBeenCalledWith(IPC.browserOverlayDialogClosed, expect.anything());
+    dismissBrowserOverlay(view.webContents as never, { requestId: 1, reason: 'dismiss' });
     expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayDialogClosed, { dialogId: 'annotation-popover', reason: 'dismiss' });
   });
 

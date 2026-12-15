@@ -81,7 +81,10 @@ const WHITELIST = [
   'browserOpenLocalFile',
   'browserLocalPagesAllowed',
   'browserOverlayCloseDialog',
+  'browserOverlayDismissDialog',
   'browserOverlayOpenDialog',
+  'browserOverlayResolveHostConfirm',
+  'onBrowserOverlayHostConfirm',
   'browserReload',
   'browserPrint',
   'browserSetBounds',
@@ -889,12 +892,24 @@ describe('kimiDesktop preload bridge', () => {
     exposed.browserOverlayCloseDialog('global-confirm');
     expect(send).toHaveBeenCalledWith('kimi:browser-overlay-dialog-close', 'global-confirm');
     exposed.browserOverlayCloseDialog('bad id');
-    expect(send).toHaveBeenCalledTimes(2);
+    exposed.browserOverlayDismissDialog('global-confirm');
+    expect(send).toHaveBeenCalledWith('kimi:browser-overlay-dialog-dismiss', 'global-confirm');
+    exposed.browserOverlayDismissDialog('bad id');
+    exposed.browserOverlayResolveHostConfirm({ requestId: 1, confirmed: false });
+    expect(send).toHaveBeenCalledWith('kimi:browser-overlay-host-confirm-result', { requestId: 1, confirmed: false });
+    exposed.browserOverlayResolveHostConfirm({ requestId: 0, confirmed: false });
+    exposed.browserOverlayResolveHostConfirm({ requestId: 1, confirmed: 'yes' });
+    expect(send).toHaveBeenCalledTimes(4);
 
     const action = vi.fn();
     const closed = vi.fn();
+    const hostConfirm = vi.fn();
     exposed.onBrowserOverlayDialogAction(action);
     exposed.onBrowserOverlayDialogClosed(closed);
+    exposed.onBrowserOverlayHostConfirm(hostConfirm);
+    listeners.get('kimi:browser-overlay-host-confirm')?.({}, { requestId: 1, open: true });
+    listeners.get('kimi:browser-overlay-host-confirm')?.({}, { requestId: 1, open: 'yes' });
+    expect(hostConfirm).toHaveBeenCalledExactlyOnceWith({ requestId: 1, open: true });
     listeners.get('kimi:browser-overlay-dialog-action')?.({}, {
       dialogId: 'global-confirm',
       action: 'confirm',
