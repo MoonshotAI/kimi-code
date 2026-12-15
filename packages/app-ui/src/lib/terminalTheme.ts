@@ -76,7 +76,7 @@ export const TERMINAL_THEME_FALLBACKS: Readonly<{ light: Readonly<TerminalTheme>
     black: '#24292f',
     red: '#c0392b',
     green: '#0e7a38',
-    yellow: '#a9610a',
+    yellow: '#96590a',
     blue: '#0969da',
     magenta: '#8250df',
     cyan: '#1b7c83',

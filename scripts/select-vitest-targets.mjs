@@ -24,6 +24,7 @@ export const RUN_ALL = [
 
 export const NO_VITEST = [
   /^\.agents\//,
+  /^contributing\/skills\/.*\.md$/,
   /^\.changeset\//,
   /^\.github\//,
   /^\.husky\//,

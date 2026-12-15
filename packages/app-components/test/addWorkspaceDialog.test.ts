@@ -103,7 +103,7 @@ describe('AddWorkspaceDialog multi-select mode', () => {
     expect(document.querySelectorAll('.pathbar input')).toHaveLength(1);
     expect(document.querySelector('.filter-input')).toBeNull();
     expect(document.querySelectorAll('.actions .ui-button')).toHaveLength(2);
-    expect(document.querySelector('.actions .ui-button--secondary')).toBeNull();
+    expect([...document.querySelectorAll('.actions .ui-button--secondary')].every((el) => el.textContent?.trim() === 'Cancel')).toBe(true);
     expect(primaryAction().disabled).toBe(false);
     expect(primaryAction().textContent).toBe('Add current folder');
     const input = document.querySelector<HTMLInputElement>('.pathbar input')!;
@@ -236,7 +236,7 @@ describe('AddWorkspaceDialog multi-select mode', () => {
     await settled();
 
     expect(document.querySelector('.fl-empty')).not.toBeNull();
-    expect(document.querySelector('.actions .ui-button--secondary')).toBeNull();
+    expect([...document.querySelectorAll('.actions .ui-button--secondary')].every((el) => el.textContent?.trim() === 'Cancel')).toBe(true);
     expect(primaryAction().disabled).toBe(false);
     expect(primaryAction().textContent).toBe('Add current folder');
 
@@ -547,6 +547,42 @@ describe('AddWorkspaceDialog new folder creation', () => {
       reopenedInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       await settled();
       expect(mkdirFs).toHaveBeenCalledWith('/home/enter-folder');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps path-input IME composition active when a browse response resets the new-folder panel', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveAlpha!: (result: FsBrowseResult) => void;
+      const browseFs = vi.fn((path: string | undefined) => {
+        if (path === '/home/alpha') {
+          return new Promise<FsBrowseResult>((resolve) => {
+            resolveAlpha = resolve;
+          });
+        }
+        return browse(path);
+      });
+      const { close } = mountDialog({ multiple: true, browseFs });
+      await settled();
+
+      const input = document.querySelector<HTMLInputElement>('.pathbar input')!;
+      input.focus();
+      input.value = '/home/alpha/';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      vi.advanceTimersByTime(160);
+      await settled();
+      expect(browseFs).toHaveBeenCalledWith('/home/alpha', expect.any(AbortSignal));
+
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      resolveAlpha({ path: '/home/alpha', parent: '/home', entries: [] });
+      await settled();
+
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await settled();
+      expect(close).not.toHaveBeenCalled();
+      expect(input.value).toBe('/home/alpha/');
     } finally {
       vi.useRealTimers();
     }

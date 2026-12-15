@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
+import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2';
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, call, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import {
@@ -357,6 +358,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       pendingPromptAborts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
+      imageLimits: { maxEdgePx: () => MAX_IMAGE_EDGE_PX },
       klient: { global: { kosong: { listModels: async () => [] } } },
       agent: {
         prompt: () =>

@@ -65,7 +65,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
   async function boot(
     clientCapabilities: Record<string, unknown> = {},
     imageInput = false,
-    defaults?: Pick<KimiConfig, 'defaultPlanMode' | 'defaultPermissionMode'>,
+    defaults?: Pick<KimiConfig, 'defaultPlanMode' | 'defaultPermissionMode' | 'extra'>,
   ): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-e2e-turn-'));
     model = createFakeModel();
@@ -454,6 +454,28 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     expect(result.stopReason).toBe('cancelled');
     expect(model!.requests().length).toBe(0);
+  }, 30_000);
+
+  it('compresses prompt images to the configured [image] max_edge_px before the model sees them', async () => {
+    const c = await boot({}, true, { extra: { image: { max_edge_px: 1200 } } });
+    model!.script(say('seen'));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const result = (await c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'image', data: solidPngBase64(3600, 1800), mimeType: 'image/png' }],
+    })) as { stopReason: string };
+
+    expect(result.stopReason).toBe('end_turn');
+    const sent = model!
+      .requests()
+      .map((request) => /data:image\/png;base64,([A-Za-z0-9+/=]+)/.exec(request.rawBody)?.[1])
+      .find((data) => data !== undefined);
+    const png = Buffer.from(sent ?? '', 'base64');
+    expect({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) }).toEqual({ width: 1200, height: 600 });
   }, 30_000);
 
   it('streams tool-call args deltas: lazy pending CREATE → cumulative update → started upgrade → completed', async () => {

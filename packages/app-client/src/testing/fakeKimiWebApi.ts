@@ -167,6 +167,7 @@ function emptyDaemon(): KimiWebApi {
     getCatalogProvider: () => notScripted('getCatalogProvider'),
     importCatalogProvider: () => notScripted('importCatalogProvider'),
     importCustomRegistry: () => notScripted('importCustomRegistry'),
+    fetchProviderModels: () => notScripted('fetchProviderModels'),
     uploadFile: () => notScripted('uploadFile'),
     getFileUrl: () => notScripted('getFileUrl'),
     getFileBlob: () => notScripted('getFileBlob'),

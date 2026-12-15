@@ -63,8 +63,8 @@ import {
   approvalExpiresAt,
   interactionAgentId,
   interactionOutcome,
-} from '../../../protocol/interaction-wire';
-import { toWireQuestion } from '../../../protocol/question-wire';
+} from '../../../services/conversation/interactionWire';
+import { toWireQuestion } from '../../../services/conversation/questionWire';
 import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
 import { toConfigResponse } from '../../../routes/config';

@@ -88,4 +88,13 @@ describe('installer channel isolation', () => {
     expect(canaryInclude).toContain('Software\\Classes\\kimi-code-canary');
     expect(canaryInclude).not.toContain('Software\\Classes\\kimi-code"');
   });
+
+  it('lets uninstall continue when lid-close power settings cannot be restored automatically', () => {
+    const script = readFileSync(join(desktopRoot, 'build/installer.nsh'), 'utf8');
+    const uninstallMacro = /!macro customUnInstall([\s\S]*?)!macroend/.exec(script)?.[1] ?? '';
+    expect(uninstallMacro).toContain('--restore-lid-sleep-on-uninstall');
+    expect(uninstallMacro).toContain('MB_YESNO|MB_ICONEXCLAMATION');
+    expect(uninstallMacro).toContain('/SD IDYES');
+    expect(uninstallMacro).not.toContain('MB_OK|MB_ICONSTOP');
+  });
 });

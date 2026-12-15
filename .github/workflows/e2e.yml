@@ -17,8 +17,8 @@ name: E2E
 # and desktop builds need them too. Those builds run in the Beijing day and
 # evening, well before 04:07, so the nightly run starts up to five macOS jobs
 # at once, while any other run starts at most three and leaves two for them.
-# Desktop and Web each take two macOS jobs, so no macOS job comes near its
-# time limit.
+# The macOS Desktop suite exceeded the 60-minute PR limit in two shards.
+# Run it in three shards and keep Web in two.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -75,7 +75,7 @@ name: E2E
 # other unit tests.
 # The code-coverage jobs run every night and on manual runs with the notify
 # input, on Linux only. They run the TUI, ACP and Web scenarios from source,
-# Web in four parts, with every product process the scenarios start writing
+# TUI in two parts and Web in four, with every product process writing
 # V8 coverage, and each keyboard, terminal and editor variant on a tenth of
 # the scenarios: the code only a variant runs is the same in every scenario.
 # A product process writes about 30 MB of raw coverage, so each job runs its
@@ -111,7 +111,11 @@ on:
   workflow_dispatch:
     inputs:
       notify:
-        description: Post to Feishu if any job does not pass, as the nightly run does
+        description: Run the nightly checks and post failures to Feishu (select macos separately)
+        type: boolean
+        default: false
+      notify_dry_run:
+        description: With notify enabled, print the failure card in the job log without sending it to Feishu
         type: boolean
         default: false
       notify_run_id:
@@ -227,6 +231,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: List every E2E case, where it runs and what it guards
         continue-on-error: true
+        env:
+          E2E_RUN_MACOS: ${{ needs.gate.outputs.macos }}
         run: node scripts/e2e-catalog.mjs --out "${{ runner.temp }}/e2e-catalog/catalog.json"
       - uses: actions/upload-artifact@v7
         with:
@@ -265,6 +271,7 @@ jobs:
           - { artifact: tui, projects: '--project=tui' }
           - { artifact: tui-kitty, projects: '--project=tui-kitty', variant: kitty }
           - { artifact: tui-regular, projects: '--project=tui-regular', variant: regular }
+          - { artifact: tui-dom, projects: '--project=tui-dom', variant: dom }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -582,10 +589,10 @@ jobs:
           - { surface: desktop, shard: 2, shards: 4 }
           - { surface: desktop, shard: 3, shards: 4 }
           - { surface: desktop, shard: 4, shards: 4 }
-          - { surface: web, shard: 1, shards: 4 }
-          - { surface: web, shard: 2, shards: 4 }
-          - { surface: web, shard: 3, shards: 4 }
-          - { surface: web, shard: 4, shards: 4 }
+          - { surface: web, shard: 1, shards: 4, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 2, shards: 4, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 3, shards: 4, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 4, shards: 4, extraProjects: '--project=web-insecure' }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -645,7 +652,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
@@ -708,10 +715,11 @@ jobs:
       max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
       matrix:
         include:
-          - { surface: desktop, shard: 1, shards: 2 }
-          - { surface: desktop, shard: 2, shards: 2 }
-          - { surface: web, shard: 1, shards: 2 }
-          - { surface: web, shard: 2, shards: 2 }
+          - { surface: desktop, shard: 1, shards: 3 }
+          - { surface: desktop, shard: 2, shards: 3 }
+          - { surface: desktop, shard: 3, shards: 3 }
+          - { surface: web, shard: 1, shards: 2, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 2, shards: 2, extraProjects: '--project=web-insecure' }
           - { surface: tui, shard: 1, shards: 1 }
           - { surface: acp, shard: 1, shards: 1 }
     steps:
@@ -742,7 +750,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run the scenarios and driver self-tests on macOS
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
@@ -920,7 +928,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: TUI, id: tui, projects: '--project=tui', first: 1, last: 16, of: 16, variants: 'tui-kitty tui-regular' }
+          - { name: TUI 1/2, id: tui-1, projects: '--project=tui', first: 1, last: 8, of: 16, variants: 'tui-kitty' }
+          - { name: TUI 2/2, id: tui-2, projects: '--project=tui', first: 9, last: 16, of: 16, variants: 'tui-regular' }
           - { name: ACP, id: acp, projects: '--project=acp', first: 1, last: 16, of: 16, variants: 'acp-bare' }
           - { name: Web 1/4, id: web-1, projects: '--project=web --project=web-insecure', first: 1, last: 4, of: 16, browser: true }
           - { name: Web 2/4, id: web-2, projects: '--project=web --project=web-insecure', first: 5, last: 8, of: 16, browser: true }
@@ -1000,7 +1009,7 @@ jobs:
       - name: Sort each product file by whether E2E and the unit tests called a function in it
         run: >-
           node scripts/e2e-code-coverage.mjs report
-          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui,acp,web-1,web-2,web-3,web-4
+          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui-1,tui-2,acp,web-1,web-2,web-3,web-4
           --unit-summary "$RUNNER_TEMP/unit-coverage/coverage-summary.json"
           --metrics-out "$RUNNER_TEMP/nightly-metrics/metrics.json"
           --list-out "$RUNNER_TEMP/e2e-code-coverage-report/classes.tsv"
@@ -1203,9 +1212,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-          FEISHU_E2E_WEBHOOK: ${{ secrets.FEISHU_E2E_WEBHOOK }}
-          FEISHU_E2E_SECRET: ${{ secrets.FEISHU_E2E_SECRET }}
-          FEISHU_E2E_TRIAGE_USER: ${{ secrets.FEISHU_E2E_TRIAGE_USER }}
+          FEISHU_E2E_WEBHOOK: ${{ !inputs.notify_dry_run && secrets.FEISHU_E2E_WEBHOOK || '' }}
+          FEISHU_E2E_SECRET: ${{ !inputs.notify_dry_run && secrets.FEISHU_E2E_SECRET || '' }}
+          FEISHU_E2E_TRIAGE_USER: ${{ !inputs.notify_dry_run && secrets.FEISHU_E2E_TRIAGE_USER || '' }}
+          NOTIFY_DRY_RUN: ${{ inputs.notify_dry_run }}
           NOTIFY_RUN_ID: ${{ inputs.notify_run_id }}
           RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
           METRICS_DOWNLOAD: ${{ steps.metrics.outcome }}
@@ -1215,6 +1225,7 @@ jobs:
           if [[ "$RESULTS_DOWNLOAD" != success ]]; then args+=(--results-download-failed); fi
           if [[ "$METRICS_DOWNLOAD" != success ]]; then args+=(--metrics-download-failed); fi
           if [[ -n "$NOTIFY_RUN_ID" ]]; then args+=(--run-id "$NOTIFY_RUN_ID" --rehearsal); fi
+          if [[ "$NOTIFY_DRY_RUN" == true ]]; then args+=(--dry-run); fi
           node scripts/e2e-nightly-notify.mjs "${args[@]}"
       - name: Keep tonight's record for the next nights to compare against
         if: ${{ !cancelled() && github.event_name == 'schedule' }}

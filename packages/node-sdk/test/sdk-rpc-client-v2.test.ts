@@ -8,7 +8,7 @@ import {
   FileTokenStorage,
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { createGitRepository, createGitWorktree, fakeMcpServer, normalize, removeDirectory, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { createKimiServices, createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
@@ -2903,6 +2903,21 @@ key = "${titleOAuthRef.key}"
         defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('exposes the engine [image] limits on the harness for client-side compression', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-image-limits-'));
+    tempDirs.push(homeDir);
+    await writeFile(join(homeDir, 'config.toml'), '[image]\nmax_edge_px = 1200\nread_byte_budget = 65536\n', 'utf-8');
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await harness.getConfig();
+
+      expect(harness.imageLimits?.maxEdgePx()).toBe(1200);
+      expect(harness.imageLimits?.readByteBudget()).toBe(65536);
     } finally {
       await harness.close();
     }

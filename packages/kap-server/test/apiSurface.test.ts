@@ -11,21 +11,7 @@ import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 1, digest: '05ace539d5a9aebba1f20c1a24198112753a1f0f92aa4655783a6931ea50ac3f' };
-
-const DEBUG_ROUTES = [
-  'GET /api/v1/debug/channels',
-  'GET /api/v1/debug/session/{session_id}/agent/{agent_id}/environment-binding',
-  'GET /api/v1/debug/session/{session_id}/agent/{agent_id}/{service}/{method}',
-  'GET /api/v1/debug/session/{session_id}/association',
-  'GET /api/v1/debug/session/{session_id}/{service}/{method}',
-  'GET /api/v1/debug/workspace/{workspace_id}/snapshot',
-  'GET /api/v1/debug/workspaces',
-  'GET /api/v1/debug/{service}/{method}',
-  'POST /api/v1/debug/session/{session_id}/agent/{agent_id}/{service}/{method}',
-  'POST /api/v1/debug/session/{session_id}/{service}/{method}',
-  'POST /api/v1/debug/{service}/{method}',
-];
+const HOST_CONTRACT = { apiLevel: 1, digest: '90c4c35dae11459851bc452453c484724b4ca0d54d5c2f7f6c9194238719469d' };
 
 const DEBUG_PATH_PREFIX = '/api/v1/debug/';
 const HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
@@ -57,7 +43,6 @@ describe('KAP API surface', () => {
       homeDir: home,
       logLevel: 'silent',
       serverVersion: '0.0.0-fixture',
-      debugEndpoints: true,
     });
     const origin = `http://${server.host}:${server.port}`;
     const headers = authHeaders(server);
@@ -94,8 +79,8 @@ describe('KAP API surface', () => {
     ).toEqual(HOST_CONTRACT);
   });
 
-  it('lists the internal debug routes outside the reviewed contract', () => {
-    expect(routesOf(started().openapi).filter((route) => route.includes(` ${DEBUG_PATH_PREFIX}`))).toEqual(DEBUG_ROUTES);
+  it('exposes no internal debug RPC routes outside the reviewed contract', () => {
+    expect(routesOf(started().openapi).filter((route) => route.includes(` ${DEBUG_PATH_PREFIX}`))).toEqual([]);
   });
 
   it('serves no page at the root', async () => {

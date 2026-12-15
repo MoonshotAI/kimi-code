@@ -30,12 +30,10 @@ import {
   ISessionContext,
   reloadOnStale,
   resumeSessionById,
-  ITelemetryService,
   applyPromptMetadataUpdate,
   Error2,
   ErrorCodes,
   isError2,
-  sessionMediaOriginalsDir,
   type ISessionScopeHandle,
   type ClientKind,
   type Scope,
@@ -449,10 +447,10 @@ export async function runPromptSubmission(
       const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
         body.content,
         session.accessor.get(ISessionMediaStore),
+        core.accessor.get(IFileService),
       );
       resolved ??= await resolvePromptFromSession(session, body.agent_id);
 
-      const telemetry = core.accessor.get(ITelemetryService).withContext({ session_id });
       const environmentMedia = environmentMediaTargets(resolved.binding.current, resolved.environment);
       try {
         preparedMedia = await resolvePromptMediaFiles(
@@ -460,18 +458,7 @@ export async function runPromptSubmission(
           core.accessor.get(IFileService),
           core.accessor.get(IBootstrapService).cacheDir,
           {
-            telemetry,
             providerType: resolved.profile.getModelProviderType(body.model),
-            resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => {
-              try {
-                const session = await resumeSessionById(core.accessor, session_id);
-                return session === undefined
-                  ? undefined
-                  : { dir: sessionMediaOriginalsDir(session.accessor.get(ISessionContext).sessionDir) };
-              } catch {
-                return undefined;
-              }
-            }),
             resolveAttachmentsTarget: environmentMedia.resolveAttachmentsTarget ?? (async () => {
               try {
                 const session = await resumeSessionById(core.accessor, session_id);
@@ -508,6 +495,7 @@ export async function runPromptSubmission(
           throw error;
         }
       }
+      await preparedMedia.materializeToSession(session.accessor.get(ISessionMediaStore));
       const parts = contentToCoreParts(resolvedContent);
       const clientMetadata = body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
       if (body.skills !== undefined) {

@@ -1,4 +1,5 @@
 import { defineConfig, type UserConfig } from 'tsdown';
+import { esmEntryAlias } from '../../build/esm-entry-alias.mjs';
 import { browserAotPlugin } from './scripts/browser-aot-plugin.mjs';
 import { rawTextPlugin } from './scripts/raw-text-plugin.mjs';
 import { KIMI_CORE_VERSION } from './scripts/kimi-core-version.mjs';
@@ -33,6 +34,7 @@ export default defineConfig(Object.entries(entries).map(([name, entry]): UserCon
     ...(isPreviewBundle ? { dynamicImportInCjs: false } : {}),
   },
   plugins: [rawTextPlugin(), ...(name.includes('preload') ? [browserAotPlugin()] : [])],
+  alias: esmEntryAlias,
   define: {
     __KIMI_CORE_VERSION__: JSON.stringify(KIMI_CORE_VERSION),
     __KIMI_HOST_COMPAT__: JSON.stringify(HOST_COMPAT),

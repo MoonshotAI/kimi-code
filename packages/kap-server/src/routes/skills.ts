@@ -10,7 +10,7 @@ import {
   ISessionIndex,
   ISessionMediaStore,
   ISessionSkillCatalog,
-  ITelemetryService,
+
   IProjectService,
   ISkillManager,
   isError2,
@@ -18,7 +18,6 @@ import {
   isUserActivatableSkillType,
   reloadOnStale,
   resumeSessionById,
-  sessionMediaOriginalsDir,
   type ISessionScopeHandle,
   type Scope,
   type SkillEntry,
@@ -377,8 +376,8 @@ export async function runSkillActivation(
         const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
           attachments,
           resolved.handle.accessor.get(ISessionMediaStore),
+          core.accessor.get(IFileService),
         );
-        const telemetry = core.accessor.get(ITelemetryService).withContext({ session_id });
         const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
         const mainAgent = await ensureMainAgentHandle(resolved.handle);
         const environmentMedia = environmentMediaTargets(
@@ -391,13 +390,9 @@ export async function runSkillActivation(
             core.accessor.get(IFileService),
             core.accessor.get(IBootstrapService).cacheDir,
             {
-              telemetry,
               providerType: mainAgent.accessor
                 .get(IAgentLoopService)
                 .getModelProviderType(),
-              resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => ({
-                dir: sessionMediaOriginalsDir(sessionDir),
-              })),
               resolveAttachmentsTarget: environmentMedia.resolveAttachmentsTarget ?? (async () => ({
                 dir: join(sessionDir, 'attachments'),
               })),
@@ -406,6 +401,9 @@ export async function runSkillActivation(
         } finally {
           environmentMedia.dispose();
         }
+        await preparedMedia.materializeToSession(
+          resolved.handle.accessor.get(ISessionMediaStore),
+        );
         attachmentParts.push(...contentToCoreParts(preparedMedia.content));
       }
       const mainAgent = await ensureMainAgentHandle(resolved.handle);

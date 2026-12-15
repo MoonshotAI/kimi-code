@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-oauth';
+import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-account';
 import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -12,7 +12,7 @@ import type { WorktreeExitOutcome } from '#/tui/controllers/worktree-exit';
 import { resetKimiRegionCache } from '#/utils/region';
 import { quoteShellArg } from '#/utils/shell-quote';
 
-import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
+import { captureProcessWrite, ExitCalled, mockProcessExit, restoreProcessListenersAfterTest } from '../helpers/process';
 
 type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
 
@@ -127,9 +127,9 @@ vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
-  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-oauth')>(
-    '@moonshot-ai/kimi-code-oauth',
+vi.mock('@moonshot-ai/kimi-code-account', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-account')>(
+    '@moonshot-ai/kimi-code-account',
   );
   return {
     ...actual,
@@ -195,6 +195,7 @@ vi.mock('../../src/utils/process/resolve-command', () => ({
 
 describe('runShell', () => {
   beforeEach(() => {
+    restoreProcessListenersAfterTest('uncaughtException', 'unhandledRejection');
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.com');
     vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
     vi.stubEnv('KIMI_CODE_TUI_ANIMATION_FPS', '');
@@ -413,9 +414,18 @@ describe('runShell', () => {
     const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
     expect(startupInput).toMatchObject({ cliOptions: { worktree: '', worktreeBase: 'v1.2.0' } });
 
-    mocks.harnessGetExperimentalFeatures.mockClear();
     await runShell(minimalCliOptions, '1.2.3-test');
-    expect(mocks.harnessGetExperimentalFeatures).not.toHaveBeenCalled();
+    expect(mocks.kimiTuiConstructor.mock.calls[1]![2]).toHaveProperty('cliOptions', minimalCliOptions);
+  });
+
+  it('tells the TUI whether the tui_dom experimental flag is on', async () => {
+    stubTuiStartup();
+    mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'tui_dom', enabled: true }]);
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    expect(mocks.kimiTuiConstructor.mock.calls.map(([, , startupInput]) => startupInput.tuiDom)).toEqual([true, false]);
   });
 
   it('resolves relative --agent-file against the launch directory when -w is set', async () => {

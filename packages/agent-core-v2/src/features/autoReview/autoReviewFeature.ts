@@ -1,6 +1,5 @@
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import './autoReviewEvents';
 import './configSection';
@@ -18,5 +17,3 @@ export class AutoReviewFeature extends Feature {
     this.contributeAgentService(IAutoReviewService, AutoReviewService);
   }
 }
-
-registerFeature(AutoReviewFeature);

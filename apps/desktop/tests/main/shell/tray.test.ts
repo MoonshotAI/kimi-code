@@ -234,16 +234,20 @@ describe('tray telemetry', () => {
   function fakeActions(): {
     showMainWindow: ReturnType<typeof vi.fn<() => void>>;
     openSession: ReturnType<typeof vi.fn<(sessionId: string) => void>>;
+    reloadWindow: ReturnType<typeof vi.fn<() => void>>;
     exportDiagnostics: ReturnType<typeof vi.fn<(locale: 'en' | 'zh') => void>>;
     openLogsFolder: ReturnType<typeof vi.fn<() => void>>;
     quit: ReturnType<typeof vi.fn<() => void>>;
+    forceQuit: ReturnType<typeof vi.fn<() => void>>;
   } {
     return {
       showMainWindow: vi.fn<() => void>(),
       openSession: vi.fn<(sessionId: string) => void>(),
+      reloadWindow: vi.fn<() => void>(),
       exportDiagnostics: vi.fn<(locale: 'en' | 'zh') => void>(),
       openLogsFolder: vi.fn<() => void>(),
       quit: vi.fn<() => void>(),
+      forceQuit: vi.fn<() => void>(),
     };
   }
 
@@ -318,25 +322,46 @@ describe('tray telemetry', () => {
     });
   });
 
-  it('offers diagnostics export and the logs folder above Quit, in the tray locale', async () => {
-    const { createTray, setTrayLocale } = await importTray();
+  it('offers reload, diagnostics export, logs folder and force quit in the tray locale', async () => {
+    const { createTray, setTrayLocale, setTrayAttention } = await importTray();
     const actions = fakeActions();
     createTray(actions);
     setTrayLocale('zh');
+    setTrayAttention(attention({ unread: 1 }));
     const template = lastTemplate();
     const labels = template.map((item) => item.label ?? item.type);
-    expect(labels.slice(-5)).toEqual(['separator', '导出诊断信息…', '打开日志文件夹', 'separator', '退出']);
+    expect(labels.slice(-7)).toEqual([
+      '重新加载界面',
+      'separator',
+      '导出诊断信息…',
+      '打开日志文件夹',
+      'separator',
+      '退出',
+      '强制退出',
+    ]);
+    clickItem(template.find((item) => item.label === '重新加载界面'));
+    expect(actions.reloadWindow).toHaveBeenCalledOnce();
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('tray_action', {
+      action: 'reload-window',
+      pending_count: 1,
+    });
     clickItem(template.find((item) => item.label === '导出诊断信息…'));
     expect(actions.exportDiagnostics).toHaveBeenCalledWith('zh');
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('tray_action', {
       action: 'export-diagnostics',
-      pending_count: 0,
+      pending_count: 1,
     });
     clickItem(template.find((item) => item.label === '打开日志文件夹'));
     expect(actions.openLogsFolder).toHaveBeenCalledOnce();
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('tray_action', {
       action: 'open-logs-folder',
-      pending_count: 0,
+      pending_count: 1,
+    });
+    clickItem(template.find((item) => item.label === '强制退出'));
+    expect(actions.forceQuit).toHaveBeenCalledOnce();
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('tray_action', {
+      action: 'force-quit',
+      pending_count: 1,
     });
   });
 
