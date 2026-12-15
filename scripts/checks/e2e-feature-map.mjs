@@ -11,6 +11,7 @@ export const MAP_DIR = 'tests/e2e/feature-map';
 export const FEATURE_DIR = `${MAP_DIR}/features`;
 export const SCENARIO_INDEX = `${MAP_DIR}/scenarios.json`;
 export const JOURNEY_FILE = `${MAP_DIR}/journeys.json`;
+export const CAPABILITY_FILE = `${MAP_DIR}/capabilities.json`;
 export const SCENARIO_DIR = 'tests/e2e/scenarios';
 export const PLAYWRIGHT_CONFIG = 'tests/e2e/playwright.config.ts';
 export const SURFACES = ['tui', 'desktop', 'web', 'acp', 'cli', 'kap'];
@@ -35,14 +36,19 @@ const FLAG_REGISTRATION = /\bregisterFlagDefinition\(\s*([A-Za-z_$][\w$]*)\s*\)/
 const FLAG_ID_CONSTANT = /\bexport const ([A-Z][A-Z0-9_]*) = '([a-z0-9_]+)'/g;
 const FEATURE_ID = /^(?:[A-Z]\d{2,3}|\d{2,3})$/;
 const JOURNEY_ID = /^J\d+$/;
+const CAPABILITY_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const FEATURE_FIELDS = ['id', 'feature', 'surfaces', 'risk', 'sources', 'tests', 'flag', 'blocked', 'lowerLayer', 'note'];
 const SCENARIO_FIELDS = ['file', 'features'];
 const JOURNEY_FIELDS = ['id', 'name', 'risk', 'surfaces', 'projects', 'golden', 'features', 'dimensions', 'note'];
 const DIMENSION_FIELDS = ['dimension', 'scenarios', 'gap', 'notApplicable', 'lowerLayer'];
+const STAGE_FIELDS = ['id', 'name'];
+const CAPABILITY_FIELDS = ['id', 'name', 'stage', 'features'];
+const USER_SURFACES = SURFACES.filter((surface) => surface !== 'kap');
 
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
 const entry = (kind, name, where) => ({ key: `${kind}:${name}`, where });
 const kindOf = (key) => key.slice(0, key.indexOf(':'));
+const userFacing = (feature) => Array.isArray(feature?.surfaces) && feature.surfaces.some((surface) => USER_SURFACES.includes(surface));
 
 export function codeEntries(files, readText) {
   const problems = [];
@@ -146,26 +152,35 @@ function flagId(text, name, constants) {
 export function readMap(featureFiles, readText) {
   const problems = [];
   const documents = [];
-  const read = (file, list) => {
+  const read = (file, lists) => {
     const text = readText(file);
     const document = parsed(text, file, problems);
-    if (document === undefined) return [];
-    if (!Array.isArray(document[list])) {
-      problems.push(`${file} must be an object with a "${list}" list`);
-      return [];
+    if (document === undefined) return lists.map(() => []);
+    const missing = lists.filter((list) => !Array.isArray(document[list]));
+    if (missing.length > 0) {
+      problems.push(...missing.map((list) => `${file} must be an object with a "${list}" list`));
+      return lists.map(() => []);
     }
     documents.push({ file, text, document });
-    return document[list];
+    return lists.map((list) => document[list]);
   };
-  const features = featureFiles.flatMap((file) => read(file, 'features').map((feature) => ({ file, feature })));
-  return { features, scenarios: read(SCENARIO_INDEX, 'scenarios'), journeys: read(JOURNEY_FILE, 'journeys'), documents, problems };
+  const features = featureFiles.flatMap((file) => read(file, ['features'])[0].map((feature) => ({ file, feature })));
+  const [scenarios] = read(SCENARIO_INDEX, ['scenarios']);
+  const [journeys] = read(JOURNEY_FILE, ['journeys']);
+  const [stages, capabilities] = read(CAPABILITY_FILE, ['stages', 'capabilities']);
+  return { features, scenarios, journeys, stages, capabilities, documents, problems };
 }
 
 export function mapLayout(file, document) {
   if (file === JOURNEY_FILE) return `${JSON.stringify(document, null, 2)}\n`;
+  if (file === CAPABILITY_FILE) return `{\n${listLayout('stages', document.stages, STAGE_FIELDS)},\n${listLayout('capabilities', document.capabilities, CAPABILITY_FIELDS)}\n}\n`;
   const [list, fields] = file === SCENARIO_INDEX ? ['scenarios', SCENARIO_FIELDS] : ['features', FEATURE_FIELDS];
-  const rows = document[list].map((item) => `    ${inlineObject(item, fields)}`);
-  return rows.length === 0 ? `{\n  "${list}": []\n}\n` : `{\n  "${list}": [\n${rows.join(',\n')}\n  ]\n}\n`;
+  return `{\n${listLayout(list, document[list], fields)}\n}\n`;
+}
+
+function listLayout(list, items, fields) {
+  const rows = items.map((item) => `    ${inlineObject(item, fields)}`);
+  return rows.length === 0 ? `  "${list}": []` : `  "${list}": [\n${rows.join(',\n')}\n  ]`;
 }
 
 function inlineObject(value, fields) {
@@ -236,7 +251,11 @@ export function mapProblems({ map, entries, specs, exists, projects }) {
       problems.push(`${item.key} (from ${item.where}) has no feature in ${FEATURE_DIR}: add one with "sources": ["${item.key}"], and leave "tests" empty if nothing tests it yet`);
     }
   }
-  problems.push(...indexProblems(map.scenarios, specs, ids), ...journeyProblems(map.journeys, map.scenarios, ids, projects, exists));
+  problems.push(
+    ...indexProblems(map.scenarios, specs, ids),
+    ...journeyProblems(map.journeys, map.scenarios, ids, projects, exists),
+    ...capabilityProblems(map.stages, map.capabilities, map.features),
+  );
   return problems;
 }
 
@@ -348,6 +367,66 @@ function dimensionProblems(dimensions, indexed, where, everyDimension, exists) {
   return problems;
 }
 
+function capabilityProblems(stages, capabilities, features) {
+  const { problems, stageIds } = stageProblems(stages);
+  const byId = new Map(features.map(({ feature }) => [feature?.id, feature]));
+  const owners = new Map();
+  const seen = new Set();
+  const staged = new Set();
+  for (const capability of capabilities) {
+    const name = filled(capability?.id) ? capability.id : 'a capability';
+    const where = `${CAPABILITY_FILE}: ${name}`;
+    problems.push(...unknownFields(capability, CAPABILITY_FIELDS, where));
+    if (!filled(capability?.id) || !CAPABILITY_ID.test(capability.id)) problems.push(`${where}: id must be lowercase words joined by hyphens, like switch-model`);
+    else if (seen.has(capability.id)) problems.push(`${CAPABILITY_FILE}: capability ${capability.id} is listed more than once`);
+    else seen.add(capability.id);
+    if (!filled(capability?.name)) problems.push(`${where}: name must say what the user can do`);
+    if (stageIds.has(capability?.stage)) staged.add(capability.stage);
+    else problems.push(`${where}: stage ${capability?.stage} is not one of the stages in ${CAPABILITY_FILE}`);
+    if (!Array.isArray(capability?.features) || capability.features.length === 0) {
+      problems.push(`${where}: features must list the ids of the features that make up this capability`);
+      continue;
+    }
+    for (const id of new Set(optionalList(capability.features, `${where}: features`, problems))) {
+      const problem = memberProblem(id, byId.get(id), owners);
+      if (problem === undefined) owners.set(id, name);
+      else problems.push(`${where}: ${problem}`);
+    }
+  }
+  for (const id of stageIds) {
+    if (!staged.has(id)) problems.push(`${CAPABILITY_FILE}: stage ${id} has no capability`);
+  }
+  for (const { feature } of features) {
+    if (filled(feature?.id) && userFacing(feature) && feature.flag === undefined && !owners.has(feature.id)) {
+      problems.push(`${feature.id} (${feature.feature}) is in no capability: add its id to the capability in ${CAPABILITY_FILE} that it belongs to, or add a capability for it`);
+    }
+  }
+  return problems;
+}
+
+function stageProblems(stages) {
+  const problems = [];
+  const stageIds = new Set();
+  for (const stage of stages) {
+    const name = filled(stage?.id) ? stage.id : 'a stage';
+    const where = `${CAPABILITY_FILE}: stage ${name}`;
+    problems.push(...unknownFields(stage, STAGE_FIELDS, where));
+    if (!filled(stage?.id) || !CAPABILITY_ID.test(stage.id)) problems.push(`${where}: id must be lowercase words joined by hyphens, like first-run`);
+    else if (stageIds.has(stage.id)) problems.push(`${CAPABILITY_FILE}: stage ${stage.id} is listed more than once`);
+    else stageIds.add(stage.id);
+    if (!filled(stage?.name)) problems.push(`${where}: name must say what part of using the product the stage covers`);
+  }
+  return { problems, stageIds };
+}
+
+function memberProblem(id, feature, owners) {
+  if (feature === undefined) return `feature ${id} is not in ${FEATURE_DIR}`;
+  if (!userFacing(feature)) return `feature ${id} is only reachable over KAP; capabilities group what users do in ${USER_SURFACES.join(', ')}`;
+  if (feature.flag !== undefined) return `feature ${id} is behind the experimental flag ${feature.flag}; add it once the flag is removed`;
+  if (owners.has(id)) return `feature ${id} is already in ${owners.get(id)}; a feature belongs to one capability`;
+  return undefined;
+}
+
 function unknownFields(value, fields, where) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return [`${where} must be an object`];
   return Object.keys(value)
@@ -412,7 +491,8 @@ export function main(args) {
       [
         `✗ e2e-feature-map: ${problems.length} problem(s) in ${MAP_DIR}`,
         '  Why: the feature map is the list of what the product lets users do, and the E2E coverage report counts against it. ' +
-          'A slash command, setting, tool, KAP operation or ACP method that is missing from the map, or a scenario that is not indexed, is a hole the report cannot see.',
+          'A slash command, setting, tool, KAP operation or ACP method that is missing from the map, a scenario that is not indexed, ' +
+          'or a feature that belongs to no capability is a hole the report cannot see.',
         ...problems.map((problem) => `  - ${problem}`),
       ].join('\n') + '\n',
     );
@@ -421,7 +501,7 @@ export function main(args) {
   const risks = RISKS.map((risk) => `${risk} ${map.features.filter(({ feature }) => feature.risk === risk).length}`).join(', ');
   process.stdout.write(
     `✓ e2e-feature-map: ${map.features.length} features (${risks}), ${entries.length} entry points in the code, ` +
-      `${map.scenarios.length} scenarios indexed, ${map.journeys.length} journeys\n`,
+      `${map.scenarios.length} scenarios indexed, ${map.journeys.length} journeys, ${map.capabilities.length} capabilities in ${map.stages.length} stages\n`,
   );
   return 0;
 }
