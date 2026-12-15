@@ -201,7 +201,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this._register(this.loop.beforeStart('tower.restore-tools', () => this.reconcileRestoredTools()));
     this._register(
       this.dispatcher.afterRestore('tower', async () => {
-        const restoredPause = this.agentState.get(towerWakePauseKey);
+        const restoredPause = this.agentState.get(towerWakePauseKey).pause;
         this.wakePause = restoredPause;
         this.overloadWakeFailures = restoredPause?.overloadFailures ?? 0;
         this.quotaWakeFailures = restoredPause?.quotaFailures ?? 0;
@@ -876,8 +876,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private clearWakePause(): void {
     this.overloadWakeFailures = 0;
     this.quotaWakeFailures = 0;
-    if (this.wakePause === undefined) return;
+    const hadPause = this.wakePause !== undefined || this.agentState.get(towerWakePauseKey).pause !== undefined;
     this.wakePause = undefined;
+    if (!hadPause) return;
     void this.dispatcher.dispatch(
       new TowerWakePauseChanged({ agentId: this.agentCtx.agentId, pause: undefined }),
     );

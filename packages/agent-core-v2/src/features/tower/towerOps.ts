@@ -90,9 +90,17 @@ export interface TowerWakePauseChanged {
   readonly pause?: TowerWakePause;
 }
 
-export const towerWakePauseKey = defineState('tower.wakePause', () => undefined as TowerWakePause | undefined)
+export interface TowerWakePauseState {
+  readonly pause?: TowerWakePause;
+}
+
+export const towerWakePauseKey = defineState('tower.wakePause', (): TowerWakePauseState => ({ pause: undefined }))
   .replayable({
-    schema: towerWakePauseSchema.optional(),
+    schema: z.object({ pause: towerWakePauseSchema.optional() }),
   })
-  .on(TowerWakePauseChanged, (_s, e) => e.pause)
-  .on(TowerModeExit, () => undefined);
+  .on(TowerWakePauseChanged, (s, e) => {
+    s.pause = e.pause;
+  })
+  .on(TowerModeExit, (s) => {
+    s.pause = undefined;
+  });

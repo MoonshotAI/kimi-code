@@ -1418,12 +1418,14 @@ export interface AgentStateSnapshot {
   // replayable · durable — folds: TowerModeEnter, TowerModeExit
   'tower.owner': string | undefined;
   // replayable · durable — folds: TowerWakePauseChanged, TowerModeExit
-  'tower.wakePause': /* TowerWakePause — packages/agent-core-v2/src/features/tower/wakeBackoff.ts */ {
-    readonly reason: /* TowerWakeFailureKind — packages/agent-core-v2/src/features/tower/wakeBackoff.ts */ 'overloaded' | 'quota_exhausted';
-    readonly overloadFailures: number;
-    readonly quotaFailures: number;
-    readonly until?: number;
-  } | undefined;
+  'tower.wakePause': /* TowerWakePauseState — packages/agent-core-v2/src/features/tower/towerOps.ts */ {
+    readonly pause?: /* TowerWakePause — packages/agent-core-v2/src/features/tower/wakeBackoff.ts */ {
+      readonly reason: /* TowerWakeFailureKind — packages/agent-core-v2/src/features/tower/wakeBackoff.ts */ 'overloaded' | 'quota_exhausted';
+      readonly overloadFailures: number;
+      readonly quotaFailures: number;
+      readonly until?: number;
+    };
+  };
   // src/features/worktree/agent/workdirMoveOps.ts
   // replayable · durable — folds: EnvironmentSetBinding
   'workdirMove': /* WorkdirMoveState — packages/agent-core-v2/src/features/worktree/agent/workdirMoveOps.ts */ {
