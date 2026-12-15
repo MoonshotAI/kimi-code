@@ -192,6 +192,7 @@ function emptyDaemon(): KimiWebApi {
     getOAuthRegion: async () => null,
     getClientConfig: async () => null,
     getUiPreferences: async () => ({ revision: 0, values: {} }),
+    getUrlMetadata: () => notScripted('getUrlMetadata'),
     patchUiPreferences: () => notScripted('patchUiPreferences'),
     importUiPreferences: () => notScripted('importUiPreferences'),
     getSessionContextSummary: () => notScripted('getSessionContextSummary'),

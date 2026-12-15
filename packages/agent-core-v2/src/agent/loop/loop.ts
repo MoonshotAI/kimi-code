@@ -6,9 +6,10 @@ import type { AgentTaskInfo } from '#/agent/task/types';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ContentPart, Message, TextPart, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
-import type { Hooks } from '#/hooks';
 import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
+import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
+import type { PromptSubmitHookSlot } from './promptSubmitHooks';
 import type {
   BindAgentInput,
   EffectiveProfileReader,
@@ -93,14 +94,7 @@ export function isMaxStepsExceededError(error: unknown): boolean {
   return isError2(error) && error.code === LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED;
 }
 
-export interface BeforeStepContext {
-  readonly turnId: number;
-  readonly step: number;
-  readonly firstStepOfTurn: boolean;
-  readonly signal: AbortSignal;
-}
-
-export interface AfterStepTool {
+export interface LoopStepTool {
   readonly toolCall: ToolCall;
   readonly outcome: ToolCallOutcome;
   readonly result?: {
@@ -111,34 +105,6 @@ export interface AfterStepTool {
     readonly stopTurn?: boolean;
     readonly stopTurnReason?: string;
   };
-}
-
-export interface AfterStepContext extends BeforeStepContext {
-  readonly usage: TokenUsage;
-  readonly finishReason: FinishReason;
-  readonly tools: readonly AfterStepTool[];
-  stopTurn: boolean;
-  stopReason?: string;
-}
-
-export interface LoopErrorContext {
-  readonly turnId: number;
-  readonly step?: number;
-  readonly stepId?: string;
-  readonly signal: AbortSignal;
-  readonly error: unknown;
-  retry(): void;
-}
-
-export interface LoopErrorHandler {
-  readonly id: string;
-  match(context: LoopErrorContext): boolean;
-  handle(context: LoopErrorContext): Promise<boolean | undefined>;
-}
-
-export interface LoopErrorHandlerRegistrationOptions {
-  readonly before?: string;
-  readonly after?: string;
 }
 
 export type LoopRunResult =
@@ -367,7 +333,11 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   abortTool(toolCallId: string, reason?: unknown): void;
 
-  registerToolBatchStarting(hook: LoopHooks['tool.batch-starting']): IDisposable;
+  addLoopHook(registration: HookRegistration<LoopHooks>): IDisposable;
+
+  addLoopImplementer(registration: HookImplementerRegistration<LoopHooks>): IDisposable;
+
+  stepTools(): readonly LoopStepTool[];
 
   snapshot(): LoopSnapshot;
 
@@ -410,17 +380,9 @@ export interface IAgentLoopService extends EffectiveProfileReader {
     options?: PromptWaitOptions,
   ): Promise<Turn | PromptCompletion | PromptLaunchOutcome | undefined>;
 
-  registerLoopErrorHandler(
-    handler: LoopErrorHandler,
-    options?: LoopErrorHandlerRegistrationOptions,
-  ): IDisposable;
-
-  readonly hooks: Hooks<{
-    onWillBeginStep: BeforeStepContext;
-    /** After onDidFinishStep, Core consumes queued reminders before assembling the next LLM request. */
-    onDidFinishStep: AfterStepContext;
-    onBeforeSubmitPrompt: PromptSubmitContext;
-  }>;
+  readonly hooks: {
+    readonly onBeforeSubmitPrompt: PromptSubmitHookSlot;
+  };
 }
 
 export const IAgentLoopService = createDecorator<IAgentLoopService>('agentLoopService');

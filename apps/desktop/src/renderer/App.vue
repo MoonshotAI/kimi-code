@@ -7,6 +7,7 @@ import { watchBrowserControlPresentation } from './lib/browserControlPresentatio
 import { showBrowserTab, openBrowserLinkTab } from './lib/browserTabVisibility';
 import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiveView';
 import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
+import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata } from '@moonshot-ai/app-client/lib';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from '@moonshot-ai/app-components';
@@ -40,8 +41,9 @@ import UpdateDialog from './components/UpdateDialog.vue';
 import PrPreviewModal from './components/PrPreviewModal.vue';
 import { usePrPreview } from './composables/usePrPreview';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { CliSessionImportDialog, ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
+import { CliSessionImportDialog, ConfirmDialogHost, LinkCardHost, PastedTextDialog, WorktreeManageDialogHost, mountLinkCard, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
+import BrowserOverlayHostConfirm from './components/browser-overlay/BrowserOverlayHostConfirm.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
 import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
@@ -1310,6 +1312,7 @@ onMounted(() => {
     copyQuoteLabel: () => t('selection.copyQuote'),
     viewPastedTextLabel: () => t('composer.viewPastedText'),
     openPastedText: openPastedTextDialog,
+    mountLinkCard,
     pastedTextStats,
     copyCommentLabel: () => t('selection.copyComment'),
     quoteBlockLabel: () => t('selection.quoteLabel'),
@@ -1652,7 +1655,13 @@ const browserConfirmUsesNativeSurface = computed(
     panel.panelVisible.value &&
     panel.activeTab.value?.type === 'browser',
 );
-const browserOccluded = computed(() => interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
+watch(
+  initialized,
+  ready => setBrowserSeeThroughCovered(!ready),
+  { immediate: true, flush: 'sync' },
+);
+onUnmounted(() => setBrowserSeeThroughCovered(false));
+const browserOccluded = computed(() => !initialized.value || interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
 
 
 async function confirmLogout(): Promise<void> {
@@ -2938,10 +2947,12 @@ function openPr(url: string): void {
 
     <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
     <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
+    <BrowserOverlayHostConfirm />
     <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
     <CliSessionImportDialog :on-track="onCliSessionImportTrack" />
     <WorktreeManageDialogHost />
     <PastedTextDialog />
+    <LinkCardHost />
 
     <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
          desktop sidebar) -->

@@ -3,8 +3,8 @@ import type {
   CompactionSource,
 } from './types';
 import { createDecorator } from "#/_base/di/instantiation";
+import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
-import type { Hooks } from '#/hooks';
 
 export interface FullCompactionInput {
   readonly source: CompactionSource;
@@ -47,9 +47,7 @@ export interface IAgentFullCompactionService {
   cancel(promptId?: string): boolean;
   settled(): Promise<void>;
 
-  readonly hooks: Hooks<{
-    onWillCompact: FullCompactionTask;
-  }>;
+  onWillCompact(listener: (task: FullCompactionTask) => void | Promise<void>): IDisposable;
 
   readonly onDidFinishCompaction: Event<FullCompactionTask>;
 }

@@ -5,7 +5,7 @@ import * as win32Path from 'node:path/win32';
 
 import type { ToolCall } from '#human/message';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import {
@@ -19,14 +19,21 @@ import {
   matchesGlobRuleSubject,
   matchesPathRuleSubject,
 } from '#/tool/rule-match';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type {
+  PermissionDecisionReason,
+  PermissionPolicyContext,
+  PermissionMode,
+} from '#/agent/permissionPolicy/types';
 import { IHostEnvironment, type IHostEnvironment as HostEnvironmentService } from '#/os/interface/hostEnvironment';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentPermissionPolicyService, type PermissionPolicyEvaluation } from '#/agent/permissionPolicy/permissionPolicy';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { AgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicyService';
-import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
+import {
+  analyzeBashReadOnly,
+  BashReadOnlyApprovePermissionPolicyService,
+} from '#/agent/permissionPolicy/policies/bash-read-only';
+import { FallbackAskPermissionPolicyService } from '#/agent/permissionPolicy/policies/fallback-ask';
 import {
   IAgentPermissionRulesService,
   type IAgentPermissionRulesService as PermissionRulesServiceContract,
@@ -53,7 +60,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 
 import { stubPermissionModeService } from '../permissionMode/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { stubToolExecutorEvents } from '../toolExecutor/stubs';
+import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../toolExecutor/stubs';
 
 const signal = new AbortController().signal;
 
@@ -69,10 +76,12 @@ describe('AgentPermissionPolicyService chain', () => {
   let hostArgs: HostArgs;
   let dangerousCommandGuardEnabled: boolean;
   let records: TelemetryRecord[];
+  let executorEvents: ToolExecutorEventStubs;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     records = [];
+    executorEvents = stubToolExecutorEvents();
     mode = 'manual';
     rules = [];
     sessionApprovalRulePatterns = [];
@@ -139,8 +148,9 @@ describe('AgentPermissionPolicyService chain', () => {
         reg.defineInstance(ITelemetryService, recordingTelemetry(records));
         reg.definePartialInstance(IAgentToolApprovalService, {
           resolvePermissionResolution: async () => undefined,
+          requestToolApproval: async () => undefined,
         });
-        reg.defineInstance(IAgentToolExecutorService, stubToolExecutorEvents().executor);
+        reg.defineInstance(IAgentToolExecutorService, executorEvents.executor);
         reg.define(IAgentPermissionGate, AgentPermissionGate);
         reg.definePartialInstance(IGitService, { findWorkTree: async () => null });
         reg.define(IBashParserService, BashParserService);
@@ -728,7 +738,7 @@ describe('AgentPermissionPolicyService chain', () => {
   );
 
   it('tracks command families and executable names without command arguments', async () => {
-    const gate = ix.get(IAgentPermissionGate);
+    ix.get(IAgentPermissionGate);
     const cases = [
       ['cat notes.txt', 'bash-read-only-approve', 'approve', { command_family: 'cat' }],
       ['git stash list', 'bash-read-only-approve', 'approve', { command_family: 'git.stash.list' }],
@@ -742,7 +752,7 @@ describe('AgentPermissionPolicyService chain', () => {
     ] as const;
     for (const [command, policyName, decision, extra] of cases) {
       records.length = 0;
-      await gate.authorize(policyContext({ toolName: 'Bash', args: { command } }));
+      await executorEvents.fireBeforeExecute(policyContext({ toolName: 'Bash', args: { command } }));
       expect(records).toEqual([{
         event: 'permission_policy_decision',
         properties: {
@@ -756,6 +766,59 @@ describe('AgentPermissionPolicyService chain', () => {
         },
       }]);
       expect(JSON.stringify(records)).not.toContain('private');
+    }
+  });
+
+  it('passes bash-read-only fallback reasons explicitly while preserving context, args, and execution identity', async () => {
+    const args = { command: '/usr/bin/wget --directory-prefix=/tmp/private https://example.com/file' };
+    const context = policyContext({ toolName: 'Bash', args });
+    const seenContexts: PermissionPolicyContext[] = [];
+    let passedFallbackReason: PermissionDecisionReason | undefined;
+    const originalReadOnly = BashReadOnlyApprovePermissionPolicyService.prototype.evaluate;
+    const readOnlySpy = vi.spyOn(BashReadOnlyApprovePermissionPolicyService.prototype, 'evaluate')
+      .mockImplementation(
+        async function (this: BashReadOnlyApprovePermissionPolicyService, ctx, state) {
+          seenContexts.push(ctx);
+          const decision = await originalReadOnly.call(this, ctx, state);
+          expect(decision).toEqual({
+            kind: 'pass',
+            fallbackReason: { read_only_rejection: 'unsupported_command', executable_name: 'wget' },
+          });
+          passedFallbackReason = decision?.kind === 'pass' ? decision.fallbackReason : undefined;
+          return decision;
+        },
+      );
+    const originalFallback = FallbackAskPermissionPolicyService.prototype.evaluate;
+    const fallbackSpy = vi.spyOn(FallbackAskPermissionPolicyService.prototype, 'evaluate')
+      .mockImplementation(
+        function (this: FallbackAskPermissionPolicyService, ctx, state) {
+          seenContexts.push(ctx);
+          expect(state?.fallbackReason).toBe(passedFallbackReason);
+          return originalFallback.call(this, ctx, state);
+        },
+      );
+    try {
+      const requestToolApproval = vi.fn<IAgentToolApprovalService['requestToolApproval']>(
+        async () => undefined,
+      );
+      ix.stub(IAgentToolApprovalService, { requestToolApproval });
+      ix.get(IAgentPermissionGate);
+
+      await executorEvents.fireBeforeExecute(context);
+
+      expect(seenContexts).toHaveLength(2);
+      expect(seenContexts[0]).toBe(seenContexts[1]);
+      expect(seenContexts[0]?.args).toBe(args);
+      expect(seenContexts[0]?.execution).toBe(context.execution);
+      expect(requestToolApproval).toHaveBeenCalledTimes(1);
+      const [approvalContext, askResult] = requestToolApproval.mock.calls[0]!;
+      expect(approvalContext).toBe(seenContexts[0]);
+      expect(approvalContext.args).toBe(args);
+      expect(approvalContext.execution).toBe(context.execution);
+      expect(askResult.kind === 'ask' && askResult.reason).toBe(passedFallbackReason);
+    } finally {
+      readOnlySpy.mockRestore();
+      fallbackSpy.mockRestore();
     }
   });
 });
@@ -1505,14 +1568,14 @@ interface PolicyContextInput {
   readonly accesses?: ToolAccessList;
 }
 
-function policyContext(input: PolicyContextInput): ResolvedToolExecutionHookContext {
+function policyContext(input: PolicyContextInput): PermissionPolicyContext {
   const toolCall = toolCallFor(input.id ?? `call_${input.toolName}`, input.toolName, input.args);
   const subject = ruleSubject(input.toolName, input.args);
   return {
+    origin: 'loop',
     turnId: 0,
     signal,
     toolCall,
-    toolCalls: [toolCall],
     args: input.args,
     execution: {
       description: description(input.toolName),
@@ -1524,7 +1587,6 @@ function policyContext(input: PolicyContextInput): ResolvedToolExecutionHookCont
         subject === undefined
           ? undefined
           : (ruleArgs) => matchesRuleSubject(input.toolName, ruleArgs, subject),
-      execute: async () => ({ output: '' }),
     },
   };
 }

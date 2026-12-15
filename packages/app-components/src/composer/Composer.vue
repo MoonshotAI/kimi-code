@@ -58,7 +58,7 @@ import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
 import { BrowserScreenshotRecovery } from '@moonshot-ai/app-client/lib';
-import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
+import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
 import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
 import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
 import { composerSnapshotDocument, docToText } from '@moonshot-ai/app-composer/model';
@@ -103,6 +103,7 @@ import {
   type AttachmentInventoryState,
 } from '@moonshot-ai/app-composer/features/attachment';
 import { startMentionSelectionSync } from '@moonshot-ai/app-composer/features/mention';
+import { resolveComposerLinkTitle } from './linkTitleResolver';
 import { mayStartWithSlashCommand, parseAttachmentLinks, removeAttachmentLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, stripAttachmentLinks, submitNormalizedText } from '@moonshot-ai/app-composer/model';
 import {
   applyEntryPatch,
@@ -676,6 +677,7 @@ onMounted(() => {
     onCompositionStart: handleCompositionStart,
     onCompositionEnd: handleCompositionEnd,
     pastedTextMeta: (lineCount) => t('composer.pastedTextLines', { n: lineCount }, lineCount),
+    resolveLinkTitle: resolveComposerLinkTitle,
     sessionLinks: {
       enabled: () => client.sessionMentionsAvailable.value,
       title: client.sessionLinkTitle,
@@ -916,7 +918,7 @@ function armGoalMode(): void {
 function insertMentionEntry(entry: MentionEntry, range: { start: number; end: number }): void {
   if (entry.kind === 'browser') {
     const capture = browserCaptures.value.find((candidate) => candidate.id === entry.captureId);
-    if (capture !== undefined) editor?.insertBrowserReference(capture, { id: `br_${randomUUID()}`, captureId: capture.id }, range);
+    if (capture !== undefined) editor?.insertBrowserReference(capture, browserMentionReference(capture.id, browserReferences.value, `br_${randomUUID()}`), range);
     return;
   }
   if (entry.kind === 'attachment') {

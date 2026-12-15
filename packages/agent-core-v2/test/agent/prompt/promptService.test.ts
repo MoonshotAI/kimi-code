@@ -150,13 +150,15 @@ describe('prompt queue', () => {
       releaseGate = resolve;
     });
     let armed = true;
-    loop.hooks.onWillBeginStep.register('test-hold-step', async (_hookCtx, next) => {
-      if (armed) {
+    loop.addLoopHook({
+      id: 'test-hold-step',
+      point: 'step.starting',
+      hook: async () => {
+        if (!armed) return;
         armed = false;
         markStarted();
         await gate;
-      }
-      await next();
+      },
     });
     return {
       started,
@@ -627,13 +629,15 @@ describe('prompt queue', () => {
     const finishing = new Promise<void>((resolve) => { markFinishing = resolve; });
     const finishGate = new Promise<void>((resolve) => { releaseFinish = resolve; });
     let armed = true;
-    loop.hooks.onDidFinishStep.register('test-hold-finish-step', async (_hookCtx, next) => {
-      if (armed) {
+    loop.addLoopHook({
+      id: 'test-hold-finish-step',
+      point: 'step.stopping',
+      hook: async () => {
+        if (!armed) return;
         armed = false;
         markFinishing();
         await finishGate;
-      }
-      await next();
+      },
     });
     model().script(say('active'));
     model().script(say('stopped'));

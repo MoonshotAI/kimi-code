@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
@@ -2762,8 +2762,29 @@ describe('KimiTUI message flow', () => {
     await mkdir(join(extraDir, 'src'), { recursive: true });
     await mkdir(workDir, { recursive: true });
     await writeFile(join(extraDir, 'src', 'cold-start-needle.ts'), 'export {};');
+    const suggestFilesStream = vi.fn(async function* (
+      primaryDir: string,
+      input: { query: string; additionalDirs?: readonly string[] },
+    ) {
+      const items: Array<{ path: string; name: string; kind: 'file'; matchPositions: number[] }> = [];
+      for (const rootDir of [primaryDir, ...(input.additionalDirs ?? [])]) {
+        const entries = await readdir(join(rootDir, 'src'), { withFileTypes: true }).catch(() => []);
+        for (const entry of entries) {
+          if (!entry.isFile() || !entry.name.toLowerCase().includes(input.query.toLowerCase())) continue;
+          const rel = `src/${entry.name}`;
+          items.push({
+            path: rootDir === primaryDir ? rel : `${rootDir.replaceAll('\\', '/')}/${rel}`,
+            name: entry.name,
+            kind: 'file',
+            matchPositions: [0],
+          });
+        }
+      }
+      yield { phase: 'final' as const, items, truncated: false };
+    });
     const harness = makeHarness(makeSession(), {
       getWorkspaceAdditionalDirs: vi.fn(async () => [extraDir]),
+      suggestFilesStream,
     });
     const startupInput: KimiTUIStartupInput = {
       ...makeStartupInput(),
@@ -2793,6 +2814,10 @@ describe('KimiTUI message flow', () => {
       ? `@"${completedPath}" `
       : `@${completedPath} `;
     expect(driver.state.editor.getText()).toBe(expectedText);
+    expect(suggestFilesStream).toHaveBeenCalledWith(workDir, expect.objectContaining({
+      query: 'cold-start-needle',
+      additionalDirs: [extraDir],
+    }));
     expect(driver.state.appState.sessionId).toBe('');
     expect(harness.createSession).not.toHaveBeenCalled();
   });

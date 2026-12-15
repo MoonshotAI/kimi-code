@@ -8,6 +8,7 @@ import { join } from 'pathe';
 import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 
 import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { userCancellationReason } from '#/_base/utils/abort';
 import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import { COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO, compactionRequestUsedTokens } from '#/agent/fullCompaction/compactionBudget';
@@ -81,10 +82,11 @@ import {
   IAgentToolRegistryService,
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   normalizeAgentProfile,
-  type ExecutableTool,
   type ResolvedAgentProfile,
-  type ToolExecution,
 } from '#/index';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -382,7 +384,7 @@ describe('FullCompaction', () => {
       maxOutputSize: 180_000,
     };
     ctx.notifyModelConfigChanged();
-    const lookupTool: ExecutableTool<{ query: string }> = {
+    const lookupTool = stubNativeTool<{ query: string }>({
       name: 'Lookup',
       description: 'Look up a short test value.',
       parameters: {
@@ -391,16 +393,12 @@ describe('FullCompaction', () => {
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+      execute: () => ({ output: 'lookup-result' }),
+    });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
     let historyAtCompact: readonly import('#/agent/contextMemory/types').ContextMessage[] = [];
-    const capture = ctx.get(IAgentFullCompactionService).hooks.onWillCompact.register('capture', async (_task, next) => {
+    const capture = ctx.get(IAgentFullCompactionService).onWillCompact(() => {
       historyAtCompact = ctx.context.history();
-      await next();
     });
     try {
       model().script(say('first reply'));
@@ -476,7 +474,7 @@ describe('FullCompaction', () => {
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
     });
-    const readBigTool: ExecutableTool<{ path: string }> = {
+    const readBigTool = stubNativeTool<{ path: string }>({
       name: 'ReadBig',
       description: 'Read a large test payload.',
       parameters: {
@@ -485,11 +483,8 @@ describe('FullCompaction', () => {
         required: ['path'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'ReadBig',
-        execute: async () => ({ output: largeToolOutput }),
-      }),
-    };
+      execute: () => ({ output: largeToolOutput }),
+    });
     ctx.get(IAgentToolRegistryService).register(readBigTool);
 
     model().script(
@@ -660,14 +655,10 @@ describe('FullCompaction', () => {
     const compactionStarted = new Promise<void>((resolve) => {
       started = resolve;
     });
-    const hook = ctx.get(IAgentFullCompactionService).hooks.onWillCompact.register(
-      'test-quiescence',
-      async (_task, next) => {
-        started();
-        await canCompact;
-        await next();
-      },
-    );
+    const hook = ctx.get(IAgentFullCompactionService).onWillCompact(async () => {
+      started();
+      await canCompact;
+    });
     model().lane('compaction').script(say('Compacted summary.'));
 
     await ctx.restorePersisted();
@@ -1848,9 +1839,12 @@ describe('FullCompaction', () => {
         if (event.turnId !== 1) return;
         record(`core.${event.type}`);
       });
-      const hook = ctx.get(IAgentLoopService).hooks.onWillBeginStep.register('test-observe', async (hookCtx, next) => {
-        if (hookCtx.turnId === 1) record('onWillBeginStep');
-        await next();
+      const hook = ctx.get(IAgentLoopService).addLoopHook({
+        id: 'test-observe',
+        point: 'step.starting',
+        hook: (hookCtx) => {
+          if (hookCtx.turnId === 1) record('step.starting');
+        },
       });
       try {
         model.script(say('Second turn answer.'));
@@ -1864,7 +1858,7 @@ describe('FullCompaction', () => {
       expect(observations).toEqual([
         { point: 'core.turn.started', count: 1, floor: floorAfterFirstTurn, activeTurnId: undefined },
         { point: 'core.step.started', count: 0, floor: null, activeTurnId: undefined },
-        { point: 'onWillBeginStep', count: 0, floor: null, activeTurnId: 1 },
+        { point: 'step.starting', count: 0, floor: null, activeTurnId: 1 },
         { point: 'core.turn.ended', count: 0, floor: null, activeTurnId: undefined },
       ]);
       await ctx.expectResumeMatches();
@@ -1920,7 +1914,7 @@ describe('FullCompaction', () => {
   testkitTest(
     'sends turn and compaction requests the same paired history for a failed turn with unanswered tool calls',
     async ({ agent: ctx, model }) => {
-      const lookupTool: ExecutableTool<{ query: string }> = {
+      const lookupTool = stubNativeTool<{ query: string }>({
         name: 'Lookup',
         description: 'Look up a short test value.',
         parameters: {
@@ -1929,11 +1923,8 @@ describe('FullCompaction', () => {
           required: ['query'],
           additionalProperties: false,
         },
-        resolveExecution: () => ({
-          approvalRule: 'Lookup',
-          execute: async () => ({ output: 'lookup-result' }),
-        }),
-      };
+        execute: () => ({ output: 'lookup-result' }),
+      });
       ctx.get(IAgentToolRegistryService).register(lookupTool);
       const hook = ctx.get(IAgentToolExecutorService).registerHook({
         beforeExecute: () => {
@@ -2136,16 +2127,13 @@ describe('FullCompaction', () => {
   testkitTest(
     'renders one identical wall time header for tool results across turn, compaction and resume',
     async ({ agent: ctx, model }) => {
-      ctx.get(IAgentToolRegistryService).register({
+      ctx.get(IAgentToolRegistryService).register(stubNativeTool({
         name: 'mcp__test__run',
         description: 'Run a short test task.',
         parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'mcp__test__run',
-          execute: async () => ({ output: 'run-result' }),
-        }),
-      } satisfies ExecutableTool);
-      ctx.get(IAgentToolRegistryService).register({
+        execute: () => ({ output: 'run-result' }),
+      }));
+      ctx.get(IAgentToolRegistryService).register(stubNativeTool<{ url: string }>({
         name: 'mcp__test__fetch',
         description: 'Fetch a short test page.',
         parameters: {
@@ -2154,8 +2142,13 @@ describe('FullCompaction', () => {
           required: ['url'],
           additionalProperties: false,
         },
-        resolveExecution: () => ({ output: 'fetch-result', isError: true }),
-      } satisfies ExecutableTool);
+        prepare: () => ({
+          type: 'synthetic',
+          prepared: { approvalRule: 'mcp__test__fetch' },
+          result: failedToolReturn('fetch-result'),
+        }),
+        execute: () => ({ output: 'fetch-result', isError: true }),
+      }));
       model.script(
         batch(
           call('mcp__test__run', {}, { id: 'call_run', text: 'I will run both tools.' }),
@@ -2592,18 +2585,18 @@ describe('FullCompaction', () => {
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     ctx.appendExchange(2, 'recent user two', 'recent assistant two', 80);
     let compactionStarted = false;
-    ctx.get(IAgentLoopService).hooks.onDidFinishStep.register(
-      'test-auto-compaction',
-      async (_step, next) => {
-        if (!compactionStarted) {
-          if (!ctx.get(IAgentFullCompactionService).begin({ source: 'auto' })) {
-            throw new Error('Expected auto compaction to start');
-          }
-          compactionStarted = true;
+    ctx.get(IAgentLoopService).addLoopHook({
+      id: 'test-auto-compaction',
+      point: 'step.stopping',
+      blocking: false,
+      hook: () => {
+        if (compactionStarted) return;
+        if (!ctx.get(IAgentFullCompactionService).begin({ source: 'auto' })) {
+          throw new Error('Expected auto compaction to start');
         }
-        await next();
+        compactionStarted = true;
       },
-    );
+    });
 
     const turnEnded = ctx.untilTurnEnd();
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Start background compaction' }] });
@@ -4376,18 +4369,13 @@ function textMessage(role: 'user' | 'assistant', text: string): Message {
 function mcpTool(
   name: string,
   parameters: Record<string, unknown>,
-): ExecutableTool<Record<string, unknown>> {
-  return {
+): AgentCoreTool<Record<string, unknown>> {
+  return stubNativeTool<Record<string, unknown>>({
     name,
     description: `${name} desc`,
     parameters,
-    resolveExecution(): ToolExecution {
-      return {
-        approvalRule: name,
-        execute: async () => ({ output: 'mcp ok' }),
-      };
-    },
-  };
+    execute: () => ({ output: 'mcp ok' }),
+  });
 }
 
 function countRequestMedia(request: ModelRequest): number {
@@ -5364,37 +5352,33 @@ describe('FullCompaction prompt-cache prefix', () => {
     const compaction = ctx.get(IAgentFullCompactionService) as IAgentFullCompactionService & {
       strategy: { shouldCompact: () => boolean };
     };
-    const shouldCompact = vi.spyOn(compaction.strategy, 'shouldCompact').mockReturnValue(true);
+    const shouldCompact = vi.spyOn(compaction.strategy, 'shouldCompact').mockReturnValue(false);
     const begin = vi.spyOn(compaction, 'begin').mockReturnValue(true);
-    let nextCalls = 0;
-    const registration = ctx.get(IAgentLoopService).hooks.onDidFinishStep.register('test-next', async (_ctx, next) => {
-      nextCalls += 1;
-      await next();
-    });
-    const context = (signal: AbortSignal) => ({
-      turnId: 0,
-      step: 1,
-      firstStepOfTurn: true,
-      signal,
-      usage: { inputOther: 0, output: 0, inputCacheRead: 0, inputCacheCreation: 0 },
-      finishReason: 'completed' as const,
-      tools: [],
-      stopTurn: false,
-    });
+    const loop = ctx.get(IAgentLoopService);
 
-    const aborted = new AbortController();
-    aborted.abort('cancelled');
-    await ctx.get(IAgentLoopService).hooks.onDidFinishStep.run(context(aborted.signal));
-    expect(nextCalls).toBe(1);
+    model().script(held('aborted-step', say('unused')));
+    const firstEnded = ctx.untilTurnEnd();
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'abort this step' }] });
+    await model().hold('aborted-step').reached();
+    shouldCompact.mockClear();
+    shouldCompact.mockReturnValue(true);
+    expect(loop.cancel(undefined, userCancellationReason())).toBe(true);
+    await firstEnded;
     expect(begin).not.toHaveBeenCalled();
     expect(shouldCompact).not.toHaveBeenCalled();
 
-    await ctx.get(IAgentLoopService).hooks.onDidFinishStep.run(context(new AbortController().signal));
-    expect(nextCalls).toBe(2);
+    shouldCompact.mockReturnValue(false);
+    model().script(held('normal-step', say('done')));
+    const secondEnded = ctx.untilTurnEnd();
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'finish this step' }] });
+    await model().hold('normal-step').reached();
+    shouldCompact.mockClear();
+    shouldCompact.mockReturnValue(true);
+    model().hold('normal-step').release();
+    await secondEnded;
     expect(shouldCompact).toHaveBeenCalledOnce();
     expect(begin).toHaveBeenCalledOnce();
     expect(begin).toHaveBeenCalledWith({ source: 'auto' });
-    registration.dispose();
   });
 });
 

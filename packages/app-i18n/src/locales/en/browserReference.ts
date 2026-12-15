@@ -9,6 +9,7 @@ export default {
   retryScreenshot: 'Retry screenshot upload',
   title: 'Annotate page',
   cancelPick: 'Cancel annotation',
+  pickHint: 'Click to select · {modifier}+Scroll for parent element · Esc to cancel',
   group: 'Web pages',
   comment: 'Comment',
   commentPlaceholder: 'Describe a change, or add without a comment',
@@ -23,4 +24,8 @@ export default {
   named: '{kind}: {name}',
   numbered: '{kind} · {number}',
   kind: { button: 'Button', input: 'Input', image: 'Image', link: 'Link', heading: 'Heading', element: 'Element', region: 'Region' },
+  discardDraftTitle: 'Discard draft?',
+  discardDraftMessage: 'Your unsaved comment will be lost.',
+  discardDraftConfirm: 'Discard',
+  discardDraftCancel: 'Cancel',
 };

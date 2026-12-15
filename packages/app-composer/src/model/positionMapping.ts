@@ -3,12 +3,14 @@ import { TextSelection, type EditorState, type Transaction } from 'prosemirror-s
 import { composerSchema } from './schema';
 import { serializeAttachment, serializeMention, serializeQuote, type AttachmentAttrs, type MentionAttrs, type QuoteAttrs } from './wireCodec';
 import { serializeBrowserReference, serializePastedText, type BrowserReferenceAttrs, type PastedTextAttrs } from './wireCodec';
+import { serializeLink, type LinkAttrs } from '../features/link/url';
 function inlineSerializedLength(node: PMNode): number {
   if (node.isText) return node.text!.length;
   if (node.type === composerSchema.nodes.browser_reference) return serializeBrowserReference(node.attrs as BrowserReferenceAttrs).length;
   if (node.type === composerSchema.nodes.attachment) return serializeAttachment(node.attrs as AttachmentAttrs).length;
   if (node.type === composerSchema.nodes.quote) return serializeQuote(node.attrs as QuoteAttrs).length;
   if (node.type === composerSchema.nodes.pasted_text) return serializePastedText(node.attrs as PastedTextAttrs).length;
+  if (node.type === composerSchema.nodes.link) return serializeLink(node.attrs as LinkAttrs).length;
   return serializeMention(node.attrs as MentionAttrs).length;
 }
 

@@ -1,13 +1,13 @@
 import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiation';
 import { collection } from '#/_base/di/collection';
 import type {
-  AgentTool,
+  AnyNativeExecutableTool,
   ToolDisclosure,
   ToolSource,
 } from '#/tool/toolContract';
 import type { EnvironmentCapability } from '#/environment/environment';
 
-export type AnyAgentTool = AgentTool<any>;
+export type AnyAgentTool = AnyNativeExecutableTool & { readonly _serviceBrand: undefined };
 
 export type AgentToolCtor<T extends AnyAgentTool = AnyAgentTool> = new (...args: any[]) => T;
 
@@ -16,7 +16,6 @@ export interface AgentToolContributionOptions {
   readonly source?: ToolSource;
   readonly disclosure?: ToolDisclosure;
   readonly when?: (accessor: ServicesAccessor) => boolean;
-  readonly reconcileOnFlagChange?: boolean;
   readonly requiredEnvironmentCapabilities?: readonly EnvironmentCapability[];
   readonly domain?: string;
 }

@@ -125,6 +125,10 @@ const mocks = vi.hoisted(() => ({
   browserOverlayClose: vi.fn(),
   browserOverlayDialogOpen: vi.fn(),
   browserOverlayDialogClose: vi.fn(),
+  browserOverlayDialogDismiss: vi.fn(),
+  browserOverlayHostConfirmRequest: vi.fn(),
+  browserOverlayHostConfirmResult: vi.fn(),
+  browserOverlayFocus: vi.fn(),
   browserOverlayReady: vi.fn(),
   browserOverlayRendered: vi.fn(),
   browserOverlayHidden: vi.fn(),
@@ -268,6 +272,10 @@ vi.mock('../../../src/main/browser/browser-overlay', () => ({
   closeBrowserOverlayMenu: mocks.browserOverlayClose,
   openBrowserOverlayDialog: mocks.browserOverlayDialogOpen,
   closeBrowserOverlayDialog: mocks.browserOverlayDialogClose,
+  requestBrowserOverlayDialogDismiss: mocks.browserOverlayDialogDismiss,
+  requestBrowserOverlayHostConfirm: mocks.browserOverlayHostConfirmRequest,
+  resolveBrowserOverlayHostConfirm: mocks.browserOverlayHostConfirmResult,
+  focusBrowserOverlay: mocks.browserOverlayFocus,
   markBrowserOverlayReady: mocks.browserOverlayReady,
   showBrowserOverlayRendered: mocks.browserOverlayRendered,
   markBrowserOverlayHidden: mocks.browserOverlayHidden,
@@ -1380,6 +1388,22 @@ describe('native browser IPC', () => {
     expect(mocks.browserOverlayDialogOpen).toHaveBeenCalledOnce();
     listener(IPC.browserOverlayDialogClose)({ sender: mainSender }, 'global-confirm');
     expect(mocks.browserOverlayDialogClose).toHaveBeenCalledWith('global-confirm', 'programmatic');
+    listener(IPC.browserOverlayDialogDismiss)({ sender: mainSender }, 'global-confirm');
+    expect(mocks.browserOverlayDialogDismiss).toHaveBeenCalledWith('global-confirm');
+    listener(IPC.browserOverlayDialogDismiss)({ sender: otherSender }, 'global-confirm');
+    expect(mocks.browserOverlayDialogDismiss).toHaveBeenCalledOnce();
+    listener(IPC.browserOverlayFocus)({ sender: mocks.overlaySender });
+    expect(mocks.browserOverlayFocus).toHaveBeenCalledWith(mocks.overlaySender);
+    listener(IPC.browserOverlayHostConfirmRequest)({ sender: mocks.overlaySender }, { requestId: 1 });
+    expect(mocks.browserOverlayHostConfirmRequest).toHaveBeenCalledWith(mocks.overlaySender, { requestId: 1 });
+    listener(IPC.browserOverlayHostConfirmRequest)({ sender: mainSender }, { requestId: 1 });
+    listener(IPC.browserOverlayHostConfirmRequest)({ sender: mocks.overlaySender }, { requestId: 0 });
+    expect(mocks.browserOverlayHostConfirmRequest).toHaveBeenCalledOnce();
+    listener(IPC.browserOverlayHostConfirmResult)({ sender: mainSender }, { requestId: 1, confirmed: true });
+    expect(mocks.browserOverlayHostConfirmResult).toHaveBeenCalledWith({ requestId: 1, confirmed: true });
+    listener(IPC.browserOverlayHostConfirmResult)({ sender: mocks.overlaySender }, { requestId: 1, confirmed: true });
+    listener(IPC.browserOverlayHostConfirmResult)({ sender: mainSender }, { requestId: 1, confirmed: 'yes' });
+    expect(mocks.browserOverlayHostConfirmResult).toHaveBeenCalledOnce();
 
     listener(IPC.browserOverlayReady)({ sender: mocks.overlaySender });
     expect(mocks.browserOverlayReady).toHaveBeenCalledWith(mocks.overlaySender);

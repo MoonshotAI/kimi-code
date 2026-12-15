@@ -17,8 +17,11 @@ import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { WorkspaceConfig } from '#/tool/path-access';
-import { ToolAccesses, type ExecutableToolContext, type ExecutableToolResult, type ToolExecution } from '#/tool/toolContract';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { ToolAccesses } from '#/tool/toolContract';
 import { ensureRgPath } from '#/os/backends/node-local/tools/rgLocator';
 import { EditTool } from '#/agent/tools/edit/editTool';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
@@ -32,6 +35,11 @@ import { stubConfigService } from '../../../app/config/stubs';
 import { stubToolResultTruncationService } from '../../toolResultTruncation/stubs';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { stubWorkspaceContext } from '../../../session/workspaceContext/stub-workspace-context';
+import {
+  prepareNativeTool,
+  runPreparedNativeTool,
+  type NativeToolRunResult,
+} from '../../../tools/fixtures/execute-tool';
 
 vi.mock('#/os/backends/node-local/tools/rgLocator', async (importOriginal) => {
   const original = await importOriginal<typeof import('#/os/backends/node-local/tools/rgLocator')>();
@@ -166,11 +174,34 @@ function pngFs(): IHostFileSystem {
   });
 }
 
+interface PreparedToolCase {
+  readonly prepared: AgentToolPrepared;
+  readonly run: () => Promise<NativeToolRunResult>;
+}
+
 interface ToolCase {
   readonly name: string;
   readonly fs: IHostFileSystem;
-  readonly resolve: (service: IAgentEnvironmentService, path?: string) => ToolExecution | Promise<ToolExecution>;
-  readonly expectOutcome: (result: ExecutableToolResult) => void;
+  readonly prepare: (service: IAgentEnvironmentService, path?: string) => Promise<PreparedToolCase>;
+  readonly expectOutcome: (result: NativeToolRunResult) => void;
+}
+
+async function prepareCase<Input, TPrepared extends AgentToolPrepared>(
+  tool: NativeAgentTool<Input, TPrepared>,
+  args: Input,
+): Promise<PreparedToolCase> {
+  const preparation = await prepareNativeTool(tool, args);
+  if (preparation === undefined) throw new Error('expected runnable preparation');
+  return {
+    prepared: preparation.prepared,
+    run: () =>
+      runPreparedNativeTool(tool, preparation, {
+        turnId: 0,
+        toolCallId: 'call_guard',
+        args,
+        signal: new AbortController().signal,
+      }),
+  };
 }
 
 const editService = {
@@ -183,17 +214,20 @@ function toolCases(): readonly ToolCase[] {
     {
       name: 'Read',
       fs: textFs('visible content'),
-      resolve: (service, path = '/workspace/a.txt') =>
-        new ReadTool(
-          service,
-          workspace,
-          skillCatalog,
-          stubToolResultTruncationService(),
-          stubConfigService(),
-          profile,
-          toolPolicy,
-          toolRegistry,
-        ).resolveExecution({ path }),
+      prepare: (service, path = '/workspace/a.txt') =>
+        prepareCase(
+          new ReadTool(
+            service,
+            workspace,
+            skillCatalog,
+            stubToolResultTruncationService(),
+            stubConfigService(),
+            profile,
+            toolPolicy,
+            toolRegistry,
+          ),
+          { path },
+        ),
       expectOutcome: (result) => {
         expect(result.isError).not.toBe(true);
         expect(result.output).toContain('visible content');
@@ -202,8 +236,8 @@ function toolCases(): readonly ToolCase[] {
     {
       name: 'Write',
       fs: writableFs(),
-      resolve: (service, path = '/workspace/a.txt') =>
-        new WriteTool(service, workspace).resolveExecution({ path, content: 'hello' }),
+      prepare: (service, path = '/workspace/a.txt') =>
+        prepareCase(new WriteTool(service, workspace), { path, content: 'hello' }),
       expectOutcome: (result) => {
         expect(result.isError).not.toBe(true);
         expect(result.output).toContain('Wrote 5 bytes');
@@ -212,8 +246,8 @@ function toolCases(): readonly ToolCase[] {
     {
       name: 'Edit',
       fs: createFakeHostFs(),
-      resolve: (service, path = '/workspace/a.txt') =>
-        new EditTool(editService, service, workspace).resolveExecution({
+      prepare: (service, path = '/workspace/a.txt') =>
+        prepareCase(new EditTool(editService, service, workspace), {
           path,
           old_string: 'foo',
           new_string: 'bar',
@@ -226,8 +260,8 @@ function toolCases(): readonly ToolCase[] {
     {
       name: 'Grep',
       fs: createFakeHostFs(),
-      resolve: (service) =>
-        new GrepTool(service, workspace, noopTelemetryService).resolveExecution({ pattern: 'needle' }),
+      prepare: (service) =>
+        prepareCase(new GrepTool(service, workspace, noopTelemetryService), { pattern: 'needle' }),
       expectOutcome: (result) => {
         expect(outputText(result)).toContain('ripgrep');
       },
@@ -235,8 +269,8 @@ function toolCases(): readonly ToolCase[] {
     {
       name: 'Glob',
       fs: writableFs(),
-      resolve: (service) =>
-        new GlobTool(service, workspace, noopTelemetryService).resolveExecution({ pattern: '**/*.ts' }),
+      prepare: (service) =>
+        prepareCase(new GlobTool(service, workspace, noopTelemetryService), { pattern: '**/*.ts' }),
       expectOutcome: (result) => {
         expect(outputText(result)).toContain('ripgrep');
       },
@@ -244,27 +278,17 @@ function toolCases(): readonly ToolCase[] {
     {
       name: 'ReadMediaFile',
       fs: pngFs(),
-      resolve: (service) =>
-        new ReadMediaFileTool(service, WORKSPACE, attachmentStore, noopTelemetryService).resolveExecution({
-          path: '/workspace/a.png',
-        }),
+      prepare: (service) =>
+        prepareCase(
+          new ReadMediaFileTool(service, WORKSPACE, attachmentStore, noopTelemetryService),
+          { path: '/workspace/a.png' },
+        ),
       expectOutcome: () => {},
     },
   ];
 }
 
-async function finish(resolved: ToolExecution | Promise<ToolExecution>): Promise<ExecutableToolResult> {
-  const execution = await resolved;
-  if (execution.isError === true) return execution;
-  const ctx: ExecutableToolContext = {
-    turnId: 0,
-    toolCallId: 'call_guard',
-    signal: new AbortController().signal,
-  };
-  return execution.execute(ctx);
-}
-
-function outputText(result: ExecutableToolResult): string {
+function outputText(result: { readonly output: string | readonly ContentPart[] }): string {
   return typeof result.output === 'string'
     ? result.output
     : result.output.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
@@ -276,7 +300,8 @@ describe('tool environment generation guard', () => {
       ensureRgPathMock.mockRejectedValue(new Error('rg bootstrap failed'));
       const harness = connectSwappingHarness(tool.fs);
 
-      const result = await finish(tool.resolve(harness.service));
+      const prepared = await tool.prepare(harness.service);
+      const result = await prepared.run();
 
       expect(harness.calls).toEqual(['connect']);
       expect(outputText(result)).not.toContain(ENVIRONMENT_CHANGED_OUTPUT);
@@ -285,12 +310,12 @@ describe('tool environment generation guard', () => {
 
     it(`${tool.name} rejects execution when the generation changes after a ready resolve`, async () => {
       const harness = readyHarness(tool.fs);
-      const resolved = await tool.resolve(harness.service);
+      const prepared = await tool.prepare(harness.service);
 
       await harness.registration.remove();
       harness.registry.register(replacementReadyEnvironment());
 
-      const result = await finish(resolved);
+      const result = await prepared.run();
       expect(result.isError).toBe(true);
       expect(result.output).toBe(ENVIRONMENT_CHANGED_OUTPUT);
     });
@@ -300,11 +325,10 @@ describe('tool environment generation guard', () => {
     it(`${tool.name} resolves home paths with the reconnected environment host`, async () => {
       const harness = connectSwappingHarness(tool.fs);
 
-      const execution = await tool.resolve(harness.service, '~/a.txt');
-      if (execution.isError === true) throw new Error('expected a runnable execution');
-      expect(execution.display).toMatchObject({ kind: 'file_io', path: '/home/fake/a.txt' });
+      const prepared = await tool.prepare(harness.service, '~/a.txt');
+      expect(prepared.prepared.display).toMatchObject({ kind: 'file_io', path: '/home/fake/a.txt' });
 
-      const result = await finish(execution);
+      const result = await prepared.run();
       expect(harness.calls).toEqual(['connect']);
       tool.expectOutcome(result);
     });
@@ -344,9 +368,9 @@ describe('tilde resolution against the reconnected host', () => {
   it('resolves ~ against the reconnected host home instead of /', async () => {
     const { service, calls } = pendingThenReadyHarness({ homeDir: '/home/me' });
     const tool = new GlobTool(service, stubWorkspaceContext('/workspace'), noopTelemetryService);
-    const execution = await tool.resolveExecution({ pattern: '**/*.ts', path: '~/projects' });
+    const preparation = await prepareNativeTool(tool, { pattern: '**/*.ts', path: '~/projects' });
     expect(calls).toEqual(['connect']);
-    expect((execution as Extract<ToolExecution, { execute: unknown }>).accesses).toEqual(
+    expect(preparation?.prepared.accesses).toEqual(
       ToolAccesses.searchTree('/home/me/projects'),
     );
   });
@@ -367,7 +391,7 @@ describe('tilde resolution against the reconnected host', () => {
     );
     registry.register(pending);
     const tool = new GlobTool(registryBackedService(registry), stubWorkspaceContext('/workspace'), noopTelemetryService);
-    await expect(tool.resolveExecution({ pattern: '**/*.ts', path: '~/projects' })).rejects.toThrow(
+    await expect(prepareNativeTool(tool, { pattern: '**/*.ts', path: '~/projects' })).rejects.toThrow(
       'connection refused',
     );
   });
@@ -394,19 +418,20 @@ describe('Bash environment generation guard', () => {
 
   it('rejects execution when the generation changes after a ready resolve', async () => {
     const harness = readyHarness(createFakeHostFs());
-    const resolved = bashTool(harness.service).resolveExecution({ command: 'echo hi' });
+    const prepared = await prepareCase(bashTool(harness.service), { command: 'echo hi' });
 
     await harness.registration.remove();
     harness.registry.register(replacementReadyEnvironment());
 
-    const result = await finish(resolved);
+    const result = await prepared.run();
     expect(result.isError).toBe(true);
     expect(result.output).toBe(ENVIRONMENT_CHANGED_OUTPUT);
   });
 
   it('does not treat a pending resolve reconnect as an environment change', async () => {
     const harness = connectSwappingHarness(createFakeHostFs());
-    const result = await finish(bashTool(harness.service).resolveExecution({ command: 'echo hi' }));
+    const prepared = await prepareCase(bashTool(harness.service), { command: 'echo hi' });
+    const result = await prepared.run();
 
     expect(harness.calls).toEqual(['connect']);
     expect(outputText(result)).not.toContain(ENVIRONMENT_CHANGED_OUTPUT);
@@ -431,7 +456,8 @@ describe('Bash environment generation guard', () => {
       },
     };
 
-    const result = await finish(bashTool(service).resolveExecution({ command: 'echo hi', cwd: '/tmp' }));
+    const prepared = await prepareCase(bashTool(service), { command: 'echo hi', cwd: '/tmp' });
+    const result = await prepared.run();
 
     expect(result.isError).toBe(true);
     expect(outputText(result)).toContain('cannot be resolved on the target');
