@@ -32,6 +32,7 @@ import { requestModelOf, type RequestModel } from '#/features/providerCatalog/ca
 import { runWithCredentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import {
   imageUploaderFor,
+  mediaAcceptsInlineMime,
   mediaAcceptsMime,
   mediaAcceptsSource,
   mediaCredentialProvider,
@@ -80,12 +81,7 @@ import { ISessionMediaStore } from './sessionMediaStore';
 import { fetchRemoteImage, isHttpUrl, RemoteImageFetchError } from './remoteImage';
 import { IAgentMediaResolverService } from './mediaResolver';
 import { createVideoUploader } from './registerMediaTools';
-import {
-  inlineVideoPart,
-  inlineVideoSupportedForProtocol,
-  isMediaUploadAuthError,
-  isVideoUploadUnsupportedError,
-} from './videoUpload';
+import { inlineVideoPart, isMediaUploadAuthError } from './videoUpload';
 
 const VIDEO_CACHE_SCOPE = 'video-upload-cache';
 const IMAGE_CACHE_SCOPE = 'image-upload-cache';
@@ -101,6 +97,8 @@ const AUDIO_UNAVAILABLE_TEXT =
   '[audio omitted: the uploaded file is no longer available]';
 const IMAGE_MEMO_MAX_BYTES = 8 * 1024 * 1024;
 const IMAGE_MEMO_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+const AV_MEMO_MAX_BYTES = 8 * 1024 * 1024;
+const AV_MEMO_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_BYTES = 20 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_LOW_BYTES = 10 * 1024 * 1024;
 const REMOTE_IMAGE_UNSUPPORTED_REASON =
@@ -141,6 +139,7 @@ interface MediaBudgetEntry {
   readonly kind: ResolvedMediaKind;
   readonly label: MediaLabel;
   readonly bytes: number;
+  readonly uploaded: boolean;
 }
 
 interface ResolvedMedia {
@@ -226,11 +225,14 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly imageUploadUnsupported = new Set<string>();
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly inlineOnlyUploads = new Set<string>();
+  private readonly videoUploadUnavailable = new Set<string>();
   private readonly materializedBlobRefs = new Map<string, Promise<DaemonFileRef | null>>();
   private readonly localizedRemoteImages = new Map<string, Promise<DaemonFileRef>>();
   private readonly persistedInlineOriginals = new Map<string, Promise<string | undefined>>();
   private readonly fitCaptions = new Map<string, string | null>();
   private readonly pendingFits = new Map<string, PendingFit>();
+  private readonly avMemo = new Map<string, { part: ContentPart; bytes: number }>();
+  private avMemoBytes = 0;
 
   async resolve(
     messages: readonly Message[],
@@ -352,6 +354,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
             kind,
             label,
             bytes: inlinePartBytes(resolved),
+            uploaded: uploadedMediaPart(resolved),
           });
           const media =
             user && resolved.type !== 'text'
@@ -371,6 +374,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           kind,
           label,
           bytes: inlinePartBytes(resolved),
+          uploaded: uploadedMediaPart(resolved),
         });
         const media =
           (user || hydratedBlobRef) && resolved.type !== 'text'
@@ -461,6 +465,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const dropped = this.budgetDropped;
     const pending = new Map<string, number>();
     for (const entry of entries) {
+      if (entry.uploaded) dropped.delete(entry.key);
       if (dropped.has(entry.key)) {
         omit(entry);
         continue;
@@ -1135,6 +1140,31 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     }
   }
 
+  private memoedAv(cacheKey: string, support: MediaKindSupport): ContentPart | undefined {
+    const entry = this.avMemo.get(cacheKey);
+    if (entry === undefined) return undefined;
+    if (!mediaAcceptsSource(support, entry.part)) return undefined;
+    this.avMemo.delete(cacheKey);
+    this.avMemo.set(cacheKey, entry);
+    return entry.part;
+  }
+
+  private memoizeAv(cacheKey: string, part: ContentPart, bytes: number): void {
+    if (bytes > AV_MEMO_MAX_BYTES) return;
+    const previous = this.avMemo.get(cacheKey);
+    if (previous !== undefined) {
+      this.avMemo.delete(cacheKey);
+      this.avMemoBytes -= previous.bytes;
+    }
+    this.avMemo.set(cacheKey, { part, bytes });
+    this.avMemoBytes += bytes;
+    for (const [key, entry] of this.avMemo) {
+      if (this.avMemoBytes <= AV_MEMO_MAX_TOTAL_BYTES) return;
+      this.avMemo.delete(key);
+      this.avMemoBytes -= entry.bytes;
+    }
+  }
+
   private async resolveVideoPart(
     ref: DaemonFileRef,
     request: LlmRequest,
@@ -1150,15 +1180,25 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const providerKey = model.providerType ?? model.protocol;
     const uploadSupported = support.sources.includes('file') || support.sources.includes('url');
     const uploadable = uploadSupported && supportsLlmUpload(request, 'video');
+    const accountHash = await accountHashFor(model);
     const coords: UploadCoords = {
       scope: VIDEO_CACHE_SCOPE,
       cacheKey: uploadable
-        ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`
-        : `${ref.fileId}\0${providerKey}`,
+        ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountHash}`
+        : `${ref.fileId}\0${providerKey}\0${model.protocol}`,
     };
-    const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords));
+    const uploadStateKey = `${model.id}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountHash}`;
+    const uploadCache =
+      uploadable &&
+      !this.videoUploadUnavailable.has(uploadStateKey) &&
+      !(await this.isUploadInlineOnly(coords));
+    if (!uploadCache && this.budgetDropped.has(ref.fileId)) {
+      return omittedMediaText('video', 'budget', label);
+    }
 
-    const memoed = this.resolved.get(coords.cacheKey);
+    const memoed =
+      this.resolved.get(coords.cacheKey) ??
+      (uploadCache ? undefined : this.memoedAv(coords.cacheKey, support));
     if (memoed !== undefined && (memoed.type === 'text' || mediaAcceptsSource(support, memoed))) {
       if (memoed.type === 'text') return videoTag(label);
       if (memoed.type !== 'video_url') return memoed;
@@ -1172,11 +1212,18 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       model,
       request,
       coords,
+      uploadStateKey,
       support,
       signal,
       uploadCache,
     );
-    if (memoize) this.resolved.set(coords.cacheKey, part);
+    if (memoize) {
+      if (part.type === 'video_url' && isDataUrl(part.videoUrl.url)) {
+        this.memoizeAv(coords.cacheKey, part, part.videoUrl.url.length);
+      } else {
+        this.resolved.set(coords.cacheKey, part);
+      }
+    }
     return part;
   }
 
@@ -1186,6 +1233,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     model: RequestModel,
     request: LlmRequest,
     coords: UploadCoords,
+    uploadStateKey: string,
     support: MediaKindSupport,
     signal: AbortSignal | undefined,
     uploadCache: boolean,
@@ -1220,7 +1268,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const media = sniffMediaMetadataFromBytes(bytes, 'video');
 
     const inlineSupported =
-      inlineVideoSupportedForProtocol(model.protocol) && support.sources.includes('inline');
+      support.sources.includes('inline') && mediaAcceptsInlineMime(support, mimeType);
     const uploader = uploadCache
       ? createVideoUploader(videoUploaderFor(request), {
           client: this.telemetry,
@@ -1245,6 +1293,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         signal,
       );
       if (!mediaAcceptsSource(support, uploaded)) {
+        this.videoUploadUnavailable.add(uploadStateKey);
         this.telemetry.track2('media_resolve_fallback', {
           kind: 'video',
           reason: 'upload_failed',
@@ -1264,19 +1313,17 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     } catch (error) {
       if (signal?.aborted) throw error;
       if (isMediaUploadAuthError(error)) throw error;
+      this.videoUploadUnavailable.add(uploadStateKey);
       if (error instanceof MediaUploadFailedError) await this.markUploadInlineOnly(coords);
       this.telemetry.track2('media_resolve_fallback', {
         kind: 'video',
         reason: 'upload_failed',
         model: model.spec.name,
       });
-      if (error instanceof MediaUploadFailedError || isVideoUploadUnsupportedError(error)) {
-        return {
-          part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
-          memoize: true,
-        };
-      }
-      return { part: videoTag(label), memoize: false };
+      return {
+        part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
+        memoize: true,
+      };
     }
   }
 
@@ -1414,7 +1461,19 @@ function inlineMediaBudgetEntry(
   const url = mediaUrlOf(part);
   if (!isDataUrl(url)) return undefined;
   const hash = createHash('sha256').update(kind).update('\0').update(url).digest('hex');
-  return { messageIndex, slotIndex, key: `inline\0${hash}`, kind, label, bytes: url.length };
+  return {
+    messageIndex,
+    slotIndex,
+    key: `inline\0${hash}`,
+    kind,
+    label,
+    bytes: url.length,
+    uploaded: false,
+  };
+}
+
+function uploadedMediaPart(part: ContentPart): boolean {
+  return isMediaPart(part) && !isDataUrl(mediaUrlOf(part));
 }
 
 function inlinePartBytes(part: ContentPart): number {

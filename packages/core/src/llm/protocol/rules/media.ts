@@ -16,6 +16,7 @@ export type MediaPosition = 'content' | 'tool_result';
 
 export interface MediaKindSupport {
   readonly mimes: ReadonlySet<string> | 'any';
+  readonly inlineMimes?: ReadonlySet<string>;
   readonly sources: readonly ('url' | 'inline' | 'file')[];
   readonly url?: (url: string) => boolean;
   readonly inToolResult: 'native' | 'relocate' | 'unsupported';
@@ -36,8 +37,18 @@ export function mediaSupportAt(
   return position === 'tool_result' && spec.inToolResult === 'unsupported' ? undefined : spec;
 }
 
+function baseMimeType(mimeType: string): string {
+  const semi = mimeType.indexOf(';');
+  return (semi === -1 ? mimeType : mimeType.slice(0, semi)).trim().toLowerCase();
+}
+
 export function acceptsMime(spec: MediaKindSupport, mimeType: string): boolean {
-  return spec.mimes === 'any' || spec.mimes.has(mimeType);
+  return spec.mimes === 'any' || spec.mimes.has(baseMimeType(mimeType));
+}
+
+export function acceptsInlineMime(spec: MediaKindSupport, mimeType: string): boolean {
+  const normalized = baseMimeType(mimeType);
+  return spec.inlineMimes === undefined ? acceptsMime(spec, normalized) : spec.inlineMimes.has(normalized);
 }
 
 export function acceptsSource(spec: MediaKindSupport, part: MediaPart): boolean {
