@@ -633,6 +633,7 @@ describe('AgentLifecycleService', () => {
         },
       },
     );
+    ix.set(IKosongConfigService, { _serviceBrand: undefined, ready: Promise.resolve() });
     ix.stub(ISessionLockService, new InMemorySessionLockService());
     ix.set(IAgentLifecycleService, new SyncDescriptor(AgentLifecycleService));
   });

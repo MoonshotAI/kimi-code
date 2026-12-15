@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Jimp } from 'jimp';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   EditorKeyboardController,
@@ -135,12 +135,18 @@ function withExifOrientation(jpeg: Uint8Array, orientation: number): Uint8Array 
 }
 
 describe('clipboard image paste compression', () => {
+  let oversized: Uint8Array;
+
+  beforeAll(async () => {
+    oversized = await solidPng(3600, 1800);
+  });
+
   beforeEach(() => {
     readClipboardMedia.mockReset();
   });
 
   it('downsamples an oversized pasted image before storing it', async () => {
-    const big = await solidPng(3600, 1800);
+    const big = oversized.slice();
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
 
     const { store, pasteImage } = createPasteHarness();
@@ -160,7 +166,7 @@ describe('clipboard image paste compression', () => {
   });
 
   it('honors the harness [image] max_edge_px when pasting', async () => {
-    const big = await solidPng(3600, 1800);
+    const big = oversized.slice();
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
 
     const { store, pasteImage } = createPasteHarness({
@@ -178,7 +184,7 @@ describe('clipboard image paste compression', () => {
   });
 
   it('records the pre-compression original in memory for an oversized paste', async () => {
-    const big = await solidPng(3600, 1800);
+    const big = oversized.slice();
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
 
     const { store, pasteImage } = createPasteHarness();
@@ -198,7 +204,7 @@ describe('clipboard image paste compression', () => {
 
   it('does not persist the original at paste time, even with a known session', async () => {
     const sessionDir = await mkdtemp(join(tmpdir(), 'kimi-paste-session-'));
-    const big = await solidPng(3600, 1800);
+    const big = oversized.slice();
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
 
     const { store, pasteImage } = createPasteHarness({ sessionDir });
@@ -270,7 +276,7 @@ describe('clipboard image paste compression', () => {
   });
 
   it('emits image_compress telemetry tagged tui_paste through host.track', async () => {
-    const big = await solidPng(3600, 1800);
+    const big = oversized.slice();
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
 
     const { track, pasteImage } = createPasteHarness();
@@ -307,7 +313,7 @@ describe('clipboard image paste compression', () => {
   });
 
   it('uploads the compressed bytes when paste-time compression changed them (v2)', async () => {
-    const big = await solidPng(3600, 1800);
+    const big = oversized.slice();
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
     const uploadFile = uploadFileMock('file-9');
 

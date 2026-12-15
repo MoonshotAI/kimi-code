@@ -96,3 +96,12 @@ await test('names the runner image only when GitHub sets both of its variables, 
   assert.deepEqual(runEnvironment({ ImageOS: 'ubuntu24', ImageVersion: '20251201.1' }), { node: process.version, arch: process.arch, image: 'ubuntu24 20251201.1' });
   assert.deepEqual(runEnvironment({}), { node: process.version, arch: process.arch, image: null });
 });
+
+await test('the reporter counts explicit missing dependency pairs without storing free-form console text', async () => {
+  const { default: Reporter } = await import('./vitest-nightly-results.mjs');
+  const reporter = new Reporter();
+  const warning = '[createInstance] eventDispatcher depends on logService which is NOT registered.';
+  reporter.onUserConsoleLog({ type: 'stderr', content: `${warning}\nexample ${warning}\n${warning}\n` });
+  reporter.onUserConsoleLog({ type: 'stdout', content: warning });
+  assert.deepEqual([...reporter.missingServices], [['eventDispatcher → logService', 2]]);
+});

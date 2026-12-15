@@ -28,6 +28,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # reconnect 的用例要先构建 CLI，ci.yml 在构建作业里单独跑它们。
       - name: Run every unit test once with coverage
+        id: instrumented
         continue-on-error: true
         run: >-
           pnpm exec vitest run --exclude='**/test/reconnect/**'
@@ -53,3 +54,8 @@ jobs:
             .tmp/unit-coverage/never-executed.tsv
           if-no-files-found: warn
           retention-days: 30
+      - name: Compare failing files on the same runner without instrumentation
+        if: ${{ !cancelled() && steps.instrumented.outcome == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        run: node scripts/unit-coverage-control.mjs
