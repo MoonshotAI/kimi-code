@@ -704,6 +704,7 @@ class ScenarioSession {
   private withoutProject: true | undefined;
   private serverFolderTaken: true | undefined;
   private configuredModel: string | undefined;
+  private readonly configEdits = new Set<string>();
   private exceptPlatforms: readonly string[] = [];
   private options: ScenarioOptions = {};
   private readonly stepRequests: StepRequests[] = [];
@@ -823,7 +824,9 @@ class ScenarioSession {
         base.step(
           CONFIG_TITLE,
           async () => {
+            const before = config;
             config = edit(config);
+            for (const section of changedConfigSections(before, config)) this.configEdits.add(section);
             this.configuredModel = configuredModelOf(config);
             await writeKimiConfig(home.dataDir, config, options.configFile);
           },
@@ -1425,6 +1428,9 @@ class ScenarioSession {
         kimiAccount: options.kimiAccount ?? null,
         workspaceTrust: options.workspaceTrust ?? null,
         args: options.args ?? null,
+        kimiCliSession: options.kimiCliSession === undefined ? null : true,
+        serverToken: options.serverToken ?? null,
+        configEdits: [...this.configEdits],
       },
       disk,
       closing: this.closing,
@@ -1782,6 +1788,15 @@ export function selfTestCoverage(): void {
 
 function configuredModelOf(config: KimiConfig): string | undefined {
   return config.defaultModel === undefined ? undefined : config.models?.[config.defaultModel]?.model;
+}
+
+function changedConfigSections(before: KimiConfig, after: KimiConfig): string[] {
+  const changed = (left: object, right: object): string[] => {
+    const was = new Map(Object.entries(left));
+    const is = new Map(Object.entries(right));
+    return [...new Set([...was.keys(), ...is.keys()])].filter((key) => JSON.stringify(was.get(key)) !== JSON.stringify(is.get(key)));
+  };
+  return [...changed(before, after).filter((key) => key !== 'extra' && key !== 'raw'), ...changed(before.extra ?? {}, after.extra ?? {})];
 }
 
 async function installReleasedSession(home: TestHome, version: true | string): Promise<ReleasedSession> {
