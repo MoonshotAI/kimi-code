@@ -74,6 +74,7 @@ export function userMessageItem(
   origin: PromptOrigin | undefined,
   content: readonly ContentPart[],
   time: number,
+  steered = false,
 ): UserMessageItem {
   const presented = userMessageOriginOf(origin);
   const text: string[] = [];
@@ -105,6 +106,7 @@ export function userMessageItem(
     created_at: isoTime(time),
     prompt_ids: promptIdsOf(presented, promptId === undefined ? [] : [promptId]),
     placement,
+    ...(steered ? { steered: true } : {}),
     origin: presented,
     text: presented.kind === 'cron' ? cronPromptOf(text.join('\n')) : text.join('\n'),
     attachments,

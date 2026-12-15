@@ -1056,6 +1056,7 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.skills[].path: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.skills[]: object closed
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.status: enum "ended"|"running"
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.steered: boolean optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.step_index: integer maximum=9007199254740991 exclusiveMinimum=true optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.text: string
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.type: enum "user_message"
@@ -4738,6 +4739,7 @@ ws server message item.item<user_message>.skills[].name: string
 ws server message item.item<user_message>.skills[].path: string optional
 ws server message item.item<user_message>.skills[]: object
 ws server message item.item<user_message>.status: enum "ended"|"running"
+ws server message item.item<user_message>.steered: boolean optional
 ws server message item.item<user_message>.step_index: integer maximum=9007199254740991 exclusiveMinimum=0 optional
 ws server message item.item<user_message>.text: string
 ws server message item.item<user_message>.type: const "user_message"
@@ -5400,6 +5402,7 @@ ws server message turns.turns[].items[]<user_message>.skills[].name: string
 ws server message turns.turns[].items[]<user_message>.skills[].path: string optional
 ws server message turns.turns[].items[]<user_message>.skills[]: object
 ws server message turns.turns[].items[]<user_message>.status: enum "ended"|"running"
+ws server message turns.turns[].items[]<user_message>.steered: boolean optional
 ws server message turns.turns[].items[]<user_message>.step_index: integer maximum=9007199254740991 exclusiveMinimum=0 optional
 ws server message turns.turns[].items[]<user_message>.text: string
 ws server message turns.turns[].items[]<user_message>.type: const "user_message"

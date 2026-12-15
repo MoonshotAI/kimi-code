@@ -784,6 +784,238 @@ describe('ChatPane continuous turn chrome', () => {
       change: expect.objectContaining({ path: '/work/beta.ts', added: 5, removed: 0 }),
     }));
   });
+
+  it('collapses footer, browser sources and file summary across a steer handoff without continuation metadata', async () => {
+    const stats: Record<number, TurnFileHistoryChange[]> = {
+      7: [{ path: '/work/alpha.ts', status: 'modified', additions: 3, deletions: 1 }],
+      8: [{ path: '/work/beta.ts', status: 'added', additions: 5, deletions: 0 }],
+    };
+    const fetchChanges = Object.assign(
+      vi.fn(async (turnId: number) => stats[turnId]),
+      { getSignal: () => undefined },
+    ) satisfies FetchTurnFileChanges;
+    const first = turn({
+      id: 'a-steer-1',
+      role: 'assistant',
+      no: 1,
+      text: 'Before steer',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      daemonTurnId: 7,
+      forkTurnIndex: 7,
+      daemonTurnState: 'completed',
+      blocks: [
+        browserBlock('b-steer-1', 'https://example.com/before'),
+        { kind: 'tool', tool: { id: 'edit-steer-1', name: 'Edit', arg: '{}', status: 'ok' } },
+        { kind: 'text', text: 'Before steer', final: true },
+      ],
+    });
+    const steeredOpener = turn({ id: 'u-steer-opener', role: 'user', no: 2, text: 'Change direction', steered: true, steerPhase: 'injected' });
+    const runningTail = turn({
+      id: 'a-steer-2',
+      role: 'assistant',
+      no: 3,
+      text: '',
+      createdAt: '2026-01-01T00:01:00.000Z',
+      daemonTurnId: 8,
+      forkTurnIndex: 8,
+      daemonTurnState: 'running',
+      blocks: [{ kind: 'tool', tool: { id: 'write-steer-2', name: 'Write', arg: '{}', status: 'ok' } }],
+    });
+    const turns = ref<ChatTurn[]>([first, steeredOpener, runningTail]);
+    const working = ref(true);
+    app = createApp({
+      setup() {
+        return () => h(ChatPane, {
+          turns: turns.value,
+          working: working.value,
+          turnActive: working.value,
+          sessionId: 's-steer-chain',
+          cwd: '/work',
+        });
+      },
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(FetchTurnFileChangesKey, fetchChanges);
+    app.mount(host);
+    await nextTick();
+
+    expect(host.querySelectorAll('.turn-files')).toHaveLength(0);
+    expect(host.querySelectorAll('.a-msg-ft')).toHaveLength(0);
+    expect(host.querySelectorAll('.bsrc')).toHaveLength(0);
+    expect(fetchChanges).not.toHaveBeenCalled();
+
+    turns.value = [first, steeredOpener];
+    await nextTick();
+    expect(host.querySelectorAll('.turn-files')).toHaveLength(0);
+    expect(fetchChanges).not.toHaveBeenCalled();
+
+    turns.value = [first, steeredOpener, runningTail];
+    await nextTick();
+
+    working.value = false;
+    turns.value = [
+      first,
+      steeredOpener,
+      turn({
+        ...runningTail,
+        daemonTurnState: 'completed',
+        daemonTurnContinuation: 'none',
+        text: 'After steer',
+        blocks: [browserBlock('b-steer-2', 'https://example.com/after'), ...runningTail.blocks!, { kind: 'text', text: 'After steer' }],
+      }),
+    ];
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll('.turn-files')).toHaveLength(1);
+    });
+
+    const card = host.querySelector('.turn-files')!;
+    expect(card.closest('.a-msg')?.textContent).toContain('After steer');
+    expect([...card.querySelectorAll('button.tf-file')].map((row) => row.getAttribute('data-file-path'))).toEqual([
+      '/work/alpha.ts',
+      '/work/beta.ts',
+    ]);
+    expect(host.querySelectorAll('.a-msg-ft')).toHaveLength(1);
+    expect(host.querySelector('.a-msg-ft')?.closest('.a-msg')?.textContent).toContain('After steer');
+    expect(host.querySelectorAll('.bsrc')).toHaveLength(1);
+    expect(host.querySelector('.bsrc')?.closest('.a-msg')?.textContent).toContain('After steer');
+  });
+
+  it('settles a dangling continuous segment once the steered turn stops without assistant output', async () => {
+    const fetchChanges = Object.assign(
+      vi.fn(async (): Promise<TurnFileHistoryChange[]> => [{ path: '/work/alpha.ts', status: 'modified', additions: 2, deletions: 1 }]),
+      { getSignal: () => undefined },
+    ) satisfies FetchTurnFileChanges;
+    const first = turn({
+      id: 'a-dangling',
+      role: 'assistant',
+      no: 1,
+      text: 'Edited alpha',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      daemonTurnId: 7,
+      forkTurnIndex: 7,
+      daemonTurnState: 'completed',
+      daemonTurnContinuation: 'turn',
+      blocks: [
+        { kind: 'tool', tool: { id: 'edit-dangling', name: 'Edit', arg: '{}', status: 'ok' } },
+        { kind: 'text', text: 'Edited alpha', final: true },
+      ],
+    });
+    const steeredOpener = turn({ id: 'u-blocked-steer', role: 'user', no: 2, text: 'Stop and ask', steered: true, steerPhase: 'injected' });
+    const working = ref(true);
+    app = createApp({
+      setup() {
+        return () => h(ChatPane, {
+          turns: [first, steeredOpener],
+          working: working.value,
+          turnActive: working.value,
+          sessionId: 's-dangling',
+          cwd: '/work',
+        });
+      },
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(FetchTurnFileChangesKey, fetchChanges);
+    app.mount(host);
+    await nextTick();
+
+    expect(host.querySelectorAll('.turn-files')).toHaveLength(0);
+    expect(host.querySelectorAll('.a-msg-ft')).toHaveLength(0);
+
+    working.value = false;
+    await nextTick();
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll('.turn-files')).toHaveLength(1);
+    });
+    expect(host.querySelectorAll('.a-msg-ft')).toHaveLength(1);
+    expect(host.querySelector('.a-msg-ft')?.closest('.a-msg')?.textContent).toContain('Edited alpha');
+  });
+
+  it('keeps summaries and browser sources separate when an ordinary prompt follows an unanswered steer', async () => {
+    const stats: Record<number, TurnFileHistoryChange[]> = {
+      7: [{ path: '/work/alpha.ts', status: 'modified', additions: 2, deletions: 1 }],
+      8: [{ path: '/work/beta.ts', status: 'added', additions: 4, deletions: 0 }],
+    };
+    const fetchChanges = Object.assign(
+      vi.fn(async (turnId: number) => stats[turnId]),
+      { getSignal: () => undefined },
+    ) satisfies FetchTurnFileChanges;
+    const first = turn({
+      id: 'a-unanswered-first',
+      role: 'assistant',
+      no: 1,
+      text: 'Edited alpha',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      daemonTurnId: 7,
+      forkTurnIndex: 7,
+      daemonTurnState: 'completed',
+      blocks: [
+        browserBlock('b-unanswered-first', 'https://example.com/alpha'),
+        { kind: 'tool', tool: { id: 'edit-unanswered', name: 'Edit', arg: '{}', status: 'ok' } },
+        { kind: 'text', text: 'Edited alpha', final: true },
+      ],
+    });
+    const unansweredSteer = turn({ id: 'u-unanswered-steer', role: 'user', no: 2, text: 'Wait', steered: true, steerPhase: 'injected' });
+    const ordinaryUser = turn({ id: 'u-ordinary-after-steer', role: 'user', no: 3, text: 'New request' });
+    const runningSecond = turn({
+      id: 'a-ordinary-second',
+      role: 'assistant',
+      no: 4,
+      text: '',
+      createdAt: '2026-01-01T00:01:00.000Z',
+      daemonTurnId: 8,
+      forkTurnIndex: 8,
+      daemonTurnState: 'running',
+      blocks: [{ kind: 'tool', tool: { id: 'write-ordinary', name: 'Write', arg: '{}', status: 'ok' } }],
+    });
+    const turns = ref<ChatTurn[]>([first, unansweredSteer, ordinaryUser, runningSecond]);
+    const working = ref(true);
+    app = createApp({
+      setup() {
+        return () => h(ChatPane, {
+          turns: turns.value,
+          working: working.value,
+          turnActive: working.value,
+          sessionId: 's-unanswered-steer',
+          cwd: '/work',
+        });
+      },
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(FetchTurnFileChangesKey, fetchChanges);
+    app.mount(host);
+    await nextTick();
+
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll('.turn-files')).toHaveLength(1);
+    });
+    const midCard = host.querySelector('.turn-files')!;
+    expect(midCard.closest('.a-msg')?.textContent).toContain('Edited alpha');
+    expect([...midCard.querySelectorAll('button.tf-file')].map((row) => row.getAttribute('data-file-path'))).toEqual(['/work/alpha.ts']);
+    expect(host.querySelectorAll('.bsrc')).toHaveLength(1);
+    expect(host.querySelector('.bsrc')?.closest('.a-msg')?.textContent).toContain('Edited alpha');
+
+    working.value = false;
+    turns.value = [
+      first,
+      unansweredSteer,
+      ordinaryUser,
+      turn({
+        ...runningSecond,
+        daemonTurnState: 'completed',
+        daemonTurnContinuation: 'none',
+        text: 'Wrote beta',
+        blocks: [...runningSecond.blocks!, { kind: 'text', text: 'Wrote beta' }],
+      }),
+    ];
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll('.turn-files')).toHaveLength(2);
+    });
+    const cards = [...host.querySelectorAll('.turn-files')];
+    expect(cards.map((card) => [...card.querySelectorAll('button.tf-file')].map((row) => row.getAttribute('data-file-path')))).toEqual([
+      ['/work/alpha.ts'],
+      ['/work/beta.ts'],
+    ]);
+  });
 });
 
 describe('ChatPane worktree creation block', () => {

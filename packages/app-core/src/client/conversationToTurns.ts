@@ -551,7 +551,7 @@ function userTurn(
   undoTurnId: string | undefined,
 ): ChatTurn {
   const origin = item.origin;
-  const steered = item.placement === 'steer';
+  const steered = item.placement === 'steer' || item.steered === true;
   return withAttachments(
     {
       id: item.item_id,

@@ -726,6 +726,20 @@ describe('conversationToTurns', () => {
     expect(turns[3]).toMatchObject({ daemonTurnId: 1, forkTurnIndex: 2, sourceTurnId: 't1', sourceReplyId: 'a3' });
   });
 
+  it('keeps steer handoff metadata on a turn-opening steered user message', () => {
+    const turns = project([
+      turn(0, [opener('p0', 'build it'), answer('a0', 'Building.')], { continuation: 'turn' }),
+      turn(1, [opener('p1', 'also test', { steered: true }), answer('a1', 'Testing.')], { continuation: 'none' }),
+    ]);
+
+    expect(turns.map((value) => value.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(turns[0]).toMatchObject({ undoTurnId: 't0' });
+    expect(turns[0]?.steered).toBeUndefined();
+    expect(turns[2]).toMatchObject({ steered: true, steerPhase: 'injected', promptIds: ['p1'] });
+    expect(turns[1]).toMatchObject({ daemonTurnId: 1, daemonTurnContinuation: 'turn' });
+    expect(turns[3]).toMatchObject({ daemonTurnId: 2, daemonTurnContinuation: 'none' });
+  });
+
   it('reads the subagent id of an agent call from its refs or its persisted result', () => {
     const tools = toolsOf(project([turn(0, [
       opener('p0', 'delegate'),

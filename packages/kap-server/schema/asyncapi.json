@@ -3586,6 +3586,9 @@
                 ],
                 "type": "string"
               },
+              "steered": {
+                "type": "boolean"
+              },
               "step_index": {
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,

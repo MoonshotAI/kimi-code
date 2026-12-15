@@ -16190,6 +16190,9 @@
                                               ],
                                               "type": "string"
                                             },
+                                            "steered": {
+                                              "type": "boolean"
+                                            },
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,

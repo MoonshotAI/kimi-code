@@ -141,6 +141,7 @@ export const userMessageItemSchema = z.object({
   ...itemFields,
   prompt_ids: z.array(z.string().min(1)),
   placement: z.enum(['opener', 'steer']),
+  steered: z.boolean().optional(),
   origin: userMessageOriginSchema,
   text: z.string(),
   attachments: z.array(attachmentSchema),
