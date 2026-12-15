@@ -1,3 +1,8 @@
+import {
+  isManagedKimiCodeBaseUrl,
+  KIMI_CODE_PLATFORM_ID,
+  KIMI_CODE_PROVIDER_NAME,
+} from '@moonshot-ai/kimi-code-account';
 import { z } from 'zod';
 
 import { Service } from '#/_base/di/service';
@@ -15,6 +20,7 @@ import {
 import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { Error2, ErrorCodes } from '#/errors';
 import { llmMessageFromError } from '#/features/providerCatalog/catalog/errors';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { resolveMaxOutputTokens } from '#/features/providerCatalog/catalog/model/completion-budget';
 import type { ModelOverrides } from '#/features/providerCatalog/catalog/model/model.types';
 import {
@@ -25,12 +31,7 @@ import {
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
-import {
-  assertModelSupportsConfiguredEffort,
-  resolveSubagentModelPool,
-  SECONDARY_MODEL_SECTION,
-  type SecondaryModelConfig,
-} from '#/session/subagent/configSection';
+import { assertModelSupportsConfiguredEffort } from '#/session/subagent/configSection';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
@@ -40,20 +41,27 @@ import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester'
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import {
   modelSupportsThinking,
+  modelSupportsThinkingEffort,
+  normalizeRequestedThinkingEffort,
   resolveForcedThinkingEffort,
   resolveThinkingEffortForModel,
   resolveThinkingKeep,
 } from '@moonshot-ai/core/llm/thinking';
 
 import REVIEW_POLICY from './auto-review-policy.md?raw';
+import {
+  DEFAULT_AUTO_REVIEW_TIMEOUT_MS,
+  IAutoReviewCloudConfigService,
+  type AutoReviewCloudConfig,
+} from './cloudConfig';
 import { AUTO_REVIEW_SECTION, type AutoReviewConfig } from './configSection';
 import { AUTO_REVIEW_FLAG_ID } from './flag';
 import {
   ISessionAutoReviewService,
   type AutoReviewOutcome,
   type ProjectInstructions,
+  type ReviewBinding,
   type SessionReviewInput,
-  type SessionReviewRun,
 } from './review';
 
 const MAX_REVIEW_ATTEMPTS = 3;
@@ -103,11 +111,6 @@ const RESPONSE_FORMAT = {
   },
 } as const;
 
-interface ReviewBinding {
-  readonly modelAlias: string;
-  readonly effort?: string;
-}
-
 type AttemptResult =
   | AutoReviewOutcome
   | { readonly decision: 'retry'; readonly reason: string; readonly retryAfterMs?: number };
@@ -126,6 +129,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     @ISessionUsageService private readonly usage: ISessionUsageService,
     @ISessionContext private readonly session: ISessionContext,
     @ISessionInstructionsProvider private readonly instructions: ISessionInstructionsProvider,
+    @IAutoReviewCloudConfigService private readonly cloudConfig: IAutoReviewCloudConfigService,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
@@ -150,31 +154,96 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     return this.cachedInstructions;
   }
 
-  async execute(input: SessionReviewInput): Promise<SessionReviewRun> {
-    const binding = this.bindingFor(input.mainModelAlias);
-    this.assertReviewModelValid(binding.modelAlias);
-    const outcome = await this.runWithDeadline(input, binding);
-    return { modelAlias: binding.modelAlias, outcome };
+  async resolveBinding(mainModelAlias: string, signal: AbortSignal): Promise<ReviewBinding> {
+    const config = this.configService.get<AutoReviewConfig | undefined>(AUTO_REVIEW_SECTION);
+    const mainModel = this.tryGetModel(mainModelAlias);
+    const needsCloud = config?.model === undefined || config.timeoutMs === undefined;
+    const cloud = mainModel !== undefined && isManagedKimiModel(mainModel) && needsCloud
+      ? await this.cloudConfig.load(signal)
+      : undefined;
+    const selection = config?.model !== undefined
+      ? { modelAlias: config.model, effort: config.effort }
+      : (cloud === undefined || mainModel === undefined
+          ? undefined
+          : this.cloudModelBinding(cloud, mainModelAlias, mainModel, config?.effort))
+        ?? { modelAlias: mainModelAlias, effort: config?.effort };
+    this.assertReviewModelValid(selection.modelAlias);
+    return { ...selection, timeoutMs: config?.timeoutMs ?? cloud?.timeout_ms ?? DEFAULT_AUTO_REVIEW_TIMEOUT_MS };
   }
 
   assertConfigValid(): void {
-    const configured = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION)?.model
-      ?? resolveSubagentModelPool(this.configService)?.defaultModel;
+    const configured = this.configService.get<AutoReviewConfig | undefined>(AUTO_REVIEW_SECTION)?.model;
     if (configured !== undefined) this.assertReviewModelValid(configured);
   }
 
-  private bindingFor(mainModelAlias: string): ReviewBinding {
-    const config = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION);
-    if (config?.model !== undefined) return { modelAlias: config.model, effort: config.effort };
-    const pooled = resolveSubagentModelPool(this.configService)?.defaultModel;
-    if (pooled === undefined) return { modelAlias: mainModelAlias, effort: config?.effort };
-    const secondary = this.configService.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION);
-    return { modelAlias: pooled, effort: config?.effort ?? secondary?.defaultEffort };
+  async execute(input: SessionReviewInput): Promise<AutoReviewOutcome> {
+    return this.runWithDeadline(input);
+  }
+
+  private cloudModelBinding(
+    cloud: AutoReviewCloudConfig,
+    mainModelAlias: string,
+    mainModel: Model,
+    localEffort: string | undefined,
+  ): Omit<ReviewBinding, 'timeoutMs'> | undefined {
+    const target = cloud.model === undefined
+      ? { alias: mainModelAlias, model: mainModel }
+      : this.resolveManagedModelAlias(cloud.model, mainModel);
+    if (target === undefined || this.managedViolation(target.alias, target.model) !== undefined) return undefined;
+    if (localEffort === undefined) {
+      return { modelAlias: target.alias, cloudEffort: safeCloudEffort(target.model, cloud.effort) };
+    }
+    return safeCloudEffort(target.model, localEffort) === undefined ? undefined : { modelAlias: target.alias, effort: localEffort };
+  }
+
+  private tryGetModel(alias: string): Model | undefined {
+    try {
+      return this.providerCatalog.get(alias);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private resolveManagedModelAlias(
+    target: string,
+    mainModel: Model,
+  ): { readonly alias: string; readonly model: Model } | undefined {
+    const byName = this.providerCatalog.findByName(target);
+    const candidates = new Set<string>([
+      ...byName,
+      `${KIMI_CODE_PLATFORM_ID}/${target}`,
+      target,
+    ]);
+    let fallback: { readonly alias: string; readonly model: Model } | undefined;
+    for (const alias of candidates) {
+      const model = this.tryGetModel(alias);
+      if (model === undefined || !isManagedKimiModel(model)) continue;
+      if (model.providerName === mainModel.providerName) {
+        return { alias, model };
+      }
+      fallback ??= { alias, model };
+    }
+    return fallback;
+  }
+
+  private managedViolation(alias: string, model: Model): string | undefined {
+    const pinned = this.managedPolicy?.managedConfig?.[DEFAULT_MODEL_SECTION];
+    if (typeof pinned === 'string' && pinned.length > 0 && alias !== pinned) {
+      return `model is pinned to "${pinned}"`;
+    }
+    const modelsPolicy = this.managedPolicy?.policy?.models;
+    if (modelsPolicy === undefined) return undefined;
+    return modelPolicyViolation(modelsPolicy, {
+      alias,
+      id: model.id,
+      providerName: model.providerName,
+      providerType: model.providerType,
+    });
   }
 
   private assertReviewModelValid(modelAlias: string): void {
-    const config = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION);
-    const configured = config?.model ?? resolveSubagentModelPool(this.configService)?.defaultModel;
+    const config = this.configService.get<AutoReviewConfig | undefined>(AUTO_REVIEW_SECTION);
+    const configured = config?.model;
     const pinned = this.managedPolicy?.managedConfig?.[DEFAULT_MODEL_SECTION];
     if (typeof pinned === 'string' && pinned.length > 0 && modelAlias !== pinned) {
       throw managedModelBlocked(modelAlias, `model is pinned to "${pinned}"`);
@@ -185,7 +254,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
       modelsPolicy?.allowedModels !== undefined ||
       modelsPolicy?.deniedModels !== undefined;
     if (modelAlias !== configured && config?.effort === undefined && !hasModelsPolicy) return;
-    let model;
+    let model: Model;
     try {
       model = this.providerCatalog.get(modelAlias);
     } catch (error) {
@@ -196,12 +265,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
         { cause: error, details: { section: AUTO_REVIEW_SECTION, field: 'model', model: modelAlias } },
       );
     }
-    const violation = modelsPolicy === undefined ? undefined : modelPolicyViolation(modelsPolicy, {
-      alias: modelAlias,
-      id: model.id,
-      providerName: model.providerName,
-      providerType: model.providerType,
-    });
+    const violation = this.managedViolation(modelAlias, model);
     if (violation !== undefined) throw managedModelBlocked(modelAlias, violation);
     if (config?.effort === undefined) return;
     assertModelSupportsConfiguredEffort(
@@ -212,18 +276,15 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     );
   }
 
-  private async runWithDeadline(
-    input: SessionReviewInput,
-    binding: ReviewBinding,
-  ): Promise<AutoReviewOutcome> {
+  private async runWithDeadline(input: SessionReviewInput): Promise<AutoReviewOutcome> {
     let acquired = false;
     try {
       await this.acquireSlot(input.signal);
       acquired = true;
-      const deadline = createDeadlineAbortSignal(input.signal, input.timeoutMs);
+      const deadline = createDeadlineAbortSignal(input.signal, input.binding.timeoutMs);
       try {
         for (let attempt = 1; ; attempt += 1) {
-          const result = await this.reviewOnce(input, binding, deadline);
+          const result = await this.reviewOnce(input, deadline);
           if (result.decision !== 'retry') return result;
           if (attempt === MAX_REVIEW_ATTEMPTS) {
             return { decision: 'failed', kind: 'unavailable', reason: result.reason };
@@ -252,12 +313,11 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
 
   private async reviewOnce(
     input: SessionReviewInput,
-    binding: ReviewBinding,
     deadline: DeadlineAbortSignal,
   ): Promise<AttemptResult> {
     let outcome: LlmOutcome;
     try {
-      outcome = await this.sendRequest(input, binding, deadline.signal);
+      outcome = await this.sendRequest(input, deadline.signal);
     } catch (error) {
       if (deadline.signal.aborted) return deadlineFailure(deadline);
       const mapped = llmMessageFromError(error);
@@ -266,7 +326,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     }
     if (outcome.type === 'aborted') return deadlineFailure(deadline);
     if (outcome.type === 'failed') return classifyFailedOutcome(outcome, deadline);
-    void this.usage.record(input.agentContext, binding.modelAlias, outcome.usage, {
+    void this.usage.record(input.agentContext, input.binding.modelAlias, outcome.usage, {
       type: 'operation',
       turnId: input.turnId,
     });
@@ -283,23 +343,23 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
 
   private sendRequest(
     input: SessionReviewInput,
-    binding: ReviewBinding,
     signal: AbortSignal,
   ): Promise<LlmOutcome> {
+    const { binding } = input;
     const model = this.providerCatalog.get(binding.modelAlias);
     const overrides = this.configService.get<ModelOverrides>('modelOverrides');
     const thinkingConfig = this.configService.get<ThinkingConfig>(THINKING_SECTION);
     const strict = requiresStrictThinkingValidation(this.providerCatalog, model.protocol, model.providerType);
-    const resolvedEffort = binding.effort !== undefined
-      ? resolveThinkingEffortForModel(binding.effort, undefined, model.spec, strict)
+    const defaultEffort = binding.cloudEffort !== undefined
+      ? resolveThinkingEffortForModel(binding.cloudEffort, undefined, model.spec, strict)
       : lowestThinkingEffortForModel(model.spec);
     const thinkingEffort = binding.effort !== undefined
-      ? resolvedEffort
+      ? resolveThinkingEffortForModel(binding.effort, undefined, model.spec, strict)
       : (resolveForcedThinkingEffort(
           thinkingConfig?.forcedEffort,
-          resolvedEffort,
+          defaultEffort,
           drivesThinkingThroughTraits(model.providerType),
-        ) ?? resolvedEffort);
+        ) ?? defaultEffort);
     const sampling =
       overrides?.temperature === undefined && overrides?.topP === undefined
         ? undefined
@@ -361,6 +421,23 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     }
     this.activeReviews -= 1;
   }
+}
+
+function isManagedKimiModel(model: Model): boolean {
+  return model.providerName === KIMI_CODE_PROVIDER_NAME || isManagedKimiCodeBaseUrl(model.endpoint.baseUrl);
+}
+
+function safeCloudEffort(model: Model, configured: string | undefined): string | undefined {
+  const effort = normalizeRequestedThinkingEffort(configured);
+  if (effort === undefined) return undefined;
+  if (effort === 'off') {
+    if (model.spec.thinking?.alwaysThinking === true) return undefined;
+    if (model.spec.thinking?.supportEfforts !== undefined && model.spec.thinking.offEffort === undefined) {
+      return undefined;
+    }
+  }
+  if (!modelSupportsThinkingEffort(effort, model.spec, true)) return undefined;
+  return configured;
 }
 
 function lowestThinkingEffortForModel(spec: LlmModelSpec): ThinkingEffort {

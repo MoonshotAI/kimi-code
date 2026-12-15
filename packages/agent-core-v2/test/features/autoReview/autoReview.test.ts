@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LiveRef, ServiceIdentifier } from '#/_base/di/instantiation';
@@ -13,9 +17,12 @@ import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { BashParserService } from '#/app/bashParser/bashParserService';
-import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { LifecycleScope } from '#/app/scopes';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
+import type { IOAuthService } from '#/features/auth/auth';
 import {
   AutoReviewAncestryRecorded,
   AutoReviewCompleted,
@@ -23,6 +30,12 @@ import {
   autoReviewCallDecisionsKey,
   type AutoReviewAncestry,
 } from '#/features/autoReview/autoReviewEvents';
+import {
+  AutoReviewCloudConfigService,
+  autoReviewCloudConfigSchema,
+  type AutoReviewCloudConfig,
+  type IAutoReviewCloudConfigService,
+} from '#/features/autoReview/cloudConfig';
 import { AUTO_REVIEW_SECTION } from '#/features/autoReview/configSection';
 import {
   buildReviewMessages,
@@ -51,7 +64,9 @@ import type { ISessionWorkdir } from '#/session/workdir/workdir';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
+import { ClientConfigClient } from '@moonshot-ai/kimi-code-account';
 import { call, createFakeModel, say, type FakeModel, type ScriptedStep } from '@moonshot-ai/testkit/model';
+import { serviceError, startKimiServices } from '@moonshot-ai/testkit/services';
 
 import { stubLog } from '../../_base/log/stubs';
 import { stubFlag } from '../../app/flag/stubs';
@@ -287,26 +302,55 @@ describe('SessionAutoReviewService', () => {
     readonly respond?: (signal: AbortSignal) => ScriptedStep | Promise<ScriptedStep>;
     readonly model?: string;
     readonly effort?: string;
+    readonly timeoutMs?: number;
     readonly configured?: boolean;
     readonly flagEnabled?: boolean;
     readonly secondaryModel?: { readonly defaultModel: string; readonly defaultEffort?: string };
     readonly catalogModel?: Model;
+    readonly catalogModels?: Readonly<Record<string, Model>>;
     readonly thinking?: ThinkingConfig;
+    readonly cloudConfig?: AutoReviewCloudConfig;
+    readonly cloudService?: IAutoReviewCloudConfigService;
+    readonly managedPolicy?: Pick<IManagedPolicyService, 'managedConfig' | 'policy'>;
   } = {}): SessionAutoReviewService {
     const registry = new ProviderCatalogService();
     const respond = options.respond ?? allowStep;
     fakeModel.lane('side').unscripted({ reply: (_request, { signal: requestSignal }) => respond(requestSignal) });
+    const autoReviewSection =
+      options.configured === false
+        ? undefined
+        : {
+            ...(options.model === undefined ? {} : { model: options.model }),
+            ...(options.effort === undefined ? {} : { effort: options.effort }),
+            ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+          };
+    const cloudService: IAutoReviewCloudConfigService = options.cloudService ?? {
+      _serviceBrand: undefined,
+      load: async () => options.cloudConfig,
+    };
+    const lookupModel = (alias: string): Model => {
+      if (options.catalogModels !== undefined) {
+        const entry = options.catalogModels[alias];
+        if (entry === undefined) throw new Error(`Unknown model: ${alias}`);
+        return entry;
+      }
+      if (alias === 'missing-model') throw new Error(`Unknown model: ${alias}`);
+      return options.catalogModel ?? baseModel;
+    };
     return disposables.add(new SessionAutoReviewService(
       stubFlag(options.flagEnabled ?? true),
       new StubConfigService({
-        ...(options.configured === false ? {} : { [AUTO_REVIEW_SECTION]: { model: options.model, effort: options.effort } }),
+        ...(autoReviewSection === undefined ? {} : { [AUTO_REVIEW_SECTION]: autoReviewSection }),
         ...(options.secondaryModel === undefined ? {} : { [SECONDARY_MODEL_SECTION]: options.secondaryModel }),
         ...(options.thinking === undefined ? {} : { [THINKING_SECTION]: options.thinking }),
       }),
       {
-        get: (alias: string) => {
-          if (alias === 'missing-model') throw new Error(`Unknown model: ${alias}`);
-          return options.catalogModel ?? baseModel;
+        get: lookupModel,
+        findByName: (name: string) => {
+          if (options.catalogModels === undefined) return [];
+          return Object.entries(options.catalogModels)
+            .filter(([, model]) => model.spec.name === name)
+            .map(([alias]) => alias);
         },
         resolveAdapterIdentity: (...args: Parameters<IProviderCatalogService['resolveAdapterIdentity']>) =>
           registry.resolveAdapterIdentity(...args),
@@ -323,11 +367,24 @@ describe('SessionAutoReviewService', () => {
         agentsMdPaths: ['/workspace/AGENTS.md'],
         onDidChange: () => toDisposable(() => {}),
       } as unknown as ISessionInstructionsProvider,
+      cloudService,
+      options.managedPolicy as IManagedPolicyService | undefined,
     ));
   }
 
-  async function execute(svc: SessionAutoReviewService, parentSignal = signal, timeoutMs = 30_000) {
-    return svc.execute({ agentContext: mainAgentContext, turnId: 0, mainModelAlias: 'main-model', signal: parentSignal, timeoutMs, messages: [] });
+  async function execute(
+    svc: SessionAutoReviewService,
+    parentSignal = signal,
+    timeoutMs?: number,
+    mainModelAlias = 'main-model',
+  ) {
+    const resolved = await svc.resolveBinding(mainModelAlias, parentSignal);
+    const binding = timeoutMs === undefined ? resolved : { ...resolved, timeoutMs };
+    return {
+      modelAlias: binding.modelAlias,
+      timeoutMs: binding.timeoutMs,
+      outcome: await svc.execute({ agentContext: mainAgentContext, turnId: 0, binding, signal: parentSignal, messages: [] }),
+    };
   }
 
   const effortModel = (thinking: Model['spec']['thinking'], providerType?: string, supportsThinking = true): Model => ({
@@ -361,13 +418,13 @@ describe('SessionAutoReviewService', () => {
     ['[auto_review].effort = off when explicitly configured', { effort: 'off' }, 'off'],
     ['[auto_review].effort while thinking is disabled', { effort: 'high', thinking: { enabled: false } }, 'high'],
     ['[auto_review].effort over forced effort on a trait-driven provider', { effort: 'low', thinking: { forcedEffort: 'max' }, providerType: 'kimi' }, 'low'],
-    ['[secondary_model].default_effort with the borrowed secondary model', { configured: false, secondaryModel: pooled }, 'high'],
-    ['[auto_review].effort over the borrowed [secondary_model].default_effort', { effort: 'max', secondaryModel: pooled }, 'max'],
+    ['the main model lowest non-off effort without borrowing [secondary_model]', { configured: false, secondaryModel: pooled }, 'low'],
     ['the review model lowest non-off effort without borrowing [secondary_model].default_effort', { model: 'review-model', secondaryModel: pooled }, 'low'],
   ] as const)('requests %s', async (_label, options, effort) => {
     const { providerType, ...rest } = options as typeof options & { readonly providerType?: string };
     const catalogModel = effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' }, providerType);
-    await execute(makeSessionService({ catalogModel, ...rest }));
+    const result = await execute(makeSessionService({ catalogModel, ...rest }));
+    expect(result.modelAlias).toBe('model' in rest ? rest.model : 'main-model');
     expect(requestedEfforts).toEqual([effort]);
   });
 
@@ -375,11 +432,202 @@ describe('SessionAutoReviewService', () => {
     const catalogModel = effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' });
     expect(() => makeSessionService({ catalogModel, model: 'review-model', effort: 'xhigh' }))
       .toThrow('[auto_review].effort "xhigh" is not supported by model "review-model"');
-    expect(() => makeSessionService({ catalogModel, secondaryModel: { defaultModel: 'secondary-model' }, effort: 'xhigh' }))
-      .toThrow('[auto_review].effort "xhigh" is not supported by model "secondary-model"');
-    await expect(execute(makeSessionService({ catalogModel, effort: 'xhigh' })))
+    await expect(execute(makeSessionService({ catalogModel, secondaryModel: { defaultModel: 'secondary-model' }, effort: 'xhigh' })))
       .rejects.toThrow('[auto_review].effort "xhigh" is not supported by model "main-model"');
     expect(requestedEfforts).toEqual([]);
+  });
+
+  const managedModel = (
+    name: string,
+    thinking?: Model['spec']['thinking'],
+    providerType = 'kimi',
+  ): Model => ({
+    ...baseModel,
+    providerName: 'managed:kimi-code',
+    providerType,
+    endpoint: { baseUrl: 'https://api.kimi.com/coding/v1' },
+    spec: {
+      ...baseModel.spec,
+      provider: 'managed:kimi-code',
+      name,
+      ...(thinking === undefined ? {} : { thinking }),
+    },
+  });
+
+  it('resolves [auto_review] > cloud auto_review > main model for managed Kimi Code models', async () => {
+    const primary = managedModel('kimi-primary', { alwaysThinking: true, supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' });
+    const highspeed = managedModel('kimi-for-coding-highspeed', { alwaysThinking: true });
+    const fast = managedModel('kimi-fast', { alwaysThinking: true, supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' });
+    const catalogModels = {
+      'kimi-code/kimi-primary': primary,
+      'kimi-code/kimi-for-coding-highspeed': highspeed,
+      'kimi-code/kimi-fast': fast,
+      'custom/main': baseModel,
+    };
+    const cloudConfig: AutoReviewCloudConfig = {
+      model: 'kimi-fast',
+      effort: 'high',
+      timeout_ms: 45_000,
+    };
+
+    const viaCloud = await execute(makeSessionService({
+      configured: false,
+      secondaryModel: { defaultModel: 'kimi-code/kimi-for-coding-highspeed', defaultEffort: 'max' },
+      catalogModels,
+      cloudConfig,
+    }), signal, undefined, 'kimi-code/kimi-primary');
+    expect(viaCloud.modelAlias).toBe('kimi-code/kimi-fast');
+    expect(viaCloud.timeoutMs).toBe(45_000);
+    expect(requestedEfforts.at(-1)).toBe('high');
+
+    const viaHighspeed = await execute(makeSessionService({
+      configured: false,
+      catalogModels,
+      cloudConfig: { model: 'kimi-for-coding-highspeed', timeout_ms: 25_000 },
+    }), signal, undefined, 'kimi-code/kimi-primary');
+    expect(viaHighspeed.modelAlias).toBe('kimi-code/kimi-for-coding-highspeed');
+    expect(viaHighspeed.timeoutMs).toBe(25_000);
+    expect(requestedEfforts.at(-1)).toBe('on');
+
+    const viaExplicit = await execute(makeSessionService({
+      model: 'kimi-code/kimi-fast',
+      catalogModels,
+      cloudConfig: { model: 'kimi-for-coding-highspeed', timeout_ms: 25_000 },
+    }), signal, undefined, 'kimi-code/kimi-primary');
+    expect(viaExplicit.modelAlias).toBe('kimi-code/kimi-fast');
+    expect(viaExplicit.timeoutMs).toBe(25_000);
+    expect(requestedEfforts.at(-1)).toBe('low');
+
+    const viaExplicitTimeout = await execute(makeSessionService({
+      timeoutMs: 60_000,
+      catalogModels,
+      cloudConfig,
+    }), signal, undefined, 'kimi-code/kimi-primary');
+    expect(viaExplicitTimeout.timeoutMs).toBe(60_000);
+
+    const loadCloud = vi.fn(async () => cloudConfig);
+    const cloudService = { _serviceBrand: undefined, load: loadCloud };
+    const bothExplicit = makeSessionService({
+      model: 'kimi-code/kimi-fast',
+      timeoutMs: 60_000,
+      catalogModels,
+      cloudService,
+    });
+    expect((await execute(bothExplicit, signal, undefined, 'kimi-code/kimi-primary')).modelAlias).toBe('kimi-code/kimi-fast');
+    expect(loadCloud).not.toHaveBeenCalled();
+
+    const nonManaged = makeSessionService({ configured: false, catalogModels, cloudService });
+    const fallback = await execute(nonManaged, signal, undefined, 'custom/main');
+    expect(fallback.modelAlias).toBe('custom/main');
+    expect(fallback.timeoutMs).toBe(30_000);
+    expect(loadCloud).not.toHaveBeenCalled();
+  });
+
+  it('loads cloud defaults over HTTP through AutoReviewCloudConfigService before requesting the review', async () => {
+    const services = await startKimiServices({ accessToken: 'tok-e2e' });
+    const cacheDir = await mkdtemp(join(tmpdir(), 'auto-review-cache-'));
+    try {
+      services.clientConfig('auto_review', { model: 'kimi-fast', effort: 'high', timeout_ms: 40_000 });
+      const bootstrap = {
+        cacheDir,
+        getEnv: (name: string) => (name === 'KIMI_CODE_BASE_URL' ? services.baseUrl : undefined),
+      } as unknown as IBootstrapService;
+      const auth = {
+        getRegion: () => 'global',
+        getRegionAsync: async () => 'global',
+        getCachedAccessToken: async () => 'tok-e2e',
+      } as unknown as IOAuthService;
+      const primary = managedModel('kimi-primary', { alwaysThinking: true, supportEfforts: ['low', 'high'], defaultEffort: 'low' });
+      const fast = managedModel('kimi-fast', { alwaysThinking: true, supportEfforts: ['low', 'high'], defaultEffort: 'low' });
+      const svc = makeSessionService({
+        configured: false,
+        catalogModels: { 'kimi-code/kimi-primary': primary, 'kimi-code/kimi-fast': fast },
+        cloudService: new AutoReviewCloudConfigService(bootstrap, auth),
+      });
+
+      const first = await execute(svc, signal, undefined, 'kimi-code/kimi-primary');
+      const second = await execute(svc, signal, undefined, 'kimi-code/kimi-primary');
+
+      expect(first.modelAlias).toBe('kimi-code/kimi-fast');
+      expect(first.timeoutMs).toBe(40_000);
+      expect(first.outcome).toEqual({ decision: 'allow', risk: 'low' });
+      expect(second.outcome).toEqual({ decision: 'allow', risk: 'low' });
+      expect(requestedEfforts).toEqual(['high', 'high']);
+      expect(services.requests('client-configs')).toHaveLength(1);
+      expect(fakeModel.lane('side').requests()).toHaveLength(2);
+      services.verify();
+    } finally {
+      await services.close();
+      await rm(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['[auto_review].effort over forced and cloud effort', { effort: 'low', thinking: { forcedEffort: 'max' }, cloudConfig: { effort: 'high' } }, 'low'],
+    ['forced effort over cloud effort on a trait-driven provider', { thinking: { forcedEffort: 'max' }, cloudConfig: { effort: 'high' } }, 'max'],
+    ['cloud effort when local thinking settings leave it open', { cloudConfig: { effort: 'high' } }, 'high'],
+    ['cloud effort even when global thinking is disabled', { thinking: { enabled: false }, cloudConfig: { effort: 'high' } }, 'high'],
+  ] as const)('resolves cloud effort priority: %s', async (_label, options, effort) => {
+    const toggle = managedModel('kimi-toggle', { supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' });
+    await execute(makeSessionService({
+      ...options,
+      configured: 'effort' in options ? undefined : false,
+      catalogModels: { 'kimi-code/kimi-toggle': toggle },
+    }), signal, undefined, 'kimi-code/kimi-toggle');
+    expect(requestedEfforts).toEqual([effort]);
+  });
+
+  it('soft-falls back when cloud config is missing, unsupported, or blocked by managed policy', async () => {
+    const primary = managedModel('kimi-primary', { alwaysThinking: true, supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' });
+    const narrow = managedModel('kimi-narrow', { alwaysThinking: true, supportEfforts: ['high'], defaultEffort: 'high' });
+    const fast = managedModel('kimi-fast', { alwaysThinking: true, supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' });
+    const catalogModels = {
+      'kimi-code/kimi-primary': primary,
+      'kimi-code/kimi-narrow': narrow,
+      'kimi-code/kimi-fast': fast,
+    };
+
+    for (const cloudConfig of [
+      { model: 'not-in-plan', effort: 'high' },
+      { model: 'kimi-primary', effort: 'xhigh' },
+      { model: 'kimi-primary', effort: 'off' },
+    ]) {
+      requestedEfforts = [];
+      const result = await execute(makeSessionService({ configured: false, catalogModels, cloudConfig }), signal, undefined, 'kimi-code/kimi-primary');
+      expect(result.modelAlias).toBe('kimi-code/kimi-primary');
+      expect(requestedEfforts.at(-1)).toBe('low');
+    }
+
+    requestedEfforts = [];
+    const userEffortConflict = await execute(makeSessionService({
+      effort: 'low',
+      catalogModels,
+      cloudConfig: { model: 'kimi-narrow' },
+    }), signal, undefined, 'kimi-code/kimi-primary');
+    expect(userEffortConflict.modelAlias).toBe('kimi-code/kimi-primary');
+    expect(requestedEfforts.at(-1)).toBe('low');
+
+    const policies: Array<Pick<IManagedPolicyService, 'managedConfig' | 'policy'>> = [
+      { managedConfig: {}, policy: { ...EMPTY_MANAGED_POLICY, models: { deniedModels: ['kimi-code/kimi-fast'] } } },
+      { managedConfig: { [DEFAULT_MODEL_SECTION]: 'kimi-code/kimi-primary' }, policy: EMPTY_MANAGED_POLICY },
+    ];
+    for (const managedPolicy of policies) {
+      requestedEfforts = [];
+      const result = await execute(makeSessionService({
+        configured: false,
+        catalogModels,
+        cloudConfig: { model: 'kimi-fast', effort: 'high' },
+        managedPolicy,
+      }), signal, undefined, 'kimi-code/kimi-primary');
+      expect(result.modelAlias).toBe('kimi-code/kimi-primary');
+      expect(requestedEfforts.at(-1)).toBe('low');
+
+      expect(() => makeSessionService({
+        model: 'kimi-code/kimi-fast',
+        catalogModels,
+        managedPolicy,
+      })).toThrow('Blocked by managed policy');
+    }
   });
 
   it('derives the reviewer cache key from the session id', async () => {
@@ -515,10 +763,11 @@ describe('AutoReviewService', () => {
     const sessionReview: ISessionAutoReviewService = {
       _serviceBrand: undefined,
       assertConfigValid: () => {},
+      resolveBinding: async (mainModelAlias) => ({ modelAlias: `reviewer-for:${mainModelAlias}`, timeoutMs: 30_000 }),
       projectInstructions: options.projectInstructions ?? (async () => ({ agentsMd: 'Do not delete user-data.', agentsMdPaths: ['/workspace/AGENTS.md'] })),
       execute: async (input) => {
         sentInputs.push(input);
-        return { modelAlias: input.mainModelAlias, outcome: await runSessionReview(input) };
+        return runSessionReview(input);
       },
     };
     const reviewer = disposables.add(new AutoReviewService(
@@ -534,7 +783,6 @@ describe('AutoReviewService', () => {
       }),
       { history: () => (restored ? history : []), resolveModelContext: () => resolveLoopModel() } as unknown as IAgentLoopService,
       sessionReview,
-      new StubConfigService(),
       {
         ...stubWorkspaceContext('/workspace'),
         get workDir() { return workspaceDir; },
@@ -611,5 +859,68 @@ describe('AutoReviewService', () => {
     runSessionReview = async () => ({ decision: 'failed', kind: 'config', reason: 'HTTP 401' });
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(2);
+  });
+});
+
+describe('autoReview cloud config', () => {
+  it('keeps valid cloud fields and drops invalid ones', () => {
+    const valid = { model: 'kimi-fast', effort: 'low', timeout_ms: 45_000 };
+    expect(autoReviewCloudConfigSchema.parse(valid)).toEqual(valid);
+    expect(autoReviewCloudConfigSchema.parse({ model: '', effort: '  ', timeout_ms: 500 })).toEqual({});
+    expect(autoReviewCloudConfigSchema.parse(null)).toEqual({});
+  });
+
+  it('fetches auto_review once with the managed token after hydrating region, then caches, dedupes, and cools down after failure', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000_000);
+    const services = await startKimiServices({ accessToken: 'tok-123' });
+    try {
+      const expected = { model: 'kimi-for-coding-highspeed', timeout_ms: 20_000 };
+      services.clientConfig('auto_review', expected);
+      const bootstrap = {
+        cacheDir: '/tmp/unused',
+        getEnv: (name: string) => (name === 'KIMI_CODE_BASE_URL' ? services.baseUrl : undefined),
+      } as unknown as IBootstrapService;
+      const getRegionAsync = vi.fn(async () => 'global' as const);
+      const getCachedAccessToken = vi.fn(async () => 'tok-123');
+      const auth = { getRegion: () => 'global', getRegionAsync, getCachedAccessToken } as unknown as IOAuthService;
+      const client = () => new ClientConfigClient({
+        region: () => 'global',
+        baseUrlOverride: () => services.baseUrl,
+        cacheDir: () => undefined,
+      });
+
+      const svc = new AutoReviewCloudConfigService(bootstrap, auth, client());
+      const [first, concurrent] = await Promise.all([svc.load(signal), svc.load(signal)]);
+      expect(first).toEqual(expected);
+      expect(concurrent).toEqual(expected);
+      expect(await svc.load(signal)).toEqual(expected);
+      expect(services.requests('client-configs')).toHaveLength(1);
+      expect(getRegionAsync.mock.invocationCallOrder[0]!).toBeLessThan(getCachedAccessToken.mock.invocationCallOrder[0]!);
+      expect(getCachedAccessToken).toHaveBeenCalledWith('managed:kimi-code');
+      expect(services.requests('client-configs')[0]).toMatchObject({
+        method: 'POST',
+        json: { name: 'auto_review' },
+        authorization: 'Bearer tok-123',
+      });
+
+      services.clientConfig('auto_review', serviceError(503));
+      const failing = new AutoReviewCloudConfigService(bootstrap, auth, client());
+      expect(await failing.load(signal)).toBeUndefined();
+      expect(await failing.load(signal)).toBeUndefined();
+      expect(services.requests('client-configs')).toHaveLength(2);
+      vi.setSystemTime(1_000_000 + 6 * 60 * 1000);
+      expect(await failing.load(signal)).toBeUndefined();
+      expect(services.requests('client-configs')).toHaveLength(3);
+
+      const aborted = new AbortController();
+      aborted.abort();
+      expect(await failing.load(aborted.signal)).toBeUndefined();
+      expect(services.requests('client-configs')).toHaveLength(3);
+      services.verify();
+    } finally {
+      await services.close();
+      vi.useRealTimers();
+    }
   });
 });

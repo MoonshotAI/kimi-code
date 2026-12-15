@@ -40,6 +40,7 @@ const KIMI_CONFIG_DOMAINS = [
   'background',
   'subagent',
   'secondaryModel',
+  'autoReview',
   'mcp',
   'image',
   'modelCatalog',

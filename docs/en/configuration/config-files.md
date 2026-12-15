@@ -339,7 +339,7 @@ Retries only apply to transient failures: connection errors, timeouts, HTTP 429 
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `model` | `string` | `[secondary_model]` default model, or main model | Model alias used for independent review requests |
+| `model` | `string` | Main model | Model alias used for independent review requests |
 | `effort` | `string` | — | Thinking effort for review requests; must be an effort the review model supports, or a configuration error is reported |
 | `timeout_ms` | `integer` | `30000` | Review deadline in milliseconds, from `1000` to `120000` |
 
@@ -347,7 +347,7 @@ Only `Bash` and MCP tool calls that no explicit rule approves and static analysi
 
 The reviewer receives the current organization-managed instructions in its system prompt, the current working directory, the current AGENTS.md snapshot (loaded on first review and refreshed when workspace instructions change), the user and parent instructions still in context after compaction (each user instruction carries up to the last 2,000 characters of the agent reply it answers), compaction summaries (used only to retain explicit boundaries, never to grant authorization), completed prior tool calls (including whether you approved them; `Edit` `old_string` values are capped at 3,000 characters while `new_string` is kept in full), and the pending tool's complete arguments and target Git working-tree status (probed only within the workspace and approved additional directories). Tool output text and media are not sent. A request that exceeds the model window fails that review. If retained authorization instructions or the working directory change during review, the result is not used to execute the action.
 
-Review requests resolve thinking effort independently of the main loop and global `[thinking]` settings. When `effort` is set, reviews use it. When `effort` is unset and the review borrows the `[secondary_model]` default model, it also borrows that section's `default_effort`. Otherwise, a thinking-capable review model defaults to its lowest non-`off` effort (`on` for toggle-only models, `off` for models without thinking), unaffected by `[thinking].enabled = false` or `[thinking].effort`. Higher efforts take longer; lower `effort` or raise `timeout_ms` if reviews time out.
+Review requests resolve thinking effort independently of the main loop and global `[thinking]` settings, and do not borrow `[secondary_model]`. When `effort` is set, reviews use it. Otherwise, a thinking-capable review model defaults to its lowest non-`off` effort (`on` for toggle-only models, `off` for models without thinking), unaffected by `[thinking].enabled = false` or `[thinking].effort`. Higher efforts take longer; lower `effort` or raise `timeout_ms` if reviews time out.
 
 ```toml
 [auto_review]
