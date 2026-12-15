@@ -12,6 +12,7 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { AgentTaskLifecycleBridge, IAgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
@@ -2736,6 +2737,9 @@ function agentHandle(
         }
         if (serviceId === IEventBus) return eventBus;
         if (serviceId === IEventDispatcher) return dispatcher;
+        if (serviceId === IAgentTaskLifecycleBridge) {
+          return new AgentTaskLifecycleBridge(dispatcher, { _serviceBrand: undefined, agentId: id } as IAgentScopeContext);
+        }
         if (serviceId === ITelemetryService) return noopTelemetryService;
         if (serviceId === IAgentLifecycleService) return lifecycle;
         return undefined;

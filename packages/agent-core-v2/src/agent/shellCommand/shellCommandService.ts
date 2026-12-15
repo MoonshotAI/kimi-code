@@ -11,10 +11,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { ToolUpdate } from '#/tool/toolContract';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import { createTaskCompletionEntry } from '#/agent/task/taskOutput';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
-import { toErrorMessage } from '#/_base/errors/errorMessage';
+import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { isToolDetachAck } from '#/tool/executor';
 import { AgentEvent2 } from '#/app/event/event2';
@@ -78,6 +75,7 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
+    @IAgentTaskLifecycleBridge private readonly taskLifecycle: AgentTaskLifecycleBridge,
     @IAgentPermissionGate permissionGate: IAgentPermissionGate,
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
@@ -136,7 +134,7 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
       const response = await handler;
       const output = response.content.map((part) => part.type === 'text' ? part.text : '').join('');
       if (isToolDetachAck(response)) {
-        this.completeDetached(call, handler);
+        this.taskLifecycle.trackDetachedTool(call, handler);
         this.notifyBackgrounded(output);
         backgrounded = true;
         return { stdout: output, stderr: '', isError: false, backgrounded: true };
@@ -202,38 +200,6 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
         backgrounded,
       });
     }
-  }
-
-  private completeDetached(call: ToolCall, handler: AgentToolExecutionHandler): void {
-    const started = agentTaskInfo(handler);
-    void this.dispatcher.dispatch(new TaskStarted({
-      agentId: this.scopeContext.agentId,
-      info: { ...started, status: 'running', endedAt: null },
-    }));
-    const complete = (info: ReturnType<typeof agentTaskInfo>): void => {
-      void this.dispatcher.dispatch(new TaskTerminated({ agentId: this.scopeContext.agentId, info }));
-      const output = handler.output(info.kind === 'question' ? 16_000 : 0);
-      const entry = createTaskCompletionEntry(info, call.id, {
-        outputPath: output.path,
-        outputSizeBytes: output.totalBytes,
-        previewBytes: Buffer.byteLength(output.preview),
-        truncated: output.truncated,
-        fullOutputAvailable: output.path !== undefined,
-        preview: output.preview,
-      });
-      this.loop.notify(entry);
-    };
-    void handler.wait().then(
-      () => complete(agentTaskInfo(handler)),
-      (error: unknown) => complete({
-        ...agentTaskInfo(handler),
-        status: 'failed',
-        endedAt: Date.now(),
-        stopReason: toErrorMessage(error),
-      }),
-    ).finally(() => {
-      this.toolExecutor.release(handler.taskId);
-    });
   }
 
   cancel(commandId: string): void {

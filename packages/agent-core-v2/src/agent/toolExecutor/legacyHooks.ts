@@ -146,6 +146,7 @@ export function legacySettledDidExecuteContext(
     fields: snapshot.fields,
     result,
     set: () => {},
+    defer: () => {},
   };
   return legacyDidExecuteContext(context);
 }

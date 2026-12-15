@@ -22,8 +22,6 @@ import type {
   ToolStoppingContext,
 } from './types';
 
-const LEGACY_ABORT_GRACE_MS = 2_000;
-
 export interface LegacyToolFields {
   [key: string]: unknown;
   status?: string;
@@ -64,10 +62,6 @@ export type LegacyToolPreparation =
       readonly matchesRule?: (ruleArgs: string) => boolean;
       startedAt?: number;
       durationMs?: number;
-      cancellation?: {
-        timer?: ReturnType<typeof setTimeout>;
-      };
-      onExecuted?: () => void;
     } & LegacyToolPreparationMetadata)
   | ({
       readonly kind: 'synthetic';
@@ -125,7 +119,6 @@ export class LegacyExecutableToolAdapter<Input = unknown>
         description: execution.description,
         approvalRule: execution.approvalRule,
         matchesRule: execution.matchesRule,
-        cancellation: {},
       },
     };
   }
@@ -140,6 +133,9 @@ export class LegacyExecutableToolAdapter<Input = unknown>
     const execution = prepared.execution;
     const startedAt = this.now();
     prepared.startedAt = startedAt;
+    context.defer(() => {
+      if (context.signal.aborted) this.measure(prepared);
+    });
     const legacyContext: ExecutableToolContext = {
       ...context.context,
       toolCallId: context.call.id,
@@ -156,26 +152,13 @@ export class LegacyExecutableToolAdapter<Input = unknown>
       set: (fields) => context.set(fields),
     };
     try {
-      let result: unknown;
-      try {
-        result = await execution.execute(legacyContext);
-        prepared.durationMs ??= Math.max(0, this.now() - startedAt);
-      } finally {
-        prepared.durationMs ??= Math.max(0, this.now() - startedAt);
-        const onExecuted = prepared.onExecuted;
-        prepared.onExecuted = undefined;
-        onExecuted?.();
-      }
+      const result = await execution.execute(legacyContext);
+      prepared.durationMs ??= Math.max(0, this.now() - startedAt);
       const coerced = coerceLegacyResult(result, this.name);
       Object.assign(prepared, legacyResultMetadata(coerced));
       return { ...legacyResult(coerced, this.name), durationMs: prepared.durationMs };
     } finally {
       prepared.durationMs ??= Math.max(0, this.now() - startedAt);
-      const cancellation = prepared.cancellation;
-      if (cancellation?.timer !== undefined) {
-        clearTimeout(cancellation.timer);
-        cancellation.timer = undefined;
-      }
     }
   }
 
@@ -194,11 +177,6 @@ export class LegacyExecutableToolAdapter<Input = unknown>
         );
       },
     });
-    const cancellation = prepared.cancellation ??= {};
-    cancellation.timer = setTimeout(() => {
-      cancellation.timer = undefined;
-      context.abandon(undefined, this.measure(prepared));
-    }, LEGACY_ABORT_GRACE_MS);
   }
 
   private measure(prepared: Extract<LegacyToolPreparation, { kind: 'execute' }>): number {

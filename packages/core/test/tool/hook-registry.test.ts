@@ -35,6 +35,7 @@ function decisionContext(args: unknown): ToolDecisionContext {
     context: undefined,
     signal: new AbortController().signal,
     prepared: undefined,
+    defer: () => {},
   };
 }
 
