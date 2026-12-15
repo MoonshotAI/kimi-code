@@ -1,18 +1,4 @@
 {
-  "desktop-stub-model": {
-    "apps/desktop/e2e/agent-confirm.spec.ts": 1,
-    "apps/desktop/e2e/agents-subagents.spec.ts": 2,
-    "apps/desktop/e2e/agents-tasks-todos.spec.ts": 2,
-    "apps/desktop/e2e/async-alert-and-user-answer.spec.ts": 1,
-    "apps/desktop/e2e/bash-background.spec.ts": 2,
-    "apps/desktop/e2e/downloads-and-print.spec.ts": 2,
-    "apps/desktop/e2e/leave-page.spec.ts": 1,
-    "apps/desktop/e2e/permissions-and-unsupported-requests.spec.ts": 1,
-    "apps/desktop/e2e/undelivered-records-and-session-cleanup.spec.ts": 2,
-    "apps/desktop/e2e/undetermined-and-history-leave.spec.ts": 1,
-    "apps/desktop/e2e/user-answers-and-takeover.spec.ts": 1,
-    "apps/desktop/tests/main/e2e-stub-model.test.ts": 1
-  },
   "kimi-service-stub": {
     "packages/kap-server/test/clientConfigs.test.ts": 1
   },

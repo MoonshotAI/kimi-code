@@ -5,7 +5,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
+import { useWorkspaceViews, type PanelTab } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
@@ -102,11 +102,12 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 function mountHeader(): void {
+  const { visibleWorkspace } = useWorkspaceViews();
   mocks.client = {
     activeSessionId: computed(() => sessionsStore().activeSessionId ?? ''),
     activeSessionArchived: ref(false),
     activeSessionEnvironment: ref('local'),
-    visibleWorkspace: computed(() => workspacesStore().visibleWorkspace),
+    visibleWorkspace,
   };
   app = createApp({ render: () => h(ChatHeader) });
   app.use(createKimiI18n({ locale: 'en' }));
@@ -115,6 +116,7 @@ function mountHeader(): void {
 }
 
 function mountEmptyConversation(): void {
+  const { activeWorkspaceId, visibleWorkspace, workspacesView } = useWorkspaceViews();
   const status = computed(() => ({
     cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
   }) as ConversationStatus);
@@ -135,11 +137,11 @@ function mountEmptyConversation(): void {
     loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
     sessionPlans: ref([]),
-    workspacesView: computed(() => workspacesStore().workspacesView),
-    activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
+    workspacesView,
+    activeWorkspaceId,
     draftEntry: ref('workspace'),
     draftEntryNonce: ref(0),
-    visibleWorkspace: computed(() => workspacesStore().visibleWorkspace),
+    visibleWorkspace,
     status,
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
@@ -177,6 +179,7 @@ function emptyConversationSeen(): EmptyConversationSeen {
 }
 
 function panelCtx(): PanelAdapterCtx {
+  const { activeWorkspaceId } = useWorkspaceViews();
   return {
     panel: {
       panelTabs: ref([]),
@@ -185,7 +188,7 @@ function panelCtx(): PanelAdapterCtx {
     },
     client: {
       activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-      activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
+      activeWorkspaceId,
       status: computed(() => ({
         cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
       })),

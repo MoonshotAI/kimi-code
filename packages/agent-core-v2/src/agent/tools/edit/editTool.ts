@@ -1,25 +1,29 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
-  resolvePathAccessPath,
-  type WorkspaceConfig,
-} from '#/tool/path-access';
+  failedToolReturn,
+  textToolReturn,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
+import {
+  FILE_MUTATION_NOTE,
+  prepareFileMutation,
+  runFileMutation,
+  type FileMutationPrepared,
+} from '#/agent/tools/fileMutation';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { literalRulePattern, matchesPathRuleSubject } from '#/tool/rule-match';
 import { IFileEditService } from '#/app/edit/fileEdit';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { IAgentPlanService } from '#/features/plan/plan';
-import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import {
-  ToolAccesses,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
+import { ToolAccesses } from '#/tool/toolContract';
 
 import { EditInputSchema, IEditTool, type EditInput } from './edit';
 import editDescriptionTemplate from './edit.md?raw';
+
+export type EditPrepared = FileMutationPrepared;
 
 export class EditTool implements IEditTool {
   declare readonly _serviceBrand: undefined;
@@ -35,92 +39,49 @@ export class EditTool implements IEditTool {
     @IAgentPlanService private readonly planService?: IAgentPlanService,
   ) {}
 
-  private workspaceConfig(view: EnvironmentWorkspaceView): WorkspaceConfig {
-    return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
-  }
-
-  async resolveExecution(args: EditInput): Promise<ToolExecution> {
-    const planTarget = await this.planService?.resolveFile(args.path);
-    if (planTarget !== undefined) {
-      const path = planTarget.path;
-      return {
-        accesses: ToolAccesses.readWriteFile(path),
+  async prepare({ args }: ToolPrepareContext<EditInput>): Promise<ToolPreparation<EditPrepared>> {
+    return prepareFileMutation(
+      this.name,
+      args.path,
+      {
+        accesses: (path) => ToolAccesses.readWriteFile(path),
         description: `Editing ${args.path}`,
-        display: { kind: 'file_io', operation: 'edit', path, before: args.old_string, after: args.new_string },
-        approvalRule: literalRulePattern(this.name, path),
-        matchesRule: (ruleArgs) => matchesPathRuleSubject(ruleArgs, path, {
-          cwd: planTarget.environmentPath.dirname(path), pathClass: planTarget.pathClass,
-        }),
-        execute: async () => {
-          const current = await this.planService?.resolveFile(path);
-          if (current === undefined || current.path !== path) return { isError: true, output: 'The active plan changed before execution. Retry the tool call.' };
-          return this.execution(args, path, current.fs);
-        },
-      };
-    }
-    const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
-    try {
-      const inspected = resolutionLease.environment;
-      const expectedGeneration = pinnedGeneration(inspected);
-      const view = new EnvironmentWorkspaceView(inspected, {
-        workDir: this.workspaceCtx.workDir,
-        additionalDirs: [
-          ...this.workspaceCtx.additionalDirs,
-          ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
-        ],
-      });
-      const env = view.host;
-      const workspace = this.workspaceConfig(view);
-      const path = resolvePathAccessPath(args.path, {
-        env,
-        shellPathBridge: view.shellPathBridge,
-        workspace,
-        operation: 'write',
-      });
-      return {
-        accesses: ToolAccesses.readWriteFile(path),
-        description: `Editing ${args.path}`,
-        display: {
+        display: (path) => ({
           kind: 'file_io',
           operation: 'edit',
           path,
           before: args.old_string,
           after: args.new_string,
-        },
-        approvalRule: literalRulePattern(this.name, path),
-        matchesRule: (ruleArgs) =>
-          matchesPathRuleSubject(ruleArgs, path, {
-            cwd: workspace.workspaceDir,
-            pathClass: env.pathClass,
-            homeDir: env.homeDir,
-          }),
-        execute: async () => {
-          const lease = await acquireOrWhenReady(this.environment, ['fs']);
-          try {
-            if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
-              return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
-            }
-            return await this.execution(args, path, lease.environment.fs!);
-          } finally {
-            lease.dispose();
-          }
-        },
-      };
-    } finally {
-      resolutionLease.dispose();
-    }
+        }),
+      },
+      this.environment,
+      this.workspaceCtx,
+      this.skillCatalog,
+      this.planService,
+    );
   }
 
-  private async execution(
+  async execute(
+    ctx: ToolExecuteContext<EditInput, AgentToolContext, AgentToolFields, EditPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, prepared } = ctx;
+    return runFileMutation(
+      prepared,
+      this.environment,
+      this.planService,
+      (fs) => this.editFile(ctx, args, prepared.path, fs),
+      (fs) => this.editFile(ctx, args, prepared.path, fs),
+    );
+  }
+
+  private async editFile(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
     args: EditInput,
     safePath: string,
     fs: IHostFileSystem,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<ToolReturn> {
     if (args.old_string === args.new_string) {
-      return {
-        isError: true,
-        output: 'No changes to make: old_string and new_string are exactly the same.',
-      };
+      return failedToolReturn('No changes to make: old_string and new_string are exactly the same.');
     }
 
     const result = await this.editor.edit({
@@ -131,18 +92,10 @@ export class EditTool implements IEditTool {
       replace_all: args.replace_all ?? false,
     }, fs);
     if (!result.ok) {
-      return { isError: true, output: result.error };
+      return failedToolReturn(result.error);
     }
     const word = result.count === 1 ? 'occurrence' : 'occurrences';
-    return {
-      output: `Replaced ${String(result.count)} ${word} in ${args.path}`,
-      note: '<system>The change is applied; there is no need to Read the file back to check it.</system>',
-    };
+    ctx.set({ note: FILE_MUTATION_NOTE });
+    return textToolReturn(`Replaced ${String(result.count)} ${word} in ${args.path}`);
   }
 }
-
-registerAgentToolService(IEditTool, EditTool, {
-  name: 'Edit',
-  domain: 'edit',
-  requiredEnvironmentCapabilities: ['fs'],
-});

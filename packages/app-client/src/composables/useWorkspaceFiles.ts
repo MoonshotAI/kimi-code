@@ -1,17 +1,65 @@
 import { watch } from 'vue';
-import { isDaemonApiError, type AppSession, type FsEntry, type KimiWebApi, type ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { isAbsoluteLocalPath, logWarn, pathRelativeTo, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import {
+  isDaemonApiError,
+  isFileTooLargeError,
+  type AppSession,
+  type FsEntry,
+  type KimiWebApi,
+  type ReadRequestOptions,
+  type SuggestFilesOptions,
+} from '@moonshot-ai/app-core/api';
+import type { FileItem } from '@moonshot-ai/app-core/client';
+import { expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
+import { useWorkspaceViews } from './useWorkspaceViews';
 import { useWarningActions } from './useWarningActions';
 import type { FileSearch } from './useMentionMenu';
 
 const FS_PATH_NOT_FOUND_CODE = 40409;
+const FS_TOO_LARGE_CODE = 41302;
 const IMAGE_READ_MAX_BYTES = 10_485_760;
+const IMAGE_STREAM_MAX_BYTES = 50 * 1024 * 1024;
+const IMAGE_BLOB_CACHE_MAX_ENTRIES = 8;
+const IMAGE_BLOB_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 
-type SuggestRequest = [input: { query: string; limit: number }, options: { signal?: AbortSignal }];
+const imageBlobCache = new Map<string, { url: string; bytes: number }>();
+let imageBlobCacheBytes = 0;
+
+function isImageTooLargeError(err: unknown): boolean {
+  return isFileTooLargeError(err) || (isDaemonApiError(err) && err.code === FS_TOO_LARGE_CODE);
+}
+
+async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<string | null> {
+  const cached = imageBlobCache.get(key);
+  if (cached !== undefined) {
+    imageBlobCache.delete(key);
+    imageBlobCache.set(key, cached);
+    return cached.url;
+  }
+  if (typeof URL.createObjectURL !== 'function') return null;
+  try {
+    const blob = await load();
+    if (blob.size > IMAGE_STREAM_MAX_BYTES) return null;
+    const url = URL.createObjectURL(blob);
+    imageBlobCache.set(key, { url, bytes: blob.size });
+    imageBlobCacheBytes += blob.size;
+    while (imageBlobCache.size > IMAGE_BLOB_CACHE_MAX_ENTRIES || (imageBlobCacheBytes > IMAGE_BLOB_CACHE_MAX_BYTES && imageBlobCache.size > 1)) {
+      const oldest = imageBlobCache.entries().next().value;
+      if (oldest === undefined) break;
+      imageBlobCache.delete(oldest[0]);
+      imageBlobCacheBytes -= oldest[1].bytes;
+      URL.revokeObjectURL(oldest[1].url);
+    }
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+type SuggestRequest = [input: { query: string; limit: number }, options: SuggestFilesOptions];
 type SuggestResult = Awaited<ReturnType<KimiWebApi['suggestFiles']>>;
 
 function toSessionPullRequest(
@@ -56,19 +104,23 @@ async function suggestAtRoots(
     const [workDir, ...additional] = roots as [string, ...string[]];
     const [input, options] = request;
     const reachable = await Promise.all(
-      additional.map((root) => api.suggestFilesAtRoots([root], { ...input, limit: 1 }, options).then(() => [root], () => [])),
+      additional.map((root) =>
+        api.suggestFilesAtRoots([root], { ...input, limit: 1 }, { signal: options.signal }).then(() => [root], () => []),
+      ),
     );
     return api.suggestFilesAtRoots([workDir, ...reachable.flat()], ...request);
   }
 }
 
 function workspaceMachineApi(workspaceId: string | null | undefined) {
-  return getDeviceApi(workspaceId ? workspacesStore().workspaceById.get(workspaceId)?.hostId : undefined);
+  const { workspaceById } = useWorkspaceViews();
+  return getDeviceApi(workspaceId ? workspaceById.value.get(workspaceId)?.hostId : undefined);
 }
 
 export function useWorkspaceFiles() {
   const store = filesStore();
   const { pushOperationFailure } = useWarningActions();
+  const { activeWorkspaceId, visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
 
   async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
@@ -178,14 +230,14 @@ export function useWorkspaceFiles() {
         allowExternalSymlinks: true,
       });
     }
-    const workspace = workspacesStore().visibleWorkspace;
+    const workspace = visibleWorkspace.value;
     if (!workspace?.root) return null;
     const absolutePath = isAbsoluteLocalPath(path) ? path : `${workspace.root.replace(/[\\/]+$/, '')}/${path}`;
     return getDeviceApi(workspace.hostId).downloadHostFile(absolutePath, opts);
   }
 
   async function readHostFileContent(path: string) {
-    return workspaceMachineApi(workspacesStore().activeWorkspaceId).readHostFileContent(path);
+    return workspaceMachineApi(activeWorkspaceId.value).readHostFileContent(path);
   }
 
   async function probeWorkspacePath(path: string, kind: 'file' | 'folder'): Promise<boolean> {
@@ -193,8 +245,8 @@ export function useWorkspaceFiles() {
     if (!sid) {
       let abs = path;
       if (!isAbsoluteLocalPath(path)) {
-        const wid = workspacesStore().activeWorkspaceId;
-        const root = wid ? workspacesStore().mergedWorkspaces.find((w) => w.id === wid)?.root : undefined;
+        const wid = activeWorkspaceId.value;
+        const root = wid ? mergedWorkspaces.value.find((w) => w.id === wid)?.root : undefined;
         if (!root) return true;
         abs = `${root.replace(/[\\/]+$/, '')}/${path}`;
       }
@@ -252,37 +304,60 @@ export function useWorkspaceFiles() {
     }
   }
 
-  async function resolveImageUrl(src: string): Promise<string> {
-    if (/^(https?:|data:|blob:)/i.test(src)) return src;
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return src;
+  function sessionHostId(session: AppSession | undefined): string | undefined {
+    if (session?.hostId !== undefined) return session.hostId;
+    const wsId = session === undefined ? activeWorkspaceId.value : workspacesStore().workspaceIdForSession(session);
+    return wsId ? mergedWorkspaces.value.find((w) => w.id === wsId)?.hostId : undefined;
+  }
 
-    let path = src;
-    if (isAbsoluteLocalPath(path)) {
-      const cwd = sessionsStore().sessions.find((s) => s.id === sid)?.cwd;
-      const relative = cwd ? pathRelativeTo(path, cwd) : null;
-      if (relative) {
-        path = relative;
-      } else {
-        try {
-          const result = await readHostFileContent(path);
-          if (!result.isBinary || result.encoding !== 'base64') return src;
-          return `data:${result.mime};base64,${result.content}`;
-        } catch {
-          return src;
-        }
-      }
+  async function resolveLocalImage(candidate: string): Promise<string | null> {
+    const sid = sessionsStore().activeSessionId;
+    if (!sid) return null;
+    const session = sessionsStore().sessions.find((s) => s.id === sid);
+    const hostId = sessionHostId(session);
+    const deviceApi = getDeviceApi(hostId);
+    let path = /^file:/i.test(candidate) ? fileUrlPath(candidate) : candidate;
+    if (path === null) return null;
+    if (path === '~' || path.startsWith('~/')) {
+      const { home } = await deviceApi.getFsHome();
+      if (!home) return null;
+      path = expandWorkspacePathTilde(path, home);
     }
 
+    const relative = isAbsoluteLocalPath(path) && session?.cwd ? pathRelativeTo(path, session.cwd) : null;
+    if (isAbsoluteLocalPath(path) && relative === null) {
+      try {
+        const result = await deviceApi.readHostFileContent(path);
+        if (!result.isBinary || result.encoding !== 'base64') return null;
+        return `data:${result.mime};base64,${result.content}`;
+      } catch (err) {
+        if (!isImageTooLargeError(err)) return null;
+      }
+      return streamImageBlob(`${hostId ?? ''}\0${path}`, () => deviceApi.downloadHostFile(path, { maxBytes: IMAGE_STREAM_MAX_BYTES }));
+    }
+
+    const sessionPath = relative ?? path;
+    const api = getClientApi();
     try {
-      const api = getClientApi();
       const result = await api.readFile(sid, {
-        path,
+        path: sessionPath,
         length: IMAGE_READ_MAX_BYTES,
         allowExternalSymlinks: true,
       });
-      if (!result.isBinary || result.encoding !== 'base64' || result.truncated) return src;
-      return `data:${result.mime};base64,${result.content}`;
+      if (!result.isBinary || result.encoding !== 'base64') return null;
+      if (!result.truncated) return `data:${result.mime};base64,${result.content}`;
+    } catch (err) {
+      if (!isImageTooLargeError(err)) return null;
+    }
+    return streamImageBlob(`${sid}\0${sessionPath}`, () =>
+      api.downloadSessionFile(sid, sessionPath, { allowExternalSymlinks: true, maxBytes: IMAGE_STREAM_MAX_BYTES }),
+    );
+  }
+
+  async function resolveImageUrl(src: string): Promise<string> {
+    if (/^(https?:|data:|blob:)/i.test(src)) return src;
+    try {
+      return (await resolveLocalImage(src)) ?? src;
     } catch {
       return src;
     }
@@ -300,17 +375,26 @@ export function useWorkspaceFiles() {
     const root = options?.root;
     const workspaceId =
       session === undefined
-        ? workspacesStore().activeWorkspaceId
+        ? activeWorkspaceId.value
         : workspacesStore().workspaceIdForSession(session);
     if (!(root ?? workspaceId)) return [];
     const roots = root === undefined ? (session === undefined ? [] : rootsUnlessInPrimary(session)) : [root];
-    const request: SuggestRequest = [{ query, limit: 20 }, { signal: options?.signal }];
+    const toFileItems = (result: SuggestResult): FileItem[] =>
+      result.items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+    const onPreview = options?.onPreview;
+    const request: SuggestRequest = [
+      { query, limit: 20 },
+      {
+        signal: options?.signal,
+        onPreview: onPreview === undefined ? undefined : (result) => onPreview(toFileItems(result)),
+      },
+    ];
     try {
-      const { items } =
+      const result =
         roots.length > 0
           ? await suggestAtRoots(workspaceMachineApi(workspaceId), roots, ...request)
           : await suggestInWorkspace(workspaceId!, ...request);
-      return items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+      return toFileItems(result);
     } catch {
       return [];
     }

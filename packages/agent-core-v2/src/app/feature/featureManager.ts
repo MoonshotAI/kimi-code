@@ -1,4 +1,5 @@
 import type { Event } from '#/_base/event';
+import type { SyncDescriptor } from '#/_base/di/descriptors';
 import type {
   FiberHandle,
   FiberProvideOptions,
@@ -22,7 +23,7 @@ export interface IFeatureManager {
   provideUnit(recipe: ServiceRecipe, opts?: FiberProvideOptions): FiberHandle;
   provideUnit<T>(
     id: ServiceIdentifier<T>,
-    recipe: ServiceClassRecipe,
+    recipe: ServiceClassRecipe | SyncDescriptor<T>,
     opts?: FiberProvideOptions,
   ): FiberHandle<T>;
   unprovideUnit(name: string): Promise<void>;

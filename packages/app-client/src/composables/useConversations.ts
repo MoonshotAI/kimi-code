@@ -21,6 +21,7 @@ export interface ConversationEntry {
   readonly version: Ref<number>;
   view: ConversationView;
   latestPages: number;
+  replaceOnPage: boolean;
   loaded: boolean;
   loadError?: ConversationLoadError;
   loadingOlder: boolean;
@@ -54,11 +55,13 @@ export interface ConversationPool {
   trim(): void;
   forget(sessionId: string): void;
   whenLoaded(entry: ConversationEntry): Promise<void>;
+  replaceWithNextPage(): void;
 }
 
 export function createConversationPool(deps: {
   api: () => KimiWebApi;
   connection: () => KimiEventConnection | null;
+  debugContext?: () => boolean;
   maxParked: number;
   retain?: (entry: ConversationEntry) => boolean;
   listener?: ConversationPoolListener;
@@ -113,6 +116,7 @@ export function createConversationPool(deps: {
         version: ref(0),
         view: EMPTY_CONVERSATION,
         latestPages: 0,
+        replaceOnPage: false,
         loaded: false,
         loadingOlder: false,
         loadOlderError: false,
@@ -153,7 +157,8 @@ export function createConversationPool(deps: {
   function receivePage(entry: ConversationEntry, page: Extract<ConversationFrame, { type: 'turns' }>): void {
     const previous = entry.view.turns;
     const initial = !entry.loaded;
-    entry.view = mergeLatestPage(entry.view, page);
+    entry.view = entry.replaceOnPage ? { turns: page.turns, hasMore: page.has_more } : mergeLatestPage(entry.view, page);
+    entry.replaceOnPage = false;
     entry.latestPages += 1;
     entry.loaded = true;
     entry.loadError = undefined;
@@ -214,7 +219,11 @@ export function createConversationPool(deps: {
     entry.loadOlderError = false;
     commit(entry);
     try {
-      const page = await deps.api().getAgentTurns(entry.sessionId, entry.agentId, { beforeOrdinal, pageSize: OLDER_PAGE_SIZE });
+      const page = await deps.api().getAgentTurns(entry.sessionId, entry.agentId, {
+        beforeOrdinal,
+        pageSize: OLDER_PAGE_SIZE,
+        debugContext: deps.debugContext?.() === true,
+      });
       if (entries.get(keyOf(entry.sessionId, entry.agentId)) !== entry || entry.latestPages !== latestPages) return;
       entry.view = prependOlderPage(entry.view, page);
       if (entry.view.hasMore && entry.view.turns.length === beforeCount) entry.loadOlderError = true;
@@ -237,6 +246,8 @@ export function createConversationPool(deps: {
       return entry;
     },
     prefetch(sessionId, agentId) {
+      const parked = entries.get(keyOf(sessionId, agentId));
+      if (parked?.loadError !== undefined && parked.holders === 0) drop(parked);
       const entry = ensure(sessionId, agentId);
       trim();
       return entry;
@@ -275,6 +286,12 @@ export function createConversationPool(deps: {
         waiters.push(resolve);
         loadWaiters.set(entry, waiters);
       });
+    },
+    replaceWithNextPage() {
+      for (const entry of entries.values()) {
+        entry.replaceOnPage = true;
+        entry.latestPages += 1;
+      }
     },
   };
 }

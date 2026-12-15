@@ -2,7 +2,7 @@ import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
-import { isSessionAdminLocation, logError, logInfo, logWarn, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import { logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
@@ -13,8 +13,10 @@ import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionL
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
+import { useFlatSessions } from '../composables/useFlatSessions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
+import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import type { UseModelProviderState } from './useModelProviderState';
 import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
@@ -102,6 +104,8 @@ export interface WorkspaceBootDeps {
 export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
   const { pushOperationFailure } = useWarningActions();
   const { loadWorkspaces } = useWorkspaceLoader();
+  const { fetchFlatSessionsFirstPage } = useFlatSessions();
+  const { mergedWorkspaces } = useWorkspaceViews();
   const initialized = ref(false);
   const bootStage = ref<BootStage>('auth');
   const bootRetries = ref(0);
@@ -248,15 +252,14 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       const mostRecent = sessionsStore().sessions[0];
       const persisted = workspacesStore().storedActiveWorkspaceId;
       const persistedStillExists =
-        persisted !== null && workspacesStore().mergedWorkspaces.some((w) => w.id === persisted);
+        persisted !== null && mergedWorkspaces.value.some((w) => w.id === persisted);
       if (!persistedStillExists && mostRecent) {
         workspacesStore().selectWorkspace(workspacesStore().workspaceIdForSession(mostRecent));
       }
 
       await deps.bindSessionRoute();
-      const sessionAdminDeepLink =
-        typeof window !== 'undefined' && isSessionAdminLocation(routeLocation());
-      if (sessionAdminDeepLink) rawState.mainView = 'sessionAdmin';
+      const deepLinkMainView = typeof window !== 'undefined' ? mainViewFromLocation(routeLocation()) : 'chat';
+      rawState.mainView = deepLinkMainView;
       const urlSessionId =
         typeof window !== 'undefined' ? readSessionIdFromLocation(routeLocation()) : undefined;
       let allowMostRecent = true;
@@ -280,7 +283,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         await hydrateTarget(nextSession.id);
         if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
           await trace('session', 'select', () => deps.sessionSelection.selectSession(nextSession.id, {
-            urlMode: sessionAdminDeepLink ? 'none' : 'replace',
+            urlMode: deepLinkMainView !== 'chat' ? 'none' : 'replace',
             skipTrack: true,
           }));
           options.signal.throwIfAborted();
@@ -305,7 +308,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         rawState.flatSessionsNextPageToken = null;
         rawState.flatSessionsHasMore = true;
         sessionViewsStore().setFlatSessionsFrontier(null);
-        void sessionListStore().fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
+        void fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
           if (!backgroundOptions.signal.aborted) pushOperationFailure('ensureFlatSessions', err);
         });
       }

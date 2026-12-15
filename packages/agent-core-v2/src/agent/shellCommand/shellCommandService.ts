@@ -1,24 +1,18 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import { LifecycleScope } from '#/app/scopes';
-
 import { Service } from '#/_base/di/service';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { escapeXml } from '#/_base/utils/xml-escape';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import type { ToolUpdate } from '#/tool/toolContract';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import { createTaskCompletionEntry } from '#/agent/task/taskOutput';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
-import { toErrorMessage } from '#/_base/errors/errorMessage';
+import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import { isToolDetachAck } from '#/tool/executor';
+import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import { AgentEvent2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -32,7 +26,7 @@ import {
 export interface ShellOutputPayload {
   readonly agentId: string;
   readonly commandId: string;
-  readonly update: ToolUpdate;
+  readonly update: { readonly kind: 'stdout' | 'stderr'; readonly text: string };
   readonly taskId?: string;
 }
 
@@ -80,6 +74,8 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
+    @IAgentTaskLifecycleBridge private readonly taskLifecycle: AgentTaskLifecycleBridge,
+    @IAgentPermissionGate permissionGate: IAgentPermissionGate,
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -87,9 +83,9 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
     @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {
     super();
-    this._register(toolExecutor.registerHook({
-      starting: (context) => context.context.turnId === -1 ? { skipPermitting: true } : undefined,
-    }));
+    this._register(permissionGate.registerAuthorization((context) =>
+      context.context.origin === 'shellCommand' ? { kind: 'approve', final: true } : undefined,
+    ));
     this.states.contributeState(shellCommandTasksKey);
   }
 
@@ -137,7 +133,7 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
       const response = await handler;
       const output = response.content.map((part) => part.type === 'text' ? part.text : '').join('');
       if (isToolDetachAck(response)) {
-        this.completeDetached(call, handler);
+        this.taskLifecycle.trackDetachedTool(call, handler);
         this.notifyBackgrounded(output);
         backgrounded = true;
         return { stdout: output, stderr: '', isError: false, backgrounded: true };
@@ -205,38 +201,6 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
     }
   }
 
-  private completeDetached(call: ToolCall, handler: AgentToolExecutionHandler): void {
-    const started = agentTaskInfo(handler);
-    void this.dispatcher.dispatch(new TaskStarted({
-      agentId: this.scopeContext.agentId,
-      info: { ...started, status: 'running', endedAt: null },
-    }));
-    const complete = (info: ReturnType<typeof agentTaskInfo>): void => {
-      void this.dispatcher.dispatch(new TaskTerminated({ agentId: this.scopeContext.agentId, info }));
-      const output = handler.output(info.kind === 'question' ? 16_000 : 0);
-      const entry = createTaskCompletionEntry(info, call.id, {
-        outputPath: output.path,
-        outputSizeBytes: output.totalBytes,
-        previewBytes: Buffer.byteLength(output.preview),
-        truncated: output.truncated,
-        fullOutputAvailable: output.path !== undefined,
-        preview: output.preview,
-      });
-      this.loop.notify(entry);
-    };
-    void handler.wait().then(
-      () => complete(agentTaskInfo(handler)),
-      (error: unknown) => complete({
-        ...agentTaskInfo(handler),
-        status: 'failed',
-        endedAt: Date.now(),
-        stopReason: toErrorMessage(error),
-      }),
-    ).finally(() => {
-      this.toolExecutor.release(handler.taskId);
-    });
-  }
-
   cancel(commandId: string): void {
     void this.shellCommandControllers.get(commandId)?.stop(userCancellationReason());
   }
@@ -273,11 +237,3 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
     });
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentShellCommandService,
-  AgentShellCommandService,
-  ScopeActivation.OnScopeCreated,
-  'shellCommand',
-);

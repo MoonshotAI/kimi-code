@@ -20,7 +20,7 @@ export async function programForSession(
   const session = live ?? (await accessor.get(ISessionIndex).get(sessionId));
   if (session === undefined) return undefined;
   return unlessProjectGone(accessor.get(IProjectInstanceManager).acquire({
-    workspaceId: session.workspaceId,
+    workspaceId: 'workspaceId' in session ? session.workspaceId : session.projectId,
     reviveFrom: session.cwd,
   }));
 }
@@ -31,7 +31,7 @@ export async function reloadProgramForSession(accessor: ServicesAccessor, sessio
   const session = live?.accessor.get(ISessionContext) ?? summary;
   if (session === undefined) return;
   const binding = live?.accessor.get(ISessionWorkdir) ?? { environmentId: summary?.environmentId, cwd: summary?.environmentCwd };
-  await accessor.get(IProjectInstanceManager).get(session.workspaceId)?.program.reload(binding, session.cwd);
+  await accessor.get(IProjectInstanceManager).get('workspaceId' in session ? session.workspaceId : session.projectId)?.program.reload(binding, session.cwd);
 }
 
 export async function resumeSessionById(

@@ -11,21 +11,18 @@ import { NOTIFY_USER_FLAG_ID } from '#/features/notify/flag';
 import { NOTIFY_USER_UI_CAPABILITY } from '#/features/notify/notifyUserAvailability';
 import { NOTIFY_USER_NUDGE_VARIANT } from '#/features/notify/notifyUserNudge';
 import { NOTIFY_USER_TOOL_NAME } from '#/features/notify/tools/notify-user/notify-user';
-import type { ExecutableTool } from '#/tool/toolContract';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { runWillBeginStepHooks } from '../../agent/loop/stubs';
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { openTestAgent, type TestAgentContext } from '../../harness';
 
-const notifyToolStub: ExecutableTool = {
+const notifyToolStub = stubNativeTool({
   name: NOTIFY_USER_TOOL_NAME,
   description: 'stub',
   parameters: { type: 'object', properties: {}, additionalProperties: false },
-  resolveExecution: () => ({
-    approvalRule: NOTIFY_USER_TOOL_NAME,
-    execute: async () => ({ output: 'ok' }),
-  }),
-};
+  execute: () => ({ output: 'ok' }),
+});
 
 function messageText(message: ContextMessage): string {
   return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
@@ -61,7 +58,7 @@ describe('AgentNotifyUserNudgeService', () => {
 
   async function start(uiCapabilities: readonly HostUiCapability[]): Promise<void> {
     telemetry = [];
-    ctx = createTestAgent({ autoConfigure: false, telemetry: recordingTelemetry(telemetry) });
+    ctx = await openTestAgent({ autoConfigure: false, telemetry: recordingTelemetry(telemetry) });
     Object.assign(ctx.get(IBootstrapService).args, { uiCapabilities, surface: 'desktop' });
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);

@@ -25,6 +25,7 @@ import sessionInfoTabsSource from '../../src/renderer/components/chat/SessionInf
 import conversationPaneSource from '../../src/renderer/components/chat/ConversationPane.vue?raw';
 import appSource from '../../src/renderer/App.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
+import chatDockSource from '../../src/renderer/components/chat/ChatDock.vue?raw';
 import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
 import turnFoldSource from '../../../../packages/app-components/src/chat/TurnFold.vue?raw';
 import pullRequestStateSource from '../../../../packages/app-components/src/worktree/SessionPullRequestState.vue?raw';
@@ -59,10 +60,14 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   workspacesStore: () => sessionState,
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
-  useSessionInfo: () => store,
-}));
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const { toRef } = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+    useSessionInfo: () => store,
+    useWorkspaceViews: () => ({ mergedWorkspaces: toRef(() => sessionState.mergedWorkspaces) }),
+  };
+});
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
@@ -995,6 +1000,7 @@ describe('SessionInfoPanel', () => {
   it('keeps compact clickable while a turn is running and reflects queued and compacting phases', async () => {
     useContextInspector().setContextInspectorEnabled(true);
     const compact = vi.fn();
+    const cancelCompact = vi.fn();
     store.rows.mockReturnValue([readyRow()]);
     store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
     store.contextState.mockReturnValue({
@@ -1016,7 +1022,7 @@ describe('SessionInfoPanel', () => {
     });
     host = document.createElement('div');
     document.body.append(host);
-    app = createApp({ render: () => h(SessionInfoPanel, { ...props, onCompact: compact }) });
+    app = createApp({ render: () => h(SessionInfoPanel, { ...props, onCompact: compact, onCancelCompact: cancelCompact }) });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
     app.mount(host);
@@ -1028,12 +1034,15 @@ describe('SessionInfoPanel', () => {
     btn().click();
     expect(compact).toHaveBeenCalledOnce();
 
-    props.compactPhase = resolveCompactPhase(null, [{ kind: 'compact' }]);
+    props.compactPhase = resolveCompactPhase(null, { promptId: 'p_compact' });
     await nextTick();
-    expect(btn().disabled).toBe(true);
+    expect(btn().disabled).toBe(false);
     expect(btn().textContent?.trim()).toBe('等待压缩');
+    btn().click();
+    expect(cancelCompact).toHaveBeenCalledOnce();
+    expect(compact).toHaveBeenCalledOnce();
 
-    props.compactPhase = resolveCompactPhase({ status: 'running' }, [{ kind: 'compact' }]);
+    props.compactPhase = resolveCompactPhase({ status: 'running' }, { promptId: 'p_compact' });
     await nextTick();
     expect(btn().disabled).toBe(true);
     expect(btn().getAttribute('aria-busy')).toBe('true');
@@ -1069,23 +1078,51 @@ describe('ActivityNotice compaction timer', () => {
       vi.useRealTimers();
     }
   });
+
+  it('counts from the provided start time immediately on mount', async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now() - 12_000;
+      mount(ActivityNotice, { startedAt });
+      await nextTick();
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('12秒');
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await nextTick();
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('13秒');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('Wide table session info layout', () => {
-  it('yields session info and disables its toggle while a table is expanded', () => {
+  it('leaves session info under user control while a table is expanded', () => {
     const source = conversationPaneSource;
-    expect(source).toContain('isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value)');
-    expect(source).toContain('sessionInfoVisible.value && !wideTableActive.value');
-    expect(source).toContain('v-if="sessionInfoPanelVisible"');
-    expect(source).toContain(':session-info-enabled="sessionInfoPanelVisible"');
-    expect(source).toContain(':session-info-disabled="wideTableActive"');
-    expect(source).toContain(':table-expanded="wideTableActive"');
+    expect(source).toContain('v-if="sessionInfoVisible"');
+    expect(source).toContain(':session-info-enabled="sessionInfoVisible"');
+    expect(source).not.toContain('wideTableActive');
+    expect(source).not.toContain('session-info-disabled');
+    expect(chatHeaderSource).not.toContain('sessionInfoDisabled');
   });
 
-  it('exposes the temporary session info state', () => {
-    const source = chatHeaderSource;
-    expect(source).toContain(':disabled="sessionInfoDisabled"');
-    expect(source).toContain("props.sessionInfoDisabled) return t('header.sessionInfoWideTable')");
+  it('sizes expanded tables against the transcript column instead of the whole conversation', () => {
+    const source = conversationPaneSource;
+    expect(source).toMatch(/\.panes\.is-transcript \{\s*container-type: inline-size;/);
+    expect(source).toContain("'is-transcript': !isEmptyDraft");
+  });
+
+  it('keeps the conversation directory in place while a table is expanded', () => {
+    expect(conversationPaneSource).not.toContain('table-expanded');
+    expect(conversationPaneSource).not.toContain('useWideTableToc');
+  });
+
+  it('reserves a symmetric gutter beside the transcript and the composer for the conversation outline', () => {
+    expect(conversationPaneSource).toContain('--transcript-gutter: 36px;');
+    expect(conversationPaneSource).toMatch(/\.con:not\(\.mobile\) \.panes\.is-transcript \{\s*padding-inline: var\(--transcript-gutter\);/);
+    expect(chatDockSource).toContain('--dock-inline-left: calc(16px + var(--transcript-gutter, 0px));');
+    expect(chatDockSource).toContain('--dock-inline-right: calc(16px + var(--transcript-gutter, 0px));');
+    expect(chatDockSource).toContain('max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));');
   });
 
   it.each([

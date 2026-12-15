@@ -1,13 +1,17 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { matchesGlobRuleSubject } from '#/tool/rule-match';
-import { type ToolExecution } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { type AgentToolContext, type AgentToolFields, IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  okTextToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskHistoryService } from '#/agent/task/taskService';
 import { agentTaskInfo } from '#/agent/task/handler';
 import { TERMINAL_STATUSES } from '#/agent/task/types';
 import { formatTaskWallTime } from '#/agent/task/wallTime';
+import { taskToolPreparation } from '#/agent/tools/task/taskPrepared';
 import { ITaskStopTool, TaskStopInputSchema, type TaskStopInput } from './task-stop';
 import TASK_STOP_DESCRIPTION from './task-stop.md?raw';
 
@@ -22,54 +26,49 @@ export class TaskStopTool implements ITaskStopTool {
     @IAgentTaskHistoryService private readonly history: IAgentTaskHistoryService,
   ) {}
 
-  resolveExecution(args: TaskStopInput): ToolExecution {
-    return {
-      description: `Stopping task ${args.task_id}`,
-      approvalRule: this.name,
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.task_id),
-      execute: async () => {
-        const handler = this.toolExecutor.handler(args.task_id);
-        const info = handler?.snapshot().fields.task === undefined ? this.history.getTask(args.task_id) : agentTaskInfo(handler);
-        if (!info) {
-          return { isError: true, output: `Task not found: ${args.task_id}` };
-        }
+  prepare({ args }: ToolPrepareContext<TaskStopInput>): ToolPreparation<AgentToolPrepared> {
+    return taskToolPreparation(this.name, `Stopping task ${args.task_id}`, args.task_id);
+  }
 
-        const trimmedReason = args.reason?.trim();
-        const reason = trimmedReason === undefined || trimmedReason.length === 0
-          ? 'Stopped by TaskStop'
-          : trimmedReason;
+  async execute(
+    ctx: ToolExecuteContext<TaskStopInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args } = ctx;
+    const handler = this.toolExecutor.handler(args.task_id);
+    const info = handler?.snapshot().fields.task === undefined ? this.history.getTask(args.task_id) : agentTaskInfo(handler);
+    if (!info) {
+      return failedToolReturn(`Task not found: ${args.task_id}`);
+    }
 
-        if (TERMINAL_STATUSES.has(info.status)) {
-          return {
-            output:
-              `Wall time: ${formatTaskWallTime(info)}\n` +
-              `task_id: ${info.taskId}\n` +
-              `status: ${info.status}\n` +
-              `reason: ${terminalStopReason(info.stopReason)}`,
-            isError: false,
-          };
-        }
+    const trimmedReason = args.reason?.trim();
+    const reason = trimmedReason === undefined || trimmedReason.length === 0
+      ? 'Stopped by TaskStop'
+      : trimmedReason;
 
-        if (handler === undefined) {
-          return { isError: true, output: `Failed to stop task: ${args.task_id}` };
-        }
-        await handler.stop(reason);
-        const result = agentTaskInfo(handler);
-        return {
-          output: [
-            `Wall time: ${formatTaskWallTime(result)}`,
-            `task_id: ${result.taskId}`,
-            `status: ${result.status}`,
-            `reason: ${result.stopReason ?? reason}`,
-          ].join('\n'),
-          isError: false,
-        };
-      },
-    };
+    if (TERMINAL_STATUSES.has(info.status)) {
+      return okTextToolReturn(
+        ctx,
+        `Wall time: ${formatTaskWallTime(info)}\n` +
+          `task_id: ${info.taskId}\n` +
+          `status: ${info.status}\n` +
+          `reason: ${terminalStopReason(info.stopReason)}`,
+      );
+    }
+
+    if (handler === undefined) {
+      return failedToolReturn(`Failed to stop task: ${args.task_id}`);
+    }
+    await handler.stop(reason);
+    const result = agentTaskInfo(handler);
+    return okTextToolReturn(ctx, [
+      `Wall time: ${formatTaskWallTime(result)}`,
+      `task_id: ${result.taskId}`,
+      `status: ${result.status}`,
+      `reason: ${result.stopReason ?? reason}`,
+    ].join('\n'));
   }
 }
 
-registerAgentToolService(ITaskStopTool, TaskStopTool, { name: 'TaskStop', domain: 'agentTask' });
 
 function terminalStopReason(reason: string | undefined): string {
   const trimmed = reason?.trim();

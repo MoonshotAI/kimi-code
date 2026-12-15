@@ -1,7 +1,7 @@
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
-import { hasMultipleSkillWorkspaces, skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '@moonshot-ai/app-core/lib';
+import { skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
 import type { SessionMentionCandidate } from '../lib/sessionReferences';
@@ -57,6 +57,7 @@ export type MentionEntry =
 export interface FileSearchOptions {
   signal?: AbortSignal;
   root?: string;
+  onPreview?: (items: FileItem[]) => void;
 }
 
 export type FileSearch = (
@@ -138,7 +139,14 @@ function rankSkills(skills: AppSkill[], token: string): Array<{ skill: AppSkill;
 
 function fileIsStrong(file: FileItem, tokenLower: string): boolean {
   if (tokenLower.includes('/')) return true;
-  return file.name.toLowerCase().includes(tokenLower);
+  const nameLower = file.name.toLowerCase();
+  let index = 0;
+  for (const ch of tokenLower) {
+    const found = nameLower.indexOf(ch, index);
+    if (found < 0) return false;
+    index = found + 1;
+  }
+  return true;
 }
 
 function fileKind(file: FileItem): 'file' | 'folder' {
@@ -207,6 +215,7 @@ function triggerIndexAfterCjk(word: string): number {
 }
 
 const SESSION_MENU_LIMIT = 50;
+const FILE_SEARCH_DELAY_MS = 70;
 const SESSION_SEARCH_DELAY_MS = 150;
 
 function sessionMatchTier(session: SessionMentionCandidate, query: string): number {
@@ -275,14 +284,13 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     const prefixSkills: MentionItem[] = [];
     const substringSkills: MentionItem[] = [];
     const subsequenceSkills: MentionItem[] = [];
-    const multiWorkspace = hasMultipleSkillWorkspaces(skills?.() ?? []);
     for (const { skill, tier, positions } of skillItems.value) {
       const item: MentionItem = {
         kind: 'skill',
         skill,
         matchPositions: positions,
         sourceKind: skillSourceKind(skill.source),
-        workspaceLabel: multiWorkspace ? skillDirectoryName(skill.workspaceDir) : undefined,
+        workspaceLabel: skillDirectoryName(skill.workspaceDir),
       };
       if (tier === 4) exactSkills.push(item);
       else if (tier === 3) prefixSkills.push(item);
@@ -326,6 +334,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
 
   let searchSeq = 0;
   let searchAbort: AbortController | null = null;
+  let fileSearchTimer: ReturnType<typeof setTimeout> | undefined;
   let lastToken: string | null = null;
   let dismissed = false;
   let dismissedStart: number | null = null;
@@ -399,6 +408,27 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     restoreActive(key);
   }
 
+  function stopFileSearch(): void {
+    clearTimeout(fileSearchTimer);
+    fileSearchTimer = undefined;
+    searchSeq += 1;
+    searchAbort?.abort();
+    searchAbort = null;
+    loading.value = false;
+  }
+
+  function scheduleFileSearch(search: FileSearch, token: string): void {
+    stopFileSearch();
+    const seq = searchSeq;
+    loading.value = true;
+    open.value = true;
+    fileSearchTimer = setTimeout(() => {
+      fileSearchTimer = undefined;
+      if (seq !== searchSeq || dismissed || sessionMenuOpen.value) return;
+      void runSearch(search, token);
+    }, FILE_SEARCH_DELAY_MS);
+  }
+
   async function runSearch(search: FileSearch, token: string): Promise<void> {
     const seq = ++searchSeq;
     searchAbort?.abort();
@@ -411,7 +441,12 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       return seq === searchSeq && live !== null && live.token === token && open.value;
     };
     try {
-      const results = await search(token, { signal: controller.signal });
+      const results = await search(token, {
+        signal: controller.signal,
+        onPreview: (items) => {
+          if (stillCurrent()) applyFileItems(items, token);
+        },
+      });
       if (stillCurrent()) applyFileItems(results, token);
     } catch {
       if (stillCurrent()) applyFileItems([], token);
@@ -432,14 +467,12 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     dismissed = false;
     userNavigated = false;
     if (!mt) {
+      stopFileSearch();
       lastToken = null;
       localItemsEnabled.value = false;
       sessionMenuOpen.value = false;
       query.value = '';
       open.value = false;
-      loading.value = false;
-      searchAbort?.abort();
-      searchAbort = null;
       resetSessionSearch();
       return;
     }
@@ -448,31 +481,32 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     query.value = token;
     scheduleSessionSearch(token);
     if (sessionMenuOpen.value) {
+      stopFileSearch();
       setActive(0);
       open.value = true;
       return;
     }
     if (token !== lastToken) {
       fileItems.value = [];
-      searchSeq += 1;
     }
     lastToken = token;
     const skillList = skills?.() ?? [];
     skillItems.value = token.length > 0 ? rankSkills(skillList, token) : [];
     setActive(0);
     if (!search) {
+      stopFileSearch();
       fileItems.value = [];
       fileQuery.value = token.toLowerCase();
-      loading.value = false;
       open.value = items.value.length > 0;
       return;
     }
     if (token.length === 0) {
+      stopFileSearch();
       void runSearch(search, token);
       return;
     }
     if (attachmentItems.value.length > 0 || skillItems.value.length > 0) open.value = true;
-    void runSearch(search, token);
+    scheduleFileSearch(search, token);
   }
 
   let sessionSearchToken: string | null = null;
@@ -527,10 +561,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
 
   function openSessionMenu(): void {
     sessionMenuOpen.value = true;
-    searchSeq += 1;
-    searchAbort?.abort();
-    searchAbort = null;
-    loading.value = false;
+    stopFileSearch();
     userNavigated = false;
     setActive(0);
     open.value = true;
@@ -596,7 +627,6 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     dismissed = true;
     userNavigated = false;
     open.value = false;
-    loading.value = false;
     fileItems.value = [];
     fileQuery.value = '';
     query.value = '';
@@ -604,9 +634,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     sessionMenuOpen.value = false;
     skillItems.value = [];
     lastToken = null;
-    searchSeq += 1;
-    searchAbort?.abort();
-    searchAbort = null;
+    stopFileSearch();
     resetSessionSearch();
   }
 
@@ -684,7 +712,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
 
   if (getCurrentScope()) {
     onScopeDispose(() => {
-      searchAbort?.abort();
+      stopFileSearch();
       stopSessionSearch();
     });
   }

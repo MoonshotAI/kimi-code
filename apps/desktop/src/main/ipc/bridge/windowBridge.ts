@@ -24,11 +24,18 @@ export type TrayAttentionItem = {
   approvals: number;
   questions: number;
 };
+export type TrayRecentSessionItem = {
+  sessionId: string;
+  title: string;
+  workspaceName: string;
+  updatedAt: string;
+};
 export type TrayAttention = {
   unread: number;
   approvals: number;
   questions: number;
   items: TrayAttentionItem[];
+  recentItems: TrayRecentSessionItem[];
 };
 
 function asCount(value: unknown): boolean {
@@ -56,6 +63,25 @@ function asTrayAttentionItem(value: unknown): value is TrayAttentionItem {
   );
 }
 
+function asTrayRecentSessionItem(value: unknown): value is TrayRecentSessionItem {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const candidate = value as {
+    sessionId?: unknown;
+    title?: unknown;
+    workspaceName?: unknown;
+    updatedAt?: unknown;
+  };
+  return (
+    typeof candidate.sessionId === 'string' &&
+    candidate.sessionId !== '' &&
+    typeof candidate.title === 'string' &&
+    typeof candidate.workspaceName === 'string' &&
+    typeof candidate.updatedAt === 'string'
+  );
+}
+
 function asTrayAttention(value: unknown): value is TrayAttention {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -65,13 +91,16 @@ function asTrayAttention(value: unknown): value is TrayAttention {
     approvals?: unknown;
     questions?: unknown;
     items?: unknown;
+    recentItems?: unknown;
   };
   return (
     asCount(candidate.unread) &&
     asCount(candidate.approvals) &&
     asCount(candidate.questions) &&
     Array.isArray(candidate.items) &&
-    candidate.items.every(asTrayAttentionItem)
+    candidate.items.every(asTrayAttentionItem) &&
+    Array.isArray(candidate.recentItems) &&
+    candidate.recentItems.every(asTrayRecentSessionItem)
   );
 }
 

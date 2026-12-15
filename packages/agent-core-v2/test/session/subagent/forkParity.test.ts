@@ -1,15 +1,18 @@
 import { appendContext, compactContext } from '../../agent/contextMemory/stubs';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
 
 import { userCancellationReason } from '#/_base/utils/abort';
 import { type CollectionView } from '#/_base/di/collection';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { IInstantiationService } from '#/_base/di/instantiation';
-import type { IDisposable } from '#/_base/di/lifecycle';
+import { ScopedAppendLogStore } from '../scopedAppendLogStore';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { AgentLoopService } from '#/agent/loop/loopService';
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentTaskService } from '#/agent/task/task';
@@ -40,7 +43,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 const SUBAGENT_BACKGROUND_TASK_NOTICE =
   'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with WaitFor, calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
-import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
 import { IProjectInstanceManager, type ProjectInstanceChange } from '#/project/projectInstance/projectInstanceManager';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 
@@ -50,7 +53,7 @@ import {
   permissionModeServices,
   sessionServices,
   telemetryServices,
-  testAgent,
+  openTestAgent,
   testkitAgentFixtures,
   useTestkitModel,
   type TestAgentContext,
@@ -61,65 +64,6 @@ import { call, held, reply, say, type ModelRequest, type ViewMessage } from '@mo
 import { shapeTool, toolResultCombinations } from '../../harness/toolResultShapes';
 import { stubFlag } from '../../app/flag/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-
-class ScopedAppendLogStore implements IAppendLogStore {
-  declare readonly _serviceBrand: undefined;
-  private readonly logs = new Map<string, WireRecord[]>();
-  readonly onDidWrite: IAppendLogStore['onDidWrite'] = Event.None as IAppendLogStore['onDidWrite'];
-
-  recordsFor(scope: string, key: string): WireRecord[] {
-    return structuredClone(this.logs.get(`${scope}/${key}`) ?? []);
-  }
-
-  append<R>(scope: string, key: string, record: R): void {
-    const id = `${scope}/${key}`;
-    const records = this.logs.get(id) ?? [];
-    records.push(structuredClone(record) as WireRecord);
-    this.logs.set(id, records);
-  }
-
-  async *read<R>(scope: string, key: string): AsyncIterable<R> {
-    for (const record of this.logs.get(`${scope}/${key}`) ?? []) {
-      yield structuredClone(record) as R;
-    }
-  }
-
-  rewrite<R>(scope: string, key: string, records: readonly R[]): Promise<void> {
-    this.logs.set(
-      `${scope}/${key}`,
-      records.map((record) => structuredClone(record) as WireRecord),
-    );
-    return Promise.resolve();
-  }
-
-  flush(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  flushLog(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  close(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  acquire(): IDisposable {
-    return { dispose: () => {} };
-  }
-
-  drainRetirements(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  externallyModified(): boolean {
-    return false;
-  }
-
-  bindWriteGuard(): IDisposable {
-    return { dispose: () => undefined };
-  }
-}
 
 class TestEnvironmentResolver implements EnvironmentResolver {
   readonly onDidChange = () => ({ dispose: () => {} });
@@ -192,12 +136,12 @@ describe('subagent task reminders and btw request parity', () => {
     });
   }
 
-  function createSubagentTestCtx(
+  async function createSubagentTestCtx(
     flags: IFlagService = stubFlag(true),
     telemetry: TelemetryRecord[] = [],
-  ): void {
+  ): Promise<void> {
     store = new ScopedAppendLogStore();
-    ctx = testAgent(
+    ctx = await openTestAgent(
       { model: model() },
       appService(IAppendLogStore, store),
       appService(IFlagService, flags),
@@ -229,7 +173,7 @@ describe('subagent task reminders and btw request parity', () => {
       binding: { profile, model: 'mock-model' },
     });
     const child = lifecycle.handleOf(childContext.agentId)!;
-    await child.accessor.get(IAgentLoopService).start();
+    await child.accessor.get(IAgentLoopService).ready();
     return child;
   }
 
@@ -255,7 +199,7 @@ describe('subagent task reminders and btw request parity', () => {
   it.each(['coder', TOWER_WORKER_PROFILE])(
     'keeps guidance across steps and turns for a directly created %s',
     async (profile) => {
-      createSubagentTestCtx();
+      await createSubagentTestCtx();
       const child = await createDirectChild(profile);
       child.accessor.get(IAgentPermissionModeService).setMode('yolo');
       model().lane('subagent').script(call('WaitFor', { timeout: 1 }, { id: 'call_wait' }));
@@ -275,7 +219,7 @@ describe('subagent task reminders and btw request parity', () => {
   it.each([false, true])(
     'restores a child with a persisted reminder=%s without losing or duplicating guidance',
     async (hasReminder) => {
-      createSubagentTestCtx();
+      await createSubagentTestCtx();
       const original = await createDirectChild();
       appendContext(original.accessor.get(IAgentLoopService),{
         role: 'user',
@@ -313,7 +257,7 @@ describe('subagent task reminders and btw request parity', () => {
   );
 
   it('sends a restored child the history the live child sent, background task guidance included', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     const original = await createDirectChild();
     await runPrompt(original, 'start the task');
     const lifecycle = ctx.get(IAgentLifecycleService);
@@ -329,31 +273,41 @@ describe('subagent task reminders and btw request parity', () => {
   it.each([false, true])(
     're-injects after compaction, including inside the next step hook chain=%s',
     async (insideStep) => {
-      createSubagentTestCtx();
+      await createSubagentTestCtx();
+      if (insideStep) {
+        const addLoopHook = AgentLoopService.prototype.addLoopHook;
+        const spy = vi.spyOn(AgentLoopService.prototype, 'addLoopHook').mockImplementation(function (this: AgentLoopService, registration) {
+          if (registration.point !== 'step.starting' || registration.id !== 'context-injector') {
+            return addLoopHook.call(this, registration);
+          }
+          spy.mockRestore();
+          const loop = this as unknown as IAgentLoopService;
+          addLoopHook.call(this, {
+            id: 'test-compaction',
+            point: 'step.starting',
+            hook: () => {
+              compactContext(loop, {
+                summary: 'The child still needs to finish the task.',
+                compactedCount: loop.history().length,
+                tokensBefore: 1000,
+              });
+            },
+          });
+          return addLoopHook.call(this, registration);
+        });
+      }
       const child = await createDirectChild();
       const context = child.accessor.get(IAgentLoopService);
       await runPrompt(child);
       expect(taskReminders(context.history())).toHaveLength(1);
-      const compact = (): void => {
+      if (!insideStep) {
         compactContext(context,{
           summary: 'The child still needs to finish the task.',
           compactedCount: context.history().length,
           tokensBefore: 1000,
         });
-        expect(taskReminders(context.history())).toHaveLength(0);
-      };
-      if (insideStep) {
-        child.accessor.get(IAgentLoopService).hooks.onWillBeginStep.register(
-          'test-compaction',
-          async (_step, next) => {
-            compact();
-            await next();
-          },
-          { after: 'context-injector' },
-        );
-      } else {
-        compact();
       }
+      expect(taskReminders(context.history())).toHaveLength(insideStep ? 1 : 0);
 
       await runPrompt(child, 'finish the task');
 
@@ -367,7 +321,7 @@ describe('subagent task reminders and btw request parity', () => {
     'omits guidance when the registered WaitFor tool is disabled by %s',
     async (restriction) => {
       let waitForEnabled = true;
-      createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
+      await createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
       const child = await createDirectChild();
       expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeDefined();
       if (restriction === 'flag') {
@@ -386,42 +340,37 @@ describe('subagent task reminders and btw request parity', () => {
 
   it('waits for WaitFor activation instead of deciding availability when the agent is created', async () => {
     let waitForEnabled = false;
-    createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
+    await createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
     const child = await createDirectChild();
-    waitForEnabled = true;
-    expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeUndefined();
+    expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeDefined();
+    expect(child.accessor.get(IAgentToolPolicyService).isToolSupported('WaitFor')).toBe(false);
 
     await runPrompt(child);
 
     expect(taskReminders(model().request(0).view.messages)).toHaveLength(0);
+    waitForEnabled = true;
+    expect(child.accessor.get(IAgentToolPolicyService).isToolSupported('WaitFor')).toBe(true);
     await child.accessor.get(IAgentToolActivationService).activate();
     await runPrompt(child);
     expect(taskReminders(model().request(1).view.messages)).toHaveLength(1);
   });
 
   it('does not depend on unrelated tool descriptions when checking WaitFor availability', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     const child = await createDirectChild();
     const list = vi.spyOn(child.accessor.get(IAgentToolRegistryService), 'list').mockImplementation(() => {
       throw new Error('unexpected unrelated tool description evaluation');
     });
 
     const loop = child.accessor.get(IAgentLoopService);
-    const entries = Reflect.get(loop.hooks.onWillBeginStep, 'entries') as readonly {
-      readonly id: string;
-      readonly handler: (
-        context: { turnId: number; step: number; firstStepOfTurn: boolean; signal: AbortSignal },
-        next: () => Promise<void>,
-      ) => void | Promise<void>;
-    }[];
-    const injector = entries.find((entry) => entry.id === 'context-injector');
+    const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+    const injector = registry.list().find((entry) => entry.id === 'context-injector');
     if (injector === undefined) throw new Error('expected context-injector hook');
-    await injector.handler({
-      turnId: 0,
-      step: 0,
-      firstStepOfTurn: false,
-      signal: new AbortController().signal,
-    }, async () => {});
+    await runStepStarting(
+      registry.hook,
+      { turnId: 0, step: 2, messages: loop.rawHistory(), profile: {} },
+      new AbortController().signal,
+    );
     loop.flushReminders();
 
     expect(list).toHaveBeenCalled();
@@ -429,7 +378,7 @@ describe('subagent task reminders and btw request parity', () => {
   });
 
   it('keeps btw system, tools and inherited history identical to main', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
     ctx.get(IAgentLoopService).update({ activeToolNames: contributedToolNames() });
     const lifecycle = ctx.get(IAgentLifecycleService);
@@ -515,7 +464,7 @@ describe('subagent task reminders and btw request parity', () => {
 
   it('keeps btw cache probes usage-driven when main compacts', async () => {
     const telemetry: TelemetryRecord[] = [];
-    createSubagentTestCtx(stubFlag(true), telemetry);
+    await createSubagentTestCtx(stubFlag(true), telemetry);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
     ctx.get(IAgentLoopService).update({ activeToolNames: contributedToolNames() });
     const lifecycle = ctx.get(IAgentLifecycleService);
@@ -547,7 +496,7 @@ describe('subagent task reminders and btw request parity', () => {
   });
 
   it('hands a stopped background subagent its run text back through TaskStop without extra requests', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     const childWroteDraft = childWrote(STOPPED_CHILD_DRAFT);
     const profile = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
@@ -599,7 +548,7 @@ describe('subagent task reminders and btw request parity', () => {
   });
 
   it('records the text a foreground subagent wrote when the user interrupts the parent turn', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     const childWroteFinding = childWrote(STOPPED_CHILD_FINDING);
     const profile = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });

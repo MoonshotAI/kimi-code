@@ -20,7 +20,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
@@ -38,7 +38,9 @@ import { InterruptionCancellationRequested } from '#/features/interruptionRemind
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { PromptAborted, PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
-import type { ExecutableTool } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import type { ProcessTaskInfo } from '#/agent/task/types';
 
 import {
@@ -56,6 +58,7 @@ import {
   type TestkitAgentFixtures,
 } from '../../harness';
 import { submitPromptTurn } from './stubs';
+import { setClock } from '@moonshot-ai/core/utils/clock';
 
 describe('core LoopService integration', () => {
   const model = useTestkitModel();
@@ -77,7 +80,7 @@ describe('core LoopService integration', () => {
 
   it('runs text-only turns without rebinding initialized tools through the real RPC path', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const baseline = ctx.get(IAgentToolSelectService).initialTools();
+    const baseline = ctx.get(IAgentToolActivationService).activeToolDescriptions();
     loop.update({ activeToolNames: [] });
     loop.update({ activeToolNames: ['Read'] });
     model().script(reply(think('reasoning'), say('answer')));
@@ -121,16 +124,13 @@ describe('core LoopService integration', () => {
       maxContextSize: 128_000,
       dynamically_loaded_tools: true,
     } });
-    const deferredTool: ExecutableTool<Record<string, unknown>> = {
-      name: 'DeferredPreview',
-      description: 'Deferred preview tool.',
-      parameters: { type: 'object', properties: {} },
-      resolveExecution: () => ({
-        description: 'Deferred preview tool.',
-        approvalRule: 'DeferredPreview',
-        execute: async () => ({ output: 'ok' }),
-      }),
-    };
+    const deferredTool: AgentCoreTool<Record<string, unknown>> = stubNativeTool({
+  name: 'DeferredPreview',
+  description: 'Deferred preview tool.',
+  parameters: { type: 'object', properties: {} },
+  prepared: { description: 'Deferred preview tool.', approvalRule: 'DeferredPreview' },
+  execute: async () => ({ output: 'ok' }),
+});
     ctx.get(IAgentToolRegistryService)
       .register(deferredTool, { source: 'mcp', disclosure: 'deferred' });
     await ctx.restorePersisted();
@@ -213,6 +213,7 @@ describe('core LoopService integration', () => {
 
   it('executes a tool batch and continues with a second core step', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+    setClock(() => Date.now());
     const subscription = ctx.get(IAgentToolExecutorService).registerHook({
       beforeExecute: () => {
         now.mockReturnValue(100);
@@ -226,7 +227,7 @@ describe('core LoopService integration', () => {
     });
     try {
       const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
-      const lookupTool: ExecutableTool<{ query: string }> = {
+      const lookupTool = stubNativeTool<{ query: string }>({
         name: 'Lookup',
         description: 'Look up a short test value.',
         parameters: {
@@ -235,17 +236,15 @@ describe('core LoopService integration', () => {
           required: ['query'],
           additionalProperties: false,
         },
-        resolveExecution: ({ query }) => query === 'sun'
-          ? { output: 'synthetic-result', isError: true }
-          : {
-              approvalRule: 'Lookup',
-              execute: async (toolCtx) => {
-                toolCtx.onUpdate?.({ kind: 'stdout', text: 'live-output\n' });
-                now.mockReturnValue(150);
-                return { output: 'lookup-result' };
-              },
-            },
-      };
+        prepare: ({ args }) => args.query === 'sun'
+          ? { type: 'synthetic', prepared: { approvalRule: 'Lookup' }, result: failedToolReturn('synthetic-result') }
+          : { type: 'execute', prepared: { approvalRule: 'Lookup' } },
+        execute: async (toolCtx) => {
+          toolCtx.write('live-output\n');
+          now.mockReturnValue(150);
+          return { output: 'lookup-result' };
+        },
+      });
       await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 0 });
       ctx.get(IAgentLoopService).update({ activeToolNames: ['Lookup'] });
       ctx.get(IAgentToolRegistryService).register(lookupTool);
@@ -300,6 +299,7 @@ describe('core LoopService integration', () => {
     } finally {
       subscription.dispose();
       finalizer.mockRestore();
+      setClock();
       now.mockRestore();
     }
   });
@@ -337,17 +337,18 @@ describe('core LoopService integration', () => {
     expect(model().requests()).toHaveLength(3);
   });
 
-  it('retries a failed step through the registered loop error handler', async () => {
+  it('retries a failed step through a step.stopping recovery verdict', async () => {
     const loop = ctx.get(IAgentLoopService);
     const seen: unknown[] = [];
-    loop.registerLoopErrorHandler({
+    loop.addLoopHook({
       id: 'test-recovery',
-      match: () => true,
-      handle: async (hookCtx) => {
-        seen.push(hookCtx.error);
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (hookCtx) => {
+        if (hookCtx.draft.type !== 'failed') return undefined;
+        seen.push(hookCtx.draft.error);
         model().script(say('Recovered.'));
-        hookCtx.retry();
-        return true;
+        return { type: 'continue', cause: { by: 'test-recovery', reason: 'retry' } };
       },
     });
 
@@ -367,38 +368,42 @@ describe('core LoopService integration', () => {
     const loop = ctx.get(IAgentLoopService);
     await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 1 });
     const lookupCall = (id: string): ReplyStep => call('Lookup', { query: 'moon' }, { id, invalid: true });
-    const lookupTool: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: { query: { type: 'string' } },
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
     ctx.get(IAgentLoopService).update({ activeToolNames: ['Lookup'] });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
-    loop.hooks.onDidFinishStep.register('ordinary-notify', async (hookCtx, next) => {
-      if (hookCtx.turnId === 0 && hookCtx.step === 1) {
+    loop.addLoopHook({
+      id: 'ordinary-notify',
+      point: 'step.stopping',
+      blocking: false,
+      hook: (hookCtx) => {
+        if (hookCtx.turnId !== 0 || hookCtx.step !== 1) return;
         loop.notify({
           message: { role: 'user', content: [{ type: 'text', text: 'ordinary continuation' }] },
         });
-      }
-      await next();
+      },
     });
-    loop.hooks.onDidFinishStep.register('bypass-notify', async (hookCtx, next) => {
-      if (hookCtx.turnId === 1 && hookCtx.step === 1) {
+    loop.addLoopHook({
+      id: 'bypass-notify',
+      point: 'step.stopping',
+      blocking: false,
+      hook: (hookCtx) => {
+        if (hookCtx.turnId !== 1 || hookCtx.step !== 1) return;
         loop.notify({
           message: { role: 'user', content: [{ type: 'text', text: 'bypass continuation' }] },
           bypassMaxSteps: true,
         });
-      }
-      await next();
+      },
     });
     model().script(reply(say('first answer'), lookupCall('call_first')));
     model().script(say('ordinary answer'));
@@ -498,11 +503,13 @@ describe('core LoopService integration', () => {
     for (const subscription of subscriptions) subscription.dispose();
   });
 
-  it('honors afterStep stopTurn without starting another LLM step', async () => {
+  it('honors step.stopping done verdict without starting another LLM step', async () => {
     const loop = ctx.get(IAgentLoopService);
-    loop.hooks.onDidFinishStep.register('test-stop', async (hookCtx, next) => {
-      hookCtx.stopTurn = true;
-      await next();
+    loop.addLoopHook({
+      id: 'test-stop',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: () => ({ type: 'done', cause: { by: 'test-stop', reason: 'stop_turn' } }),
     });
     model().script(say('First answer.'));
 
@@ -607,14 +614,16 @@ describe('core LoopService integration', () => {
     const loop = ctx.get(IAgentLoopService);
     let release!: () => void;
     const started = new Promise<void>((resolve) => {
-      loop.hooks.onWillBeginStep.register('hold-first-step', async (hookCtx, next) => {
-        if (hookCtx.turnId === 0 && hookCtx.step === 1) {
+      loop.addLoopHook({
+        id: 'hold-first-step',
+        point: 'step.starting',
+        hook: async (hookCtx) => {
+          if (hookCtx.turnId !== 0 || hookCtx.step !== 1) return;
           resolve();
           await new Promise<void>((done) => {
             release = done;
           });
-        }
-        await next();
+        },
       });
     });
     const first = loop.submit({
@@ -644,14 +653,16 @@ describe('core LoopService integration', () => {
   it('cancels the active turn and explicitly continues queued work', async () => {
     const loop = ctx.get(IAgentLoopService);
     const started = new Promise<void>((resolve) => {
-      loop.hooks.onWillBeginStep.register('hold-active', async (hookCtx, next) => {
-        if (hookCtx.turnId === 0) {
+      loop.addLoopHook({
+        id: 'hold-active',
+        point: 'step.starting',
+        hook: async (hookCtx, signal) => {
+          if (hookCtx.turnId !== 0) return;
           resolve();
           await new Promise<void>((done) => {
-            hookCtx.signal.addEventListener('abort', () => done(), { once: true });
+            signal.addEventListener('abort', () => done(), { once: true });
           });
-        }
-        await next();
+        },
       });
     });
     const first = submitPromptTurn(loop, {
@@ -695,15 +706,13 @@ describe('core LoopService integration', () => {
     const originalModel = newModel();
     const original = createTestAgent({ model: originalModel });
     await original.restorePersisted();
-    const workTool: ExecutableTool = {
-      name: 'Work',
-      description: 'Pretend to work.',
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
-      resolveExecution: () => ({
-        approvalRule: 'Work',
-        execute: () => new Promise(() => {}),
-      }),
-    };
+    const workTool: AgentCoreTool = stubNativeTool({
+  name: 'Work',
+  description: 'Pretend to work.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Work' },
+  execute: () => new Promise(() => {}),
+});
     original.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
     original.get(IAgentToolRegistryService).register(workTool);
     originalModel.script(reply(say('working'), call('Work', {}, { id: 'call-work', invalid: true })));
@@ -752,12 +761,14 @@ describe('core LoopService integration', () => {
       const loop = subject.get(IAgentLoopService);
       const started = createControlledPromise<void>();
       const release = createControlledPromise<void>();
-      loop.hooks.onWillBeginStep.register('hold-close', async (hookCtx, next) => {
-        if (hookCtx.turnId === 0) {
+      loop.addLoopHook({
+        id: 'hold-close',
+        point: 'step.starting',
+        hook: async (hookCtx) => {
+          if (hookCtx.turnId !== 0) return;
           started.resolve();
           await release;
-        }
-        await next();
+        },
       });
       const first = loop.submit({
         role: 'user',
@@ -864,49 +875,49 @@ describe('core LoopService integration', () => {
           pid: 123,
           exitCode: null,
         };
-        const workTool: ExecutableTool = {
+        const workTool = stubNativeTool({
           name: 'Work',
           description: 'Complete background work.',
           parameters: { type: 'object', properties: {}, additionalProperties: false },
-          resolveExecution: () => ({
+          prepared: {
             approvalRule: 'Work',
-            stopping: ({ abandon }) => {
+            stop: ({ abandon }) => {
               abandon();
             },
-            execute: async (toolCtx) => {
-              const taskId = toolCtx.taskId ?? toolCtx.toolCallId;
-              processInfo = { ...processInfo, taskId, detached: true };
-              const fields = (): void => {
-                toolCtx.set?.({
-                  task: {
-                    kind: 'process',
-                    description: processInfo.description,
-                    command: processInfo.command,
-                    pid: processInfo.pid,
-                    exitCode: processInfo.exitCode,
-                    parentToolCallId: toolCtx.toolCallId,
-                    stopReason: processInfo.stopReason,
-                    stopCode: processInfo.stopCode,
-                    timedOut: processInfo.status === 'timed_out' || undefined,
-                  },
-                });
-              };
-              fields();
-              toolCtx.onDetach?.(() => ({
-                content: [{ type: 'text', text: `background task_id=${taskId}` }],
-              }));
-              toolCtx.detach?.(`background task_id=${taskId}`);
-              detached.resolve();
-              await gate;
-              fields();
-              toolCtx.write?.(completionError?.message ?? 'background-result');
-              return {
-                output: completionError?.message ?? 'background-result',
-                isError: completionError !== undefined || processInfo.status === 'timed_out' || undefined,
-              };
-            },
-          }),
-        };
+          },
+          execute: async (toolCtx) => {
+            const taskId = toolCtx.taskId;
+            processInfo = { ...processInfo, taskId, detached: true };
+            const fields = (): void => {
+              toolCtx.set({
+                task: {
+                  kind: 'process',
+                  description: processInfo.description,
+                  command: processInfo.command,
+                  pid: processInfo.pid,
+                  exitCode: processInfo.exitCode,
+                  parentToolCallId: toolCtx.call.id,
+                  stopReason: processInfo.stopReason,
+                  stopCode: processInfo.stopCode,
+                  timedOut: processInfo.status === 'timed_out' || undefined,
+                },
+              });
+            };
+            fields();
+            toolCtx.onDetach(() => ({
+              content: [{ type: 'text', text: `background task_id=${taskId}` }],
+            }));
+            toolCtx.detach(`background task_id=${taskId}`);
+            detached.resolve();
+            await gate;
+            fields();
+            toolCtx.write(completionError?.message ?? 'background-result');
+            return {
+              output: completionError?.message ?? 'background-result',
+              isError: completionError !== undefined || processInfo.status === 'timed_out' || undefined,
+            };
+          },
+        });
         subject.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
         subject.get(IAgentToolRegistryService).register(workTool);
         subjectModel.script(reply(say('working'), call('Work', {}, { id: 'process-call', invalid: true })));
@@ -1070,24 +1081,31 @@ describe('core LoopService integration', () => {
 const testkitTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
 testkitTest(
-  'skips onDidFinishStep hooks for aborted steps and keeps them for normal steps',
+  'passes aborted drafts to step.stopping without treating them as normal step completions',
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
     const finished: number[] = [];
-    loop.hooks.onDidFinishStep.register('observe-finish', async (hookCtx, next) => {
-      finished.push(hookCtx.step);
-      await next();
+    loop.addLoopHook({
+      id: 'observe-finish',
+      point: 'step.stopping',
+      blocking: false,
+      hook: (hookCtx) => {
+        if (hookCtx.draft.type === 'aborted' || hookCtx.draft.type === 'failed') return;
+        finished.push(hookCtx.step);
+      },
     });
     const started = new Promise<void>((resolve) => {
-      loop.hooks.onWillBeginStep.register('hold-active', async (hookCtx, next) => {
-        if (hookCtx.turnId === 0) {
+      loop.addLoopHook({
+        id: 'hold-active',
+        point: 'step.starting',
+        hook: async (hookCtx, signal) => {
+          if (hookCtx.turnId !== 0) return;
           resolve();
           await new Promise<void>((done) => {
-            hookCtx.signal.addEventListener('abort', () => done(), { once: true });
+            signal.addEventListener('abort', () => done(), { once: true });
           });
-        }
-        await next();
+        },
       });
     });
     const first = submitPromptTurn(loop, {
@@ -1115,23 +1133,25 @@ testkitTest(
 testkitTest(
   'restores persisted baseline tools verbatim across policy changes and persists forked subagent baselines',
   async ({ agent, model }) => {
-    const alpha: ExecutableTool = {
-      name: 'Alpha',
-      description: 'Alpha persisted schema.',
-      parameters: { type: 'object', properties: { a: { type: 'string' } } },
-      resolveExecution: () => ({ approvalRule: 'Alpha', execute: async () => ({ output: 'a' }) }),
-    };
-    const beta: ExecutableTool = {
-      name: 'Beta',
-      description: 'Beta persisted schema.',
-      parameters: { type: 'object', properties: { b: { type: 'string' } } },
-      resolveExecution: () => ({ approvalRule: 'Beta', execute: async () => ({ output: 'b' }) }),
-    };
+    const alpha: AgentCoreTool = stubNativeTool({
+  name: 'Alpha',
+  description: 'Alpha persisted schema.',
+  parameters: { type: 'object', properties: { a: { type: 'string' } } },
+  prepared: { approvalRule: 'Alpha' },
+  execute: async () => ({ output: 'a' }),
+});
+    const beta: AgentCoreTool = stubNativeTool({
+  name: 'Beta',
+  description: 'Beta persisted schema.',
+  parameters: { type: 'object', properties: { b: { type: 'string' } } },
+  prepared: { approvalRule: 'Beta' },
+  execute: async () => ({ output: 'b' }),
+});
     agent.get(IAgentToolRegistryService).register(alpha);
     agent.get(IAgentToolRegistryService).register(beta);
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     const parentBaseline = structuredClone(loop.baselineTools());
 
     const childContext = await agent.get(IAgentLifecycleService).fork(agent.agentContext, { agentId: 'child-baseline' });
@@ -1182,19 +1202,17 @@ testkitTest(
 testkitTest(
   'persists the pre-resolver baseline once on the first turn and restores it over registry changes',
   async ({ agent, model }) => {
-    const lookupV1: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Original lookup schema.',
-      parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'v1' }),
-      }),
-    };
+    const lookupV1: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Original lookup schema.',
+  parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'v1' }),
+});
     agent.get(IAgentToolRegistryService).register(lookupV1);
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     const baseline = structuredClone(loop.baselineTools());
 
     const beforeAnyTurn = await agent.persistedWireRecords();
@@ -1215,24 +1233,21 @@ testkitTest(
     const persistence = new InMemoryWireRecordPersistence(records);
     const resumed = createTestAgent(wireRecordPersistenceServices(persistence), { model });
     try {
-      const lookupV2: ExecutableTool = {
-        name: 'Lookup',
-        description: 'Rewritten lookup schema from current registry.',
-        parameters: { type: 'object', properties: { renamed: { type: 'number' } } },
-        resolveExecution: () => ({
-          approvalRule: 'Lookup',
-          execute: async () => ({ output: 'v2' }),
-        }),
-      };
-      const lateTool: ExecutableTool = {
-        name: 'LateTool',
-        description: 'Registered only in the new process.',
-        parameters: { type: 'object', properties: {} },
-        resolveExecution: () => ({
-          approvalRule: 'LateTool',
-          execute: async () => ({ output: 'late' }),
-        }),
-      };
+      const lookupV2: AgentCoreTool = stubNativeTool({
+  name: 'Lookup',
+  description: 'Rewritten lookup schema from current registry.',
+  parameters: { type: 'object', properties: { renamed: { type: 'number' } } },
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'v2' }),
+});
+      const lateTool: AgentCoreTool = stubNativeTool({
+  name: 'LateTool',
+  description: 'Registered only in the new process.',
+  parameters: { type: 'object', properties: {} },
+  prepared: { approvalRule: 'LateTool' },
+  execute: async () => ({ output: 'late' }),
+});
+      await resumed.wire.open();
       resumed.get(IAgentToolRegistryService).register(lookupV2);
       resumed.get(IAgentToolRegistryService).register(lateTool);
       await resumed.get(IConfigService).set('tools', { disabled: ['LateTool'] });
@@ -1263,23 +1278,25 @@ testkitTest(
 testkitTest(
   'keeps settled baselines intact across restarts under new disables while execution policy still vetoes calls',
   async ({ agent, model }) => {
-    const alpha: ExecutableTool = {
-      name: 'Alpha',
-      description: 'Alpha schema.',
-      parameters: { type: 'object', properties: {} },
-      resolveExecution: () => ({ approvalRule: 'Alpha', execute: async () => ({ output: 'a' }) }),
-    };
-    const echo: ExecutableTool = {
-      name: 'mcp__srv__echo',
-      description: 'Echo schema.',
-      parameters: { type: 'object', properties: {} },
-      resolveExecution: () => ({ approvalRule: 'mcp__srv__echo', execute: async () => ({ output: 'echo' }) }),
-    };
+    const alpha: AgentCoreTool = stubNativeTool({
+  name: 'Alpha',
+  description: 'Alpha schema.',
+  parameters: { type: 'object', properties: {} },
+  prepared: { approvalRule: 'Alpha' },
+  execute: async () => ({ output: 'a' }),
+});
+    const echo: AgentCoreTool = stubNativeTool({
+  name: 'mcp__srv__echo',
+  description: 'Echo schema.',
+  parameters: { type: 'object', properties: {} },
+  prepared: { approvalRule: 'mcp__srv__echo' },
+  execute: async () => ({ output: 'echo' }),
+});
     agent.get(IAgentToolRegistryService).register(alpha);
     agent.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     const baseline = structuredClone(loop.baselineTools());
 
     model.script(say('seed'));
@@ -1295,6 +1312,7 @@ testkitTest(
     const persistence = new InMemoryWireRecordPersistence(records);
     const resumed = createTestAgent(wireRecordPersistenceServices(persistence), { model });
     try {
+      await resumed.wire.open();
       resumed.get(IAgentToolRegistryService).register(alpha);
       resumed.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
       await resumed.get(IConfigService).set('tools', { disabled: ['Alpha', 'mcp__srv__*'] });
@@ -1338,7 +1356,7 @@ pairedTestkitTest(
   'aligns history, request preview, and the next turn request after a partially answered tool batch fails',
   async ({ agent, model }) => {
     const loop = agent.get(IAgentLoopService);
-    const makeTool = (name: string): ExecutableTool<{ value: string }> => ({
+    const makeTool = (name: string): AgentCoreTool<{ value: string }> => stubNativeTool<{ value: string }>({
       name,
       description: `${name} test tool`,
       parameters: {
@@ -1347,10 +1365,7 @@ pairedTestkitTest(
         required: ['value'],
         additionalProperties: false,
       },
-      resolveExecution: ({ value }) => ({
-        approvalRule: name,
-        execute: async () => ({ output: `${name}:${value}`, note: `${name} note` }),
-      }),
+      execute: ({ args }) => ({ output: `${name}:${args.value}`, note: `${name} note` }),
     });
     agent.get(IAgentToolRegistryService).register(makeTool('PairOk'));
     agent.get(IAgentToolRegistryService).register(makeTool('PairFail'));
@@ -1421,7 +1436,7 @@ pairedTestkitTest(
 );
 
 testkitTest(
-  'converges onWillBeginStep failures and aborts into core turn.ended without changing step.ended or wire finishReason',
+  'converges step.starting failures and aborts into core turn.ended without changing step.ended or wire finishReason',
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
@@ -1429,9 +1444,14 @@ testkitTest(
     const hookError = new Error('before step exploded');
     const abortReason = abortError('before step aborted');
     let mode: 'fail' | 'abort' | 'pass' = 'fail';
-    const hook = loop.hooks.onWillBeginStep.register('test-before-step-terminal', async () => {
-      if (mode === 'pass') return;
-      throw mode === 'fail' ? hookError : abortReason;
+    const hook = loop.addLoopHook({
+      id: 'test-before-step-terminal',
+      point: 'step.starting',
+      onFailure: 'block',
+      hook: () => {
+        if (mode === 'pass') return;
+        throw mode === 'fail' ? hookError : abortReason;
+      },
     });
     const coreSteps: Array<Extract<LoopEmitted, { type: 'step.ended' }>> = [];
     const coreEnds: Array<Extract<LoopEmitted, { type: 'turn.ended' }>> = [];
@@ -1479,7 +1499,7 @@ testkitTest(
 );
 
 testkitTest(
-  'converges onDidFinishStep failures and aborts into core turn.ended while preserving filtered and end_turn step.finishReason',
+  'converges step.stopping failures and aborts into core turn.ended while preserving filtered and end_turn step.finishReason',
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
@@ -1487,8 +1507,13 @@ testkitTest(
     const hookError = new Error('after step exploded');
     const abortReason = abortError('after step aborted');
     let mode: 'fail' | 'abort' = 'fail';
-    const hook = loop.hooks.onDidFinishStep.register('test-after-step-terminal', async () => {
-      throw mode === 'fail' ? hookError : abortReason;
+    const hook = loop.addLoopHook({
+      id: 'test-after-step-terminal',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: () => {
+        throw mode === 'fail' ? hookError : abortReason;
+      },
     });
     const coreSteps: Array<Extract<LoopEmitted, { type: 'step.ended' }>> = [];
     const coreEnds: Array<Extract<LoopEmitted, { type: 'turn.ended' }>> = [];
@@ -1510,7 +1535,7 @@ testkitTest(
 
       expect(coreSteps).toHaveLength(2);
       for (const step of coreSteps) {
-        expect(step.outcome).toMatchObject({ type: 'done', cause: { by: 'afterStep', reason: 'step_hook_failed' } });
+        expect(step.outcome).toMatchObject({ type: 'done', cause: { by: 'test-after-step-terminal', reason: 'step_hook_failed' } });
       }
       expect(coreEnds).toHaveLength(2);
       expect(coreEnds[0]!.outcome).toEqual({ type: 'failed', error: hookError });
@@ -1532,7 +1557,7 @@ testkitTest(
 );
 
 testkitTest(
-  'converges loop error handler failures and aborts into core turn.ended with the handler reason',
+  'converges step recovery failures and aborts into core turn.ended with the handler reason',
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
@@ -1541,10 +1566,12 @@ testkitTest(
     const handlerError = new Error('recovery exploded');
     const abortReason = abortError('recovery aborted');
     let mode: 'fail' | 'abort' = 'fail';
-    const registration = loop.registerLoopErrorHandler({
+    const registration = loop.addLoopHook({
       id: 'test-handler-terminal',
-      match: () => true,
-      handle: async () => {
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (event) => {
+        if (event.draft.type !== 'failed') return undefined;
         throw mode === 'fail' ? handlerError : abortReason;
       },
     });
@@ -1739,12 +1766,14 @@ testkitTest(
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
     let injected = false;
-    loop.hooks.onWillBeginStep.register('inject-setup-reminder', async (_hookCtx, next) => {
-      if (!injected) {
+    loop.addLoopHook({
+      id: 'inject-setup-reminder',
+      point: 'step.starting',
+      hook: () => {
+        if (injected) return;
         injected = true;
         loop.remind({ role: 'user', content: [{ type: 'text', text: '<setup-reminder>' }] });
-      }
-      await next();
+      },
     });
 
     model.script(say('answer after reminder'));
@@ -1922,7 +1951,8 @@ testkitTest(
   'settles prompts and notifications cancelled or dropped before the loop starts',
   async ({ agent, model }) => {
     const loop = agent.get(IAgentLoopService);
-    expect(loop.started).toBe(false);
+    expect(loop.loop.state.gated).toBe(true);
+    const preStartGate = loop.loop.acquireGate();
     const aborted: string[] = [];
     agent.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
 
@@ -1958,6 +1988,7 @@ testkitTest(
     });
     expect(aborted).toEqual(['p_parked', 'n_parked']);
 
+    preStartGate?.dispose();
     await agent.restorePersisted();
     model.script(say('live answer'));
     loop.submit({
@@ -2453,7 +2484,7 @@ testkitTest(
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     model.script(say('queued reply'), say('after gated notify'), say('after parked notify'));
 
     const hold = loop.loop.tryAcquireHold('quiescence');
@@ -2645,7 +2676,11 @@ testkitTest(
       try {
         await hung.restorePersisted();
         const hungLoop = hung.get(IAgentLoopService);
-        hungLoop.hooks.onWillBeginStep.register('hang-forever', () => new Promise(() => {}));
+        hungLoop.addLoopHook({
+          id: 'hang-forever',
+          point: 'step.starting',
+          hook: () => new Promise(() => {}),
+        });
         hungLoop.submit({
           role: 'user',
           content: [{ type: 'text', text: 'hung' }],
@@ -2702,7 +2737,9 @@ testkitTest(
     await compaction.compacting?.promise;
     await loop.settled();
     expect(model.requests('compaction')).toHaveLength(1);
-    expect(model.requests('compaction')[0]!.texts('user').join('\n')).toContain('before-compact');
+    expect(model.requests('compaction')[0]!.texts('user').join('\n')).toContain('after-first-undo');
+    expect(model.requests('compaction')[0]!.texts('user').join('\n')).not.toContain('before-compact');
+    expect(JSON.stringify(loop.history())).toContain('before-compact');
     const records = await agent.persistedWireRecords();
     expect(records.some((record) => record.type === 'context.apply_compaction')).toBe(true);
     await agent.expectResumeMatches();
@@ -2733,3 +2770,226 @@ testkitTest(
     expect(records.some((record) => record.type === 'context.append_message')).toBe(true);
   },
 );
+
+
+describe('AgentLoopService beforeStart barrier and single construction', () => {
+  const model = useTestkitModel();
+
+  it('runs beforeStart tasks concurrently without ordering guarantees and releases the gate after all settle', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      const first = createControlledPromise<void>();
+      const second = createControlledPromise<void>();
+      const order: string[] = [];
+      loop.beforeStart('slow-first', async () => {
+        order.push('first:enter');
+        await first;
+        order.push('first:exit');
+      });
+      loop.beforeStart('fast-second', async () => {
+        order.push('second:enter');
+        await second;
+        order.push('second:exit');
+      });
+
+      model().script(say('ok'));
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'hi' }],
+        attributes: { promptId: 'p1', origin: { kind: 'user' } },
+      });
+      const launched = loop.waitPrompt('p1', 'launched');
+      expect(loop.loop.state.gated).toBe(true);
+
+      const starting = loop.ready();
+      await vi.waitFor(() => expect(order).toEqual(['first:enter', 'second:enter']));
+      second.resolve();
+      await vi.waitFor(() => expect(order).toEqual(['first:enter', 'second:enter', 'second:exit']));
+      expect(loop.loop.state.gated).toBe(true);
+      expect(model().requests()).toHaveLength(0);
+
+      first.resolve();
+      await starting;
+      await expect(launched).resolves.toMatchObject({ id: 0 });
+      await loop.settled();
+      expect(order).toEqual(['first:enter', 'second:enter', 'second:exit', 'first:exit']);
+      expect(model().requests('main').map((request) => request.firstUserText)).toEqual(['hi']);
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('rejects duplicate ids and registrations after start enters the barrier', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('dup', () => {});
+      expect(() => loop.beforeStart('dup', () => {})).toThrow('duplicate beforeStart registration "dup"');
+      loop.beforeStart('hold', () => gate);
+      const starting = loop.ready();
+      expect(() => loop.beforeStart('late', () => {})).toThrow('beforeStart("late") must be registered before loop start');
+      gate.resolve();
+      await starting;
+      expect(() => loop.beforeStart('after', () => {})).toThrow('beforeStart("after") must be registered before loop start');
+      await ctx.expectResumeMatches();
+    } finally {
+      gate.resolve();
+      await ctx.dispose();
+    }
+  });
+
+  it('disposes a registered beforeStart task before start', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      const task = vi.fn();
+      loop.beforeStart('disposed', task).dispose();
+      await loop.ready();
+      expect(task).not.toHaveBeenCalled();
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('fails start without releasing the startup gate when a beforeStart task rejects', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('bad', async () => {
+        throw new Error('barrier boom');
+      });
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'parked' }],
+        attributes: { promptId: 'p_parked', origin: { kind: 'user' } },
+      });
+      await expect(loop.ready()).rejects.toThrow('barrier boom');
+      expect(loop.loop.state.gated).toBe(true);
+      expect(loop.settledTools()).toBeUndefined();
+      expect(model().requests()).toHaveLength(0);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('waits for every barrier task to settle on failure and latches the failure across ready and admit', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const slow = createControlledPromise<void>();
+    const order: string[] = [];
+    const slowTask = vi.fn(async () => {
+      order.push('slow:enter');
+      await slow;
+      order.push('slow:exit');
+    });
+    const badTask = vi.fn(async () => {
+      order.push('bad:enter');
+      throw new Error('barrier boom');
+    });
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('slow', slowTask);
+      loop.beforeStart('bad', badTask);
+      await ctx.dispatcher.restore();
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'parked' }],
+        attributes: { promptId: 'p_parked', origin: { kind: 'user' } },
+      });
+
+      const first = loop.ready().catch((error: unknown) => {
+        order.push('ready:rejected');
+        throw error;
+      });
+      await vi.waitFor(() => expect(order).toEqual(['slow:enter', 'bad:enter']));
+      expect(loop.loop.state.gated).toBe(true);
+
+      slow.resolve();
+      await expect(first).rejects.toThrow('barrier boom');
+      expect(order).toEqual(['slow:enter', 'bad:enter', 'slow:exit', 'ready:rejected']);
+      expect(loop.loop.state.gated).toBe(true);
+      expect(loop.settledTools()).toBeUndefined();
+      expect(model().requests()).toHaveLength(0);
+
+      await expect(loop.ready()).rejects.toThrow('barrier boom');
+      expect(slowTask).toHaveBeenCalledTimes(1);
+      expect(badTask).toHaveBeenCalledTimes(1);
+
+      expect(() => loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'after failure' }],
+        attributes: { promptId: 'p_after_failure', origin: { kind: 'user' } },
+      })).toThrow(/disposed/i);
+      expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);
+      await loop.close();
+      expect(slowTask).toHaveBeenCalledTimes(1);
+      expect(badTask).toHaveBeenCalledTimes(1);
+      expect(loop.loop.state.gated).toBe(true);
+      expect(model().requests()).toHaveLength(0);
+    } finally {
+      slow.resolve();
+      await ctx.dispose();
+    }
+  });
+
+  it('abandons gate release when the loop closes while the beforeStart barrier is pending', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('pending', () => gate);
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'parked' }],
+        attributes: { promptId: 'p_close', origin: { kind: 'user' } },
+      });
+      const starting = loop.ready();
+      const closing = loop.close();
+      gate.resolve();
+      await starting;
+      await closing;
+      expect(model().requests()).toHaveLength(0);
+    } finally {
+      gate.resolve();
+      await ctx.dispose();
+    }
+  });
+
+  it('seeds pre-start prompt changes silently and records live prompt changes after release', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      const coreEvents: LoopEmitted[] = [];
+      loop.loop.subscribe((event) => coreEvents.push(event));
+      loop.update({ systemPrompt: 'updated before start' });
+      expect(loop.loop.state.profile.systemPrompt).toBe('updated before start');
+      expect(loop.rawHistory()).toBe(loop.loop.state.messages);
+
+      await ctx.restorePersisted();
+      expect(loop.settledTools()).toBe(loop.loop.state.profile.tools);
+      model().script(say('first'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+      await ctx.untilTurnEnd();
+      expect(model().request(0).view.system).toBe('updated before start');
+      expect(coreEvents.some((event) => event.type === 'system_prompt.settled')).toBe(false);
+
+      loop.update({ systemPrompt: 'changed live' });
+      expect(coreEvents.filter((event) => event.type === 'system_prompt.settled')).toEqual([
+        expect.objectContaining({ type: 'system_prompt.settled', systemPrompt: 'changed live' }),
+      ]);
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});

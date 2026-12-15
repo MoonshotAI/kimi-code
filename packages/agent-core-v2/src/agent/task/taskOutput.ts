@@ -1,7 +1,5 @@
 import { join } from 'pathe';
 import { createDecorator } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { ILogService } from '#/_base/log/log';
 import { escapeXml, escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 import { userCancellationReason } from '#/_base/utils/abort';
@@ -16,7 +14,7 @@ import { renderNotificationXml } from './notificationXml';
 import { formatTaskWallTime } from './wallTime';
 import type { AgentTaskInfo } from './types';
 import type { AgentTaskOutputSnapshot, AgentTaskOutputTail } from './task';
-import type { ToolOutput, ToolOutputStore } from '#/tool/executor/types';
+import type { ToolOutput, ToolOutputStore } from '@moonshot-ai/core/tool/types';
 
 const QUESTION_ANSWER_INLINE_BYTES = 16_000;
 
@@ -35,9 +33,11 @@ export interface AgentTaskNotification extends Record<string, unknown> {
 
 export interface IAgentTaskOutputService extends ToolOutputStore {
   readonly _serviceBrand: undefined;
+  taskOutputPhysicalPath(taskId: string): string;
   appendTaskOutput(taskId: string, chunk: string): Promise<void>;
   readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']>;
   readTaskOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail | undefined>;
+  followTaskOutput?(taskId: string, startOffset: number | (() => number | undefined), listener: (chunk: string, offset: number) => void): () => void;
   createCompletion(
     info: AgentTaskInfo,
     toolCallId: string,
@@ -74,6 +74,14 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
     return this.persistence.open(taskId);
   }
 
+  openExternalFile(taskId: string): ToolOutput {
+    return this.persistence.openExternalFile(taskId);
+  }
+
+  taskOutputPhysicalPath(taskId: string): string {
+    return this.persistence.taskOutputPhysicalPath(taskId);
+  }
+
   appendTaskOutput(taskId: string, chunk: string): Promise<void> {
     return this.persistence.appendTaskOutput(taskId, chunk);
   }
@@ -84,6 +92,29 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
 
   readTaskOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail | undefined> {
     return this.persistence.readTaskOutputTail(taskId, maxBytes);
+  }
+
+  followTaskOutput(
+    taskId: string,
+    startOffset: number | (() => number | undefined),
+    listener: (chunk: string, offset: number) => void,
+  ): () => void {
+    const output = this.persistence.open(taskId);
+    if (output.follow !== undefined) return output.follow(startOffset, listener);
+    if (output.onAppend === undefined) return () => {};
+    if (typeof startOffset === 'function') {
+      return output.onAppend((chunk, offset) => listener(chunk, offset));
+    }
+    const start = Math.max(0, Math.trunc(startOffset));
+    return output.onAppend((chunk, offset) => {
+      const bytes = Buffer.from(chunk, 'utf8');
+      if (offset + bytes.byteLength <= start) return;
+      if (offset >= start) {
+        listener(chunk, offset);
+        return;
+      }
+      listener(bytes.subarray(start - offset).toString('utf8'), start);
+    });
   }
 
   async createCompletion(
@@ -265,11 +296,3 @@ function renderOutputPreviewBlock(output: AgentTaskOutputSnapshot): string {
 function isSerializedUserCancellation(reason: string | undefined): boolean {
   return reason === userCancellationReason().message;
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentTaskOutputService,
-  AgentTaskOutputService,
-  ScopeActivation.OnScopeCreated,
-  'taskOutput',
-);

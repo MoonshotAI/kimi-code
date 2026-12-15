@@ -137,6 +137,11 @@ describe('FooterComponent status_line items', () => {
 });
 
 describe('runStatusLineCommand', () => {
+  it.runIf(process.platform === 'win32')('expands Windows environment variables through cmd.exe', async () => {
+    vi.stubEnv('STATUS_LINE_EXAMPLE', 'example-value');
+    await expect(runStatusLineCommand('echo %STATUS_LINE_EXAMPLE%', payload)).resolves.toBe('example-value');
+  });
+
   it('passes the payload as JSON on stdin and returns the first stdout line', async () => {
     const line = await runStatusLineCommand(nodeShellCommand('process.stdin.pipe(process.stdout)'), payload);
 

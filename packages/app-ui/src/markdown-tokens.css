@@ -122,6 +122,7 @@
   --markdown-image-border-width: var(--p-hairline);
   --markdown-image-placeholder-width: 100%;
   --markdown-image-placeholder-height: 8rem;
+  --markdown-image-max-height: 100vh;
   --markdown-image-caption-padding-inline: 0.75rem;
   --markdown-image-caption-padding-block: 0.5rem;
   --markdown-image-caption-shadow: 0.0625rem 0.0625rem 0.125rem rgb(0 0 0 / 20%);

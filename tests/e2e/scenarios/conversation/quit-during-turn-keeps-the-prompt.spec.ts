@@ -11,7 +11,7 @@ scenario('keeps the prompt when the user quits while the model is answering, and
   await product.send(prompt);
   const interrupted = await model.hold('answering').reached();
   await product.restartDuringTurn();
-  expect(interrupted.state).toBe('aborted');
+  expect(interrupted.state, '回答中途退出，正在生成的请求被产品取消').toBe('aborted');
   await product.waitIdle();
   await product.expectTranscript(prompt);
 
@@ -19,7 +19,7 @@ scenario('keeps the prompt when the user quits while the model is answering, and
   await product.waitIdle();
   await product.expectReply(headline);
   const requests = model.requests('main');
-  expect(requests).toHaveLength(2);
-  expect(requests[1]?.texts('user').filter((text) => text === prompt)).toHaveLength(1);
-  expect(requests[1]?.userTextsSinceReply).toContain(followUp);
+  expect(requests, '重开后只为新问题发请求，不自动重发旧问题').toHaveLength(2);
+  expect(requests[1]?.texts('user').filter((text) => text === prompt), '重开后被打断的提示在上下文里只出现一次').toHaveLength(1);
+  expect(requests[1]?.userTextsSinceReply, '重开后模型收到新的追问').toContain(followUp);
 });

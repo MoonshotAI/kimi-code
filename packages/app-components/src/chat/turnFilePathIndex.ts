@@ -1,5 +1,5 @@
 
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
 import { isAbsoluteLocalPath, pathRelativeTo } from '@moonshot-ai/app-core/lib';
 import { argFilePath, parseArgRecord } from './tool-calls/toolArgs';
 
@@ -8,15 +8,29 @@ export interface FilePathResolution {
   assumed: boolean;
 }
 
-function turnToolArgs(turn: ChatTurn): string[] {
-  const args: string[] = [];
+const toolFilePaths = new WeakMap<ToolCall, { arg: string; path: string | null }>();
+
+function toolFilePath(tool: ToolCall): string | null {
+  const cached = toolFilePaths.get(tool);
+  if (cached?.arg === tool.arg) return cached.path;
+  const arg = argFilePath(parseArgRecord(tool.arg));
+  const path = arg !== undefined && isAbsoluteLocalPath(arg) ? arg : null;
+  toolFilePaths.set(tool, { arg: tool.arg, path });
+  return path;
+}
+
+export function turnToolFilePaths(turn: ChatTurn): string[] {
+  const paths = new Set<string>();
+  const add = (tool: ToolCall): void => {
+    if (tool.status === 'error') return;
+    const path = toolFilePath(tool);
+    if (path !== null) paths.add(path);
+  };
   for (const block of turn.blocks ?? []) {
-    if (block.kind === 'tool' && block.tool.status !== 'error') args.push(block.tool.arg);
+    if (block.kind === 'tool') add(block.tool);
   }
-  for (const tool of turn.tools ?? []) {
-    if (tool.status !== 'error') args.push(tool.arg);
-  }
-  return args;
+  for (const tool of turn.tools ?? []) add(tool);
+  return [...paths];
 }
 
 function normalizeLinkRelativePath(path: string): string {
@@ -49,12 +63,7 @@ export function createChatFilePathResolver(
   turn: ChatTurn,
   cwd: string,
 ): (path: string) => FilePathResolution | null {
-  const absolutePaths = new Set<string>();
-  for (const arg of turnToolArgs(turn)) {
-    const path = argFilePath(parseArgRecord(arg));
-    if (path !== undefined && isAbsoluteLocalPath(path)) absolutePaths.add(path);
-  }
-  const candidates = [...absolutePaths].map((original) => {
+  const candidates = turnToolFilePaths(turn).map((original) => {
     const norm = original.replace(/\\/g, '/');
     return { original, norm, normLower: norm.toLowerCase() };
   });

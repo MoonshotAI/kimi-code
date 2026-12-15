@@ -27,6 +27,6 @@ scenario(
     await product.expectReply('Updated the notes and wrote the status.');
     await workspace.expectFile('notes.txt', 'final\n');
     await workspace.expectFile('status.txt', 'shipped\n');
-    expect(model.requests('main')[1]?.texts('user')).toContain('Get ready to update the notes.');
+    expect(model.requests('main')[1]?.texts('user'), '连续重启两次后，工具请求仍带着原来的对话').toContain('Get ready to update the notes.');
   },
 );

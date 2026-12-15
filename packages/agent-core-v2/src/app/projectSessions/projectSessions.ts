@@ -18,8 +18,8 @@ export interface WorkdirSessionQuery {
 export interface IProjectSessions {
   readonly _serviceBrand: undefined;
 
-  listRecent(workspaceId: string): Promise<readonly SessionSummary[]>;
-  count(workspaceId: string): Promise<number>;
+  listRecent(projectId: string): Promise<readonly SessionSummary[]>;
+  count(projectId: string): Promise<number>;
   listForWorkdir(dir: string, query?: WorkdirSessionQuery): Promise<Page<SessionSummary>>;
   listForProject(dir: string, query?: WorkdirSessionQuery): Promise<Page<SessionSummary>>;
 }

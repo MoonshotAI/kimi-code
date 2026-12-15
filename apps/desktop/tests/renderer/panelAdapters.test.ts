@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
+import { useWorkspaceViews, type PanelTab } from '@moonshot-ai/app-client/composables';
 import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
@@ -32,9 +32,10 @@ function openSession(id: string): void {
 }
 
 function storeBackedClient() {
+  const { activeWorkspaceId } = useWorkspaceViews();
   return {
     activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-    activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
+    activeWorkspaceId,
     status: computed(() => ({
       cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
     })),
@@ -178,7 +179,8 @@ describe('desktop file preview panel adapter workspace roots', () => {
 
     workspacesStore().hiddenWorkspaceIds = ['wm_single', 'wm_gone'];
     openSession('s2');
-    expect(workspacesStore().activeWorkspaceId).toBeNull();
+    const { activeWorkspaceId } = useWorkspaceViews();
+    expect(activeWorkspaceId.value).toBeNull();
     const tree = treeProps(tab, ctx);
     expect(tree.roots).toEqual(['/a']);
     expect(tree.root).toBe('/a');

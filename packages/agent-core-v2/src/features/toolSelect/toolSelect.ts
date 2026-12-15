@@ -58,8 +58,6 @@ export interface IAgentToolSelectService {
 
   prepareCatalog(signal?: AbortSignal): Promise<void>;
 
-  initialTools(): readonly Tool[];
-
   defaultTools(disclosure?: boolean): readonly Tool[];
 
   requestTools(
@@ -77,6 +75,8 @@ export interface IAgentToolSelectService {
   ): readonly ContextMessage[];
 
   load(names: readonly string[]): LoadToolsResult;
+
+  describeMissingTool(name: string): string | undefined;
 
   loadableToolsAnnouncement(
     lastDisclosure?: ToolSelectAnnouncementDisclosure,

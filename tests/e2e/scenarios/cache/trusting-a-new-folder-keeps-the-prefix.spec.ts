@@ -26,11 +26,11 @@ scenario(
     await product.expectReply('Copper Finch ships on friday.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
-    expect(requests.every((request) => request.view.system.includes(instructions.trim()))).toBe(true);
+    expect(requests, '前提：信任文件夹后及重启前后共三次主通道请求').toHaveLength(3);
+    expect(requests.every((request) => request.view.system.includes(instructions.trim())), '信任后每轮及重启后，系统提示词都包含项目指令').toBe(true);
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.slice(1).map((entry) => entry.baseline)).toEqual(main.slice(0, -1).map((entry) => entry.request));
-    expect(main.every((entry) => entry.break === undefined)).toBe(true);
+    expect(main.slice(1).map((entry) => entry.baseline), '信任后的连续对话及重启后逐次接续缓存前缀').toEqual(main.slice(0, -1).map((entry) => entry.request));
+    expect(main.every((entry) => entry.break === undefined), '信任后的连续对话及重启都没有打断提示词缓存').toBe(true);
     await workspace.expectFile('AGENTS.md', instructions);
   },
 );

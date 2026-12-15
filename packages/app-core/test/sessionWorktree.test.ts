@@ -15,6 +15,9 @@ import {
   sessionWorktreeCard,
   sessionWorkingDirectory,
   sessionWorktreeHoldsPrompts,
+  worktreeAvailabilityId,
+  worktreeUnavailableReason,
+  type WorktreeAvailability,
 } from '../src/lib/sessionWorktree';
 
 function worktree(
@@ -198,6 +201,39 @@ describe('worktree source resolution', () => {
   });
 });
 
+describe('worktree picker telemetry helpers', () => {
+  const readyInfo: WorkspaceGitBranches = {
+    isRepo: true,
+    headBranch: 'main',
+    dirty: false,
+    remotes: [],
+    branches: [{ name: 'main', committedAt: '2026-11-18T00:00:00.000Z' }],
+  };
+
+  it.each([
+    ['available', 'available'],
+    ['loading', 'loading'],
+    ['notGitRepo', 'not_git_repo'],
+    ['remoteHost', 'remote_host'],
+    ['failed', 'check_failed'],
+  ] as const)('maps %s availability to %s', (availability, expected) => {
+    expect(worktreeAvailabilityId(availability)).toBe(expected);
+  });
+
+  it.each([
+    ['available', { availability: 'available', info: readyInfo }, undefined],
+    ['loading', { availability: 'loading' }, 'loading'],
+    ['remote host', { availability: 'remoteHost' }, 'remote_host'],
+    ['non-repo without backend detail', { availability: 'notGitRepo', info: { isRepo: false, dirty: false, remotes: [], branches: [] } }, 'not_git_repo'],
+    ['repo without source branches', { availability: 'failed', info: { isRepo: true, dirty: false, remotes: [], branches: [] } }, 'repo_check_failed'],
+    ['failed request without cached info', { availability: 'failed', errorKind: 'request_failed' }, 'request_failed'],
+    ['backend subdirectory reason', { availability: 'notGitRepo', info: { isRepo: false, dirty: false, remotes: [], branches: [], worktreeUnavailableReason: 'repo_subdirectory' } }, 'repo_subdirectory'],
+    ['backend empty repo reason', { availability: 'failed', info: { isRepo: true, dirty: false, remotes: [], branches: [], worktreeUnavailableReason: 'empty_repo' } }, 'empty_repo'],
+  ] as const)('returns %s unavailable reason', (_label, input, expected) => {
+    expect(worktreeUnavailableReason(input as { availability: WorktreeAvailability })).toBe(expected);
+  });
+});
+
 describe('groupWorktreesByProject', () => {
   function item(path: string, overrides: Partial<AppWorktree>): AppWorktree {
     return { path, name: path, repoRoot: '/repo', origin: 'product', sessions: [], ...overrides };
@@ -212,6 +248,19 @@ describe('groupWorktreesByProject', () => {
     expect(groups.map((group) => [group.key, group.name, group.items.map((entry) => entry.path), group.sizeBytes])).toEqual([
       ['ws-1', 'Repo', ['/wt/a', '/wt/b'], 15],
       ['/other/thing', 'thing', ['/wt/x'], undefined],
+    ]);
+  });
+
+  it('separates managed and directory worktrees of the same repository', () => {
+    const groups = groupWorktreesByProject([
+      item('/wt/managed', { workspaceId: 'wm_1', workspaceName: 'Project 1', sizeBytes: 10 }),
+      item('/wt/implicit', { workspaceId: 'wd_1', workspaceName: 'repo', sizeBytes: 5 }),
+      item('/repo/.tmp/external', { sizeBytes: 3 }),
+    ]);
+    expect(groups.map((group) => [group.key, group.name, group.items.map((entry) => entry.path), group.sizeBytes])).toEqual([
+      ['wm_1', 'Project 1', ['/wt/managed'], 10],
+      ['wd_1', 'repo', ['/wt/implicit'], 5],
+      ['/repo', 'repo', ['/repo/.tmp/external'], 3],
     ]);
   });
 });

@@ -12,14 +12,17 @@ import {
   IAgentLifecycleService,
   IAgentToolRegistryService,
   IAtomicDocumentStore,
+  ISessionContext,
   ISessionMcpHandle,
   type ISessionScopeHandle,
   IProjectInstanceManager,
   IProjectService,
   ISessionManager,
+  IAgentTaskOutputService,
   resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
@@ -798,12 +801,13 @@ describe('server-v2 /api/v1/workspaces', () => {
     });
     expect(createdSession.body.code).toBe(0);
     const sessionId = createdSession.body.data.id;
-    const explicitSession = await postJson<{ id: string }>('/api/v1/sessions', {
-      workspace_id: workspaceId,
-      environment_id: 'local',
-      environment_cwd: dirA,
+    const explicitHandle = await (server as RunningServer).core.accessor.get(ISessionManager).create({
+      workspaceId,
+      workDir: dirA,
+      environmentId: 'local',
+      environmentCwd: dirA,
     });
-    expect(explicitSession.body.code).toBe(0);
+    const explicitSessionId = explicitHandle.accessor.get(ISessionContext).sessionId;
 
     const ensureAgent = async (session: ISessionScopeHandle) => {
       const agents = session.accessor.get(IAgentLifecycleService);
@@ -822,15 +826,19 @@ describe('server-v2 /api/v1/workspaces', () => {
     const run = async (name: string, input: unknown) => {
       const tool = registry.resolve(name);
       expect(tool, name).toBeDefined();
-      const execution = await tool!.resolveExecution(input);
-      if (execution.isError === true) throw new Error(JSON.stringify(execution.output));
-      const result = await execution.execute({
-        turnId: 1,
-        toolCallId: `primary-${String(++toolCall)}`,
-        signal: new AbortController().signal,
+      if (tool === undefined) throw new Error(`missing tool: ${name}`);
+      const executor = new ToolExecutor([tool], {
+        outputStore: agent.accessor.get(IAgentTaskOutputService),
       });
-      expect(result.isError).not.toBe(true);
-      return JSON.stringify(result.output);
+      const result = await executor.execute(
+        { type: 'function', id: `primary-${String(++toolCall)}`, name, arguments: JSON.stringify(input) },
+        { origin: 'loop', turnId: 1 },
+      ).wait();
+      if (result.outcome.type !== 'success') throw new Error(JSON.stringify(result.outcome));
+      const output = result.content.every((part) => part.type === 'text')
+        ? result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+        : result.content;
+      return JSON.stringify(output);
     };
     const manager = (server as RunningServer).core.accessor.get(IProjectInstanceManager);
     const lease = await manager.acquire({ workspaceId });
@@ -857,7 +865,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     await run('Edit', { path: 'new.txt', old_string: 'from-write', new_string: 'from-edit' });
     expect(await readFile(join(dirB, 'new.txt'), 'utf8')).toBe('from-edit');
 
-    const explicitLive = getLiveSessionById((server as RunningServer).core.accessor, explicitSession.body.data.id)!;
+    const explicitLive = getLiveSessionById((server as RunningServer).core.accessor, explicitSessionId)!;
     const explicitAgent = await ensureAgent(explicitLive);
     expect(explicitAgent.accessor.get(IAgentEnvironmentService).workspaceRoots().workDir).toBe(slashPathOf(dirA));
 
@@ -913,7 +921,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     expect(await run('Read', { path: join(dirC, 'c.txt') })).toContain('from-c');
     expect(await run('Bash', { command: 'pwd' })).toBe(JSON.stringify(`${bashPathOf(dirB)}\n`));
 
-    const explicitResumed = (await resumeSessionById(server.core.accessor, explicitSession.body.data.id))!;
+    const explicitResumed = (await resumeSessionById(server.core.accessor, explicitSessionId))!;
     const explicitResumedAgent = await ensureAgent(explicitResumed);
     expect(explicitResumedAgent.accessor.get(IAgentEnvironmentService).workspaceRoots().workDir).toBe(slashPathOf(dirA));
   }, 30_000);
@@ -990,7 +998,7 @@ describe('server-v2 /api/v1/workspaces', () => {
       const next = await directoryWith('moved', join(lab, 'next'));
       const id = (await postJson<WorkspaceWire>('/api/v1/workspaces', { root, additional_dirs: [next] })).body.data.id;
       const following = await openSession({ workspace_id: id });
-      const pinned = await openSession({ workspace_id: id, environment_id: 'local', environment_cwd: worktree });
+      const pinned = await openSession({ workspace_id: id, workspace_root: worktree });
       expect([following.servers(), pinned.servers()]).toEqual([['home'], ['worktree']]);
 
       expect((await postJson(`/api/v1/workspaces/${id}/primary`, { path: next })).body.code).toBe(0);

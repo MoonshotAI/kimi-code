@@ -1,15 +1,65 @@
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { call, type FakeModel, type ModelRequest, type ReplyStep, type Step, type StepFactory } from '@moonshot-ai/testkit/model';
 
-export const BROWSER_PERMISSION = { extra: { permission: { allow: [{ pattern: 'mcp__desktop_browser__run' }] } } };
+const BROWSER_TOOL = 'mcp__desktop_browser__run';
+
+export const BROWSER_PERMISSION = { extra: { permission: { allow: [{ pattern: BROWSER_TOOL }] } } };
 
 type BrowserParams = Readonly<Record<string, unknown>>;
 
-export function browse(operation: string, params?: BrowserParams): ReplyStep;
-export function browse(operation: string, params: (request: ModelRequest) => BrowserParams): StepFactory;
-export function browse(operation: string, params: BrowserParams | ((request: ModelRequest) => BrowserParams) = {}): ReplyStep | StepFactory {
-  if (typeof params === 'function') return (request) => browse(operation, params(request));
-  return call('mcp__desktop_browser__run', { protocol: 'kimi.browser/1.0.0', operation, ...params });
+const allowedBrowserErrors = new WeakMap<BrowserParams, string>();
+
+export function browse(operation: string, params?: BrowserParams, allowedError?: string): ReplyStep;
+export function browse(operation: string, params: (request: ModelRequest) => BrowserParams, allowedError?: string): StepFactory;
+export function browse(operation: string, params: BrowserParams | ((request: ModelRequest) => BrowserParams) = {}, allowedError?: string): ReplyStep | StepFactory {
+  if (typeof params === 'function') return (request) => browse(operation, params(request), allowedError);
+  const args = { protocol: 'kimi.browser/1.0.0', operation, ...params };
+  if (allowedError !== undefined) allowedBrowserErrors.set(args, allowedError);
+  return call(BROWSER_TOOL, args);
+}
+
+export function checkBrowserToolResults(model: FakeModel, timeoutMs: number, run: () => Promise<void>): Promise<void> {
+  const scenario = run();
+  let checked = 0;
+  let problem: string | undefined;
+  const watch = model.waitForRequest((request) => {
+    if (request.index < checked) return false;
+    checked = request.index + 1;
+    problem = browserToolProblem(model, request);
+    return problem !== undefined;
+  }, { timeoutMs }).then(
+    () => { throw new Error(problem); },
+    () => scenario,
+  );
+  return Promise.race([watch, scenario]);
+}
+
+function browserToolProblem(model: FakeModel, request: ModelRequest): string | undefined {
+  const messages = request.view.messages;
+  const assistant = messages.findLastIndex(({ role }) => role === 'assistant');
+  const calls = messages[assistant]?.calls.filter(({ name }) => name === BROWSER_TOOL);
+  if (calls === undefined || calls.length === 0) return undefined;
+  for (const { role, text, callId } of messages.slice(assistant + 1)) {
+    if (role !== 'tool' || callId === undefined || !calls.some(({ id }) => id === callId)) continue;
+    if (/^ok: true\r?$/m.test(text)) continue;
+    const code = /^error:\r?\n {2}code: ([A-Z_0-9]+)\r?$/m.exec(text)?.[1];
+    const args = browserCallArgs(model, callId);
+    if (code !== undefined && args !== undefined && allowedBrowserErrors.get(args) === code) continue;
+    const operation = (typeof args?.['operation'] === 'string' ? args['operation'] : /^operation: ([\w.]+)\r?$/m.exec(text)?.[1]) ?? BROWSER_TOOL;
+    const status = code === undefined ? 'failed without a browser error code' : `→ ${code}`;
+    return `Browser tool ${operation} ${status}\n${text}`;
+  }
+  return undefined;
+}
+
+function browserCallArgs(model: FakeModel, callId: string): BrowserParams | undefined {
+  for (const { step, index } of model.requests().toReversed()) {
+    if (step?.kind !== 'reply') continue;
+    const calls = step.parts.filter((part) => part.type === 'call');
+    const match = calls.find(({ call: tool }, position) => (tool.id ?? model.callId(index, position)) === callId);
+    if (match !== undefined) return match.call.args;
+  }
+  return undefined;
 }
 
 export function lastBrowserText(request: ModelRequest): string {
@@ -37,13 +87,15 @@ export function browserElement(request: ModelRequest, role: string, name: string
   return { ...browserTab(request), snapshotId, ref };
 }
 
-export function browserDialog(request: ModelRequest): BrowserParams {
+export function browserDialog(request: ModelRequest, kind = 'file'): BrowserParams {
   const text = lastBrowserText(request);
-  const dialog = text.match(/^pendingDialogs\[1\]:\r?\n {2}- dialogId: ([\w-]+)\r?\n {4}tabId: ([\w-]+)\r?\n {4}kind: file(?:\r?\n|$)/m);
-  if (dialog === null) {
-    throw new Error(`Missing file dialogId in browser tool text: ${JSON.stringify(text)}`);
+  const listed = new RegExp(String.raw`^pendingDialogs\[1\]:\r?\n {2}- dialogId: ([\w-]+)\r?\n {4}tabId: ([\w-]+)\r?\n {4}kind: ${kind}(?:\r?\n|$)`, 'm').exec(text);
+  if (listed !== null) return { tabId: listed[2]!, dialogId: listed[1]! };
+  const row = /^pendingDialogs\[\d+\]\{/m.test(text) ? browserRows(text, 'pendingDialogs').find((candidate) => candidate['kind'] === kind) : undefined;
+  if (row?.['dialogId'] === undefined || row['tabId'] === undefined) {
+    throw new Error(`Missing ${kind} dialogId in browser tool text: ${JSON.stringify(text)}`);
   }
-  return { tabId: dialog[2]!, dialogId: dialog[1]! };
+  return { tabId: row['tabId'], dialogId: row['dialogId'] };
 }
 
 export function openBrowserPage(url: string): Step[] {
@@ -54,7 +106,12 @@ export function openBrowserPage(url: string): Step[] {
   ];
 }
 
-export function uploadBrowserFile(model: FakeModel, file: string, ...then: readonly Step[]): Step[] {
+export function showsBrowserPage(title: string): (text: string) => boolean {
+  const titled = new RegExp(String.raw`^ {2}title: ${title.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}\r?$`, 'm');
+  return (text) => titled.test(text) && /^ {2}loading: false\r?$/m.test(text);
+}
+
+export function uploadBrowserFile(model: FakeModel, { file, requiresApproval }: { readonly file: string; readonly requiresApproval?: true }, ...then: readonly Step[]): Step[] {
   let started = 0;
   const chooser: StepFactory = (request) => {
     const text = lastBrowserText(request);
@@ -65,7 +122,7 @@ export function uploadBrowserFile(model: FakeModel, file: string, ...then: reado
     }
     const dialog = browserDialog(request);
     model.script(...then);
-    return browse('page.dialog.respond', { ...dialog, accept: true, files: [file] });
+    return browse('page.dialog.respond', { ...dialog, accept: true, files: [file] }, requiresApproval === true ? 'WAITING_FOR_USER' : undefined);
   };
   return [
     browse('browser.activate_tab', browserTab),
@@ -79,7 +136,7 @@ export function uploadBrowserFile(model: FakeModel, file: string, ...then: reado
   ];
 }
 
-function browserRows(text: string, key: 'elements'): Readonly<Record<string, string>>[] {
+function browserRows(text: string, key: 'elements' | 'pendingDialogs'): Readonly<Record<string, string>>[] {
   const lines = text.split(/\r?\n/);
   const index = lines.findIndex((line) => new RegExp(`^ *${key}\\[\\d+\\]\\{[^}]+\\}:$`).test(line));
   const header = lines[index]?.match(/^( *)\w+\[(\d+)\]\{([^}]+)\}:$/);

@@ -11,7 +11,7 @@ import type { AppTask } from '@moonshot-ai/app-core/api';
 import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '@moonshot-ai/app-core/client';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { createConversationProjector, toAgentMember } from '@moonshot-ai/app-core/client';
-import { turnResult } from '@moonshot-ai/app-core/conversation';
+import { openingItem, turnResult } from '@moonshot-ai/app-core/conversation';
 import type { ConversationEntry } from './useConversations';
 import type { SideChatOpenResult, SideChatTarget } from '../client/useSideChat';
 import type { TaskOutputState } from '../client/useTaskOutputStream';
@@ -29,6 +29,7 @@ import {
   type TurnDiffTabPayload,
 } from '../panel/panelRegistry';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
+import type { LayoutMotion } from './useLayoutTransition';
 
 export interface PanelTabPresentation {
   title?: string;
@@ -145,6 +146,25 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const activeTabId = ref<string | null>(null);
   const panelVisible = ref(false);
   const panelExpanded = ref(false);
+
+  const conversationWidth = computed(() =>
+    Math.max(0, previewAreaWidth.value - (panelVisible.value && !panelExpanded.value ? previewPanelWidth.value : 0)),
+  );
+
+  const panelMotion = ref<LayoutMotion>('animate');
+  let motionSuppressed = 0;
+  watch([panelVisible, panelExpanded], () => {
+    panelMotion.value = motionSuppressed > 0 ? 'snap' : 'animate';
+  }, { flush: 'sync' });
+
+  function withoutMotion<T>(run: () => T): T {
+    motionSuppressed += 1;
+    try {
+      return run();
+    } finally {
+      motionSuppressed -= 1;
+    }
+  }
 
   const panelInteractionVersion = ref(0);
 
@@ -712,7 +732,8 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     fallbackPrompt: string | undefined,
   ): string | undefined {
     if (entry === undefined || !entry.loaded || entry.view.hasMore) return fallbackPrompt;
-    const opener = entry.view.turns.find((turn) => turn.kind === 'agent')?.items[0];
+    const first = entry.view.turns.find((turn) => turn.kind === 'agent');
+    const opener = first === undefined ? undefined : openingItem(first);
     if (opener?.type !== 'user_message' || opener.text.length === 0) return fallbackPrompt;
     return opener.text;
   }
@@ -1166,51 +1187,53 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function restoreSnapshot(sessionId: string): void {
-    let snap = snapshotBySession[sessionId];
-    const stored = snap === undefined ? readPanelSnapshot(storage, sessionId) : undefined;
-    if (stored !== undefined) {
-      snap = hydrateStoredSnapshot(sessionId, stored);
-      if (nativeBrowserLayoutLoaded) snap = withNativeBrowserTabs(snap, [], null);
-    }
-    if (!snap) return;
-    discardSnapshot(sessionId, false);
-    const liveSideTargets = client.sideChatTargetsOfSession(sessionId);
-    let restoredActiveId: string | null = null;
-    const survivorByKey = new Map<string, string>();
-    snap.tabs.forEach((entry, index) => {
-      let payload = entry.payload;
-      if (entry.type === 'agent') {
-        const p = payload as AgentTabPayload;
-        payload = { sessionId, subagentId: resolveAgentTarget(p.subagentId), shellTask: p.shellTask };
-      } else if (entry.type === 'btw') {
-        const p = payload as BtwTabPayload;
-        if (!liveSideTargets.some((target) => target.agentId === p.agentId)) return;
+    withoutMotion(() => {
+      let snap = snapshotBySession[sessionId];
+      const stored = snap === undefined ? readPanelSnapshot(storage, sessionId) : undefined;
+      if (stored !== undefined) {
+        snap = hydrateStoredSnapshot(sessionId, stored);
+        if (nativeBrowserLayoutLoaded) snap = withNativeBrowserTabs(snap, [], null);
       }
-      const keyOf = panelRegistry[entry.type].keyOf;
-      const dedupKey = keyOf !== undefined && payload !== undefined ? `${entry.type}:${keyOf(payload)}` : null;
-      if (dedupKey !== null) {
-        const survivor = survivorByKey.get(dedupKey);
-        if (survivor !== undefined) {
-          if (snap.activeIndex === index) restoredActiveId = survivor;
-          return;
+      if (!snap) return;
+      discardSnapshot(sessionId, false);
+      const liveSideTargets = client.sideChatTargetsOfSession(sessionId);
+      let restoredActiveId: string | null = null;
+      const survivorByKey = new Map<string, string>();
+      snap.tabs.forEach((entry, index) => {
+        let payload = entry.payload;
+        if (entry.type === 'agent') {
+          const p = payload as AgentTabPayload;
+          payload = { sessionId, subagentId: resolveAgentTarget(p.subagentId), shellTask: p.shellTask };
+        } else if (entry.type === 'btw') {
+          const p = payload as BtwTabPayload;
+          if (!liveSideTargets.some((target) => target.agentId === p.agentId)) return;
         }
+        const keyOf = panelRegistry[entry.type].keyOf;
+        const dedupKey = keyOf !== undefined && payload !== undefined ? `${entry.type}:${keyOf(payload)}` : null;
+        if (dedupKey !== null) {
+          const survivor = survivorByKey.get(dedupKey);
+          if (survivor !== undefined) {
+            if (snap.activeIndex === index) restoredActiveId = survivor;
+            return;
+          }
+        }
+        const tab = createTab(entry.type, payload);
+        tab.id = entry.id;
+        tab.presentation = entry.presentation;
+        if (entry.type === 'browser') suspendedBrowsers.delete((payload as BrowserTabPayload).browserId);
+        if (dedupKey !== null) survivorByKey.set(dedupKey, tab.id);
+        if (snap.activeIndex === index) restoredActiveId = tab.id;
+      });
+      if (panelTabs.value.length === 0) {
+        panelVisible.value = snap.tabs.length === 0 && snap.visible;
+        panelExpanded.value = panelVisible.value && snap.expanded;
+        return;
       }
-      const tab = createTab(entry.type, payload);
-      tab.id = entry.id;
-      tab.presentation = entry.presentation;
-      if (entry.type === 'browser') suspendedBrowsers.delete((payload as BrowserTabPayload).browserId);
-      if (dedupKey !== null) survivorByKey.set(dedupKey, tab.id);
-      if (snap.activeIndex === index) restoredActiveId = tab.id;
-    });
-    if (panelTabs.value.length === 0) {
-      panelVisible.value = snap.tabs.length === 0 && snap.visible;
+      activeTabId.value = restoredActiveId ?? panelTabs.value.at(-1)!.id;
+      panelVisible.value = snap.visible;
       panelExpanded.value = panelVisible.value && snap.expanded;
-      return;
-    }
-    activeTabId.value = restoredActiveId ?? panelTabs.value.at(-1)!.id;
-    panelVisible.value = snap.visible;
-    panelExpanded.value = panelVisible.value && snap.expanded;
-    syncAgentConversation();
+      syncAgentConversation();
+    });
   }
 
   const DRAFT_CONTEXT_PREFIX = '__draft__:';
@@ -1222,47 +1245,49 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   let displayedContextKey = panelContextKey.value;
   let displayedWorkspaceId = client.activeWorkspaceId.value;
   watch(panelContextKey, (newKey, oldKey) => {
-    const leavingId = oldKey.startsWith(DRAFT_CONTEXT_PREFIX) ? null : oldKey;
-    const enteringId = newKey.startsWith(DRAFT_CONTEXT_PREFIX) ? null : newKey;
+    withoutMotion(() => {
+      const leavingId = oldKey.startsWith(DRAFT_CONTEXT_PREFIX) ? null : oldKey;
+      const enteringId = newKey.startsWith(DRAFT_CONTEXT_PREFIX) ? null : newKey;
 
-    const promotionRecord = client.getDraftPromotion();
-    const leavingWorkspaceId = oldKey.startsWith(DRAFT_CONTEXT_PREFIX)
-      ? oldKey.slice(DRAFT_CONTEXT_PREFIX.length)
-      : null;
-    const promotion =
-      !leavingId &&
-      enteringId !== null &&
-      promotionRecord !== null &&
-      promotionRecord.sessionId === enteringId &&
-      promotionRecord.workspaceId === leavingWorkspaceId;
-    if (!promotion) captureSnapshot(oldKey, newKey);
-    else {
-      delete snapshotBySession[oldKey];
-      writePanelSnapshot(storage, oldKey, { tabs: [], activeIndex: null, visible: false, expanded: false });
-    }
-    if (!promotion) panelInteractionVersion.value += 1;
-    const surviving = promotion
-      ? panelTabs.value
-      : [];
-    for (const tab of panelTabs.value) {
-      if (surviving.includes(tab) || panelRegistry[tab.type].restorable) continue;
-      onTabRemoved?.(tab);
-    }
-    panelTabs.value = surviving;
-    if (surviving.length === 0) {
-      activeTabId.value = null;
-      panelVisible.value = false;
-      panelExpanded.value = false;
-    } else if (!surviving.some((tab) => tab.id === activeTabId.value)) {
-      activeTabId.value = surviving.at(-1)!.id;
-    }
-    resetDiffState();
-    client.clearFileDiff();
-    syncAgentConversation();
-    destroyedContexts.delete(newKey);
-    if (!promotion) restoreSnapshot(newKey);
-    displayedContextKey = newKey;
-    displayedWorkspaceId = client.activeWorkspaceId.value;
+      const promotionRecord = client.getDraftPromotion();
+      const leavingWorkspaceId = oldKey.startsWith(DRAFT_CONTEXT_PREFIX)
+        ? oldKey.slice(DRAFT_CONTEXT_PREFIX.length)
+        : null;
+      const promotion =
+        !leavingId &&
+        enteringId !== null &&
+        promotionRecord !== null &&
+        promotionRecord.sessionId === enteringId &&
+        promotionRecord.workspaceId === leavingWorkspaceId;
+      if (!promotion) captureSnapshot(oldKey, newKey);
+      else {
+        delete snapshotBySession[oldKey];
+        writePanelSnapshot(storage, oldKey, { tabs: [], activeIndex: null, visible: false, expanded: false });
+      }
+      if (!promotion) panelInteractionVersion.value += 1;
+      const surviving = promotion
+        ? panelTabs.value
+        : [];
+      for (const tab of panelTabs.value) {
+        if (surviving.includes(tab) || panelRegistry[tab.type].restorable) continue;
+        onTabRemoved?.(tab);
+      }
+      panelTabs.value = surviving;
+      if (surviving.length === 0) {
+        activeTabId.value = null;
+        panelVisible.value = false;
+        panelExpanded.value = false;
+      } else if (!surviving.some((tab) => tab.id === activeTabId.value)) {
+        activeTabId.value = surviving.at(-1)!.id;
+      }
+      resetDiffState();
+      client.clearFileDiff();
+      syncAgentConversation();
+      destroyedContexts.delete(newKey);
+      if (!promotion) restoreSnapshot(newKey);
+      displayedContextKey = newKey;
+      displayedWorkspaceId = client.activeWorkspaceId.value;
+    });
   });
 
   const persistenceLoaded = ref(browserPersistence === undefined);
@@ -1286,18 +1311,20 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     }
     nativeBrowserLayoutLoaded = true;
     const key = panelContextKey.value;
-    if (panelTabs.value.length === 0) restoreSnapshot(key);
-    else {
-      const restored = snapshotBySession[key];
-      for (const tab of restored?.tabs ?? []) {
-        if (tab.type !== 'browser') continue;
-        const payload = tab.payload as BrowserTabPayload;
-        if (panelTabs.value.some(current => current.type === 'browser' && (current.payload as BrowserTabPayload).browserId === payload.browserId)) continue;
-        addTabInBackground('browser', payload);
-        suspendedBrowsers.delete(payload.browserId);
+    withoutMotion(() => {
+      if (panelTabs.value.length === 0) restoreSnapshot(key);
+      else {
+        const restored = snapshotBySession[key];
+        for (const tab of restored?.tabs ?? []) {
+          if (tab.type !== 'browser') continue;
+          const payload = tab.payload as BrowserTabPayload;
+          if (panelTabs.value.some(current => current.type === 'browser' && (current.payload as BrowserTabPayload).browserId === payload.browserId)) continue;
+          addTabInBackground('browser', payload);
+          suspendedBrowsers.delete(payload.browserId);
+        }
+        discardSnapshot(key, false);
       }
-      discardSnapshot(key, false);
-    }
+    });
     persistenceLoaded.value = true;
   }).catch(error => browserPersistence.onError(error)).finally(() => { destroyedBeforeLoad.clear(); persistenceLoaded.value = true; });
 
@@ -1332,10 +1359,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     discardSnapshot(key, false);
     writePanelSnapshot(storage, key, { tabs: [], activeIndex: null, visible: false, expanded: false });
     if (displayedContextKey === key) {
-      panelTabs.value = [];
-      activeTabId.value = null;
-      panelVisible.value = false;
-      panelExpanded.value = false;
+      withoutMotion(() => {
+        panelTabs.value = [];
+        activeTabId.value = null;
+        panelVisible.value = false;
+        panelExpanded.value = false;
+      });
       syncAgentConversation();
       resetDiffState();
     }
@@ -1421,6 +1450,9 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     panelVisible,
     panelExpanded,
     panelCanExpand,
+    panelMotion: readonly(panelMotion),
+    withoutMotion,
+    conversationWidth,
     panelInteractionVersion: readonly(panelInteractionVersion),
     revealedTabId: readonly(revealedTabId),
     openTab,

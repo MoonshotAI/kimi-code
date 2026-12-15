@@ -1,4 +1,6 @@
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { held, say, todoList } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
@@ -6,9 +8,7 @@ import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { appendContext } from '../../agent/contextMemory/stubs';
 import { IEventBus } from '#/app/event/eventBus';
-import { IFeatureManager } from '#/app/feature/featureManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { TodoFeature } from '#/features/todo/todoFeature';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { TODO_LIST_REMINDER_VARIANT } from '#/features/todo/todoListReminder';
@@ -42,12 +42,12 @@ function appendAssistantTurns(memory: IAgentLoopService, count: number): void {
 }
 
 async function runReminderStep(memory: IAgentLoopService): Promise<void> {
-  await memory.hooks.onWillBeginStep.run({
-    turnId: 0,
-    step: 0,
-    firstStepOfTurn: false,
-    signal: new AbortController().signal,
-  });
+  const registry = Reflect.get(memory, 'loopHooks') as LoopHookRegistry;
+  await runStepStarting(
+    registry.hook,
+    { turnId: 0, step: 2, messages: memory.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
   memory.flushReminders();
 }
 
@@ -148,29 +148,6 @@ describe('AgentTodoService', () => {
     } finally {
       await restarted.dispose();
     }
-  });
-
-  it('restores todos and resumes operations when the feature is re-provided after restore', async () => {
-    await ctx.get(IAgentTodoService).replace([{ title: 'kept', status: 'in_progress' }]);
-
-    await ctx.get(IFeatureManager).unprovideUnit('todo');
-    expect(() => ctx.get(IAgentTodoService)).toThrow("unknown service 'agentTodoService'");
-
-    ctx.get(IFeatureManager).provideUnit(TodoFeature);
-
-    const revived = await vi.waitFor(() => {
-      const service = ctx.get(IAgentTodoService);
-      expect(service.get()).toEqual([{ title: 'kept', status: 'in_progress' }]);
-      return service;
-    });
-    await revived.replace([
-      { title: 'kept', status: 'done' },
-      { title: 'added', status: 'pending' },
-    ]);
-    expect(revived.get()).toEqual([
-      { title: 'kept', status: 'done' },
-      { title: 'added', status: 'pending' },
-    ]);
   });
 
   it('filters malformed persisted values during replay', async () => {

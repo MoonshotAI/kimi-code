@@ -41,13 +41,13 @@ scenario(
     await workspace.expectFile('audit.txt', 'audited\n');
 
     const lintNotice = lintReported.userTextsSinceReply.join('\n');
-    expect(lintNotice).toContain('type="task.completed"');
-    expect(lintNotice).toContain(`${lint.description} completed.`);
-    expect(lintNotice).not.toContain(`${audit.description} completed.`);
+    expect(lintNotice, '代码检查子 agent 完成时父 agent 收到完成通知').toContain('type="task.completed"');
+    expect(lintNotice, '代码检查完成通知写明已完成的任务').toContain(`${lint.description} completed.`);
+    expect(lintNotice, '代码检查完成通知不混入审计完成消息').not.toContain(`${audit.description} completed.`);
     const auditNotice = auditReported.userTextsSinceReply.join('\n');
-    expect(auditNotice).toContain('type="task.completed"');
-    expect(auditNotice).toContain(`${audit.description} completed.`);
-    expect(auditLane.requests().map((request) => request.texts('tool').length)).toEqual([0, 1]);
-    expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished', 'finished', 'finished']);
+    expect(auditNotice, '审计任务完成时父 agent 收到任务完成通知').toContain('type="task.completed"');
+    expect(auditNotice, '审计任务的通知说明审计已完成').toContain(`${audit.description} completed.`);
+    expect(auditLane.requests().map((request) => request.texts('tool').length), '审计子 agent 收到一次命令执行结果').toEqual([0, 1]);
+    expect(model.requests('main').map((request) => request.state), '启动与汇报请求均完成，未被产品取消').toEqual(['finished', 'finished', 'finished', 'finished']);
   },
 );

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -15,7 +15,7 @@ import {
   type WorktreeListing,
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-oauth';
+import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-account';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
@@ -62,8 +62,8 @@ import {
 
 import { decodeOsc7577Writes } from '../helpers/osc7577';
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-oauth')>();
+vi.mock('@moonshot-ai/kimi-code-account', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-account')>();
   return { ...actual, fetchOpenPlatformModels: vi.fn() };
 });
 vi.mock('#/tui/commands/prompts', async (importOriginal) => {
@@ -195,6 +195,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     setPlanMode: vi.fn(async () => {}),
     getGoal: vi.fn(async () => ({ goal: null })),
     getCronTasks: vi.fn(async () => ({ tasks: [] })),
+    listMcpServers: vi.fn(async () => []),
     onEvent: vi.fn(() => () => {}),
     getResumeState: vi.fn(() => null),
     listSkills: vi.fn(async () => []),
@@ -329,7 +330,12 @@ function existingDir(name: string): string {
 }
 
 function makeDriver(harness: ReturnType<typeof makeHarness>, input: KimiTUIStartupInput) {
-  const driver = new KimiTUI(harness as never, input) as unknown as StartupDriver;
+  const tui = new KimiTUI(harness as never, input);
+  const start = vi.spyOn(tui, 'start');
+  onTestFinished(async () => {
+    if (start.mock.calls.length > 0) await tui.stop();
+  });
+  const driver = tui as unknown as StartupDriver;
   vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
   vi.spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
   return driver;
@@ -1035,12 +1041,15 @@ describe('KimiTUI startup', () => {
   });
 
   it('completes remote @ mentions through the live session', async () => {
-    const suggestFiles = vi.fn(async () => ({
-      items: [{ path: 'src/app.ts', name: 'app.ts', kind: 'file', matchPositions: [0] }],
-      truncated: false,
-    }));
+    const suggestFilesStream = vi.fn(async function* () {
+      yield {
+        phase: 'final' as const,
+        items: [{ path: 'src/app.ts', name: 'app.ts', kind: 'file' as const, matchPositions: [0] }],
+        truncated: false,
+      };
+    });
     const session = makeSession();
-    const harness = makeHarness(session, { suggestFiles });
+    const harness = makeHarness(session, { suggestFilesStream });
     const driver = makeDriver(harness, makeStartupInput({ model: 'k2' }));
     await driver.init();
     await driver.setSession(session);
@@ -1058,10 +1067,12 @@ describe('KimiTUI startup', () => {
       signal: new AbortController().signal,
     });
 
-    expect(suggestFiles).toHaveBeenCalledWith(driver.state.appState.workDir, {
+    expect(suggestFilesStream).toHaveBeenCalledWith(driver.state.appState.workDir, {
       query: 'app',
+      limit: 20,
       sessionId: session.id,
       followGitignore: false,
+      signal: expect.any(AbortSignal),
     });
     expect(result?.items[0]).toMatchObject({ value: '@src/app.ts' });
   });
@@ -1638,6 +1649,126 @@ describe('KimiTUI startup', () => {
       expect(session.setPermission).toHaveBeenCalledWith('auto');
     });
     expect(driver.state.appState.permissionMode).toBe('auto');
+  });
+
+  it('applies --model after picking a session from bare --session', async () => {
+    let model = 'k2';
+    const session = makeSession({
+      id: 'ses-picked',
+      getStatus: vi.fn(async () => ({
+        model,
+        thinkingEffort: 'off',
+        permission: 'manual',
+        planMode: false,
+        contextTokens: 10,
+        maxContextTokens: 100,
+        contextUsage: 0.1,
+      })),
+      setModel: vi.fn(async (alias: string) => {
+        model = alias;
+      }),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [
+        {
+          id: 'ses-picked',
+          title: 'Picked session',
+          workDir: '/tmp/proj-a',
+          updatedAt: Date.now(),
+        },
+      ]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '', model: 'backup' }));
+
+    await (driver as unknown as { initMainTui(): Promise<boolean> }).initMainTui();
+    expect(driver.state.startupState).toBe('picker');
+    await (driver as unknown as { bootstrapFromPicker(): Promise<void> }).bootstrapFromPicker();
+
+    const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    picker.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(session.setModel).toHaveBeenCalledWith('backup');
+    });
+    await vi.waitFor(() => {
+      expect(driver.state.appState.model).toBe('backup');
+    });
+  });
+
+  it('does not show the unavailable model warning when -m overrides the model of a session picked from bare --session', async () => {
+    let warning: string | undefined =
+      'Session model "removed-model" is not configured in config.toml. Use /model to select an available model.';
+    const session = makeSession({
+      id: 'ses-picked',
+      setModel: vi.fn(async () => {
+        warning = undefined;
+      }),
+      getResumeState: vi.fn(() => Object.assign(createResumeState(), { warning })),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [
+        {
+          id: 'ses-picked',
+          title: 'Picked session',
+          workDir: '/tmp/proj-a',
+          updatedAt: Date.now(),
+        },
+      ]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '', model: 'backup' }));
+
+    await (driver as unknown as { initMainTui(): Promise<boolean> }).initMainTui();
+    await (driver as unknown as { bootstrapFromPicker(): Promise<void> }).bootstrapFromPicker();
+
+    const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    picker.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.sessionId).toBe('ses-picked');
+    });
+    expect(session.setModel).toHaveBeenCalledWith('backup');
+    const transcript = driver.state.transcriptContainer
+      .render(120)
+      .join('\n')
+      .replaceAll(/\u001B\[[0-9;]*m/g, '');
+    expect(transcript).not.toContain('is not configured in config.toml');
+  });
+
+  it('shows why -m was rejected after picking a session from bare --session', async () => {
+    const session = makeSession({
+      id: 'ses-picked',
+      setModel: vi.fn(async () => {
+        throw new Error('Model "missing-model" is not configured.');
+      }),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [
+        {
+          id: 'ses-picked',
+          title: 'Picked session',
+          workDir: '/tmp/proj-a',
+          updatedAt: Date.now(),
+        },
+      ]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '', model: 'missing-model' }));
+
+    await (driver as unknown as { initMainTui(): Promise<boolean> }).initMainTui();
+    await (driver as unknown as { bootstrapFromPicker(): Promise<void> }).bootstrapFromPicker();
+
+    const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    picker.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.sessionId).toBe('ses-picked');
+    });
+    await vi.waitFor(() => {
+      const transcript = driver.state.transcriptContainer
+        .render(120)
+        .join('\n')
+        .replaceAll(/\u001B\[[0-9;]*m/g, '');
+      expect(transcript).toContain('Model "missing-model" is not configured.');
+    });
   });
 
   it('skips setPlanMode after picking a session already in plan mode', async () => {
@@ -5374,7 +5505,13 @@ describe('KimiTUI work location', () => {
     const worktree = tempDir('kimi-location-worktree-');
     writeFileSync(join(project, 'project-notes.txt'), '');
     writeFileSync(join(worktree, 'worktree-notes.txt'), '');
-    const driver = makeDriver(makeHarness(), {
+    const suggestFilesStream = vi.fn(async function* (workDir: string, input: { query: string }) {
+      const items = readdirSync(workDir)
+        .filter((name) => name.toLowerCase().includes(input.query.toLowerCase()))
+        .map((name) => ({ path: name, name, kind: 'file' as const, matchPositions: [0] }));
+      yield { phase: 'final' as const, items, truncated: false };
+    });
+    const driver = makeDriver(makeHarness(undefined, { suggestFilesStream }), {
       ...makeStartupInput({ model: 'k2' }),
       workDir: project,
     }) as LocationDriver;
@@ -5389,12 +5526,14 @@ describe('KimiTUI work location', () => {
       return result?.items.map((item) => item.value) ?? [];
     };
     expect(await mentionValues()).toContain('@project-notes.txt');
+    expect(suggestFilesStream.mock.calls.at(-1)?.[0]).toBe(project);
 
     await driver.applyWorkLocation({ cwd: worktree, projectRoot: project, isGitRepo: true });
 
     const values = await mentionValues();
     expect(values).toContain('@worktree-notes.txt');
     expect(values).not.toContain('@project-notes.txt');
+    expect(suggestFilesStream.mock.calls.at(-1)?.[0]).toBe(worktree);
   });
 
   it('reloads input history when switching working directories', async () => {
@@ -6028,8 +6167,9 @@ describe('KimiTUI work location', () => {
       panel.handleInput(ENTER);
 
       await vi.waitFor(() => {
-        expect(driver.state.appState.workDir).toBe(worktree);
+        expect(transcriptText(driver)).toContain('Now working in worktree fix-login');
       });
+      expect(driver.state.appState.workDir).toBe(worktree);
       expect(harness.createSession).toHaveBeenLastCalledWith(
         expect.objectContaining({ workDir: worktree, environmentId: 'local' }),
       );

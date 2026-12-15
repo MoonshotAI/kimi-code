@@ -1,7 +1,5 @@
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventBus } from '#/app/event/eventBus';
@@ -48,9 +46,8 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     this.refresh();
     this._register(eventBus.subscribe(AgentStatusUpdated, () => this.refresh()));
     this._register(
-      dispatcher.hooks.onDidRestore.register('media', async (_ctx, next) => {
+      dispatcher.afterRestore('media', () => {
         this.refresh();
-        await next();
       }),
     );
     this._register(this.environment.onDidChange(() => this.refresh()));
@@ -109,11 +106,3 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     });
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentMediaToolsRegistrar,
-  AgentMediaToolsRegistrar,
-  ScopeActivation.OnScopeCreated,
-  'media',
-);

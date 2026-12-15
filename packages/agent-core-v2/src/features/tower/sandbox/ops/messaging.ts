@@ -1,8 +1,24 @@
+import type {
+  ToolExecuteContext,
+  ToolPrepareContext,
+  ToolPreparation,
+  ToolReturn,
+} from '@moonshot-ai/core/tool/types';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { agentTaskInfo } from '#/agent/task/handler';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import {
+  type AgentCoreTool,
+  type AgentToolContext,
+  type AgentToolFields,
+  IAgentToolExecutorService,
+} from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  textToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { BROADCAST_NAME, TOWER_NAME, TowerProtocolError } from '#/features/tower/protocol/index';
 import type { TowerSendResult, TowerState } from '#/features/tower/protocol/index';
@@ -10,7 +26,6 @@ import { TowerInboxSent } from '#/features/tower/towerOps';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
 
 import {
   TowerCompleteInputSchema,
@@ -20,7 +35,11 @@ import {
   type TowerReviewInput,
   type TowerSendInput,
 } from '../schemas';
-import { callerName, newTowerStore, runningTowerAgentIds, runTowerTool } from './support';
+import { runTowerCallerTool, runTowerMessagingTool, runningTowerAgentIds, towerOpPreparation } from './support';
+
+function notificationToolReturn(output: string, ...errors: (string | undefined)[]): ToolReturn {
+  return errors.some((error) => error !== undefined) ? failedToolReturn(output) : textToolReturn(output);
+}
 
 const STEER_SUBJECT_PREVIEW_MAX = 120;
 
@@ -103,7 +122,7 @@ function steerIntoRunningAgent(
   }
 }
 
-export class TowerSendOp implements ExecutableTool<TowerSendInput> {
+export class TowerSendOp implements AgentCoreTool<TowerSendInput> {
   readonly name = 'TowerSend' as const;
   readonly description = 'Send a tower inbox message';
   readonly parameters: Record<string, unknown> = toInputJsonSchema(TowerSendInputSchema);
@@ -116,55 +135,49 @@ export class TowerSendOp implements ExecutableTool<TowerSendInput> {
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
   ) {}
 
-  resolveExecution(args: TowerSendInput): ToolExecution {
-    return {
-      description: `Sending tower message to ${args.to}: ${args.subject}`,
-      approvalRule: this.name,
-      execute: () =>
-        runTowerTool(async () => {
-          const store = newTowerStore(this.sessionContext);
-          const resolved = await store.resolveMessagingCaller(
-            await store.loadOrRecover(),
-            this.scopeContext.agentId,
-          );
-          const caller = resolved.caller;
-          const to = args.to.trim();
-          const sent = await store.sendDetailed(caller, {
-            to,
-            subject: args.subject,
-            body: args.body,
-            scope: args.scope,
-            action: args.action,
-            consentRef: args.consent_ref,
-          });
-          const delivery = deliverTowerMessage(
-            {
-              sessionBus: this.sessionBus,
-              toolExecutor: this.tasks,
-              agentLifecycle: this.agentLifecycle,
-              state: resolved.state,
-            },
-            sent,
-          );
-          const lines = [`message sent to ${args.to}\nfile: ${sent.item.file}${delivery}`];
-          if (resolved.placeholder === true) {
-            lines.push(
-              `note: the tower state was recovered after a loss, so your roster entry was reconstructed as placeholder "${caller}" — your original name and mission assignment are gone; the recovered state's recoveredAt marker reminds the tower to report the history loss to the user`,
-            );
-          }
-          if (sent.activityLogError !== undefined) {
-            lines.push(`activity log error: ${sent.activityLogError}`);
-          }
-          return {
-            output: lines.join('\n'),
-            isError: sent.activityLogError === undefined ? undefined : true,
-          };
-        }),
-    };
+  prepare({ args }: ToolPrepareContext<TowerSendInput>): ToolPreparation<AgentToolPrepared> {
+    return towerOpPreparation(this.name, `Sending tower message to ${args.to}: ${args.subject}`);
+  }
+
+  execute(
+    ctx: ToolExecuteContext<TowerSendInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args } = ctx;
+    return runTowerMessagingTool(this.sessionContext, this.scopeContext.agentId, async ({ store, resolved }) => {
+      const caller = resolved.caller;
+      const to = args.to.trim();
+      const sent = await store.sendDetailed(caller, {
+        to,
+        subject: args.subject,
+        body: args.body,
+        scope: args.scope,
+        action: args.action,
+        consentRef: args.consent_ref,
+      });
+      const delivery = deliverTowerMessage(
+        {
+          sessionBus: this.sessionBus,
+          toolExecutor: this.tasks,
+          agentLifecycle: this.agentLifecycle,
+          state: resolved.state,
+        },
+        sent,
+      );
+      const lines = [`message sent to ${args.to}\nfile: ${sent.item.file}${delivery}`];
+      if (resolved.placeholder === true) {
+        lines.push(
+          `note: the tower state was recovered after a loss, so your roster entry was reconstructed as placeholder "${caller}" — your original name and mission assignment are gone; the recovered state's recoveredAt marker reminds the tower to report the history loss to the user`,
+        );
+      }
+      if (sent.activityLogError !== undefined) {
+        lines.push(`activity log error: ${sent.activityLogError}`);
+      }
+      return notificationToolReturn(lines.join('\n'), sent.activityLogError);
+    });
   }
 }
 
-export class TowerReviewOp implements ExecutableTool<TowerReviewInput> {
+export class TowerReviewOp implements AgentCoreTool<TowerReviewInput> {
   readonly name = 'TowerReview' as const;
   readonly description = 'Submit a tower branch review or artifact acceptance';
   readonly parameters: Record<string, unknown> = toInputJsonSchema(TowerReviewInputSchema);
@@ -177,126 +190,119 @@ export class TowerReviewOp implements ExecutableTool<TowerReviewInput> {
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
   ) {}
 
-  resolveExecution(args: TowerReviewInput): ToolExecution {
-    return {
-      description: `Submitting tower review for ${args.target}: ${args.status}`,
-      approvalRule: this.name,
-      execute: () =>
-        runTowerTool(async () => {
-          const store = newTowerStore(this.sessionContext);
-          const state = await store.load();
-          const caller = callerName(this.scopeContext.agentId, store, state);
-          if (caller !== TOWER_NAME && args.status === 'clean') {
-            const pending = this.tasks.handlers().flatMap((handler) => {
-              const snapshot = handler.snapshot();
-              if (snapshot.status !== 'running' && snapshot.status !== 'stopping') return [];
-              if (snapshot.fields.task === undefined) return [];
-              const info = agentTaskInfo(handler);
-              if (info.kind !== 'process' && info.kind !== 'agent') return [];
-              const detail = (info.kind === 'process' ? info.command : info.description)
-                .replaceAll(/\s+/g, ' ')
-                .slice(0, 120);
-              return [`${info.taskId}: ${detail}`];
-            });
-            if (pending.length > 0) {
-              throw new TowerProtocolError(
-                `cannot submit a clean review for "${args.target}" while ${String(pending.length)} background task(s) are still running (${pending.join('; ')}) — wait for verification tasks to finish (WaitFor / TaskOutput) and confirm their exit codes, or stop tasks you no longer need (TaskStop), then retry tower.review`,
-              );
-            }
-          }
-          const artifactMission = state.missions.find(
-            (mission) =>
-              mission.branch === args.target &&
-              mission.kind === 'artifact' &&
-              mission.status !== 'merged' &&
-              mission.status !== 'abandoned',
+  prepare({ args }: ToolPrepareContext<TowerReviewInput>): ToolPreparation<AgentToolPrepared> {
+    return towerOpPreparation(this.name, `Submitting tower review for ${args.target}: ${args.status}`);
+  }
+
+  execute(
+    ctx: ToolExecuteContext<TowerReviewInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args } = ctx;
+    return runTowerCallerTool(this.sessionContext, this.scopeContext.agentId, async ({ store, state, caller }) => {
+      if (caller !== TOWER_NAME && args.status === 'clean') {
+        const pending = this.tasks.handlers().flatMap((handler) => {
+          const snapshot = handler.snapshot();
+          if (snapshot.status !== 'running' && snapshot.status !== 'stopping') return [];
+          if (snapshot.fields.task === undefined) return [];
+          const info = agentTaskInfo(handler);
+          if (info.kind !== 'process' && info.kind !== 'agent') return [];
+          const detail = (info.kind === 'process' ? info.command : info.description)
+            .replaceAll(/\s+/g, ' ')
+            .slice(0, 120);
+          return [`${info.taskId}: ${detail}`];
+        });
+        if (pending.length > 0) {
+          throw new TowerProtocolError(
+            `cannot submit a clean review for "${args.target}" while ${String(pending.length)} background task(s) are still running (${pending.join('; ')}) — wait for verification tasks to finish (WaitFor / TaskOutput) and confirm their exit codes, or stop tasks you no longer need (TaskStop), then retry tower.review`,
           );
-          const result = await store.submitReview(caller, {
-            target: args.target,
-            reviewedTip: args.reviewed_tip,
-            status: args.status,
-            merge: args.merge,
-            findings: args.findings,
-            checks: args.checks,
-            decision: args.decision,
-            acceptanceTip: args.acceptance_tip,
-          });
-          const delivery = result.storedMessages
-            .map((message) =>
-              deliverTowerMessage(
-                {
-                  sessionBus: this.sessionBus,
-                  toolExecutor: this.tasks,
-                  agentLifecycle: this.agentLifecycle,
-                  state,
-                },
-                message,
-              ),
-            )
-            .join('');
-          const notified = result.storedMessages.map((message) => message.item.to);
-          const lines = [
-            `review submitted: ${result.review.file}`,
-            `notified: ${notified.length > 0 ? notified.join(', ') : '(none)'}`,
-          ];
-          if (result.notificationError !== undefined) {
-            lines.push(`notification error: ${result.notificationError}`);
-          }
-          if (result.activityLogError !== undefined) {
-            lines.push(`activity log error: ${result.activityLogError}`);
-          }
-          if (artifactMission !== undefined) {
-            if (
-              args.status === 'clean' &&
-              args.merge === 'merge' &&
-              caller === 'tower' &&
-              result.review.mission === artifactMission.id
-            ) {
-              lines.push(
-                `next: artifact acceptance for ${args.target} is recorded on the exact tip — the tower can tower.merge it in Dependency Flow order.`,
-              );
-            } else if (args.status === 'clean' && args.merge === 'merge') {
-              lines.push(
-                `next: ${args.target} is still waiting for mission-matching artifact acceptance recorded by reviewer=tower; this review alone does not make the artifact merge-ready.`,
-              );
-            } else if (args.status === 'clean') {
-              lines.push(
-                `next: ${args.target} is not merge-approved — artifact acceptance requires status "clean" with merge verdict "merge", recorded by reviewer=tower after presenting the key artifacts.`,
-              );
-            } else {
-              lines.push(
-                `next: ${args.target} is not merge-ready — the author must rework the artifacts, then the tower must record fresh artifact acceptance on the exact tip.`,
-              );
-            }
-          } else if (args.status === 'clean' && args.merge === 'merge') {
-            lines.push(
-              `next: ${args.target} is merge-ready — the tower can tower.merge it in Dependency Flow order.`,
-            );
-          } else if (args.status === 'clean') {
-            lines.push(
-              args.merge === 'hold'
-                ? `next: ${args.target} is blocked by the latest review's "hold" verdict — the merge gate rejects it; do not tower.merge until a later clean review with merge verdict "merge" supersedes it.`
-                : `next: ${args.target} is not merge-approved — "fix-then-merge" is not approval; the merge gate requires a clean review with merge verdict "merge" before tower.merge.`,
-            );
-          } else {
-            lines.push(
-              `next: ${args.target} is not merge-ready — the gate requires a clean review with merge verdict "merge" on the exact tip; the author must fix and re-review.`,
-            );
-          }
-          if (delivery.length > 0) lines.push(delivery);
-          return {
-            output: lines.join('\n'),
-            isError:
-              result.notificationError === undefined && result.activityLogError === undefined
-                ? undefined
-                : true,
-          };
-        }),
-    };
+        }
+      }
+      const artifactMission = state.missions.find(
+        (mission) =>
+          mission.branch === args.target &&
+          mission.kind === 'artifact' &&
+          mission.status !== 'merged' &&
+          mission.status !== 'abandoned',
+      );
+      const result = await store.submitReview(caller, {
+        target: args.target,
+        reviewedTip: args.reviewed_tip,
+        status: args.status,
+        merge: args.merge,
+        findings: args.findings,
+        checks: args.checks,
+        decision: args.decision,
+        acceptanceTip: args.acceptance_tip,
+      });
+      const delivery = result.storedMessages
+        .map((message) =>
+          deliverTowerMessage(
+            {
+              sessionBus: this.sessionBus,
+              toolExecutor: this.tasks,
+              agentLifecycle: this.agentLifecycle,
+              state,
+            },
+            message,
+          ),
+        )
+        .join('');
+      const notified = result.storedMessages.map((message) => message.item.to);
+      const lines = [
+        `review submitted: ${result.review.file}`,
+        `notified: ${notified.length > 0 ? notified.join(', ') : '(none)'}`,
+      ];
+      if (result.notificationError !== undefined) {
+        lines.push(`notification error: ${result.notificationError}`);
+      }
+      if (result.activityLogError !== undefined) {
+        lines.push(`activity log error: ${result.activityLogError}`);
+      }
+      if (artifactMission !== undefined) {
+        if (
+          args.status === 'clean' &&
+          args.merge === 'merge' &&
+          caller === 'tower' &&
+          result.review.mission === artifactMission.id
+        ) {
+          lines.push(
+            `next: artifact acceptance for ${args.target} is recorded on the exact tip — the tower can tower.merge it in Dependency Flow order.`,
+          );
+        } else if (args.status === 'clean' && args.merge === 'merge') {
+          lines.push(
+            `next: ${args.target} is still waiting for mission-matching artifact acceptance recorded by reviewer=tower; this review alone does not make the artifact merge-ready.`,
+          );
+        } else if (args.status === 'clean') {
+          lines.push(
+            `next: ${args.target} is not merge-approved — artifact acceptance requires status "clean" with merge verdict "merge", recorded by reviewer=tower after presenting the key artifacts.`,
+          );
+        } else {
+          lines.push(
+            `next: ${args.target} is not merge-ready — the author must rework the artifacts, then the tower must record fresh artifact acceptance on the exact tip.`,
+          );
+        }
+      } else if (args.status === 'clean' && args.merge === 'merge') {
+        lines.push(
+          `next: ${args.target} is merge-ready — the tower can tower.merge it in Dependency Flow order.`,
+        );
+      } else if (args.status === 'clean') {
+        lines.push(
+          args.merge === 'hold'
+            ? `next: ${args.target} is blocked by the latest review's "hold" verdict — the merge gate rejects it; do not tower.merge until a later clean review with merge verdict "merge" supersedes it.`
+            : `next: ${args.target} is not merge-approved — "fix-then-merge" is not approval; the merge gate requires a clean review with merge verdict "merge" before tower.merge.`,
+        );
+      } else {
+        lines.push(
+          `next: ${args.target} is not merge-ready — the gate requires a clean review with merge verdict "merge" on the exact tip; the author must fix and re-review.`,
+        );
+      }
+      if (delivery.length > 0) lines.push(delivery);
+      return notificationToolReturn(lines.join('\n'), result.notificationError, result.activityLogError);
+    });
   }
 }
 
-export class TowerCompleteOp implements ExecutableTool<TowerCompleteInput> {
+export class TowerCompleteOp implements AgentCoreTool<TowerCompleteInput> {
   readonly name = 'TowerComplete' as const;
   readonly description = 'Complete a tower mission and store its notification';
   readonly parameters: Record<string, unknown> = toInputJsonSchema(TowerCompleteInputSchema);
@@ -309,73 +315,64 @@ export class TowerCompleteOp implements ExecutableTool<TowerCompleteInput> {
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
   ) {}
 
-  resolveExecution(args: TowerCompleteInput): ToolExecution {
-    return {
-      description: 'Completing tower mission and storing its notification',
-      approvalRule: this.name,
-      execute: () =>
-        runTowerTool(async () => {
-          const store = newTowerStore(this.sessionContext);
-          const resolved = await store.resolveMessagingCaller(
-            await store.loadOrRecover(),
-            this.scopeContext.agentId,
+  prepare(_context: ToolPrepareContext<TowerCompleteInput>): ToolPreparation<AgentToolPrepared> {
+    return towerOpPreparation(this.name, 'Completing tower mission and storing its notification');
+  }
+
+  execute(
+    ctx: ToolExecuteContext<TowerCompleteInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args } = ctx;
+    return runTowerMessagingTool(this.sessionContext, this.scopeContext.agentId, async ({ store, resolved }) => {
+      const result = await store.complete(
+        resolved.caller,
+        args.report.trim(),
+        args.key_artifacts,
+      );
+      const delivery =
+        result.message !== undefined
+          ? deliverTowerMessage(
+              {
+                sessionBus: this.sessionBus,
+                toolExecutor: this.tasks,
+                agentLifecycle: this.agentLifecycle,
+                state: resolved.state,
+              },
+              result.message,
+            )
+          : '';
+      const lines: string[] = [];
+      if (result.mission === undefined) {
+        lines.push(
+          `the tower state was recovered at ${result.recoveredAt ?? 'an unknown time'} after a loss — your mission record is gone, so no mission was marked completed and nothing pretends otherwise`,
+        );
+        if (result.message !== undefined) {
+          lines.push(
+            `your report was still delivered to the tower as a ${result.message.item.subject} message: ${result.message.item.file}`,
+            result.notificationCreated
+              ? 'notification: stored once'
+              : 'notification: reused the stored message; no duplicate was written',
           );
-          const result = await store.complete(
-            resolved.caller,
-            args.report.trim(),
-            args.key_artifacts,
+        }
+      } else {
+        lines.push(`mission ${result.mission.id} persisted as ${result.mission.status}`);
+        if (result.message !== undefined) {
+          lines.push(
+            `${result.message.item.subject} notification: ${result.message.item.file}`,
+            result.notificationCreated
+              ? 'notification: stored once'
+              : 'notification: reused the stored message; no duplicate was written',
           );
-          const delivery =
-            result.message !== undefined
-              ? deliverTowerMessage(
-                  {
-                    sessionBus: this.sessionBus,
-                    toolExecutor: this.tasks,
-                    agentLifecycle: this.agentLifecycle,
-                    state: resolved.state,
-                  },
-                  result.message,
-                )
-              : '';
-          const lines: string[] = [];
-          if (result.mission === undefined) {
-            lines.push(
-              `the tower state was recovered at ${result.recoveredAt ?? 'an unknown time'} after a loss — your mission record is gone, so no mission was marked completed and nothing pretends otherwise`,
-            );
-            if (result.message !== undefined) {
-              lines.push(
-                `your report was still delivered to the tower as a ${result.message.item.subject} message: ${result.message.item.file}`,
-                result.notificationCreated
-                  ? 'notification: stored once'
-                  : 'notification: reused the stored message; no duplicate was written',
-              );
-            }
-          } else {
-            lines.push(`mission ${result.mission.id} persisted as ${result.mission.status}`);
-            if (result.message !== undefined) {
-              lines.push(
-                `${result.message.item.subject} notification: ${result.message.item.file}`,
-                result.notificationCreated
-                  ? 'notification: stored once'
-                  : 'notification: reused the stored message; no duplicate was written',
-              );
-            }
-          }
-          if (result.notificationError !== undefined) {
-            lines.push(`notification error: ${result.notificationError}`);
-          }
-          if (result.activityLogError !== undefined) {
-            lines.push(`activity log error: ${result.activityLogError}`);
-          }
-          if (delivery.length > 0) lines.push(delivery);
-          return {
-            output: lines.join('\n'),
-            isError:
-              result.notificationError === undefined && result.activityLogError === undefined
-                ? undefined
-                : true,
-          };
-        }),
-    };
+        }
+      }
+      if (result.notificationError !== undefined) {
+        lines.push(`notification error: ${result.notificationError}`);
+      }
+      if (result.activityLogError !== undefined) {
+        lines.push(`activity log error: ${result.activityLogError}`);
+      }
+      if (delivery.length > 0) lines.push(delivery);
+      return notificationToolReturn(lines.join('\n'), result.notificationError, result.activityLogError);
+    });
   }
 }

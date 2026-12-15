@@ -5,6 +5,12 @@ import { buildRestUrl, buildWsUrl } from '../config';
 import { noopTracer } from '../../contracts';
 import type { ClientIdentity, CredentialStore, Tracer } from '../../contracts';
 import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
+import {
+  FETCH_MODELS_MAX_TIMEOUT_MS,
+  FETCH_MODELS_TIMEOUT_MS,
+  type FetchProviderModelsInput,
+  type FetchProviderModelsResult,
+} from '@moonshot-ai/kimi-code-product/provider-models';
 import type {
   AddProviderInput,
   AddProviderModelInput,
@@ -51,11 +57,14 @@ import type {
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
+  AppClientKind,
+  AppImportableSessionsPage,
+  AppVisibilityClientKind,
+  ListImportableSessionsOptions,
   ApprovalResponse,
   DeleteProviderResult,
   FsBrowseResult,
   FsEntry,
-  InteractionOutcome,
   InteractionRespondResult,
   KimiEventConnection,
   TaskCommandResult,
@@ -92,6 +101,7 @@ import type {
   GitStatusQuery,
   GitStatusBatchResult,
   PullRequestBatchResult,
+  UrlMetadataResult,
   PullRequestResult,
   AppWorktreeSetupRequest,
   DeleteSessionInput,
@@ -104,10 +114,12 @@ import type {
   WorktreeInspection,
   WorktreeList,
   WorktreeLookup,
+  SuggestFilesOptions,
+  SuggestFilesResult,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
 import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
-import { FileTooLargeError, isDaemonApiError } from '../errors';
+import { DaemonApiError, FileTooLargeError, isDaemonApiError } from '../errors';
 
 const HOST_READ_MAX_BYTES = 10_485_760;
 
@@ -154,6 +166,7 @@ import {
   toAppPluginMarketplaceEntry,
   toAppPluginSummary,
   toAppProvider,
+  toAppQueuedInput,
   toAppSession,
   toSessionTask,
   toWireApprovalResponse,
@@ -180,7 +193,22 @@ import {
   toWorktreeLookup,
 } from './mappers';
 import type {
+  fsDiffResponseSchema,
+  fsGrepResponseSchema,
+  fsListResponseSchema,
+  fsReadResponseSchema,
+  fsSearchResponseSchema,
+  fsSuggestStreamDataSchema,
+  interactionRespondResultSchema,
+  metaResponseSchema,
+  promptAbortResponseSchema,
+  skillDescriptorSchema,
+  UrlMetadataResponse,
+  z,
+} from '@moonshot-ai/kap-server/contract';
+import type {
   WireAgentState,
+  WireArchiveResult,
   WireAuthResult,
   WireCapabilityStatus,
   WireCatalogProvider,
@@ -194,9 +222,9 @@ import type {
   WireSshConfigHosts,
   WireFileMeta,
   WireFsBrowseResult,
-  WireFsEntry,
   WireFsHomeResult,
   WireFsMkdirResult,
+  WireFetchProviderModelsResult,
   WireImportCatalogProviderRequest,
   WireImportCatalogProviderResult,
   WireImportCustomRegistryRequest,
@@ -246,6 +274,10 @@ import type {
 } from './wire';
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
+
+function nonEmpty(value: string | undefined): string | undefined {
+  return value === undefined || value.length === 0 ? undefined : value;
+}
 
 function safeExportFileName(contentDisposition: string | undefined, fallback: string): string {
   if (contentDisposition === undefined) return fallback;
@@ -299,117 +331,43 @@ interface WireHealth {
   uptime_sec: number;
 }
 
-interface WireMetaExperimentalBeta {
-  profile?: 'cli' | 'desktop';
-  enabled: boolean;
-  source: 'env' | 'config' | 'default';
-  env: string;
-  config_value?: boolean;
+type WireMeta = z.infer<typeof metaResponseSchema>;
+
+type WireAbortResult = z.infer<typeof promptAbortResponseSchema>;
+
+type WireInteractionRespondResult = z.infer<typeof interactionRespondResultSchema>;
+
+type WireSkillDescriptor = Omit<z.infer<typeof skillDescriptorSchema>, 'scopes'> & { scopes?: string[] };
+
+type WireListDirectoryResult = z.infer<typeof fsListResponseSchema>;
+
+type WireReadFileResult = z.infer<typeof fsReadResponseSchema>;
+
+type WireSearchFilesResult = z.infer<typeof fsSearchResponseSchema>;
+
+type WireSuggestStreamData = z.infer<typeof fsSuggestStreamDataSchema>;
+
+type WireSuggestStreamFrame =
+  | WireSuggestStreamData
+  | WireSearchFilesResult
+  | { phase: 'error'; error: { code: number; message: string } };
+
+function mapSuggestResult(data: WireSearchFilesResult): SuggestFilesResult {
+  return {
+    items: data.items.map((item) => ({
+      path: item.path,
+      name: item.name,
+      kind: item.kind,
+      score: item.score,
+      matchPositions: item.match_positions,
+    })),
+    truncated: data.truncated,
+  };
 }
 
-interface WireMetaExperimentalFeature {
-  id: string;
-  title: string;
-  description: string;
-  stage: 'experimental' | 'beta' | 'ga';
-  effect_timing: 'immediate' | 'next-session' | 'restart';
-  env: string;
-  enabled: boolean;
-  active: boolean;
-  source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
-  config_value?: boolean;
-}
+type WireGrepFilesResult = z.infer<typeof fsGrepResponseSchema>;
 
-interface WireMeta {
-  kimi_agent_protocol_version?: string;
-  server_version: string;
-  server_id: string;
-  started_at: string;
-  home_dir: string;
-  capabilities: Record<string, boolean>;
-  open_in_apps?: string[];
-  dangerous_bypass_auth?: boolean;
-  experimental_flags?: Record<string, boolean>;
-  experimental_beta?: WireMetaExperimentalBeta;
-  experimental_features?: WireMetaExperimentalFeature[];
-  web_title?: string;
-}
-
-interface WireAbortResult {
-  aborted: boolean;
-}
-
-interface WireInteractionRespondResult {
-  outcome: InteractionOutcome;
-  ended_at: string;
-}
-
-interface WireSkillDescriptor {
-  name: string;
-  description: string;
-  path: string;
-  source: string;
-  workspace_dir?: string;
-  type?: string;
-  disable_model_invocation?: boolean;
-  scopes?: string[];
-}
-
-interface WireArchiveResult {
-  archived: true;
-}
-
-interface WireListDirectoryResult {
-  items: WireFsEntry[];
-  children_by_path?: Record<string, WireFsEntry[]>;
-  truncated: boolean;
-}
-
-interface WireReadFileResult {
-  path: string;
-  content: string;
-  encoding: 'utf-8' | 'base64';
-  size: number;
-  truncated: boolean;
-  etag: string;
-  mime: string;
-  language_id?: string;
-  line_count?: number;
-  is_binary: boolean;
-}
-
-interface WireSearchFilesResult {
-  items: Array<{
-    path: string;
-    name: string;
-    kind: 'file' | 'directory' | 'symlink';
-    score: number;
-    match_positions: number[];
-  }>;
-  truncated: boolean;
-}
-
-interface WireGrepFilesResult {
-  files: Array<{
-    path: string;
-    matches: Array<{
-      line: number;
-      col: number;
-      text: string;
-      before: string[];
-      after: string[];
-    }>;
-  }>;
-  files_scanned: number;
-  truncated: boolean;
-  elapsed_ms: number;
-}
-
-interface WireDiffResult {
-  path: string;
-  diff: string;
-  truncated?: boolean;
-}
+type WireDiffResult = z.infer<typeof fsDiffResponseSchema>;
 
 export interface DaemonKimiWebApiOptions {
   origin: string;
@@ -452,7 +410,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       homeDir: data.home_dir,
       capabilities: data.capabilities,
       openInApps: Array.isArray(data.open_in_apps) ? data.open_in_apps : [],
-      dangerousBypassAuth: data.dangerous_bypass_auth === true,
+      dangerousBypassAuth: data.dangerous_bypass_auth,
       experimentalFlags: data.experimental_flags ?? {},
       experimentalBeta: data.experimental_beta
         ? {
@@ -789,6 +747,62 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.post<WireBatchSessionResponse>('/sessions:restore', { ids });
   }
 
+  async listImportableSessions(options: ListImportableSessionsOptions): Promise<AppImportableSessionsPage> {
+    const data = await this.http.get<{
+      total: number;
+      groups: {
+        key: string;
+        cwd?: string;
+        workspace_id: string;
+        total: number;
+        items: {
+          id: string;
+          title?: string;
+          client_kind?: AppClientKind;
+          workspace_id: string;
+          cwd?: string;
+          updated_at: string;
+          archived: boolean;
+        }[];
+      }[];
+      next_cursor?: string;
+    }>(
+      '/sessions:importable',
+      {
+        target: options.target,
+        client_kinds: options.clientKinds,
+        q: nonEmpty(options.q),
+        session_id: nonEmpty(options.sessionId),
+        limit: options.limit,
+        cursor: nonEmpty(options.cursor),
+      },
+      { background: true },
+    );
+    return {
+      total: data.total,
+      groups: data.groups.map((group) => ({
+        key: group.key,
+        cwd: group.cwd,
+        workspaceId: group.workspace_id,
+        total: group.total,
+        items: group.items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          clientKind: item.client_kind,
+          workspaceId: item.workspace_id,
+          cwd: item.cwd,
+          updatedAt: item.updated_at,
+          archived: item.archived,
+        })),
+      })),
+      nextCursor: data.next_cursor,
+    };
+  }
+
+  async importSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse> {
+    return this.http.post<WireBatchSessionResponse>('/sessions:import', { ids, target });
+  }
+
   async createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }> {
     return this.http.post('/feedback', input, { sensitive: true });
   }
@@ -822,7 +836,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     options?: ReadRequestOptions,
   ): Promise<ConversationTurnsPage> {
     const data = await this.http.get<ConversationTurnsPage>(
-      `/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/turns`,
+      `/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/${input?.debugContext === true ? 'debug-turns' : 'turns'}`,
       { before_ordinal: input?.beforeOrdinal, page_size: input?.pageSize },
       { timeoutMs: AGENT_TURNS_TIMEOUT_MS, ...options },
     );
@@ -864,21 +878,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
     sessionId: string,
     input: PromptSubmission,
   ): Promise<PromptSubmitResult> {
-    return this.submitPromptToPath(sessionId, 'prompts', input);
-  }
-
-  async steerPrompt(
-    sessionId: string,
-    input: PromptSubmission,
-  ): Promise<PromptSubmitResult> {
-    return this.submitPromptToPath(sessionId, 'steer', input);
-  }
-
-  private async submitPromptToPath(
-    sessionId: string,
-    path: 'prompts' | 'steer',
-    input: PromptSubmission,
-  ): Promise<PromptSubmitResult> {
     const startedAt = Date.now();
     this.tracer.traceKeyEvent?.('prompt:start', {
       sessionId,
@@ -888,8 +887,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
       ).length,
     });
     try {
-      const data = await this.http.post<WirePromptSubmitResult>(
-        `/sessions/${encodeURIComponent(sessionId)}/${path}`,
+      const data = await this.http.put<WirePromptSubmitResult>(
+        `/sessions/${encodeURIComponent(sessionId)}/prompts/${encodeURIComponent(input.promptId)}`,
         toWirePromptSubmission(input),
       );
       this.tracer.traceKeyEvent?.('prompt:accepted', {
@@ -901,8 +900,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
       return {
         promptId: data.prompt_id,
         userMessageId: data.user_message_id,
-        origin: data.origin,
-        status: data.status,
+        status: data.status === 'blocked' ? 'queued' : data.status,
+        acceptedAs: data.accepted_as,
+        ...(data.turn_id === undefined ? {} : { turnId: data.turn_id }),
       };
     } catch (error) {
       this.tracer.traceKeyEvent?.('prompt:failed', {
@@ -938,6 +938,30 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { aborted: data.aborted };
   }
 
+  async abortQueuedPrompt(
+    sessionId: string,
+    agentId: string,
+    promptId: string,
+  ): Promise<{ aborted: boolean }> {
+    const data = await this.http.post<WireAbortResult>(
+      `/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/queue/${encodeURIComponent(promptId)}:abort`,
+      {},
+    );
+    return { aborted: data.aborted };
+  }
+
+  async moveQueuedPrompt(
+    sessionId: string,
+    agentId: string,
+    promptId: string,
+    beforePromptId?: string,
+  ): Promise<void> {
+    await this.http.post(
+      `/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/queue/${encodeURIComponent(promptId)}:move`,
+      { before_prompt_id: beforePromptId },
+    );
+  }
+
   async cancelSession(
     sessionId: string,
     options?: { agentId?: string; includeBackground?: boolean },
@@ -960,11 +984,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { continued: data.continued };
   }
 
-  async compactSession(sessionId: string, instruction?: string): Promise<void> {
-    await this.http.post(
+  async compactSession(sessionId: string, instruction?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }> {
+    const data = await this.http.post<{ accepted_as: 'compact' | 'queue'; prompt_id: string }>(
       `/sessions/${encodeURIComponent(sessionId)}:compact`,
       instruction ? { instruction } : {},
     );
+    return { acceptedAs: data.accepted_as, promptId: data.prompt_id };
   }
 
   async getSessionContextSummary(
@@ -1456,69 +1481,64 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async suggestFiles(
     workspace: string,
     input: { query: string; limit?: number; showHidden?: boolean },
-    opts?: { signal?: AbortSignal },
-  ): Promise<{
-    items: Array<{
-      path: string;
-      name: string;
-      kind: 'file' | 'directory' | 'symlink';
-      score: number;
-      matchPositions: number[];
-    }>;
-    truncated: boolean;
-  }> {
+    opts?: SuggestFilesOptions,
+  ): Promise<SuggestFilesResult> {
     const body: Record<string, unknown> = { workspace, query: input.query };
     if (input.limit !== undefined) body['limit'] = input.limit;
     if (input.showHidden !== undefined) body['show_hidden'] = input.showHidden;
-    const data = await this.http.post<WireSearchFilesResult>(
-      `/workspace/fs:suggest`,
-      body,
-      { signal: opts?.signal },
-    );
-    return {
-      items: data.items.map((item) => ({
-        path: item.path,
-        name: item.name,
-        kind: item.kind,
-        score: item.score,
-        matchPositions: item.match_positions,
-      })),
-      truncated: data.truncated,
-    };
+    return this.requestSuggest(`/workspace/fs:suggest`, body, opts);
   }
 
   async suggestFilesAtRoots(
     roots: readonly string[],
     input: { query: string; limit?: number; showHidden?: boolean },
-    opts?: { signal?: AbortSignal },
-  ): Promise<{
-    items: Array<{
-      path: string;
-      name: string;
-      kind: 'file' | 'directory' | 'symlink';
-      score: number;
-      matchPositions: number[];
-    }>;
-    truncated: boolean;
-  }> {
+    opts?: SuggestFilesOptions,
+  ): Promise<SuggestFilesResult> {
     const body: Record<string, unknown> = { roots: [...roots], query: input.query };
     if (input.limit !== undefined) body['limit'] = input.limit;
     if (input.showHidden !== undefined) body['show_hidden'] = input.showHidden;
-    const data = await this.http.post<WireSearchFilesResult>(
-      `/fs:suggest`,
-      body,
-      { signal: opts?.signal },
+    return this.requestSuggest(`/fs:suggest`, body, opts);
+  }
+
+  private async requestSuggest(
+    path: string,
+    body: Record<string, unknown>,
+    opts?: SuggestFilesOptions,
+  ): Promise<SuggestFilesResult> {
+    if (opts?.onPreview === undefined) {
+      const data = await this.http.post<WireSearchFilesResult>(path, body, { signal: opts?.signal });
+      return mapSuggestResult(data);
+    }
+    const { onPreview } = opts;
+    let finalResult: SuggestFilesResult | undefined;
+    await this.http.postStream(
+      path,
+      { ...body, stream: true },
+      {
+        signal: opts.signal,
+        onEvent: (data) => {
+          const frame = data as WireSuggestStreamFrame;
+          if ('error' in frame && frame.phase === 'error') {
+            throw new DaemonApiError({
+              code: frame.error.code,
+              msg: frame.error.message,
+              requestId: '',
+              timestamp: Date.now(),
+            });
+          }
+          if (!('phase' in frame)) {
+            finalResult = mapSuggestResult(frame);
+            return;
+          }
+          if (frame.phase === 'preview') {
+            if (frame.items.length > 0) onPreview(mapSuggestResult(frame));
+            return;
+          }
+          finalResult = mapSuggestResult(frame);
+        },
+      },
     );
-    return {
-      items: data.items.map((item) => ({
-        path: item.path,
-        name: item.name,
-        kind: item.kind,
-        score: item.score,
-        matchPositions: item.match_positions,
-      })),
-      truncated: data.truncated,
-    };
+    return finalResult ?? { items: [], truncated: false };
   }
 
   async grepFiles(
@@ -1648,14 +1668,18 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async downloadSessionFile(
     sessionId: string,
     path: string,
-    opts?: { prefixBytes?: number; allowExternalSymlinks?: boolean },
+    opts?: { prefixBytes?: number; maxBytes?: number; allowExternalSymlinks?: boolean },
   ): Promise<Blob> {
     const encodedPath = path.split('/').map((part) => encodeURIComponent(part)).join('/');
     const query = opts?.allowExternalSymlinks === true ? '?allow_external_symlinks=true' : '';
     return this.http.getBlob(
       `/sessions/${encodeURIComponent(sessionId)}/fs/${encodedPath}:download${query}`,
       undefined,
-      opts?.prefixBytes !== undefined ? { prefixBytes: opts.prefixBytes } : undefined,
+      opts?.prefixBytes !== undefined
+        ? { prefixBytes: opts.prefixBytes }
+        : opts?.maxBytes !== undefined
+          ? { maxBytes: opts.maxBytes }
+          : undefined,
     );
   }
 
@@ -1903,7 +1927,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async addProvider(input: AddProviderInput): Promise<AppProvider> {
     const body: WireCreateProviderRequest = {
       id: input.id ?? '',
-      type: input.type,
+      type: input.type as WireCreateProviderRequest['type'],
       models: (input.models ?? []).map(toWireProviderModel),
       ...toWireProviderFields(input),
     };
@@ -1913,7 +1937,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult> {
     const body: WireUpdateProviderRequest = {
-      type: input.type,
+      type: input.type as WireUpdateProviderRequest['type'],
       models: (input.models ?? []).map(toWireProviderModel),
       ...toWireProviderFields(input),
     };
@@ -1969,6 +1993,27 @@ export class DaemonKimiWebApi implements KimiWebApi {
       providers: data.providers.map(toAppProvider),
       modelsImported: data.models_imported,
     };
+  }
+
+  async fetchProviderModels(input: FetchProviderModelsInput): Promise<FetchProviderModelsResult> {
+    const timeoutMs = input.timeoutMs ?? FETCH_MODELS_TIMEOUT_MS;
+    const body: Record<string, unknown> = {
+      type: input.type,
+      base_url: input.baseUrl,
+    };
+    if (input.apiKey !== undefined && input.apiKey.trim() !== '') body.api_key = input.apiKey;
+    if (input.providerId !== undefined) body.provider_id = input.providerId;
+    if (input.headers !== undefined) body.headers = input.headers;
+    if (input.timeoutMs !== undefined) body.timeout_ms = input.timeoutMs;
+    const data = await this.http.post<WireFetchProviderModelsResult>(
+      '/providers:fetch_models',
+      body,
+      {
+        sensitive: true,
+        timeoutMs: Math.min(timeoutMs, FETCH_MODELS_MAX_TIMEOUT_MS) + 5_000,
+      },
+    );
+    return toFetchProviderModelsResult(data);
   }
 
   async refreshProvider(id: string): Promise<ProviderRefreshResult> {
@@ -2215,6 +2260,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.get<AppUiPreferences>('/ui-preferences', undefined, { background: true });
   }
 
+  async getUrlMetadata(url: string): Promise<UrlMetadataResult> {
+    const data = await this.http.get<UrlMetadataResponse>(
+      '/url-metadata',
+      { url },
+      { timeoutMs: 8_000 },
+    );
+    return { url: data.url, title: data.title, siteName: data.site_name };
+  }
+
   patchUiPreferences(
     ops: readonly UiPreferenceOperation[],
     clientId: string,
@@ -2293,11 +2347,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { path, content, encoding: 'utf-8', mime, isBinary: false, size: blob.size };
   }
 
-  async downloadHostFile(path: string, opts?: { prefixBytes?: number }): Promise<Blob> {
+  async downloadHostFile(path: string, opts?: { prefixBytes?: number; maxBytes?: number }): Promise<Blob> {
     return this.http.getBlob(
       '/fs:content',
       { path },
-      opts?.prefixBytes !== undefined ? { prefixBytes: opts.prefixBytes } : undefined,
+      opts?.prefixBytes !== undefined
+        ? { prefixBytes: opts.prefixBytes }
+        : opts?.maxBytes !== undefined
+          ? { maxBytes: opts.maxBytes }
+          : undefined,
     );
   }
 
@@ -2363,6 +2421,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
           case 'todo':
             handlers.onAgentTodos?.(sessionId, agentId, frame.items);
             return;
+          case 'queue':
+            handlers.onAgentQueue?.(sessionId, agentId, frame.inputs.map(toAppQueuedInput), frame.canceled_prompt_ids);
+            return;
         }
       },
 
@@ -2384,6 +2445,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
       unsubscribeConversation(sessionId: string, agentIds?: string[]): void {
         socket.unsubscribeConversation(sessionId, agentIds);
+      },
+      setDebugContext(enabled: boolean): void {
+        socket.setDebugContext(enabled);
       },
       watchTaskOutput(sessionId: string, agentId: string, taskId: string): void {
         socket.watchTaskOutput(sessionId, agentId, taskId);
@@ -2445,6 +2509,36 @@ function toProviderRefreshResult(data: WireProviderRefreshResult): ProviderRefre
     })),
     unchanged: data.unchanged,
     failed: data.failed,
+  };
+}
+
+const WIRE_FETCH_MODELS_ERROR_KINDS = {
+  auth: 'auth',
+  not_found: 'notFound',
+  network: 'network',
+  timeout: 'timeout',
+  parse: 'parse',
+  http: 'http',
+  too_large: 'tooLarge',
+} as const;
+
+function toFetchProviderModelsResult(
+  data: WireFetchProviderModelsResult,
+): FetchProviderModelsResult {
+  if (data.ok) {
+    return {
+      ok: true,
+      models: data.models.map((model) => ({
+        id: model.id,
+        ...(model.owned_by !== undefined ? { ownedBy: model.owned_by } : {}),
+      })),
+    };
+  }
+  return {
+    ok: false,
+    kind: WIRE_FETCH_MODELS_ERROR_KINDS[data.kind],
+    ...(data.status !== undefined ? { status: data.status } : {}),
+    ...(data.detail !== undefined ? { detail: data.detail } : {}),
   };
 }
 

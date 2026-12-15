@@ -9,7 +9,7 @@ import '#/index';
 import type { Scope } from '#/_base/di/scope';
 import { logSeed } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
-import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IProjectService } from '#/app/project/project';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';

@@ -214,13 +214,16 @@ export interface TransportFixture<TOptions> {
 export function runEncodeFixtures<TOptions, TRequest, TResponse, TChunk, TClient>(
   protocol: Protocol<TOptions, TRequest, TResponse, TChunk, TClient>,
   fixtures: readonly EncodeFixture<TOptions>[],
+  rejections: (request: TRequest) => readonly string[],
 ): void {
   it.each(fixtures)('$name', (fixture) => {
     if (fixture.expectedError !== undefined) {
       expect(() => protocol.encode(fixture.module)).toThrow(fixture.expectedError);
       return;
     }
-    expect(protocol.encode(fixture.module)).toEqual(fixture.expected);
+    const request = protocol.encode(fixture.module);
+    expect(rejections(request)).toEqual([]);
+    expect(request).toEqual(fixture.expected);
   });
 }
 

@@ -1,5 +1,5 @@
 import type { ServiceRegistration } from '#/_base/di/test';
-import { buildContextCompactionShape, type ContextCompactionShape, type ContextCompactionShapeInput } from '#/agent/contextMemory/compactionHandoff';
+import { buildContextCompactionShape, defaultCompactionRetention, type ContextCompactionShape, type ContextCompactionShapeInput } from '#/agent/contextMemory/compactionHandoff';
 import { ContextApplyCompaction, ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
@@ -9,7 +9,6 @@ import { EventBusService } from '#/app/event/eventBusService';
 import { IWireService } from '#/wire/wire';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
-import { TokenCountingRebased } from '#/features/tokenCounting/agent/tokenCountingOps';
 
 import { stubAgentWire } from '../../wire/stubs';
 import { stubAgentContext } from '../agentContext/stubs';
@@ -25,18 +24,17 @@ export function compactContext(
   input: ContextCompactionShapeInput,
   effects?: { readonly dispatcher: IEventDispatcher },
 ): Omit<ContextCompactionShape, 'messages'> {
-  const shape = buildContextCompactionShape(loop.history(), input);
+  const shape = buildContextCompactionShape(
+    loop.history(),
+    { retentionStrategy: defaultCompactionRetention.id, ...input },
+    undefined,
+    defaultCompactionRetention,
+  );
   const { messages: _messages, ...result } = shape;
   void _messages;
   loop.replaceHistory(shape.messages.map(historyEntryFromContext), 'compaction', () => {
     if (effects === undefined) return;
     void effects.dispatcher.dispatch(new ContextApplyCompaction({ agentId: 'main', ...result }));
-    void effects.dispatcher.dispatch(new TokenCountingRebased({
-      agentId: 'main',
-      length: shape.messages.length,
-      tokens: result.tokensAfter,
-      measured: false,
-    }));
   });
   return result;
 }
