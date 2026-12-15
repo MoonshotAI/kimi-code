@@ -336,6 +336,9 @@ importers:
       '@moonshot-ai/vis-web':
         specifier: workspace:*
         version: link:../vis/web
+      '@types/pngjs':
+        specifier: 6.0.5
+        version: 6.0.5
       '@types/qrcode':
         specifier: ^1.5.6
         version: 1.5.6
@@ -369,6 +372,9 @@ importers:
       pathe:
         specifier: ^2.0.3
         version: 2.0.3
+      pngjs:
+        specifier: 7.0.0
+        version: 7.0.0
       postject:
         specifier: 1.0.0-alpha.6
         version: 1.0.0-alpha.6
