@@ -182,14 +182,6 @@ function captureLogs(): {
   return { entries, logger };
 }
 
-function hookSlot<T>() {
-  return {
-    run: vi.fn(async (_input: T) => {}),
-    register: () => ({ dispose: () => {} }),
-    delete: () => false,
-  };
-}
-
 function noopDisposable() {
   return { dispose: () => {} };
 }
@@ -375,9 +367,8 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
   });
   lifecycle = {
     _serviceBrand: undefined,
-    hooks: {
-      onWillStartAgentTask: hookSlot(),
-    },
+    onWillStartAgentTask: () => ({ dispose: () => {} }),
+    runWillStartAgentTask: async () => {},
     onDidStopAgentTask: Event.None as KimiEvent<AgentTaskStopHookContext>,
     onDidCreate: Event.None as KimiEvent<AgentContext>,
     onDidCreateScope: Event.None as KimiEvent<AgentScopeCreatedEvent>,

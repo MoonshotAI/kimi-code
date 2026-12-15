@@ -365,20 +365,23 @@ describe('AgentReminderService', () => {
     expect(seen).toEqual([true, false]);
   });
 
-  it('re-reconciles within the same step when compaction lands inside the step hook chain', async () => {
+  it('keeps same-step reminders queued before a compaction splice without re-running the injector', async () => {
     const seen: boolean[] = [];
     reminder.register('per_turn_test', ({ isNewTurn }) => {
       seen.push(isNewTurn);
       return isNewTurn ? 'per-turn reminder' : undefined;
     });
-    loop.hooks.onWillBeginStep.register('test-compaction', async (_ctx, next) => {
-      spliceContext(0, 1, [compactionSummary('Compacted summary.')]);
-      await next();
+    loop.addLoopHook({
+      id: 'test-compaction',
+      point: 'step.starting',
+      hook: () => {
+        spliceContext(0, 1, [compactionSummary('Compacted summary.')]);
+      },
     });
 
     await runInjectionStep(true);
 
-    expect(seen).toEqual([true, true]);
+    expect(seen).toEqual([true]);
     expect(context.history().map((message) => message.origin)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'per_turn_test' },

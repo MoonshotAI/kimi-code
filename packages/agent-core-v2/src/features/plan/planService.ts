@@ -100,19 +100,6 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     this._register(new PlanModeInjection(reminder, this, this.context, agentState));
     this._register(this.registerPlanGuard(toolExecutor));
     this._register(permissionGate.registerAuthorization((decisionContext) => this.authorizeToolExecution(decisionContext)));
-    this._register(this.context.hooks.onDidFinishStep.register('plan-rejection-stop', (context, next) => {
-      for (const tool of context.tools) {
-        if (tool.toolCall.name !== 'ExitPlanMode') continue;
-        const text = tool.outcome.message.content
-          .map((part) => part.type === 'text' ? part.text : '')
-          .join('\n');
-        if (
-          text === 'Plan rejected by user. Plan mode deactivated.' ||
-          text === 'Plan rejected by user. Plan mode remains active.'
-        ) context.stopTurn = true;
-      }
-      return next();
-    }));
   }
 
   private registerPlanGuard(toolExecutor: IAgentToolExecutorService): IDisposable {

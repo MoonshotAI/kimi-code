@@ -1424,9 +1424,12 @@ describe('WaitForTool (harness)', () => {
       };
       if (timing === 'before-request') {
         let steerIndex = 0;
-        ctx.get(IAgentLoopService).hooks.onWillBeginStep.register('steer-before-request', async (event, next) => {
-          const text = event.step === 1 ? steerMessages[steerIndex] : undefined;
-          if (text !== undefined) {
+        ctx.get(IAgentLoopService).addLoopHook({
+          id: 'steer-before-request',
+          point: 'step.starting',
+          hook: async (event) => {
+            const text = event.step === 1 ? steerMessages[steerIndex] : undefined;
+            if (text === undefined) return;
             steerIndex += 1;
             const notified = createControlledPromise<void>();
             const subscription = onCoreLoopEvent(ctx.get(IEventBus), 'prompt.steered', () => {
@@ -1440,8 +1443,7 @@ describe('WaitForTool (harness)', () => {
             } finally {
               subscription.dispose();
             }
-          }
-          await next();
+          },
         });
       } else {
         ctx.get(IAgentToolExecutorService).registerHook({

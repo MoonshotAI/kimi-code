@@ -184,10 +184,13 @@ describe('AgentConversationUndoService', () => {
     const canFinish = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const hook = loop.hooks.onWillBeginStep.register('test-invalid-undo', async (_hookCtx, next) => {
-      started();
-      await canFinish;
-      await next();
+    const hook = loop.addLoopHook({
+      id: 'test-invalid-undo',
+      point: 'step.starting',
+      hook: async () => {
+        started();
+        await canFinish;
+      },
     });
     model().script(say('system result'));
     const turn = submitPromptTurn(loop, {

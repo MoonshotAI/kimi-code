@@ -120,19 +120,26 @@ async function agentOf(session: Session, agentId = 'main', dynamic = true): Prom
   return agent;
 }
 
+interface StepStartingHooksView {
+  list(): readonly { readonly id: string }[];
+  readonly hook: {
+    readonly 'step.starting'?: (
+      event: { turnId: number; step: number; messages: readonly unknown[]; profile: object },
+      signal: AbortSignal,
+    ) => unknown;
+  };
+}
+
 async function runReminderStep(agent: Agent): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
   await loop.ready();
-  const entries = Reflect.get(loop.hooks.onWillBeginStep, 'entries') as readonly {
-    readonly id: string;
-    readonly handler: (
-      context: { turnId: number; step: number; firstStepOfTurn: boolean; signal: AbortSignal },
-      next: () => Promise<void>,
-    ) => void | Promise<void>;
-  }[];
-  const injector = entries.find((entry) => entry.id === 'context-injector');
+  const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
+  const injector = registry.list().find((entry) => entry.id === 'context-injector');
   if (injector === undefined) throw new Error('expected context-injector hook');
-  await injector.handler({ turnId: 0, step: 0, firstStepOfTurn: false, signal: new AbortController().signal }, async () => {});
+  await registry.hook['step.starting']?.(
+    { turnId: 0, step: 2, messages: loop.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
   loop.flushReminders();
 }
 

@@ -107,9 +107,7 @@ const chains: HookChains<LoopHooks> = {
       const run = await runItem(item, control, [event, signal], isStepStartingDecision);
       const decided = run.decision?.blocked;
       const blocked = decided === undefined ? run.blocked : signed(decided, item);
-      if (blocked === undefined) continue;
-      const turnOutcome = run.decision?.turnOutcome;
-      return { blocked, ...(turnOutcome === undefined ? {} : { turnOutcome }) };
+      if (blocked !== undefined) return { blocked };
     }
     return undefined;
   },

@@ -24,10 +24,9 @@ import {
   type CreateAgentOptions,
 } from '#/session/agentLifecycle/agentLifecycle';
 import { labelsFromAgentMeta } from '#/session/agentLifecycle/subagentMetadata';
-import { createHooks } from '#/hooks';
 import {
   type AgentRunHandle,
-  type AgentTaskHooks,
+  type AgentTaskStartHookContext,
   ISessionSubagentService,
 } from '#/session/subagent/subagent';
 import {
@@ -2133,8 +2132,7 @@ describe('SessionSwarmService metadata compatibility', () => {
         'main',
         agentHandle('main', lifecycle, eventBus, {}, new Map([[ISessionSubagentService, subagents]])),
       );
-      subagents.hooks.onWillStartAgentTask.register(
-        'test-hook',
+      subagents.onWillStartAgentTask(
         async (hookContext) => {
           await new Promise((_, reject) => {
             hookContext.signal.addEventListener(
@@ -2206,8 +2204,7 @@ describe('SessionSwarmService metadata compatibility', () => {
         'main',
         agentHandle('main', lifecycle, eventBus, {}, new Map([[ISessionSubagentService, subagents]])),
       );
-      subagents.hooks.onWillStartAgentTask.register(
-        'test-hook',
+      subagents.onWillStartAgentTask(
         async (hookContext) => {
           await new Promise((_, reject) => {
             hookContext.signal.addEventListener(
@@ -2637,9 +2634,16 @@ function subagentStub(
   lifecycle: IAgentLifecycleService,
   eventBus: IEventBus,
 ): ISessionSubagentService {
+  const startListeners = new Set<(context: AgentTaskStartHookContext) => void | Promise<void>>();
   return {
     _serviceBrand: undefined,
-    hooks: createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']),
+    onWillStartAgentTask: (listener) => {
+      startListeners.add(listener);
+      return { dispose: () => { startListeners.delete(listener); } };
+    },
+    runWillStartAgentTask: async (context) => {
+      await Promise.all([...startListeners].map(async (listener) => listener(context)));
+    },
     onDidStopAgentTask: Event.None,
     run: vi.fn(async (agent: AgentContext) => ({
       agentId: agent.agentId,

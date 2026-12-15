@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
 import { ILogService } from '#/_base/log/log';
@@ -51,7 +49,8 @@ import {
   type UserMessage,
 } from '@moonshot-ai/core/llm/message';
 import { BugIndicatingError, ErrorCodes, Error2, isError2 } from '#/errors';
-import { OrderedHookSlot } from '#/hooks';
+import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
+import { PromptSubmitHookSlot } from './promptSubmitHooks';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import { type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
@@ -113,8 +112,7 @@ import {
   type LoopCancelOptions,
   type LoopCancelTarget,
   type LoopDetachedTask,
-  type LoopErrorHandler,
-  type LoopErrorHandlerRegistrationOptions,
+  type LoopStepTool,
   type LoopNotify,
   type LoopNotifyMessage,
   type LoopNotifyHandle,
@@ -186,12 +184,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly observer: AgentLoopRequestObserver;
   private readonly requestMetadata: RequestMetadataTracker;
   readonly hooks: IAgentLoopService['hooks'] = {
-    onWillBeginStep: new OrderedHookSlot(),
-    onDidFinishStep: new OrderedHookSlot(),
-    onBeforeSubmitPrompt: new OrderedHookSlot(),
+    onBeforeSubmitPrompt: new PromptSubmitHookSlot(),
   };
 
-  private readonly errorHandlers: LoopErrorHandler[] = [];
   private readonly clientPromptAdmissions: ClientPromptAdmission[] = [];
   private readonly suppressedTaskNotifications = new Set<string>();
   private readonly promptWaitListeners = new Set<() => void>();
@@ -277,8 +272,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       states,
       logger,
       prompts: this.prompts,
-      hooks: this.hooks,
-      errorHandlers: this.errorHandlers,
       cancel: (turnId, reason) => this.cancel({ turnId }, reason),
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
     });
@@ -297,10 +290,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.loopHooks.addLoopHook({
       point: 'step.starting',
       hook: (event) => this.turns.stepStarting(event),
-    });
-    this.loopHooks.addLoopHook({
-      point: 'step.stopping',
-      hook: (event) => this.turns.stepStopping(event),
     });
     this.profileAdapter = new AgentLoopProfileAdapter(
       profile,
@@ -1382,12 +1371,22 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
   }
 
-  registerToolBatchStarting(hook: LoopHooks['tool.batch-starting']): IDisposable {
-    const id = randomUUID();
-    this.loopHooks.addLoopHook({ point: 'tool.batch-starting', hook, id });
+  addLoopHook(registration: HookRegistration<LoopHooks>): IDisposable {
+    const id = this.loopHooks.addLoopHook(registration);
     return toDisposable(() => {
       this.loopHooks.remove(id);
     });
+  }
+
+  addLoopImplementer(registration: HookImplementerRegistration<LoopHooks>): IDisposable {
+    const id = this.loopHooks.addLoopImplementer(registration);
+    return toDisposable(() => {
+      this.loopHooks.remove(id);
+    });
+  }
+
+  stepTools(): readonly LoopStepTool[] {
+    return this.turns.stepTools();
   }
 
   private cancelActiveTurn(turnId: number | undefined, cancellation: unknown, options?: LoopCancelOptions): boolean {
@@ -1468,32 +1467,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     await this.settled();
     const result = this.turns.lastResult;
     return result === previous ? undefined : result;
-  }
-
-  registerLoopErrorHandler(handler: LoopErrorHandler, options: LoopErrorHandlerRegistrationOptions = {}): IDisposable {
-    if (options.before !== undefined && options.after !== undefined) {
-      throw new BugIndicatingError('Loop error handler registration cannot specify both before and after');
-    }
-    this.deleteErrorHandler(handler.id);
-    const target = options.before ?? options.after;
-    if (target === undefined) {
-      this.errorHandlers.push(handler);
-    } else {
-      const targetIndex = this.errorHandlers.findIndex((entry) => entry.id === target);
-      if (targetIndex < 0) throw new BugIndicatingError(`Loop error handler target "${target}" is not registered`);
-      const insertAt = options.before !== undefined ? targetIndex : targetIndex + 1;
-      this.errorHandlers.splice(insertAt, 0, handler);
-    }
-    return toDisposable(() => {
-      this.deleteErrorHandler(handler.id);
-    });
-  }
-
-  private deleteErrorHandler(id: string): boolean {
-    const index = this.errorHandlers.findIndex((entry) => entry.id === id);
-    if (index < 0) return false;
-    this.errorHandlers.splice(index, 1);
-    return true;
   }
 }
 

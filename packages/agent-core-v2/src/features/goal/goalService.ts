@@ -19,11 +19,12 @@ import { GoalInjection, GOAL_WAIT_FOR_GUIDANCE } from '#/features/goal/injection
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import type { LoopControl } from '#/agent/loop/loopControlConfig';
 import { LoopErrors } from '#/agent/loop/errors';
-import {
-  IAgentLoopService,
-  type AfterStepContext,
-  type BeforeStepContext,
-} from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import type {
+  StepStartingEvent,
+  StepStoppingEvent,
+  StepStoppingVerdict,
+} from '@moonshot-ai/core/loop/index';
 import {
   lastUserMessage,
   onCoreTurnLifecycle,
@@ -281,6 +282,20 @@ function getGoal(context: GoalOperationContext): GoalToolResult {
   assertSupportedAgent(context);
   const state = context.runtime.getState().goal;
   return { goal: state === null ? null : toSnapshot(context, state) };
+}
+
+function getGoalReminderSnapshot(context: GoalOperationContext): GoalSnapshot | null {
+  assertSupportedAgent(context);
+  const state = context.runtime.getState().goal;
+  if (state === null) return null;
+  const liveTurnId = context.effects.liveTurnId;
+  const countedLiveTurn =
+    state.status === 'active' &&
+    liveTurnId !== undefined &&
+    context.effects.countedGoalTurns.has(liveTurnId) &&
+    context.effects.goalDrivenTurns.get(liveTurnId) === state.goalId &&
+    state.turnsUsed > 0;
+  return toSnapshot(context, countedLiveTurn ? { ...state, turnsUsed: state.turnsUsed - 1 } : state);
 }
 
 function isGoalToolTarget(context: GoalOperationContext, turnId: number, goalId: string): boolean {
@@ -587,7 +602,7 @@ function adoptStarterTurn(context: GoalOperationContext, actor: GoalActor): void
   context.effects.goalStarterTurns.add(turnId);
 }
 
-async function handleBeforeStep(context: GoalOperationContext, ctx: BeforeStepContext): Promise<void> {
+function handleBeforeStep(context: GoalOperationContext, ctx: StepStartingEvent): void {
   const goalId = context.effects.goalDrivenTurns.get(ctx.turnId);
   if (goalId === undefined) return;
   if (context.effects.countedGoalTurns.has(ctx.turnId)) return;
@@ -603,22 +618,25 @@ function handleUsageRecorded(context: GoalOperationContext, ctx: UsageRecordedCo
   accountTokenUsage(context, ctx.usage.output, goalId);
 }
 
-function handleAfterStep(context: GoalOperationContext, ctx: AfterStepContext): void {
-  if (stopAfterBudgetReached(context, ctx)) return;
-  if (context.effects.goalOutcomeContinuationTurns.has(ctx.turnId)) return;
+function handleAfterStep(context: GoalOperationContext, ctx: StepStoppingEvent): boolean {
+  const budget = stopAfterBudgetReached(context, ctx);
+  if (budget === 'stop') return true;
+  if (budget === 'grace') return false;
+  if (context.effects.goalOutcomeContinuationTurns.has(ctx.turnId)) return false;
   const goalId = goalTurnTarget(context, ctx.turnId);
   const outcomeGoalId = context.effects.goalOutcomeToolResultTurns.get(ctx.turnId);
   context.effects.goalOutcomeToolResultTurns.delete(ctx.turnId);
-  if (goalId === undefined || outcomeGoalId !== goalId) return;
+  if (goalId === undefined || outcomeGoalId !== goalId) return false;
   const state = context.runtime.getState().goal;
-  if (state !== null && state.goalId !== goalId) return;
+  if (state !== null && state.goalId !== goalId) return false;
   context.effects.goalOutcomeContinuationTurns.add(ctx.turnId);
   const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
-  if (!hasStepBudgetRemaining(maxSteps, ctx.step)) return;
+  if (!hasStepBudgetRemaining(maxSteps, ctx.step)) return false;
   context.runtime.get(IAgentLoopService).notify();
+  return false;
 }
 
-function stopAfterBudgetReached(context: GoalOperationContext, ctx: AfterStepContext): boolean {
+function stopAfterBudgetReached(context: GoalOperationContext, ctx: StepStoppingEvent): 'stop' | 'grace' | 'none' {
   const goalId = goalTurnTarget(context, ctx.turnId);
   const state = context.runtime.getState().goal;
   const budget = state === null ? null : toSnapshot(context, state).budget;
@@ -636,11 +654,12 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: AfterStepCon
       !budget.wallClockBudgetReached &&
       !turnBudgetBlocksCurrentTurn)
   ) {
-    return false;
+    return 'none';
   }
   const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
+  const finishReason = context.runtime.get(IAgentLoopService).snapshot().turn?.providerFinishReason ?? 'completed';
   if (
-    ctx.finishReason === 'tool_calls' &&
+    finishReason === 'tool_calls' &&
     !context.effects.budgetGraceTurns.has(ctx.turnId) &&
     hasStepBudgetRemaining(maxSteps, ctx.step)
   ) {
@@ -648,10 +667,9 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: AfterStepCon
     reminderOf(context.runtime).notify(GOAL_BUDGET_STOP_REMINDER, {
       variant: GOAL_BUDGET_STOP_REMINDER_NAME,
     });
-    return true;
+    return 'grace';
   }
-  ctx.stopTurn = true;
-  return true;
+  return 'stop';
 }
 
 async function handleTurnEnded(context: GoalOperationContext,
@@ -1152,11 +1170,31 @@ function pauseReasonWithMessage(prefix: string, message: string | undefined): st
 
 function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) {
   const context = goalOperationContext(runtime);
+  const toolCompleted = (step: StepStoppingEvent): boolean => {
+    const goalId = goalTurnTarget(context, step.turnId);
+    if (goalId === undefined) return false;
+    const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
+    let stopTurn = false;
+    for (const tool of context.runtime.get(IAgentLoopService).stepTools()) {
+      const output = typeof tool.result?.output === 'string'
+        ? tool.result.output
+        : [...(tool.result?.output ?? tool.outcome.message.content)];
+      const result: ExecutableToolResult = {
+        output,
+        isError: tool.result?.isError ?? (tool.outcome.type === 'succeeded' ? undefined : true),
+      };
+      const args = parseToolCallArguments(tool.toolCall.arguments).data;
+      if (!isTerminalUpdateGoalResult(tool.toolCall.name, args, result)) continue;
+      context.effects.goalOutcomeToolResultTurns.set(step.turnId, goalId);
+      if (!hasStepBudgetRemaining(maxSteps, step.step)) stopTurn = true;
+    }
+    return stopTurn;
+  };
   return {
     deadlineDelay: () => wallClockDeadlineDelay(context),
     deadlineFired: () => { handleWallClockDeadline(context); },
     injection: {
-      getGoal: () => getGoal(context).goal,
+      getGoal: () => getGoalReminderSnapshot(context),
       isWaitForEnabled: () => isWaitForAvailable(context),
     },
     normalize: () => { normalizeAfterReplay(context); },
@@ -1170,8 +1208,14 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     usageRecorded: (usage: UsageRecordedContext) => {
       if (usage.agent === runtime.agent) handleUsageRecorded(context, usage);
     },
-    beforeStep: (step: BeforeStepContext) => handleBeforeStep(context, step),
-    afterStep: (step: AfterStepContext) => { handleAfterStep(context, step); },
+    beforeStep: (step: StepStartingEvent) => handleBeforeStep(context, step),
+    afterStep: (step: StepStoppingEvent): StepStoppingVerdict | undefined => {
+      if (step.draft.type === 'aborted' || step.draft.type === 'failed') return undefined;
+      const stopByTool = toolCompleted(step);
+      const stopByBudget = handleAfterStep(context, step);
+      if (!stopByTool && !stopByBudget) return undefined;
+      return { type: 'done', cause: { by: 'goal', reason: 'stop_turn' } };
+    },
     approval: async (decisionContext: LegacyDecisionContext): Promise<ToolAuthorizationDecision | void> => {
       const permissionMode = runtime.get(IAgentPermissionModeService);
       if (
@@ -1204,24 +1248,6 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
         return rejectToolExecution(decisionContext, { output: GOAL_BUDGET_TOOLS_REJECTED_MESSAGE });
       }
       return undefined;
-    },
-    toolCompleted: (step: AfterStepContext) => {
-      const goalId = goalTurnTarget(context, step.turnId);
-      if (goalId === undefined) return;
-      const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
-      for (const tool of step.tools) {
-        const output = typeof tool.result?.output === 'string'
-          ? tool.result.output
-          : [...(tool.result?.output ?? tool.outcome.message.content)];
-        const result: ExecutableToolResult = {
-          output,
-          isError: tool.result?.isError ?? (tool.outcome.type === 'succeeded' ? undefined : true),
-        };
-        const args = parseToolCallArguments(tool.toolCall.arguments).data;
-        if (!isTerminalUpdateGoalResult(tool.toolCall.name, args, result)) continue;
-        context.effects.goalOutcomeToolResultTurns.set(step.turnId, goalId);
-        if (!hasStepBudgetRemaining(maxSteps, step.step)) step.stopTurn = true;
-      }
     },
     turnEnded: (turnId: number, result: CoreTurnEndResult) => {
       const goalId = goalTurnTarget(context, turnId);
@@ -1277,14 +1303,19 @@ const goalEffects = fromCallback(({
         { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
       ),
     );
-    disposables.push(loop.hooks.onWillBeginStep.register('goal-count-turn', async (context, next) => {
-      await handlers.beforeStep(context);
-      await next();
+    disposables.push(loop.addLoopHook({
+      id: 'goal-count-turn',
+      point: 'step.starting',
+      blocking: false,
+      hook: (event) => {
+        handlers.beforeStep(event);
+      },
     }));
-    disposables.push(loop.hooks.onDidFinishStep.register('goal-outcome-continuation', async (context, next) => {
-      handlers.toolCompleted(context);
-      handlers.afterStep(context);
-      await next();
+    disposables.push(loop.addLoopHook({
+      id: 'goal-outcome-continuation',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (event) => handlers.afterStep(event),
     }));
     const tools = input.runtime.get(IAgentToolExecutorService);
     disposables.push(tools.registerHook({ starting: handlers.veto }));

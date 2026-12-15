@@ -4287,13 +4287,15 @@ describe('AgentTowerService', () => {
       const started = new Promise<void>((resolve) => { markStarted = resolve; });
       const gate = new Promise<void>((resolve) => { release = resolve; });
       let armed = true;
-      realLoop.hooks.onWillBeginStep.register('test-hold-inbox-wake', async (_hookCtx, next) => {
-        if (armed) {
+      realLoop.addLoopHook({
+        id: 'test-hold-inbox-wake',
+        point: 'step.starting',
+        hook: async () => {
+          if (!armed) return;
           armed = false;
           markStarted();
           await gate;
-        }
-        await next();
+        },
       });
       try {
         realCtx.get(ISessionEventBus).publish(new TowerInboxSent({

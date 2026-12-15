@@ -18,7 +18,9 @@ import {
   type CoreTurnEndResult,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
-import { IAgentLoopService, type AfterStepContext, type PromptSubmitContext } from '#/agent/loop/loop';
+import { IAgentLoopService, type PromptSubmitContext } from '#/agent/loop/loop';
+import type { FinishReason } from '@moonshot-ai/core/llm/response';
+import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
 import type { AgentTaskInfo } from '#/agent/task/task';
 import { TaskStarted } from '#/agent/task/taskOps';
@@ -80,7 +82,13 @@ export interface HookResultEvent extends Omit<HookResultPayload, 'agentId'> {
   readonly type: 'hook.result';
 }
 
-type StepFacts = Pick<AfterStepContext, 'turnId' | 'step' | 'firstStepOfTurn' | 'finishReason' | 'usage'>;
+interface StepFacts {
+  readonly turnId: number;
+  readonly step: number;
+  readonly firstStepOfTurn: boolean;
+  readonly finishReason: FinishReason;
+  readonly usage: TokenUsage;
+}
 
 export class AgentExternalHooksService extends Service implements IAgentExternalHooksService {
   declare readonly _serviceBrand: undefined;
@@ -140,12 +148,12 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       if (sessionStartContext !== undefined) {
         this.loop.remind(sessionStartHookEntry(sessionStartContext));
       }
-      this._register(
-        this.loop.hooks.onWillBeginStep.register('externalHooksSessionStart', async (_ctx, next) => {
-          await this.sessionHooks.whenSessionStartSettled?.();
-          await next();
-        }),
-      );
+      this._register(this.loop.addLoopHook({
+        id: 'externalHooksSessionStart',
+        point: 'step.starting',
+        onFailure: 'block',
+        hook: () => this.sessionHooks.whenSessionStartSettled?.(),
+      }));
     }
   }
 
@@ -302,28 +310,31 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private registerLoopHooks(loop: IAgentLoopService): void {
-    this._register(
-      loop.hooks.onDidFinishStep.register('externalHooks', async (ctx, next) => {
-        await next();
-        this.stepFactsByTurn.set(ctx.turnId, {
-          turnId: ctx.turnId,
-          step: ctx.step,
-          firstStepOfTurn: ctx.firstStepOfTurn,
-          finishReason: ctx.finishReason,
-          usage: ctx.usage,
+    this._register(loop.addLoopHook({
+      id: 'externalHooks:step-facts',
+      point: 'step.stopping',
+      blocking: false,
+      hook: (event) => {
+        if (event.draft.type === 'aborted') return;
+        const turn = this.loop.snapshot().turn;
+        this.stepFactsByTurn.set(event.turnId, {
+          turnId: event.turnId,
+          step: event.step,
+          firstStepOfTurn: event.step === 1,
+          finishReason: turn?.providerFinishReason ?? 'completed',
+          usage: turn?.usage ?? emptyUsage(),
         });
-      }),
-    );
+      },
+    }));
   }
 
   private registerFullCompactionHooks(fullCompaction: IAgentFullCompactionService): void {
     this._register(
-      fullCompaction.hooks.onWillCompact.register('externalHooks', async (ctx, next) => {
+      fullCompaction.onWillCompact(async (ctx) => {
         await this.runPreCompact(ctx);
         void ctx.promise
           .then((result) => this.notifyPostCompact(ctx, result))
           .catch(() => undefined);
-        await next();
       }),
     );
   }

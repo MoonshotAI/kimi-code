@@ -396,11 +396,12 @@ describe('SessionSubagentScopeCacheService', () => {
     } as unknown as IAgentToolExecutorService);
     ix.stub(IAgentLoopService, {
       _serviceBrand: undefined,
+      addLoopHook: () => ({ dispose: () => {} }),
+      addLoopImplementer: () => ({ dispose: () => {} }),
+      stepTools: () => [],
       hooks: {
-        onWillBeginStep: { register: () => ({ dispose: () => {} }) },
-        onDidFinishStep: { register: () => ({ dispose: () => {} }) },
+        onBeforeSubmitPrompt: { register: () => ({ dispose: () => {} }) },
       },
-      registerLoopErrorHandler: () => ({ dispose: () => {} }),
       ready: async () => {},
       snapshot: () => ({
         state: 'idle',

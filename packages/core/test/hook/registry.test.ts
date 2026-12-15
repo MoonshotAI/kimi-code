@@ -148,7 +148,7 @@ describe('single-implementer hook guard', () => {
     expect(settled?.content).toEqual(textToolContent('settled'));
   });
 
-  it('preserves async onFailure=block causes from step.stopping after the chain settles', async () => {
+  it('settles async onFailure=block step.stopping errors as done while preserving the blocking failure for turn convergence', async () => {
     const registry = createLoopHookRegistry();
     registry.addLoopHook({
       point: 'step.stopping',
@@ -166,9 +166,8 @@ describe('single-implementer hook guard', () => {
     );
     expect(run.stoppingDecided).toBe(true);
     expect(run.outcome).toMatchObject({
-      type: 'blocked',
-      at: 'step.stopping',
-      cause: { by: 'blocking-stop' },
+      type: 'done',
+      cause: { by: 'blocking-stop', reason: 'step_hook_failed' },
     });
     expect(run.failures).toHaveLength(1);
     expect(run.failures[0]!.failure.blocking).toBe(true);
@@ -201,11 +200,11 @@ describe('nonblocking notification isolation', () => {
     const pending = new Promise<void>((resolve) => { releasePending = resolve; });
     const laterBlocking = vi.fn(() => ({ blocked: { reason: 'veto' } }));
 
+    // @ts-expect-error notifications must not return decisions
     registry.addLoopHook({
       point: 'step.starting',
       id: 'slow-notice',
       blocking: false,
-      // @ts-expect-error notifications must not return decisions
       hook: async () => {
         await pending;
         return { blocked: { reason: 'notification-should-not-veto' } };
