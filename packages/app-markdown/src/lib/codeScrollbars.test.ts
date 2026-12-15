@@ -248,6 +248,50 @@ describe('code block overlay chrome', () => {
     expect(block.querySelector('.md-code-edges')).toBeNull();
   });
 
+  it('scrolls the visible fallback pre while the enhanced host is hidden and carries the offset across handoff', async () => {
+    const { block, code } = mountCodeBlock();
+    const editor = document.createElement('div');
+    editor.className = 'code-editor-container';
+    editor.setAttribute('data-markstream-host-hidden', 'true');
+    const diffs = block.querySelector('diffs-container')!;
+    editor.append(diffs);
+    const fallback = document.createElement('pre');
+    fallback.className = 'code-pre-fallback';
+    block.append(editor, fallback);
+    fallback.getBoundingClientRect = code.getBoundingClientRect;
+    Object.defineProperties(fallback, {
+      clientWidth: { value: 400 },
+      clientHeight: { value: 200 },
+      scrollWidth: { value: 900 },
+      scrollHeight: { value: 700 },
+    });
+    scrollbars.sync();
+    runFrames();
+
+    const horizontal = block.querySelector<HTMLElement>(':scope > .md-code-scrollbar--horizontal')!;
+    const thumb = horizontal.querySelector<HTMLElement>('.md-code-scrollbar-thumb')!;
+    expect(fallback.classList.contains('md-code-scroll-viewport')).toBe(true);
+    expect(code.classList.contains('md-code-scroll-viewport')).toBe(false);
+
+    horizontal.dispatchEvent(new WheelEvent('wheel', { deltaX: 120, cancelable: true }));
+    expect(fallback.scrollLeft).toBe(120);
+    expect(code.scrollLeft).toBe(0);
+    fallback.scrollLeft = 240;
+    fallback.dispatchEvent(new Event('scroll'));
+    runFrames();
+    const fallbackOffset = thumb.style.transform;
+    expect(fallbackOffset).not.toBe('translateX(0px)');
+
+    editor.removeAttribute('data-markstream-host-hidden');
+    fallback.remove();
+    await Promise.resolve();
+    runFrames();
+
+    expect(code.classList.contains('md-code-scroll-viewport')).toBe(true);
+    expect(code.scrollLeft).toBe(240);
+    expect(thumb.style.transform).toBe(fallbackOffset);
+  });
+
   it('keeps code block overlay styles and tokens free of edge mask compositing', () => {
     const styles = readFileSync(resolve(__dirname, '../codeScrollbars.css'), 'utf8');
     const tokens = readFileSync(resolve(__dirname, '../../../app-ui/src/markdown-tokens.css'), 'utf8');
