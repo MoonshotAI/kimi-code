@@ -158,6 +158,9 @@ function pickerHarness(options: Parameters<typeof browserAnnotationPickerScript>
   };
   const result = new Script(browserAnnotationPickerScript('capture', options)).runInNewContext(context) as Promise<unknown>;
   const glass = root.children[0]!;
+  const hint = glass.children[3]!;
+  Object.defineProperty(hint, 'offsetWidth', { get: () => Math.min(320, context.innerWidth - 32) });
+  Object.defineProperty(hint, 'offsetHeight', { get: () => 30 });
   const fire = (type: string, init: Record<string, unknown> = {}) => {
     const event = { clientX: 20, clientY: 25, isTrusted: true, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(), ...init };
     glass.listeners.get(type)!(event);
@@ -451,13 +454,22 @@ describe('browser annotation captures', () => {
     h.context.__kimiBrowserAnnotations.cancel?.();
   });
 
-  it('renders a non-interactive hint pill and keeps click capture and Escape cancellation working', async () => {
+  it('renders a compact bottom hint pill below the badge and keeps click capture and Escape cancellation working', async () => {
     const hintLabel = '点击选择元素 · ⌘+滚轮 选择父元素 · Esc 取消';
     const h = pickerHarness({ ...pickStyle, modifierKey: 'Meta', hintLabel });
     expect(h.hint?.textContent).toBe(hintLabel);
-    expect(h.hint?.style).toMatchObject({ pointerEvents: 'none', position: 'absolute', left: '50%' });
-    expect(h.hint?.style['bottom']).toBeTruthy();
+    expect(h.hint?.dataset['placement']).toBe('bottom');
+    expect(h.hint?.style).toMatchObject({
+      pointerEvents: 'none', position: 'absolute', left: '50%', bottom: '16px', top: 'auto',
+      width: 'max-content', maxWidth: 'calc(100vw - 32px)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+      padding: '6px 14px', fontSize: '12px', borderRadius: '999px',
+    });
+    expect(Number(h.hint?.style['zIndex'])).toBeLessThan(Number(h.badge.style['zIndex']));
+    h.fire('pointermove', { clientX: 400, clientY: 200 });
+    expect(h.hint?.dataset['placement']).toBe('bottom');
     h.fire('pointermove', { clientX: 400, clientY: 570 });
+    expect(h.hint?.dataset['placement']).toBe('top');
+    expect(h.hint?.style['pointerEvents']).toBe('none');
     h.fire('pointerdown', { clientX: 400, clientY: 570, button: 0, pointerId: 1 });
     h.fire('pointerup', { clientX: 400, clientY: 570, button: 0, pointerId: 1 });
     await expect(h.result).resolves.toMatchObject({ target: { tagName: 'button', text: 'Frozen target' } });
@@ -465,6 +477,78 @@ describe('browser annotation captures', () => {
     const cancelled = pickerHarness(pickStyle);
     cancelled.documentListeners.get('keydown')!({ key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
     await expect(cancelled.result).resolves.toBeNull();
+  });
+
+  it('moves the hint pill to the top when the pointer approaches the bottom and back with hysteresis', () => {
+    const h = pickerHarness({ ...pickStyle, modifierKey: 'Meta' });
+    const movePointer = (clientY: number) => h.fire('pointermove', { clientX: 400, clientY });
+    const outsideEnterMarginY = 480;
+    const insideEnterMarginY = 500;
+    const insideHysteresisBandY = 470;
+    const outsideExitMarginY = 440;
+
+    movePointer(outsideEnterMarginY);
+    expect(h.hint?.dataset['placement']).toBe('bottom');
+
+    movePointer(insideEnterMarginY);
+    expect(h.hint?.dataset['placement']).toBe('top');
+    expect(h.hint?.style).toMatchObject({ top: '16px', bottom: 'auto', opacity: '1', transform: 'translate(-50%, 0)', pointerEvents: 'none' });
+    expect(h.hint?.style['transition']).toContain('160ms');
+
+    movePointer(outsideEnterMarginY);
+    expect(h.hint?.dataset['placement']).toBe('top');
+    movePointer(insideEnterMarginY - 5);
+    expect(h.hint?.dataset['placement']).toBe('top');
+    movePointer(insideHysteresisBandY);
+    expect(h.hint?.dataset['placement']).toBe('top');
+
+    movePointer(outsideExitMarginY);
+    expect(h.hint?.dataset['placement']).toBe('bottom');
+    expect(h.hint?.style).toMatchObject({ bottom: '16px', top: 'auto', opacity: '1', transform: 'translate(-50%, 0)' });
+    movePointer(insideHysteresisBandY);
+    expect(h.hint?.dataset['placement']).toBe('bottom');
+
+    movePointer(570);
+    expect(h.hint?.dataset['placement']).toBe('top');
+    h.fire('pointerleave');
+    expect(h.hint?.dataset['placement']).toBe('bottom');
+    h.context.__kimiBrowserAnnotations.cancel?.();
+  });
+
+  it('moves the hint pill to the top when modifier-wheel selects a parent behind it without pointer movement', () => {
+    const h = pickerHarness({ ...pickStyle, modifierKey: 'Meta' });
+    const link = new h.ElementStub();
+    link.tagName = 'A';
+    link.localName = 'a';
+    link.id = 'footer-link';
+    link.getBoundingClientRect = () => ({ x: 300, y: 440, width: 80, height: 20 });
+    const footer = new h.ElementStub();
+    footer.tagName = 'FOOTER';
+    footer.localName = 'footer';
+    footer.id = 'footer';
+    footer.parentElement = h.grandparent;
+    footer.getBoundingClientRect = () => ({ x: 0, y: 520, width: 800, height: 80 });
+    link.parentElement = footer;
+    h.setUnderPointer(link);
+
+    const pointerAwayFromHint = { clientX: 340, clientY: 450 };
+    h.fire('pointermove', pointerAwayFromHint);
+    expect(h.hint?.dataset['placement']).toBe('bottom');
+
+    h.fire('wheel', { clientX: 340, clientY: 450, deltaY: -60, deltaMode: 0, metaKey: true });
+    expect(h.ancestorHighlight.style).toMatchObject({ display: 'block', top: '520px', height: '80px' });
+    expect(h.badge.textContent).toContain('#footer');
+    expect(h.hint?.dataset['placement']).toBe('top');
+    expect(h.hint?.style['top']).toBe('16px');
+
+    h.advance(1000);
+    expect(h.highlight.style).toMatchObject({ top: '520px', borderStyle: 'solid' });
+    expect(h.hint?.dataset['placement']).toBe('top');
+
+    h.setUnderPointer(h.button);
+    h.fire('pointermove', { clientX: 20, clientY: 25 });
+    expect(h.hint?.dataset['placement']).toBe('bottom');
+    h.context.__kimiBrowserAnnotations.cancel?.();
   });
 
   it('clips CSS bounds to the viewport and maps them into screenshot pixels', () => {
