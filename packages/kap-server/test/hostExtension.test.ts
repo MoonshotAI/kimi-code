@@ -135,7 +135,7 @@ it('exposes session and agent capabilities without leaking engine scopes', async
   expect(execute).toHaveBeenCalledOnce();
   main.accessor.get(IAgentToolRegistryService).register({ ...tool, name: 'HostRewrite' }, { source: 'builtin' });
   hostAgent.decorateToolArguments('HostRewrite', () => ({ value: 'rewritten' }));
-  const rewritten = await executor.executor.execute({ ...call, id: 'host-rewrite', name: 'HostRewrite' }, { turnId: 9 });
+  const rewritten = await executor.executor.execute({ ...call, id: 'host-rewrite', name: 'HostRewrite' }, { origin: 'loop', turnId: 9 });
   if ('detached' in rewritten) throw new Error('unexpected detached tool result');
   expect(rewritten.content).toEqual([{ type: 'text', text: JSON.stringify({ value: 'rewritten' }) }]);
   main.accessor.get(IAgentToolRegistryService).register({
@@ -147,7 +147,7 @@ it('exposes session and agent capabilities without leaking engine scopes', async
   } as ExecutableTool, { source: 'builtin' });
   hostAgent.decorateToolExecution('HostResolverFailure', (args) => ({ ...(args as Record<string, unknown>), fail: true }));
   const truncation = vi.spyOn(main.accessor.get(IAgentToolResultTruncationService), 'truncateForModel');
-  const resolverFailure = await executor.executor.execute({ ...call, id: 'host-resolver-failure', name: 'HostResolverFailure' }, { turnId: 10 });
+  const resolverFailure = await executor.executor.execute({ ...call, id: 'host-resolver-failure', name: 'HostResolverFailure' }, { origin: 'loop', turnId: 10 });
   if ('detached' in resolverFailure) throw new Error('unexpected detached tool result');
   expect(resolverFailure.content).toEqual([{ type: 'text', text: 'decorator rejected' }]);
   expect(truncation).toHaveBeenCalledWith(expect.objectContaining({
@@ -180,6 +180,7 @@ it('exposes host telemetry and public image limits', async () => {
   const home = await mkdtemp(join(tmpdir(), 'kap-host-telemetry-'));
   homes.push(home);
   const env: NodeJS.ProcessEnv = { ...process.env, KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL: 'false', KIMI_CODE_EXPERIMENTAL_SEARCH_WORKER: 'false', KIMI_IMAGE_MAX_EDGE_PX: '1234' };
+  delete env['KIMI_DISABLE_TELEMETRY'];
   const server = await startServer({
     hostIdentity: { productName: 'test-host', platform: 'test', version: '0.0.0' },
     homeDir: home,

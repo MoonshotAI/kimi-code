@@ -3,11 +3,11 @@ import {
   IBootstrapService,
   IConfigService,
   IOAuthToolkit,
+  IProjectService,
+  IProjectSessions,
   ITelemetryService,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { IWorkspaceSessions } from '@moonshot-ai/agent-core-v2/app/workspaceSessions/workspaceSessions';
-import { IWorkspaceService } from '@moonshot-ai/agent-core-v2/app/workspace/workspace';
 import type { TelemetryProperties } from '@moonshot-ai/kimi-telemetry';
 import type { HostDisposable } from './hostExtension';
 
@@ -83,9 +83,9 @@ export function createHostTelemetry(core: Scope): HostTelemetry {
     addAppender: (appender) => telemetry.addAppender(appender),
     track: (event, properties) => telemetry.track(event, properties),
     countSessions: async () => {
-      const workspaces = await core.accessor.get(IWorkspaceService).list();
-      const sessions = core.accessor.get(IWorkspaceSessions);
-      const counts = await Promise.all(workspaces.map((workspace) => sessions.count(workspace.id)));
+      const projects = await core.accessor.get(IProjectService).list();
+      const sessions = core.accessor.get(IProjectSessions);
+      const counts = await Promise.all(projects.map((project) => sessions.count(project.id)));
       return counts.reduce((total, count) => total + count, 0);
     },
     shutdown: async () => {
