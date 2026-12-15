@@ -63,8 +63,6 @@ const PROJECTS_ON_THE_WEB = {
 };
 const SESSION_IN_USE_ELSEWHERE = {
   acp: 'kimi acp has no "Session in use" prompt to retry from: it answers session/prompt with an error that names the other process, and the editor decides how to show it.',
-  desktop:
-    'Desktop hides the sessions kimi in a terminal creates until the user imports them from the List options menu of the sidebar, and the driver does not import them, so no scenario opens a session another process is running in Desktop.',
 };
 const NO_RELOAD_OVER_ACP =
   'ACP has no request to reload a session, and kimi acp does not publish /reload among its commands, so an editor that sends it gets "Unknown ACP command".';
@@ -176,7 +174,15 @@ const PROVIDERS_IN_SETTINGS = {
   acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
 };
 
+const WINDOWS_CONSOLE = {
+  on: ['tui'],
+  absentBecause: ONLY_IN_A_SHELL,
+  unavailableOn: { linux: 'This action needs the Windows console.', darwin: 'This action needs the Windows console.' },
+} as const;
+
 export const VERBS = {
+  pasteWindowsImage: { ...WINDOWS_CONSOLE, checksInterface: false },
+  expectWindowsConsoleRestored: { ...WINDOWS_CONSOLE, checksInterface: true },
   send: { on: SURFACES, checksInterface: false },
   pasteImage: {
     on: ['tui'],
@@ -320,8 +326,9 @@ export const VERBS = {
   sendWithoutModel: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: true },
   sendWithoutSignIn: { on: ['desktop', 'web'], absentBecause: SIGN_IN_BEFORE_THE_FIRST_MESSAGE, checksInterface: true },
   sendWithoutProject: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: true },
-  sendWhileInUse: { on: ['tui', 'web'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
-  retrySend: { on: ['tui', 'web'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: false },
+  importCliSession: { on: ['desktop'], absentBecause: 'Only Desktop imports CLI sessions from the sidebar.', checksInterface: true },
+  sendWhileInUse: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
+  retrySend: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: false },
   expectStartupFailure: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: true },
   retryConnection: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: false },
   stopServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
@@ -601,6 +608,8 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
 
 interface VerbSignatures {
   send(text: string): Promise<void>;
+  expectWindowsConsoleRestored(): Promise<void>;
+  pasteWindowsImage(text: string): Promise<void>;
   pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
   attach(path: string, text: string): Promise<void>;
@@ -713,6 +722,7 @@ interface VerbSignatures {
   sendWithoutModel(text: string): Promise<void>;
   sendWithoutSignIn(text: string): Promise<void>;
   sendWithoutProject(text: string): Promise<void>;
+  importCliSession(title: string): Promise<void>;
   sendWhileInUse(text: string, holder: string): Promise<void>;
   retrySend(): Promise<void>;
   expectStartupFailure(reason: string): Promise<void>;
@@ -738,7 +748,7 @@ export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
 
 export type SecondClient = Pick<Actions, SecondClientVerb>;
 
-export const SECOND_TERMINAL_VERBS = [...SECOND_CLIENT_VERBS, 'exit'] as const satisfies readonly Verb[];
+export const SECOND_TERMINAL_VERBS = [...SECOND_CLIENT_VERBS, 'exit', 'newSession', 'openSession'] as const satisfies readonly Verb[];
 
 export type SecondTerminalVerb = (typeof SECOND_TERMINAL_VERBS)[number];
 
@@ -860,4 +870,6 @@ export interface SurfaceLaunch {
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
   readonly secondTerminal?: true;
+  readonly windowsConsole?: true;
+  readonly windowsClipboard?: string;
 }

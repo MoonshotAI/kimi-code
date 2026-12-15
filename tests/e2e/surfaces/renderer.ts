@@ -2983,6 +2983,27 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     this.steered = [];
   }
 
+  async importCliSession(title: string): Promise<void> {
+    const verb = 'importCliSession()';
+    await this.press(verb, 'List options', this.sidebar().getByRole('button', { name: 'List options', exact: true }));
+    await this.press(verb, 'Import Sessions', this.sidebar().getByRole('menuitem', { name: 'Import Sessions', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Import Kimi Code CLI sessions' });
+    const item = dialog.getByRole('button', { name: title, exact: true });
+    await this.wait('the list of sessions to import', async () =>
+      (await item.count()) > 0 || await dialog.getByText('No Kimi Code CLI sessions to import', { exact: true }).isVisible() ? true : undefined);
+    if ((await item.count()) !== 1) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
+      throw new Error(`${verb} needs one CLI session titled ${JSON.stringify(title)}.`);
+    }
+    await this.press(verb, title, item);
+    await this.press(verb, 'Import (1)', dialog.getByRole('button', { name: 'Import (1)', exact: true }));
+    await this.wait('the selected CLI session to be imported', async () => {
+      if (await this.page.getByText('Import failed. Please try again later.', { exact: true }).isVisible()) throw new Error('importCliSession() saw the import fail.');
+      return (await dialog.isVisible()) ? undefined : true;
+    });
+    await this.wait('the imported session to open', async () => (await this.userMessages(1, title).count()) === 1 ? true : undefined);
+  }
+
   async sendWhileInUse(text: string, holder: string): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`sendWhileInUse() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);

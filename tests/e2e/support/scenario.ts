@@ -54,8 +54,9 @@ import { expect, test as base, type TestInfo } from '@playwright/test';
 import { startAcp } from '../surfaces/acp';
 import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf, userBinOf } from '../surfaces/environment';
+import { hostedClipboard } from '../surfaces/windows-console';
 import { startTui } from '../surfaces/tui';
-import { startWeb } from '../surfaces/web';
+import { startWeb, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
@@ -163,6 +164,8 @@ export interface ScenarioOptions {
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
+  readonly windowsConsole?: true;
+  readonly windowsClipboard?: string;
   readonly serverToken?: NonNullable<SurfaceLaunch['serverToken']>;
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
@@ -217,6 +220,25 @@ export interface ScenarioContext<S extends Surface> {
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
   readonly secondTerminal: () => Promise<SecondTerminal>;
+}
+
+export async function occupyImportedSession({ product, model, secondTerminal }: ScenarioContext<'desktop'>, title: string, next: string): Promise<SecondTerminal> {
+  const terminal = await secondTerminal();
+  await terminal.send(title);
+  await terminal.waitIdle();
+  await terminal.newSession();
+  await product.importCliSession(title);
+  await product.expectTranscript('Ready for dispatch.');
+  await product.newSession();
+  await product.send('File a separate note.');
+  await product.waitIdle();
+  await product.restart();
+  await product.expectReply('Notes saved.');
+  await terminal.openSession(title);
+  await terminal.send(next);
+  await model.hold('route').reached();
+  await product.openSession(title);
+  return terminal;
 }
 
 export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => Promise<void>;
@@ -345,7 +367,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'sendWhileInUse' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
+function promptCheck(verb: 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -555,7 +577,9 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     if (feedback.text !== undefined) promptCheck('rateReply')(feedback.text);
   },
   send: promptCheck('send'),
+  importCliSession: promptCheck('importCliSession'),
   sendWhileInUse: (text) => promptCheck('sendWhileInUse')(text),
+  pasteWindowsImage: promptCheck('pasteImage'),
   pasteImage: assertPastedImage,
   mention: (path, text) => {
     workspaceFileCheck('mention')(path);
@@ -702,6 +726,7 @@ class ScenarioSession {
   private terminalLagMs: number | undefined;
   private sessionLoadLagMs: number | undefined;
   private serverToken: SurfaceLaunch['serverToken'];
+  private externalServer: DesktopServer | undefined;
   private withoutProject: true | undefined;
   private serverFolderTaken: true | undefined;
   private configuredModel: string | undefined;
@@ -781,6 +806,8 @@ class ScenarioSession {
           home,
           model,
           workspaceTrust: this.workspaceTrust,
+          ...(options.windowsConsole ? { windowsConsole: true as const } : {}),
+          ...(options.windowsClipboard ? { windowsClipboard: workspaceKey(options.windowsClipboard) } : {}),
           ...(options.args === undefined ? {} : { args: options.args }),
           ...(options.kimiCliSession === undefined ? {} : { kimiCliMigration: 'with-sessions' }),
           ...this.launchOptions(),
@@ -1008,6 +1035,7 @@ class ScenarioSession {
         await this.attachRecordData(testInfo);
       }
       if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
+      await this.externalServer?.close();
       await model?.close();
       await this.kimi?.close();
       for (const startup of this.mcpStartups) startup.open();
@@ -1109,6 +1137,7 @@ class ScenarioSession {
       conversation.lastPrompt = prompt;
     }
     if (client?.kind === 'terminal') return;
+    if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
     if (verb === 'newSession' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
@@ -1121,7 +1150,7 @@ class ScenarioSession {
       this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }
-    if (verb === 'openSession' || verb === 'searchSession') {
+    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'searchSession') {
       const title = String(args[verb === 'openSession' ? 0 : 1]);
       this.conversation = this.conversations.find((conversation) => conversation.title === title) ?? { title };
     }
@@ -1129,6 +1158,13 @@ class ScenarioSession {
 
   private async launch(launch: SurfaceLaunch): Promise<SurfaceDriver<Surface>> {
     try {
+      if (this.surface === 'desktop' && launch.serverToken) {
+        if (!this.externalServer) {
+          const web = await startWeb({ home: launch.home, model: launch.model, workspaceTrust: undefined }, this.diagnostics, true);
+          this.externalServer = await web.forDesktop();
+        }
+        return await startDesktop(launch, this.externalServer);
+      }
       return await startSurface(this.surface, launch, this.diagnostics);
     } catch (error) {
       this.diagnostics.error(error);
@@ -1628,8 +1664,8 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
       throw new Error(`Scenario "${title}" passes ${owned.join(', ')}: the driver starts the product interactively and reopens it with --continue, so it owns these arguments.`);
     }
   }
-  if (options.serverToken !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web')) {
-    throw new Error(`Scenario "${title}" makes the user type the server token, which only the Web UI asks for when its address has none; limit the scenario to Web.`);
+  if (options.serverToken !== undefined && (options.onlyOn?.length !== 1 || !['web', 'desktop'].includes(options.onlyOn[0]!))) {
+    throw new Error(`Scenario "${title}" makes the user type the server token, which requires Web or Desktop connected to an external server.`);
   }
   if (options.withoutProject !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web')) {
     throw new Error(`Scenario "${title}" starts without a project, which only the Web UI lets the user create from the page; Desktop creates one through the native folder picker. Limit the scenario to Web.`);
@@ -1693,6 +1729,7 @@ function notApplicableReason(options: ScenarioOptions, surface: Surface): string
 }
 
 function platformExclusion(options: ScenarioOptions): string | undefined {
+  if (options.windowsClipboard && process.platform === 'win32' && !hostedClipboard()) return 'The native clipboard test runs only on disposable GitHub-hosted Windows runners.';
   const reasons: Readonly<Partial<Record<string, string>>> = options.exceptPlatforms ?? {};
   return reasons[process.platform];
 }

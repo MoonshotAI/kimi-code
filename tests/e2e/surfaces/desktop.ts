@@ -8,6 +8,7 @@ import { _electron, errors, type ElectronApplication, type Frame, type Page } fr
 
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
+import type { DesktopServer } from './web';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
@@ -27,6 +28,7 @@ interface DesktopLaunch {
   readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   readonly account: KimiAccount | undefined;
   readonly serverFolderTaken: boolean;
+  readonly external: DesktopServer | undefined;
 }
 
 class DesktopDriver extends PageDriver {
@@ -40,11 +42,12 @@ class DesktopDriver extends PageDriver {
   private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly browserLog: string;
   private readonly serverFolderTaken: boolean;
+  private readonly external: DesktopServer | undefined;
   private failurePage: Page | undefined;
   private output = '';
   private exit: { readonly code: number | null; readonly signal: string | null } | undefined;
 
-  constructor(app: ElectronApplication, home: TestHome, networkLog: string, { launch, lastPrompt, workspaceTrust, account, serverFolderTaken }: DesktopLaunch) {
+  constructor(app: ElectronApplication, home: TestHome, networkLog: string, { launch, lastPrompt, workspaceTrust, account, serverFolderTaken, external }: DesktopLaunch) {
     super(app.context(), home.root, 'desktop', launch, account);
     this.browserLog = browserLogOf(home.root);
     this.desktopLog = join(home.dataDir, 'logs', 'kimi-code-desktop.log');
@@ -52,6 +55,7 @@ class DesktopDriver extends PageDriver {
     this.lastPrompt = lastPrompt;
     this.workspaceTrust = workspaceTrust;
     this.serverFolderTaken = serverFolderTaken;
+    this.external = external;
     this.app = app;
     this.child = app.process();
     this.workspace = home.workspace;
@@ -160,6 +164,17 @@ class DesktopDriver extends PageDriver {
     this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
+      if (this.external) {
+        const dialog = page.getByRole('dialog', { name: 'Server token required' });
+        await dialog.getByPlaceholder('Token').fill('incorrect-token', { timeout: TIMEOUTS.server });
+        await Promise.all([
+          page.waitForEvent('domcontentloaded', { timeout: TIMEOUTS.server }),
+          dialog.getByRole('button', { name: 'Connect' }).click(),
+        ]);
+        await dialog.getByPlaceholder('Token').fill(this.external.credential, { timeout: TIMEOUTS.server });
+        await dialog.getByRole('button', { name: 'Connect' }).click();
+        await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+      }
       if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
       if (await this.keepWelcomeForSignIn(page, () => this.finishStartup(page))) return;
       await this.skipWelcome(page);
@@ -204,6 +219,10 @@ class DesktopDriver extends PageDriver {
 
   reopenState(): ReopenState {
     return {};
+  }
+
+  importCliSession(title: string): Promise<void> {
+    return this.window().importCliSession(title);
   }
 
   setBrowserControl(state: BrowserControl): Promise<void> {
@@ -392,7 +411,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -409,6 +428,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
     env: {
       ...productEnv(home, kimiAccount, {
         ...windowsHome,
+        ...(external ? { KIMI_SERVER_URL: external.origin, KIMI_CODE_HOME: join(home.root, 'desktop-home') } : {}),
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
@@ -422,7 +442,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
     ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `desktop-${launch}-video`) } } : {}),
   });
   app.context().on('dialog', () => undefined);
-  const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true });
+  const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true, external });
   try {
     await driver.ready();
   } catch (error) {

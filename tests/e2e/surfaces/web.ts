@@ -6,7 +6,7 @@ import { chromium, test, type BrowserContext, type Page } from '@playwright/test
 
 import type { Diagnostics } from '../support/diagnostics';
 import { recordMode } from '../support/replay';
-import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SecondClientDriver, type SignInEnding, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
+import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SecondClientDriver, type SignInEnding, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf } from './page-driver';
@@ -42,13 +42,13 @@ interface ServerAddress {
   readonly port: string;
 }
 
-function startServerProcess(home: TestHome, account: KimiAccount | undefined, port: string, workspaceTrust: SurfaceLaunch['workspaceTrust'], overLan: boolean): Promise<TerminalProcess> {
+function startServerProcess(home: TestHome, account: KimiAccount | undefined, port: string, workspaceTrust: SurfaceLaunch['workspaceTrust'], overLan: boolean, desktop = false): Promise<TerminalProcess> {
   return TerminalProcess.start({
     label: 'kimi web',
     command: kimiCliCommand(),
     args: ['web', '--port', port, '--no-open', ...(overLan ? ['--allowed-host', LAN_HOSTNAME] : [])],
     cwd: home.workspace,
-    env: productEnv(home, account, { FORCE_COLOR: '0', ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }) }),
+    env: productEnv(home, account, { FORCE_COLOR: '0', ...(desktop ? { KIMI_CODE_CORS_ORIGINS: 'app://renderer' } : {}), ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }) }),
     logDir: home.root,
     fetchStubs: offlineStubs(),
     ...SERVER_TERMINAL,
@@ -68,6 +68,12 @@ async function tokenOf(server: TerminalProcess): Promise<string> {
   const [, token] = TOKEN.exec(line) ?? [];
   if (token === undefined) throw new Error(`kimi web printed a token line the driver could not read: ${line}`);
   return token;
+}
+
+export interface DesktopServer {
+  readonly origin: string;
+  readonly credential: string;
+  close(): Promise<void>;
 }
 
 function withoutToken(address: string): string {
@@ -109,6 +115,22 @@ class WebDriver extends PageDriver {
     this.overLan = overLan;
     this.typedToken = typedToken;
     this.withoutProject = withoutProject;
+  }
+
+  async forDesktop(): Promise<DesktopServer> {
+    return {
+      origin: `http://127.0.0.1:${this.port}`,
+      credential: await tokenOf(this.server),
+      close: async () => {
+        try {
+          await this.close();
+          const violations = await this.networkViolations();
+          if (violations.length) throw new Error(violations.join('\n'));
+        } finally {
+          await this.kill();
+        }
+      },
+    };
   }
 
   async stopServer(): Promise<void> {
@@ -404,13 +426,13 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs }: SurfaceLaunch, diagnostics: Diagnostics): Promise<SurfaceDriver<'web'>> {
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
   const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
   if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
   const ownPorts = workerWebPorts(test.info().parallelIndex);
   const wanted = reopen === undefined ? undefined : launchPort(reopen, ownPorts);
   const overLan = variant === 'insecure-origin';
-  const server = await startServerProcess(home, kimiAccount, wanted ?? String(ownPorts.low), workspaceTrust, overLan);
+  const server = await startServerProcess(home, kimiAccount, wanted ?? String(ownPorts.low), workspaceTrust, overLan, desktop);
   let context: BrowserContext | undefined;
   let driver: WebDriver | undefined;
   try {
