@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createInstanceRegistry,
@@ -55,10 +55,6 @@ function writeInstance(serverId: string, fields: Partial<DiskInstance> & { pid: 
 
 function readInstance(serverId: string): DiskInstance {
   return JSON.parse(readFileSync(join(instancesDir, `${serverId}.json`), 'utf8')) as DiskInstance;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 }
 
 const baseInfo = {
@@ -214,16 +210,20 @@ describe('createInstanceRegistry — heartbeat', () => {
       now: () => ++tick,
     });
     const reg = await registry.register(baseInfo);
-    const first = readInstance(reg.serverId).heartbeat_at;
-
-    await sleep(90);
-    const later = readInstance(reg.serverId).heartbeat_at;
-    expect(later).toBeGreaterThan(first);
-
-    await reg.release();
-    expect(existsSync(join(instancesDir, `${reg.serverId}.json`))).toBe(false);
-    await sleep(30);
-    expect(existsSync(join(instancesDir, `${reg.serverId}.json`))).toBe(false);
+    const filePath = join(instancesDir, `${reg.serverId}.json`);
+    try {
+      const first = readInstance(reg.serverId).heartbeat_at;
+      await vi.waitFor(() => {
+        expect(readInstance(reg.serverId).heartbeat_at).toBeGreaterThan(first);
+      });
+    } finally {
+      await reg.release();
+    }
+    const releasedTick = tick;
+    expect(existsSync(filePath)).toBe(false);
+    await registry.listLive();
+    expect(tick).toBe(releasedTick);
+    expect(existsSync(filePath)).toBe(false);
   });
 });
 
