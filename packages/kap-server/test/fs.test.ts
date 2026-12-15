@@ -10,7 +10,7 @@ import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-loca
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import type { EnvironmentCapability } from '@moonshot-ai/agent-core-v2/environment/environment';
-import { createGitRepository, createGitWorktree, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, gitOutput, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { sendMappedError } from '../src/routes/fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -796,7 +796,7 @@ describe('server-v2 /api/v1 fs routes', () => {
     git(work!, 'checkout', '-q', '-b', 'feature');
     await writeFile(join(work!, 'a.txt'), 'one\nTWO\nthree\n');
     git(work!, 'add', 'a.txt');
-    git(work!, 'commit', '-m', 'feat: second');
+    gitOutput(work!, 'commit', '-m', 'feat: second');
     const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: work! }).toString().trim();
 
     await writeFile(join(work!, 'a.txt'), 'one\nTWO\nthree\nstaged\n');
