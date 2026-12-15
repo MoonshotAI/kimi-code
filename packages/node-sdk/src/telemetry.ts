@@ -8,6 +8,7 @@ export interface TelemetryContextPatch {
 
 export interface TelemetryIdentity {
   readonly businessId?: string;
+  readonly userId?: string;
 }
 
 export interface TelemetryClient {

@@ -120,9 +120,10 @@ export class CloudAppender implements ITelemetryAppender {
   setIdentity(identity: TelemetryIdentity | null): void {
     this.identity = identity;
     this.identityResolved = identity === null || identity.businessId !== undefined;
-    if (!this.identityResolved) return;
     this.buffer.forEach((event) => {
-      if (this.pendingIdentity.delete(event)) this.applyIdentity(event, true);
+      if (!this.pendingIdentity.has(event)) return;
+      applyIdentity(event, identity);
+      if (this.identityResolved) this.pendingIdentity.delete(event);
     });
   }
 
@@ -131,14 +132,6 @@ export class CloudAppender implements ITelemetryAppender {
     try {
       this.setIdentity(await this.getIdentity());
     } catch {}
-  }
-
-  private applyIdentity(event: EnrichedCloudEvent, resolved: boolean): void {
-    if (!resolved) {
-      this.pendingIdentity.add(event);
-      return;
-    }
-    setPrimitive(event.context, 'business_id', this.identity?.businessId);
   }
 
   track(record: TelemetryAppenderRecord): void {
@@ -154,7 +147,8 @@ export class CloudAppender implements ITelemetryAppender {
       properties: cleanTelemetryProperties(sanitizeProperties(record.properties)),
       context: this.envelopeContext(record.context),
     };
-    this.applyIdentity(enriched, this.identityResolved);
+    applyIdentity(enriched, this.identity);
+    if (!this.identityResolved) this.pendingIdentity.add(enriched);
     this.buffer.push(enriched);
     if (this.buffer.length >= this.flushThreshold) {
       void this.flush().catch(() => {});
@@ -248,6 +242,14 @@ function buildContext(options: CloudAppenderOptions): CloudContext {
   setPrimitive(context, 'model', options.model);
   setPrimitive(context, 'build_sha', options.buildSha);
   return context;
+}
+
+function applyIdentity(event: EnrichedCloudEvent, identity: TelemetryIdentity | null): void {
+  if (identity === null) return;
+  event.user_id ??= identity.userId;
+  if (event.user_id === identity.userId) {
+    setPrimitive(event.context, 'business_id', identity.businessId);
+  }
 }
 
 function setPrimitive(target: CloudContext, key: string, value: CloudPrimitive): void {
