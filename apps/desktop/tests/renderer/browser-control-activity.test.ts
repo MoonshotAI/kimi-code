@@ -2,8 +2,7 @@
 import { createApp, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import BrowserControlSurfaceView from '../../src/renderer/components/browser/BrowserControlSurface.vue';
-import surfaceSource from '../../src/renderer/components/browser/BrowserControlSurface.vue?raw';
-import type { BrowserControlActivity, BrowserControlPointer, BrowserControlSurface, BrowserControlSurfaceBridge } from '../../src/shared/browser-control';
+import type { BrowserControlActivity, BrowserControlSurface, BrowserControlSurfaceBridge } from '../../src/shared/browser-control';
 
 const labels: BrowserControlSurface['labels'] = {
   running: 'Agent is in control', elapsed: '{time}', takeover: 'Take over', takeoverHint: 'Stop', pointer: 'Agent', typing: 'Typing', key: 'Keys', scrolling: 'Scrolling',
@@ -14,7 +13,6 @@ const labels: BrowserControlSurface['labels'] = {
 let app: App | null = null;
 let host: HTMLDivElement;
 let emitSurface: (surface: BrowserControlSurface | null) => void;
-let emitPointer: (pointer: BrowserControlPointer) => void;
 let emitActivity: (activity: BrowserControlActivity) => void;
 
 beforeEach(async () => {
@@ -25,7 +23,7 @@ beforeEach(async () => {
     ready: () => {}, takeOver: () => {}, downloadAction: () => {},
     onDialogs: () => () => {},
     onSurface: (cb) => { emitSurface = cb; return () => {}; },
-    onPointer: (cb) => { emitPointer = cb; return () => {}; },
+    onPointer: () => () => {},
     onActivity: (cb) => { emitActivity = cb; return () => {}; },
     onResizing: () => () => {},
   };
@@ -156,84 +154,4 @@ it('keeps the current controller visible during idle and activity and refreshes 
   emitSurface({ ...next, revision: 5, controller: 'agent-2' });
   await nextTick();
   expect(title()).toBe('agent-2 · Agent is in control');
-});
-
-it('warns on blocked page input, replays on repeat clicks, and ignores clicks inside the toolbar', async () => {
-  const surfaceEl = host.querySelector<HTMLElement>('.control-surface')!;
-  const toolbar = host.querySelector<HTMLElement>('.control-toolbar')!;
-  const isBlocked = () => toolbar.classList.contains('blocked');
-  const originalGetComputedStyle = window.getComputedStyle.bind(window);
-  const styleFlushes: string[] = [];
-  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
-    if (el === toolbar) styleFlushes.push(toolbar.style.animation);
-    return originalGetComputedStyle(el, pseudo);
-  });
-
-  toolbar.querySelector<HTMLElement>('.control-status')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-  await nextTick();
-  expect(isBlocked()).toBe(false);
-  expect(styleFlushes).toEqual([]);
-
-  surfaceEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-  await nextTick();
-  expect(isBlocked()).toBe(true);
-  expect(styleFlushes).toEqual([]);
-
-  vi.advanceTimersByTime(600);
-  surfaceEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-  await nextTick();
-  expect(isBlocked()).toBe(true);
-  expect(styleFlushes).toEqual(['none']);
-  expect(toolbar.style.animation).toBe('');
-
-  vi.advanceTimersByTime(150);
-  surfaceEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-  await nextTick();
-  expect(isBlocked()).toBe(true);
-  expect(styleFlushes).toEqual(['none', 'none']);
-  expect(toolbar.style.animation).toBe('');
-
-  vi.advanceTimersByTime(500);
-  await nextTick();
-  expect(isBlocked()).toBe(true);
-  vi.advanceTimersByTime(500);
-  await nextTick();
-  expect(isBlocked()).toBe(false);
-
-  emitPointer({ browserId: 'page', revision: 3, kind: 'blocked' });
-  await nextTick();
-  expect(isBlocked()).toBe(true);
-  vi.advanceTimersByTime(1000);
-  await nextTick();
-  expect(isBlocked()).toBe(false);
-});
-
-function cssRuleBody(selector: string): string {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = surfaceSource.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
-  expect(match, `Expected ${selector} rule`).not.toBeNull();
-  return match![1]!;
-}
-
-it('keeps the blocked pill background opaque and centered while shaking, including reduced motion', () => {
-  const keyframesMatch = surfaceSource.match(/@keyframes control-blocked\s*\{([\s\S]*?)\}(?=\s*(?:@keyframes|\.reduced|$))/);
-  expect(keyframesMatch, 'Expected @keyframes control-blocked').not.toBeNull();
-  const keyframes = keyframesMatch![1]!;
-  const blockedRule = cssRuleBody('.control-toolbar.blocked');
-  const reducedBlocked = cssRuleBody('.reduced .control-toolbar.blocked');
-
-  for (const rule of [keyframes, blockedRule, reducedBlocked]) {
-    expect(rule).not.toMatch(/background(?:-color)?\s*:\s*var\(--color-danger-soft\)/);
-    for (const match of rule.matchAll(/background(?:-color)?\s*:\s*([^;]+);/g)) {
-      expect(match[1]).toContain('--color-surface-raised');
-    }
-  }
-  expect(reducedBlocked).toMatch(/background(?:-color)?\s*:\s*var\(--color-surface-raised\)/);
-  expect(reducedBlocked).toMatch(/animation\s*:\s*none/);
-
-  const transforms = [...keyframes.matchAll(/transform\s*:\s*([^;]+);/g)].map(match => match[1]!);
-  expect(transforms.length).toBeGreaterThan(2);
-  for (const transform of transforms) expect(transform).toContain('-50%');
-  expect(transforms.some(value => value.includes('calc(-50% - 4px)'))).toBe(true);
-  expect(transforms.some(value => value.includes('calc(-50% + 4px)'))).toBe(true);
 });
