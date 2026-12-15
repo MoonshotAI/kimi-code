@@ -249,7 +249,7 @@ rule = "常规检索与总结优先使用轻量模型，复杂任务使用高阶
 
 在桌面端或 Web 设置页的「智能体与会话 → 子智能体」下，「候选模型」多选框支持同时勾选「跟随当前会话」（对应 `follow_main`）和多个具体模型。每个供应商分组下还有「全部模型」选项：勾选后该供应商当前及后续刷新的模型都会加入候选（列表行标注「全部模型」标签），组内模型自动勾选；仍可单独编辑描述和 Thinking 档位（写入 `models` 覆盖），取消「全部模型」时移除该供应商下的全部已选模型。在下拉框或下方列表中移除整组选中的某个模型时，该供应商不再整组选中（复选框转为半选态），其余模型改为单独选中并保留已有的描述和档位，此后该供应商新增的模型不再自动加入。已选模型逐行展示，可为每个具体模型选择实际生效的 Thinking 档位（不支持 Thinking 的模型标注「不支持思考」；仅单一固定档位的模型直接显示档位文本；未单独设置时显示模型自己的默认档位）。移除模型或整组供应商立即生效，其描述随之移除；移除最后一个具体模型后回到仅跟随当前会话，已有的规则会保留。描述和规则的修改在编辑框失去焦点或关闭设置时自动保存，按 Esc 或点「取消」放弃。平级的「模型选择规则」卡片始终显示且可编辑，可添加、点击文本或按钮修改、清空规则；规则在实际候选模型不少于 2 个（含「跟随当前会话 + 1 个具体模型」）时生效。配置了 SSH 主机时，该区块会注明这些设置仅对本机项目生效。所有修改实时生效，当前会话下一次派生即按新配置执行，无需重启会话。
 
-配置模型池后，subagent 只会运行在候选模型上：当实际候选只有 1 个时，新的 subagent 自动绑定到该模型，系统提醒只把这个模型及其描述、档位告知 main agent，不要求传 `model`；当实际候选有 2 个及以上时，可选模型列表通过系统提醒注入上下文，main agent 每次派生新的 subagent 都必须通过 `Agent`、`AgentSwarm`（带 `items` 时）和 Tower 的 `tower.spawn`（在 `TowerExec` 内，用于 worker）的 `model` 参数指定其中一个（Tower 的 reviewer 可以省略 `model`，此时继承 Tower 当前模型）。系统提醒中 `follow_main` 列为 `inherit` 一条，条目档位标注 `[effort: ...]`，`rule` 附在 `Selection rule:` 之后，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。列表只取决于配置，切换主模型不会重新注入。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
+配置模型池后，subagent 只会运行在候选模型上：当实际候选只有 1 个时，新的 subagent 自动绑定到该模型，系统提醒只把这个模型及其描述、档位告知 main agent，不要求传 `model`；当实际候选有 2 个及以上时，可选模型列表通过系统提醒注入上下文，main agent 每次派生新的 subagent 都必须通过 `Agent`、`AgentSwarm`（带 `items` 时）和 Tower 的 `tower.spawn`（在 `TowerExec` 内，用于 worker）的 `model` 参数指定其中一个（Tower 的 reviewer 可以省略 `model`，此时继承 Tower 当前模型）。系统提醒中 `follow_main` 列为 `inherit` 一条（注明当前主模型），条目档位标注 `[effort: ...]`，`rule` 附在 `Selection rule:` 之后，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
 
 ```toml
 [secondary_model]
@@ -272,7 +272,7 @@ rule = "检索、阅读、总结与简单修改优先使用轻量模型；复杂
 
 原来的节级 `default_effort` 字段同样已移除：请改为在 `[secondary_model.models]` 的条目上写 `effort`，例如 `"<alias>" = { effort = "high" }`，未写 `effort` 的条目使用所绑定模型自己的默认档位。仍设置了 `default_effort` 的配置会在加载时给出警告，该字段被忽略。
 
-原来的 `default_model` 字段（以及更早的 `model` 字段）也已移除。以前，单独写 `default_model` 会把所有 subagent 固定到该模型，与 `models` 并存时它是省略 `model` 参数时使用的默认模型。现在这两个字段都被忽略：只写了它们的配置，subagent 会改为继承调用方模型；与 `models` 并存时，候选只来自 `models` 和 `providers`，候选不少于 2 个时必须传 `model`。迁移时把该别名写到 `[secondary_model.models]` 下，例如 `"<alias>" = ""`，只有这 1 个条目时效果与原来的固定模型相同。仍设置了这两个字段的配置会在加载时给出警告，字段保留在文件中。
+原来的 `default_model` 字段（以及更早的 `model` 字段）也已移除。以前，单独写 `default_model` 会把所有 subagent 固定到该模型，与 `models` 并存时它是省略 `model` 参数时使用的默认模型。现在这两个字段都被忽略：只写了它们的配置，subagent 会改为继承调用方模型；与 `models` 并存时，候选只来自 `models` 和 `providers`，候选不少于 2 个时必须传 `model`。迁移时把该别名写到 `[secondary_model.models]` 下，例如 `"<alias>" = ""`，只有这 1 个条目时效果与原来的固定模型相同。仍设置了这两个字段的配置会在加载时给出警告，重新保存 `[secondary_model]` 时自动移除。
 
 ### 为池内条目配置不同 Thinking 档位
 

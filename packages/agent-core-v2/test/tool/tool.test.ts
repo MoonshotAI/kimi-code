@@ -1697,7 +1697,7 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()).toEqual([]);
   });
 
-  it('lists inherit for follow_main with providers, effort markers, and rule, re-announcing on catalog and config changes but not on main-model switches', async () => {
+  it('lists inherit with the current main model for follow_main, re-announcing on catalog, config, and main-model changes while staying silent without follow_main', async () => {
     ctx = await openTestAgent(
       { model: model() },
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
@@ -1722,7 +1722,7 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()).toEqual([
       notice(
         CHOICE_HEADER,
-        '- inherit: inherits your model and thinking effort',
+        '- inherit: inherits your current model (mock-model) and thinking effort',
         '- mock-model: deep reasoning',
         '- provider/fast [effort: low]: fast and cheap',
         '',
@@ -1740,7 +1740,10 @@ describe('subagent models reminder', () => {
 
     await ctx.get(IAgentLoopService).setModel('provider/smart');
     await runTurn('turn 3');
-    expect(subagentModelReminders()).toHaveLength(2);
+    expect(subagentModelReminders()).toHaveLength(3);
+    expect(subagentModelReminders()[2]).toContain(
+      '- inherit: inherits your current model (provider/smart) and thinking effort\n',
+    );
 
     await config.replace(SECONDARY_MODEL_SECTION, {
       followMain: true,
@@ -1750,8 +1753,8 @@ describe('subagent models reminder', () => {
       },
     });
     await runTurn('turn 4');
-    expect(subagentModelReminders()[2]).toContain(
-      '- inherit: inherits your model and thinking effort\n- provider/fast: fast and cheap\n- provider/smart [effort: high]: deep',
+    expect(subagentModelReminders()[3]).toContain(
+      '- inherit: inherits your current model (provider/smart) and thinking effort\n- provider/fast: fast and cheap\n- provider/smart [effort: high]: deep',
     );
 
     await config.replace(SECONDARY_MODEL_SECTION, {
@@ -1762,19 +1765,23 @@ describe('subagent models reminder', () => {
       },
     });
     await runTurn('turn 5');
-    expect(subagentModelReminders()[3]).toContain(
-      '- inherit: inherits your model and thinking effort\n- provider/fast: fast and cheap\n- provider/smart [effort: off]: deep',
+    expect(subagentModelReminders()[4]).toContain(
+      '- inherit: inherits your current model (provider/smart) and thinking effort\n- provider/fast: fast and cheap\n- provider/smart [effort: off]: deep',
     );
 
     await ctx.get(IAgentLoopService).setModel('mock-model');
     await runTurn('turn 6');
-    expect(subagentModelReminders()).toHaveLength(4);
+    expect(subagentModelReminders()).toHaveLength(6);
+    expect(subagentModelReminders()[5]).toContain(
+      '- inherit: inherits your current model (mock-model) and thinking effort\n',
+    );
 
     await config.replace(SECONDARY_MODEL_SECTION, { models: { 'provider/fast': '' } });
     await runTurn('turn 7');
+    await ctx.get(IAgentLoopService).setModel('provider/smart');
     await runTurn('turn 8');
-    expect(subagentModelReminders()).toHaveLength(5);
-    expect(subagentModelReminders()[4]).toBe(notice(PINNED_HEADER, '- provider/fast'));
+    expect(subagentModelReminders()).toHaveLength(7);
+    expect(subagentModelReminders()[6]).toBe(notice(PINNED_HEADER, '- provider/fast'));
   });
 
   it('announces spawn failure when a multi-candidate pool is replaced by providers with no models', async () => {

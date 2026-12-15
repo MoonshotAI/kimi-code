@@ -719,6 +719,21 @@ export class ConfigService extends Disposable implements IConfigService {
     this.effective = next;
   }
 
+  private collectRawDiagnostics(rawSnake: ResolvedConfig): void {
+    for (const diagnostic of collectKeyDeprecations(rawSnake, this.registry.listSections())) {
+      this.pushDiagnostic(diagnostic);
+    }
+    for (const section of this.registry.listSections()) {
+      if (section.collectDiagnostics === undefined) continue;
+      const rawSection = rawSnake[camelToSnake(section.domain)];
+      for (const diagnostic of section.collectDiagnostics(rawSection, (name) =>
+        this.bootstrap.getEnv(name),
+      )) {
+        this.pushDiagnostic(diagnostic);
+      }
+    }
+  }
+
   private async load(source: ConfigChangeSource): Promise<void> {
     this.diagnosticsList.length = 0;
     let fileData: ResolvedConfig = {};
@@ -740,18 +755,7 @@ export class ConfigService extends Disposable implements IConfigService {
       }
     }
     const nextRawSnake = cloneRecord(fileData);
-    for (const diagnostic of collectKeyDeprecations(nextRawSnake, this.registry.listSections())) {
-      this.pushDiagnostic(diagnostic);
-    }
-    for (const section of this.registry.listSections()) {
-      if (section.collectDiagnostics === undefined) continue;
-      const rawSection = nextRawSnake[camelToSnake(section.domain)];
-      for (const diagnostic of section.collectDiagnostics(rawSection, (name) =>
-        this.bootstrap.getEnv(name),
-      )) {
-        this.pushDiagnostic(diagnostic);
-      }
-    }
+    this.collectRawDiagnostics(nextRawSnake);
     if (source !== 'load' && JSON.stringify(nextRawSnake) === JSON.stringify(this.rawSnake)) {
       const scratch = this.buildValidated(this.raw, this.validated);
       this.applySectionEnvBindings(scratch, true);
@@ -1083,5 +1087,7 @@ export class ConfigService extends Disposable implements IConfigService {
     }
     this.rawSnake = stagedRawSnake;
     this.raw = stagedRaw;
+    this.diagnosticsList.length = 0;
+    this.collectRawDiagnostics(stagedRawSnake);
   }
 }

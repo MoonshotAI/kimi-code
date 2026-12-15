@@ -354,21 +354,21 @@ base_url = "https://api.example.test/v1"
     ).toBe(true);
   });
 
-  it('adds table-valued and plain secondary model entries after the existing lines', async () => {
+  it('adds table-valued and plain secondary model entries after the existing lines and drops removed pin keys', async () => {
     const dir = await makeTempDir();
     const filePath = join(dir, 'config.toml');
     const seed =
-      '# mine\n[secondary_model]\ndefault_model = "acme/a"\n\n[secondary_model.models]\n"acme/a" = "first" # keep\n';
+      '# mine\n[secondary_model]\ndefault_model = "acme/a"\nrule = "Cost first."\n\n[secondary_model.models]\n"acme/a" = "first" # keep\n';
     await writeFile(filePath, seed, 'utf-8');
     const config = parseConfigString(seed);
     const models = { 'acme/a': 'first', 'acme/b': { effort: 'low' }, 'acme/c': 'third' };
-    config.secondaryModel = { models };
+    config.secondaryModel = { rule: 'Cost first.', models };
 
     await writeConfigFile(filePath, config);
 
     const written = await readFile(filePath, 'utf-8');
     expect(written).toBe(
-      `${seed}"acme/c" = "third"\n[secondary_model.models."acme/b"]\neffort = "low"\n`,
+      '# mine\n[secondary_model]\nrule = "Cost first."\n\n[secondary_model.models]\n"acme/a" = "first" # keep\n"acme/c" = "third"\n[secondary_model.models."acme/b"]\neffort = "low"\n',
     );
     expect(parseConfigString(written).secondaryModel?.models).toEqual(models);
   });

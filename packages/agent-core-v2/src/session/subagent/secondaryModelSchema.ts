@@ -93,12 +93,37 @@ const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
   'models',
 ] as const;
 
-export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown {
+const REMOVED_SECONDARY_MODEL_TOML_KEYS = [
+  'default_model',
+  'model',
+  'default_effort',
+  'force',
+] as const;
+
+function hasConfiguredSecondaryModelKeys(section: SecondaryModelConfig): boolean {
+  return (
+    section.followMain === true ||
+    (section.providers !== undefined && section.providers.length > 0) ||
+    (section.rule !== undefined && section.rule.trim().length > 0) ||
+    (section.models !== undefined && Object.keys(section.models).length > 0)
+  );
+}
+
+export function secondaryModelToToml(
+  value: unknown,
+  rawSnake: unknown,
+  options?: { readonly dropRemovedKeys?: boolean },
+): unknown {
   if (!isPlainObject(value)) return value;
   const section = value as SecondaryModelConfig;
   const out = cloneRecord(rawSnake);
   for (const key of KNOWN_SECONDARY_MODEL_TOML_KEYS) {
     delete out[key];
+  }
+  if (options?.dropRemovedKeys === true || hasConfiguredSecondaryModelKeys(section)) {
+    for (const key of REMOVED_SECONDARY_MODEL_TOML_KEYS) {
+      delete out[key];
+    }
   }
   if (section.followMain === true) out['follow_main'] = true;
   if (section.providers !== undefined && section.providers.length > 0) {
@@ -110,7 +135,7 @@ export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown
     for (const [alias, entry] of Object.entries(section.models)) {
       models[alias] = serializeSecondaryModelEntry(entry);
     }
-    out['models'] = models;
+    if (Object.keys(models).length > 0) out['models'] = models;
   }
   return out;
 }

@@ -2501,7 +2501,7 @@ describe('subagent config section', () => {
   });
 
   it.each(['default_model', 'model'])(
-    'ignores the removed %s key with a warning, keeps it on disk, and no longer selects the subagent model',
+    'ignores the removed %s key with a warning, drops it when saving [secondary_model], and no longer selects the subagent model',
     async (key) => {
       const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
       const lone = await createConfig({}, `[secondary_model]\n${key} = "provider/fast"\n`);
@@ -2537,7 +2537,8 @@ describe('subagent config section', () => {
 
       await table.config.set(SECONDARY_MODEL_SECTION, { rule: 'Cost first.' });
       const onDisk = new TextDecoder().decode(await table.storage.read('', 'config.toml'));
-      expect(onDisk).toContain(`${key} = "provider/slow"`);
+      expect(onDisk).not.toContain(`${key} =`);
+      expect(table.config.diagnostics()).toEqual([]);
       table.disposables.dispose();
     },
   );
@@ -2564,7 +2565,7 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('ignores the removed default_effort key with a warning and keeps it on disk', async () => {
+  it('ignores the removed default_effort key with a warning and drops it when saving [secondary_model]', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, storage, disposables } = await createConfig(
       {},
@@ -2587,7 +2588,8 @@ describe('subagent config section', () => {
 
     await config.set(SECONDARY_MODEL_SECTION, { rule: 'Cost first.' });
     const onDisk = new TextDecoder().decode(await storage.read('', 'config.toml'));
-    expect(onDisk).toContain('default_effort = "max"');
+    expect(onDisk).not.toContain('default_effort');
+    expect(config.diagnostics()).toEqual([]);
 
     disposables.dispose();
   });
@@ -2612,6 +2614,10 @@ describe('subagent config section', () => {
       thinking: 'on',
       modelSource: 'secondary_pool',
     });
+    await lone.config.set(SECONDARY_MODEL_SECTION, { rule: 'Cost first.' });
+    const loneOnDisk = new TextDecoder().decode(await lone.storage.read('', 'config.toml'));
+    expect(loneOnDisk).not.toContain('force');
+    expect(lone.config.diagnostics()).toEqual([]);
     lone.disposables.dispose();
 
     const table = await createConfig(

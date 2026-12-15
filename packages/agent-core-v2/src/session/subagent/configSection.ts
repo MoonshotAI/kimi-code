@@ -126,7 +126,7 @@ function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic
 registerConfigSection(SECONDARY_MODEL_SECTION, SecondaryModelConfigSchema, {
   merge: mergeSecondaryModelPatch,
   collectDiagnostics: collectRemovedSecondaryModelKeys,
-  toToml: secondaryModelToToml,
+  toToml: (value, rawSnake) => secondaryModelToToml(value, rawSnake, { dropRemovedKeys: true }),
 });
 
 export function resolveSubagentTimeoutMs(config: IConfigService): number {

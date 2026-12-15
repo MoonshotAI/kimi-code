@@ -47,9 +47,13 @@ export class AgentSubagentModelsReminderService
   }: ContextInjectionContext<SubagentModelsDisclosure>):
     | ContextInjectionResult<SubagentModelsDisclosure>
     | undefined {
-    if (this.profile.data().profileName === undefined) return undefined;
+    const loopData = this.profile.data();
+    if (loopData.profileName === undefined) return undefined;
     if (!this.hasActiveSubagentTool()) return undefined;
-    const current = currentDisclosure(resolveSubagentModelPool(this.config, this.modelCatalog));
+    const current = currentDisclosure(
+      resolveSubagentModelPool(this.config, this.modelCatalog),
+      loopData.modelAlias,
+    );
     if (sameDisclosure(lastDisclosure ?? INHERITING, current)) return undefined;
     return { content: renderSubagentModelsReminder(current), disclosure: current };
   }
@@ -64,19 +68,29 @@ export class AgentSubagentModelsReminderService
 }
 
 const INHERITING: SubagentModelsDisclosure = { models: {} };
-const INHERITED_CALLER_ENTRY: NormalizedSubagentModelEntry = {
-  description: 'inherits your model and thinking effort',
-};
 
-function currentDisclosure(pool: SubagentModelPool | undefined): SubagentModelsDisclosure {
+function inheritedCallerEntry(callerModelAlias: string | undefined): NormalizedSubagentModelEntry {
+  return {
+    description:
+      callerModelAlias !== undefined && callerModelAlias.length > 0
+        ? `inherits your current model (${callerModelAlias}) and thinking effort`
+        : 'inherits your model and thinking effort',
+  };
+}
+
+function currentDisclosure(
+  pool: SubagentModelPool | undefined,
+  callerModelAlias: string | undefined,
+): SubagentModelsDisclosure {
   if (pool === undefined) return INHERITING;
   if (Object.keys(pool.models).length === 0) {
     return pool.followMain === true ? INHERITING : { unavailable: true, models: {} };
   }
   const candidates = subagentModelCandidates(pool);
+  const inheritedEntry = inheritedCallerEntry(callerModelAlias);
   const models: Record<string, NormalizedSubagentModelEntry> = {};
   for (const alias of candidates) {
-    models[alias] = alias === INHERIT_SUBAGENT_MODEL ? INHERITED_CALLER_ENTRY : pool.models[alias]!;
+    models[alias] = alias === INHERIT_SUBAGENT_MODEL ? inheritedEntry : pool.models[alias]!;
   }
   return {
     ...(candidates.length > 1 && pool.rule !== undefined ? { rule: pool.rule } : {}),
