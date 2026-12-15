@@ -759,6 +759,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const block = this.composer().locator('.pasted-text-pill');
     if (!(await block.isVisible())) throw new Error(`${verb} needs an expandable pasted text block.`);
     await this.press(verb, 'the pasted text block', block);
+    await this.press(verb, 'View text', this.page.getByRole('button', { name: 'View text', exact: true }));
     const dialog = this.page.getByRole('dialog', { name: 'Pasted text', exact: true });
     const input = dialog.getByRole('textbox');
     if ((await input.inputValue({ timeout: TIMEOUTS.wait })) !== original) throw new Error(`${verb} opened different text from the clipboard.`);
