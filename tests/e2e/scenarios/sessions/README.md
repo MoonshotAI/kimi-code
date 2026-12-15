@@ -10,6 +10,8 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `cancelling-an-imported-session-send-restores-the-draft` | 取消向占用中的导入会话发送，草稿只回到原会话。切走再切回，释放后手动提交只发一次 | #6424 | 契约。造景：对照另一会话的空输入框和模型历史 |
+| `desktop-imports-a-busy-cli-session-and-retries-once` | 从侧栏导入 CLI 会话，CLI 再次占用期间不能发送。退出后重试一次，模型收到终端新回答和唯一草稿 | #6424 | 契约。造景：CLI 先离开会话才能导入。导入后重新占用，独立会话不能串入 |
 | `each-session-keeps-its-summary-and-later-replies` | 两个会话各自压缩、补充要求。重启后分别追问，模型只带本会话的摘要和后续问答 | 延伸 #5423 的手动压缩与重开 | 契约。摘要和原回答使用不同文字，核对压缩输入、界面和追问的上下文 |
 | `fork-keeps-its-own-file-results-after-restart` | 分叉前后读取不同文件，重启后分别回到原会话和分叉追问 | 延伸 #5623 的分叉隔离 | 契约。读文件的卡片、结果和调用标识要与所属分支一致，共同历史只保留一次 |
 | `two-tabs-take-turns-queueing-messages` | Web 两个标签页先后在对方的回复期间排队，两端记录一致，模型每次只收一条新消息 | 延伸 #6201 的双端同步 | 契约。看到流式回复再排下一条，不规定两个标签同时排队时的先后。两端重连和重试另见 `tests/scenarios/session-isolation.test.ts` 和 `tests/scenarios/two-clients.test.ts` |

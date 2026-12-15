@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
+import { usingClipboard } from './clipboard';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -701,6 +702,103 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if (await this.userMenu(account.nickname).isVisible()) return 'signed-in';
       return undefined;
     });
+  }
+
+  async quoteReply(word: string, text: string): Promise<void> {
+    const verb = 'quoteReply()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    const target = this.replies().getByText(word, { exact: true });
+    if ((await target.count()) !== 1) throw new Error(`${verb} needs one matching reply paragraph.`);
+    await target.dblclick({ position: { x: 5, y: 8 }, timeout: TIMEOUTS.wait });
+    await this.press(verb, ADD_TO_CHAT, this.page.getByRole('menuitem', { name: ADD_TO_CHAT, exact: true }));
+    await this.expectComposer(word);
+    const before = await this.conversationSize();
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(text);
+    await this.enter(`${word} ${text}`, before);
+    this.steered = [];
+  }
+
+  async cancelBusySend(): Promise<void> {
+    const held = this.inUse;
+    if (!held) throw new Error('cancelBusySend() needs sendWhileInUse() first.');
+    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
+    await this.press('cancelBusySend()', CANCEL, ask.getByRole('button', { name: CANCEL, exact: true }));
+    await ask.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    await this.expectComposer(held.text);
+    this.inUse = undefined;
+  }
+
+  private async pasteFromInput(verb: string, value: string): Promise<void> {
+    await this.focusComposer(verb);
+    await this.page.keyboard.insertText(value);
+    await this.expectComposer(value);
+    await this.page.keyboard.press('ControlOrMeta+a');
+    await this.page.keyboard.press('ControlOrMeta+x');
+    await this.expectComposer('');
+    await this.page.keyboard.press('ControlOrMeta+v');
+  }
+
+  async editPastedText(original: string, edited: string): Promise<void> {
+    const verb = 'editPastedText()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    await usingClipboard(() => this.pasteFromInput(verb, original));
+    const block = this.composer().locator('.pasted-text-pill');
+    await this.wait('the pasted text', async () => (await this.composerText()) !== '' || undefined);
+    if (!(await block.isVisible())) throw new Error(`${verb} needs an expandable pasted text block.`);
+    await this.press(verb, 'the pasted text block', block);
+    const dialog = this.page.getByRole('dialog', { name: 'Pasted text', exact: true });
+    const input = dialog.getByRole('textbox');
+    if ((await input.inputValue({ timeout: TIMEOUTS.wait })) !== original) throw new Error(`${verb} opened different text from the clipboard.`);
+    await input.fill(edited);
+    await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    const label = await block.locator('.quote-pill-name').innerText({ timeout: TIMEOUTS.wait });
+    await this.focusComposer(verb);
+    await this.pressSend();
+    await this.wait('the edited pasted text in the conversation', async () =>
+      (await this.userRows().locator('.pasted-text-pill').filter({ hasText: label }).isVisible()) && (await this.composerText()) === '' || undefined);
+    this.steered = [];
+  }
+
+  async pasteSessionLink(title: string, text: string): Promise<void> {
+    const verb = 'pasteSessionLink()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    const target = await this.closedSession(verb, title);
+    await usingClipboard(async () => {
+      const menu = await this.sessionMenu(verb, target);
+      await this.press(verb, 'Copy session ID', menu.getByRole('menuitem', { name: 'Copy session ID', exact: true }));
+      await menu.getByRole('menuitem', { name: 'Copied', exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+      await menu.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+      await this.focusComposer(verb);
+      await this.page.keyboard.press('ControlOrMeta+v');
+      await this.expectComposer(target);
+      await this.page.keyboard.press('ControlOrMeta+a');
+      await this.page.keyboard.press('Backspace');
+      await this.expectComposer('');
+      await this.pasteFromInput(verb, `kimi-code://sessions/${target}`);
+    });
+    await this.composer().locator('.mention-session').getByText(title, { exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(` ${text}`);
+    await this.pressSend();
+    await this.wait('the session link and comment in the same sent message', async () =>
+      (await this.userRows().filter({ hasText: text }).locator('.mention-session').getByText(title, { exact: true }).isVisible()) || undefined);
+    this.steered = [];
+  }
+
+  async followSessionLink(title: string): Promise<void> {
+    const verb = 'followSessionLink()';
+    const target = await this.closedSession(verb, title);
+    const link = this.userRows().locator('.mention-session').filter({ hasText: title });
+    if ((await link.count()) !== 1) throw new Error(`${verb} needs one link to the requested session.`);
+    await this.press(verb, 'the session in the sent message', link);
+    await this.showOpenedSession(verb, title, target);
   }
 
   async send(text: string): Promise<void> {

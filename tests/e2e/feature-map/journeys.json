@@ -196,6 +196,9 @@
         {
           "dimension": "restart",
           "scenarios": [
+            "conversation/selected-reply-reaches-the-model-with-the-follow-up.spec.ts",
+            "conversation/edited-paste-replaces-the-original-text.spec.ts",
+            "startup/desktop-corrects-the-external-server-token-and-restarts.spec.ts",
             "conversation/continues-after-restart.spec.ts",
             "conversation/recalls-earlier-prompts-after-restart.spec.ts",
             "sessions/search-after-a-restart-opens-the-matching-session.spec.ts",
@@ -221,6 +224,8 @@
         {
           "dimension": "two-clients",
           "scenarios": [
+            "sessions/desktop-imports-a-busy-cli-session-and-retries-once.spec.ts",
+            "sessions/cancelling-an-imported-session-send-restores-the-draft.spec.ts",
             "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts"
           ]
         },

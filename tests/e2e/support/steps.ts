@@ -57,6 +57,11 @@ function toolCheck(expectation: ToolExpectation): string {
 }
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
+  quoteReply: (word, text) => `用户在回答里选中${quote(word)}，引用并追问${quote(text)}`,
+  cancelBusySend: () => `用户取消发送，检查被占用会话的输入框恢复原草稿`,
+  editPastedText: (original, edited) => `用户粘贴长文本，在弹窗里将${quote(original)}改为${quote(edited)}并发送`,
+  pasteSessionLink: (title, text) => `用户复制会话${quote(title)}的 ID，粘贴对应链接并发送${quote(text)}`,
+  followSessionLink: (title) => `用户从发出的消息跳转到引用的会话${quote(title)}`,
   send: (text) => `用户发送${quote(text)}`,
   expectWindowsConsoleRestored: () => '检查 Windows 控制台输入模式已恢复',
   pasteWindowsImage: (text) => `在 Windows 终端用 Alt+V 粘贴图片并发送${quote(text)}`,

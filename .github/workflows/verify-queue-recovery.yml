@@ -12,7 +12,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: queue-recovery-${{ github.event.pull_request.number }}
+  group: composer-and-clipboard-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -69,14 +69,14 @@ jobs:
         shell: bash
         env:
           TESTKIT_CLI_BUILD: dist
-          E2E_HOSTED_WINDOWS_CLIPBOARD: ${{ runner.os == 'Windows' && runner.environment == 'github-hosted' && '1' || '' }}
           E2E_COMMIT: ${{ github.event.pull_request.head.sha }}
           E2E_DESKTOP_SOFTWARE_RENDERING: ${{ runner.os == 'Linux' && '1' || '' }}
           E2E_EXPECT_WINDOWS_BASH: ${{ runner.os == 'Windows' && 'fallback' || '' }}
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
         run: |
-          command=(pnpm --filter @moonshot-ai/e2e exec playwright test --workers=1 --project=tui --project=desktop --project=web desktop-corrects desktop-imports import-cli-session send-while-in-use retry-send windows-console-input windows-pastes-an-image expect-windows-console paste-windows-image)
+          echo "Runner environment: $RUNNER_ENVIRONMENT"
+          command=(pnpm --filter @moonshot-ai/e2e exec playwright test --workers=1 --project=tui --project=desktop --project=web desktop-corrects desktop-imports cancelling-an-imported cancel-busy-send selected-reply quote-reply edited-paste edit-pasted-text pasted-session-link paste-session-link follow-session-link windows-console-input windows-pastes-an-image expect-windows-console paste-windows-image)
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" "${command[@]}"
           else

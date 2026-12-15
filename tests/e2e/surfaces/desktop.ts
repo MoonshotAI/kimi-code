@@ -50,7 +50,7 @@ class DesktopDriver extends PageDriver {
   constructor(app: ElectronApplication, home: TestHome, networkLog: string, { launch, lastPrompt, workspaceTrust, account, serverFolderTaken, external }: DesktopLaunch) {
     super(app.context(), home.root, 'desktop', launch, account);
     this.browserLog = browserLogOf(home.root);
-    this.desktopLog = join(home.dataDir, 'logs', 'kimi-code-desktop.log');
+    this.desktopLog = join(external ? join(home.root, 'desktop-home') : home.dataDir, 'logs', 'kimi-code-desktop.log');
     this.reopening = launch > 1;
     this.lastPrompt = lastPrompt;
     this.workspaceTrust = workspaceTrust;
@@ -155,7 +155,7 @@ class DesktopDriver extends PageDriver {
 
   private async enter(page: Page): Promise<void> {
     const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
-    if (expectedBash) {
+    if (expectedBash && !this.external) {
       const selection = await until('Desktop to log the selected Windows Bash', async () =>
         (await readFile(this.desktopLog, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
       const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
@@ -164,17 +164,7 @@ class DesktopDriver extends PageDriver {
     this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
-      if (this.external) {
-        const dialog = page.getByRole('dialog', { name: 'Server token required' });
-        await dialog.getByPlaceholder('Token').fill('incorrect-token', { timeout: TIMEOUTS.server });
-        await Promise.all([
-          page.waitForEvent('domcontentloaded', { timeout: TIMEOUTS.server }),
-          dialog.getByRole('button', { name: 'Connect' }).click(),
-        ]);
-        await dialog.getByPlaceholder('Token').fill(this.external.credential, { timeout: TIMEOUTS.server });
-        await dialog.getByRole('button', { name: 'Connect' }).click();
-        await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-      }
+      if (this.external) await this.enterServerToken(page, this.external.credential, this.external.corrected);
       if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
       if (await this.keepWelcomeForSignIn(page, () => this.finishStartup(page))) return;
       await this.skipWelcome(page);

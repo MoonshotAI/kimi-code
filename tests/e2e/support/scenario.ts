@@ -54,7 +54,7 @@ import { expect, test as base, type TestInfo } from '@playwright/test';
 import { startAcp } from '../surfaces/acp';
 import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf, userBinOf } from '../surfaces/environment';
-import { hostedClipboard } from '../surfaces/windows-console';
+import { hostedClipboard } from '../surfaces/clipboard';
 import { startTui } from '../surfaces/tui';
 import { startWeb, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
@@ -164,6 +164,7 @@ export interface ScenarioOptions {
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
+  readonly clipboard?: true;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
   readonly serverToken?: NonNullable<SurfaceLaunch['serverToken']>;
@@ -307,7 +308,7 @@ function stepOptions(params: Readonly<Record<string, unknown>>, location: Source
   return location === undefined ? { params } : { params, location };
 }
 
-type OtherClient = { readonly kind: 'tab'; readonly driver: SecondClientDriver } | { readonly kind: 'terminal'; readonly driver: SurfaceDriver<'tui'>; readonly conversation: Conversation };
+type OtherClient = { readonly kind: 'tab'; readonly driver: SecondClientDriver } | { readonly kind: 'terminal'; readonly driver: SurfaceDriver<'tui'>; conversation: Conversation };
 
 const OTHER_CLIENTS = {
   tab: { prefix: SECOND_CLIENT_PREFIX, action: 'secondClient', name: '另一个标签页', attachment: 'second-tab' },
@@ -575,6 +576,19 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
       throw new Error(`rateReply() needs one or more distinct reasons: the product does not submit details without a reason, got ${JSON.stringify(feedback.reasons)}`);
     }
     if (feedback.text !== undefined) promptCheck('rateReply')(feedback.text);
+  },
+  editPastedText: (original, edited) => {
+    promptCheck('send')(original);
+    promptCheck('send')(edited);
+  },
+  pasteSessionLink: (title, text) => {
+    promptCheck('openSession')(title);
+    promptCheck('send')(text);
+  },
+  followSessionLink: promptCheck('openSession'),
+  quoteReply: (word, text) => {
+    promptCheck('send')(word);
+    promptCheck('send')(text);
   },
   send: promptCheck('send'),
   importCliSession: promptCheck('importCliSession'),
@@ -997,6 +1011,7 @@ class ScenarioSession {
     const { home, model } = this;
     if (home === undefined) return;
     let clean = false;
+    let externalFailure: Error | undefined;
     try {
       const passed = testInfo.status === testInfo.expectedStatus;
       if (!passed) {
@@ -1032,10 +1047,16 @@ class ScenarioSession {
         }
         await this.attachRecordings(testInfo, clean);
       } finally {
+        try {
+          await this.externalServer?.close();
+        } catch (error) {
+          if (clean) externalFailure = error instanceof Error ? error : new Error(String(error));
+          clean = false;
+          this.diagnostics.error(error);
+        }
         await this.attachRecordData(testInfo);
       }
       if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
-      await this.externalServer?.close();
       await model?.close();
       await this.kimi?.close();
       for (const startup of this.mcpStartups) startup.open();
@@ -1044,6 +1065,7 @@ class ScenarioSession {
       if (clean) await home.remove();
       else testInfo.annotations.push({ type: 'test home', description: home.root });
     }
+    if (externalFailure) throw externalFailure;
   }
 
   private userActions(): Actions {
@@ -1136,7 +1158,18 @@ class ScenarioSession {
       conversation.title ??= prompt;
       conversation.lastPrompt = prompt;
     }
-    if (client?.kind === 'terminal') return;
+    if (client?.kind === 'terminal') {
+      if (verb === 'newSession') {
+        client.conversation = {};
+        this.conversations.push(client.conversation);
+      }
+      if (verb === 'openSession') {
+        const title = String(args[0]);
+        client.conversation = this.conversations.find(item => item.title === title) ?? { title };
+      }
+      return;
+    }
+    if (verb === 'quoteReply' || verb === 'pasteSessionLink' || verb === 'editPastedText') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
@@ -1150,8 +1183,8 @@ class ScenarioSession {
       this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }
-    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'searchSession') {
-      const title = String(args[verb === 'openSession' ? 0 : 1]);
+    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'followSessionLink' || verb === 'searchSession') {
+      const title = String(args[verb === 'searchSession' ? 1 : 0]);
       this.conversation = this.conversations.find((conversation) => conversation.title === title) ?? { title };
     }
   }
@@ -1161,7 +1194,12 @@ class ScenarioSession {
       if (this.surface === 'desktop' && launch.serverToken) {
         if (!this.externalServer) {
           const web = await startWeb({ home: launch.home, model: launch.model, workspaceTrust: undefined }, this.diagnostics, true);
-          this.externalServer = await web.forDesktop();
+          try {
+            this.externalServer = await web.forDesktop(launch.serverToken === 'corrected');
+          } catch (error) {
+            await web.kill();
+            throw error;
+          }
         }
         return await startDesktop(launch, this.externalServer);
       }
@@ -1729,7 +1767,7 @@ function notApplicableReason(options: ScenarioOptions, surface: Surface): string
 }
 
 function platformExclusion(options: ScenarioOptions): string | undefined {
-  if (options.windowsClipboard && process.platform === 'win32' && !hostedClipboard()) return 'The native clipboard test runs only on disposable GitHub-hosted Windows runners.';
+  if ((options.clipboard || (options.windowsClipboard && process.platform === 'win32')) && !hostedClipboard()) return 'Clipboard tests run only on disposable GitHub-hosted runners.';
   const reasons: Readonly<Partial<Record<string, string>>> = options.exceptPlatforms ?? {};
   return reasons[process.platform];
 }

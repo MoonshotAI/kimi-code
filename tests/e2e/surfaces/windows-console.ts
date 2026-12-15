@@ -3,12 +3,10 @@ import { join } from 'node:path';
 
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
 
+import { hostedClipboard } from './clipboard';
+
 function literal(text: string): string {
   return `'${text.replaceAll("'", "''")}'`;
-}
-
-export function hostedClipboard(): boolean {
-  return process.platform === 'win32' && process.env['GITHUB_ACTIONS'] === 'true' && process.env['E2E_HOSTED_WINDOWS_CLIPBOARD'] === '1';
 }
 
 export async function windowsLauncher(home: TestHome, args: readonly string[], marker: string, image: string | undefined): Promise<string> {

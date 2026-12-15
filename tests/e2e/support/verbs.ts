@@ -183,6 +183,11 @@ const WINDOWS_CONSOLE = {
 export const VERBS = {
   pasteWindowsImage: { ...WINDOWS_CONSOLE, checksInterface: false },
   expectWindowsConsoleRestored: { ...WINDOWS_CONSOLE, checksInterface: true },
+  quoteReply: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
+  cancelBusySend: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: true },
+  editPastedText: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
+  pasteSessionLink: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
+  followSessionLink: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
   send: { on: SURFACES, checksInterface: false },
   pasteImage: {
     on: ['tui'],
@@ -607,6 +612,11 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
 };
 
 interface VerbSignatures {
+  quoteReply(word: string, text: string): Promise<void>;
+  cancelBusySend(): Promise<void>;
+  editPastedText(original: string, edited: string): Promise<void>;
+  pasteSessionLink(title: string, text: string): Promise<void>;
+  followSessionLink(title: string): Promise<void>;
   send(text: string): Promise<void>;
   expectWindowsConsoleRestored(): Promise<void>;
   pasteWindowsImage(text: string): Promise<void>;

@@ -9,7 +9,7 @@ import { recordMode } from '../support/replay';
 import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SecondClientDriver, type SignInEnding, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
-import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf } from './page-driver';
+import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf, SERVER_TOKEN_DIALOG } from './page-driver';
 import { SecondTab } from './second-tab';
 import { holdSessionSubscribe } from './session-load-lag';
 import { TerminalProcess } from './terminal-process';
@@ -17,7 +17,6 @@ import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
 
 const ADDRESS = /^\s*Local:\s+(http:\/\/127\.0\.0\.1:(\d+)\/#token=\S+)\s*$/;
 const TOKEN = /^\s*Token:\s+(\S+)\s*$/;
-const SERVER_TOKEN_DIALOG = 'Server token required';
 const SERVER_TERMINAL = { columns: 400, rows: 50 };
 const VIEWPORTS: Readonly<Record<WindowSize, { readonly width: number; readonly height: number }>> = {
   normal: { width: 1440, height: 900 },
@@ -73,6 +72,7 @@ async function tokenOf(server: TerminalProcess): Promise<string> {
 export interface DesktopServer {
   readonly origin: string;
   readonly credential: string;
+  readonly corrected: boolean;
   close(): Promise<void>;
 }
 
@@ -117,10 +117,11 @@ class WebDriver extends PageDriver {
     this.withoutProject = withoutProject;
   }
 
-  async forDesktop(): Promise<DesktopServer> {
+  async forDesktop(corrected: boolean): Promise<DesktopServer> {
     return {
       origin: `http://127.0.0.1:${this.port}`,
       credential: await tokenOf(this.server),
+      corrected,
       close: async () => {
         try {
           await this.close();
@@ -298,7 +299,7 @@ class WebDriver extends PageDriver {
     this.show(page, this.home.workspace, () => Promise.resolve(page));
     await page.goto(this.typedToken ? withoutToken(address) : address, { timeout: TIMEOUTS.server });
     if (this.overLan) await this.expectInsecureContext(page);
-    if (this.typedToken && !this.reopening) await this.typeServerToken(page);
+    if (this.typedToken && !this.reopening) await this.enterServerToken(page, await tokenOf(this.server), this.typedToken === 'corrected');
     if (this.reopening) {
       try {
         await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
@@ -315,27 +316,6 @@ class WebDriver extends PageDriver {
     if (await this.keepWelcomeForSignIn(page, () => this.finishStartup(page))) return;
     await this.skipWelcome(page);
     await this.finishStartup(page);
-  }
-
-  private async typeServerToken(page: Page): Promise<void> {
-    const dialog = page.getByRole('dialog', { name: SERVER_TOKEN_DIALOG });
-    await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
-    const token = await tokenOf(this.server);
-    if (this.typedToken === 'corrected') {
-      await dialog.getByPlaceholder('Token').fill('incorrect-token');
-      await Promise.all([
-        page.waitForEvent('domcontentloaded', { timeout: TIMEOUTS.server }),
-        dialog.getByRole('button', { name: 'Connect' }).click(),
-      ]);
-      await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
-    }
-    await dialog.getByPlaceholder('Token').fill(token);
-    await dialog.getByRole('button', { name: 'Connect' }).click();
-    try {
-      await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-    } catch (error) {
-      throw new Error(`The Web UI still asks for the server token after the user typed the token kimi web printed and pressed Connect.\n${this.describe()}`, { cause: error });
-    }
   }
 
   private async expectInsecureContext(page: Page): Promise<void> {

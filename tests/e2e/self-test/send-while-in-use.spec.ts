@@ -27,14 +27,15 @@ selfTest('sendWhileInUse', {
         model.script(say('Ready for dispatch.'), say('Notes saved.'), held('route', say('Route checked.')), say('Continue now.'));
         const terminal = await occupyImportedSession(context, 'Inspect the route.', 'Check the roads.');
         await product.sendWhileInUse('Can we continue?', 'Kimi Code CLI');
+        await product.cancelBusySend();
+        await product.expectComposer('Can we continue?');
         expect(model.requests('main')).toHaveLength(3);
         model.hold('route').release();
         await terminal.waitIdle();
         await terminal.exit();
-        await product.retrySend();
+        await product.submit('Can we continue?');
         await product.waitIdle();
         await product.expectReply('Continue now.');
-        expect(model.requests('main').at(-1)?.userTextsSinceReply).toEqual(['Can we continue?']);
       },
     ),
     'sees the product say kimi in another terminal is using the session, and sends nothing': {
