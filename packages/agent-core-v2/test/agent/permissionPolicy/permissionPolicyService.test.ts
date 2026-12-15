@@ -85,6 +85,7 @@ describe('AgentPermissionPolicyService chain', () => {
   let hostArgs: HostArgs;
   let dangerousCommandGuardEnabled: boolean;
   let autoReviewEnabled: boolean;
+  let sensitiveFileGuardEnabled: boolean;
   let records: TelemetryRecord[];
   let executorEvents: ToolExecutorEventStubs;
   let managedRules: PermissionRule[];
@@ -103,7 +104,7 @@ describe('AgentPermissionPolicyService chain', () => {
     hostArgs = { requestHeaders: {}, nonInteractive: false };
     dangerousCommandGuardEnabled = true;
     autoReviewEnabled = false;
-    executorEvents = stubToolExecutorEvents();
+    sensitiveFileGuardEnabled = true;
     ix = createServices(disposables, {
       additionalServices: (reg) => {
         reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => mode));
@@ -114,10 +115,13 @@ describe('AgentPermissionPolicyService chain', () => {
           },
         });
         reg.definePartialInstance(IConfigService, {
-          get: ((section: string) =>
-            section === PERMISSION_SECTION && !dangerousCommandGuardEnabled
-              ? { dangerousCommandGuard: false }
-              : undefined) as IConfigService['get'],
+          get: ((section: string) => {
+            if (section !== PERMISSION_SECTION) return undefined;
+            return {
+              ...(!dangerousCommandGuardEnabled ? { dangerousCommandGuard: false } : {}),
+              ...(!sensitiveFileGuardEnabled ? { sensitiveFileGuard: false } : {}),
+            };
+          }) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
         });
         reg.defineInstance(
@@ -1133,6 +1137,59 @@ describe('AgentPermissionPolicyService chain', () => {
     managedRules = [{ decision: 'ask', scope: 'managed', pattern: 'Bash(cat secrets/*)' }];
     rules.push({ decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/.env)' }, { decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/key)' });
     await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({ policyName });
+  });
+
+  it('disables only the sensitive-file guard when sensitive_file_guard is false', async () => {
+    sensitiveFileGuardEnabled = false;
+    mode = 'yolo';
+
+    for (const command of ['cat .env', 'cat ~/.ssh/id_rsa', 'echo TOKEN=x > .env']) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.env' },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'shutdown -h now', timeout: 60 },
+    })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.git/config' },
+    })).resolves.toMatchObject({
+      policyName: 'git-control-path-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it('lets dangerous_command_guard = false override sensitive_file_guard = true', async () => {
+    dangerousCommandGuardEnabled = false;
+    sensitiveFileGuardEnabled = true;
+    mode = 'yolo';
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat .env' },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
   });
 
   it('lets allow rules and exact session approvals bypass dangerous command guards in manual mode', async () => {

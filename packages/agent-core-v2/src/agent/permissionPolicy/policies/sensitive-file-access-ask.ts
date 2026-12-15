@@ -5,7 +5,7 @@ import {
 } from '#/app/bashParser/bashParser';
 import { IConfigService } from '#/app/config/config';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { isDangerousCommandGuardEnabled } from '#/agent/permissionRules/configSection';
+import { isSensitiveFileGuardEnabled } from '#/agent/permissionRules/configSection';
 import { isSensitiveFile } from '#/tool/path-access';
 import type {
   PermissionPolicy,
@@ -111,7 +111,7 @@ export class SensitiveFileAccessAskPermissionPolicyService implements Permission
   ) {}
 
   evaluate(context: PermissionPolicyContext): PermissionPolicyResult | undefined {
-    if (!isDangerousCommandGuardEnabled(this.config)) return undefined;
+    if (!isSensitiveFileGuardEnabled(this.config)) return undefined;
     const access = fileAccesses(context).find((fileAccess) => isSensitiveFile(fileAccess.path));
     if (access !== undefined) return { kind: 'ask', reviewable: 'always' };
     if (this.modeService.mode !== 'yolo') return undefined;
