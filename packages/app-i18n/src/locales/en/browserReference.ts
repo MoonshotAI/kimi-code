@@ -24,4 +24,8 @@ export default {
   named: '{kind}: {name}',
   numbered: '{kind} · {number}',
   kind: { button: 'Button', input: 'Input', image: 'Image', link: 'Link', heading: 'Heading', element: 'Element', region: 'Region' },
+  discardDraftTitle: 'Discard draft?',
+  discardDraftMessage: 'Your unsaved comment will be lost.',
+  discardDraftConfirm: 'Discard',
+  discardDraftCancel: 'Cancel',
 };
