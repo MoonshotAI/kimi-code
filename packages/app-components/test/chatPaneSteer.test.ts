@@ -3,6 +3,7 @@ import { createApp, h, nextTick, ref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const clipboard = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<boolean>>() }));
+const cancelScheduledCompaction = vi.hoisted(() => vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)));
 
 vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -46,6 +47,7 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       notify: vi.fn(),
       detachTask: vi.fn(),
       unqueue: vi.fn(),
+      cancelScheduledCompaction,
     }),
     getClientApi: () => ({}),
   };
@@ -833,6 +835,75 @@ describe('ChatPane worktree creation block', () => {
     held.value = sessionWorktree('ready', { path: '/w' });
     await nextTick();
     steerButton()!.click();
-    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith(0);
+    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith('q1');
+  });
+});
+
+describe('ChatPane turn-boundary compaction', () => {
+  const runningAssistant = turn({ id: 'a1', role: 'assistant', no: 2, text: 'Running', daemonTurnId: 1, daemonTurnState: 'running' });
+  const injectedSteerTurn = turn({ id: 'u-injected', role: 'user', no: 3, text: 'Already injected', steered: true, steerPhase: 'injected' });
+  const unreadSteer = turn({ id: 'u-steer', role: 'user', no: 4, text: 'Steer note', steered: true, steerPhase: 'accepted' });
+  const queued: QueuedPromptView[] = [{ id: 'q1', text: 'Queued next', attachmentCount: 0 }];
+
+  it('transitions scheduled, compacting, and settled compaction ahead of unread steers and the queue', async () => {
+    const state = ref<{
+      turns: ChatTurn[];
+      working: boolean;
+      pendingCompaction: { promptId: string; instruction?: string } | null;
+      compaction: { status: 'running'; startedAt?: number } | null;
+    }>({
+      turns: [runningAssistant, injectedSteerTurn, unreadSteer],
+      working: true,
+      pendingCompaction: { promptId: 'c1', instruction: 'keep key decisions' },
+      compaction: null,
+    });
+    app = createApp({
+      render: () => h(ChatPane, {
+        sessionId: 's1',
+        queued,
+        working: state.value.working,
+        turnActive: state.value.working,
+        turns: state.value.turns,
+        pendingCompaction: state.value.pendingCompaction,
+        compaction: state.value.compaction,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, iconStub);
+    app.mount(host);
+    await nextTick();
+
+    const following = (a: HTMLElement, b: HTMLElement) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const scheduled = host.querySelector<HTMLElement>('[data-testid="scheduled-compaction-bar"]')!;
+    expect(scheduled.textContent).toContain(msg('composer.compactScheduled'));
+    expect(scheduled.textContent).toContain('keep key decisions');
+    const injectedEl = host.querySelector<HTMLElement>('[data-turn-id="u-injected"]')!;
+    const unreadEl = host.querySelector<HTMLElement>('[data-turn-id="u-steer"]')!;
+    const workingEl = host.querySelector<HTMLElement>('.sending-placeholder')!;
+    const queueEl = host.querySelector<HTMLElement>('.q-stack')!;
+    expect(following(injectedEl, scheduled)).toBe(true);
+    expect(following(scheduled, unreadEl)).toBe(true);
+    expect(following(scheduled, workingEl)).toBe(true);
+    expect(following(scheduled, queueEl)).toBe(true);
+
+    getByRole(scheduled, 'button', { name: msg('composer.cancelScheduledCompact') }).click();
+    expect(cancelScheduledCompaction).toHaveBeenCalledTimes(1);
+
+    state.value = { turns: [runningAssistant, injectedSteerTurn, unreadSteer], working: false, pendingCompaction: null, compaction: { status: 'running', startedAt: Date.now() } };
+    await nextTick();
+    expect(host.querySelector('[data-testid="scheduled-compaction-bar"]')).toBeNull();
+    expect(host.querySelector('.sending-placeholder')).toBeNull();
+    const compacting = host.querySelector<HTMLElement>('[data-testid="live-compaction-bar"]')!;
+    expect(compacting.textContent).toContain(msg('conversation.compacting'));
+    expect(following(compacting, host.querySelector<HTMLElement>('[data-turn-id="u-steer"]')!)).toBe(true);
+    expect(following(compacting, host.querySelector<HTMLElement>('.q-stack')!)).toBe(true);
+
+    const settled = turn({ id: 'c1', role: 'compaction', no: 5, text: '', compaction: { trigger: 'manual', tokensBefore: 55600, tokensAfter: 36100 } });
+    state.value = { turns: [runningAssistant, injectedSteerTurn, settled, { ...unreadSteer, steerPhase: 'injected' }], working: true, pendingCompaction: null, compaction: null };
+    await nextTick();
+    expect(host.querySelector('[data-testid="live-compaction-bar"]')).toBeNull();
+    const divider = host.querySelector<HTMLElement>('.compact-divider--compacted')!;
+    expect(divider.textContent).toContain(msg('conversation.compactedPlain'));
+    expect(following(divider, host.querySelector<HTMLElement>('[data-turn-id="u-steer"]')!)).toBe(true);
   });
 });

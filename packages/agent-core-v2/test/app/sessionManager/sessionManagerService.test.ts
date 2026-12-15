@@ -868,18 +868,19 @@ describe('SessionManager controller retirement', () => {
         getSkippedByPolicy: () => [],
         getSkillRoots: () => [],
       };
-      return {
-        id,
-        state: behavior,
-        dirs: behavior,
+      const root = {
         fs: behavior,
         watch: behavior,
         git: behavior,
-        instructions: { ...behavior, snapshot: {} },
-        mcp: { ...behavior, servers: () => ({}) },
-        trust: { ...behavior, isTrusted: () => false },
+        instructions: { ...behavior, snapshot: { agentsMdPaths: [] } },
         skills: { ...behavior, catalog },
         agentProfiles: behavior,
+      };
+      return {
+        id,
+        workdirs: { project: { state: behavior, dirs: behavior }, root, openedRoot: root },
+        mcp: { ...behavior, servers: () => ({}) },
+        trust: { ...behavior, isTrusted: () => false },
         userAgentProfiles: behavior,
         pluginAgentProfiles: behavior,
         explicitAgentProfiles: behavior,
@@ -909,6 +910,7 @@ describe('SessionManager controller retirement', () => {
     const first = fakeEnvironment('local', 'one');
     const registration = registry.register(first);
     await program.ready;
+    expect(program.snapshot().ready).toBe(true);
     const manager = managerFor(program, registry);
 
     const handleOne = await manager.create({ workDir: '/workspace' });

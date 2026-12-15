@@ -1,3 +1,5 @@
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -84,6 +86,7 @@ describe('McpRegistryService', () => {
     workspaceTrustEnabled = true;
     const ix = createServices(disposables, {
       additionalServices: (reg) => {
+        reg.defineInstance(IManagedPolicyService, stubManagedPolicyService());
         reg.defineInstance(IFileSystemStorageService, new InMemoryStorageService());
         reg.definePartialInstance(IBootstrapService, {
           homeDir: home,

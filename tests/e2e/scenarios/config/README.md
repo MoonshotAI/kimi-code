@@ -10,6 +10,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `default-permission-mode-controls-the-first-edit` | 首次启动后直接编辑文件。未设置默认模式时先看到审批且文件原样，批准后才改动。设置 `auto` 时直接完成同一次编辑 | 沿用 #6326 的审批前磁盘核对，补 G05 | 两个用例使用独立目录，只改变 `default_permission_mode`。契约见[配置文件](../../../../docs/zh/configuration/config-files.md)。 |
 | `invalid-config-sections-are-shown` | 配置里有写错的段时，启动时、编辑配置并 reload 后、重启后都显示是哪一段错了，会话照常能用 | 修 bug #5657（配置写错时界面看不到）；守 #4951 | 契约（负责人定）：TUI、Desktop、Web 必须看得到。提示原文 `Ignored invalid config section [...]` 是现状，产品改措辞时同步改。ACP 排除是现状：服务端目前只把重试进度发成通知 |
 | `invalid-config-sections-do-not-block-sessions` | 配置里有写错的段时，照样能开新会话、能恢复旧会话 | #5582；守 #4951 | 契约（负责人定）：写错的配置不挡会话。造景：具体写错哪一段 |
 | `permission-rules-from-the-config-file-apply` | 配置里的 deny、allow、ask 规则都生效，重启后恢复出来的会话也装着规则；`yolo` 下 ask 规则照样问 | 随 #5585 加入；守 #4757（规则没装上，静默越权） | 契约：deny 的命令不跑、ask 的命令必问。拒绝原文 `was denied by permission rule. Reason: ...` 是发给模型的文字 |
@@ -21,6 +22,7 @@
 | `stop-hook-continuation-reaches-acp-editor` | ACP 编辑器能看到 Stop hook 拦下后续跑的那个回合 | 修 bug #5586（ACP 丢掉续跑的回合） | 同上 |
 | `subagent-runs-with-its-timeout-turned-off` | 配置把子 agent 超时设为 0（关闭）时，子 agent 跑到结束，不会一启动就超时 | #5582；守 #4868、#4943 | 契约：`timeout_ms = 0` 表示不超时。这里只守「配置从文件进到子 agent」的接线 |
 | `config-saved-by-windows-notepad-is-read` | 用 Windows 记事本存的 `config.toml`（开头有 UTF-8 字节顺序标记、CRLF 换行）照常读：第一行 `default_model` 也生效 | #3392 测了写回保留格式，这里补读取一侧；旅程 J1（`feature-map/journeys.json`） | 契约：回答的是第一行指定的模型。造景：场景选项 `configFile: { bom: true, lineEndings: 'crlf' }`，`configure()` 写回时同样处理。配置的写回保留 CRLF 由 `packages/agent-core-v2/test/app/config/writeback.test.ts` 测 |
+| `invalid-permission-reload-keeps-deny-until-restart` | 合法的 Write 拒绝规则在权限段改坏并重载后继续拦截。保留坏配置重启，写文件前弹出默认审批，批准后才落盘。 | #5657 的配置告警与 #4757 的权限规则，旅程 J2 | 核对两次拒绝的工具结果、告警、批准前后真实文件。ACP 编辑器没有重载会话配置的命令。 |
 
 ## 不在这里
 

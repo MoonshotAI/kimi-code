@@ -586,8 +586,12 @@ export interface AppMessage {
 
 export type ThinkingLevel = 'off' | 'on' | (string & {});
 
+export type PromptDelivery = 'queue' | 'steer';
+export type PromptAcceptance = 'turn' | 'steer' | 'queue';
+
 export interface PromptSubmission {
-  promptId?: string;
+  promptId: string;
+  delivery?: PromptDelivery;
   content: AppMessageContent[];
   metadata?: Record<string, unknown>;
   agentId?: string;
@@ -606,6 +610,16 @@ export interface PromptSubmitResult {
   userMessageId: string;
   origin?: unknown;
   status?: 'running' | 'queued' | 'failed';
+  acceptedAs: PromptAcceptance;
+  turnId?: string;
+}
+
+export interface AppQueuedInput {
+  promptId: string;
+  content: AppMessageContent[];
+  skills?: AppSkillRef[];
+  clientMetadata?: Record<string, unknown>;
+  createdAt: string;
 }
 
 export type ApprovalDecision = 'approved' | 'rejected' | 'cancelled';
@@ -738,10 +752,16 @@ export type AppSessionRatingReport =
   | { op: 'shown' | 'abandon'; appearanceId: string }
   | { op: 'respond'; appearanceId: string; response: AppSessionRatingResponse | 'dismissed' };
 
+export interface PendingCompaction {
+  promptId: string;
+  instruction?: string;
+}
+
 export interface AppAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   compactingStartedAt?: number;
+  pendingCompaction?: PendingCompaction;
   model?: string;
   thinking?: string;
   permissionMode?: 'manual' | 'yolo' | 'auto';
@@ -905,6 +925,12 @@ export interface KimiEventHandlers {
   onAgentUsage?(sessionId: string, agentId: string, usage: AppAgentUsage): void;
   onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null): void;
   onAgentTodos?(sessionId: string, agentId: string, todos: readonly AppTodoItem[]): void;
+  onAgentQueue?(
+    sessionId: string,
+    agentId: string,
+    inputs: readonly AppQueuedInput[],
+    canceledPromptIds?: readonly string[],
+  ): void;
   onTaskOutput?(sessionId: string, agentId: string, taskId: string, offset: number, text: string): void;
   onTaskOutputFailed?(sessionId: string, agentId: string, taskId: string): void;
 }
@@ -1307,7 +1333,7 @@ export interface AppPluginMarketplaceEntry {
     weight?: number;
     userLevel?: unknown;
   };
-  billing?: string;
+  billing?: unknown;
 }
 
 export interface AppSessionWarning {
@@ -1333,6 +1359,7 @@ export type CreateFeedbackInput =
     source: 'user_menu' | 'sidebar' | 'command' | 'menu';
     category: 'bug' | 'suggestion' | 'other';
     content: string;
+    contact?: string;
     session_id?: string;
     client?: 'desktop' | 'web';
     upload_session?: boolean;
@@ -1341,7 +1368,7 @@ export type CreateFeedbackInput =
   | { kind: 'turn'; session_id: string; turn_id: string; reply_id: string; rating: 'up' | 'down'; client?: 'desktop' | 'web' };
 
 export type UpdateFeedbackInput =
-  | { kind: 'details'; reasons: string[]; content?: string; upload_session?: boolean }
+  | { kind: 'details'; reasons: string[]; content?: string; contact?: string; upload_session?: boolean }
   | { kind: 'cancel' };
 
 export interface FeedbackAttachmentInput {
@@ -1470,12 +1497,13 @@ export interface KimiWebApi {
     options?: { desktop?: boolean },
   ): Promise<{ blob: Blob; fileName: string }>;
   submitPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult>;
-  steerPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult>;
   steerPrompts(sessionId: string, promptIds: string[]): Promise<{ steered: boolean; promptIds: string[] }>;
   abortPrompt(sessionId: string, promptId: string): Promise<{ aborted: boolean }>;
+  abortQueuedPrompt(sessionId: string, agentId: string, promptId: string): Promise<{ aborted: boolean }>;
+  moveQueuedPrompt(sessionId: string, agentId: string, promptId: string, beforePromptId?: string): Promise<void>;
   cancelSession(sessionId: string, options?: { agentId?: string; includeBackground?: boolean }): Promise<{ cancelled: boolean }>;
   continueSession(sessionId: string): Promise<{ continued: true }>;
-  compactSession(sessionId: string, instruction?: string): Promise<void>;
+  compactSession(sessionId: string, instruction?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }>;
   undoSession(sessionId: string, turnId: string, agentId?: string): Promise<readonly string[]>;
   generateSessionTitle(
     sessionId: string,

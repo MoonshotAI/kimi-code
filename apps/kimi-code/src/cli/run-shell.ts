@@ -25,6 +25,7 @@ import { loadTuiConfig, resolveAnimationFrameRate, resolveTuiMode, TuiConfigPars
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { formatWorktreeExit } from '#/tui/controllers/worktree-exit';
 import { KimiTUI } from '#/tui/index';
+import { experimentalFeatureMap } from '#/utils/experimental-features';
 import { startupTrace } from '#/utils/startup-trace';
 import { currentTheme, getColorPalette } from '#/tui/theme';
 import { combineStartupNotice } from '#/tui/utils/startup';
@@ -138,6 +139,7 @@ export async function runShell(
   const agentProfile = await resolveAgentProfileSelection(opts, workDir);
   const tuiModeResolution = resolveTuiMode(tuiConfig.tuiMode);
   const animationFrameRateResolution = resolveAnimationFrameRate();
+  const tuiDom = experimentalFeatureMap(await harness.getExperimentalFeatures())['tui_dom'] === true;
   tui = new KimiTUI(harness, {
     cliOptions:
       opts.worktree !== undefined ? { ...opts, agentFiles: launchPaths.agentFiles } : opts,
@@ -151,6 +153,7 @@ export async function runShell(
     tuiConfig,
     resolvedTuiMode: tuiModeResolution.mode,
     animationFrameRate: animationFrameRateResolution.fps,
+    tuiDom,
     version,
     workDir: workLocation.cwd,
     projectRoot: workLocation.projectRoot,

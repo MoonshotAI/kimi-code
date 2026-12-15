@@ -552,6 +552,42 @@ describe('AddWorkspaceDialog new folder creation', () => {
     }
   });
 
+  it('keeps path-input IME composition active when a browse response resets the new-folder panel', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveAlpha!: (result: FsBrowseResult) => void;
+      const browseFs = vi.fn((path: string | undefined) => {
+        if (path === '/home/alpha') {
+          return new Promise<FsBrowseResult>((resolve) => {
+            resolveAlpha = resolve;
+          });
+        }
+        return browse(path);
+      });
+      const { close } = mountDialog({ multiple: true, browseFs });
+      await settled();
+
+      const input = document.querySelector<HTMLInputElement>('.pathbar input')!;
+      input.focus();
+      input.value = '/home/alpha/';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      vi.advanceTimersByTime(160);
+      await settled();
+      expect(browseFs).toHaveBeenCalledWith('/home/alpha', expect.any(AbortSignal));
+
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      resolveAlpha({ path: '/home/alpha', parent: '/home', entries: [] });
+      await settled();
+
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await settled();
+      expect(close).not.toHaveBeenCalled();
+      expect(input.value).toBe('/home/alpha/');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('validates empty and invalid folder names and clears the error when typing', async () => {
     const mkdirFs = vi.fn(async (path: string) => ({ path }));
     mountDialog({ multiple: true, mkdirFs, locale: 'zh' });
