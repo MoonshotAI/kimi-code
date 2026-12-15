@@ -16,6 +16,7 @@ export interface FullCompactionTask {
   readonly promise: Promise<CompactionResult>;
   readonly trigger: CompactionSource;
   readonly tokenCount: number;
+  readonly startedAt: number;
   readonly requestId?: string;
 }
 

@@ -17,7 +17,7 @@ const props = withDefaults(
 );
 const { t } = useI18n();
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true);
 const plan = computed(() => props.tool.plan);
@@ -44,7 +44,7 @@ function openPlanFile(): void {
     @toggle="open = !open"
   >
     <template #leading><span class="plan-glyph" v-html="toolGlyph(tool.name)" /></template>
-    <span class="tl-name">{{ toolLabel(tool.name) }}</span>
+    <span class="tl-name">{{ toolLabel(t, tool.name) }}</span>
     <span v-if="reviewLabel" class="tl-faint">{{ reviewLabel }}</span>
     <span v-if="tool.timing" class="tl-faint">{{ tool.timing }}</span>
     <template #body>

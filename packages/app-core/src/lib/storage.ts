@@ -1,6 +1,12 @@
 
+import { UI_PREFERENCE_KEYS, type UiPreferenceKey } from '@moonshot-ai/kimi-code-product/ui-preferences';
+
 import type { WorkspaceSortMode } from './workspaceOrder';
 import { workspaceRootKey } from './rootKey';
+import { UI_PREFERENCES_IMPORT_VERSION, uiPreferences } from './uiPreferences';
+import { safeGetString, safeRemove, safeSetJson, safeSetString } from './safeStorage';
+
+export { safeGetString, safeRemove, safeSetJson, safeSetString } from './safeStorage';
 
 export const STORAGE_KEYS = {
   permission: 'kimi-web.permission',
@@ -16,9 +22,13 @@ export const STORAGE_KEYS = {
   fontScale: 'kimi-web.font-scale',
   fontPrefs: 'kimi-web.fonts',
   recentModels: 'kimi-web.recent-models',
+  recentEmojis: 'kimi-web.recent-emojis',
+  runningSendMode: 'kimi-web.running-send-mode',
+  runningSendSteerTipSeen: 'kimi-web.running-send-steer-tip-seen',
   unread: 'kimi-web.unread',
   manualUnread: 'kimi-web.manual-unread',
   onboarded: 'kimi-web.onboarded',
+  cliSessionImportNoticeDismissed: 'kimi-web.cli-session-import-notice-dismissed',
   colorScheme: 'kimi-web.color-scheme',
   hiddenWorkspaces: 'kimi-web.hidden-workspaces',
   hiddenWorkspaceIds: 'kimi-web.hidden-workspace-ids',
@@ -40,6 +50,7 @@ export const STORAGE_KEYS = {
   locale: 'kimi-locale',
   clientId: 'kimi-web.client-id',
   debug: 'kimi-web.debug',
+  debugContextHidden: 'kimi-web.debug-context-hidden',
   openInDefaultTarget: 'kimi-web.open-in.default-target',
   openInLastTarget: 'kimi-web.open-in.last-target',
   sidebarCollapsed: 'kimi-web.sidebar-collapsed',
@@ -63,10 +74,15 @@ export const STORAGE_KEYS = {
   notifyOnApproval: 'kimi-web.notify-on-approval',
   soundOnComplete: 'kimi-web.sound-on-complete',
   sessionInfoPanel: 'kimi-web.session-info-panel',
+  sessionInfoBesidePanel: 'kimi-web.session-info-beside-panel',
   contextInspector: 'kimi-web.context-inspector',
   browserTabTitle: 'kimi-web.browser-tab-title',
+  worktreeSourceByWorkspace: 'kimi-web.worktree-source-by-workspace',
+  worktreeUseRemoteByWorkspace: 'kimi-web.worktree-use-remote-by-workspace',
+  worktreeDiskRemindedLevel: 'kimi-web.worktree-disk-reminded-level',
   sessionMentions: 'kimi-web.session-mentions',
   sidebarMultiTab: 'kimi-web.sidebar-multi-tab',
+  feedbackContactByAccount: 'kimi-web.feedback-contact-by-account',
 } as const;
 
 export const NEW_SESSION_SCOPE = '__new__';
@@ -91,26 +107,6 @@ export function draftSnapshotStorageKey(sid: string | undefined): string {
   return `kimi-web.draft-snapshot.${composerSessionScope(sid)}`;
 }
 
-export function safeGetString(key: string): string | null {
-  try {
-    return globalThis.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-export function safeSetString(key: string, value: string): void {
-  try {
-    globalThis.localStorage.setItem(key, value);
-  } catch {}
-}
-
-export function safeRemove(key: string): void {
-  try {
-    globalThis.localStorage.removeItem(key);
-  } catch {}
-}
-
 export function safeGetJson<T>(key: string): T | null {
   const raw = safeGetString(key);
   if (raw === null) return null;
@@ -121,10 +117,186 @@ export function safeGetJson<T>(key: string): T | null {
   }
 }
 
-export function safeSetJson(key: string, value: unknown): void {
-  try {
-    globalThis.localStorage.setItem(key, JSON.stringify(value));
-  } catch {}
+interface UiPreferenceBinding<T> {
+  readonly key: UiPreferenceKey;
+  readonly legacyKey: string;
+  readonly legacy: 'json' | 'string';
+  readonly decode: (value: unknown) => T | undefined;
+  readonly fromLegacyString?: (raw: string) => unknown;
+  readonly toLegacyString?: (value: T) => string;
+}
+
+function decodeStringList(value: unknown): string[] | undefined {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined;
+}
+
+function decodeBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function decodeOneOf<T extends string>(...allowed: readonly T[]): (value: unknown) => T | undefined {
+  return (value) => ((allowed as readonly unknown[]).includes(value) ? (value as T) : undefined);
+}
+
+function decodeRecencyFloor(value: unknown): Record<string, number> | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const out: Record<string, number> = {};
+  for (const [id, at] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof at === 'number' && Number.isFinite(at)) out[id] = at;
+  }
+  return out;
+}
+
+function decodePinnedOrder(value: unknown): string[] | undefined {
+  return decodeStringList(value)?.filter((key) => key.startsWith('ws:') || key.startsWith('session:'));
+}
+
+function binding<T>(
+  key: UiPreferenceKey,
+  legacyKey: string,
+  legacy: 'json' | 'string',
+  decode: (value: unknown) => T | undefined,
+  legacyString: Pick<UiPreferenceBinding<T>, 'fromLegacyString' | 'toLegacyString'> = {},
+): UiPreferenceBinding<T> {
+  return { key, legacyKey, legacy, decode, ...legacyString };
+}
+
+const PREF = {
+  pinnedSessions: binding(UI_PREFERENCE_KEYS.sidebarPinnedSessions, STORAGE_KEYS.pinnedSessions, 'json', decodeStringList),
+  pinnedWorkspaces: binding(UI_PREFERENCE_KEYS.sidebarPinnedWorkspaces, STORAGE_KEYS.pinnedWorkspaces, 'json', decodeStringList),
+  pinnedOrder: binding(UI_PREFERENCE_KEYS.sidebarPinnedOrder, STORAGE_KEYS.pinnedOrder, 'json', decodePinnedOrder),
+  workspaceOrder: binding(UI_PREFERENCE_KEYS.sidebarWorkspaceOrder, STORAGE_KEYS.workspaceOrder, 'json', decodeStringList),
+  workspaceSort: binding(
+    UI_PREFERENCE_KEYS.sidebarWorkspaceSort,
+    STORAGE_KEYS.workspaceSort,
+    'string',
+    decodeOneOf<WorkspaceSortMode>('manual', 'recent'),
+  ),
+  workspaceRecencyFloor: binding(
+    UI_PREFERENCE_KEYS.sidebarWorkspaceRecencyFloor,
+    STORAGE_KEYS.workspaceRecencyFloor,
+    'json',
+    decodeRecencyFloor,
+  ),
+  hiddenWorkspaceIds: binding(UI_PREFERENCE_KEYS.sidebarHiddenWorkspaceIds, STORAGE_KEYS.hiddenWorkspaceIds, 'json', decodeStringList),
+  collapsedWorkspaces: binding(UI_PREFERENCE_KEYS.sidebarCollapsedWorkspaces, STORAGE_KEYS.collapsedWorkspaces, 'json', decodeStringList),
+  pinnedCollapsed: binding(UI_PREFERENCE_KEYS.sidebarPinnedCollapsed, STORAGE_KEYS.pinnedCollapsed, 'json', decodeBoolean),
+  sessionsSectionCollapsed: binding(
+    UI_PREFERENCE_KEYS.sidebarSessionsSectionCollapsed,
+    STORAGE_KEYS.sessionsSectionCollapsed,
+    'json',
+    decodeBoolean,
+  ),
+  pinnedSessionDisplayMode: binding(
+    UI_PREFERENCE_KEYS.sidebarPinnedSessionDisplayMode,
+    STORAGE_KEYS.pinnedSessionDisplayMode,
+    'string',
+    decodeOneOf<PinnedSessionDisplayMode>('compact', 'workspace'),
+  ),
+  sidebarViewMode: binding(
+    UI_PREFERENCE_KEYS.sidebarViewMode,
+    STORAGE_KEYS.sidebarViewMode,
+    'string',
+    decodeOneOf<SidebarViewMode>('flat', 'grouped'),
+  ),
+  onboarded: binding(UI_PREFERENCE_KEYS.onboardingCompleted, STORAGE_KEYS.onboarded, 'string', decodeBoolean, {
+    fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
+    toLegacyString: (done) => (done ? '1' : '0'),
+  }),
+  cliSessionImportNoticeDismissed: binding(
+    UI_PREFERENCE_KEYS.cliSessionImportNoticeDismissed,
+    STORAGE_KEYS.cliSessionImportNoticeDismissed,
+    'string',
+    decodeBoolean,
+    {
+      fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
+      toLegacyString: (done) => (done ? '1' : '0'),
+    },
+  ),
+  recentEmojis: binding(
+    UI_PREFERENCE_KEYS.sidebarRecentEmojis,
+    STORAGE_KEYS.recentEmojis,
+    'json',
+    decodeStringList,
+  ),
+  recentModels: binding(
+    UI_PREFERENCE_KEYS.modelsRecentIds,
+    STORAGE_KEYS.recentModels,
+    'json',
+    decodeStringList,
+  ),
+  runningSendMode: binding(
+    UI_PREFERENCE_KEYS.composerRunningSendMode,
+    STORAGE_KEYS.runningSendMode,
+    'string',
+    decodeOneOf<RunningSendMode>('steer', 'queue'),
+  ),
+  runningSendSteerTipSeen: binding(
+    UI_PREFERENCE_KEYS.runningSendSteerTipDismissed,
+    STORAGE_KEYS.runningSendSteerTipSeen,
+    'string',
+    decodeBoolean,
+    {
+      fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
+      toLegacyString: (seen) => (seen ? '1' : '0'),
+    },
+  ),
+} as const;
+
+function readLegacyPreference<T>(pref: UiPreferenceBinding<T>): T | undefined {
+  if (pref.legacy === 'json') {
+    const parsed = safeGetJson<unknown>(pref.legacyKey);
+    return parsed === null ? undefined : pref.decode(parsed);
+  }
+  const raw = safeGetString(pref.legacyKey);
+  if (raw === null) return undefined;
+  return pref.decode(pref.fromLegacyString === undefined ? raw : pref.fromLegacyString(raw));
+}
+
+export const V2_UI_PREFERENCE_KEYS: ReadonlySet<string> = new Set([
+  UI_PREFERENCE_KEYS.sidebarRecentEmojis,
+  UI_PREFERENCE_KEYS.modelsRecentIds,
+  UI_PREFERENCE_KEYS.composerRunningSendMode,
+  UI_PREFERENCE_KEYS.runningSendSteerTipDismissed,
+]);
+
+function readPreference<T>(pref: UiPreferenceBinding<T>): T | undefined {
+  if (uiPreferences.mode !== 'server') return readLegacyPreference(pref);
+  const value = uiPreferences.value(pref.key);
+  if (value !== undefined) return pref.decode(value);
+  if (V2_UI_PREFERENCE_KEYS.has(pref.key) && uiPreferences.importedVersion < UI_PREFERENCES_IMPORT_VERSION) {
+    return readLegacyPreference(pref);
+  }
+  return undefined;
+}
+
+function writeLegacyPreference<T>(pref: UiPreferenceBinding<T>, value: T | undefined): void {
+  if (value === undefined) safeRemove(pref.legacyKey);
+  else if (pref.legacy === 'json') safeSetJson(pref.legacyKey, value);
+  else safeSetString(pref.legacyKey, pref.toLegacyString === undefined ? String(value) : pref.toLegacyString(value));
+}
+
+function writePreference<T>(pref: UiPreferenceBinding<T>, value: T): void {
+  const queued = uiPreferences.write(pref.key, value);
+  if (!queued || uiPreferences.mode !== 'server') writeLegacyPreference(pref, value);
+}
+
+uiPreferences.onChange((keys) => {
+  if (uiPreferences.mode !== 'server') return;
+  const changed = new Set(keys);
+  for (const pref of Object.values(PREF) as readonly UiPreferenceBinding<unknown>[]) {
+    if (changed.has(pref.key)) writeLegacyPreference(pref, readPreference(pref));
+  }
+});
+
+export function legacyUiPreferenceValues(onlyKeys?: ReadonlySet<string>): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  for (const pref of Object.values(PREF) as readonly UiPreferenceBinding<unknown>[]) {
+    if (onlyKeys !== undefined && !onlyKeys.has(pref.key)) continue;
+    const value = readLegacyPreference(pref);
+    if (value !== undefined) values[pref.key] = value;
+  }
+  return values;
 }
 
 export function loadUnread(key: string = STORAGE_KEYS.unread): Record<string, boolean> {
@@ -154,49 +326,47 @@ export function saveUnread(changes: Record<string, boolean>, key: string = STORA
 }
 
 export function loadCollapsedWorkspaces(): string[] {
-  const parsed = safeGetJson<unknown>(STORAGE_KEYS.collapsedWorkspaces);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((id): id is string => typeof id === 'string');
+  return readPreference(PREF.collapsedWorkspaces) ?? [];
 }
 
 export function saveCollapsedWorkspaces(ids: Iterable<string>): void {
-  safeSetJson(STORAGE_KEYS.collapsedWorkspaces, Array.from(ids));
+  writePreference(PREF.collapsedWorkspaces, Array.from(ids));
 }
 
 export function loadPinnedCollapsed(): boolean {
-  return safeGetJson<boolean>(STORAGE_KEYS.pinnedCollapsed) === true;
+  return readPreference(PREF.pinnedCollapsed) === true;
 }
 
 export function savePinnedCollapsed(collapsed: boolean): void {
-  safeSetJson(STORAGE_KEYS.pinnedCollapsed, collapsed);
+  writePreference(PREF.pinnedCollapsed, collapsed);
 }
 
 export function loadSessionsSectionCollapsed(): boolean {
-  return safeGetJson<boolean>(STORAGE_KEYS.sessionsSectionCollapsed) === true;
+  return readPreference(PREF.sessionsSectionCollapsed) === true;
 }
 
 export function saveSessionsSectionCollapsed(collapsed: boolean): void {
-  safeSetJson(STORAGE_KEYS.sessionsSectionCollapsed, collapsed);
+  writePreference(PREF.sessionsSectionCollapsed, collapsed);
 }
 
 export type PinnedSessionDisplayMode = 'compact' | 'workspace';
 
 export function loadPinnedSessionDisplayMode(): PinnedSessionDisplayMode {
-  return safeGetString(STORAGE_KEYS.pinnedSessionDisplayMode) === 'workspace' ? 'workspace' : 'compact';
+  return readPreference(PREF.pinnedSessionDisplayMode) ?? 'compact';
 }
 
 export function savePinnedSessionDisplayMode(mode: PinnedSessionDisplayMode): void {
-  safeSetString(STORAGE_KEYS.pinnedSessionDisplayMode, mode);
+  writePreference(PREF.pinnedSessionDisplayMode, mode);
 }
 
 export type SidebarViewMode = 'flat' | 'grouped';
 
 export function loadSidebarViewMode(): SidebarViewMode {
-  return safeGetString(STORAGE_KEYS.sidebarViewMode) === 'flat' ? 'flat' : 'grouped';
+  return readPreference(PREF.sidebarViewMode) ?? 'grouped';
 }
 
 export function saveSidebarViewMode(mode: SidebarViewMode): void {
-  safeSetString(STORAGE_KEYS.sidebarViewMode, mode);
+  writePreference(PREF.sidebarViewMode, mode);
 }
 
 export function loadMobileSwitcherViewMode(): SidebarViewMode {
@@ -223,6 +393,14 @@ export function loadSessionInfoPanelEnabled(): boolean {
 
 export function saveSessionInfoPanelEnabled(enabled: boolean): void {
   safeSetJson(STORAGE_KEYS.sessionInfoPanel, enabled);
+}
+
+export function loadSessionInfoBesidePanel(): boolean {
+  return safeGetJson<boolean>(STORAGE_KEYS.sessionInfoBesidePanel) === true;
+}
+
+export function saveSessionInfoBesidePanel(beside: boolean): void {
+  safeSetJson(STORAGE_KEYS.sessionInfoBesidePanel, beside);
 }
 
 export type BrowserTabTitleToken = 'workspace' | 'session';
@@ -294,35 +472,27 @@ export function formatBrowserTabTitleMode(
 }
 
 export function loadWorkspaceOrder(): string[] {
-  const parsed = safeGetJson<unknown>(STORAGE_KEYS.workspaceOrder);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((id): id is string => typeof id === 'string');
+  return readPreference(PREF.workspaceOrder) ?? [];
 }
 
 export function saveWorkspaceOrder(ids: Iterable<string>): void {
-  safeSetJson(STORAGE_KEYS.workspaceOrder, Array.from(ids));
+  writePreference(PREF.workspaceOrder, Array.from(ids));
 }
 
 export function loadWorkspaceSort(): WorkspaceSortMode {
-  return safeGetString(STORAGE_KEYS.workspaceSort) === 'recent' ? 'recent' : 'manual';
+  return readPreference(PREF.workspaceSort) ?? 'manual';
 }
 
 export function saveWorkspaceSort(mode: WorkspaceSortMode): void {
-  safeSetString(STORAGE_KEYS.workspaceSort, mode);
+  writePreference(PREF.workspaceSort, mode);
 }
 
 export function loadWorkspaceRecencyFloor(): Record<string, number> {
-  const parsed = safeGetJson<unknown>(STORAGE_KEYS.workspaceRecencyFloor);
-  if (!parsed || typeof parsed !== 'object') return {};
-  const out: Record<string, number> = {};
-  for (const [id, at] of Object.entries(parsed as Record<string, unknown>)) {
-    if (typeof at === 'number' && Number.isFinite(at)) out[id] = at;
-  }
-  return out;
+  return readPreference(PREF.workspaceRecencyFloor) ?? {};
 }
 
 export function saveWorkspaceRecencyFloor(floor: Record<string, number>): void {
-  safeSetJson(STORAGE_KEYS.workspaceRecencyFloor, floor);
+  writePreference(PREF.workspaceRecencyFloor, floor);
 }
 
 export function loadActiveWorkspace(): string | null {
@@ -340,46 +510,88 @@ export function saveActiveWorkspace(id: string): void {
 }
 
 export function loadHiddenWorkspaceIds(): string[] {
-  const parsed = safeGetJson<unknown>(STORAGE_KEYS.hiddenWorkspaceIds);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((id): id is string => typeof id === 'string');
+  return readPreference(PREF.hiddenWorkspaceIds) ?? [];
 }
 
 export function saveHiddenWorkspaceIds(ids: string[]): void {
-  safeSetJson(STORAGE_KEYS.hiddenWorkspaceIds, ids);
+  writePreference(PREF.hiddenWorkspaceIds, ids);
 }
 
 export function loadPinnedSessions(): string[] {
-  const parsed = safeGetJson<unknown>(STORAGE_KEYS.pinnedSessions);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((id): id is string => typeof id === 'string');
+  return readPreference(PREF.pinnedSessions) ?? [];
 }
 
 export function savePinnedSessions(ids: Iterable<string>): void {
-  safeSetJson(STORAGE_KEYS.pinnedSessions, Array.from(ids));
+  writePreference(PREF.pinnedSessions, Array.from(ids));
 }
 
 export function loadPinnedWorkspaces(): string[] {
-  const parsed = safeGetJson<unknown>(STORAGE_KEYS.pinnedWorkspaces);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((id): id is string => typeof id === 'string');
+  return readPreference(PREF.pinnedWorkspaces) ?? [];
 }
 
 export function savePinnedWorkspaces(ids: Iterable<string>): void {
-  safeSetJson(STORAGE_KEYS.pinnedWorkspaces, Array.from(ids));
+  writePreference(PREF.pinnedWorkspaces, Array.from(ids));
 }
 
 export function loadPinnedOrder(): string[] {
-  const parsed = safeGetJson<unknown>(STORAGE_KEYS.pinnedOrder);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter(
-    (key): key is string =>
-      typeof key === 'string' && (key.startsWith('ws:') || key.startsWith('session:')),
-  );
+  return readPreference(PREF.pinnedOrder) ?? [];
 }
 
 export function savePinnedOrder(keys: Iterable<string>): void {
-  safeSetJson(STORAGE_KEYS.pinnedOrder, Array.from(keys));
+  writePreference(PREF.pinnedOrder, Array.from(keys));
+}
+
+export function loadOnboarded(): boolean {
+  return readPreference(PREF.onboarded) === true;
+}
+
+export function saveOnboarded(done: boolean): void {
+  writePreference(PREF.onboarded, done);
+}
+
+export function loadCliSessionImportNoticeDismissed(): boolean {
+  return readPreference(PREF.cliSessionImportNoticeDismissed) === true;
+}
+
+export function saveCliSessionImportNoticeDismissed(done: boolean): void {
+  writePreference(PREF.cliSessionImportNoticeDismissed, done);
+}
+
+export function loadRecentEmojis(): string[] {
+  return readPreference(PREF.recentEmojis) ?? [];
+}
+
+export function saveRecentEmojis(emojis: Iterable<string>): void {
+  writePreference(PREF.recentEmojis, Array.from(emojis));
+}
+
+export function loadRecentModels(): string[] {
+  return readPreference(PREF.recentModels) ?? [];
+}
+
+export function saveRecentModels(ids: Iterable<string>): void {
+  writePreference(PREF.recentModels, Array.from(ids));
+}
+
+export type RunningSendMode = 'steer' | 'queue';
+
+export function loadRunningSendMode(): RunningSendMode {
+  return readPreference(PREF.runningSendMode) ?? 'steer';
+}
+
+export function saveRunningSendMode(mode: RunningSendMode): void {
+  writePreference(PREF.runningSendMode, mode);
+}
+
+export function loadRunningSendSteerTipSeen(): boolean {
+  return (
+    readPreference(PREF.runningSendSteerTipSeen) === true ||
+    readPreference(PREF.runningSendMode) !== undefined
+  );
+}
+
+export function saveRunningSendSteerTipSeen(seen: boolean): void {
+  writePreference(PREF.runningSendSteerTipSeen, seen);
 }
 
 export function loadWorkspaceNameOverridesById(): Record<string, string> {

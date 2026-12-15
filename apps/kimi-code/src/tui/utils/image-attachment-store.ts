@@ -1,13 +1,3 @@
-export interface ImageAttachmentOriginal {
-  bytes?: Uint8Array;
-  readonly width: number;
-  readonly height: number;
-  readonly byteLength: number;
-  readonly mime: string;
-  path?: string;
-  attachment?: { readonly sessionId: string; readonly reference: string };
-}
-
 export interface ImageAttachment {
   readonly id: number;
   readonly kind: 'image';
@@ -15,7 +5,6 @@ export interface ImageAttachment {
   readonly mime: string;
   readonly width: number;
   readonly height: number;
-  readonly original?: ImageAttachmentOriginal | undefined;
   fileId?: string;
   fileExpiresAt?: number;
   pending?: Promise<void>;
@@ -56,7 +45,6 @@ export class ImageAttachmentStore {
     mime: string,
     width: number,
     height: number,
-    original?: ImageAttachmentOriginal,
     fileId?: string,
     fileExpiresAt?: number,
   ): ImageAttachment {
@@ -69,7 +57,6 @@ export class ImageAttachmentStore {
       mime,
       width,
       height,
-      original,
       fileId,
       fileExpiresAt,
       placeholder: formatPlaceholder(id, width, height),
@@ -105,7 +92,6 @@ export class ImageAttachmentStore {
       mime: string;
       width: number;
       height: number;
-      original?: ImageAttachmentOriginal;
       fileId?: string;
       fileExpiresAt?: number;
     },
@@ -117,7 +103,6 @@ export class ImageAttachmentStore {
     mutable.mime = input.mime;
     mutable.width = input.width;
     mutable.height = input.height;
-    mutable.original = input.original;
     mutable.fileId = input.fileId;
     mutable.fileExpiresAt = input.fileExpiresAt;
     mutable.pending = undefined;
@@ -138,13 +123,6 @@ export class ImageAttachmentStore {
     attachment.fileExpiresAt = input.fileExpiresAt;
     attachment.pending = undefined;
     return attachment;
-  }
-
-  setOriginalPath(id: number, path: string): void {
-    const attachment = this.byId.get(id);
-    if (attachment?.kind !== 'image' || attachment.original === undefined) return;
-    attachment.original.path = path;
-    attachment.original.bytes = undefined;
   }
 
   get(id: number): MediaAttachment | undefined {

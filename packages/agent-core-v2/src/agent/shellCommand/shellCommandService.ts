@@ -1,9 +1,6 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import { LifecycleScope } from '#/app/scopes';
-
 import { Service } from '#/_base/di/service';
 import { Emitter, type Event } from '#/_base/event';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { escapeXml } from '#/_base/utils/xml-escape';
@@ -284,11 +281,3 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
     });
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentShellCommandService,
-  AgentShellCommandService,
-  ScopeActivation.OnScopeCreated,
-  'shellCommand',
-);

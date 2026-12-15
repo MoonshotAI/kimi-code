@@ -5,6 +5,7 @@ import '../lib/anchored-menu.css';
 import type { PinnedEntry, WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import {
   copyTextToClipboard,
+  followUiPreferences,
   loadCollapsedWorkspaces,
   loadSessionsSectionCollapsed,
   loadSidebarViewMode,
@@ -15,6 +16,7 @@ import {
   saveSessionsSectionCollapsed,
   saveSidebarViewMode,
   nativePath,
+  UI_PREFERENCE_KEYS,
   visibleOpenGroups,
   type DropPosition,
   type PinnedInsertTarget,
@@ -23,7 +25,8 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
@@ -73,14 +76,18 @@ const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 
-const allGroups = computed(() => sessionViews.workspaceGroups);
-const groups = computed(() => sessionViews.unpinnedWorkspaceGroups);
-const pinnedWorkspaceGroups = computed(() => sessionViews.pinnedWorkspaceGroups);
-const pinnedSessions = computed(() => sessionViews.pinnedSessions);
+const {
+  workspaceGroups: allGroups,
+  unpinnedWorkspaceGroups: groups,
+  pinnedWorkspaceGroups,
+  pinnedSessions,
+  pinnedEntries: viewPinnedEntries,
+  pendingBySession,
+} = useSessionViews();
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
 const pinnedWorkspaceIdsSet = computed(() => new Set(pinnedWorkspaceIds.value));
 const pinnedEntries = computed<PinnedEntry[]>(() => {
-  if (sessionViews.pinnedEntries) return sessionViews.pinnedEntries;
+  if (viewPinnedEntries.value) return viewPinnedEntries.value;
   return [
     ...pinnedWorkspaceGroups.value.map((group) => ({
       key: pinnedWorkspaceKey(group.workspace.id),
@@ -94,9 +101,8 @@ const pinnedEntries = computed<PinnedEntry[]>(() => {
     })),
   ];
 });
-const pendingBySession = computed(() => sessionViews.pendingBySession);
 const unreadBySession = computed(() => sessionViews.unreadBySession);
-const activeWorkspaceId = computed(() => workspaces.activeWorkspaceId);
+const { activeWorkspaceId } = useWorkspaceViews();
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
 const flatSessions = computed(() => {
@@ -305,6 +311,20 @@ function onDropPinnedSession(id: string): void {
 }
 
 const listMode = ref<SidebarViewMode>(loadSidebarViewMode());
+onBeforeUnmount(
+  followUiPreferences(
+    [
+      UI_PREFERENCE_KEYS.sidebarSessionsSectionCollapsed,
+      UI_PREFERENCE_KEYS.sidebarCollapsedWorkspaces,
+      UI_PREFERENCE_KEYS.sidebarViewMode,
+    ],
+    () => {
+      sessionsCollapsed.value = loadSessionsSectionCollapsed();
+      collapsedIds.value = new Set(loadCollapsedWorkspaces());
+      listMode.value = loadSidebarViewMode();
+    },
+  ),
+);
 
 const sectionHeaderTitle = computed(() =>
   props.statusTab === 'workspaces'
@@ -493,6 +513,13 @@ function chooseSortMode(mode: WorkspaceSortMode): void {
 function openSessionAdmin(): void {
   client.openSessionAdmin();
   closeViewMenu();
+}
+
+const cliImport = cliSessionImportStore();
+
+function openCliSessionImport(): void {
+  closeViewMenu();
+  void cliImport.openDialog();
 }
 
 const renamingFlatId = ref<string | null>(null);
@@ -1112,6 +1139,13 @@ defineExpose({
           <MenuItem @click="openSessionAdmin">
             <Icon name="session-admin" size="sm" />
             {{ t('sidebar.sessionAdmin') }}
+          </MenuItem>
+        </template>
+        <template v-if="cliImport.desktopApp">
+          <MenuItem separator />
+          <MenuItem class="view-menu-import-cli" @click="openCliSessionImport">
+            <Icon name="download" size="sm" />
+            {{ t('cliSessionImport.menuImport') }}
           </MenuItem>
         </template>
       </Menu>

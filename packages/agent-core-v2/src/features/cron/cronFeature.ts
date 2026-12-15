@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 import { AgentCronService, IAgentCronService } from '#/features/cron/cronService';
 import { ICronCreateTool } from '#/features/cron/tools/cron-create/cron-create';
 import { CronCreateTool } from '#/features/cron/tools/cron-create/cronCreateTool';
@@ -19,5 +18,3 @@ export class CronFeature extends Feature {
     this.contributeTool(ICronDeleteTool, CronDeleteTool, { name: 'CronDelete', domain: 'cron' });
   }
 }
-
-registerFeature(CronFeature);

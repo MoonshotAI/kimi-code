@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { sessionsStore } from '../src/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
@@ -53,7 +54,7 @@ afterEach(() => {
 describe('sessionList.deleteSession', () => {
   it('removes the row, tombstones the id, and calls the API on success', async () => {
     const deleteSessionMock = vi.fn().mockResolvedValue({ deleted: true });
-    initClientApi({ deleteSession: deleteSessionMock } as never);
+    initClientApi(createFakeKimiWebApi({ deleteSession: deleteSessionMock } as never));
     sessionsStore().setSessions([makeSession('s1', 0), makeSession('s2', 1), makeSession('s3', 2)] as never);
 
     const deleted = await sessionListStore().deleteSession('s2');
@@ -67,7 +68,7 @@ describe('sessionList.deleteSession', () => {
 
   it('removes the row from doneSessions too', async () => {
     const deleteSessionMock = vi.fn().mockResolvedValue({ deleted: true });
-    initClientApi({ deleteSession: deleteSessionMock } as never);
+    initClientApi(createFakeKimiWebApi({ deleteSession: deleteSessionMock } as never));
     sessionListStore().doneSessions = [
       { ...makeSession('s4', 3), archived: true },
       { ...makeSession('s5', 4), archived: true },
@@ -82,7 +83,7 @@ describe('sessionList.deleteSession', () => {
 
   it('invokes onSessionDeletedLocally after the row is already gone', async () => {
     const deleteSessionMock = vi.fn().mockResolvedValue({ deleted: true });
-    initClientApi({ deleteSession: deleteSessionMock } as never);
+    initClientApi(createFakeKimiWebApi({ deleteSession: deleteSessionMock } as never));
     sessionsStore().setSessions([makeSession('s1', 0), makeSession('s2', 1)] as never);
     sessionsStore().setActiveSessionId('s2');
     const onSessionDeletedLocally = vi.fn().mockImplementation(async (id: string) => {
@@ -104,7 +105,7 @@ describe('sessionList.deleteSession', () => {
   it('keeps the row and reports the failure when the API rejects', async () => {
     const failure = new Error('network down');
     const deleteSessionMock = vi.fn().mockRejectedValue(failure);
-    initClientApi({ deleteSession: deleteSessionMock } as never);
+    initClientApi(createFakeKimiWebApi({ deleteSession: deleteSessionMock } as never));
     sessionsStore().setSessions([makeSession('s1', 0), makeSession('s2', 1)] as never);
     const pushOperationFailure = vi.fn();
     const onSessionDeletedLocally = vi.fn();
@@ -122,7 +123,7 @@ describe('sessionList.deleteSession', () => {
 
   it('treats the request as successful when the deletion event already tombstoned the id', async () => {
     const deleteSessionMock = vi.fn().mockRejectedValue(new Error('response lost'));
-    initClientApi({ deleteSession: deleteSessionMock } as never);
+    initClientApi(createFakeKimiWebApi({ deleteSession: deleteSessionMock } as never));
     sessionsStore().setSessions([makeSession('s1', 0)] as never);
     sessionListStore().doneSessions = [
       { ...makeSession('s1', 0), archived: true },
@@ -144,7 +145,7 @@ describe('sessionList.deleteSession', () => {
 
   it('drops a restore response that resolves after the session was deleted', async () => {
     const restoreSessionMock = vi.fn().mockResolvedValue(makeSession('s1', 0));
-    initClientApi({ restoreSession: restoreSessionMock } as never);
+    initClientApi(createFakeKimiWebApi({ restoreSession: restoreSessionMock } as never));
     sessionListStore().noteSessionDeleted('s1');
 
     const restored = await sessionListStore().restoreSession('s1');
@@ -166,7 +167,7 @@ describe('sessionList.deleteSession', () => {
       nextPageToken: null,
       total: 2,
     });
-    initClientApi({ listSessions } as never);
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
     sessionListStore().noteSessionDeleted('s4');
     sessionListStore().doneSessionsHasMore = true;
 
@@ -180,10 +181,10 @@ describe('sessionList.deleteSession', () => {
     const listSessionsMock = vi
       .fn()
       .mockResolvedValue({ items: [], hasMore: false, nextPageToken: null });
-    initClientApi({
+    initClientApi(createFakeKimiWebApi({
       deleteSession: deleteSessionMock,
       listSessions: listSessionsMock,
-    } as never);
+    } as never));
     sessionsStore().setSessions([makeSession('s1', 0), makeSession('s2', 1), makeSession('s3', 2)] as never);
     const ws = workspacesStore();
     ws.sessionsCursorByWorkspace = { ws1: 's3' };
@@ -201,7 +202,7 @@ describe('sessionList.deleteSession', () => {
     const listSessionsMock = vi
       .fn()
       .mockResolvedValue({ items: [], hasMore: false, nextPageToken: null });
-    initClientApi({ listSessions: listSessionsMock } as never);
+    initClientApi(createFakeKimiWebApi({ listSessions: listSessionsMock } as never));
     sessionsStore().setSessions([makeSession('s1', 0), makeSession('s2', 1), makeSession('s3', 2)] as never);
     const ws = workspacesStore();
     ws.sessionsCursorByWorkspace = { ws1: 's3' };

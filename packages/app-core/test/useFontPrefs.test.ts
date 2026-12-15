@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  defaultFontPrefs,
   effectiveFontPrefs,
   FONT_FAMILIES_MAX,
   fontCssVars,
@@ -16,13 +15,10 @@ describe('modes', () => {
   it('defaults to kimi for ui and code and to same for transcript and terminal', () => {
     expect(fontModes('ui')).toEqual(['kimi', 'system', 'custom']);
     expect(fontModes('transcript')).toEqual(['same', 'kimi', 'system', 'custom']);
-    expect(defaultFontPrefs('ui').mode).toBe('kimi');
-    expect(defaultFontPrefs('code').mode).toBe('kimi');
-    expect(defaultFontPrefs('transcript').mode).toBe('same');
-    expect(defaultFontPrefs('terminal').mode).toBe('same');
-    for (const target of ['ui', 'transcript', 'code', 'terminal'] as const) {
-      expect(sanitizeFontPrefs(undefined, target)).toEqual(defaultFontPrefs(target));
-    }
+    expect(sanitizeFontPrefs(undefined, 'ui')).toEqual({ mode: 'kimi', families: [], size: null });
+    expect(sanitizeFontPrefs(undefined, 'code')).toEqual({ mode: 'kimi', families: [], size: null });
+    expect(sanitizeFontPrefs(undefined, 'transcript')).toEqual({ mode: 'same', families: [], size: null });
+    expect(sanitizeFontPrefs(undefined, 'terminal')).toEqual({ mode: 'same', families: [], size: null });
   });
 
   it('keeps an explicit mode and never lets ui or code follow', () => {
@@ -43,10 +39,10 @@ describe('modes', () => {
 
   it('resolves the effective list from the mode and follows the source row live', () => {
     const map = {
-      ui: { ...defaultFontPrefs('ui'), mode: 'custom' as const, families: ['Inter'] },
-      transcript: { ...defaultFontPrefs('transcript'), families: ['LXGW WenKai'] },
-      code: { ...defaultFontPrefs('code'), mode: 'kimi' as const, families: ['Menlo'] },
-      terminal: { ...defaultFontPrefs('terminal'), size: 15 },
+      ui: { mode: 'custom' as const, families: ['Inter'], size: null },
+      transcript: { mode: 'same' as const, families: ['LXGW WenKai'], size: null },
+      code: { mode: 'kimi' as const, families: ['Menlo'], size: null },
+      terminal: { mode: 'same' as const, families: [], size: 15 },
     };
     expect(effectiveFontPrefs(map, 'transcript')).toMatchObject({ mode: 'same', families: ['Inter'] });
     expect(effectiveFontPrefs(map, 'terminal')).toMatchObject({ families: ['JetBrains Mono Variable'], size: 15 });
@@ -69,15 +65,15 @@ describe('modes', () => {
 
 describe('sanitizeFontPrefs', () => {
   it('defaults a missing/garbage value', () => {
-    expect(sanitizeFontPrefs(null)).toEqual(defaultFontPrefs());
-    expect(sanitizeFontPrefs('nope')).toEqual(defaultFontPrefs());
-    expect(sanitizeFontPrefs(42)).toEqual(defaultFontPrefs());
+    expect(sanitizeFontPrefs(null)).toEqual({ mode: 'kimi', families: [], size: null });
+    expect(sanitizeFontPrefs('nope')).toEqual({ mode: 'kimi', families: [], size: null });
+    expect(sanitizeFontPrefs(42)).toEqual({ mode: 'kimi', families: [], size: null });
   });
 
   it('drops unknown fields and bad values', () => {
     expect(
       sanitizeFontPrefs({ families: 'nope', size: 'big', regular: null, bold: {}, features: '???', extra: 1 }),
-    ).toEqual(defaultFontPrefs());
+    ).toEqual({ mode: 'kimi', families: [], size: null });
   });
 
   it('sanitizes the families list: string-breakout chars, empties, duplicates, cap', () => {
@@ -126,7 +122,7 @@ describe('sanitizeFontPrefs', () => {
 
 describe('fontCssVars', () => {
   it('emits removals for an all-default target', () => {
-    const pairs = fontCssVars('code', defaultFontPrefs('code'));
+    const pairs = fontCssVars('code', { mode: 'kimi', families: [], size: null });
     expect(pairs).toEqual([
       ['--user-font-mono', ''],
       ['--user-code-size', ''],
@@ -168,9 +164,9 @@ describe('fontCssVars', () => {
   });
 
   it('only honors size for the terminal target', () => {
-    expect(fontCssVars('ui', { ...defaultFontPrefs('ui'), size: 15 })).toContainEqual(['--base-font', '']);
-    expect(fontCssVars('code', { ...defaultFontPrefs('code'), size: 15 })).toContainEqual(['--user-code-size', '']);
-    expect(fontCssVars('terminal', { ...defaultFontPrefs('terminal'), size: 15 })).toContainEqual(['--user-terminal-size', '15px']);
+    expect(fontCssVars('ui', { mode: 'kimi', families: [], size: 15 })).toContainEqual(['--base-font', '']);
+    expect(fontCssVars('code', { mode: 'kimi', families: [], size: 15 })).toContainEqual(['--user-code-size', '']);
+    expect(fontCssVars('terminal', { mode: 'same', families: [], size: 15 })).toContainEqual(['--user-terminal-size', '15px']);
   });
 
   it('drops a stored non-terminal size on sanitize', () => {
@@ -180,10 +176,10 @@ describe('fontCssVars', () => {
 
   it('emits the Kimi Code fonts for a kimi row through the effective prefs', () => {
     const map = {
-      ui: defaultFontPrefs('ui'),
-      transcript: defaultFontPrefs('transcript'),
-      code: { ...defaultFontPrefs('code'), mode: 'kimi' as const },
-      terminal: { ...defaultFontPrefs('terminal'), size: 14 },
+      ui: { mode: 'kimi' as const, families: [], size: null },
+      transcript: { mode: 'same' as const, families: [], size: null },
+      code: { mode: 'kimi' as const, families: [], size: null },
+      terminal: { mode: 'same' as const, families: [], size: 14 },
     };
     expect(fontCssVars('terminal', effectiveFontPrefs(map, 'terminal'))).toEqual([
       ['--user-font-terminal', '"JetBrains Mono Variable"'],

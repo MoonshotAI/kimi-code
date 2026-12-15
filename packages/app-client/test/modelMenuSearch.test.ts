@@ -45,4 +45,24 @@ describe('searchModelsForMenu', () => {
     expect(results[0]?.modelRanges).toEqual([]);
     expect(results[0]?.providerRanges).toEqual([]);
   });
+
+  it('ranks prefix and model-name matches ahead of provider and raw-id matches while preserving catalog order within ties', () => {
+    const mixed: AppModel[] = [
+      { id: 'acme/sonnet-raw', provider: 'acme', model: 'sonnet-raw', displayName: 'Raw Match', maxContextSize: 128000 },
+      { id: 'sonnet-labs/alpha', provider: 'sonnet-labs', model: 'alpha', displayName: 'Alpha Coder', maxContextSize: 128000 },
+      { id: 'acme/claude-sonnet', provider: 'acme', model: 'claude-sonnet', displayName: 'Claude Sonnet 4.5', maxContextSize: 200000 },
+      { id: 'acme/sonnet-4', provider: 'acme', model: 'sonnet-4', displayName: 'Sonnet 4', maxContextSize: 200000 },
+      { id: 'acme/sonnet-3', provider: 'acme', model: 'sonnet-3', displayName: 'Sonnet 3', maxContextSize: 200000 },
+      { id: 'acme/opus-sonnet', provider: 'acme', model: 'opus-sonnet', displayName: 'Opus Sonnet', maxContextSize: 200000 },
+    ];
+    const results = searchModelsForMenu(mixed, 'sonnet', (provider) => provider);
+    expect(results.map((r) => r.model.id)).toEqual([
+      'acme/sonnet-4',
+      'acme/sonnet-3',
+      'acme/claude-sonnet',
+      'acme/opus-sonnet',
+      'sonnet-labs/alpha',
+      'acme/sonnet-raw',
+    ]);
+  });
 });

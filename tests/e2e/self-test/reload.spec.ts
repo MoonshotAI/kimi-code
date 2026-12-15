@@ -20,6 +20,24 @@ selfTest('reload', {
         expect(after?.texts('tool').join('\n')).toContain('alpha');
       },
     },
+    'stays ready for the next message across repeated reloads': {
+      run: async ({ product, model }) => {
+        model.script(say('First answer.'), say('Second answer.'), say('Third answer.'), say('Fourth answer.'));
+        await product.send('First question.');
+        await product.waitIdle();
+        await product.reload();
+        await product.send('Second question.');
+        await product.waitIdle();
+        await product.reload();
+        await product.send('Third question.');
+        await product.waitIdle();
+        await product.reload();
+        await product.send('Fourth question.');
+        await product.waitIdle();
+        await product.expectReply('Fourth answer.');
+        expect(model.requests('main')).toHaveLength(4);
+      },
+    },
   },
   negative: {
     'fails while a turn is running': {

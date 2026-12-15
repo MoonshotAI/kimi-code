@@ -104,7 +104,6 @@ describe('ProgramMcpSets', () => {
     await Promise.all(created.map((sets) => sets.dispose()));
     await oauth.dispose();
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
     disposables.dispose();
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   });
@@ -150,6 +149,7 @@ describe('ProgramMcpSets', () => {
       oauth,
       plugins: {
         enabledMcpServers: async () => pluginServers,
+        enabledManagedMcpServers: async () => ({}),
         mcpServerEntries: async () =>
           Object.entries(pluginServers).map(([name, config]) => ({ name, config, pluginId: 'plugin', serverName: name })),
         onDidReload: pluginReloads.event,
@@ -705,7 +705,7 @@ describe('ProgramMcpSets', () => {
     const openSession = async (cwd: string, pinned?: string) => {
       const lease = await sets.acquire(pinned);
       const environment = Object.assign(
-        new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] }),
+        new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'], pathClass: hostPathClass }),
         { process: new HostProcessService() },
       );
       const envLease = { environment, track: <T,>(resource: T): T => resource, dispose: () => {} };

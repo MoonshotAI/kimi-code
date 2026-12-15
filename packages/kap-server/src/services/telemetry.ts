@@ -8,7 +8,7 @@ import {
   ITelemetryService,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { createKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
+import { createKimiDeviceId } from '@moonshot-ai/kimi-code-account';
 
 const SERVER_TELEMETRY_APP_NAME = 'kimi-code-cli';
 const SERVER_TELEMETRY_UI_MODE = 'web';

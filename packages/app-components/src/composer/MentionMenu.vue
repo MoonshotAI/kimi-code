@@ -6,7 +6,7 @@ import { fileMentionIconSvg, mentionIconSvg, mentionMatchSpans, type MentionMatc
 import type { MentionItem } from '@moonshot-ai/app-client/composables';
 import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import type { FileItem } from '@moonshot-ai/app-core/client/types';
-import { skillDirectoryName, skillIdentity, skillSourceKind } from '@moonshot-ai/app-core/lib';
+import { formatSkillSourceLabel, skillIdentity, skillSourceKind } from '@moonshot-ai/app-core/lib';
 import AuthMedia from '../chat/AuthMedia.vue';
 import VideoRailPreview from '../chat/VideoRailPreview.vue';
 import ComposerMenuHints from './ComposerMenuHints.vue';
@@ -101,10 +101,8 @@ function skillSpans(item: Extract<MentionItem, { kind: 'skill' }>): MentionMatch
 }
 
 function skillWorkspaceLabel(item: Extract<MentionItem, { kind: 'skill' }>): string | undefined {
-  const workspace = skillDirectoryName(item.skill.workspaceDir);
-  if (workspace !== undefined) return workspace;
-  const source = skillSourceKind(item.skill.source);
-  return source === undefined ? undefined : t(`mention.${source}`);
+  const source = item.sourceKind ?? skillSourceKind(item.skill.source);
+  return formatSkillSourceLabel(source, item.workspaceLabel, t);
 }
 
 function attachmentLabelSpans(item: Extract<MentionItem, { kind: 'attachment' }>): MentionMatchSpan[] {

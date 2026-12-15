@@ -102,6 +102,8 @@ describe('experimental feature command handlers', () => {
     );
     expect(host.track).toHaveBeenCalledWith('experimental_features_apply', {
       changed: 1,
+      changed_keys: 'prompt_prediction',
+      beta_enabled: false,
       flags: '',
     });
   });
@@ -147,6 +149,8 @@ describe('experimental feature command handlers', () => {
 
     expect(host.track).toHaveBeenCalledWith('experimental_features_apply', {
       changed: 1,
+      changed_keys: 'wait_for',
+      beta_enabled: false,
       flags: 'prompt_prediction,wait_for',
     });
   });

@@ -1,3 +1,5 @@
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { Event } from '#/_base/event';
+import { canonicalProjectRoot } from '#/_base/utils/paths';
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { createServices } from '#/_base/di/test';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -83,6 +86,7 @@ describe('McpRegistryService', () => {
     workspaceTrustEnabled = true;
     const ix = createServices(disposables, {
       additionalServices: (reg) => {
+        reg.defineInstance(IManagedPolicyService, stubManagedPolicyService());
         reg.defineInstance(IFileSystemStorageService, new InMemoryStorageService());
         reg.definePartialInstance(IBootstrapService, {
           homeDir: home,
@@ -98,7 +102,7 @@ describe('McpRegistryService', () => {
         reg.defineInstance(IHostFileSystem, new HostFileSystem());
         reg.definePartialInstance(IAtomicDocumentStore, {
           get: async <T>(_scope: string, key: string) => {
-            if (!trusted || (trustedKey !== undefined && key !== encodeWorkDirKey(trustedKey))) {
+            if (!trusted || (trustedKey !== undefined && key !== encodeWorkDirKey(canonicalProjectRoot(trustedKey)))) {
               return undefined;
             }
             return {} as T;
@@ -134,7 +138,6 @@ describe('McpRegistryService', () => {
 
   afterEach(async () => {
     disposables.dispose();
-    vi.unstubAllEnvs();
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   });
 

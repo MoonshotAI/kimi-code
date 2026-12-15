@@ -1,4 +1,6 @@
+import type { ComponentPublicInstance } from 'vue';
 import type { AppModel } from '@moonshot-ai/app-core/api';
+import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 import { modelThinkingAvailability, segmentsFor } from '@moonshot-ai/app-core/lib';
 import type { ModelSearchTextRange, modelCapabilityItems } from '@moonshot-ai/app-client/lib';
 
@@ -9,11 +11,17 @@ export interface SearchHighlightPart {
   matched: boolean;
 }
 
-export interface QuickModelMenuEmits {
-  selectModel: [modelId: string, effort?: string, fromSearch?: boolean];
-  selectEffort: [effort: string];
-  selectProvider: [providerId: string];
+export interface ModelSelectMenuEmits {
+  action: [action: ModelSelectMenuAction];
   dismiss: [];
+}
+
+export function trackRowElement(rowElements: Map<string, HTMLElement>, key: string): (el: unknown) => void {
+  return (el) => {
+    const node: unknown = el instanceof HTMLElement ? el : (el as ComponentPublicInstance | null)?.$el;
+    if (node instanceof HTMLElement) rowElements.set(key, node);
+    else rowElements.delete(key);
+  };
 }
 
 export function supportsThinkingSubmenu(model: AppModel): boolean {

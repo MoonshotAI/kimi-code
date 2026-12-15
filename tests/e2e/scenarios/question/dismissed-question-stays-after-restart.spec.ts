@@ -14,6 +14,7 @@ scenario(
     model.script(
       askUserQuestion({ questions: [{ question, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] }),
       say('No answer, so I will keep the current setup.'),
+      say('The current setup stays.'),
     );
 
     await product.send('Help me choose a database.');
@@ -24,6 +25,11 @@ scenario(
     await product.restart();
     await product.expectTool({ name: 'AskUserQuestion', target: question, status: 'done' });
     await product.expectReply('No answer, so I will keep the current setup.');
-    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main'), '重启后保留已关闭的问题，不重发模型请求').toHaveLength(2);
+
+    await product.send('So what happens now?');
+    await product.waitIdle();
+    await product.expectReply('The current setup stays.');
+    expect(model.requests('main'), '关闭问题并重启后追问只增加一次请求').toHaveLength(3);
   },
 );

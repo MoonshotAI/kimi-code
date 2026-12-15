@@ -54,7 +54,7 @@ withDefaults(defineProps<{
   font-weight: inherit;
   line-height: inherit;
 }
-.ui-badge--info { background: var(--color-accent-soft); color: var(--color-accent-hover); border-color: var(--color-accent-bd); }
+.ui-badge--info { background: var(--color-accent-soft); color: var(--color-link); border-color: var(--color-accent-bd); }
 .ui-badge--success { background: var(--color-success-soft); color: var(--color-success); border-color: var(--color-success-bd); }
 .ui-badge--warning { background: var(--color-warning-soft); color: var(--color-warning); border-color: var(--color-warning-bd); }
 .ui-badge--danger { background: var(--color-danger-soft); color: var(--color-danger); border-color: var(--color-danger-bd); }

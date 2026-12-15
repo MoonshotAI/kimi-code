@@ -8,6 +8,8 @@ import {
 import type {
   AppSession,
   AppWarning,
+  DeleteSessionInput,
+  DeleteSessionResult,
   ReadRequestOptions,
   SessionGroup,
   SessionGroupsPage,
@@ -15,6 +17,7 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import { logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { t } from '../client/deps';
+import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { configStore } from './config';
 import { hostsStore } from './hosts';
@@ -22,7 +25,6 @@ import { sessionsStore } from './sessions';
 import { sessionRatingStore } from './sessionRating';
 import { connectionStore } from './connection';
 import { permissionsStore } from './permissions';
-import { sessionViewsStore } from './sessionViews';
 import {
   SESSIONS_INITIAL_PAGE_SIZE,
   workspacesStore,
@@ -31,14 +33,9 @@ import {
 
 export const SESSIONS_EXPAND_BATCH = 5;
 export const FLAT_SESSIONS_PAGE_SIZE = 50;
-const FLAT_LOAD_MORE_MAX_PAGES = 5;
 
 export interface SessionListHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
   onSessionsArchivedLocally?: (ids: string[]) => Promise<void>;
   onSessionDeletedLocally?: (id: string) => Promise<void>;
   notify?: (warning: AppWarning) => void;
@@ -62,7 +59,7 @@ export interface FiredSessionGroupPage {
   signal: AbortSignal;
 }
 
-function withFallbackSessionTitle(s: AppSession): AppSession {
+export function withFallbackSessionTitle(s: AppSession): AppSession {
   if (s.title !== '') return s;
   return { ...s, title: s.lastPrompt ?? s.id.slice(0, 12) };
 }
@@ -272,21 +269,25 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     }
   }
 
-  async function deleteSession(id: string): Promise<boolean> {
+  async function deleteSessionWithOptions(id: string, input?: DeleteSessionInput): Promise<DeleteSessionResult | null> {
     sessionRatingStore().endSession(id);
     try {
       const api = getClientApi();
-      await api.deleteSession(id);
+      const result = input === undefined ? await api.deleteSession(id) : await api.deleteSession(id, input);
       await applySessionDeletedLocally(id);
-      return true;
+      return result ?? { deleted: true };
     } catch (err) {
       if (deletedTombstoneIds.has(id)) {
         await applySessionDeletedLocally(id);
-        return true;
+        return { deleted: true };
       }
       sessionListHooks?.pushOperationFailure('deleteSession', err, { sessionId: id });
-      return false;
+      return null;
     }
+  }
+
+  async function deleteSession(id: string): Promise<boolean> {
+    return (await deleteSessionWithOptions(id)) !== null;
   }
 
   async function applyRemoteSessionArchived(
@@ -724,155 +725,6 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     );
   }
 
-  function upsertFlatSessionsPage(
-    page: SessionsPage,
-    opts?: { resetFrontier?: boolean; excludePinnedWorkspaces?: boolean },
-  ): number {
-    const existing = new Set(sessionsStore().sessions.map((s) => s.id));
-    const fresh = page.items
-      .filter(
-        (s) =>
-          !existing.has(s.id) &&
-          !archivedTombstoneIds.has(s.id) &&
-          !deletedTombstoneIds.has(s.id) &&
-          (s.lastPrompt ?? '').length > 0,
-      )
-      .map(withFallbackSessionTitle);
-    for (const s of fresh) poolInsertsDuringLoad.add(s.id);
-    if (fresh.length > 0) sessionsStore().setSessions([...sessionsStore().sessions, ...fresh]);
-    for (const item of page.items) {
-      if (existing.has(item.id) && item.pullRequest !== undefined) {
-        const pr = item.pullRequest;
-        sessionsStore().updateSession(item.id, (s) => (s.pullRequest === pr ? s : { ...s, pullRequest: pr }));
-      }
-    }
-    if (page.items.length > 0) {
-      const pageOldest = Math.min(...page.items.map((s) => Date.parse(s.updatedAt)));
-      const frontier = sessionViewsStore().flatSessionsFrontier;
-      sessionViewsStore().setFlatSessionsFrontier(
-        opts?.resetFrontier === true || frontier === null
-          ? pageOldest
-          : Math.min(frontier, pageOldest),
-      );
-    }
-    flatSessionsNextPageToken.value = page.nextPageToken;
-    flatSessionsHasMore.value = page.hasMore;
-    const visibleWorkspaceIds = new Set(workspacesStore().workspacesView.map((w) => w.id));
-    const pinnedWorkspaceIds =
-      opts?.excludePinnedWorkspaces === true
-        ? new Set(workspacesStore().pinnedWorkspaceIds)
-        : null;
-    return page.items.filter((s) => {
-      if (
-        (s.lastPrompt ?? '').length === 0 ||
-        archivedTombstoneIds.has(s.id) ||
-        deletedTombstoneIds.has(s.id)
-      ) {
-        return false;
-      }
-      const wid = workspacesStore().workspaceIdForSession({ workspaceId: s.workspaceId, cwd: s.cwd });
-      if (!visibleWorkspaceIds.has(wid)) return false;
-      if (pinnedWorkspaceIds?.has(wid)) return false;
-      return true;
-    }).length;
-  }
-
-  async function fetchFlatSessionsFirstPage(options?: ReadRequestOptions): Promise<void> {
-    const requestOptions = backgroundReadOptions(options);
-    requestOptions.signal.throwIfAborted();
-    const page = await getClientApi().listSessions({
-      pageSize: FLAT_SESSIONS_PAGE_SIZE,
-      include: 'git',
-    }, requestOptions);
-    requestOptions.signal.throwIfAborted();
-    upsertFlatSessionsPage(page, { resetFrontier: true });
-    flatSessionsSeeded.value = true;
-  }
-
-  async function ensureFlatSessions(): Promise<void> {
-    if (flatSessionsSeeded.value || flatSessionsLoading.value) return;
-    const options = backgroundReadOptions();
-    flatSessionsLoading.value = true;
-    try {
-      await fetchFlatSessionsFirstPage(options);
-    } catch (err) {
-      if (!options.signal.aborted) sessionListHooks?.pushOperationFailure('ensureFlatSessions', err);
-    } finally {
-      if (!options.signal.aborted) flatSessionsLoading.value = false;
-    }
-  }
-
-  async function loadMoreFlatSessions(opts?: {
-    excludePinnedWorkspaces?: boolean;
-    minUnpinnedCount?: number;
-  }): Promise<void> {
-    if (flatSessionsLoading.value || flatSessionsLoadingMore.value) return;
-    if (!flatSessionsHasMore.value) return;
-    const options = backgroundReadOptions();
-    flatSessionsLoadingMore.value = true;
-    try {
-      if (!flatSessionsSeeded.value) {
-        await fetchFlatSessionsFirstPage(options);
-        if (
-          opts?.excludePinnedWorkspaces !== true ||
-          sessionViewsStore().unpinnedFlatSessionsAll.length >=
-            (opts.minUnpinnedCount ?? FLAT_SESSIONS_PAGE_SIZE)
-        ) {
-          return;
-        }
-      }
-      if (flatSessionsNextPageToken.value === null) return;
-      for (let attempt = 0; attempt < FLAT_LOAD_MORE_MAX_PAGES; attempt += 1) {
-        options.signal.throwIfAborted();
-        const pageToken = flatSessionsNextPageToken.value;
-        if (pageToken === null || !flatSessionsHasMore.value) break;
-        let page: SessionsPage;
-        try {
-          page = await getClientApi().listSessions({
-            pageSize: FLAT_SESSIONS_PAGE_SIZE,
-            pageToken,
-            include: 'git',
-          }, options);
-        } catch (err) {
-          options.signal.throwIfAborted();
-          if (!isPageTokenMismatchError(err)) throw err;
-          flatSessionsNextPageToken.value = null;
-          await fetchFlatSessionsFirstPage(options);
-          break;
-        }
-        options.signal.throwIfAborted();
-        const added = upsertFlatSessionsPage(page, {
-          excludePinnedWorkspaces: opts?.excludePinnedWorkspaces,
-        });
-        if (opts?.excludePinnedWorkspaces === true && opts.minUnpinnedCount !== undefined) {
-          if (sessionViewsStore().unpinnedFlatSessionsAll.length >= opts.minUnpinnedCount) break;
-        } else if (added > 0) {
-          break;
-        }
-      }
-    } catch (err) {
-      if (!options.signal.aborted) sessionListHooks?.pushOperationFailure('loadMoreFlatSessions', err);
-    } finally {
-      if (!options.signal.aborted) flatSessionsLoadingMore.value = false;
-    }
-  }
-
-  async function ensureSidebarFlatSessions(
-    minUnpinnedCount = FLAT_SESSIONS_PAGE_SIZE,
-  ): Promise<void> {
-    await ensureFlatSessions();
-    if (
-      flatSessionsSeeded.value &&
-      flatSessionsHasMore.value &&
-      sessionViewsStore().unpinnedFlatSessionsAll.length < minUnpinnedCount
-    ) {
-      await loadMoreFlatSessions({
-        excludePinnedWorkspaces: true,
-        minUnpinnedCount,
-      });
-    }
-  }
-
   async function fetchDoneSessionsFirstPage(options: ReadRequestOptions & { signal: AbortSignal }): Promise<void> {
     options.signal.throwIfAborted();
     const page = await getClientApi().listSessions({
@@ -1211,16 +1063,12 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     hydrateLiveSession,
     loadMoreSessions,
     loadedInWorkspace,
-    ensureFlatSessions,
-    ensureSidebarFlatSessions,
-    loadMoreFlatSessions,
     ensureDoneSessions,
     loadMoreDoneSessions,
     loadAllSessions,
     backfillWorkspaceSessions,
     loadFirstWorkspacePage,
     removeHostSessions,
-    fetchFlatSessionsFirstPage,
     notePoolInsert,
     clearPoolInserts,
     takePendingLiveHydrateIds,
@@ -1229,6 +1077,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     noteSessionDeleted,
     applySessionDeletedLocally,
     deleteSession,
+    deleteSessionWithOptions,
     applyRemoteSessionArchived,
     applyRemoteSessionRestored,
     restoreSession,

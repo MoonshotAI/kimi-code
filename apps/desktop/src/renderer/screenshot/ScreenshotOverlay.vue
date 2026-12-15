@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button, Icon, IconButton, Kbd, SegmentedControl, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, isImeKeyEvent, Kbd, resetImeComposition, SegmentedControl, Tooltip } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -119,7 +119,7 @@ function hintKeys(binding: string): string[] {
   return bindingKeyNames(binding);
 }
 
-const COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00c7be', '#1783ff', '#af52de', '#ffffff'];
+const COLORS = ['#ff3b30', '#d97706', '#ffcc00', '#34c759', '#00c7be', '#1783ff', '#af52de', '#ffffff'];
 const bridge = window.shotBridge;
 const context = ref<ScreenshotOverlayContext | null>(null);
 const i18n = useI18n();
@@ -136,7 +136,6 @@ const selectedTool = ref<ScreenshotTool | null>(null);
 const propertyTool = computed(() => tool.value === 'select' ? selectedTool.value ?? 'select' : tool.value);
 const style = ref<ScreenshotToolStyle>({ color: COLORS[0]!, width: 4, fill: false, fontSize: 24, pixelSize: 16 });
 const comment = ref('');
-const { handleCompositionStart, handleCompositionEnd, resetComposition, isComposingKeyEvent } = useImeComposition();
 const manipulatingSelection = ref(false);
 const toolbarSize = ref({ width: 552, height: 42, rowHeight: 42 });
 const toolbarAnchor = ref<Point | null>(null);
@@ -171,6 +170,7 @@ const s = computed(() => STRINGS[context.value?.locale ?? 'en']);
 const ratioX = computed(() => context.value === null ? 1 : context.value.sourceSize.width / context.value.displaySize.width);
 const ratioY = computed(() => context.value === null ? 1 : context.value.sourceSize.height / context.value.displaySize.height);
 const sourceBounds = computed(() => ({ x: 0, y: 0, width: context.value?.sourceSize.width ?? 1, height: context.value?.sourceSize.height ?? 1 }));
+const frameStyle = computed(() => context.value === null ? {} : { width: `${context.value.displaySize.width}px`, height: `${context.value.displaySize.height}px` });
 const selectionDisplay = computed(() => selection.value === null ? null : displayRect(selection.value, ratioX.value, ratioY.value));
 const hoverRect = computed(() => {
   const ctx = context.value;
@@ -608,7 +608,7 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
 }
 
 function onCommentKeydown(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key !== 'Enter') return;
+  if (isImeKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key !== 'Enter') return;
   event.preventDefault();
   void perform('add');
 }
@@ -646,7 +646,7 @@ async function perform(action: ScreenshotOutputAction): Promise<void> {
 }
 
 function handleKey(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     cancelCapture();
@@ -830,7 +830,7 @@ async function setContext(value: ScreenshotOverlayContext | null): Promise<void>
   pointer.value = null;
   previewEnabled.value = true;
   comment.value = '';
-  resetComposition();
+  resetImeComposition();
   busy.value = false;
   toolbarAnchor.value = null;
   message.value = '';
@@ -940,7 +940,7 @@ onBeforeUnmount(() => {
     @contextmenu="onContextMenu"
     @wheel="onWheel"
   >
-    <img v-show="frameReady" ref="frameRef" class="shot__frame" alt="" crossorigin="anonymous" draggable="false" />
+    <img v-show="frameReady" ref="frameRef" class="shot__frame" :style="frameStyle" alt="" crossorigin="anonymous" draggable="false" />
     <div
       v-for="(rect, index) in dimRects"
       :key="index"
@@ -1067,7 +1067,7 @@ onBeforeUnmount(() => {
         </label>
       </div>
       <div class="shot__comment">
-        <textarea id="shot-comment" v-model="comment" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" @compositionstart="handleCompositionStart" @compositionend="handleCompositionEnd" />
+        <textarea id="shot-comment" v-model="comment" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" />
       </div>
       <div class="shot__conversation-actions" role="group" :aria-label="s.add">
         <Tooltip :text="s.addHint">

@@ -194,7 +194,9 @@ describe('projectDirAt', () => {
     await expect(dirAt('plain', 'plain-alias')).resolves.toBe(lab.dir('plain'));
     await expect(dirAt('plain-alias', 'plain')).resolves.toBe(join(lab.base, 'plain-alias'));
     await expect(accepts('plain', 'plain-alias/sub')).resolves.toBe(false);
-    await expect(projectDirAt(lab.dir('app'), `${lab.base}/app/to-mirrors/..`, { fs, homeDirs })).resolves.toBeUndefined();
+    const parentOfLink = projectDirAt(lab.dir('app'), `${lab.base}/app/to-mirrors/..`, { fs, homeDirs });
+    const parentPlace = process.platform === 'win32' ? lab.dir('app') : undefined;
+    await expect(parentOfLink).resolves.toBe(parentPlace);
   });
 
   it('answers for directories that do not exist by the place they would have', async () => {
@@ -212,12 +214,13 @@ describe('projectDirAt', () => {
   it('accepts no path that is not absolute on the host', async () => {
     repositories();
     const root = lab.dir('app');
-    const ports = { fs, homeDirs, pathClass: 'posix' as const };
+    const ports = { fs, homeDirs };
 
-    for (const dir of [relative(process.cwd(), realpathSync(root)), '.', '~/app', '']) {
+    for (const dir of [relative(lab.base, realpathSync(root)), '.', '~/app', '']) {
       await expect(projectDirAt(root, dir, ports)).resolves.toBeUndefined();
     }
-    await expect(projectDirAt(process.cwd(), String.raw`C:\app`, ports)).resolves.toBeUndefined();
+    const drivePath = process.platform === 'win32' ? String.raw`C:app` : String.raw`C:\app`;
+    await expect(projectDirAt(process.cwd(), drivePath, ports)).resolves.toBeUndefined();
   });
 });
 

@@ -31,7 +31,6 @@ afterEach(() => {
   host.remove();
   window.getSelection()?.removeAllRanges();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 

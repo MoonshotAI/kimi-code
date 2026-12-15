@@ -4,7 +4,7 @@ import type {
   FeedbackAvailability,
   FeedbackSubmitInput,
   FeedbackSubmitResult,
-} from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 
@@ -120,6 +120,10 @@ export interface SessionPromptWithSkillsRpcInput extends SessionPromptRpcInput {
 
 export interface SessionIdRpcInput {
   readonly sessionId: string;
+}
+
+export interface CancelRpcInput extends SessionIdRpcInput {
+  readonly promptId?: string;
 }
 
 export interface ImportContextRpcInput extends SessionIdRpcInput {
@@ -293,6 +297,8 @@ export abstract class SDKRpcClientBase {
 
   abstract onConfigSectionChanged(listener: (change: ConfigSectionChange) => void): Unsubscribe;
 
+  abstract onConfigDiagnosticsChanged(listener: (diagnostics: ConfigDiagnostics) => void): Unsubscribe;
+
   abstract getExperimentalFeatures(): Promise<readonly ExperimentalFeatureState[]>;
 
   async getExperimentalBetaState(): Promise<BetaMasterSwitchState> {
@@ -432,7 +438,7 @@ export abstract class SDKRpcClientBase {
     return false;
   }
 
-  abstract cancel(input: SessionIdRpcInput): Promise<void>;
+  abstract cancel(input: CancelRpcInput): Promise<void>;
 
   abstract clearContext(input: SessionIdRpcInput): Promise<void>;
 

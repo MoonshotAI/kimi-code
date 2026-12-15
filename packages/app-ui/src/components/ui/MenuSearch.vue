@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import Icon from './Icon.vue';
-import { useImeComposition } from '../../composables/useImeComposition';
+import { isImeKeyEvent } from '../../composables/imeComposition';
 
 defineProps<{
   modelValue: string;
   placeholder?: string;
   ariaLabel?: string;
   divider?: boolean;
+  activeDescendant?: string;
+  controls?: string;
 }>();
 
 const emit = defineEmits<{
@@ -17,7 +19,6 @@ const emit = defineEmits<{
 }>();
 
 const input = ref<HTMLInputElement>();
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 function focus(): void {
   input.value?.focus();
@@ -26,7 +27,7 @@ function focus(): void {
 defineExpose({ focus });
 
 function onKeydown(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     emit('escape');
@@ -48,9 +49,9 @@ function onKeydown(event: KeyboardEvent): void {
       :value="modelValue"
       :placeholder="placeholder"
       :aria-label="ariaLabel ?? placeholder"
+      :aria-activedescendant="activeDescendant"
+      :aria-controls="controls"
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
-      @compositionstart="handleCompositionStart"
-      @compositionend="handleCompositionEnd"
       @keydown="onKeydown"
     />
   </div>
@@ -70,6 +71,10 @@ function onKeydown(event: KeyboardEvent): void {
   border-bottom: var(--p-hairline) solid var(--color-line);
 }
 .ui-menu-search--divider:focus-within { border-bottom-color: var(--color-line-strong); }
+.ui-menu-search--divider:first-child {
+  margin-top: calc(-1 * var(--menu-pad));
+  padding-block: calc(var(--menu-item-padding-block) + var(--menu-pad) / 2);
+}
 .ui-menu-search > :deep(svg) { flex: none; }
 .ui-menu-search__input {
   flex: 1;
