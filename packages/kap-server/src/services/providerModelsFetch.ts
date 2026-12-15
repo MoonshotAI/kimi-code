@@ -1,4 +1,7 @@
-import { getLlmHeadersTimeoutDispatcher } from '@moonshot-ai/core/llm/transport/headers-timeout';
+import {
+  findTlsCertificateError,
+  getLlmHeadersTimeoutDispatcher,
+} from '@moonshot-ai/core/llm/transport/headers-timeout';
 import { parseKimiCodeCustomHeaders } from '@moonshot-ai/kimi-code-account';
 import {
   buildModelsRequestHeaders,
@@ -14,7 +17,7 @@ import {
   sensitiveModelsHeaderValues,
   withoutCredentialHeaders,
   type FetchProviderModelsResult,
-} from '@moonshot-ai/kimi-code-product/provider-models';
+} from "@moonshot-ai/kimi-code-product/provider-models";
 
 type LlmDispatcher = ReturnType<typeof getLlmHeadersTimeoutDispatcher>;
 
@@ -36,6 +39,7 @@ export interface FetchCustomProviderModelsOptions {
   type: string;
   baseUrl: string;
   apiKey?: string;
+  caCert?: string;
   headers?: Readonly<Record<string, string>>;
   timeoutMs?: number;
   env?: Env;
@@ -47,24 +51,31 @@ export function parseModelsHttpUrl(raw: string): URL {
   try {
     parsed = new URL(raw);
   } catch {
-    throw new InvalidModelsBaseUrlError('base_url must be a valid absolute http(s) URL');
+    throw new InvalidModelsBaseUrlError(
+      "base_url must be a valid absolute http(s) URL",
+    );
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new InvalidModelsBaseUrlError('base_url must use http or https');
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new InvalidModelsBaseUrlError("base_url must use http or https");
   }
-  if (parsed.username !== '' || parsed.password !== '') {
-    throw new InvalidModelsBaseUrlError('base_url must not contain embedded credentials');
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new InvalidModelsBaseUrlError(
+      "base_url must not contain embedded credentials",
+    );
   }
   return parsed;
 }
 
-async function readBodyWithLimit(response: Response, maxBytes: number): Promise<string> {
-  const declared = Number(response.headers.get('content-length') ?? 0);
+async function readBodyWithLimit(
+  response: Response,
+  maxBytes: number,
+): Promise<string> {
+  const declared = Number(response.headers.get("content-length") ?? 0);
   if (Number.isFinite(declared) && declared > maxBytes) {
     await response.body?.cancel().catch(() => {});
     throw new ModelsBodyTooLargeError();
   }
-  if (response.body === null) return '';
+  if (response.body === null) return "";
   const reader = response.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
@@ -103,28 +114,28 @@ async function requestCandidate(
   let headers = baseHeaders;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
     const init = {
-      method: 'GET',
+      method: "GET",
       headers,
-      redirect: 'manual',
+      redirect: "manual",
       signal,
       ...(dispatcher !== undefined ? { dispatcher } : {}),
     } as unknown as Parameters<typeof fetch>[1];
     const response = await doFetch(current.toString(), init);
     if (REDIRECT_STATUSES.has(response.status)) {
-      const location = response.headers.get('location');
+      const location = response.headers.get("location");
       await response.body?.cancel().catch(() => {});
       if (location === null) {
         return {
           ok: false,
-          kind: 'http',
+          kind: "http",
           status: response.status,
-          detail: 'Redirect response is missing a Location header',
+          detail: "Redirect response is missing a Location header",
         };
       }
       if (redirects === MAX_REDIRECTS) {
         return {
           ok: false,
-          kind: 'http',
+          kind: "http",
           status: response.status,
           detail: `Too many redirects (more than ${MAX_REDIRECTS})`,
         };
@@ -135,11 +146,12 @@ async function requestCandidate(
       } catch {
         return {
           ok: false,
-          kind: 'network',
-          detail: 'Upstream redirected to an invalid or non-http(s) URL',
+          kind: "network",
+          detail: "Upstream redirected to an invalid or non-http(s) URL",
         };
       }
-      if (next.origin !== current.origin) headers = withoutCredentialHeaders(headers);
+      if (next.origin !== current.origin)
+        headers = withoutCredentialHeaders(headers);
       current = next;
       continue;
     }
@@ -148,15 +160,22 @@ async function requestCandidate(
       return NEXT_MODELS_CANDIDATE;
     }
     const isSuccess = response.status >= 200 && response.status < 300;
-    const maxBodyBytes = isSuccess ? FETCH_MODELS_MAX_BODY_BYTES : ERROR_BODY_LIMIT_BYTES;
+    const maxBodyBytes = isSuccess
+      ? FETCH_MODELS_MAX_BODY_BYTES
+      : ERROR_BODY_LIMIT_BYTES;
     try {
       const body = await readBodyWithLimit(response, maxBodyBytes);
-      return classifyModelsResponse(response.status, body, apiKey, headerSecrets);
+      return classifyModelsResponse(
+        response.status,
+        body,
+        apiKey,
+        headerSecrets,
+      );
     } catch (error) {
       if (error instanceof ModelsBodyTooLargeError) {
         return {
           ok: false,
-          kind: 'tooLarge',
+          kind: "tooLarge",
           status: response.status,
           detail: `Model list response exceeded the ${maxBodyBytes} byte limit`,
         };
@@ -164,23 +183,27 @@ async function requestCandidate(
       throw error;
     }
   }
-  return { ok: false, kind: 'http', detail: `Too many redirects (more than ${MAX_REDIRECTS})` };
+  return {
+    ok: false,
+    kind: "http",
+    detail: `Too many redirects (more than ${MAX_REDIRECTS})`,
+  };
 }
 
 export async function fetchCustomProviderModels(
   options: FetchCustomProviderModelsOptions,
 ): Promise<FetchProviderModelsResult> {
   const env = options.env ?? process.env;
-  const apiKey = options.apiKey?.trim() ?? '';
+  const apiKey = options.apiKey?.trim() ?? "";
   const candidates = buildModelsUrlCandidates(options.baseUrl, options.type);
   if (candidates.length === 0) {
     return {
       ok: false,
-      kind: 'notFound',
+      kind: "notFound",
       detail:
-        options.type === 'vertexai'
-          ? 'Vertex AI does not support fetching model lists'
-          : 'No model list URL could be derived from base_url',
+        options.type === "vertexai"
+          ? "Vertex AI does not support fetching model lists"
+          : "No model list URL could be derived from base_url",
     };
   }
   for (const candidate of candidates) parseModelsHttpUrl(candidate);
@@ -190,13 +213,27 @@ export async function fetchCustomProviderModels(
     FETCH_MODELS_MAX_TIMEOUT_MS,
   );
   const headers: Record<string, string> = {
-    accept: 'application/json',
+    accept: "application/json",
     ...sanitizeModelsHeaders(parseKimiCodeCustomHeaders(env)),
     ...sanitizeModelsHeaders(options.headers),
     ...buildModelsRequestHeaders(options.type, apiKey),
   };
   const headerSecrets = sensitiveModelsHeaderValues(headers);
-  const dispatcher = getLlmHeadersTimeoutDispatcher(timeoutMs, env);
+  const trimmedCaCert = options.caCert?.trim();
+  const caCert =
+    trimmedCaCert !== undefined && trimmedCaCert !== ""
+      ? trimmedCaCert
+      : undefined;
+  let dispatcher: LlmDispatcher;
+  try {
+    dispatcher = getLlmHeadersTimeoutDispatcher(timeoutMs, env, caCert);
+  } catch (error) {
+    return {
+      ok: false,
+      kind: "network",
+      detail: describeModelsNetworkError(error, apiKey, headerSecrets),
+    };
+  }
   const doFetch = options.fetchImpl ?? fetch;
   const signal = AbortSignal.timeout(timeoutMs);
 
@@ -214,11 +251,23 @@ export async function fetchCustomProviderModels(
       );
     } catch (error) {
       if (isModelsTimeoutError(error)) {
-        return { ok: false, kind: 'timeout', detail: `Request timed out after ${timeoutMs}ms` };
+        return {
+          ok: false,
+          kind: "timeout",
+          detail: `Request timed out after ${timeoutMs}ms`,
+        };
+      }
+      const tls = findTlsCertificateError(error);
+      if (tls !== undefined) {
+        return {
+          ok: false,
+          kind: "network",
+          detail: `TLS certificate verification failed (${tls.code}). Configure CA Certificate Path or NODE_EXTRA_CA_CERTS.`,
+        };
       }
       return {
         ok: false,
-        kind: 'network',
+        kind: "network",
         detail: describeModelsNetworkError(error, apiKey, headerSecrets),
       };
     }
@@ -226,8 +275,8 @@ export async function fetchCustomProviderModels(
   }
   return {
     ok: false,
-    kind: 'notFound',
+    kind: "notFound",
     status: 404,
-    detail: `No model list endpoint found (tried ${candidates.join(', ')})`,
+    detail: `No model list endpoint found (tried ${candidates.join(", ")})`,
   };
 }

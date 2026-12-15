@@ -13,6 +13,7 @@ export interface ProviderConfig {
   modelSource?: ModelSource;
 
   baseUrl?: string;
+  caCert?: string;
   searchUrl?: string;
   feedbackUrl?: string;
   customHeaders?: Record<string, string>;

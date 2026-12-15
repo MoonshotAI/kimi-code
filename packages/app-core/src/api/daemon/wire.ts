@@ -117,58 +117,84 @@ import type {
   workspaceFsMkdirResponseSchema,
   workspaceGitBranchesResponseSchema,
   z,
-} from '@moonshot-ai/kap-server/contract';
+} from "@moonshot-ai/kap-server/contract";
 
 export type WireEnvelope<T> = Envelope<T>;
 
 export type WirePage<T> = PageResponse<T>;
 
-export type WireSessionsPage = Omit<z.infer<typeof listSessionsFlatResponseSchema>, 'items' | 'next_page_token'> & {
+export type WireSessionsPage = Omit<
+  z.infer<typeof listSessionsFlatResponseSchema>,
+  "items" | "next_page_token"
+> & {
   items: WireSession[];
   next_page_token?: string | null;
 };
 
-export type WireSessionIdsPage = Omit<z.infer<typeof listSessionsFlatResponseSchema>, 'items' | 'next_page_token'> & {
+export type WireSessionIdsPage = Omit<
+  z.infer<typeof listSessionsFlatResponseSchema>,
+  "items" | "next_page_token"
+> & {
   items: z.infer<typeof sessionIdProjectionSchema>[];
   next_page_token?: string | null;
 };
 
-export type WireSessionGroup = Omit<z.infer<typeof sessionWorkspaceGroupSchema>, 'sessions'> & {
+export type WireSessionGroup = Omit<
+  z.infer<typeof sessionWorkspaceGroupSchema>,
+  "sessions"
+> & {
   sessions: WireSession[];
 };
 
-export type WireSessionGroupsPage = Omit<z.infer<typeof listSessionsGroupedResponseSchema>, 'groups' | 'next_page_token'> & {
+export type WireSessionGroupsPage = Omit<
+  z.infer<typeof listSessionsGroupedResponseSchema>,
+  "groups" | "next_page_token"
+> & {
   groups: WireSessionGroup[];
   next_page_token?: string | null;
 };
 
-export type WireBatchSessionResponse = z.infer<typeof batchSessionsResponseSchema>;
+export type WireBatchSessionResponse = z.infer<
+  typeof batchSessionsResponseSchema
+>;
 
 export type WireSessionPullRequest = z.infer<typeof sessionPullRequestSchema>;
 
 export type WireSessionGit = z.infer<typeof sessionGitSchema>;
 
-export type WireSession = Omit<z.infer<typeof sessionSchema>, 'worktree'> & {
+export type WireSession = Omit<z.infer<typeof sessionSchema>, "worktree"> & {
   worktree?: WireSessionWorktree;
 };
 
 export type WireWorktreeBase = z.infer<typeof worktreeBaseSchema>;
 
-export type WireWorktreeSetupRequest = z.infer<typeof worktreeSetupRequestSchema>;
+export type WireWorktreeSetupRequest = z.infer<
+  typeof worktreeSetupRequestSchema
+>;
 
-export type WireWorktreeSetupStepKind = z.infer<typeof worktreeSetupStepKindSchema>;
+export type WireWorktreeSetupStepKind = z.infer<
+  typeof worktreeSetupStepKindSchema
+>;
 
 export type WireWorktreeSetupStep = z.infer<typeof worktreeSetupStepSchema>;
 
-export type WireWorktreeSetupFailure = z.infer<typeof worktreeSetupFailureSchema>;
+export type WireWorktreeSetupFailure = z.infer<
+  typeof worktreeSetupFailureSchema
+>;
 
 export type WireWorktreeSetup = z.infer<typeof worktreeSetupSchema>;
 
-export type WireSessionWorktree = Omit<z.infer<typeof sessionWorktreeSchema>, 'held_prompt'> & {
+export type WireSessionWorktree = Omit<
+  z.infer<typeof sessionWorktreeSchema>,
+  "held_prompt"
+> & {
   held_prompt?: WireWorktreeHeldPrompt;
 };
 
-export type WireWorktreeHeldPrompt = Omit<z.infer<typeof worktreeHeldPromptSchema>, 'content'> & {
+export type WireWorktreeHeldPrompt = Omit<
+  z.infer<typeof worktreeHeldPromptSchema>,
+  "content"
+> & {
   content: WireMessageContent[];
 };
 
@@ -182,19 +208,33 @@ export type WireWorktreeRisk = z.infer<typeof worktreeRiskSchema>;
 
 export type WireGitBranch = z.infer<typeof gitBranchSchema>;
 
-export type WireWorktreeUnavailableReason = z.infer<typeof worktreeUnavailableReasonSchema>;
+export type WireWorktreeUnavailableReason = z.infer<
+  typeof worktreeUnavailableReasonSchema
+>;
 
-export type WireWorkspaceGitBranches = z.infer<typeof workspaceGitBranchesResponseSchema>;
+export type WireWorkspaceGitBranches = z.infer<
+  typeof workspaceGitBranchesResponseSchema
+>;
 
-export type WireListWorktreesResponse = z.infer<typeof listWorktreesResponseSchema>;
+export type WireListWorktreesResponse = z.infer<
+  typeof listWorktreesResponseSchema
+>;
 
-export type WireInspectWorktreesResponse = z.infer<typeof inspectWorktreesResponseSchema>;
+export type WireInspectWorktreesResponse = z.infer<
+  typeof inspectWorktreesResponseSchema
+>;
 
-export type WireRemoveWorktreeResponse = z.infer<typeof removeWorktreeResponseSchema>;
+export type WireRemoveWorktreeResponse = z.infer<
+  typeof removeWorktreeResponseSchema
+>;
 
-export type WireLookupWorktreeResponse = z.infer<typeof lookupWorktreeResponseSchema>;
+export type WireLookupWorktreeResponse = z.infer<
+  typeof lookupWorktreeResponseSchema
+>;
 
-export type WireDeleteSessionResponse = z.infer<typeof deleteSessionResponseSchema>;
+export type WireDeleteSessionResponse = z.infer<
+  typeof deleteSessionResponseSchema
+>;
 
 export type WirePullRequest = z.infer<typeof fsPullRequestSchema>;
 
@@ -202,21 +242,34 @@ export type WirePullRequestStatus = z.infer<typeof fsPullRequestStatusSchema>;
 
 export type WireGitStatusResult = z.infer<typeof fsGitStatusResponseSchema>;
 
-export type WireGitStatusBatchResult = z.infer<typeof fsGitStatusBatchResponseSchema>;
+export type WireGitStatusBatchResult = z.infer<
+  typeof fsGitStatusBatchResponseSchema
+>;
 
-export type WirePullRequestLookupStatus = z.infer<typeof fsPullRequestLookupStatusSchema>;
+export type WirePullRequestLookupStatus = z.infer<
+  typeof fsPullRequestLookupStatusSchema
+>;
 
-export type WirePullRequestBatchResult = z.infer<typeof fsPullRequestBatchResponseSchema>;
+export type WirePullRequestBatchResult = z.infer<
+  typeof fsPullRequestBatchResponseSchema
+>;
 
 export type WireSessionRatingResult = z.infer<typeof sessionRatingResultSchema>;
 
-export type WireSessionRatingReport = Exclude<z.infer<typeof sessionRatingRequestSchema>, { op: 'evaluate' }>;
+export type WireSessionRatingReport = Exclude<
+  z.infer<typeof sessionRatingRequestSchema>,
+  { op: "evaluate" }
+>;
 
 export type WireSessionWarning = z.infer<typeof sessionWarningSchema>;
 
-export type WireSessionWarningsResponse = z.infer<typeof sessionWarningsResponseSchema>;
+export type WireSessionWarningsResponse = z.infer<
+  typeof sessionWarningsResponseSchema
+>;
 
-export type WireWorkspace = z.infer<typeof listWorkspacesResponseSchema>['items'][number];
+export type WireWorkspace = z.infer<
+  typeof listWorkspacesResponseSchema
+>["items"][number];
 
 export type WireFsBrowseEntry = z.infer<typeof fsBrowseEntrySchema>;
 
@@ -226,9 +279,15 @@ export type WireFsHomeResult = z.infer<typeof fsHomeResponseSchema>;
 
 export type WireFsMkdirResult = z.infer<typeof workspaceFsMkdirResponseSchema>;
 
-export type WireImageSource = Exclude<z.infer<typeof imageSourceSchema>, { kind: 'path' }>;
+export type WireImageSource = Exclude<
+  z.infer<typeof imageSourceSchema>,
+  { kind: "path" }
+>;
 
-export type WireFileContent = Omit<z.infer<typeof fileContentSchema>, 'file_id' | 'name' | 'media_type' | 'size'> & {
+export type WireFileContent = Omit<
+  z.infer<typeof fileContentSchema>,
+  "file_id" | "name" | "media_type" | "size"
+> & {
   file_id: string;
   name: string;
   media_type: string;
@@ -236,12 +295,22 @@ export type WireFileContent = Omit<z.infer<typeof fileContentSchema>, 'file_id' 
 };
 
 export type WireMessageContent =
-  | Exclude<z.infer<typeof messageContentSchema>, { type: 'image' | 'video' | 'file' }>
-  | (Omit<z.infer<typeof imageContentSchema>, 'source'> & { source: WireImageSource })
-  | (Omit<z.infer<typeof videoContentSchema>, 'source'> & { source: WireImageSource })
+  | Exclude<
+      z.infer<typeof messageContentSchema>,
+      { type: "image" | "video" | "file" }
+    >
+  | (Omit<z.infer<typeof imageContentSchema>, "source"> & {
+      source: WireImageSource;
+    })
+  | (Omit<z.infer<typeof videoContentSchema>, "source"> & {
+      source: WireImageSource;
+    })
   | WireFileContent;
 
-export type WirePromptSubmission = Omit<z.infer<typeof promptSubmissionSchema>, 'content'> & {
+export type WirePromptSubmission = Omit<
+  z.infer<typeof promptSubmissionSchema>,
+  "content"
+> & {
   content: WireMessageContent[];
 };
 
@@ -291,33 +360,53 @@ export type WireProvider = z.infer<typeof providerCatalogItemSchema>;
 
 export type WireProviderDetail = z.infer<typeof getProviderResponseSchema>;
 
-export type WireProviderRefreshResult = z.infer<typeof refreshProviderModelsResponseSchema>;
+export type WireProviderRefreshResult = z.infer<
+  typeof refreshProviderModelsResponseSchema
+>;
 
 export type WireCreateProviderModel = z.infer<typeof createProviderModelSchema>;
 
-export type WireCreateProviderRequest = z.infer<typeof createProviderRequestSchema>;
+export type WireCreateProviderRequest = z.infer<
+  typeof createProviderRequestSchema
+>;
 
-export type WireUpdateProviderRequest = z.infer<typeof replaceProviderRequestSchema>;
+export type WireUpdateProviderRequest = z.infer<
+  typeof replaceProviderRequestSchema
+>;
 
-export type WireUpdateProviderResult = z.infer<typeof replaceProviderResponseSchema>;
+export type WireUpdateProviderResult = z.infer<
+  typeof replaceProviderResponseSchema
+>;
 
 export type WireCatalogModel = z.infer<typeof catalogModelItemSchema>;
 
 export type WireCatalogProvider = z.infer<typeof catalogProviderItemSchema>;
 
-export type WireImportCatalogProviderRequest = Omit<z.infer<typeof providerCollectionActionBodySchema>, 'catalog_id'> & {
+export type WireImportCatalogProviderRequest = Omit<
+  z.infer<typeof providerCollectionActionBodySchema>,
+  "catalog_id"
+> & {
   catalog_id: string;
 };
 
-export type WireImportCatalogProviderResult = z.infer<typeof importCatalogProviderResponseSchema>;
+export type WireImportCatalogProviderResult = z.infer<
+  typeof importCatalogProviderResponseSchema
+>;
 
-export type WireImportCustomRegistryRequest = Omit<z.infer<typeof providerCollectionActionBodySchema>, 'url'> & {
+export type WireImportCustomRegistryRequest = Omit<
+  z.infer<typeof providerCollectionActionBodySchema>,
+  "url"
+> & {
   url: string;
 };
 
-export type WireImportCustomRegistryResult = z.infer<typeof importCustomRegistryResponseSchema>;
+export type WireImportCustomRegistryResult = z.infer<
+  typeof importCustomRegistryResponseSchema
+>;
 
-export type WireFetchProviderModelsResult = z.infer<typeof fetchProviderModelsResponseSchema>;
+export type WireFetchProviderModelsResult = z.infer<
+  typeof fetchProviderModelsResponseSchema
+>;
 
 export type WireConfigProvider = z.infer<typeof providerConfigResponseSchema>;
 
@@ -339,7 +428,9 @@ export type WireOAuthLoginStartResult = z.infer<typeof oauthFlowStartSchema>;
 
 export type WireOAuthLoginPollResult = z.infer<typeof oauthFlowSnapshotSchema>;
 
-export type WireOAuthCancelResult = z.infer<typeof oauthLoginCancelResponseSchema>;
+export type WireOAuthCancelResult = z.infer<
+  typeof oauthLoginCancelResponseSchema
+>;
 
 export type WireLogoutResult = z.infer<typeof oauthLogoutResponseSchema>;
 
@@ -347,19 +438,23 @@ export type WireOAuthRegionResult = z.infer<typeof oauthRegionResultSchema>;
 
 export type WireManagedWorkspace = z.infer<typeof oauthManagedWorkspaceSchema>;
 
-export type WireManagedWorkspacesResult = z.infer<typeof oauthManagedWorkspacesResultSchema>;
+export type WireManagedWorkspacesResult = z.infer<
+  typeof oauthManagedWorkspacesResultSchema
+>;
 
-export type WireWorkspaceSwitchResult = z.infer<typeof oauthWorkspaceSwitchResponseSchema>;
+export type WireWorkspaceSwitchResult = z.infer<
+  typeof oauthWorkspaceSwitchResponseSchema
+>;
 
 export type WireFileMeta = z.infer<typeof fileMetaSchema>;
 
-export type WireServerFrame =
-  | WirePing
-  | WireEvent;
+export type WireServerFrame = WirePing | WireEvent;
 
 export type WirePing = z.infer<typeof pingMessageSchema>;
 
-export type WireCapabilityInstallProgress = z.infer<typeof capabilityInstallProgressSchema>;
+export type WireCapabilityInstallProgress = z.infer<
+  typeof capabilityInstallProgressSchema
+>;
 
 export type WireCapabilityStatus = z.infer<typeof capabilityStatusSchema>;
 
@@ -371,18 +466,27 @@ export type WirePluginMcpServerInfo = z.infer<typeof pluginMcpServerInfoSchema>;
 
 export type WirePluginCapabilities = z.infer<typeof pluginCapabilitiesSchema>;
 
-export type WirePluginMarketplaceEntry = z.infer<typeof pluginMarketplaceEntrySchema>;
+export type WirePluginMarketplaceEntry = z.infer<
+  typeof pluginMarketplaceEntrySchema
+>;
 
 export type WireMcpAuthStatus = z.infer<typeof mcpServerAuthStatusSchema>;
 
-export type WireMcpServerAuthInspection = z.infer<typeof mcpServerInspectionSchema>;
+export type WireMcpServerAuthInspection = z.infer<
+  typeof mcpServerInspectionSchema
+>;
 
 export type WireMcpServerLocator = z.infer<typeof mcpServerLocatorSchema>;
 
-export type WireMcpAuthBeginResult = z.infer<typeof mcpServerAuthBeginResultSchema>;
+export type WireMcpAuthBeginResult = z.infer<
+  typeof mcpServerAuthBeginResultSchema
+>;
 
-export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;
+export type WireSessionCancelResult = z.infer<
+  typeof sessionCancelResponseSchema
+>;
 
 export type WireArchiveResult = z.infer<typeof archiveSessionResponseSchema>;
 
-export type WireEvent = z.infer<typeof pushEventSchema> | { type: string; event_created_at: string };
+export type WireEvent =
+  z.infer<typeof pushEventSchema> | { type: string; event_created_at: string };

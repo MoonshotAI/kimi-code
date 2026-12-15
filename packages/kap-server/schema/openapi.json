@@ -2768,6 +2768,9 @@
                     "base_url": {
                       "type": "string"
                     },
+                    "ca_cert": {
+                      "type": "string"
+                    },
                     "default_model": {
                       "type": "string"
                     },
@@ -2779,8 +2782,8 @@
                     }
                   },
                   "required": [
-                    "type",
-                    "has_api_key"
+                    "has_api_key",
+                    "type"
                   ],
                   "type": "object"
                 },
@@ -5590,6 +5593,10 @@
             "type": "string"
           },
           "base_url": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "ca_cert": {
             "minLength": 1,
             "type": "string"
           },
@@ -13944,6 +13951,9 @@
                   "base_url": {
                     "type": "string"
                   },
+                  "ca_cert": {
+                    "type": "string"
+                  },
                   "default_model": {
                     "minLength": 1,
                     "type": "string"
@@ -14120,6 +14130,10 @@
                               "minLength": 1,
                               "type": "string"
                             },
+                            "ca_cert": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
                             "default_model": {
                               "minLength": 1,
                               "type": "string"
@@ -14222,6 +14236,9 @@
                     "type": "string"
                   },
                   "base_url": {
+                    "type": "string"
+                  },
+                  "ca_cert": {
                     "type": "string"
                   },
                   "default_model": {
@@ -14401,6 +14418,11 @@
                     "type": "string"
                   },
                   "base_url": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "ca_cert": {
                     "maxLength": 4096,
                     "minLength": 1,
                     "type": "string"

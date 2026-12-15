@@ -4,13 +4,7 @@ export interface FetchedProviderModel {
 }
 
 export type FetchModelsErrorKind =
-  | 'auth'
-  | 'notFound'
-  | 'network'
-  | 'timeout'
-  | 'parse'
-  | 'http'
-  | 'tooLarge';
+  "auth" | "notFound" | "network" | "timeout" | "parse" | "http" | "tooLarge";
 
 export type FetchProviderModelsResult =
   | { ok: true; models: FetchedProviderModel[] }
@@ -21,6 +15,7 @@ export interface FetchProviderModelsInput {
   baseUrl: string;
   apiKey?: string;
   providerId?: string;
+  caCert?: string;
   headers?: Record<string, string>;
   timeoutMs?: number;
 }

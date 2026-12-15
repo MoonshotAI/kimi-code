@@ -1,9 +1,12 @@
-import type { LlmEndpoint, LlmModelSpec } from '@moonshot-ai/core/llm/request';
-import type { Protocol, ProtocolProviderOptions } from '#/features/providerCatalog/catalog/protocol/protocol';
-import type { ProviderConfig } from '../provider/provider';
+import type { LlmEndpoint, LlmModelSpec } from "@moonshot-ai/core/llm/request";
+import type {
+  Protocol,
+  ProtocolProviderOptions,
+} from "#/features/providerCatalog/catalog/protocol/protocol";
+import type { ProviderConfig } from "../provider/provider";
 
-import type { ModelRecord, ModelUpgrade } from './model';
-import { effectiveModelConfig } from './model-auth';
+import type { ModelRecord, ModelUpgrade } from "./model";
+import { effectiveModelConfig } from "./model-auth";
 
 export interface Model {
   readonly id: string;
@@ -34,13 +37,14 @@ export interface ModelCatalogItem {
   };
 }
 
-export type ProviderCatalogStatus = 'connected' | 'error' | 'unconfigured';
+export type ProviderCatalogStatus = "connected" | "error" | "unconfigured";
 
 export interface ProviderCatalogItem {
   id: string;
   display_name?: string;
   type: string;
   base_url?: string;
+  ca_cert?: string;
   default_model?: string;
   api_key_env?: string;
   has_api_key: boolean;
@@ -79,7 +83,10 @@ export function toProtocolModel(
     model: model.id,
     display_name: model.displayName ?? model.spec.name,
     max_context_size: model.spec.maxContextSize ?? 0,
-    capabilities: effectiveModelConfig(record, providerType ?? model.providerType).capabilities,
+    capabilities: effectiveModelConfig(
+      record,
+      providerType ?? model.providerType,
+    ).capabilities,
     support_efforts:
       model.spec.thinking?.supportEfforts === undefined
         ? undefined
@@ -96,7 +103,7 @@ export function toProtocolModelFallback(
 ): ModelCatalogItem {
   const effective = effectiveModelConfig(record, providerType);
   return {
-    provider: effective.provider ?? '',
+    provider: effective.provider ?? "",
     model: modelId,
     display_name: effective.displayName ?? effective.model ?? modelId,
     max_context_size: effective.maxContextSize ?? 0,
@@ -116,20 +123,27 @@ export function toProtocolProvider(
 ): ProviderCatalogItem {
   const providerModels = modelIdsForProvider(models, providerId);
   const defaultModel =
-    provider.defaultModel ?? globalDefaultForProvider(models, globalDefaultModel, providerId);
+    provider.defaultModel ??
+    globalDefaultForProvider(models, globalDefaultModel, providerId);
   return {
     id: providerId,
-    display_name: provider.displayName === '' ? undefined : provider.displayName,
-    type: provider.type ?? 'openai',
+    display_name:
+      provider.displayName === "" ? undefined : provider.displayName,
+    type: provider.type ?? "openai",
     base_url: provider.baseUrl,
+    ...(provider.caCert !== undefined && provider.caCert !== ""
+      ? { ca_cert: provider.caCert }
+      : {}),
     default_model: defaultModel,
     api_key_env: provider.apiKeyEnv,
     has_api_key: credential.hasApiKey,
     status: credential.hasCredentialConflict
-      ? 'error'
-      : credential.hasApiKey || credential.hasOAuthToken || credential.supportsAmbientCredential
-        ? 'connected'
-        : 'unconfigured',
+      ? "error"
+      : credential.hasApiKey ||
+          credential.hasOAuthToken ||
+          credential.supportsAmbientCredential
+        ? "connected"
+        : "unconfigured",
     models: providerModels,
   };
 }
@@ -152,4 +166,3 @@ export function globalDefaultForProvider(
   const record = models[globalDefaultModel];
   return record?.provider === providerId ? globalDefaultModel : undefined;
 }
-

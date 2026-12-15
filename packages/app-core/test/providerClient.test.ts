@@ -201,6 +201,36 @@ describe('DaemonKimiWebApi.updateProvider', () => {
     expect(bodies[0]).not.toHaveProperty('default_model');
   });
 
+  it('maps ca_cert / caCert across addProvider, updateProvider, and getProvider', async () => {
+    const withCa = { ...wireProvider, ca_cert: '/etc/ssl/corp-ca.pem' };
+    const fetchMock = vi.fn().mockResolvedValue(envelope(withCa, 201));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const added = await makeApi().addProvider({
+      id: 'my-openai',
+      type: 'openai',
+      caCert: '/etc/ssl/corp-ca.pem',
+      models: [{ model: 'gpt-4.1', maxContextSize: 1047576 }],
+    });
+    const addInit = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(JSON.parse(addInit?.body as string)).toMatchObject({
+      ca_cert: '/etc/ssl/corp-ca.pem',
+    });
+    expect(added.caCert).toBe('/etc/ssl/corp-ca.pem');
+
+    fetchMock.mockResolvedValueOnce(envelope({ provider: withCa }));
+    const updated = await makeApi().updateProvider('my-openai', {
+      type: 'openai',
+      caCert: '/etc/ssl/corp-ca.pem',
+      models: [{ model: 'gpt-4.1', maxContextSize: 1047576 }],
+    });
+    const updateInit = fetchMock.mock.calls[1]?.[1] as RequestInit | undefined;
+    expect(JSON.parse(updateInit?.body as string)).toMatchObject({
+      ca_cert: '/etc/ssl/corp-ca.pem',
+    });
+    expect(updated.provider.caCert).toBe('/etc/ssl/corp-ca.pem');
+  });
+
   it('encodes the provider id in the path', async () => {
     const fetchMock = vi.fn().mockResolvedValue(envelope({ provider: wireProvider }));
     vi.stubGlobal('fetch', fetchMock);

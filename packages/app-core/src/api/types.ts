@@ -948,6 +948,7 @@ export interface AppProvider {
   displayName?: string;
   type: string;
   baseUrl?: string;
+  caCert?: string;
   defaultModel?: string;
   hasApiKey: boolean;
   status: 'connected' | 'error' | 'unconfigured';
@@ -988,6 +989,7 @@ export interface AddProviderInput {
   type: string;
   apiKey?: string;
   baseUrl?: string;
+  caCert?: string;
   defaultModel?: string;
   models?: AddProviderModelInput[];
 }
@@ -1001,6 +1003,7 @@ export interface UpdateProviderInput {
   type: string;
   apiKey?: string;
   baseUrl?: string;
+  caCert?: string;
   defaultModel?: string;
   models: AddProviderModelInput[];
 }

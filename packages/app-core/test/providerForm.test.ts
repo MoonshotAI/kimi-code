@@ -164,6 +164,13 @@ describe('importedProviderDisplayName', () => {
     expect(importedProviderDisplayName('Work', 'DeepSeek', { existing: true, nameEdited: true })).toBe('Work');
     expect(importedProviderDisplayName('DeepSeek', 'DeepSeek', { existing: true, nameEdited: true })).toBe('');
   });
+
+  it('includes trimmed caCert when provided and omits it when blank', () => {
+    expect(buildAddProviderInput(validForm({ caCert: ' /etc/ssl/corp.pem ' })).caCert).toBe(
+      '/etc/ssl/corp.pem',
+    );
+    expect(buildAddProviderInput(validForm({ caCert: '   ' }))).not.toHaveProperty('caCert');
+  });
 });
 
 describe('buildAddProviderInput display name', () => {
@@ -238,6 +245,19 @@ describe('buildUpdateProviderInput', () => {
         existingDefaultModel: 'openrouter/openai/gpt-4o',
       }).defaultModel,
     ).toBe('openai/gpt-4o');
+  });
+
+  it('handles caCert: omits when unset, sends trimmed value, and clears when existing had one', () => {
+    expect(buildUpdateProviderInput(validForm({ caCert: '   ' }), existing)).not.toHaveProperty('caCert');
+    expect(buildUpdateProviderInput(validForm({ caCert: ' /etc/ssl/ca.pem ' }), existing).caCert).toBe(
+      '/etc/ssl/ca.pem',
+    );
+    expect(
+      buildUpdateProviderInput(
+        validForm({ caCert: ' ' }),
+        { ...existing, caCert: '/etc/ssl/old.pem' },
+      ).caCert,
+    ).toBe('');
   });
 });
 
