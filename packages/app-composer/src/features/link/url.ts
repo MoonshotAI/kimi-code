@@ -105,10 +105,9 @@ export function linkKindForUrl(url: URL): LinkKind {
   return GOOGLE_HOST_PATTERN.test(host) ? 'google' : 'web';
 }
 
-export function fallbackLinkLabel(url: URL): string {
+export function fallbackLinkLabel(href: string, url: URL): string {
   const gh = parseGitHubReference(url);
-  if (gh !== null) return `#${gh.number}`;
-  return url.hostname.replace(/^www\./, '');
+  return gh === null ? href : `#${gh.number}`;
 }
 
 export function createLinkAttrs(href: string, label?: string): LinkAttrs | null {
@@ -117,7 +116,7 @@ export function createLinkAttrs(href: string, label?: string): LinkAttrs | null 
   const custom = label !== undefined && label.trim() !== '';
   return {
     href,
-    label: custom ? label.trim() : fallbackLinkLabel(url),
+    label: custom ? label.trim() : fallbackLinkLabel(href, url),
     kind: linkKindForUrl(url),
     customLabel: custom ? true : undefined,
   };

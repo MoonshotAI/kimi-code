@@ -10,7 +10,6 @@ import { buildComposerClipboardCopy, COMPOSER_CLIPBOARD_MIME, stashComposerFlavo
 import type { AttachmentEntry } from '../features/attachment/entry';
 import { createAttachmentInventoryPlugin } from '../features/attachment/inventory';
 import { browserReferenceKey, createBrowserReferencePlugin, type BrowserReferenceInitialState } from '../features/browser-reference/inventory';
-import { createPendingLinkTextPlugin } from '../features/link/pending';
 
 export function clipboardHasFiles(e: ClipboardEvent): boolean {
   const cd = e.clipboardData;
@@ -159,6 +158,5 @@ export function composerPlugins(
     createAttachmentErrorDecorations(lookupEntry),
     createAttachmentInventoryPlugin(attachmentOrder ?? initialEntries?.map((entry) => entry.attId)),
     createBrowserReferencePlugin(browser),
-    createPendingLinkTextPlugin(),
   ];
 }

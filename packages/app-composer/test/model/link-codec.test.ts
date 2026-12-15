@@ -51,7 +51,7 @@ describe('composer link pills', () => {
       customLabel: undefined,
     });
     expect(createLinkAttrs('https://github.com/example-org/example-repo/issues/2333#issuecomment-99')?.label).toBe('#2333');
-    expect(createLinkAttrs('https://www.example.com/docs?a=1&b=2')).toMatchObject({ label: 'example.com', kind: 'web' });
+    expect(createLinkAttrs('https://www.example.com/docs?a=1&b=2')).toMatchObject({ label: 'https://www.example.com/docs?a=1&b=2', kind: 'web' });
     expect(createLinkAttrs('ftp://example.com/file')).toBeNull();
     expect(createLinkAttrs('https://user:secret@example.com/')).toBeNull();
   });

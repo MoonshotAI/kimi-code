@@ -120,7 +120,7 @@ describe('pasting links into the composer', () => {
     expect(editor.dom.querySelector<HTMLElement>('.link-pill')?.dataset.linkLabel).toBe('custom issue label');
   });
 
-  it('keeps a pasted web URL as plain text until its title resolves, then converts it in place', async () => {
+  it('shows a pasted web URL as a pill labelled with the URL, then swaps in the resolved title', async () => {
     let resolveTitle!: (label: string | null) => void;
     const editor = mountEditor({
       initialText: 'see ',
@@ -129,59 +129,50 @@ describe('pasting links into the composer', () => {
     editor.setSelectionRange(4, 4);
     const url = 'https://docs.example.com/guide';
     pasteData(editor, { 'text/plain': `${url}\n` });
-    expect(editor.getText()).toBe(`see ${url}`);
-    expect(editor.dom.querySelector('.link-pill')).toBeNull();
+    const pill = editor.dom.querySelector<HTMLElement>('.link-pill')!;
+    expect(pill.dataset.linkLabel).toBe(url);
+    expect(pill.dataset.linkKind).toBe('web');
 
-    editor.insertTextAt(editor.getText().length, ' now');
+    editor.insertTextAt(editor.getText().length, 'now');
     resolveTitle('Getting started');
     await Promise.resolve();
     await Promise.resolve();
 
     expect(editor.getText()).toBe(`see [Getting started](${url}) now`);
-    expect(editor.dom.querySelector<HTMLElement>('.link-pill')?.dataset.linkKind).toBe('web');
   });
 
-  it('leaves a pasted web URL as plain text when the title cannot be resolved', async () => {
+  it('keeps the URL as the pill text when the title cannot be resolved', async () => {
     const failing = mountEditor({ resolveLinkTitle: async () => { throw new Error('offline'); } });
     pasteData(failing, { 'text/plain': 'https://example.feishu.cn/docx/abc' });
     const empty = mountEditor({ resolveLinkTitle: async () => null });
     pasteData(empty, { 'text/plain': 'https://www.kimi.com/chat/123' });
     const unresolved = mountEditor();
-    pasteData(unresolved, { 'text/uri-list': 'https://example.com/a' });
+    pasteData(unresolved, { 'text/uri-list': 'https://example.com' });
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(failing.getText()).toBe('https://example.feishu.cn/docx/abc');
-    expect(empty.getText()).toBe('https://www.kimi.com/chat/123');
-    expect(unresolved.getText()).toBe('https://example.com/a');
-    for (const editor of [failing, empty, unresolved]) expect(editor.dom.querySelector('.link-pill')).toBeNull();
+    expect(failing.getText()).toBe('[https://example.feishu.cn/docx/abc](https://example.feishu.cn/docx/abc) ');
+    expect(empty.getText()).toBe('[https://www.kimi.com/chat/123](https://www.kimi.com/chat/123) ');
+    expect(unresolved.getText()).toBe('[https://example.com](https://example.com) ');
   });
 
-  it('does not convert a pending URL the user edited before its title arrived', async () => {
-    let resolveTitle!: (label: string | null) => void;
-    const editor = mountEditor({
-      resolveLinkTitle: () => new Promise<string | null>((resolve) => { resolveTitle = resolve; }),
-    });
-    pasteData(editor, { 'text/plain': 'https://example.com/page' });
-    editor.replaceTextRange({ start: 20, end: 24 }, 'other');
-    resolveTitle('Example page');
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(editor.getText()).toBe('https://example.com/other');
-    expect(editor.dom.querySelector('.link-pill')).toBeNull();
+  it('keeps the pasted URL text verbatim instead of normalizing it', () => {
+    const editor = mountEditor();
+    const url = 'https://example.com/文档';
+    pasteData(editor, { 'text/plain': `  ${url}  ` });
+    const pill = editor.dom.querySelector<HTMLElement>('.link-pill')!;
+    expect(pill.dataset.linkHref).toBe(url);
+    expect(pill.dataset.linkLabel).toBe(url);
   });
 
-  it('undoes an automatic conversion back to the plain URL', async () => {
+  it('undoes a pasted web link in one step, title update included', async () => {
     const editor = mountEditor({ resolveLinkTitle: async () => 'Example page' });
     const url = 'https://example.com/page';
     pasteData(editor, { 'text/plain': url });
     await Promise.resolve();
     await Promise.resolve();
-    expect(editor.getText()).toBe(`[Example page](${url})`);
+    expect(editor.getText()).toBe(`[Example page](${url}) `);
 
-    runComposerMenuEdit(editor.dom, 'undo');
-    expect(editor.getText()).toBe(url);
     runComposerMenuEdit(editor.dom, 'undo');
     expect(editor.getText()).toBe('');
   });
@@ -195,9 +186,9 @@ describe('pasting links into the composer', () => {
     const pill = editor.dom.querySelector<HTMLElement>('.link-pill')!;
     expect(pill.dataset.linkKind).toBe('kimi');
     expect(updateComposerLink(pill, { href: url, label: 'Renamed Kimi chat', kind: 'kimi', customLabel: true })).toBe(true);
-    expect(editor.getText()).toBe(`[Renamed Kimi chat](${url})`);
+    expect(editor.getText()).toBe(`[Renamed Kimi chat](${url}) `);
     expect(updateComposerLink(editor.dom.querySelector<HTMLElement>('.link-pill')!, null)).toBe(true);
-    expect(editor.getText()).toBe(url);
+    expect(editor.getText()).toBe(`${url} `);
   });
 
   it('writes host link-card saves back into the composer', async () => {
