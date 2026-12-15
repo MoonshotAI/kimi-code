@@ -83,7 +83,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             projects+=(--project=tui-dom --project=tui-regular --project=tui-kitty --project=acp-bare)
           fi
-          command=(pnpm --filter @moonshot-ai/e2e exec playwright test --workers=1 "${projects[@]}" pinned-conversation-stays-separate queued-message-can-steer editor-resume-keeps-the-configured queued-messages-run-in-order queued-message-is-steered pinned-session-stays-pinned-on-another-web-port editor-resumes-a-session-after-the-agent-restarts subagents-use-the-model-picked-for-them two-tabs-take-turns-queueing-messages)
+          command=(pnpm --filter @moonshot-ai/e2e exec playwright test --workers=1 "${projects[@]}" pinned-conversation-stays-separate queued-message-can-steer editor-resume-keeps-the-configured search-results-lead file-tool-cards-survive-restart)
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" "${command[@]}"
           else
