@@ -16,7 +16,7 @@ const test = base.extend<ScenarioFixtures>(scenarioFixtures({
 const logLines = (count: number): string =>
   Array.from({ length: count }, (_, index) => `line ${index} ${'x'.repeat(30)}`).join('\n');
 
-test('applies an automatic compaction that starts below the block ratio before the next step', async ({ kap, model }) => {
+test('applies an automatic compaction that starts below the block ratio after tool continuations consume results', async ({ kap, model }) => {
   await writeFile(join(kap.home.workspace, 'a.log'), logLines(850));
   await writeFile(join(kap.home.workspace, 'b.log'), logLines(500));
   await writeFile(join(kap.home.workspace, 'c.log'), logLines(10));
@@ -27,6 +27,7 @@ test('applies an automatic compaction that starts below the block ratio before t
     read('b.log'),
     reply(say('Read the second log.'), read('c.log')),
     say('All three logs were read.'),
+    say('Follow-up after compaction.'),
   );
   const session = await kap.createSession();
 
@@ -34,12 +35,16 @@ test('applies an automatic compaction that starts below the block ratio before t
   await kap.waitIdle(session.id);
   await kap.prompt(session.id, 'Read b.log and c.log.');
   await kap.waitIdle(session.id);
+  await kap.prompt(session.id, 'Follow up after compaction.');
+  await kap.waitIdle(session.id);
 
   const turns = await kap.turns(session.id);
-  expect(turns.map((turn) => turn['outcome'])).toEqual(['completed', 'completed']);
-  expect(turns[1]?.items).toContainEqual(expect.objectContaining({ type: 'system', kind: 'compaction' }));
+  expect(turns.map((turn) => turn['outcome'])).toEqual(['completed', 'completed', 'completed', 'completed']);
+  expect(turns[2]?.items).toContainEqual(expect.objectContaining({ type: 'system', kind: 'compaction' }));
   const compaction = model.requests('compaction');
   expect(compaction).toHaveLength(1);
+  const beforeCompaction = model.requests('main').filter((request) => request.index < compaction[0]!.index);
+  expect(beforeCompaction.some((request) => request.texts('tool').some((text) => text.includes('line 499')))).toBe(true);
   const afterCompaction = model.requests('main').filter((request) => request.index > compaction[0]!.index);
   expect(afterCompaction).toHaveLength(1);
   const texts = afterCompaction[0]!.view.messages.map((message) => message.text);
