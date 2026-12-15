@@ -558,15 +558,24 @@ it('bounds serialized input history across sessions and keeps newest usable inpu
       });
     });
 
-    it('keep the opener when the user opens another session while draft session creation is still in flight', () => {
-      setup('', 0, 'existing').history.push('Earlier prompt.');
+    it('keep the opener recallable in a mounted composer that switches from another session to the created session', async () => {
+      const sid = ref<string | undefined>('existing');
+      const dockedText = ref('Earlier prompt.');
+      const docked = useInputHistory({ text: dockedText, editorRef: ref(null), sessionId: () => sid.value });
+      docked.push('Earlier prompt.');
+
       const { composer } = draftComposer(ref<string | undefined>('ws-1'));
       composer.push('Slow opener.');
       settleDraftInputHistory('existing', { workspaceId: 'ws-1', starting: true });
 
       markDraftPromotion({ workspaceId: 'ws-1', sessionId: 'created' });
       settleDraftInputHistory('created', { workspaceId: 'ws-1', starting: true });
+      sid.value = 'created';
+      await nextTick();
 
+      expect(docked.hasHistory()).toBe(true);
+      docked.recallOlder();
+      expect(dockedText.value).toBe('Slow opener.');
       expect(storedHistory()).toEqual({
         existing: ['Earlier prompt.'],
         created: ['Slow opener.'],

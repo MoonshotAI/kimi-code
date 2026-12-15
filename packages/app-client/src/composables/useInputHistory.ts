@@ -217,8 +217,8 @@ export function useInputHistory(deps: InputHistoryDeps) {
     return currentList.value.length > 0;
   }
 
-  watch(sessionId, (sid, previous) => {
-    if (!previous && sid) historyMap.value = boundedHistory(loadMap(sid));
+  watch(sessionId, (sid) => {
+    if (sid) historyMap.value = boundedHistory(loadMap(sid));
     if (historyIndex !== -1) {
       historyIndex = -1;
       applyHistoryText(draftBeforeHistory);
