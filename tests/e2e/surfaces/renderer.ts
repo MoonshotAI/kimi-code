@@ -143,7 +143,8 @@ const DELETE_WORKTREE = 'Delete Worktree';
 const WORKTREES_LOADING = 'Loading Worktrees…';
 const WORKTREES_LOAD_FAILED = 'Couldn’t load Worktrees.';
 const WORKTREES_REFRESH = 'Refresh';
-const WORKTREE_READY = /^(?:Worktree created|Switched to Local Mode)$/;
+const WORKTREE_DRAFT = 'Environment: Worktree';
+const WORKTREE_PENDING_TURN = /^(?:Creating Worktree|Worktree created|Switched to Local Mode)$/;
 const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed changes)\./;
 const UNRECOVERABLE = 'cannot be recovered after deletion.';
 const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
@@ -799,8 +800,28 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async enter(text: string, before: number): Promise<void> {
+    const worktree = before === 0 && await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible();
     await this.pressSend();
-    await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
+    const position = await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
+    if (worktree) await this.waitForWorktreeSetup(position);
+  }
+
+  private async waitForWorktreeSetup(position: number): Promise<void> {
+    const block = this.rowAt(position).locator('[data-worktree-create-block]');
+    const checkout = block.locator('[data-step="create"][data-state="done"]');
+    const outcome = block.getByRole('status').filter({ hasNotText: /^Creating Worktree$/ });
+    let phase = 'Git to create the checkout';
+    let status: string;
+    try {
+      await checkout.or(outcome).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+      phase = 'the session to switch to the new checkout';
+      status = (await outcome.innerText({ timeout: TIMEOUTS.server })).trim();
+    } catch (cause) {
+      throw new Error(`Waiting for ${phase} failed: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    if (status !== 'Worktree created') {
+      throw new Error(`The new session could not start in its worktree: ${status}\n${await this.describe()}`);
+    }
   }
 
   private async focusComposer(verb: string): Promise<void> {
@@ -1841,7 +1862,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async turnAwaitsWorktree(): Promise<boolean> {
     if ((await this.turnItems().count()) > 0) return false;
-    return (await this.userRows().last().getByRole('status').filter({ hasText: WORKTREE_READY }).count()) > 0;
+    return (await this.userRows().last().getByRole('status').filter({ hasText: WORKTREE_PENDING_TURN }).count()) > 0;
   }
 
   async describe(): Promise<string> {
@@ -2219,7 +2240,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.press('newWorktreeSession()', 'Worktree in the Environment menu', worktree);
     await this.wait('the environment to become Worktree', async () =>
-      (await this.page.getByRole('button', { name: 'Environment: Worktree', exact: true }).isVisible()) && !(await menu.isVisible()) ? true : undefined,
+      (await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible()) && !(await menu.isVisible()) ? true : undefined,
     );
   }
 
