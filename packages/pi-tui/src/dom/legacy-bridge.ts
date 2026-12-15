@@ -221,13 +221,13 @@ class ScrollLayoutBox implements LayoutBox {
 		this.mountedContent = contentNode?.kind === "mounted" ? (contentNode.element as Box) : undefined;
 	}
 
-	get scrollContentLines(): readonly string[] {
+	scrollContentLines(): readonly string[] {
 		this.contentLines ??= this.context ? renderCached(this.context, this.content, this.contentWidth) : NO_LINES;
 		return this.contentLines;
 	}
 
 	scrollImageLines(start: number, end: number): ReadonlyMap<number, string> {
-		if (!this.mountedContent) return imageLinesOf(this.scrollContentLines, start, end);
+		if (!this.mountedContent) return imageLinesOf(this.scrollContentLines(), start, end);
 		const imageLines = new Map<number, string>();
 		const contentRect = this.children[0]?.rect;
 		if (!contentRect) return imageLines;

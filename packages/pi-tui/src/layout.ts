@@ -35,7 +35,8 @@ export interface LayoutBox {
 	lines?: readonly string[];
 	lineOffset?: number;
 	scrollView?: ScrollView;
-	scrollContentLines?: readonly string[];
+	/** The scroll view's content as lines; the scroll boxes of TuiDomScreen render the whole content on the first call. */
+	scrollContentLines?(): readonly string[];
 	scrollImageLines?(start: number, end: number): ReadonlyMap<number, string>;
 	paintFrame?: (rect: BoxLayoutRect, clip: BoxLayoutRect, screen: string[], totalWidth: number) => void;
 	layer: number;
@@ -311,13 +312,14 @@ function layoutComponent(
 		if (node.state.primary || !context.primaryScrollView) context.primaryScrollView = scrollView;
 		const rect = { x, y, width: safeWidth, height: viewportHeight };
 		const childClip = intersect(clip, rect);
+		const contentLines = renderCached(context, node.component, contentWidth);
 		const box: LayoutBox = {
 			component,
 			rect,
 			clip: childClip,
 			children: [childBox],
 			scrollView,
-			scrollContentLines: renderCached(context, node.component, contentWidth),
+			scrollContentLines: () => contentLines,
 			layer: 0,
 		};
 		childBox.parent = box;
@@ -421,9 +423,8 @@ function replaceScrollbarCell(
 export function getScrollbarGeometry(box: LayoutBox, includeHiddenAuto = false): ScrollbarGeometry | undefined {
 	if (!box.scrollView || box.rect.width <= 0 || box.rect.height <= 0) return undefined;
 
-	// scrollContentLines comes last: the scroll boxes of TuiDomScreen build it on first read, by rendering the whole
-	// content to lines.
-	const contentHeight = box.children[0]?.rect.height ?? box.scrollContentLines?.length ?? 0;
+	// scrollContentLines comes last, because it can render the whole content.
+	const contentHeight = box.children[0]?.rect.height ?? box.scrollContentLines?.().length ?? 0;
 	const trackHeight = box.rect.height;
 	const canRevealHiddenAuto = includeHiddenAuto && box.scrollView.scrollbar === "auto" && contentHeight > trackHeight;
 	if (!box.scrollView.isScrollbarVisible && !canRevealHiddenAuto) return undefined;
@@ -521,7 +522,7 @@ function paintTree(box: LayoutBox, screen: string[], totalWidth: number, scrollb
 		const scrollTop = box.scrollView.scrollTop;
 		const minRow = Math.max(0, scrollTop - getMaxKittyImageRows());
 		const imageLines =
-			box.scrollImageLines?.(minRow, scrollTop) ?? imageLinesOf(box.scrollContentLines ?? [], minRow, scrollTop);
+			box.scrollImageLines?.(minRow, scrollTop) ?? imageLinesOf(box.scrollContentLines?.() ?? [], minRow, scrollTop);
 		for (let imageRow = scrollTop - 1; imageRow >= minRow; imageRow--) {
 			const imageLine = imageLines.get(imageRow);
 			if (imageLine === undefined) continue;

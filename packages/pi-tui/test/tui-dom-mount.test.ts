@@ -590,7 +590,7 @@ describe("LegacyComponentBridge scroll content lines", () => {
 
 		const painted = new CellBuffer(12, 3);
 		paintDocument(document, painted);
-		const lines = getScrollViewBox(frame, view)?.scrollContentLines ?? [];
+		const lines = getScrollViewBox(frame, view)?.scrollContentLines?.() ?? [];
 		const expected = new CellBuffer(12, 3);
 		lines.slice(2, 5).forEach((line, y) => expected.writeLine(parseAnsiLine(line), 0, y, 0, 12));
 		assert.deepStrictEqual(cellsOf(painted), cellsOf(expected));

@@ -245,9 +245,9 @@ class ScreenSelectionModel implements SelectionModel<SelectionPoint> {
 		if (selection.start.scrollView) {
 			const layout = this.source.layout();
 			if (!layout) return undefined;
-			const box = getScrollViewBox(layout, selection.start.scrollView);
-			if (!box?.scrollContentLines) return undefined;
-			sourceLines = box.scrollContentLines;
+			const contentLines = getScrollViewBox(layout, selection.start.scrollView)?.scrollContentLines?.();
+			if (!contentLines) return undefined;
+			sourceLines = contentLines;
 		}
 		const lines: string[] = [];
 		for (let row = selection.start.row; row <= selection.end.row; row++) {
@@ -275,7 +275,7 @@ class ScreenSelectionModel implements SelectionModel<SelectionPoint> {
 	beforeEffects(points: readonly SelectionPoint[], layout: LayoutFrame): void {
 		this.linesBeforeEffects.clear();
 		for (const { scrollView } of points) {
-			const lines = scrollView && getScrollViewBox(layout, scrollView)?.scrollContentLines;
+			const lines = scrollView && getScrollViewBox(layout, scrollView)?.scrollContentLines?.();
 			if (lines) this.linesBeforeEffects.set(scrollView, lines);
 		}
 	}
@@ -283,7 +283,7 @@ class ScreenSelectionModel implements SelectionModel<SelectionPoint> {
 	afterEffects(points: readonly SelectionPoint[], layout: LayoutFrame): Map<SelectionPoint, SelectionPoint> {
 		const moved = new Map<SelectionPoint, SelectionPoint>();
 		for (const [scrollView, before] of this.linesBeforeEffects) {
-			const after = getScrollViewBox(layout, scrollView)?.scrollContentLines;
+			const after = getScrollViewBox(layout, scrollView)?.scrollContentLines?.();
 			const delta = after ? topPaddingDelta(before, after) : 0;
 			if (delta === 0) continue;
 			for (const point of points) {
@@ -351,7 +351,7 @@ class ScreenSelectionModel implements SelectionModel<SelectionPoint> {
 		);
 		if (visibleBottom < visibleTop) return undefined;
 		const pointerRow = Math.max(visibleTop, Math.min(visibleBottom, y));
-		const maxContentRow = Math.max(0, (box.scrollContentLines?.length ?? 1) - 1);
+		const maxContentRow = Math.max(0, (box.scrollContentLines?.().length ?? 1) - 1);
 		return {
 			row: Math.max(0, Math.min(maxContentRow, scrollView.scrollTop + pointerRow - box.rect.y)),
 			col: Math.max(0, Math.min(box.rect.width - 1, x - box.rect.x)),
@@ -362,7 +362,7 @@ class ScreenSelectionModel implements SelectionModel<SelectionPoint> {
 	private sourceLine(point: SelectionPoint): string {
 		const layout = this.source.layout();
 		if (point.scrollView && layout) {
-			const lines = getScrollViewBox(layout, point.scrollView)?.scrollContentLines;
+			const lines = getScrollViewBox(layout, point.scrollView)?.scrollContentLines?.();
 			if (lines) return lines[point.row] ?? "";
 		}
 		return this.source.lines()[point.row] ?? "";
@@ -753,7 +753,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private scrollToPrompt(direction: -1 | 1): void {
 		if (!this.currentLayout) return;
 		const scrollView = this.getPrimaryScrollView();
-		const lines = getScrollViewBox(this.currentLayout, scrollView)?.scrollContentLines;
+		const lines = getScrollViewBox(this.currentLayout, scrollView)?.scrollContentLines?.();
 		if (!lines) return;
 
 		for (let row = scrollView.scrollTop + direction; row >= 0 && row < lines.length; row += direction) {
@@ -873,7 +873,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (!search) return false;
 		const scrollView = layout.primaryScrollView ?? this.implicitScrollView;
 		const box = getScrollViewBox(layout, scrollView);
-		const lines = box?.scrollContentLines;
+		const lines = box?.scrollContentLines?.();
 		if (!lines || !search.query.trim()) {
 			search.matches = [];
 			search.selectedIndex = -1;

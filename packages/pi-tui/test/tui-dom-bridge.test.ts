@@ -1060,7 +1060,7 @@ function describeBoxes(frame: LayoutFrame, names: ReadonlyMap<Component, string>
 			lines: box.lines,
 			lineOffset: box.lineOffset,
 			scrollView: box.scrollView && names.get(box.scrollView),
-			scrollContentLines: box.scrollContentLines,
+			scrollContentLines: box.scrollContentLines?.(),
 			paintsFrame: box.paintFrame !== undefined,
 		});
 		box.children.forEach((child, index) => visit(child, box, `${path}.${index}`));
