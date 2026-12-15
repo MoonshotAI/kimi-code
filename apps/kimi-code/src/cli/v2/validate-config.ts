@@ -1,11 +1,9 @@
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
-import {
-  ConfigRegistry,
-  type AnyEnvBindings,
-  type EnvBinding,
-} from '@moonshot-ai/agent-core-v2';
+import '@moonshot-ai/agent-core-v2/app/config/allSections';
+import type { AnyEnvBindings, EnvBinding } from '@moonshot-ai/agent-core-v2/app/config/config';
+import { ConfigRegistry } from '@moonshot-ai/agent-core-v2/app/config/configService';
 import { collectKeyDeprecations } from '@moonshot-ai/agent-core-v2/app/config/deprecations';
 import {
   camelToSnake,

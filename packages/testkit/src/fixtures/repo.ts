@@ -1,10 +1,9 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 
 import { TestkitError } from '#/errors';
 
-const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
+const REPO_ROOT = resolve(import.meta.dirname, '../../../..');
 
 export function repoPath(...segments: readonly string[]): string {
   if (!existsSync(join(REPO_ROOT, 'pnpm-workspace.yaml'))) throw new TestkitError(`testkit could not find the repository root at ${REPO_ROOT}`);

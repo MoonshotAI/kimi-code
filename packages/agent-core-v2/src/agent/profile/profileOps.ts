@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { EnvironmentDisclosureSnapshot } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
+import { defineState } from '#/state/state';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 
 import { ProfileError, ProfileErrors, type ProfileBindingSnapshot } from './profile';
@@ -112,6 +113,11 @@ export class WarningIssued extends AgentEvent2<WarningIssuedPayload> {
   static override readonly observable = true;
 }
 export interface WarningIssued extends WarningIssuedPayload {}
+
+export const profileManagedFallbackWarningsKey = defineState<Set<string>>(
+  'profile.managedFallbackWarnings',
+  () => new Set<string>(),
+);
 
 export const EMPTY_LOOP_PROFILE: ProfileBindingSnapshot = {
   thinkingLevel: 'off',

@@ -59,7 +59,6 @@ describe('perfTracking', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   });
 
   describe('session busy windows', () => {

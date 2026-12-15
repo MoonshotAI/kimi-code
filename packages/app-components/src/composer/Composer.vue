@@ -68,7 +68,7 @@ import { v4 as randomUUID } from 'uuid';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '@moonshot-ai/app-core/api';
-import type { QuickModelMenuAction, QuickModelMenuPayload } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { placeholderText } from '@moonshot-ai/app-core/lib';
 import { useAppearance, useContextInspector } from '@moonshot-ai/app-core/composables';
@@ -79,16 +79,16 @@ import {
   effectiveThinkingLevel,
   effortLabel,
   isThinkingOn,
+  levelDeclaredBy,
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInputHistory, useIsMobile, useRunningSendMode } from '@moonshot-ai/app-client/composables';
-import { slashMenuQuery, useSlashMenu } from '@moonshot-ai/app-client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore, hostsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -132,7 +132,7 @@ import {
   type SubmitDecision,
   type AttachmentInputSource,
 } from '@moonshot-ai/app-client/lib';
-import { getKimiWebApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
+import { getClientApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
 import { composerSessionScope } from '@moonshot-ai/app-core/lib';
 import {
   ContextRing,
@@ -154,8 +154,8 @@ import ComposerMediaRail from './ComposerMediaRail.vue';
 import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
 import MentionMenu from './MentionMenu.vue';
 import SlashMenu from './SlashMenu.vue';
-import ModelQuickMenu from './ModelQuickMenu.vue';
-import ModelQuickSheet from './ModelQuickSheet.vue';
+import ModelSelectMenu from './ModelSelectMenu.vue';
+import ModelSelectSheet from './ModelSelectSheet.vue';
 import { clampModelMenuMaxHeight } from './modelMenuLayout';
 
 const props = defineProps<{
@@ -183,6 +183,7 @@ const isSideChat = computed(() => props.variant === 'side-chat');
 const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? props.statusNote);
 
 const { t, locale } = useI18n();
+const providerCatalog = modelsStore();
 const panelApi = inject(panelApiKey, undefined);
 const client = useKimiWebClient();
 
@@ -190,7 +191,11 @@ const sessionId = client.activeSessionId;
 const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
 const running = computed(() => client.activity.value !== 'idle');
 const working = client.working;
-const stopButtonVisible = computed(() => (isSideChat.value ? Boolean(props.workingOverride) : working.value));
+const stopButtonVisible = computed(() =>
+  isSideChat.value
+    ? Boolean(props.workingOverride)
+    : working.value || client.activeSessionEnvironment.value === 'settingUp',
+);
 const starting = client.isStartingFirstPrompt;
 const queued = client.queued;
 const compacting = computed(() => client.compaction?.value?.status === 'running');
@@ -548,7 +553,7 @@ function upsertEditorAttachmentEntry(entry: AttachmentEntry): void {
     const current = composerAttachmentStore.entry(destinationScope, entry.attId);
     return current?.key === adopted.key && current.uploading === true ? current : undefined;
   };
-  void getKimiWebApi().getSessionMediaBlob(sourceSessionId, sourceFileId, { signal: adoptionTask.signal })
+  void getClientApi().getSessionMediaBlob(sourceSessionId, sourceFileId, { signal: adoptionTask.signal })
     .then((blob) => {
       if (!isCurrent() || adoptionEntry() === undefined) return;
       composerAttachmentStore.setSource(destinationScope, entry.attId, blob);
@@ -670,6 +675,11 @@ onMounted(() => {
     onCompositionStart: handleCompositionStart,
     onCompositionEnd: handleCompositionEnd,
     pastedTextMeta: (lineCount) => t('composer.pastedTextLines', { n: lineCount }, lineCount),
+    sessionLinks: {
+      enabled: () => client.sessionMentionsAvailable.value,
+      title: client.sessionLinkTitle,
+      loadTitle: client.loadSessionLinkTitle,
+    },
     recognizeSlashCommands: !isSideChat.value,
     slashCommands: highlightCommands.value,
     attachments: {
@@ -927,21 +937,30 @@ function insertMentionEntry(entry: MentionEntry, range: { start: number; end: nu
   );
 }
 
+const { inlineSlashTrigger } = useInlineSlashTrigger();
+
 const {
   open: slashOpen,
   items: slashItems,
   ranges: slashRanges,
   active: slashActive,
+  query: slashQuery,
   update: updateSlashMenu,
+  syncCaret: syncSlashCaret,
   close: closeSlashMenu,
   dismiss: dismissSlashMenu,
+  primeInline: primeInlineSlashMenu,
   select: selectSlashCommand,
   complete: completeSlashCommand,
+  getToken: getSlashToken,
 } = useSlashMenu({
   text,
   editorRef,
   skills: () => skills.value,
+  currentDir: () => status.value.cwd || client.visibleWorkspace.value?.root,
+  inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
+  replaceText: (value, range) => editor?.replaceTextRange(range, value),
   beforeExecute: (cmd) => props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
   emitCommand: (cmd) => {
     if (cmd === '/plan') {
@@ -968,8 +987,6 @@ const {
   extraBuiltins: () => props.extraBuiltinCommands,
   resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
 });
-
-const slashQuery = computed(() => slashMenuQuery(text.value) ?? '');
 
 const menuAriaControls = computed(() => {
   if (slashOpen.value) return 'composer-slash-menu';
@@ -1011,10 +1028,8 @@ const {
   })),
   insertMention: insertMentionEntry,
   completeMention: (completion, range) => {
-    editor?.replaceTextRange(range, completion);
+    editor?.replaceTextRange(range, completion, { focus: !(isMobile.value && mentionOpen.value) });
     if (isMobile.value && mentionOpen.value) {
-      const live = getMentionToken();
-      if (live) mentionSheetQuery.value = live.token;
       mentionSearchRef.value?.focus();
     }
   },
@@ -1025,34 +1040,26 @@ const mentionSubmenuTitle = computed(() => (mentionSessionMenuOpen.value ? t('me
 const slashSheetQuery = computed<string>({
   get: () => slashQuery.value,
   set: (v) => {
+    const token = getSlashToken();
+    if (token !== null && editor) {
+      editor.replaceTextRange({ start: token.start, end: token.end }, `/${v}`, { focus: false });
+      return;
+    }
     text.value = `/${v}`;
     updateSlashMenu();
   },
 });
-const mentionSheetStart = ref<number | null>(null);
-const mentionSheetQuery = ref('');
-watch(mentionSheetQuery, (v) => {
-  const start = mentionSheetStart.value;
-  if (start == null || !mentionOpen.value) return;
-  const val = text.value;
-  const after = val.slice(start + 1);
-  let ws = -1;
-  for (let i = 0; i < after.length; i++) {
-    if (/\s/.test(after[i]!)) {
-      ws = i;
-      break;
+const mentionSheetQuery = computed<string>({
+  get: () => mentionQuery.value,
+  set: (v) => {
+    const range = getMentionToken();
+    if (range !== null && editor) {
+      editor.replaceTextRange({ start: range.start, end: range.end }, `@${v}`, { focus: false });
+      return;
     }
-  }
-  const tokenEnd = ws === -1 ? val.length : start + 1 + ws;
-  const anchored = val.slice(start, tokenEnd);
-  if (anchored === `@${v}`) return;
-  text.value = `${val.slice(0, start)}@${v}${val.slice(tokenEnd)}`;
-  void nextTick(() => {
-    const ed = editorRef.value;
-    const pos = start + 1 + v.length;
-    ed?.setSelectionRange(pos, pos);
+    text.value = `@${v}`;
     updateMentionMenu();
-  });
+  },
 });
 const slashSearchRef = ref<InstanceType<typeof Input> | null>(null);
 const mentionSearchRef = ref<InstanceType<typeof Input> | null>(null);
@@ -1060,14 +1067,7 @@ watch(slashOpen, (open) => {
   if (open && isMobile.value) void nextTick(() => slashSearchRef.value?.focus());
 });
 watch(mentionOpen, (open) => {
-  if (open && isMobile.value) {
-    const range = getMentionToken();
-    mentionSheetStart.value = range?.start ?? null;
-    mentionSheetQuery.value = range?.token ?? '';
-    void nextTick(() => mentionSearchRef.value?.focus());
-  } else {
-    mentionSheetStart.value = null;
-  }
+  if (open && isMobile.value) void nextTick(() => mentionSearchRef.value?.focus());
 });
 function onSlashSheetClose(): void {
   closeSlashMenu();
@@ -1094,6 +1094,18 @@ function onTokenMenuOutsidePointerDown(e: PointerEvent): void {
   closeMentionMenu();
 }
 
+function onEditorSelectionChange(): void {
+  syncSlashCaret();
+}
+
+watch(
+  () => !isMobile.value && slashOpen.value,
+  (open) => {
+    if (open) document.addEventListener('selectionchange', onEditorSelectionChange);
+    else document.removeEventListener('selectionchange', onEditorSelectionChange);
+  },
+);
+
 watch(
   () => !isMobile.value && (slashOpen.value || mentionOpen.value),
   (open) => {
@@ -1104,6 +1116,7 @@ watch(
 
 onUnmounted(() => {
   document.removeEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
+  document.removeEventListener('selectionchange', onEditorSelectionChange);
 });
 
 watch(() => scopeId.value, () => {
@@ -1113,7 +1126,7 @@ watch(() => scopeId.value, () => {
 });
 
 function handleEditorBlur(): void {
-  if (isMobile.value) return;
+  if (isMobile.value && (slashOpen.value || mentionOpen.value)) return;
   closeSlashMenu();
   closeMentionMenu();
 }
@@ -1310,7 +1323,7 @@ function insertFileAttachment(
 const browserScreenshotRecovery = new BrowserScreenshotRecovery(composerAttachmentStore);
 
 function readRemoteBrowserScreenshot(source: { sessionId: string; fileId: string }, signal: AbortSignal): Promise<Blob> {
-  return getKimiWebApi().getSessionMediaBlob(source.sessionId, source.fileId, { signal });
+  return getClientApi().getSessionMediaBlob(source.sessionId, source.fileId, { signal });
 }
 
 function recoverBrowserScreenshot(attId: string, retry = false): Promise<boolean> {
@@ -1381,7 +1394,7 @@ function scheduleRemintRetry(inflightKey: string, destinationScope: string): voi
 
 function remintMediaPreviews(): void {
   if (editor === null) return;
-  const api = getKimiWebApi();
+  const api = getClientApi();
   const destinationSid = scopeId.value;
   const destinationScope = attachmentScope(destinationSid);
   const activeIds = new Set(attachmentInventoryState.value.activeIds);
@@ -1581,7 +1594,7 @@ const {
   handleDrop,
   adoptStoredDrafts,
 } = useAttachmentUpload({
-  api: getKimiWebApi(),
+  api: getClientApi(),
   uploadImage: () => uploadImage,
   sessionId: () => scopeId.value,
   windowDrop: () => !isSideChat.value,
@@ -2391,6 +2404,7 @@ function hasAnyToolbarMenuOpen(): boolean {
 
 function toggleDropdown(targetSid?: string): void {
   const opening = !dropdownOpen.value;
+  if (opening) void client.refreshAllProviders();
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
     closeCtxCard();
@@ -2564,16 +2578,33 @@ function onConfigureScreenshotShortcut(): void {
 
 function primeComposerToken(token: '/' | '@'): void {
   closeAddMenu();
-  text.value = token;
+  const ed = editor;
+  if (!ed) {
+    text.value = token;
+    void nextTick(() => {
+      const end = text.value.length;
+      editorRef.value?.setSelectionRange(end, end);
+      if (token === '/') updateSlashMenu();
+      else updateMentionMenu();
+    });
+    return;
+  }
+  const start = ed.selectionStart ?? text.value.length;
+  const end = ed.selectionEnd ?? start;
+  const before = start > 0 ? text.value[start - 1] : undefined;
+  const prefix = before !== undefined && !/\s/.test(before) ? ' ' : '';
+  ed.replaceTextRange({ start, end }, `${prefix}${token}`);
   void nextTick(() => {
-    const ed = editorRef.value;
-    const end = text.value.length;
-    ed?.setSelectionRange(end, end);
-    if (token === '/') updateSlashMenu();
-    else updateMentionMenu();
+    if (isMobile.value) {
+      if (token === '/') slashSearchRef.value?.focus();
+      else mentionSearchRef.value?.focus();
+      return;
+    }
+    ed.focus();
   });
 }
 function onAddSlashMenu(): void {
+  primeInlineSlashMenu();
   primeComposerToken('/');
 }
 function onAddMentionMenu(): void {
@@ -2649,7 +2680,7 @@ async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
   ctxLoading.value = true;
   ctxError.value = '';
   try {
-    const next = await getKimiWebApi().getSessionContextSummary(sid, undefined, options);
+    const next = await getClientApi().getSessionContextSummary(sid, undefined, options);
     if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
     ctxSnapshot.value = next;
   } catch (err) {
@@ -2718,14 +2749,15 @@ const currentModel = computed(() =>
   models.value?.find((m) => m.id === status.value?.modelId),
 );
 const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, thinking.value));
-const thinkingOn = computed(() => isThinkingOn(thinkingLevel.value));
-const thinkingSuffix = computed(() => {
-  if (!thinkingOn.value) return '';
-  const hasEfforts = (currentModel.value?.supportEfforts?.length ?? 0) > 0;
-  const level = thinkingLevel.value;
+
+function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel): string {
+  if (!isThinkingOn(level)) return '';
+  const hasEfforts = (model?.supportEfforts?.length ?? 0) > 0;
   if (hasEfforts && level !== 'on') return t('composer.thinkingSuffixEffort', { level: effortLabel(level) });
   return t('composer.thinkingSuffix');
-});
+}
+
+const thinkingSuffix = computed(() => formatThinkingSuffix(currentModel.value, thinkingLevel.value));
 
 const planOn = computed(() => planArmed.value === true || planMode.value === true);
 const swarmOn = computed(() => swarmMode.value === true);
@@ -2976,14 +3008,64 @@ function openHostSetup(): void {
   if (hostId !== undefined) openHostSettings(hostId);
 }
 
+const currentProvider = computed(() => currentModel.value?.provider ?? '');
+const menuProvider = ref('');
+const recentModelsSnapshot = ref<AppModel[]>([]);
+const providerModelsSnapshot = ref<AppModel[]>([]);
+const webModelMenuMaxHeight = ref(480);
+const modelDropdownRef = ref<InstanceType<typeof ModelSelectMenu> | null>(null);
+const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
+const menuDraftEffortSegment = ref<string>();
+let menuSelectionPicked = false;
+let menuOpenedSessionId: string | null | undefined;
+let menuTargetSessionId: string | null | undefined;
+let menuAnchorModelId: string | undefined;
+let menuOpenedInSheet = false;
+let discardMenuDraftOnClose = false;
+
+const menuModel = computed(() =>
+  models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
+);
+const menuDefaultThinkingLevel = computed(() =>
+  effectiveThinkingLevel(
+    menuModel.value,
+    thinkingLevelForModelSwitch(
+      menuModel.value,
+      menuTargetSessionId === sessionId.value ? thinking.value : undefined,
+      menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
+    ),
+  ),
+);
+const menuThinkingLevel = computed(() =>
+  menuDraftEffortSegment.value === undefined
+    ? menuDefaultThinkingLevel.value
+    : commitLevel(menuModel.value, menuDraftEffortSegment.value),
+);
+
+const previewingCurrentSession = computed(
+  () => dropdownOpen.value && menuOpenedSessionId === sessionId.value && menuTargetSessionId === sessionId.value,
+);
+const pillModelLabel = computed(() => {
+  if (previewingCurrentSession.value && menuModel.value !== undefined) {
+    return menuModel.value.displayName || menuModel.value.model;
+  }
+  return status.value?.model ?? '';
+});
+const pillThinkingSuffix = computed(() =>
+  previewingCurrentSession.value
+    ? formatThinkingSuffix(menuModel.value, menuThinkingLevel.value)
+    : thinkingSuffix.value,
+);
+const modelIconLabel = computed(() => `${pillModelLabel.value}${pillThinkingSuffix.value}`);
+
 watch(
   [
     permLabel,
     swarmOn,
     towerOn,
-    thinkingSuffix,
-    () => status.value?.model,
-    () => working.value,
+    pillThinkingSuffix,
+    pillModelLabel,
+    () => stopButtonVisible.value,
     gateVerdict,
     hostSetupId,
     () => models.value?.length,
@@ -3001,44 +3083,16 @@ onMounted(() => {
   void document.fonts?.ready.then(measureToolbarCollapse);
 });
 
-const modelIconLabel = computed(() => `${status.value?.model ?? ''}${thinkingSuffix.value}`);
-
-const currentProvider = computed(() => currentModel.value?.provider ?? '');
-const menuProvider = ref('');
-const recentModelsSnapshot = ref<AppModel[]>([]);
-const providerModelsSnapshot = ref<AppModel[]>([]);
-const webModelMenuMaxHeight = ref(480);
-const modelDropdownRef = ref<InstanceType<typeof ModelQuickMenu> | null>(null);
-const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
-const menuDraftEffortSegment = ref<string>();
-let menuOpenedSessionId: string | null | undefined;
-let menuTargetSessionId: string | null | undefined;
-let menuOpenedInSheet = false;
-let discardMenuDraftOnClose = false;
-
-const menuModel = computed(() =>
-  models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
-);
-const menuDefaultThinkingLevel = computed(() =>
-  effectiveThinkingLevel(
-    menuModel.value,
-    thinkingLevelForModelSwitch(
-      menuModel.value,
-      menuTargetSessionId === sessionId.value ? thinking.value : undefined,
-      menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
-      sessionId.value === null || sessionId.value === undefined ? client.config.value?.thinking : undefined,
-    ),
-  ),
-);
-const menuThinkingLevel = computed(() =>
-  menuDraftEffortSegment.value === undefined
-    ? menuDefaultThinkingLevel.value
-    : commitLevel(menuModel.value, menuDraftEffortSegment.value),
-);
-
 const menuProviders = computed(() =>
-  orderedModelProviders(models.value ?? []).map((id) => ({ id, label: providerDisplayName(id, t) })),
+  orderedModelProviders(models.value ?? []).map((id) => ({ id, label: providerDisplayName(id, t, providerCatalog.activeProviders) })),
 );
+
+function syncModelMenuSnapshots(catalog: readonly AppModel[], anchorModelId: string | undefined): void {
+  recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], anchorModelId);
+  providerModelsSnapshot.value = menuProvider.value
+    ? providerModelsForMenu(catalog, menuProvider.value, anchorModelId)
+    : [];
+}
 
 function prepareModelMenu(targetSid?: string): void {
   const catalog = models.value ?? [];
@@ -3052,14 +3106,41 @@ function prepareModelMenu(targetSid?: string): void {
     ? sessionsStore().sessions.find((session) => session.id === menuTargetSessionId)?.model
     : status.value?.modelId;
   const initialModel = catalog.find((model) => model.id === initialModelId);
+  menuAnchorModelId = initialModelId;
   menuDraftModelId.value = initialModelId;
   menuDraftEffortSegment.value = undefined;
+  menuSelectionPicked = false;
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
-  recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], initialModelId);
-  providerModelsSnapshot.value = menuProvider.value
-    ? providerModelsForMenu(catalog, menuProvider.value, initialModelId)
-    : [];
+  syncModelMenuSnapshots(catalog, initialModelId);
 }
+
+watch(models, (catalog) => {
+  if (!dropdownOpen.value) return;
+  const nextCatalog = catalog ?? [];
+  if (menuProvider.value === '' || !nextCatalog.some((model) => model.provider === menuProvider.value)) {
+    menuProvider.value =
+      nextCatalog.find((model) => model.id === menuAnchorModelId)?.provider ||
+      currentProvider.value ||
+      orderedModelProviders(nextCatalog)[0] ||
+      '';
+  }
+  const draftModel =
+    menuDraftModelId.value === undefined
+      ? undefined
+      : nextCatalog.find((model) => model.id === menuDraftModelId.value);
+  if (menuDraftModelId.value !== undefined && draftModel === undefined) {
+    menuDraftModelId.value = nextCatalog.some((model) => model.id === menuAnchorModelId)
+      ? menuAnchorModelId
+      : undefined;
+    menuDraftEffortSegment.value = undefined;
+  } else if (
+    menuDraftEffortSegment.value !== undefined &&
+    !levelDeclaredBy(draftModel, menuDraftEffortSegment.value)
+  ) {
+    menuDraftEffortSegment.value = undefined;
+  }
+  syncModelMenuSnapshots(nextCatalog, menuAnchorModelId);
+});
 
 const menuEffortDescriptions = computed<Record<string, string>>(() => {
   if (menuModel.value?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) return {};
@@ -3074,37 +3155,44 @@ const menuEffortDescriptions = computed<Record<string, string>>(() => {
   return descriptions;
 });
 
-const quickModelMenuPayload = computed<QuickModelMenuPayload>(() => ({
+const modelSelectMenuPayload = computed<ModelSelectMenuPayload>(() => ({
   models: models.value ?? [],
   recentModels: recentModelsSnapshot.value,
   providerModels: providerModelsSnapshot.value,
   providers: menuProviders.value,
   activeProvider: menuProvider.value,
-  activeProviderLabel: providerDisplayName(menuProvider.value, t),
+  activeProviderLabel: providerDisplayName(menuProvider.value, t, providerCatalog.activeProviders),
   ...(menuModel.value?.id === undefined ? {} : { currentModelId: menuModel.value.id }),
   ...(menuThinkingLevel.value === undefined ? {} : { currentEffort: menuThinkingLevel.value }),
   effortDescriptions: menuEffortDescriptions.value,
 }));
 
-function onQuickModelAction(action: QuickModelMenuAction): void {
+function onModelSelectAction(action: ModelSelectMenuAction): void {
+  const catalog = models.value ?? [];
   if (action.type === 'select-provider') {
+    if (!catalog.some((model) => model.provider === action.providerId)) return;
     menuProvider.value = action.providerId;
-    providerModelsSnapshot.value = providerModelsForMenu(models.value ?? [], action.providerId, menuDraftModelId.value);
+    providerModelsSnapshot.value = providerModelsForMenu(catalog, action.providerId, menuDraftModelId.value);
     return;
   }
   if (action.type === 'select-effort') {
+    if (!levelDeclaredBy(menuModel.value, action.effort)) return;
     menuDraftEffortSegment.value = action.effort;
+    menuSelectionPicked = true;
     return;
   }
-  if (action.modelId !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
-  menuDraftModelId.value = action.modelId;
-  if (action.effort !== undefined) menuDraftEffortSegment.value = action.effort;
+  if (action.type === 'select-option') return;
+  const selected = catalog.find((model) => model.id === action.modelId);
+  if (selected === undefined) return;
+  menuSelectionPicked = true;
+  if (selected.id !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
+  menuDraftModelId.value = selected.id;
+  if (action.effort !== undefined) {
+    menuDraftEffortSegment.value = levelDeclaredBy(selected, action.effort) ? action.effort : undefined;
+  }
   if (action.fromSearch === true) {
-    const selected = models.value?.find((model) => model.id === action.modelId);
-    if (selected !== undefined) {
-      menuProvider.value = selected.provider;
-      providerModelsSnapshot.value = providerModelsForMenu(models.value ?? [], selected.provider, selected.id);
-    }
+    menuProvider.value = selected.provider;
+    providerModelsSnapshot.value = providerModelsForMenu(catalog, selected.provider, selected.id);
   }
 }
 
@@ -3125,7 +3213,7 @@ function commitModelMenuDraft(): void {
       ? menuThinkingLevel.value
       : undefined;
   void applyModelMenuDraft(
-    { modelId, ...(effort === undefined ? {} : { effort }) },
+    { modelId, ...(effort === undefined ? {} : { effort }), picked: menuSelectionPicked },
     {
       currentModelId: status.value?.modelId,
       currentSessionId: sessionId.value,
@@ -3133,6 +3221,7 @@ function commitModelMenuDraft(): void {
       getCurrentSessionId: () => sessionId.value,
       selectModel: (id) => client.selectModel(id),
       setThinking: (level) => client.setThinking(level),
+      saveSelection: (id) => client.saveModelSelection(id),
     },
   );
 }
@@ -3296,9 +3385,9 @@ watch(permDropdownOpen, async (open) => {
 
 watch(
   [
-    thinkingSuffix,
+    pillThinkingSuffix,
     permissionDescriptionWidth,
-    () => status.value?.model,
+    pillModelLabel,
     () => models.value?.length,
     () => recentModelsSnapshot.value.length,
     locale,
@@ -3329,9 +3418,9 @@ const nativePermissionMenu = nativeMenuHost?.register({
 const nativeModelMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end',
   items: () => [],
-  modelMenu: () => quickModelMenuPayload.value,
+  modelMenu: () => modelSelectMenuPayload.value,
   onSelect: () => {},
-  onModelAction: onQuickModelAction,
+  onModelAction: onModelSelectAction,
   onClose: (payload) => { if (payload.reason !== 'escape') commitModelMenuDraft(); },
 });
 if (nativePermissionMenu !== undefined) watch(nativePermissionMenu.open, open => { permDropdownOpen.value = open; });
@@ -3645,8 +3734,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
           >
             <Icon v-if="modelPillCollapsed" name="model" size="md" />
             <template v-else>
-              <span ref="mpNameRef" class="mp-name">{{ status.model }}</span>
-              <span v-if="thinkingSuffix" class="think-suffix">{{ thinkingSuffix }}</span>
+              <span ref="mpNameRef" class="mp-name">{{ pillModelLabel }}</span>
+              <span v-if="pillThinkingSuffix" class="think-suffix">{{ pillThinkingSuffix }}</span>
               <Icon class="cv" name="chevron-down" size="sm" />
             </template>
           </button>
@@ -3730,25 +3819,15 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         </div>
 
         <Transition name="ui-menu-pop">
-          <ModelQuickMenu
+          <ModelSelectMenu
             v-if="dropdownOpen && status && !nativeModelMenu?.available && !isMobile"
             ref="modelDropdownRef"
             class="model-dropdown"
             :style="modelMenuStyle"
-            :models="quickModelMenuPayload.models"
-            :recent-models="quickModelMenuPayload.recentModels"
-            :provider-models="quickModelMenuPayload.providerModels"
-            :providers="quickModelMenuPayload.providers"
-            :active-provider="quickModelMenuPayload.activeProvider"
-            :active-provider-label="quickModelMenuPayload.activeProviderLabel"
-            :current-model-id="quickModelMenuPayload.currentModelId"
-            :current-effort="quickModelMenuPayload.currentEffort"
-            :effort-descriptions="quickModelMenuPayload.effortDescriptions"
+            :payload="modelSelectMenuPayload"
             :max-height="webModelMenuMaxHeight"
             @click.stop
-            @select-model="(modelId, effort, fromSearch) => onQuickModelAction({ type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) })"
-            @select-effort="(effort) => onQuickModelAction({ type: 'select-effort', effort })"
-            @select-provider="(providerId) => onQuickModelAction({ type: 'select-provider', providerId })"
+            @action="onModelSelectAction"
             @dismiss="dismissModelMenu"
           />
         </Transition>
@@ -3818,14 +3897,12 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   </div>
 
   <Teleport to="body">
-    <ModelQuickSheet
+    <ModelSelectSheet
       v-if="status && isMobile"
       :model-value="dropdownOpen"
-      :payload="() => quickModelMenuPayload"
+      :payload="modelSelectMenuPayload"
       @update:model-value="(open) => { if (!open) closeDropdown(); }"
-      @select-model="(modelId, effort, fromSearch) => onQuickModelAction({ type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) })"
-      @select-effort="(effort) => onQuickModelAction({ type: 'select-effort', effort })"
-      @select-provider="(providerId) => onQuickModelAction({ type: 'select-provider', providerId })"
+      @action="onModelSelectAction"
       @dismiss="dismissModelMenu"
     />
   </Teleport>
@@ -3978,7 +4055,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: 0 var(--space-1) var(--space-2);
+  margin: 0 0 var(--space-2);
   padding: var(--space-1-5) var(--space-2) var(--space-1-5) var(--space-3);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);

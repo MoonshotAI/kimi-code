@@ -56,7 +56,7 @@ async function sessionProblems(kap: KapClient, sessionId: string, clients: reado
   return problems;
 }
 
-function sessionIdsOf(kap: KapClient): string[] {
+export function sessionIdsOf(kap: KapClient): string[] {
   const ids = new Set(kap.createdSessionIds);
   for (const socket of kap.connectedSockets) {
     for (const frame of socket.frames) {
@@ -248,7 +248,7 @@ function sessionIdOf(frame: KapFrame): string | undefined {
   return typeof id === 'string' ? id : undefined;
 }
 
-function isNotFound(error: unknown): boolean {
+export function isNotFound(error: unknown): boolean {
   return error instanceof KapEnvelopeError && (error.status === 404 || Math.trunc((error.code ?? 0) / 100) === 404);
 }
 

@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { nextTimeout } from '@moonshot-ai/testkit/vitest/timers';
 
 import type { InstallPluginInput, IPluginService } from '#/app/plugin/plugin';
 import type { IPluginMarketplaceService } from '#/app/plugin/marketplaceService';
@@ -915,6 +917,114 @@ describe('kimi-cu entry', () => {
     ]);
   });
 
+  it('requests macOS permissions directly without reinstalling plugin or app', async () => {
+    const applicationsDir = await fakeAppBundle();
+    const plugins = fakePlugins([{ id: 'kimi-cu', enabled: true, state: 'ok', version: '0.5.4' }]);
+    const host = fakeHostProcess([
+      { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
+      { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=false' },
+      { match: 'request-permissions', code: 0 },
+    ]);
+    const entry = createKimiCuEntry(
+      makeCtx({ applicationsDir, plugins: plugins.service, hostProcess: host.service }),
+    );
+
+    await entry.requestPermissions?.();
+
+    expect(host.calls).toEqual([
+      `${path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu')} request-permissions --ax --screen`,
+    ]);
+    expect(plugins.installs).toEqual([]);
+    expect(plugins.resolvedInstalls).toEqual([]);
+  });
+
+  it('rejects direct macOS permission requests before KimiCU.app is installed', async () => {
+    const host = fakeHostProcess([]);
+    const entry = createKimiCuEntry(
+      makeCtx({ applicationsDir: path.join(root, 'Applications'), hostProcess: host.service }),
+    );
+
+    await expect(entry.requestPermissions?.()).rejects.toThrow(/KimiCU\.app is not installed/);
+    expect(host.calls).toEqual([]);
+  });
+
+  it('propagates non-zero permission-helper exits instead of reporting success', async () => {
+    const applicationsDir = await fakeAppBundle();
+    const host = fakeHostProcess([
+      { match: 'request-permissions', code: 1, stderr: 'xpc service unavailable' },
+    ]);
+    const entry = createKimiCuEntry(
+      makeCtx({ applicationsDir, hostProcess: host.service }),
+    );
+
+    await expect(entry.requestPermissions?.()).rejects.toThrow(/xpc service unavailable/);
+  });
+
+  it('waits up to 240s for explicit permission requests and treats timeout as unfinished', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const applicationsDir = await fakeAppBundle();
+      const host = fakeHostProcess([
+        { match: 'request-permissions', code: 0, hang: true },
+      ]);
+      const entry = createKimiCuEntry(
+        makeCtx({ applicationsDir, hostProcess: host.service }),
+      );
+
+      let state = 'pending';
+      const requesting = entry.requestPermissions!().then(
+        () => { state = 'resolved'; },
+        () => { state = 'rejected'; },
+      );
+      await vi.waitFor(() => {
+        expect(host.calls.length).toBe(1);
+      }, { interval: 5, timeout: 1_000 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(state).toBe('pending');
+      await vi.advanceTimersByTimeAsync(180_000);
+      await requesting;
+      expect(state).toBe('resolved');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the 15s best-effort permission prompt timeout during install', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const applicationsDir = await fakeAppBundle();
+      const plugins = fakePlugins([
+        { id: 'kimi-cu', enabled: true, state: 'ok', version: '0.5.4' },
+      ]);
+      const host = fakeHostProcess([
+        { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
+        { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=false screenRecording=false' },
+        { match: 'request-permissions', code: 0, hang: true },
+      ]);
+      const entry = createKimiCuEntry(
+        makeCtx({ applicationsDir, plugins: plugins.service, hostProcess: host.service }),
+      );
+
+      let settled = false;
+      const installing = entry.install(() => {}).then(() => { settled = true; });
+      await vi.waitFor(() => {
+        expect(host.calls.some((call) => call.includes('request-permissions'))).toBe(true);
+      }, { interval: 5, timeout: 1_000 });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_100);
+      await installing;
+      expect(settled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not expose direct permission requests on Windows', () => {
+    const entry = createKimiCuEntry(makeCtx({ platform: 'win32', arch: 'x64' }));
+    expect(entry.requestPermissions).toBeUndefined();
+  });
+
   it('rejects install on non-macOS before any side effect', async () => {
     const plugins = fakePlugins([]);
     const entry = createKimiCuEntry(makeCtx({ platform: 'linux', plugins: plugins.service }));
@@ -1169,42 +1279,67 @@ describe('kimi-cu entry', () => {
   });
 
   it('marks probe steps failed instead of throwing when the binary is wedged', async () => {
-    const applicationsDir = await fakeAppBundle();
-    const plugins = fakePlugins([]);
-    const host = fakeHostProcess([
-      { match: 'service-status', code: 0, hang: true },
-      { match: 'xpc-ping', code: 0, hang: true },
-    ]);
-    const entry = createKimiCuEntry(
-      makeCtx({
-        applicationsDir,
-        plugins: plugins.service,
-        hostProcess: host.service,
-        detectProbeTimeoutMs: 5,
-      }),
-    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const applicationsDir = await fakeAppBundle();
+      const plugins = fakePlugins([]);
+      const host = fakeHostProcess([
+        { match: 'service-status', code: 0, hang: true },
+        { match: 'xpc-ping', code: 0, hang: true },
+      ]);
+      const entry = createKimiCuEntry(
+        makeCtx({
+          applicationsDir,
+          plugins: plugins.service,
+          hostProcess: host.service,
+        }),
+      );
 
-    const detected = await entry.detect();
-    expect(detected.steps.find((s) => s.id === 'service')).toEqual({
-      id: 'service',
-      state: 'failed',
-      detail: expect.stringContaining('timed out'),
-    });
-    expect(detected.steps.filter((s) => s.id.startsWith('permissions.'))).toEqual([
-      {
-        id: 'permissions.accessibility',
+      const serviceProbe = nextTimeout(3_000);
+      const detecting = entry.detect();
+      await serviceProbe;
+      const permissionsProbe = nextTimeout(3_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await permissionsProbe;
+      await vi.advanceTimersByTimeAsync(3_000);
+      const detected = await detecting;
+      expect(detected.steps.find((s) => s.id === 'service')).toEqual({
+        id: 'service',
         state: 'failed',
         detail: expect.stringContaining('timed out'),
-      },
-      {
-        id: 'permissions.screenRecording',
-        state: 'failed',
-        detail: expect.stringContaining('timed out'),
-      },
-    ]);
+      });
+      expect(detected.steps.filter((s) => s.id.startsWith('permissions.'))).toEqual([
+        {
+          id: 'permissions.accessibility',
+          state: 'failed',
+          detail: expect.stringContaining('timed out'),
+        },
+        {
+          id: 'permissions.screenRecording',
+          state: 'failed',
+          detail: expect.stringContaining('timed out'),
+        },
+      ]);
 
-    await expect(entry.install(() => {})).rejects.toThrow(/not running after install/);
-    expect(plugins.installs).toHaveLength(1);
+      const installServiceProbe = nextTimeout(3_000);
+      const installing = expect(entry.install(() => {})).rejects.toThrow(/not running after install/);
+      await installServiceProbe;
+      const installPermissionsProbe = nextTimeout(3_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await installPermissionsProbe;
+      const serviceStartup = nextTimeout(1_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await serviceStartup;
+      const verificationProbe = nextTimeout(3_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await verificationProbe;
+      await vi.advanceTimersByTimeAsync(3_000);
+      await installing;
+      expect(plugins.installs).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 
   it('re-enables a previously disabled wiring plugin during setup', async () => {
@@ -1247,46 +1382,65 @@ describe('kimi-cu entry', () => {
   });
 
   it('continues the replacement when the old-binary cleanup hangs', async () => {
-    const applicationsDir = await fakeAppBundle();
-    const plugins = fakePlugins([{ id: 'kimi-cu', enabled: true, state: 'ok', version: '0.5.4' }]);
-    const host = fakeHostProcess([
-      { match: 'uninstall', code: 0, hang: true },
-      { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
-      { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=true' },
-    ]);
-    const fetchImpl = (() =>
-      Promise.resolve(
-        new Response(new Uint8Array([1, 2, 3]), {
-          status: 200,
-          headers: { 'content-length': '3' },
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const applicationsDir = await fakeAppBundle();
+      const plugins = fakePlugins([{ id: 'kimi-cu', enabled: true, state: 'ok', version: '0.5.4' }]);
+      const host = fakeHostProcess([
+        { match: 'uninstall', code: 0, hang: true },
+        { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
+        { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=true' },
+      ]);
+      const fetchImpl = (() =>
+        Promise.resolve(
+          new Response(new Uint8Array([1, 2, 3]), {
+            status: 200,
+            headers: { 'content-length': '3' },
+          }),
+        )) as never;
+      const appBin = path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu');
+      const cleanupStarted = deferred();
+      const hostProcess = {
+        spawn: async (command: string, args: readonly string[] = []) => {
+          const proc = await host.service.spawn(command, args);
+          if (args[0] === 'uninstall') cleanupStarted.resolve();
+          if (command === 'ditto' && String(args.at(-1)).includes('KimiCU.app')) {
+            await mkdir(path.dirname(appBin), { recursive: true });
+            await writeFile(appBin, '#!/bin/sh\n');
+            await chmod(appBin, 0o755);
+          }
+          return proc;
+        },
+      } as IHostProcessService;
+      const entry = createKimiCuEntry(
+        makeCtx({
+          applicationsDir,
+          plugins: plugins.service,
+          hostProcess,
+          fetchImpl,
         }),
-      )) as never;
-    const appBin = path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu');
-    const hostProcess = {
-      spawn: async (command: string, args: readonly string[] = []) => {
-        const proc = await host.service.spawn(command, args);
-        if (command === 'ditto' && String(args.at(-1)).includes('KimiCU.app')) {
-          await mkdir(path.dirname(appBin), { recursive: true });
-          await writeFile(appBin, '#!/bin/sh\n');
-          await chmod(appBin, 0o755);
-        }
-        return proc;
-      },
-    } as IHostProcessService;
-    const entry = createKimiCuEntry(
-      makeCtx({
-        applicationsDir,
-        plugins: plugins.service,
-        hostProcess,
-        fetchImpl,
-        commandTimeoutMs: 5,
-      }),
-    );
+      );
 
-    await entry.install(() => {});
-    expect(host.calls.some((call) => call.includes('ditto'))).toBe(true);
-    expect(host.calls.some((call) => call.includes('pkill') && call.includes('+mcp'))).toBe(false);
-    expect(host.calls.some((call) => call.includes('pkill') && call.includes('+service'))).toBe(true);
+      const installing = entry.install(() => {});
+      await cleanupStarted.promise;
+      const cleanupTimeout = nextTimeout(30_000);
+      await cleanupTimeout;
+      const cleanupGrace = nextTimeout(1_000);
+      const cleanedUp = Promise.race([cleanupGrace, installing]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await cleanedUp;
+      const serviceStartup = nextTimeout(1_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await serviceStartup;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await installing;
+      expect(host.calls.some((call) => call.includes('ditto'))).toBe(true);
+      expect(host.calls.some((call) => call.includes('pkill') && call.includes('+mcp'))).toBe(false);
+      expect(host.calls.some((call) => call.includes('pkill') && call.includes('+service'))).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 
   it('reports the plugin layer missing when its MCP server is disabled', async () => {

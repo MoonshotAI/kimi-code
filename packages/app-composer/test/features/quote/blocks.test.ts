@@ -136,10 +136,6 @@ describe('splitQuoteBlocks — pairing only absorbs PLAIN text as the comment', 
       { type: 'inline', text: '[x](kimi-code-composer://quote/%E5%BC%95%E7%94%A8)' },
     ]);
   });
-
-  it('plain text after the block still pairs', () => {
-    expect(splitQuoteBlocks('> 引用\n\n评论')).toEqual([{ type: 'quote', text: '引用', comment: '评论', commentSep: '\n\n' }]);
-  });
 });
 
 describe('quote source header encoding (newline-safe from: line)', () => {

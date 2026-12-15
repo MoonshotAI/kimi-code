@@ -1,14 +1,14 @@
-import type { ServiceIdentifier } from '@moonshot-ai/agent-core-v2/_base/di/instantiation';
-import type { IAgentScopeHandle } from '@moonshot-ai/agent-core-v2/_base/di/scope';
-import { IProjectInstanceManager } from '@moonshot-ai/agent-core-v2/project/projectInstance/projectInstanceManager';
-import { ISessionManager } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionManager';
-import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
 import {
-  IAgentLifecycleService,
+  getLiveSessionById,
+  IEventService,
+  isServiceAvailableInScope,
   MAIN_AGENT_ID,
-} from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
-import { ensureMainAgent } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/mainAgent';
-import { getOrRestoreAgent } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/getOrRestoreAgent';
+  resolveRouteScope,
+  resolveServiceRoute,
+  type IAgentScopeHandle,
+  type ResolvedRouteScope,
+  type ServiceIdentifier,
+} from '@moonshot-ai/agent-core-v2';
 import { agentContextOf } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
 import {
   INTERACTION_TAG_AGENT_ID,
@@ -19,16 +19,17 @@ import {
 } from '@moonshot-ai/agent-core-v2/human/interaction/interaction';
 import { interactions } from '@moonshot-ai/agent-core-v2/human/interaction/facade';
 import { IAgentLoopService, type LoopNotifyMessage, type PromptPayload } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import { CoreLoopEvent, lastUserMessage } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
+import { subscribeLegacyTurnEvents } from '@moonshot-ai/agent-core-v2/agent/loop/legacyTurnEventProjector';
 import type { LlmRequestContent, LlmRequestModel, LlmRequestProfile } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import {
-  fromCorePart,
+  fromCoreToolOutput,
   toCorePart,
   type ContentPart as LegacyContentPart,
 } from '@moonshot-ai/agent-core-v2/human/message';
-import type { ContentPart as CoreContentPart } from '@moonshot-ai/core/llm/message';
 import type { SkillActivationOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import { ITelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
 import type {
@@ -49,8 +50,7 @@ import { Readable } from 'node:stream';
 
 import type { EventSourceRef, IDisposable, ScopeRef } from '../../core/channel.js';
 import { RPCError } from '../../core/errors.js';
-import { IEventService, serviceTokens } from './serviceRegistry.js';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 const providerCatalogRoutes: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   modelService: {
@@ -84,30 +84,6 @@ export function wireClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function isCoreMediaPart(
-  part: unknown,
-): part is Extract<CoreContentPart, { type: 'image_url' | 'audio_url' | 'video_url' }> {
-  if (typeof part !== 'object' || part === null || !('type' in part) || !('source' in part)) {
-    return false;
-  }
-  if (part.type !== 'image_url' && part.type !== 'audio_url' && part.type !== 'video_url') {
-    return false;
-  }
-  const source = part.source;
-  if (typeof source !== 'object' || source === null || !('kind' in source)) return false;
-  return (
-    source.kind === 'url' ||
-    source.kind === 'inline' ||
-    source.kind === 'file' ||
-    source.kind === 'store'
-  );
-}
-
-function projectToolResultOutput(output: unknown): unknown {
-  if (!Array.isArray(output)) return output;
-  return output.map((part) => (isCoreMediaPart(part) ? fromCorePart(part) : part));
-}
-
 function projectAgentEvent(event: unknown): unknown {
   if (
     typeof event !== 'object' ||
@@ -118,7 +94,7 @@ function projectAgentEvent(event: unknown): unknown {
   ) {
     return event;
   }
-  return { ...event, output: projectToolResultOutput(event.output) };
+  return { ...event, output: fromCoreToolOutput(event.output) };
 }
 
 function pendingInteractionsOfSession(sessionId: string): readonly Interaction[] {
@@ -257,6 +233,9 @@ function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown>
       }
       loop.cancel(turnId === undefined ? undefined : { turnId });
     },
+    cancelPrompt: (promptId: string) => {
+      loop.cancel({ promptId });
+    },
   };
 }
 
@@ -306,57 +285,26 @@ function rethrowMcpManagementErrorAsRpc(error: unknown): never {
   throw error;
 }
 
-type ScopeKind = 'core' | 'workspace' | 'session' | 'agent';
-
-interface ResolvedScope {
-  readonly kind: ScopeKind;
-  readonly like: ScopeLike;
-  readonly sessionId?: string;
-}
-
 type FileServiceWireTarget = {
   save(source: Readable, filename: string, options?: SaveOptions): Promise<FileMeta>;
   get(fileId: string): Promise<GetResult>;
 };
 
 export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
-  async function resolveScope(scope: ScopeRef): Promise<ResolvedScope> {
-    if (scope.workspaceId !== undefined) {
-      const lease = await root.accessor
-        .get(IProjectInstanceManager)
-        .acquire({ workspaceId: scope.workspaceId });
-      try {
-        void lease.instance.program;
-        return { kind: 'workspace', like: root };
-      } finally {
-        lease.dispose();
-      }
-    }
-    if (scope.sessionId === undefined) return { kind: 'core', like: root };
-    const session = root.accessor.get(ISessionManager).get(scope.sessionId) ?? getLiveSessionById(root.accessor, scope.sessionId);
-    if (session === undefined) {
+  async function resolveScope(scope: ScopeRef): Promise<ResolvedRouteScope> {
+    const resolved = await resolveRouteScope(root, scope);
+    if (resolved !== undefined) return resolved;
+    if (scope.sessionId !== undefined && getLiveSessionById(root.accessor, scope.sessionId) === undefined) {
       throw new RPCError(NOT_FOUND, `session not found: ${scope.sessionId}`);
     }
-    if (scope.agentId === undefined) {
-      return { kind: 'session', like: session, sessionId: scope.sessionId };
+    if (scope.agentId === MAIN_AGENT_ID) {
+      throw new RPCError(NOT_FOUND, 'main agent was not found');
     }
-    if (scope.agentId === 'main') {
-      const context = await ensureMainAgent(session);
-      const handle = session.accessor.get(IAgentLifecycleService).handleOf(context.agentId);
-      if (handle === undefined) {
-        throw new RPCError(NOT_FOUND, 'main agent was not found');
-      }
-      return { kind: 'agent', like: handle };
-    }
-    const agent = await getOrRestoreAgent(session, scope.agentId);
-    if (agent === undefined) {
-      throw new RPCError(NOT_FOUND, `agent not found: ${scope.agentId}`);
-    }
-    return { kind: 'agent', like: agent };
+    throw new RPCError(NOT_FOUND, `agent not found: ${scope.agentId}`);
   }
 
   function sessionInteractionView(
-    resolved: ResolvedScope,
+    resolved: ResolvedRouteScope,
     service: string,
   ): Record<string, unknown> | undefined {
     if (resolved.kind !== 'session') return undefined;
@@ -367,7 +315,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     return undefined;
   }
 
-  function resolveService(resolved: ResolvedScope, service: string): Record<string, unknown> {
+  function resolveService(resolved: ResolvedRouteScope, service: string): Record<string, unknown> {
     if (
       service === 'sessionInteractionService' ||
       service === 'sessionApprovalService' ||
@@ -383,29 +331,32 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
       if (resolved.kind !== 'agent') {
         throw new RPCError(REQUEST_INVALID, `service not available in ${resolved.kind} scope: ${service}`);
       }
-      return agentSkillServiceView(resolved.like as IAgentScopeHandle);
+      return agentSkillServiceView(resolved.handle as IAgentScopeHandle);
     }
     if (service === 'agentLoopService' || service === 'agentContextMemoryService') {
       if (resolved.kind !== 'agent') {
         throw new RPCError(REQUEST_INVALID, `service not available in ${resolved.kind} scope: ${service}`);
       }
-      return agentLoopServiceView(resolved.like as IAgentScopeHandle);
+      return agentLoopServiceView(resolved.handle as IAgentScopeHandle);
     }
     const routedService = providerCatalogRoutes[service] === undefined ? service : 'providerCatalog';
-    const token = serviceTokens[routedService];
-    if (token === undefined) {
+    const route = resolveServiceRoute(routedService);
+    if (route === undefined) {
       throw new RPCError(REQUEST_INVALID, `unknown service: ${service}`);
     }
-    return resolved.like.accessor.get(token) as Record<string, unknown>;
+    if (!isServiceAvailableInScope(route.scope, resolved.kind)) {
+      throw new RPCError(REQUEST_INVALID, `service not available in ${resolved.kind} scope: ${service}`);
+    }
+    return resolved.handle.accessor.get(route.id) as Record<string, unknown>;
   }
 
   function subscribeStream(
-    resolved: ResolvedScope,
+    resolved: ResolvedRouteScope,
     name: string,
     handler: (data: unknown) => void,
   ): IDisposable {
     if (resolved.kind === 'core' && name === 'events') {
-      const bus = resolved.like.accessor.get(IEventService);
+      const bus = resolved.handle.accessor.get(IEventService);
       return bus.subscribe((event) => {
         handler(wireClone(event));
       });
@@ -440,16 +391,34 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
       };
     }
     if (resolved.kind === 'agent' && name === 'events') {
-      const bus = resolved.like.accessor.get(IEventBus);
-      return bus.subscribe((event) => {
+      const agent = resolved.handle as IAgentScopeHandle;
+      const bus = agent.accessor.get(IEventBus);
+      const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+      const legacy = subscribeLegacyTurnEvents(bus, {
+        agentId: agent.id,
+        fallbackMessage: () => (loop === undefined ? undefined : lastUserMessage(loop.rawHistory())),
+        isTurnEnding: () => loop?.snapshot().turn?.ending === true,
+        snapshot: () => loop?.snapshot(),
+        onEvent: (event) => {
+          handler(wireClone(event));
+        },
+      });
+      const subscription = bus.subscribe((event) => {
+        if (event.type === CoreLoopEvent.type) return;
         handler(wireClone(projectAgentEvent(event)));
       });
+      return {
+        dispose: () => {
+          legacy.dispose();
+          subscription.dispose();
+        },
+      };
     }
     throw new RPCError(REQUEST_INVALID, `unknown event stream: ${name} (${resolved.kind})`);
   }
 
   function subscribeSource(
-    resolved: ResolvedScope,
+    resolved: ResolvedRouteScope,
     source: EventSourceRef,
     handler: (data: unknown) => void,
   ): IDisposable {
@@ -515,7 +484,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
       }
       const clonedArgs = args.map(wireClone);
       const callArgs = AGENT_CONTEXT_SERVICES.has(service)
-        ? [agentContextOf(resolved.like as IAgentScopeHandle), ...clonedArgs]
+        ? [agentContextOf(resolved.handle as IAgentScopeHandle), ...clonedArgs]
         : clonedArgs;
       try {
         const result = await (member as (...a: unknown[]) => unknown).apply(instance, callArgs);
@@ -549,7 +518,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
               started ??= (async () => {
                 const resolved = await resolveScope(scope);
                 const [modelId, input, params] = args;
-                const providerCatalog = resolved.like.accessor.get(IProviderCatalogService);
+                const providerCatalog = resolved.handle.accessor.get(IProviderCatalogService);
                 const model = providerCatalog.get(modelId as string);
                 const requester = providerCatalog.createRequester(
                   model,

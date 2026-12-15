@@ -15,41 +15,18 @@ import {
 } from '#/llm/builtin/provider/kimi/protocol';
 import { decodeError as convertAnthropicError } from '#/llm/builtin/protocol/anthropic/decode';
 import { decodeError as convertGoogleGenAIError } from '#/llm/builtin/protocol/google-genai/decode';
-import {
-  convertOpenAIError,
-  decodeError as decodeOpenAIError,
-} from '#/llm/builtin/protocol/openai/decode';
+import { decodeError as decodeOpenAIError } from '#/llm/builtin/protocol/openai/decode';
 import { createDecoder as createOpenAIResponsesDecoder } from '#/llm/builtin/protocol/openai-responses/decode';
 import { isRetryableError } from '#/llm/policy/retry';
 import type { LlmRemoteErrorMessage } from '#/llm/response';
 
-describe('convertOpenAIError', () => {
-  it('as an API consumer, I want abort errors converted to abort kind', () => {
-    expect(convertOpenAIError(new DOMException('x', 'AbortError'))).toEqual({
-      kind: 'abort',
-      message: 'x',
-      retryable: false,
-    });
-  });
-
-  it('as an API consumer, I want error hooks to win and receive the raw error', () => {
-    const custom = { kind: 'provider', message: 'custom', retryable: true } as const;
-    const raw = new RawOpenAISDKAPIError(500, {}, 'server error', new Headers());
-    let hookArg: unknown;
-    const result = convertOpenAIError(raw, (error) => {
-      hookArg = error;
-      return custom;
-    });
-    expect(result).toBe(custom);
-    expect(hookArg).toBe(raw);
-  });
-
+describe('OpenAI error decoding', () => {
   it('as an API consumer, I want connection errors mapped to their kinds', () => {
     expect(
-      convertOpenAIError(new RawOpenAISDKConnectionTimeoutError({ message: 'request timed out' })),
+      decodeOpenAIError(new RawOpenAISDKConnectionTimeoutError({ message: 'request timed out' })),
     ).toEqual({ kind: 'timeout', message: 'request timed out', retryable: true });
     expect(
-      convertOpenAIError(new RawOpenAISDKConnectionError({ message: 'connection refused' })),
+      decodeOpenAIError(new RawOpenAISDKConnectionError({ message: 'connection refused' })),
     ).toEqual({ kind: 'connection', message: 'connection refused', retryable: true });
   });
 
@@ -60,7 +37,7 @@ describe('convertOpenAIError', () => {
       'SDK-composed fallback',
       new Headers({ 'retry-after': '3' }),
     );
-    expect(convertOpenAIError(raw)).toMatchObject({
+    expect(decodeOpenAIError(raw)).toMatchObject({
       kind: 'rate_limit',
       message: 'too many requests',
       statusCode: 429,
@@ -76,7 +53,7 @@ describe('convertOpenAIError', () => {
       'SDK-composed fallback',
       new Headers(),
     );
-    expect(convertOpenAIError(raw)).toMatchObject({
+    expect(decodeOpenAIError(raw)).toMatchObject({
       kind: 'quota_exhausted',
       message: 'backend quota message',
       statusCode: 429,
@@ -91,7 +68,7 @@ describe('convertOpenAIError', () => {
       'SDK-composed fallback',
       new Headers(),
     );
-    expect(convertOpenAIError(raw)).toMatchObject({
+    expect(decodeOpenAIError(raw)).toMatchObject({
       kind: 'context_overflow',
       message: '',
       statusCode: 400,
@@ -106,7 +83,7 @@ describe('convertOpenAIError', () => {
       undefined,
       new Headers(),
     );
-    expect(convertOpenAIError(raw)).toMatchObject({
+    expect(decodeOpenAIError(raw)).toMatchObject({
       kind: 'context_overflow',
       statusCode: 400,
       retryable: false,
@@ -149,14 +126,14 @@ describe('convertOpenAIError', () => {
       },
     ];
     for (const { raw, expected } of cases) {
-      expect(convertOpenAIError(raw)).toMatchObject(expected);
+      expect(decodeOpenAIError(raw)).toMatchObject(expected);
     }
   });
 
   it('as an API consumer, I want backend messages preserved without cleanup or appended hints', () => {
     const message = '<title>reasoning_effort is unsupported</title>';
     const raw = new RawOpenAISDKAPIError(400, { message }, 'SDK-composed fallback', new Headers());
-    expect(convertOpenAIError(raw)).toMatchObject({
+    expect(decodeOpenAIError(raw)).toMatchObject({
       kind: 'status',
       message,
       statusCode: 400,
@@ -214,7 +191,7 @@ describe('convertOpenAIError', () => {
     ];
     for (const message of structural) {
       const raw = new RawOpenAISDKAPIError(400, { message }, undefined, new Headers());
-      expect(convertOpenAIError(raw)).toMatchObject({
+      expect(decodeOpenAIError(raw)).toMatchObject({
         kind: 'request_structure',
         statusCode: 400,
         retryable: false,
@@ -226,7 +203,7 @@ describe('convertOpenAIError', () => {
       undefined,
       new Headers(),
     );
-    expect(convertOpenAIError(unprocessable)).toMatchObject({
+    expect(decodeOpenAIError(unprocessable)).toMatchObject({
       kind: 'request_structure',
       statusCode: 422,
       retryable: false,
@@ -237,7 +214,7 @@ describe('convertOpenAIError', () => {
       undefined,
       new Headers(),
     );
-    expect(convertOpenAIError(unrelated)).toMatchObject({
+    expect(decodeOpenAIError(unrelated)).toMatchObject({
       kind: 'status',
       statusCode: 400,
       retryable: false,
@@ -253,7 +230,7 @@ describe('convertOpenAIError', () => {
     ];
     for (const message of imageFormat) {
       const raw = new RawOpenAISDKAPIError(400, { message }, undefined, new Headers());
-      expect(convertOpenAIError(raw)).toMatchObject({
+      expect(decodeOpenAIError(raw)).toMatchObject({
         kind: 'image_format',
         statusCode: 400,
         retryable: false,
@@ -266,7 +243,7 @@ describe('convertOpenAIError', () => {
     ];
     for (const message of notFormat) {
       const raw = new RawOpenAISDKAPIError(400, { message }, undefined, new Headers());
-      expect(convertOpenAIError(raw)).toMatchObject({
+      expect(decodeOpenAIError(raw)).toMatchObject({
         kind: 'status',
         statusCode: 400,
         retryable: false,
@@ -278,7 +255,7 @@ describe('convertOpenAIError', () => {
       undefined,
       new Headers(),
     );
-    expect(convertOpenAIError(wrongStatus)).toMatchObject({
+    expect(decodeOpenAIError(wrongStatus)).toMatchObject({
       kind: 'status',
       statusCode: 422,
       retryable: false,
@@ -292,7 +269,7 @@ describe('convertOpenAIError', () => {
       'network connection failed',
       undefined,
     );
-    expect(convertOpenAIError(raw)).toEqual({
+    expect(decodeOpenAIError(raw)).toEqual({
       kind: 'connection',
       message: 'network connection failed',
       retryable: true,
@@ -300,7 +277,7 @@ describe('convertOpenAIError', () => {
   });
 
   it('as an API consumer, I want OpenAIError wrapped as provider', () => {
-    expect(convertOpenAIError(new RawOpenAISDKError('boom'))).toEqual({
+    expect(decodeOpenAIError(new RawOpenAISDKError('boom'))).toEqual({
       kind: 'provider',
       message: 'Error: boom',
       retryable: true,
@@ -308,12 +285,12 @@ describe('convertOpenAIError', () => {
   });
 
   it('as an API consumer, I want generic Error instances classified by message', () => {
-    expect(convertOpenAIError(new Error('deadline exceeded timeout'))).toEqual({
+    expect(decodeOpenAIError(new Error('deadline exceeded timeout'))).toEqual({
       kind: 'timeout',
       message: 'deadline exceeded timeout',
       retryable: true,
     });
-    expect(convertOpenAIError(new Error('plain'))).toEqual({
+    expect(decodeOpenAIError(new Error('plain'))).toEqual({
       kind: 'provider',
       message: 'Error: plain',
       retryable: true,
@@ -321,7 +298,7 @@ describe('convertOpenAIError', () => {
   });
 
   it('as an API consumer, I want non-error values wrapped as unknown', () => {
-    expect(convertOpenAIError('nope')).toEqual({
+    expect(decodeOpenAIError('nope')).toEqual({
       kind: 'unknown',
       message: 'nope',
       retryable: false,

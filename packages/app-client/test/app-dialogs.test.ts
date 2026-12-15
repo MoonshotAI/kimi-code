@@ -1,13 +1,20 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { nextTick, ref } from 'vue';
-import { openAgentSettings, useAppDialogs } from '../src/composables/useAppDialogs';
+import { openAgentSettings, openLoginDialog, useAppDialogs } from '../src/composables/useAppDialogs';
 import { useWorkspaceFolderPicker } from '../src/composables/useWorkspaceFolderPicker';
 import { useComposerDraft } from '../src/composables/useComposerDraft';
 import { restoreSendDraftAtOrigin } from '../src/lib/draftRestore';
 import type { PromptEnvelope } from '../src/client';
 
+const onboardedSource = vi.hoisted(() => ({ read: (): boolean => true }));
+
 const client = vi.hoisted(() => ({
-  onboarded: { value: true },
+  onboarded: {
+    get value(): boolean {
+      return onboardedSource.read();
+    },
+  },
   activeWorkspaceId: { value: 'workspace:new' },
   activeSessionId: { value: '' as string },
   activeWorkspaceTrust: { value: undefined as boolean | undefined },
@@ -16,6 +23,9 @@ const client = vi.hoisted(() => ({
   startSessionAndSendPrompt: vi.fn(),
   refreshAllProviders: vi.fn(),
   selectSession: vi.fn(),
+  checkAuth: vi.fn(async () => 'proceed' as const),
+  load: vi.fn(async () => undefined),
+  getOAuthRegion: vi.fn(async () => 'mainland-cn' as const),
 }));
 
 vi.mock('../src/client', () => ({ useKimiWebClient: () => client }));
@@ -23,12 +33,28 @@ vi.mock('../src/composables/useIsMobile', () => ({ useIsMobile: () => ref(false)
 
 beforeEach(() => {
   vi.resetAllMocks();
+  client.checkAuth.mockResolvedValue('proceed');
+  client.load.mockResolvedValue(undefined);
+  client.getOAuthRegion.mockResolvedValue('mainland-cn');
   client.activeSessionId.value = '';
   client.activeWorkspaceId.value = 'workspace:new';
   client.activeWorkspaceTrust.value = undefined;
 });
 
-afterEach(() => vi.unstubAllGlobals());
+it('runs a login continuation only when the login dialog succeeds, not when it is dismissed', async () => {
+  const dialogs = useAppDialogs({ restorePendingComposer: () => {} });
+  const cancelled = vi.fn();
+  openLoginDialog({ onSuccess: cancelled });
+  expect(dialogs.showLogin.value).toBe(true);
+  dialogs.showLogin.value = false;
+  await nextTick();
+
+  const completed = vi.fn();
+  openLoginDialog({ onSuccess: completed });
+  await dialogs.handleLoginSuccess();
+  expect(cancelled).not.toHaveBeenCalled();
+  expect(completed).toHaveBeenCalledOnce();
+});
 
 it('cancels a pending workspace submission and preserves its text in the original draft', async () => {
   const storage = new Map<string, string>();
@@ -157,17 +183,25 @@ it('returns an empty path list when the workspace folder picker is cancelled', a
   expect(picker.folderPickerResolve.value).toBeNull();
 });
 
-it('refreshes provider catalogs before opening the quick model menu without navigating to a background session', async () => {
+it('delegates opening the quick model menu without navigating to a background session or double-refreshing', async () => {
   client.activeSessionId.value = 'active-session';
   const openQuickModelMenu = vi.fn();
   const dialogs = useAppDialogs({ restorePendingComposer: vi.fn(), openQuickModelMenu });
 
   await dialogs.openModelPicker('background-session');
 
-  expect(client.refreshAllProviders).toHaveBeenCalledOnce();
+  expect(client.refreshAllProviders).not.toHaveBeenCalled();
   expect(client.selectSession).not.toHaveBeenCalled();
   expect(client.activeSessionId.value).toBe('active-session');
   expect(openQuickModelMenu).toHaveBeenCalledWith('background-session');
+});
+
+it('refreshes provider catalogs when no quick model menu handler is registered', async () => {
+  const dialogs = useAppDialogs({ restorePendingComposer: vi.fn() });
+
+  await dialogs.openModelPicker();
+
+  expect(client.refreshAllProviders).toHaveBeenCalledOnce();
 });
 
 it('sets and clears settingsHighlightKey across desktop and mobile agent settings deep links', async () => {
@@ -193,4 +227,48 @@ it('sets and clears settingsHighlightKey across desktop and mobile agent setting
   dialogs.showMobileSettings.value = false;
   await nextTick();
   expect(dialogs.settingsHighlightKey.value).toBeUndefined();
+});
+
+async function dialogsOnFreshServer(serverValues: Record<string, unknown>) {
+  vi.resetModules();
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  const lib = await import('@moonshot-ai/app-core/lib');
+  lib.uiPreferences.bind('http://127.0.0.1:58627');
+  onboardedSource.read = () => lib.loadOnboarded();
+  const clientApi = await import('../src/client/api');
+  clientApi.initClientApi(createFakeKimiWebApi({ getUiPreferences: async () => ({ revision: 3, values: serverValues }) } as never));
+  const { useAppDialogs: freshAppDialogs } = await import('../src/composables/useAppDialogs');
+  const { uiPreferencesStore } = await import('../src/stores/uiPreferences');
+  return { dialogs: freshAppDialogs(), sync: () => uiPreferencesStore().refresh(), done: () => clientApi.resetClientApi() };
+}
+
+it('does not show onboarding to a new browser when this server says it was completed elsewhere', async () => {
+  const { dialogs, sync, done } = await dialogsOnFreshServer({ 'onboarding.completed': true });
+  try {
+    expect(dialogs.showOnboarding.value).toBe(false);
+    await sync();
+    await nextTick();
+    expect(dialogs.showOnboarding.value).toBe(false);
+  } finally {
+    done();
+    onboardedSource.read = () => true;
+  }
+});
+
+it('shows onboarding once the server confirms it was never completed', async () => {
+  const { dialogs, sync, done } = await dialogsOnFreshServer({});
+  try {
+    expect(dialogs.showOnboarding.value).toBe(false);
+    await sync();
+    await nextTick();
+    expect(dialogs.showOnboarding.value).toBe(true);
+  } finally {
+    done();
+    onboardedSource.read = () => true;
+  }
 });

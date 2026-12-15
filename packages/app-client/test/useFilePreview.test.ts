@@ -7,6 +7,7 @@ function makeClient(overrides: Partial<FilePreviewClient>): FilePreviewClient {
   return {
     status: ref({ cwd: '/ws/a' }),
     getFileDownloadUrl: () => null,
+    getFsHome: vi.fn(async () => ({ home: '', recentRoots: [] })),
     readHostFileContent: vi.fn(),
     readFileContent: vi.fn(),
     readWorkspaceFileBlob: vi.fn(),
@@ -72,6 +73,50 @@ describe('useFilePreview not-found errors', () => {
   });
 });
 
+describe('useFilePreview tilde paths', () => {
+  it('expands the home directory before reading a file outside the workspace', async () => {
+    const getFsHome = vi.fn(async () => ({ home: '/Users/test', recentRoots: [] }));
+    const readHostFileContent = vi.fn(async (path: string) => ({
+      path,
+      content: '# Rules',
+      encoding: 'utf-8' as const,
+      mime: 'text/markdown',
+      isBinary: false,
+      size: 7,
+    }));
+    const client = makeClient({ getFsHome, readHostFileContent });
+    const preview = useFilePreview({ client, t });
+
+    await preview.openFilePreview({ path: '~/agent-workspace/rules/common.md' });
+
+    expect(getFsHome).toHaveBeenCalledOnce();
+    expect(readHostFileContent).toHaveBeenCalledWith('/Users/test/agent-workspace/rules/common.md');
+    expect(preview.previewError.value).toBeNull();
+    expect(preview.previewFile.value?.path).toBe('/Users/test/agent-workspace/rules/common.md');
+    expect(preview.previewAbsolutePath.value).toBe('/Users/test/agent-workspace/rules/common.md');
+  });
+
+  it('normalizes an expanded Windows home directory', async () => {
+    const getFsHome = vi.fn(async () => ({ home: 'C:\\Users\\test', recentRoots: [] }));
+    const readHostFileContent = vi.fn(async (path: string) => ({
+      path,
+      content: '# Rules',
+      encoding: 'utf-8' as const,
+      mime: 'text/markdown',
+      isBinary: false,
+      size: 7,
+    }));
+    const client = makeClient({ status: ref({ cwd: 'C:\\work' }), getFsHome, readHostFileContent });
+    const preview = useFilePreview({ client, t });
+
+    await preview.openFilePreview({ path: '~/agent-workspace/rules/common.md' });
+
+    expect(readHostFileContent).toHaveBeenCalledWith('C:/Users/test/agent-workspace/rules/common.md');
+    expect(preview.previewError.value).toBeNull();
+    expect(preview.previewAbsolutePath.value).toBe('C:/Users/test/agent-workspace/rules/common.md');
+  });
+});
+
 describe('useFilePreview streamed media', () => {
   it('streams raster images through a blob object URL instead of fs:read', async () => {
     const createObjectURL = vi.fn(() => 'blob:mock-image');
@@ -90,7 +135,6 @@ describe('useFilePreview streamed media', () => {
     });
     expect(preview.previewMediaUrl.value).toBe('blob:mock-image');
     expect(preview.previewError.value).toBeNull();
-    vi.unstubAllGlobals();
   });
 
   it('streams PDFs through a blob object URL', async () => {
@@ -103,7 +147,6 @@ describe('useFilePreview streamed media', () => {
     expect(client.readFileContent).not.toHaveBeenCalled();
     expect(preview.previewFile.value?.mime).toBe('application/pdf');
     expect(preview.previewMediaUrl.value).toBe('blob:mock-pdf');
-    vi.unstubAllGlobals();
   });
 
   it('revokes the previous object URL when the preview resets', async () => {
@@ -116,7 +159,6 @@ describe('useFilePreview streamed media', () => {
     preview.closeFilePreview();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock');
     expect(preview.previewMediaUrl.value).toBeNull();
-    vi.unstubAllGlobals();
   });
 
   it('never materializes an object URL when the scope dies mid-stream', async () => {
@@ -137,7 +179,6 @@ describe('useFilePreview streamed media', () => {
     await pending;
     expect(createObjectURL).not.toHaveBeenCalled();
     expect(preview.previewMediaUrl.value).toBeNull();
-    vi.unstubAllGlobals();
   });
 });
 
@@ -219,7 +260,6 @@ describe('useFilePreview oversized text files', () => {
     scope.stop();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:scoped');
     expect(preview.previewMediaUrl.value).toBeNull();
-    vi.unstubAllGlobals();
   });
 });
 
@@ -284,7 +324,6 @@ describe('useFilePreview additional workspace roots', () => {
     expect(preview.previewNormalizedPath.value).toBe('image.png');
     expect(preview.previewExternalActions.value).toBe(true);
     expect(preview.previewMediaUrl.value).toBe('blob:extra');
-    vi.unstubAllGlobals();
   });
 
   it('builds native absolute preview paths for Windows roots', async () => {

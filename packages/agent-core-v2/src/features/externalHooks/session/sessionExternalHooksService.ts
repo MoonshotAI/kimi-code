@@ -25,7 +25,7 @@ import { IExternalHooksRunnerService } from '../app/externalHooksRunner';
 import { collectAdditionalContext } from '../internal/matchHooks';
 import { sessionStartHookEntry } from '../internal/sessionStart';
 import { ISessionExternalHooksService } from './sessionExternalHooks';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 type SessionStartHookSource = Exclude<SessionCreateSource, 'fork' | 'reclaimed'>;
 type SessionEndHookReason = Exclude<SessionCloseReason, 'reclaim'>;
@@ -136,7 +136,7 @@ export class SessionExternalHooksService
   }
 
   async whenSessionStartSettled(): Promise<void> {
-    await this.runner.ready;
+    await this.runner.settled();
     if (!this.runner.hasHooksFor('SessionStart')) return;
     if (this.sessionStartSettled) return;
     await new Promise<void>((resolve) => {

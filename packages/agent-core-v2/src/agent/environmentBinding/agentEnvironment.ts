@@ -1,19 +1,16 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { Emitter, type Event } from '#/_base/event';
 import type { IDisposable } from '#/_base/di/lifecycle';
-import { ISessionEventBus } from '#/app/event/eventBus';
-import { LifecycleScope } from '#/app/scopes';
+import { Emitter, type Event } from '#/_base/event';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { Environment, EnvironmentBinding, EnvironmentCapability, EnvironmentLease, EnvironmentPath, EnvironmentWorkspaceRoots } from '#/environment/environment';
-import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { IEnvironmentService } from '#/app/environment/environment';
+import { ISessionEventBus } from '#/app/event/eventBus';
+import { type Environment, type EnvironmentBinding, type EnvironmentCapability, type EnvironmentLease, type EnvironmentPath, type EnvironmentWorkspaceRoots, LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { environmentIsReady, type EnvironmentGenerationSnapshot, type EnvironmentRegistryChange } from '#/environment/environmentRegistry';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
-import { IEnvironmentService } from '#/app/environment/environment';
 
 import { IAgentEnvironmentBindingService } from './environmentBinding';
 import { EnvironmentStatusChanged } from './environmentEvents';
@@ -55,6 +52,22 @@ export async function acquireOrWhenReady(
 
 export function pinnedGeneration(environment: Environment): string | undefined {
   return environmentIsReady(environment) ? environment.identity.generation : undefined;
+}
+
+export async function withPinnedGenerationFs<T>(
+  service: IAgentEnvironmentService,
+  expectedGeneration: string | undefined,
+  run: (fs: IHostFileSystem) => Promise<T>,
+): Promise<T | { isError: true; output: string }> {
+  const lease = await acquireOrWhenReady(service, ['fs']);
+  try {
+    if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
+      return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
+    }
+    return await run(lease.environment.fs!);
+  } finally {
+    lease.dispose();
+  }
 }
 
 export interface EnvironmentTempTarget {
@@ -186,25 +199,9 @@ export class AgentEnvironmentService implements IAgentEnvironmentService {
   }
 }
 
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentEnvironmentService,
-  AgentEnvironmentService,
-  ScopeActivation.OnDemand,
-  'agentEnvironmentBinding',
-);
-
-class DefaultAgentEnvironmentOverlay implements IAgentEnvironmentOverlay {
+export class DefaultAgentEnvironmentOverlay implements IAgentEnvironmentOverlay {
   declare readonly _serviceBrand: undefined;
   decorate(lease: EnvironmentLease): EnvironmentLease {
     return lease;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  IAgentEnvironmentOverlay,
-  DefaultAgentEnvironmentOverlay,
-  ScopeActivation.OnDemand,
-  'agentEnvironmentBinding',
-);

@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
-  getKimiWebApi: () => ({
+  getClientApi: () => ({
     getSessionContextItems: mocks.getSessionContextItems,
     getSessionContextItem: mocks.getSessionContextItem,
   }),
@@ -73,7 +73,6 @@ afterEach(() => {
   host?.remove();
   app = undefined;
   host = undefined;
-  vi.unstubAllGlobals();
 });
 
 async function settle(): Promise<void> {

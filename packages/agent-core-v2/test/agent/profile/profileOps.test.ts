@@ -3,6 +3,21 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
+import { ILogService } from '#/_base/log/log';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IPluginService } from '#/app/plugin/plugin';
+import { ISessionNotify } from '#/features/notify/sessionNotify';
+import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { stubLog } from '../../_base/log/stubs';
+import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
+import { stubPluginService } from '../../app/plugin/stubs';
+import { fakeEnvironment, stubAgentEnvironment } from '../../environment/stubs';
 import { Event } from '#/_base/event';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import type {
@@ -28,10 +43,11 @@ import {
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
-import { type Model } from '#/provider-catalog/model/catalog';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -57,16 +73,17 @@ import {
 } from '../../wire/stubs';
 import { stubProviderDiscovery, type StubProviderDiscovery } from '../../stubs';
 import {
+  InMemoryWireRecordPersistence,
   appService,
   createTestAgent,
   hostEnvironmentServices,
-  InMemoryWireRecordPersistence,
   modelProviderServices,
+  openTestAgent,
 } from '../../harness';
 import {
   IProviderCatalogService,
   ProviderCatalogService,
-} from '#/provider-catalog/providerCatalogService';
+} from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const SCOPE = 'wire';
 const KEY = 'profile-test';
@@ -242,6 +259,7 @@ class TestLoopProfileReader implements EffectiveProfileReader {
   getSystemPrompt() { return this.profile.getSystemPrompt(this.snapshot.profile); }
   getActiveToolNames() { return this.data().activeToolNames; }
   getAgentsMdWarning() { return this.profile.getAgentsMdWarning(); }
+  getManagedFallbackWarnings() { return this.profile.getManagedFallbackWarnings(); }
   republishStatus(): void { this.profile.republishStatus(this.snapshot.profile); }
 }
 
@@ -266,6 +284,14 @@ function buildHost(key: string): {
   agentState: IAgentStateService;
 } {
   const host = disposables.add(new TestInstantiationService());
+  host.set(ILogService, stubLog());
+  host.set(IManagedPolicyService, stubManagedPolicyService());
+  host.set(IAgentIdentity, stubAgentIdentity());
+  host.set(IPluginService, stubPluginService({ sessionStarts: [] }));
+  host.set(ISessionNotify, { _serviceBrand: undefined, ready: Promise.resolve(), enabled: false });
+  host.set(ISessionToolPolicyGate, { _serviceBrand: undefined, disabledTools: [], onDidChange: Event.None as Event<void> });
+  host.set(IAgentToolRegistryService, new AgentToolRegistryService());
+  host.set(IAgentEnvironmentService, stubAgentEnvironment(fakeEnvironment('local', 'profile')));
   host.stub(IFileSystemStorageService, new InMemoryStorageService());
   host.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
   host.stub(ITelemetryService, createTelemetryStub());
@@ -289,6 +315,7 @@ function buildHost(key: string): {
     reload: async () => {},
     onDidChange: () => ({ dispose: () => {} }),
   });
+  host.set(IBuiltinAgentProfileLoader, host.get(ISessionAgentProfileCatalog));
   host.stub(ISessionSkillCatalog, {
     _serviceBrand: undefined,
     onDidChange: () => ({ dispose: () => {} }),
@@ -311,6 +338,12 @@ function buildHost(key: string): {
     onDidChange: () => ({ dispose: () => {} }),
     disabledTools: () => [],
     setDisabledTools: () => Promise.resolve(),
+  });
+  host.stub(ISessionSnapshotService, {
+    _serviceBrand: undefined,
+    ready: Promise.resolve(),
+    get: async () => undefined,
+    initializeOnce: async (_key, initializer) => initializer(),
   });
   host.stub(IProviderDiscoveryService, discovery);
   host.set(IAgentStateService, new AgentStateService());
@@ -602,8 +635,8 @@ describe('AgentProfileService (wire-backed config.update)', () => {
   });
 
   describe('when a refresh retires the default model', () => {
-    function createRetiredAgent(persistence = new InMemoryWireRecordPersistence()) {
-      const ctx = createTestAgent(
+    async function createRetiredAgent(persistence = new InMemoryWireRecordPersistence()) {
+      const ctx = await openTestAgent(
         { persistence, autoConfigure: false, initialConfig: { defaultModel: 'acme/current' } },
         modelProviderServices(modelCatalog),
         appService(IProviderDiscoveryService, discovery),
@@ -621,7 +654,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
 
     it('moves an agent bound to it onto the declared replacement, keeping the effort', async () => {
-      const loop = createRetiredAgent().get(IAgentLoopService);
+      const loop = (await createRetiredAgent()).get(IAgentLoopService);
       await loop.setProfile({
         modelAlias: 'acme/current',
         profileName: DEFAULT_AGENT_PROFILE_NAME,
@@ -637,7 +670,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
 
     it('leaves an agent bound to another model alone', async () => {
-      const loop = createRetiredAgent().get(IAgentLoopService);
+      const loop = (await createRetiredAgent()).get(IAgentLoopService);
       await loop.setModel('acme/other');
 
       discovery.retire({ from: 'acme/current', to: 'acme/next' });
@@ -647,7 +680,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     it('moves an agent restored onto it after the refresh', async () => {
       const persistence = new InMemoryWireRecordPersistence();
-      const initial = createRetiredAgent(persistence);
+      const initial = await createRetiredAgent(persistence);
       await initial.get(IAgentLoopService).setProfile({
         modelAlias: 'acme/current',
         profileName: DEFAULT_AGENT_PROFILE_NAME,
@@ -658,7 +691,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       await initial.get(IWireService).flush();
       await initial.dispose();
       discovery.retired['acme/current'] = 'acme/next';
-      const restored = createRetiredAgent(persistence);
+      const restored = await createRetiredAgent(persistence);
 
       await restored.restorePersisted();
 

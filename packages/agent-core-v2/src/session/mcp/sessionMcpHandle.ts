@@ -7,7 +7,6 @@ export interface ISessionMcpHandle {
 
   readonly ready: Promise<void>;
   readonly connectionManager: McpConnectionView;
-  isBaselineServer(name: string): boolean;
 }
 
 export const ISessionMcpHandle: ServiceIdentifier<ISessionMcpHandle> =

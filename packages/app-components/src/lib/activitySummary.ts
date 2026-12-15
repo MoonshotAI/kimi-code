@@ -6,7 +6,7 @@ import {
   type LiveSummary,
 } from '@moonshot-ai/app-core/lib';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { t } from '@moonshot-ai/app-client/client';
+import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { browserClauseProvider } from '../chat/tool-calls/browserActivity';
 import type { BrowserToolContext } from '../chat/tool-calls/browserToolPresentation';
 
@@ -26,6 +26,7 @@ export interface ActivityBrowserOptions {
 }
 
 export function summarizeActivity(
+  t: Translator,
   items: ActivitySummaryItem[],
   opts: { durationMs?: number; browser?: ActivityBrowserOptions } = {},
 ): ActivitySummary {
@@ -33,6 +34,7 @@ export function summarizeActivity(
 }
 
 export function summarizeLive(
+  t: Translator,
   items: ActivitySummaryItem[],
   current: ActivitySummaryItem | null,
   browser?: ActivityBrowserOptions,

@@ -7,6 +7,7 @@ import type { ProcessMetric } from 'electron';
 import { log } from './log';
 import type { SystemMetricsEvent } from './telemetry-events';
 import { trackDesktopEvent } from './track';
+import { descendantsOf, readUnixProcessMemory, type ProcessMemoryEntry } from '../terminal/processes';
 import { getMainWindow } from '../window/window-registry';
 
 const INTERVAL_MS = 300_000;
@@ -88,6 +89,34 @@ export function aggregateProcessMetrics(
   if (gpu.cpuSeconds !== undefined) result.gpu_cpu_seconds = gpu.cpuSeconds;
   if (other.cpuSeconds !== undefined) result.other_cpu_seconds = other.cpuSeconds;
   return result;
+}
+
+export interface DescendantProcessMetrics {
+  descendant_process_count: number;
+  descendant_rss_bytes: number;
+}
+
+export async function readDescendantProcesses(platform: NodeJS.Platform = process.platform): Promise<ProcessMemoryEntry[]> {
+  if (platform === 'win32') throw new Error('unsupported on win32');
+  const chromiumBefore = app.getAppMetrics();
+  const entries = await readUnixProcessMemory();
+  const chromiumPids = new Set([...chromiumBefore, ...app.getAppMetrics()].map((metric) => metric.pid));
+  return descendantsOf(entries, process.pid).filter((entry) => !chromiumPids.has(entry.pid));
+}
+
+export function summarizeDescendantProcesses(entries: readonly ProcessMemoryEntry[]): DescendantProcessMetrics {
+  return {
+    descendant_process_count: entries.length,
+    descendant_rss_bytes: entries.reduce((total, entry) => total + entry.rssBytes, 0),
+  };
+}
+
+async function readDescendantProcessMetrics(): Promise<DescendantProcessMetrics | undefined> {
+  try {
+    return summarizeDescendantProcesses(await readDescendantProcesses());
+  } catch {
+    return undefined;
+  }
 }
 
 let intervalTimer: ReturnType<typeof setInterval> | null = null;
@@ -174,6 +203,9 @@ async function sample(): Promise<void> {
   };
   const constrainedMemory = getConstrainedMemoryBytes();
   if (constrainedMemory !== undefined) properties.constrained_memory_bytes = constrainedMemory;
+
+  const descendants = await readDescendantProcessMetrics();
+  if (descendants !== undefined) Object.assign(properties, descendants);
 
   const sessionCount = await readSessionCount();
   if (sessionCount !== undefined) properties.session_count = sessionCount;

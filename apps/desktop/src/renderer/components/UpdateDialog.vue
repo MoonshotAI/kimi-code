@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Checkbox, Dialog } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Dialog, Link } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
+import { configStore } from '@moonshot-ai/app-client/stores';
 import { track } from '../lib/track';
 
 const { t, locale } = useI18n();
@@ -17,7 +18,9 @@ const currentVersion =
     ? __KIMI_CLIENT_VERSION__
     : '';
 
-const trackChannel = currentVersion.includes('-canary.') ? 'canary' : 'stable';
+const trackChannel = computed(
+  () => configStore().config?.updateChannel ?? (currentVersion.includes('-canary.') ? 'canary' : 'latest'),
+);
 
 const dialogTitle = computed(() => {
   switch (status.value.state) {
@@ -73,7 +76,7 @@ function versionProps(): { version?: string } {
 type UpdatePromptAction = 'skip' | 'download' | 'restart' | 'retry' | 'open-installer';
 
 function trackAction(action: UpdatePromptAction, properties: { version?: string }): void {
-  track('update_prompt_action', { ...properties, action, channel: trackChannel });
+  track('update_prompt_action', { ...properties, action, channel: trackChannel.value });
 }
 
 function onDownload(): void {
@@ -109,7 +112,7 @@ function onRestartNow(): void {
       <div class="upd-foot">
         <div class="upd-foot-actions">
           <template v-if="status.state === 'available'">
-            <Button variant="ghost" @click="onSkip">{{ t('sidebar.updateSkip') }}</Button>
+            <Link variant="muted" class="upd-skip" @click="onSkip">{{ t('sidebar.updateSkip') }}</Link>
             <Button @click="onDownload">{{ t('sidebar.updateDownloadNow') }}</Button>
           </template>
           <template v-else-if="status.state === 'downloading'">
@@ -117,11 +120,11 @@ function onRestartNow(): void {
             <Button disabled>{{ t('sidebar.updateDownloadingButton', { percent }) }}</Button>
           </template>
           <template v-else-if="status.state === 'downloaded'">
-            <Button variant="ghost" @click="open = false">{{ t('sidebar.updateRestartLater') }}</Button>
+            <Button variant="secondary" @click="open = false">{{ t('sidebar.updateRestartLater') }}</Button>
             <Button @click="onRestartNow">{{ t('sidebar.updateRestartNow') }}</Button>
           </template>
           <template v-else-if="status.state === 'error'">
-            <Button variant="danger" @click="onDownload">{{ t('sidebar.updateRetry') }}</Button>
+            <Button variant="primary" @click="onDownload">{{ t('sidebar.updateRetry') }}</Button>
           </template>
         </div>
         <Checkbox
@@ -208,6 +211,9 @@ function onRestartNow(): void {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+.upd-skip {
+  margin-right: auto;
 }
 .upd-auto {
   align-self: flex-end;

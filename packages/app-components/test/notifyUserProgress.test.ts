@@ -103,7 +103,7 @@ describe('NotifyUser progress row', () => {
     const el = mount(() => h(ToolCall, { tool: notifyTool({ status: 'error', output: ['title must not be empty.'] }) }));
     await nextTick();
     expect(el.querySelector('.pg-title')).toBeNull();
-    expect(el.textContent).toContain('tools.label.notify_user');
+    expect(el.textContent).toContain('Progress update');
   });
 
   it('falls back to the generic tool row when NotifyUser is disabled', async () => {
@@ -116,6 +116,6 @@ describe('NotifyUser progress row', () => {
     await nextTick();
     expect(el.querySelector('.pg-title')).toBeNull();
     expect(el.querySelector('.kw-dot--unread')).toBeNull();
-    expect(el.textContent).toContain('tools.label.notify_user');
+    expect(el.textContent).toContain('Progress update');
   });
 });

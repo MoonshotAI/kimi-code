@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Emitter } from '#/_base/event';
 import { REMOTE_SHELL_PATH_BRIDGE } from '#/_base/execEnv/shellPathBridge';
@@ -96,7 +96,6 @@ const NOOP_LOG = {
 } as unknown as ILogService;
 
 beforeEach(() => vi.stubEnv('KIMI_CODE_WATCH', 'false'));
-afterEach(() => vi.unstubAllEnvs());
 
 interface HostServices {
   readonly declarations: EnvironmentDeclarationService;

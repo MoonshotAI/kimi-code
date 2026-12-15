@@ -32,19 +32,16 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-const originalEnv = { ...process.env };
-
 let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'kimi-update-install-lock-'));
-  process.env['KIMI_CODE_HOME'] = dir;
+  vi.stubEnv('KIMI_CODE_HOME', dir);
   fsMocks.linkError = null;
 });
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
-  process.env = { ...originalEnv };
 });
 
 describe('update install lock', () => {

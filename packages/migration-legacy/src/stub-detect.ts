@@ -21,16 +21,6 @@ export const DEFAULT_TUI_RENDER =
   'enabled = true # true | false\n' +
   'notification_condition = "unfocused" # "unfocused" | "always"\n';
 
-export async function isConfigStubOrMissing(configPath: string): Promise<boolean> {
-  let text: string;
-  try {
-    text = await readFile(configPath, 'utf-8');
-  } catch {
-    return true;
-  }
-  return text === DEFAULT_CONFIG_FILE_TEXT;
-}
-
 export async function isTuiStubOrMissing(tuiPath: string): Promise<boolean> {
   let text: string;
   try {
