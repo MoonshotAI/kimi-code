@@ -1,11 +1,26 @@
-import { toDisposable } from '#/_base/di/lifecycle';
-import type { IAgentLoopService, LoopErrorHandler, LoopErrorHandlerRegistrationOptions, LoopNotify, LoopNotifyMessage, PromptPayload, PromptSnapshot, PromptWaitMode, Turn, TurnResult } from '#/agent/loop/loop';
-import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
-import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
-import { ToolExecutor } from '#/tool/executor';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
+import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
+import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
+
+import { toDisposable } from '#/_base/di/lifecycle';
 import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
-import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
+import type {
+  IAgentLoopService,
+  LoopErrorHandler,
+  LoopErrorHandlerRegistrationOptions,
+  LoopNotify,
+  LoopNotifyMessage,
+  PromptPayload,
+  PromptSnapshot,
+  PromptWaitMode,
+  Turn,
+  TurnResult,
+} from '#/agent/loop/loop';
+import {
+  UNKNOWN_CAPABILITY,
+  type ModelCapability,
+} from '#/features/providerCatalog/catalog/capability';
+import { ToolExecutor } from '#/tool/executor';
 
 export function submitPromptTurn(
   loop: IAgentLoopService,
@@ -52,15 +67,24 @@ export function submitPromptTurn(
     },
   };
 }
-import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { BeforeToolExecuteEvent, ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
-import { OrderedHookSlot, createHooks } from '#/hooks';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import type {
+  BeforeToolExecuteEvent,
+  ToolDidExecuteContext,
+  WillExecuteToolEvent,
+} from '#/agent/toolExecutor/toolHooks';
+import { OrderedHookSlot, createHooks } from '#/hooks';
 import type { IWireService } from '#/wire/wire';
 
 import { stubAgentWire } from '../../wire/stubs';
 
-export interface StubLoopOptions { readonly hasActiveTurn?: boolean; readonly currentId?: string | number; readonly pendingTurnResult?: boolean; readonly manualTurnResult?: boolean }
+export interface StubLoopOptions {
+  readonly hasActiveTurn?: boolean;
+  readonly currentId?: string | number;
+  readonly pendingTurnResult?: boolean;
+  readonly manualTurnResult?: boolean;
+}
 export type StubTurn = Turn & { readonly id: number };
 export type StubLoop = IAgentLoopService & {
   readonly launches: readonly number[];
@@ -70,23 +94,54 @@ export type StubLoop = IAgentLoopService & {
   startTurn(): StubTurn;
   resetLoop(): Promise<void>;
   settleActive(result?: TurnResult): void;
-  drainNextBatch(context?: IAgentLoopService, kinds?: readonly string[]): { readonly driver: { readonly kind: string } } | undefined;
+  drainNextBatch(
+    context?: IAgentLoopService,
+    kinds?: readonly string[],
+  ): { readonly driver: { readonly kind: string } } | undefined;
   flushReminders(): void;
 };
 const turnControllers = new WeakMap<Turn, AbortController>();
 export function makeTurn(id: number): StubTurn {
   const controller = new AbortController();
-  const turn: StubTurn = { id, signal: controller.signal, ready: Promise.resolve(), result: Promise.resolve({ type: 'completed', steps: 0, truncated: false }), cancel: (reason) => { controller.abort(reason); return true; } };
+  const turn: StubTurn = {
+    id,
+    signal: controller.signal,
+    ready: Promise.resolve(),
+    result: Promise.resolve({ type: 'completed', steps: 0, truncated: false }),
+    cancel: (reason) => {
+      controller.abort(reason);
+      return true;
+    },
+  };
   turnControllers.set(turn, controller);
   return turn;
 }
-interface PendingEntry { readonly kind: string; readonly message?: ContextMessage; readonly onConsume?: () => void }
-function registry(): { handlers: LoopErrorHandler[]; register: IAgentLoopService['registerLoopErrorHandler'] } {
+interface PendingEntry {
+  readonly kind: string;
+  readonly message?: ContextMessage;
+  readonly onConsume?: () => void;
+}
+function registry(): {
+  handlers: LoopErrorHandler[];
+  register: IAgentLoopService['registerLoopErrorHandler'];
+} {
   const handlers: LoopErrorHandler[] = [];
-  const remove = (id: string) => { const i = handlers.findIndex((h) => h.id === id); if (i >= 0) handlers.splice(i, 1); };
-  const register = (handler: LoopErrorHandler, options: LoopErrorHandlerRegistrationOptions = {}) => {
-    remove(handler.id); const target = options.before ?? options.after;
-    if (target === undefined) handlers.push(handler); else { const i = handlers.findIndex((h) => h.id === target); if (i < 0) throw new Error(`Loop error handler target "${target}" is not registered`); handlers.splice(options.before !== undefined ? i : i + 1, 0, handler); }
+  const remove = (id: string) => {
+    const i = handlers.findIndex((h) => h.id === id);
+    if (i >= 0) handlers.splice(i, 1);
+  };
+  const register = (
+    handler: LoopErrorHandler,
+    options: LoopErrorHandlerRegistrationOptions = {},
+  ) => {
+    remove(handler.id);
+    const target = options.before ?? options.after;
+    if (target === undefined) handlers.push(handler);
+    else {
+      const i = handlers.findIndex((h) => h.id === target);
+      if (i < 0) throw new Error(`Loop error handler target "${target}" is not registered`);
+      handlers.splice(options.before !== undefined ? i : i + 1, 0, handler);
+    }
     return toDisposable(() => remove(handler.id));
   };
   return { handlers, register };
@@ -96,47 +151,96 @@ export class StubEffectiveProfileReader {
   useProfile(): void {}
   update(): void {}
   setThinking(): void {}
-  data() { return { modelCapabilities: UNKNOWN_CAPABILITY, thinkingLevel: 'off', systemPrompt: '' }; }
-  getEffectiveThinkingLevel() { return 'off' as const; }
-  resolveModelContext(): never { throw new Error('model is not configured'); }
-  resolveRequestParams() { return {}; }
-  getModelCapabilities(): ModelCapability { return UNKNOWN_CAPABILITY; }
-  getModelProviderType() { return undefined; }
-  getMaxOutputSize() { return undefined; }
-  hasModel() { return false; }
-  isRunnable() { return false; }
-  hasProvider() { return false; }
-  getModel() { return ''; }
-  getSystemPrompt() { return ''; }
-  getActiveToolNames() { return undefined; }
-  getAgentsMdWarning() { return undefined; }
-  getManagedFallbackWarnings() { return []; }
+  data() {
+    return { modelCapabilities: UNKNOWN_CAPABILITY, thinkingLevel: 'off', systemPrompt: '' };
+  }
+  getEffectiveThinkingLevel() {
+    return 'off' as const;
+  }
+  resolveModelContext(): never {
+    throw new Error('model is not configured');
+  }
+  resolveRequestParams() {
+    return {};
+  }
+  getModelCapabilities(): ModelCapability {
+    return UNKNOWN_CAPABILITY;
+  }
+  getModelProviderType() {
+    return undefined;
+  }
+  getMaxOutputSize() {
+    return undefined;
+  }
+  hasModel() {
+    return false;
+  }
+  isRunnable() {
+    return false;
+  }
+  hasProvider() {
+    return false;
+  }
+  getModel() {
+    return '';
+  }
+  getSystemPrompt() {
+    return '';
+  }
+  getActiveToolNames() {
+    return undefined;
+  }
+  getAgentsMdWarning() {
+    return undefined;
+  }
+  getManagedFallbackWarnings() {
+    return [];
+  }
   republishStatus(): void {}
   addActiveTool(): void {}
   removeActiveTool(): void {}
 }
 
 export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
-  const hooks = createHooks(['onWillBeginStep', 'onDidFinishStep', 'onBeforeSubmitPrompt']) as IAgentLoopService['hooks'];
-  const errorHandlers = registry(); const launches: number[] = []; const cancels: { turnId?: number; reason?: unknown }[] = [];
+  const hooks = createHooks([
+    'onWillBeginStep',
+    'onDidFinishStep',
+    'onBeforeSubmitPrompt',
+  ]) as IAgentLoopService['hooks'];
+  const errorHandlers = registry();
+  const launches: number[] = [];
+  const cancels: { turnId?: number; reason?: unknown }[] = [];
   const pending: PendingEntry[] = [];
   const batchStartingHooks: Array<LoopHooks['tool.batch-starting']> = [];
   const snapshots = new Map<string, PromptSnapshot>();
   const launchedTurns = new Map<string, Turn>();
-  let active: Turn | undefined; let nextId = typeof options.currentId === 'number' ? options.currentId : 0;
+  let active: Turn | undefined;
+  let nextId = typeof options.currentId === 'number' ? options.currentId : 0;
   let releaseActiveResult: ((result: TurnResult) => void) | undefined;
   const startTurn = () => {
     const turn = makeTurn(nextId++);
-    const result = options.manualTurnResult === true
-      ? new Promise<TurnResult>((resolve) => { releaseActiveResult = resolve; })
-      : options.pendingTurnResult === true ? new Promise<never>(() => {}) : turn.result;
+    const result =
+      options.manualTurnResult === true
+        ? new Promise<TurnResult>((resolve) => {
+            releaseActiveResult = resolve;
+          })
+        : options.pendingTurnResult === true
+          ? new Promise<never>(() => {})
+          : turn.result;
     const configured = { ...turn, result };
-    launches.push(configured.id); active = configured; return configured;
+    launches.push(configured.id);
+    active = configured;
+    return configured;
   };
   const hasPending = () => pending.length > 0;
   const messages: ContextMessage[] = [];
   const stub: StubLoop = {
-    _serviceBrand: undefined, hooks, launches, cancels, startTurn, batchStartingHooks,
+    _serviceBrand: undefined,
+    hooks,
+    launches,
+    cancels,
+    startTurn,
+    batchStartingHooks,
     requester: {} as IAgentLoopService['requester'],
     resolveMaxOutputTokens: () => undefined,
     registerToolBatchStarting(hook) {
@@ -162,7 +266,9 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     setThinking: () => {},
     data: () => ({ modelCapabilities: UNKNOWN_CAPABILITY, thinkingLevel: 'off', systemPrompt: '' }),
     getEffectiveThinkingLevel: () => 'off',
-    resolveModelContext: () => { throw new Error('model is not configured'); },
+    resolveModelContext: () => {
+      throw new Error('model is not configured');
+    },
     resolveRequestParams: () => ({}),
     getModelCapabilities: () => UNKNOWN_CAPABILITY,
     getModelProviderType: () => undefined,
@@ -187,9 +293,13 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       onAccepted?.();
       return true;
     },
-    initializeHistory: async (next) => { stub.replaceHistory(next); },
+    initializeHistory: async (next) => {
+      stub.replaceHistory(next);
+    },
     queue: { hasPendingRequests: hasPending },
-    settleActive(result = { type: 'completed', steps: 0, truncated: false }) { releaseActiveResult?.(result); },
+    settleActive(result = { type: 'completed', steps: 0, truncated: false }) {
+      releaseActiveResult?.(result);
+    },
     submit: ((input: UserMessage | PromptPayload) => {
       if ('input' in input) throw new Error('client submit is not supported by this stub');
       const turn = startTurn();
@@ -244,7 +354,12 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         return { id, dropped: false, drop: () => {} };
       }
       const entry: PendingEntry = {
-        kind: note.bypassMaxSteps === true ? 'handoff' : note.message !== undefined ? 'message' : 'continuation',
+        kind:
+          note.bypassMaxSteps === true
+            ? 'handoff'
+            : note.message !== undefined
+              ? 'message'
+              : 'continuation',
         message: note.message,
         onConsume: note.onConsume,
       };
@@ -252,7 +367,9 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       let dropped = false;
       return {
         id: note.message?.id ?? 'n',
-        get dropped() { return dropped; },
+        get dropped() {
+          return dropped;
+        },
         drop: () => {
           if (dropped) return;
           dropped = true;
@@ -285,36 +402,57 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       const turn = launchedTurns.get(id);
       if (mode === 'launched') return turn;
       if (snapshot === undefined) return new Promise<never>(() => {});
-      if (mode === 'launched-or-completed') return turn === undefined ? { snapshot } : { snapshot, turn };
+      if (mode === 'launched-or-completed')
+        return turn === undefined ? { snapshot } : { snapshot, turn };
       return new Promise<never>(() => {});
     }) as StubLoop['waitPrompt'],
-    cancel(target, reason) { cancels.push({ turnId: target?.turnId, reason }); if (target?.promptId !== undefined) return true; if (active === undefined || (target?.turnId !== undefined && active.id !== target.turnId)) return false; active.cancel(reason); return true; },
+    cancel(target, reason) {
+      cancels.push({ turnId: target?.turnId, reason });
+      if (target?.promptId !== undefined) return true;
+      if (active === undefined || (target?.turnId !== undefined && active.id !== target.turnId))
+        return false;
+      active.cancel(reason);
+      return true;
+    },
     detachTool: () => {},
     suppressTaskNotifications: () => {},
     abortTool: () => {},
-    loop: { policy: createPolicyRegistry(), tryAcquireHold: () => toDisposable(() => {}) } as unknown as StubLoop['loop'],
+    loop: {
+      policy: createPolicyRegistry(),
+      tryAcquireHold: () => toDisposable(() => {}),
+    } as unknown as StubLoop['loop'],
     tryAcquireHold: () => ({ kind: 'quiescence', dispose: () => {} }),
     beginPromptAdmission: () => ({ dispose: () => {} }),
     quiesceAndClose: () => Promise.resolve(),
     resetLoop: () => Promise.resolve(),
     registerLoopErrorHandler: errorHandlers.register,
     settled: () => Promise.resolve(undefined),
-    retry: async () => { throw new Error('retry is not supported by this stub'); },
+    retry: async () => {
+      throw new Error('retry is not supported by this stub');
+    },
     close: () => Promise.resolve(),
     drainNextBatch(context, kinds) {
-      const batch = kinds === undefined
-        ? pending.splice(0)
-        : pending.filter((entry) => {
-            if (!kinds.includes(entry.kind)) return false;
-            const index = pending.indexOf(entry);
-            if (index >= 0) pending.splice(index, 1);
-            return true;
-          });
+      const batch =
+        kinds === undefined
+          ? pending.splice(0)
+          : pending.filter((entry) => {
+              if (!kinds.includes(entry.kind)) return false;
+              const index = pending.indexOf(entry);
+              if (index >= 0) pending.splice(index, 1);
+              return true;
+            });
       if (batch.length === 0) return undefined;
       for (const entry of batch) {
         entry.onConsume?.();
-        if (context !== undefined && entry.message !== undefined && entry.message.content.length > 0) {
-          context.replaceHistory([...context.history(), entry.message].map(historyEntryFromContext), 'fork');
+        if (
+          context !== undefined &&
+          entry.message !== undefined &&
+          entry.message.content.length > 0
+        ) {
+          context.replaceHistory(
+            [...context.history(), entry.message].map(historyEntryFromContext),
+            'fork',
+          );
         }
       }
       return { driver: { kind: batch[0]!.kind } };
@@ -337,9 +475,12 @@ export async function runWillBeginStepHooks(
     signal: new AbortController().signal,
   });
   if ('flushReminders' in loop && typeof loop.flushReminders === 'function') loop.flushReminders();
-  else if ('drainNextBatch' in loop && typeof loop.drainNextBatch === 'function') loop.drainNextBatch(loop);
+  else if ('drainNextBatch' in loop && typeof loop.drainNextBatch === 'function')
+    loop.drainNextBatch(loop);
 }
-export function stubWire(): IWireService { return stubAgentWire(); }
+export function stubWire(): IWireService {
+  return stubAgentWire();
+}
 export function stubToolExecutor(): IAgentToolExecutorService {
   return {
     _serviceBrand: undefined,
@@ -350,6 +491,7 @@ export function stubToolExecutor(): IAgentToolExecutorService {
     handler: () => undefined,
     handlerForCall: () => undefined,
     release: () => {},
+    settled: async () => {},
     recordDupType: () => {},
   };
 }

@@ -38,12 +38,16 @@ import { createKlient } from '@moonshot-ai/klient/memory';
 import { acpClientFromContext } from './acp-client';
 import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
 import { AcpEnvironmentOverlay } from './acp-terminal';
+import { log } from './log';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus' | 'imageLimits'> {
+export interface RunAcpServerOptions extends Omit<
+  AcpServerOptions,
+  'resolveSessionMode' | 'resolveMainAgentBus' | 'imageLimits'
+> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -74,7 +78,10 @@ export async function runAcpServerWithStream(
   opts: RunAcpServerOptions = {},
 ): Promise<RunningAcpServer> {
   const homeDir = resolveKimiHome(opts.homeDir);
-  const configPath = resolveConfigPath({ homeDir, configPath: opts.configPath });
+  const configPath = resolveConfigPath({
+    homeDir,
+    configPath: opts.configPath,
+  });
   const logging = resolveLoggingConfig({ homeDir, env: process.env });
   const { app: core } = bootstrap(
     {
@@ -139,7 +146,10 @@ export async function runAcpServerWithStream(
     imageLimits: core.accessor.get(IImageLimitsService),
     resolveMainAgentBus: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
-      return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IEventBus);
+      return session?.accessor
+        .get(IAgentLifecycleService)
+        .handleOf(MAIN_AGENT_ID)
+        ?.accessor.get(IEventBus);
     },
   });
   resolveServer(server);
@@ -148,27 +158,49 @@ export async function runAcpServerWithStream(
   const close = async (): Promise<void> => {
     if (closePromise !== undefined) return closePromise;
     closePromise = (async () => {
-      sessionOverrides?.dispose();
-      await klient.close();
-      const appendLogStore = core.accessor.get(IAppendLogStore);
+      let serverCloseError: unknown;
       try {
-        await appendLogStore.flush();
-      } catch {}
-      await drainSessionMetadataWrites();
-      await core.accessor.get(ISessionIndexMirror).drain();
-      core.dispose();
-      await core.instantiation.disposeAsync();
-      await appendLogStore.drainRetirements();
-      await drainSessionIndexMirror();
-      await drainQueryStoreDisposals();
-      await drainSessionMetadataWrites();
-      await drainLogCloses();
+        const srv = await serverReady;
+        await srv.close();
+      } catch (err) {
+        serverCloseError = err;
+      }
+      let cleanupError: unknown;
+      try {
+        sessionOverrides?.dispose();
+        await klient.close();
+        const appendLogStore = core.accessor.get(IAppendLogStore);
+        try {
+          await appendLogStore.flush();
+        } catch {}
+        await drainSessionMetadataWrites();
+        await core.accessor.get(ISessionIndexMirror).drain();
+        core.dispose();
+        await core.instantiation.disposeAsync();
+        await appendLogStore.drainRetirements();
+        await drainSessionIndexMirror();
+        await drainQueryStoreDisposals();
+        await drainSessionMetadataWrites();
+        await drainLogCloses();
+      } catch (err) {
+        cleanupError = err;
+      }
+      const errorToThrow = cleanupError ?? serverCloseError;
+      if (errorToThrow !== undefined) {
+        throw errorToThrow instanceof Error
+          ? errorToThrow
+          : new Error('ACP server teardown failed', { cause: errorToThrow });
+      }
     })();
     return closePromise;
   };
 
   void conn.closed.then(() => {
-    void close();
+    void close().catch((err: unknown) => {
+      log.error('acp: automatic session teardown failed on connection close', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
   });
 
   return { core, klient, conn, close };
@@ -191,8 +223,12 @@ function abortedPromise(signal: AbortSignal | undefined): Promise<void> {
       resolve();
       return;
     }
-    signal.addEventListener('abort', () => {
-      resolve();
-    }, { once: true });
+    signal.addEventListener(
+      'abort',
+      () => {
+        resolve();
+      },
+      { once: true },
+    );
   });
 }

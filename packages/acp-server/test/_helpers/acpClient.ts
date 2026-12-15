@@ -2,7 +2,11 @@ import { PassThrough, Readable, Writable } from 'node:stream';
 
 import { ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 
-import { runAcpServerWithStream, type RunningAcpServer, type RunAcpServerOptions } from '../../src/start';
+import {
+  runAcpServerWithStream,
+  type RunningAcpServer,
+  type RunAcpServerOptions,
+} from '../../src/start';
 
 interface RpcMessage {
   readonly id?: number;
@@ -22,6 +26,7 @@ export interface TestClient {
   waitForSessionUpdate(sessionUpdate: string, timeoutMs?: number): Promise<RpcMessage>;
   onRequest(method: string, handler: RequestHandler): void;
   readonly server: RunningAcpServer;
+  disconnect(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -55,11 +60,7 @@ export async function createTestClient(opts: {
   }> = [];
   let buffer = '';
 
-  async function handleIncomingRequest(
-    id: number,
-    method: string,
-    params: unknown,
-  ): Promise<void> {
+  async function handleIncomingRequest(id: number, method: string, params: unknown): Promise<void> {
     const handler = requestHandlers.get(method);
     try {
       if (handler === undefined) {
@@ -68,9 +69,10 @@ export async function createTestClient(opts: {
       const result = await handler(params);
       toAgent.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
     } catch (error) {
-      const response = error instanceof RequestError
-        ? error.toErrorResponse()
-        : { code: -32603, message: error instanceof Error ? error.message : String(error) };
+      const response =
+        error instanceof RequestError
+          ? error.toErrorResponse()
+          : { code: -32603, message: error instanceof Error ? error.message : String(error) };
       toAgent.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: response })}\n`);
     }
   }
@@ -150,16 +152,30 @@ export async function createTestClient(opts: {
     });
   }
 
-  async function close(): Promise<void> {
-    await server.close();
+  async function disconnect(): Promise<void> {
     toAgent.end();
     toClient.end();
     await reader;
+  }
+
+  async function close(): Promise<void> {
+    await server.close();
+    await disconnect();
   }
 
   function onRequest(method: string, handler: RequestHandler): void {
     requestHandlers.set(method, handler);
   }
 
-  return { send, notify, received, sessionUpdates, waitForSessionUpdate, onRequest, server, close };
+  return {
+    send,
+    notify,
+    received,
+    sessionUpdates,
+    waitForSessionUpdate,
+    onRequest,
+    server,
+    disconnect,
+    close,
+  };
 }

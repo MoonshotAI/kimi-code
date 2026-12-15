@@ -3,12 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { memoryOutputStore } from '#/tool/output-store';
 import { isToolDetachAck, textToolContent, ToolExecutor } from '#/tool/tool-executor';
-import type {
-  ExecutableTool,
-  ToolCall,
-  ToolDetachAck,
-  ToolExecutionResponse,
-} from '#/tool/types';
+import type { ExecutableTool, ToolCall, ToolDetachAck, ToolExecutionResponse } from '#/tool/types';
 import { setClock } from '#/utils/clock';
 import { setLog, type LogArgs, type LogContext } from '#/utils/log';
 import { setNow } from '#/utils/now';
@@ -57,11 +52,15 @@ function deferred<T = void>(): {
 
 function captureLogs(): LogEntry[] {
   const entries: LogEntry[] = [];
-  const record = (level: LogLevel) => (...args: LogArgs): void => {
-    entries.push(args.length === 1
-      ? { level, message: args[0] }
-      : { level, context: args[0], message: args[1] });
-  };
+  const record =
+    (level: LogLevel) =>
+    (...args: LogArgs): void => {
+      entries.push(
+        args.length === 1
+          ? { level, message: args[0] }
+          : { level, context: args[0], message: args[1] },
+      );
+    };
   setLog({
     debug: record('debug'),
     info: record('info'),
@@ -84,7 +83,10 @@ describe('ToolExecutor', () => {
   });
 
   it('uses the task prefix when a tool name has no alphanumeric characters', async () => {
-    const handler = new ToolExecutor([defineTool('---')]).execute(toolCall('task-id-fallback', '---'), undefined);
+    const handler = new ToolExecutor([defineTool('---')]).execute(
+      toolCall('task-id-fallback', '---'),
+      undefined,
+    );
 
     expect(handler.taskId).toMatch(/^task-[0-9a-z]{8}$/);
     await handler.wait();
@@ -161,18 +163,19 @@ describe('ToolExecutor', () => {
       },
     });
 
-    const result = await executor.execute(
-      toolCall('starting-rewrite-1', 'starting-rewrite', { value: 1 }),
-      undefined,
-    ).wait();
+    const result = await executor
+      .execute(toolCall('starting-rewrite-1', 'starting-rewrite', { value: 1 }), undefined)
+      .wait();
     expect(result.outcome.type).toBe('success');
     expect(preparedArgs).toEqual([{ value: 1 }, { value: 2 }]);
     expect(validating).toHaveBeenCalledTimes(1);
     expect(permitting).not.toHaveBeenCalled();
-    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-      args: { value: 2 },
-      prepared: { value: 2 },
-    }));
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        args: { value: 2 },
+        prepared: { value: 2 },
+      }),
+    );
   });
 
   it('reprepares rewritten permitting args without restarting the pipeline', async () => {
@@ -193,17 +196,23 @@ describe('ToolExecutor', () => {
       },
     });
 
-    const result = await executor.execute(
-      toolCall('permitting-rewrite-1', 'permitting-rewrite', { value: 'initial' }),
-      undefined,
-    ).wait();
+    const result = await executor
+      .execute(
+        toolCall('permitting-rewrite-1', 'permitting-rewrite', {
+          value: 'initial',
+        }),
+        undefined,
+      )
+      .wait();
     expect(result.outcome.type).toBe('success');
     expect(starting).toHaveBeenCalledTimes(1);
     expect(preparedArgs).toEqual([{ value: 'initial' }, { value: 'permitted' }]);
-    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-      args: { value: 'permitted' },
-      prepared: { value: 'permitted' },
-    }));
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        args: { value: 'permitted' },
+        prepared: { value: 'permitted' },
+      }),
+    );
   });
 
   it('short-circuits a rejected decision with its synthetic result', async () => {
@@ -239,15 +248,19 @@ describe('ToolExecutor', () => {
       defineTool('prepare-only', { execute: undefined }),
     ]);
 
-    const malformed = await executor.execute({
-      ...toolCall('malformed-1', 'available'),
-      arguments: '{',
-    }, undefined).wait();
+    const malformed = await executor
+      .execute(
+        {
+          ...toolCall('malformed-1', 'available'),
+          arguments: '{',
+        },
+        undefined,
+      )
+      .wait();
     const unknown = await executor.execute(toolCall('unknown-1', 'missing'), undefined).wait();
-    const missingExecute = await executor.execute(
-      toolCall('prepare-only-1', 'prepare-only'),
-      undefined,
-    ).wait();
+    const missingExecute = await executor
+      .execute(toolCall('prepare-only-1', 'prepare-only'), undefined)
+      .wait();
 
     expect(malformed.outcome).toMatchObject({
       type: 'failed',
@@ -255,11 +268,19 @@ describe('ToolExecutor', () => {
     });
     expect(unknown.outcome).toMatchObject({
       type: 'failed',
-      error: { type: 'resolve', phase: 'resolve', reason: 'Tool "missing" not found' },
+      error: {
+        type: 'resolve',
+        phase: 'resolve',
+        reason: 'Tool "missing" not found',
+      },
     });
     expect(missingExecute.outcome).toMatchObject({
       type: 'failed',
-      error: { type: 'resolve', phase: 'resolve', reason: 'Tool "prepare-only" has no execute function' },
+      error: {
+        type: 'resolve',
+        phase: 'resolve',
+        reason: 'Tool "prepare-only" has no execute function',
+      },
     });
     expect(execute).not.toHaveBeenCalled();
   });
@@ -287,20 +308,31 @@ describe('ToolExecutor', () => {
         },
       },
     });
-    const beforeHandler = beforeExecutor.execute(toolCall('before-error-1', 'before-error'), undefined);
+    const beforeHandler = beforeExecutor.execute(
+      toolCall('before-error-1', 'before-error'),
+      undefined,
+    );
     const beforeResponse = Promise.resolve(beforeHandler);
     await expect(beforeHandler.wait()).rejects.toThrow('before failed');
     await expect(beforeResponse).rejects.toThrow('before failed');
 
-    const executeExecutor = new ToolExecutor([defineTool('execute-error', {
-      execute: () => {
-        throw new Error('execute failed');
-      },
-    })]);
-    const result = await executeExecutor.execute(toolCall('execute-error-1', 'execute-error'), undefined).wait();
+    const executeExecutor = new ToolExecutor([
+      defineTool('execute-error', {
+        execute: () => {
+          throw new Error('execute failed');
+        },
+      }),
+    ]);
+    const result = await executeExecutor
+      .execute(toolCall('execute-error-1', 'execute-error'), undefined)
+      .wait();
     expect(result.outcome).toMatchObject({
       type: 'failed',
-      error: { type: 'unknown', phase: 'execute', reason: 'Tool "execute-error" failed: execute failed' },
+      error: {
+        type: 'unknown',
+        phase: 'execute',
+        reason: 'Tool "execute-error" failed: execute failed',
+      },
     });
   });
 
@@ -342,9 +374,13 @@ describe('ToolExecutor', () => {
       execute: async (context) => {
         started.resolve();
         return new Promise((resolve) => {
-          context.signal.addEventListener('abort', () => {
-            resolve({ content: textToolContent('stopped') });
-          }, { once: true });
+          context.signal.addEventListener(
+            'abort',
+            () => {
+              resolve({ content: textToolContent('stopped') });
+            },
+            { once: true },
+          );
         });
       },
     });
@@ -364,7 +400,10 @@ describe('ToolExecutor', () => {
     expect(result).toMatchObject({
       toolCallId: 'after-aborted-1',
       content: textToolContent('after replacement'),
-      outcome: { type: 'aborted', error: { type: 'stopped', reason: 'cancel' } },
+      outcome: {
+        type: 'aborted',
+        error: { type: 'stopped', reason: 'cancel' },
+      },
     });
   });
 
@@ -388,11 +427,17 @@ describe('ToolExecutor', () => {
     const ack = handler.detach('later');
     expect(ack).toBeDefined();
     expect(isToolDetachAck(ack!)).toBe(true);
-    expect(ack).toMatchObject({ detached: true, taskId: handler.taskId, toolCallId: 'default-detach-1' });
+    expect(ack).toMatchObject({
+      detached: true,
+      taskId: handler.taskId,
+      toolCallId: 'default-detach-1',
+    });
     expect(ack?.content[0]).toMatchObject({
       text: expect.stringContaining(`task_id: ${handler.taskId}`),
     });
-    expect(ack?.content[0]).toMatchObject({ text: expect.stringContaining('phase: execute') });
+    expect(ack?.content[0]).toMatchObject({
+      text: expect.stringContaining('phase: execute'),
+    });
     expect(handler.detach('again')).toBe(ack);
     expect(await response).toBe(ack);
 
@@ -452,14 +497,16 @@ describe('ToolExecutor', () => {
 
     const ack = handler.detach('later');
     expect(ack?.content).toEqual(textToolContent('policy fallback'));
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'warn',
-      context: expect.objectContaining({
-        type: 'tool.detach_ack_failed',
-        toolCallId: 'fallback-detach-1',
-        reason: 'detach ack failed',
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        context: expect.objectContaining({
+          type: 'tool.detach_ack_failed',
+          toolCallId: 'fallback-detach-1',
+          reason: 'detach ack failed',
+        }),
       }),
-    }));
+    );
     release.resolve();
     expect((await handler.wait()).outcome.type).toBe('success');
   });
@@ -503,7 +550,9 @@ describe('ToolExecutor', () => {
     const custom = new ToolExecutor([failingTool], {
       renderError: () => textToolContent('custom error'),
     });
-    const customResult = await custom.execute(toolCall('render-error-1', 'render-error'), undefined).wait();
+    const customResult = await custom
+      .execute(toolCall('render-error-1', 'render-error'), undefined)
+      .wait();
     expect(customResult.content).toEqual(textToolContent('custom error'));
     expect(customResult.outcome.type).toBe('failed');
 
@@ -512,12 +561,19 @@ describe('ToolExecutor', () => {
         throw new Error('renderer failed');
       },
     });
-    const fallbackResult = await fallback.execute(toolCall('render-error-2', 'render-error'), undefined).wait();
+    const fallbackResult = await fallback
+      .execute(toolCall('render-error-2', 'render-error'), undefined)
+      .wait();
     expect(fallbackResult.outcome).toMatchObject({
       type: 'failed',
-      error: { phase: 'execute', reason: 'Tool "render-error" failed: renderer failed' },
+      error: {
+        phase: 'execute',
+        reason: 'Tool "render-error" failed: renderer failed',
+      },
     });
-    expect(fallbackResult.content).toEqual(textToolContent('Tool "render-error" failed: renderer failed'));
+    expect(fallbackResult.content).toEqual(
+      textToolContent('Tool "render-error" failed: renderer failed'),
+    );
   });
 
   it('replaces tools by name and only removes the currently registered object', async () => {
@@ -533,12 +589,19 @@ describe('ToolExecutor', () => {
     executor.addExecute(second);
     expect(executor.list()).toEqual([second]);
     expect(executor.removeExecute(first)).toBe(false);
-    const result = await executor.execute(toolCall('replaceable-1', 'replaceable'), undefined).wait();
+    const result = await executor
+      .execute(toolCall('replaceable-1', 'replaceable'), undefined)
+      .wait();
     expect(result.content).toEqual(textToolContent('second'));
     expect(executor.removeExecute(second)).toBe(true);
     expect(executor.list()).toEqual([]);
-    const missing = await executor.execute(toolCall('replaceable-2', 'replaceable'), undefined).wait();
-    expect(missing.outcome).toMatchObject({ type: 'failed', error: { type: 'resolve' } });
+    const missing = await executor
+      .execute(toolCall('replaceable-2', 'replaceable'), undefined)
+      .wait();
+    expect(missing.outcome).toMatchObject({
+      type: 'failed',
+      error: { type: 'resolve' },
+    });
   });
 
   // 来源：PR #3966 的执行耗时与 PR #3987 的单调时钟诉求；只测 core handler，不涉及模型 wall-time 投影。
@@ -567,22 +630,31 @@ describe('ToolExecutor', () => {
     expect(succeeded.snapshot().timing.execute?.endedAt).not.toBeNull();
     expect(succeeded.snapshot().timing.execute?.elapsedMs).toBeGreaterThan(0);
 
-    const failed = new ToolExecutor([defineTool('business-failure', {
-      execute: () => ({
-        content: textToolContent('business failure'),
-        outcome: 'failed',
-        subtype: 'timeout',
-        reason: 'invalid business state',
+    const failed = new ToolExecutor([
+      defineTool('business-failure', {
+        execute: () => ({
+          content: textToolContent('business failure'),
+          outcome: 'failed',
+          subtype: 'timeout',
+          reason: 'invalid business state',
+        }),
       }),
-    })]).execute(toolCall('business-failure-1', 'business-failure'), undefined);
+    ]).execute(toolCall('business-failure-1', 'business-failure'), undefined);
     expect(await failed.wait()).toMatchObject({
       content: textToolContent('business failure'),
       outcome: {
         type: 'failed',
-        error: { type: 'timeout', phase: 'execute', reason: 'invalid business state' },
+        error: {
+          type: 'timeout',
+          phase: 'execute',
+          reason: 'invalid business state',
+        },
       },
     });
-    expect(failed.snapshot().error).toMatchObject({ outcome: 'failed', type: 'timeout' });
+    expect(failed.snapshot().error).toMatchObject({
+      outcome: 'failed',
+      type: 'timeout',
+    });
   });
 
   it('returns a custom detach ack while wait timeout and abort only affect waiting', async () => {
@@ -590,7 +662,9 @@ describe('ToolExecutor', () => {
     const release = deferred();
     const tool = defineTool('custom-detach', {
       execute: async (context) => {
-        context.onDetach((reason) => ({ content: textToolContent(`background: ${String(reason)}`) }));
+        context.onDetach((reason) => ({
+          content: textToolContent(`background: ${String(reason)}`),
+        }));
         started.resolve();
         await release.promise;
         return { content: textToolContent('finished') };
@@ -609,13 +683,18 @@ describe('ToolExecutor', () => {
       taskId: handler.taskId,
       content: textToolContent('background: later'),
     });
-    await expect(handler.wait(5)).rejects.toMatchObject({ name: 'ToolTimeoutError' });
+    await expect(handler.wait(5)).rejects.toMatchObject({
+      name: 'ToolTimeoutError',
+    });
     const controller = new AbortController();
     const reason = new Error('stop waiting only');
     const waiting = handler.wait(undefined, controller.signal);
     controller.abort(reason);
     await expect(waiting).rejects.toBe(reason);
-    expect(handler.snapshot()).toMatchObject({ status: 'running', detached: true });
+    expect(handler.snapshot()).toMatchObject({
+      status: 'running',
+      detached: true,
+    });
 
     release.resolve();
     expect(await handler.wait()).toMatchObject({
@@ -635,9 +714,13 @@ describe('ToolExecutor', () => {
         execute: async (context) => {
           firstStarted.resolve();
           return new Promise((resolve) => {
-            context.signal.addEventListener('abort', () => {
-              resolve({ content: textToolContent('first stopped') });
-            }, { once: true });
+            context.signal.addEventListener(
+              'abort',
+              () => {
+                resolve({ content: textToolContent('first stopped') });
+              },
+              { once: true },
+            );
           });
         },
       }),
@@ -657,7 +740,10 @@ describe('ToolExecutor', () => {
     const stopped = first.stop('cancel first');
     expect(await stopped).toMatchObject({
       content: textToolContent('first stopped'),
-      outcome: { type: 'aborted', error: { type: 'stopped', reason: 'cancel first' } },
+      outcome: {
+        type: 'aborted',
+        error: { type: 'stopped', reason: 'cancel first' },
+      },
     });
     expect(await first.stop('already stopped')).toBe(await stopped);
     expect(secondSignal?.aborted).toBe(false);
@@ -703,7 +789,10 @@ describe('ToolExecutor', () => {
     abandon.resolve();
     expect(await stopping).toMatchObject({
       content: textToolContent('abandoned fallback'),
-      outcome: { type: 'aborted', error: { type: 'abandoned', reason: 'halt' } },
+      outcome: {
+        type: 'aborted',
+        error: { type: 'abandoned', reason: 'halt' },
+      },
     });
     expect(stoppingCalls).toBe(1);
     expect(finalChanges).toBe(1);
@@ -712,7 +801,10 @@ describe('ToolExecutor', () => {
   it('threads returned durations through results and keeps them across afterExecute replacements', async () => {
     const executor = new ToolExecutor([
       defineTool('timed', {
-        execute: () => ({ content: textToolContent('done'), durationMs: 1_234 }),
+        execute: () => ({
+          content: textToolContent('done'),
+          durationMs: 1_234,
+        }),
       }),
       defineTool('timed-failure', {
         execute: () => ({
@@ -736,16 +828,24 @@ describe('ToolExecutor', () => {
       .wait();
     expect('durationMs' in untimed).toBe(false);
 
-    const replacing = new ToolExecutor([
-      defineTool('replaced', {
-        execute: () => ({ content: textToolContent('raw'), durationMs: 55 }),
-      }),
-    ], {
-      hook: {
-        afterExecute: (context) => ({ ...context.result, content: textToolContent('replaced') }),
+    const replacing = new ToolExecutor(
+      [
+        defineTool('replaced', {
+          execute: () => ({ content: textToolContent('raw'), durationMs: 55 }),
+        }),
+      ],
+      {
+        hook: {
+          afterExecute: (context) => ({
+            ...context.result,
+            content: textToolContent('replaced'),
+          }),
+        },
       },
-    });
-    expect(await replacing.execute(toolCall('replaced-1', 'replaced'), undefined).wait()).toMatchObject({
+    );
+    expect(
+      await replacing.execute(toolCall('replaced-1', 'replaced'), undefined).wait(),
+    ).toMatchObject({
       content: textToolContent('replaced'),
       durationMs: 55,
     });
@@ -759,13 +859,20 @@ describe('ToolExecutor', () => {
           startedWithValue.resolve();
           return new Promise<never>(() => {});
         },
-        stopping: (context) => context.abandon({ content: textToolContent('partial'), durationMs: 2_000 }),
+        stopping: (context) =>
+          context.abandon({
+            content: textToolContent('partial'),
+            durationMs: 2_000,
+          }),
       }),
     ]).execute(toolCall('abandon-value-1', 'abandon-value'), undefined);
     await startedWithValue.promise;
     expect(await withValue.stop('halt')).toMatchObject({
       content: textToolContent('partial'),
-      outcome: { type: 'aborted', error: { type: 'abandoned', reason: 'halt' } },
+      outcome: {
+        type: 'aborted',
+        error: { type: 'abandoned', reason: 'halt' },
+      },
       durationMs: 2_000,
     });
 
@@ -781,7 +888,10 @@ describe('ToolExecutor', () => {
     ]).execute(toolCall('abandon-bare-1', 'abandon-bare'), undefined);
     await startedBare.promise;
     expect(await bare.stop('halt')).toMatchObject({
-      outcome: { type: 'aborted', error: { type: 'abandoned', reason: 'halt' } },
+      outcome: {
+        type: 'aborted',
+        error: { type: 'abandoned', reason: 'halt' },
+      },
       durationMs: 3_000,
     });
 
@@ -797,7 +907,10 @@ describe('ToolExecutor', () => {
     ]).execute(toolCall('abandon-none-1', 'abandon-none'), undefined);
     await startedNone.promise;
     const noneResult = await none.stop('halt');
-    expect(noneResult.outcome).toMatchObject({ type: 'aborted', error: { type: 'abandoned' } });
+    expect(noneResult.outcome).toMatchObject({
+      type: 'aborted',
+      error: { type: 'abandoned' },
+    });
     expect('durationMs' in noneResult).toBe(false);
   });
 
@@ -873,7 +986,9 @@ describe('ToolExecutor', () => {
         try {
           await context.flush();
         } catch (error) {
-          context.set({ flushError: error instanceof Error ? error.message : String(error) });
+          context.set({
+            flushError: error instanceof Error ? error.message : String(error),
+          });
         }
         return { content: textToolContent('done') };
       },
@@ -888,19 +1003,30 @@ describe('ToolExecutor', () => {
     });
     await started.promise;
 
-    expect(handler.output()).toMatchObject({ totalBytes: 6, preview: 'abcdef' });
+    expect(handler.output()).toMatchObject({
+      totalBytes: 6,
+      preview: 'abcdef',
+    });
     expect(handler.fields()).toMatchObject({ status: 'working' });
     release.resolve();
     expect(await handler.wait()).toMatchObject({
-      outcome: { type: 'failed', error: { type: 'output', data: 'close failed' } },
+      outcome: {
+        type: 'failed',
+        error: { type: 'output', data: 'close failed' },
+      },
     });
     expect(handler.fields()).toMatchObject({ flushError: 'flush failed' });
     expect(handler.snapshot().outputError).toBe('close failed');
     expect(offsets).toEqual([0, 3]);
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'warn',
-      context: expect.objectContaining({ type: 'tool.output_close_failed', reason: 'close failed' }),
-    }));
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        context: expect.objectContaining({
+          type: 'tool.output_close_failed',
+          reason: 'close failed',
+        }),
+      }),
+    );
   });
 
   // 来源：Issue #4241 的 core 结果子集，只固定 synthetic 短路和现有 outcome，不引入 agent 扩展枚举。
@@ -919,7 +1045,9 @@ describe('ToolExecutor', () => {
     });
     const result = await new ToolExecutor([tool], {
       hook: { afterExecute },
-    }).execute(toolCall('synthetic-1', 'synthetic'), undefined).wait();
+    })
+      .execute(toolCall('synthetic-1', 'synthetic'), undefined)
+      .wait();
 
     expect(result).toMatchObject({
       content: textToolContent('synthetic result'),
@@ -927,23 +1055,43 @@ describe('ToolExecutor', () => {
     });
     expect(execute).not.toHaveBeenCalled();
     expect(afterExecute).toHaveBeenCalledTimes(1);
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'info',
-      context: expect.objectContaining({ type: 'tool.synthetic', phase: 'resolve' }),
-    }));
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'info',
+        context: expect.objectContaining({
+          type: 'tool.synthetic',
+          phase: 'resolve',
+        }),
+      }),
+    );
   });
 
   it('applies validating rewrites and stops validating rejections before prepare', async () => {
-    const rewrittenExecute = vi.fn(() => ({ content: textToolContent('rewritten') }));
-    const rewritten = new ToolExecutor([defineTool('validating-rewrite', {
-      execute: rewrittenExecute,
-    })], {
-      hook: { validating: () => ({ args: { value: 2 } }) },
-    });
-    expect((await rewritten.execute(
-      toolCall('validating-rewrite-1', 'validating-rewrite', { value: 1 }),
-      undefined,
-    ).wait()).outcome.type).toBe('success');
+    const rewrittenExecute = vi.fn(() => ({
+      content: textToolContent('rewritten'),
+    }));
+    const rewritten = new ToolExecutor(
+      [
+        defineTool('validating-rewrite', {
+          execute: rewrittenExecute,
+        }),
+      ],
+      {
+        hook: { validating: () => ({ args: { value: 2 } }) },
+      },
+    );
+    expect(
+      (
+        await rewritten
+          .execute(
+            toolCall('validating-rewrite-1', 'validating-rewrite', {
+              value: 1,
+            }),
+            undefined,
+          )
+          .wait()
+      ).outcome.type,
+    ).toBe('success');
     expect(rewrittenExecute).toHaveBeenCalledWith(expect.objectContaining({ args: { value: 2 } }));
 
     const prepare = vi.fn(() => ({ type: 'execute' as const, prepared: {} }));
@@ -955,21 +1103,27 @@ describe('ToolExecutor', () => {
         }),
       },
     });
-    const result = await rejected.execute(
-      toolCall('validating-reject-1', 'validating-reject'),
-      undefined,
-    ).wait();
+    const result = await rejected
+      .execute(toolCall('validating-reject-1', 'validating-reject'), undefined)
+      .wait();
     expect(result).toMatchObject({
       content: textToolContent('validation rejection'),
-      outcome: { type: 'failed', error: { type: 'invalid', phase: 'validate' } },
+      outcome: {
+        type: 'failed',
+        error: { type: 'invalid', phase: 'validate' },
+      },
     });
     expect(prepare).not.toHaveBeenCalled();
   });
 
   it('rejects empty tool names during construction and registration', () => {
-    expect(() => new ToolExecutor([defineTool(' ')])).toThrow('tool name must be a non-empty string');
+    expect(() => new ToolExecutor([defineTool(' ')])).toThrow(
+      'tool name must be a non-empty string',
+    );
     const executor = new ToolExecutor([]);
-    expect(() => executor.addExecute(defineTool(''))).toThrow('tool name must be a non-empty string');
+    expect(() => executor.addExecute(defineTool(''))).toThrow(
+      'tool name must be a non-empty string',
+    );
   });
 
   it('emits structured info and debug logs without raw args or output text', async () => {
@@ -986,47 +1140,72 @@ describe('ToolExecutor', () => {
       },
     });
 
-    const result = await executor.execute(
-      toolCall('logging-1', 'logging', { payload: 'raw-placeholder' }),
-      undefined,
-    ).wait();
+    const result = await executor
+      .execute(toolCall('logging-1', 'logging', { payload: 'raw-placeholder' }), undefined)
+      .wait();
     expect(result.outcome.type).toBe('success');
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'info',
-      message: 'tool event',
-      context: expect.objectContaining({
-        type: 'tool.started',
-        toolCallId: 'logging-1',
-        name: 'logging',
-        phase: 'resolve',
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'info',
+        message: 'tool event',
+        context: expect.objectContaining({
+          type: 'tool.started',
+          toolCallId: 'logging-1',
+          name: 'logging',
+          phase: 'resolve',
+        }),
       }),
-    }));
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'info',
-      context: expect.objectContaining({ type: 'tool.execute', phase: 'execute' }),
-    }));
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'info',
-      context: expect.objectContaining({
-        type: 'tool.ended',
-        outcome: 'success',
-        phase: 'after-execute',
-        elapsedMs: expect.any(Number),
-        executeElapsedMs: expect.any(Number),
+    );
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'info',
+        context: expect.objectContaining({
+          type: 'tool.execute',
+          phase: 'execute',
+        }),
       }),
-    }));
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'debug',
-      context: expect.objectContaining({ type: 'tool.phase', phase: 'parse', previousPhase: 'resolve' }),
-    }));
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'debug',
-      context: expect.objectContaining({ type: 'tool.args_rewritten', phase: 'starting' }),
-    }));
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'debug',
-      context: expect.objectContaining({ type: 'tool.output', offset: 0, characters: 13 }),
-    }));
+    );
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'info',
+        context: expect.objectContaining({
+          type: 'tool.ended',
+          outcome: 'success',
+          phase: 'after-execute',
+          elapsedMs: expect.any(Number),
+          executeElapsedMs: expect.any(Number),
+        }),
+      }),
+    );
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'debug',
+        context: expect.objectContaining({
+          type: 'tool.phase',
+          phase: 'parse',
+          previousPhase: 'resolve',
+        }),
+      }),
+    );
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'debug',
+        context: expect.objectContaining({
+          type: 'tool.args_rewritten',
+          phase: 'starting',
+        }),
+      }),
+    );
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'debug',
+        context: expect.objectContaining({
+          type: 'tool.output',
+          offset: 0,
+          characters: 13,
+        }),
+      }),
+    );
     const serialized = JSON.stringify(logs);
     expect(serialized).not.toContain('raw-placeholder');
     expect(serialized).not.toContain('rewritten-placeholder');
@@ -1044,26 +1223,36 @@ describe('ToolExecutor', () => {
       },
     });
 
-    const result = await executor.execute(toolCall('logged-failure-1', 'logged-failure'), undefined).wait();
+    const result = await executor
+      .execute(toolCall('logged-failure-1', 'logged-failure'), undefined)
+      .wait();
     expect(result.outcome.type).toBe('failed');
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'info',
-      context: expect.objectContaining({
-        type: 'tool.rejected',
-        phase: 'permitting',
-        reason: 'policy denied',
-        synthetic: true,
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'info',
+        context: expect.objectContaining({
+          type: 'tool.rejected',
+          phase: 'permitting',
+          reason: 'policy denied',
+          synthetic: true,
+        }),
       }),
-    }));
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'error',
-      message: 'tool execution failed',
-      context: expect.objectContaining({
-        type: 'tool.ended',
-        outcome: 'failed',
-        error: { type: 'rejected', phase: 'permitting', reason: 'policy denied' },
+    );
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        message: 'tool execution failed',
+        context: expect.objectContaining({
+          type: 'tool.ended',
+          outcome: 'failed',
+          error: {
+            type: 'rejected',
+            phase: 'permitting',
+            reason: 'policy denied',
+          },
+        }),
       }),
-    }));
+    );
   });
 
   it('logs observer and abandon warnings without changing their outcomes', async () => {
@@ -1085,35 +1274,54 @@ describe('ToolExecutor', () => {
     expect((await observerHandler.wait()).outcome.type).toBe('success');
 
     const started = deferred();
-    const hangingExecutor = new ToolExecutor([defineTool('logged-abandon', {
-      execute: async () => {
-        started.resolve();
-        return new Promise<never>(() => {});
-      },
-      stopping: (context) => {
-        context.abandon({ content: textToolContent('abandoned') });
-      },
-    })]);
+    const hangingExecutor = new ToolExecutor([
+      defineTool('logged-abandon', {
+        execute: async () => {
+          started.resolve();
+          return new Promise<never>(() => {});
+        },
+        stopping: (context) => {
+          context.abandon({ content: textToolContent('abandoned') });
+        },
+      }),
+    ]);
     const hangingHandler = hangingExecutor.execute(
       toolCall('logged-abandon-1', 'logged-abandon'),
       undefined,
     );
     await started.promise;
     const abandoned = await hangingHandler.stop('halt');
-    expect(abandoned.outcome).toMatchObject({ type: 'aborted', error: { type: 'abandoned' } });
+    expect(abandoned.outcome).toMatchObject({
+      type: 'aborted',
+      error: { type: 'abandoned' },
+    });
 
     const warnings = logs.filter((entry) => entry.level === 'warn');
-    expect(warnings).toContainEqual(expect.objectContaining({
-      context: expect.objectContaining({ type: 'tool.observer_failed', source: 'policy' }),
-    }));
-    expect(warnings).toContainEqual(expect.objectContaining({
-      context: expect.objectContaining({ type: 'tool.observer_failed', source: 'handler' }),
-    }));
-    expect(warnings).toContainEqual(expect.objectContaining({
-      context: expect.objectContaining({ type: 'tool.abandoned', toolCallId: 'logged-abandon-1' }),
-    }));
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          type: 'tool.observer_failed',
+          source: 'policy',
+        }),
+      }),
+    );
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          type: 'tool.observer_failed',
+          source: 'handler',
+        }),
+      }),
+    );
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          type: 'tool.abandoned',
+          toolCallId: 'logged-abandon-1',
+        }),
+      }),
+    );
   });
-
 });
 
 describe('As a tool author, I want to inspect and detach my live execution so that I can control long-running work', () => {
@@ -1121,11 +1329,18 @@ describe('As a tool author, I want to inspect and detach my live execution so th
     const tool = defineTool('context-view', {
       prepare: () => ({ type: 'execute', prepared: { ready: true } }),
       execute: (context) => {
-        expect(context.output()).toEqual({ totalBytes: 0, preview: '', truncated: false });
+        expect(context.output()).toEqual({
+          totalBytes: 0,
+          preview: '',
+          truncated: false,
+        });
         context.set({ progress: 1 });
         expect(context.write('abc')).toBe(0);
         expect(context.fields()).toEqual({ progress: 1 });
-        expect(context.output()).toMatchObject({ totalBytes: 3, preview: 'abc' });
+        expect(context.output()).toMatchObject({
+          totalBytes: 3,
+          preview: 'abc',
+        });
         expect(context.snapshot()).toMatchObject({
           id: 'context-view-1',
           status: 'running',
@@ -1178,7 +1393,6 @@ describe('As a tool author, I want to inspect and detach my live execution so th
       outcome: { type: 'success' },
     });
   });
-
 });
 
 describe('As a runtime caller, I want validation and preparation failures to be distinguishable so that I can diagnose rejected calls', () => {
@@ -1196,15 +1410,16 @@ describe('As a runtime caller, I want validation and preparation failures to be 
       execute,
     });
 
-    const result = await new ToolExecutor([tool]).execute(
-      toolCall('invalid-args-1', 'invalid-args', { value: 'wrong' }),
-      undefined,
-    ).wait();
+    const result = await new ToolExecutor([tool])
+      .execute(toolCall('invalid-args-1', 'invalid-args', { value: 'wrong' }), undefined)
+      .wait();
     expect(result.outcome).toMatchObject({
       type: 'failed',
       error: { type: 'invalid', phase: 'validate' },
     });
-    expect(result.outcome.type === 'failed' && result.outcome.error.reason).toContain('must be integer');
+    expect(result.outcome.type === 'failed' && result.outcome.error.reason).toContain(
+      'must be integer',
+    );
     expect(prepare).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
   });
@@ -1218,10 +1433,9 @@ describe('As a runtime caller, I want validation and preparation failures to be 
       execute,
     });
 
-    const result = await new ToolExecutor([tool]).execute(
-      toolCall('prepare-error-1', 'prepare-error'),
-      undefined,
-    ).wait();
+    const result = await new ToolExecutor([tool])
+      .execute(toolCall('prepare-error-1', 'prepare-error'), undefined)
+      .wait();
     expect(result.outcome).toMatchObject({
       type: 'failed',
       error: {
@@ -1232,7 +1446,6 @@ describe('As a runtime caller, I want validation and preparation failures to be 
     });
     expect(execute).not.toHaveBeenCalled();
   });
-
 });
 
 describe('As a handler caller, I want conditional waits to settle independently so that waiting does not change execution', () => {
@@ -1313,7 +1526,6 @@ describe('As a handler caller, I want conditional waits to settle independently 
     release.resolve();
     expect((await handler.wait()).outcome.type).toBe('success');
   });
-
 });
 
 describe('As a runtime caller, I want lifecycle hook failures to preserve truthful terminal outcomes so that cancellation and failure remain distinguishable', () => {
@@ -1327,7 +1539,9 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
       },
     });
 
-    const result = await executor.execute(toolCall('after-error-1', 'after-error'), undefined).wait();
+    const result = await executor
+      .execute(toolCall('after-error-1', 'after-error'), undefined)
+      .wait();
     expect(result.outcome).toMatchObject({
       type: 'failed',
       error: {
@@ -1345,9 +1559,13 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
       execute: async (context) => {
         started.resolve();
         return new Promise((resolve) => {
-          context.signal.addEventListener('abort', () => {
-            resolve({ content: textToolContent('stopped') });
-          }, { once: true });
+          context.signal.addEventListener(
+            'abort',
+            () => {
+              resolve({ content: textToolContent('stopped') });
+            },
+            { once: true },
+          );
         });
       },
     });
@@ -1394,7 +1612,10 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
     const stopped = handler.stop('cancel');
     release.resolve();
     expect(await stopped).toMatchObject({
-      outcome: { type: 'aborted', error: { type: 'stopped', reason: 'cancel' } },
+      outcome: {
+        type: 'aborted',
+        error: { type: 'stopped', reason: 'cancel' },
+      },
     });
     expect(stopping).toHaveBeenCalledTimes(1);
     expect(stopping).toHaveBeenCalledWith(expect.objectContaining({ reason: 'cancel' }));
@@ -1408,9 +1629,13 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
       execute: async (context) => {
         started.resolve();
         return new Promise((resolve) => {
-          context.signal.addEventListener('abort', () => {
-            resolve({ content: textToolContent('stopped') });
-          }, { once: true });
+          context.signal.addEventListener(
+            'abort',
+            () => {
+              resolve({ content: textToolContent('stopped') });
+            },
+            { once: true },
+          );
         });
       },
       stopping: () => {
@@ -1424,15 +1649,20 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
     await started.promise;
 
     const result = await handler.stop('halt');
-    expect(result.outcome).toMatchObject({ type: 'aborted', error: { type: 'stopped', reason: 'halt' } });
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'warn',
-      context: expect.objectContaining({
-        type: 'tool.stopping_failed',
-        toolCallId: 'active-stopping-error-1',
-        reason: 'stopping failed',
+    expect(result.outcome).toMatchObject({
+      type: 'aborted',
+      error: { type: 'stopped', reason: 'halt' },
+    });
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        context: expect.objectContaining({
+          type: 'tool.stopping_failed',
+          toolCallId: 'active-stopping-error-1',
+          reason: 'stopping failed',
+        }),
       }),
-    }));
+    );
   });
 
   it('logs late-bound stopping failures without replacing the aborted outcome', async () => {
@@ -1467,14 +1697,16 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
       error: { type: 'stopped', reason: 'halt' },
     });
     expect(execute).not.toHaveBeenCalled();
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'warn',
-      context: expect.objectContaining({
-        type: 'tool.stopping_failed',
-        toolCallId: 'late-stopping-error-1',
-        reason: 'stopping failed',
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        context: expect.objectContaining({
+          type: 'tool.stopping_failed',
+          toolCallId: 'late-stopping-error-1',
+          reason: 'stopping failed',
+        }),
       }),
-    }));
+    );
   });
 
   it('uses default aborted content when abandon has no result', async () => {
@@ -1496,7 +1728,10 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
 
     expect(await handler.stop('halt')).toMatchObject({
       content: textToolContent('halt'),
-      outcome: { type: 'aborted', error: { type: 'abandoned', reason: 'halt' } },
+      outcome: {
+        type: 'aborted',
+        error: { type: 'abandoned', reason: 'halt' },
+      },
     });
   });
 
@@ -1519,7 +1754,6 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
     expect(acknowledge).not.toHaveBeenCalled();
     expect(handler.detach('late')).toBeUndefined();
   });
-
 });
 
 describe('As a policy author, I want rewritten arguments to be prepared again so that updated inputs can produce synthetic results without execution', () => {
@@ -1546,10 +1780,12 @@ describe('As a policy author, I want rewritten arguments to be prepared again so
       },
     });
 
-    const result = await executor.execute(
-      toolCall('starting-reprepare-synthetic-1', 'starting-reprepare-synthetic'),
-      undefined,
-    ).wait();
+    const result = await executor
+      .execute(
+        toolCall('starting-reprepare-synthetic-1', 'starting-reprepare-synthetic'),
+        undefined,
+      )
+      .wait();
     expect(result).toMatchObject({
       content: textToolContent('starting synthetic'),
       outcome: { type: 'success' },
@@ -1582,10 +1818,12 @@ describe('As a policy author, I want rewritten arguments to be prepared again so
       },
     });
 
-    const result = await executor.execute(
-      toolCall('permitting-reprepare-synthetic-1', 'permitting-reprepare-synthetic'),
-      undefined,
-    ).wait();
+    const result = await executor
+      .execute(
+        toolCall('permitting-reprepare-synthetic-1', 'permitting-reprepare-synthetic'),
+        undefined,
+      )
+      .wait();
     expect(result).toMatchObject({
       content: textToolContent('permitting synthetic'),
       outcome: { type: 'success' },
@@ -1594,7 +1832,6 @@ describe('As a policy author, I want rewritten arguments to be prepared again so
     expect(beforeExecute).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
   });
-
 });
 
 describe('As a handler caller, I want subscriptions and settled executions to reject late side effects so that completed work remains stable', () => {
@@ -1638,5 +1875,37 @@ describe('As a handler caller, I want subscriptions and settled executions to re
     set?.({ progress: 2 });
     expect(handler.fields()).toEqual({ progress: 1 });
     expect(handler.output()).toMatchObject({ totalBytes: 5, preview: 'saved' });
+  });
+
+  it('aborts pending prepare resolution without failing when stopped mid-prepare', async () => {
+    let markPrepareEntered!: () => void;
+    const prepareEntered = new Promise<void>((resolve) => {
+      markPrepareEntered = resolve;
+    });
+    let releasePrepare!: () => void;
+    const prepareGate = new Promise<void>((resolve) => {
+      releasePrepare = resolve;
+    });
+    const tool = defineTool('slow-prepare', {
+      prepare: async () => {
+        markPrepareEntered();
+        await prepareGate;
+        throw new Error('prepare failed after teardown stop');
+      },
+      execute: () => ({ content: textToolContent('unreachable') }),
+    });
+
+    const handler = new ToolExecutor([tool]).execute(
+      toolCall('slow-prepare-1', 'slow-prepare'),
+      undefined,
+    );
+    await prepareEntered;
+
+    const stopPromise = handler.stop('Agent removed');
+    releasePrepare();
+    const stopped = await stopPromise;
+    expect(stopped.outcome.type).toBe('aborted');
+    const result = await handler.wait();
+    expect(result.outcome.type).toBe('aborted');
   });
 });
