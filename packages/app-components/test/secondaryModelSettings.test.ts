@@ -264,7 +264,11 @@ describe('SecondaryModelSettings', () => {
       '沿用当前模型与实时思考强度',
     );
     expect(modelRow('Kimi K2').textContent).toContain('擅长推理');
-    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('复杂推理用 K2');
+    expect(host.querySelectorAll('.settings-group')).toHaveLength(1);
+    expect(host.querySelector('.settings-group > .sm-candidates-row')).not.toBeNull();
+    expect(host.querySelector('.settings-group > .sm-model-list-wrap')).not.toBeNull();
+    expect(host.querySelector('.settings-group > .sm-rule-row.has-body')).not.toBeNull();
+    expect(host.querySelector('.sm-rule-body')?.textContent).toContain('复杂推理用 K2');
     expect(maybeButtonWithText('编辑')).toBeDefined();
 
     modelRow('跟随当前会话').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
@@ -384,7 +388,7 @@ describe('SecondaryModelSettings', () => {
     expect(useConfirmDialog().current.value).toBeNull();
     expect(updates.at(-1)).toEqual({ followMain: true, rule: '复杂任务用 K2' });
     expect(trigger().textContent?.trim()).toBe('跟随当前会话');
-    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('复杂任务用 K2');
+    expect(host.querySelector('.sm-rule-body')?.textContent).toContain('复杂任务用 K2');
   });
 
   it('keeps the saved rule when removing the last extra model or provider while follow is enabled', async () => {
@@ -393,7 +397,7 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
     expect(useConfirmDialog().current.value).toBeNull();
     expect(updates.at(-1)).toEqual({ followMain: true, rule: '复杂推理用 K2' });
-    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('复杂推理用 K2');
+    expect(host.querySelector('.sm-rule-body')?.textContent).toContain('复杂推理用 K2');
 
     await openDropdown();
     menuOption('Kimi Highspeed').click();
@@ -410,7 +414,7 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
     expect(useConfirmDialog().current.value).toBeNull();
     expect(updates.at(-1)).toEqual({ followMain: true, rule: '保留规则' });
-    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('保留规则');
+    expect(host.querySelector('.sm-rule-body')?.textContent).toContain('保留规则');
   });
 
   it('removes a described pick, or one with an open description draft, without confirmation', async () => {

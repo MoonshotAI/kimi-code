@@ -301,7 +301,7 @@ function startEditDesc(alias: string): void {
   void nextTick(() => {
     const el = sectionRef.value?.querySelector<HTMLTextAreaElement>('.sm-model-row.is-editing .sm-desc-ta');
     el?.closest('.sm-model-row')?.scrollIntoView({ block: 'nearest' });
-    el?.focus();
+    el?.focus({ preventScroll: true });
   });
 }
 
@@ -351,7 +351,11 @@ function openRuleEditor(): void {
   ruleEditOriginal = rule.value;
   ruleDraft.value = rule.value;
   ruleEditing.value = true;
-  void nextTick(() => ruleTextareaRef.value?.el?.focus());
+  void nextTick(() => {
+    const el = ruleTextareaRef.value?.el;
+    el?.closest('.sm-rule-body')?.scrollIntoView({ block: 'nearest' });
+    el?.focus({ preventScroll: true });
+  });
 }
 
 function cancelRuleEdit(): void {
@@ -608,21 +612,18 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
-    </div>
 
-    <div class="settings-group sm-rule-card">
-      <div class="row">
+      <div class="row sm-rule-row" :class="{ 'has-body': ruleEditing || Boolean(rule) }">
         <span class="rlabel">
           {{ t('settings.secondaryModelRuleLabel') }}
           <span class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
         </span>
-        <Button v-if="!ruleEditing" variant="secondary" size="sm" @click="openRuleEditor">
+        <Button v-if="!ruleEditing" variant="secondary" @click="openRuleEditor">
           {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
         </Button>
         <div v-else class="sm-btn-group">
           <Button
             variant="secondary"
-            size="sm"
             data-sm-skip-blur-save
             @pointerdown.prevent
             @mousedown.prevent
@@ -632,7 +633,6 @@ onBeforeUnmount(() => {
           </Button>
           <Button
             variant="primary"
-            size="sm"
             @pointerdown.prevent
             @mousedown.prevent
             @click="saveRule"
@@ -716,14 +716,17 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .sm-model-list-wrap {
+  --sm-list-indent: var(--space-4);
+  --sm-scrollbar-w: 6px;
   position: relative;
+  margin-inline: calc(var(--space-4) + var(--sm-list-indent)) var(--space-4);
   border-top: var(--p-hairline) solid var(--color-line);
 }
 .sm-model-list-wrap.is-scrollable-up::before,
 .sm-model-list-wrap.is-scrollable-down::after {
   content: '';
   position: absolute;
-  left: 0;
+  left: calc(-1 * var(--sm-list-indent));
   right: 0;
   height: 24px;
   pointer-events: none;
@@ -739,9 +742,18 @@ onBeforeUnmount(() => {
 }
 .sm-model-list {
   max-height: min(320px, 40vh);
+  margin-inline: calc(-1 * var(--sm-list-indent)) calc(-1 * var(--space-4));
+  padding-inline: var(--sm-list-indent) calc(var(--space-4) - var(--sm-scrollbar-w));
+  scrollbar-gutter: stable;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: auto;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .sm-model-list {
+    padding-right: var(--space-4);
+    scrollbar-gutter: auto;
+  }
 }
 .sm-model-row + .sm-model-row {
   border-top: var(--p-hairline) solid var(--color-line);
@@ -750,7 +762,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 10px var(--space-4);
+  padding: 10px 0;
 }
 .sm-line1 {
   display: flex;
@@ -855,7 +867,7 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 .sm-desc-actions {
-  margin: -3px 0;
+  margin: -4px 0;
 }
 .sm-model-row .sm-desc-ta,
 .sm-rule-body .sm-rule-ta {
@@ -895,12 +907,12 @@ onBeforeUnmount(() => {
   overflow-x: hidden;
   overflow-y: auto;
 }
-.sm-rule-card {
-  margin-top: var(--space-3);
+.settings-group > .row.sm-rule-row.has-body {
+  padding-bottom: var(--space-3);
 }
 .sm-rule-body {
-  padding: var(--space-3) var(--space-4) var(--space-4);
-  border-top: var(--p-hairline) solid var(--color-line);
+  display: flow-root;
+  padding: 0 var(--space-4) var(--space-4);
 }
 .sm-rule-saved-wrap {
   position: relative;
