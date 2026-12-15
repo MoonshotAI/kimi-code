@@ -85,10 +85,10 @@ defineExpose({ close });
         <p class="sip-body">{{ body }}</p>
         <WorktreeOutput v-if="hasOutput" class="sip-output" :text="output" />
         <div class="sip-actions">
-          <Button class="sip-retry" variant="secondary" size="sm" :loading="busy" :disabled="busy" @click="emit('retry')">
+          <Button class="sip-retry" variant="secondary" :loading="busy" :disabled="busy" @click="emit('retry')">
             {{ t('worktreeSession.retry') }}
           </Button>
-          <Button v-if="hasOutput" class="sip-copy" variant="ghost" size="sm" @click="copyOutput">
+          <Button v-if="hasOutput" class="sip-copy" variant="secondary" @click="copyOutput">
             {{ copyLabel }}
           </Button>
         </div>

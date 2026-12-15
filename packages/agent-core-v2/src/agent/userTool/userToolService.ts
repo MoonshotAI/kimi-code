@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { abortable } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type {
@@ -55,9 +53,8 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
     super();
     this.agentState.contributeState(userToolKey);
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('user-tool', async (_ctx, next) => {
+      this.dispatcher.afterRestore('user-tool', () => {
         this.restoreRegisteredTools();
-        await next();
       }),
     );
   }
@@ -169,11 +166,3 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentUserToolService,
-  AgentUserToolService,
-  ScopeActivation.OnScopeCreated,
-  'userTool',
-);

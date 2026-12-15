@@ -3,8 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   compileToolArgsValidator,
+  formatToolArgumentsExcerpt,
+  formatToolArgumentsIssue,
+  invalidToolArgsMessage,
   type JsonType,
   parseToolCallArguments,
+  TOOL_ARGUMENTS_EXCERPT_MAX_CHARS,
   validateToolArgs,
 } from '#/tool/args';
 import { setLog } from '#/utils/log';
@@ -37,6 +41,24 @@ describe('parseToolCallArguments', () => {
     expect(parsed.parseFailed).toBe(true);
     expect(parsed.data).toEqual({});
     expect(parsed.error).toBeTypeOf('string');
+  });
+});
+
+describe('tool args error formatting', () => {
+  it('keeps excerpts within the limit unchanged and truncates longer excerpts with the omitted count', () => {
+    const exact = 'a'.repeat(TOOL_ARGUMENTS_EXCERPT_MAX_CHARS);
+    expect(formatToolArgumentsExcerpt(exact)).toBe(exact);
+
+    const long = 'a'.repeat(TOOL_ARGUMENTS_EXCERPT_MAX_CHARS) + 'bcdef';
+    expect(formatToolArgumentsExcerpt(long)).toBe(`${exact}\n[truncated 5 characters]`);
+  });
+
+  it('formats issues with received arguments and a retry instruction', () => {
+    const issue = formatToolArgumentsIssue('Tool arguments must be a JSON object.', '42');
+    expect(issue).toBe('Tool arguments must be a JSON object.\n\nReceived arguments:\n42');
+    expect(invalidToolArgsMessage('Read', issue)).toBe(
+      'Invalid args for tool "Read": Tool arguments must be a JSON object.\n\nReceived arguments:\n42\n\nUpdate the arguments and call the tool again.',
+    );
   });
 });
 

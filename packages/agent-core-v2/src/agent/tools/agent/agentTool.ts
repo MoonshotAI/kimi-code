@@ -20,7 +20,7 @@ import {
   resolveActiveToolNames,
 } from '#/agent/toolPolicy/evaluate';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -36,8 +36,7 @@ import {
 } from '#/tool/toolContract';
 import {
   AgentToolContribution,
-  registerAgentToolService,
-} from '#/agent/toolRegistry/toolContribution';
+  } from '#/agent/toolRegistry/toolContribution';
 import { isToolAvailable } from '#/agent/toolActivation/toolAvailability';
 import { IAgentToolRegistryService, type ToolReference } from '#/agent/toolRegistry/toolRegistry';
 import { type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
@@ -108,7 +107,7 @@ export type SubagentHandle = {
 import AGENT_BACKGROUND_DISABLED_DESCRIPTION from './agent-background-disabled.md?raw';
 import AGENT_BACKGROUND_DESCRIPTION from './agent-background-enabled.md?raw';
 import AGENT_DESCRIPTION_BASE from './agent.md?raw';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const SUBAGENT_TOOL_PARAMETERS = toInputJsonSchema(SubagentToolInputSchema);
 const READ_MEDIA_FILE_TOOL_NAME = 'ReadMediaFile';
@@ -761,11 +760,6 @@ function truncateReason(reason: string): string {
   return `${sliceOnCodePointBoundary(reason, REASON_MAX_CHARS)}… [truncated]`;
 }
 
-registerAgentToolService(ISubagentTool, SubagentTool, {
-  name: 'Agent',
-  domain: 'subagent',
-  requiredEnvironmentCapabilities: ['process'],
-});
 
 function buildProfileDescriptions(
   profiles: readonly AgentProfile[],

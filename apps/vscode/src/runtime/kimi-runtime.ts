@@ -1,7 +1,7 @@
 import {
   activeBusinessWorkspaceName,
   type ManagedAccountProfile,
-} from "@moonshot-ai/kimi-code-oauth";
+} from "@moonshot-ai/kimi-code-account";
 import {
   createKimiHarness,
   type ClientKind,
@@ -10,7 +10,7 @@ import {
   type SessionSummary,
   type ThinkingEffort,
 } from "@moonshot-ai/kimi-code-sdk";
-import { setTelemetryContext, track, withTelemetryContext } from "@moonshot-ai/kimi-telemetry";
+import { flushTelemetry, setTelemetryContext, track, withTelemetryContext } from "@moonshot-ai/kimi-telemetry";
 
 import { Events } from "../../shared/bridge";
 import { formatBusinessMembershipRevokedMessage } from "../../shared/errors";
@@ -101,6 +101,7 @@ export class KimiRuntime {
           track,
           withContext: withTelemetryContext,
           setContext: setTelemetryContext,
+          flush: () => flushTelemetry(),
         },
       });
     this.disposeModelCatalogRefresh = startModelCatalogRefresh({
@@ -477,7 +478,7 @@ export class KimiRuntime {
       this.activeBusinessWorkspaceName = undefined;
       this.knownBusinessWorkspaceNames.clear();
       this.lastRevokedWorkspaceName = workspaceName;
-      await this.harness.auth?.logout?.();
+      await this.harness.auth?.logout?.(undefined, { reason: "revoked" });
     } catch (error) {
       this.log("Failed to clear credentials after business membership revocation", error);
     }

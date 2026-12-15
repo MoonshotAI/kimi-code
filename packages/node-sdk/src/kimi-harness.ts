@@ -1,10 +1,10 @@
 import { ErrorCodes, KimiError } from '#/errors';
 import type { BetaMasterSwitchState, ExperimentalFeatureState } from '#/flag';
-import type { ImageLimits } from '#/image';
+import type { ImageLimitsReader } from '#/image';
 import { withTelemetryContext } from '#/telemetry';
 
 import { capabilityRpc, Session } from '#/session';
-import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { KimiAuthFacade } from '#/auth';
 import type { ConfigSectionChange, SDKRpcClientBase } from '#/rpc';
 import type {
@@ -92,7 +92,7 @@ export interface KimiHarnessEnvironmentOptions {
   readonly sessionStartedDynamicProperties?: (session: {
     sessionId: string;
   }) => TelemetryProperties | Promise<TelemetryProperties>;
-  readonly imageLimits?: ImageLimits | undefined;
+  readonly imageLimits?: ImageLimitsReader | undefined;
 }
 
 /** @deprecated Use {@link KimiHarnessEnvironmentOptions}. */
@@ -116,10 +116,11 @@ export class KimiHarness {
     | undefined;
 
   /**
-   * Ingestion-side [image] limits owned by this harness's core; undefined for
-   * daemon-client hosts, where the env var / built-in defaults apply.
+   * The engine's live [image] limits, for compression done on the client side
+   * (such as pasted images); undefined when the harness was built without them,
+   * in which case callers fall back to the built-in defaults.
    */
-  readonly imageLimits: ImageLimits | undefined;
+  readonly imageLimits: ImageLimitsReader | undefined;
 
   constructor(
     private readonly rpc: SDKRpcClientBase,
@@ -177,7 +178,7 @@ export class KimiHarness {
     if (planMode === true) {
       await session.setPlanMode(true);
     }
-    await this.trackSessionStarted(summary.id, false, sessionStartedProperties);
+    await this.trackSessionStarted(summary.id, false, { ...sessionStartedProperties, source: 'startup' });
     this.trackSessionEvent(session.id, 'session_new');
     return session;
   }
@@ -230,7 +231,7 @@ export class KimiHarness {
     sessionStartedProperties?: ResumeSessionInput['sessionStartedProperties'],
   ): Promise<Session> {
     const session = this.bindSessionInstance(summary);
-    await this.trackSessionStarted(summary.id, true, sessionStartedProperties);
+    await this.trackSessionStarted(summary.id, true, { ...sessionStartedProperties, source: 'resume' });
     return session;
   }
 
@@ -284,7 +285,8 @@ export class KimiHarness {
       metadata: input.metadata,
       turnIndex: input.turnIndex,
     });
-    const session = await this.registerActiveSession(summary);
+    const session = this.bindSessionInstance(summary);
+    await this.trackSessionStarted(summary.id, false, { source: 'fork' });
     this.trackSessionEvent(session.id, 'session_fork');
     return session;
   }

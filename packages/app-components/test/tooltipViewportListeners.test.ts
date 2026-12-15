@@ -46,7 +46,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });

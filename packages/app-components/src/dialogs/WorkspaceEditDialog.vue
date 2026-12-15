@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppHost } from '@moonshot-ai/app-core/api';
 import { basename, hostDisplayName, hostDisplayState, isHostBlocked, nativePath, workspaceRootKey } from '@moonshot-ai/app-core/lib';
-import { Badge, Banner, Button, Dialog, Field, Icon, IconButton, Input, Select, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Badge, Banner, Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Select, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 
 const LOCAL_SOURCE = '';
@@ -250,13 +250,12 @@ function submit(): void {
   });
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 function onNameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   submit();
 }
 function onNameKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && isComposingKeyEvent(e)) e.stopPropagation();
+  if (e.key === 'Escape' && isImeKeyEvent(e)) e.stopPropagation();
 }
 </script>
 
@@ -294,8 +293,6 @@ function onNameKeydown(e: KeyboardEvent): void {
           @update:model-value="nameTouched = true"
           @keydown.enter.stop="onNameEnter"
           @keydown="onNameKeydown"
-          @compositionstart="handleCompositionStart"
-          @compositionend="handleCompositionEnd"
         />
       </Field>
 
@@ -308,7 +305,7 @@ function onNameKeydown(e: KeyboardEvent): void {
               :text="t('workspace.dialog.importProjectConfigTooltip')"
             >
               <Button
-                variant="ghost"
+                variant="outline"
                 size="xs"
                 :disabled="busy || picking || importing || selectedHostBlocked"
                 :loading="importing"
@@ -319,7 +316,7 @@ function onNameKeydown(e: KeyboardEvent): void {
             </Tooltip>
             <Button
               class="we-add-directory"
-              variant="ghost"
+              variant="outline"
               size="xs"
               :disabled="busy || picking || importing || selectedHostBlocked"
               :loading="picking"
@@ -375,7 +372,7 @@ function onNameKeydown(e: KeyboardEvent): void {
             <span v-else-if="primaryImmutable" aria-hidden="true" />
             <Button
               v-else
-              variant="ghost"
+              variant="secondary"
               size="xs"
               class="we-dir-primary"
               :disabled="busy || picking || importing"
@@ -410,7 +407,7 @@ function onNameKeydown(e: KeyboardEvent): void {
     </div>
 
     <template #foot>
-      <Button variant="ghost" :disabled="busy" @click="emit('cancel')">{{ t('workspace.cancel') }}</Button>
+      <Button variant="secondary" :disabled="busy" @click="emit('cancel')">{{ t('workspace.cancel') }}</Button>
       <Tooltip :text="submitHint" placement="top">
         <Button variant="primary" :disabled="!canSubmit" :loading="busy" @click="submit">
           {{ mode === 'create' ? t('workspace.dialog.create') : t('workspace.dialog.save') }}

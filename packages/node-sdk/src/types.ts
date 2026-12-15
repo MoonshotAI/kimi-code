@@ -2,10 +2,10 @@ import type { HostUiCapability, ContentPart, ClientKind } from '@moonshot-ai/age
 import type {
   ExportSessionManifest,
   ShellEnvironment,
-} from '@moonshot-ai/agent-core-v2/app/sessionExport/sessionExport';
+} from '@moonshot-ai/agent-core-v2/features/sessionExport/sessionExport';
 import type { EnvironmentStatus as SessionEnvironmentStatus } from '@moonshot-ai/agent-core-v2/environment/environment';
 import type { RemoteEnvironmentEntry } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
-import type { KimiHostIdentity, OAuthRefreshOutcome } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity, OAuthRefreshOutcome } from '@moonshot-ai/kimi-code-account';
 
 import type { ResumeSessionResult } from '#/replay';
 import type { PermissionMode } from '#/permission';
@@ -145,7 +145,7 @@ export type { ToolInfo } from '#/tool';
 export type {
   ExportSessionManifest,
   ShellEnvironment,
-} from '@moonshot-ai/agent-core-v2/app/sessionExport/sessionExport';
+} from '@moonshot-ai/agent-core-v2/features/sessionExport/sessionExport';
 
 export interface CronTaskSnapshot {
   readonly id: string;

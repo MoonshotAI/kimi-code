@@ -1,5 +1,4 @@
 import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
@@ -23,7 +22,6 @@ import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/busines
 import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
 import { IAppStateService } from '#/app/state/appState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { LifecycleScope } from '#/app/scopes';
 import { IProjectService, type Project } from '#/app/project/project';
 import { IProjectPersistence } from '#/app/project/projectPersistence';
 
@@ -41,7 +39,7 @@ import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 
 import { ProjectInstance } from './projectInstance';
 import { IProjectInstanceManager, type ProjectInstanceLease, type ProjectInstanceRef } from './projectInstanceManager';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export class ProjectInstanceManager implements IProjectInstanceManager {
   declare readonly _serviceBrand: undefined;
@@ -329,5 +327,3 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     }
   }
 }
-
-registerScopedService(LifecycleScope.App, IProjectInstanceManager, ProjectInstanceManager, ScopeActivation.OnScopeCreated, 'workspaceInstanceManager');

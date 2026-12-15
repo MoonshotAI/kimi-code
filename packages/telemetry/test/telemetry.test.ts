@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  flushTelemetrySync,
+  flushTelemetry,
   initializeTelemetry,
   setTelemetryEnabled,
   setTelemetryModel,
@@ -354,6 +354,23 @@ describe('TelemetryClient', () => {
     await client.flush();
 
     expect(transport.sent.flat().map((event) => event.event)).toEqual(['after']);
+  });
+
+  it('flushTelemetry flushes the default client without stopping periodic flush and swallows errors', async () => {
+    const client = getDefaultTelemetryClient();
+    const transport = new RecordingTransport();
+    const sink = makeSink(transport);
+    const stopSpy = vi.spyOn(sink, 'stopPeriodicFlush');
+    client.attachSink(sink);
+
+    track('before_logout');
+    await flushTelemetry({ timeoutMs: 100 });
+
+    expect(transport.sent.flat().map((event) => event.event)).toEqual(['before_logout']);
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    vi.spyOn(client, 'flush').mockRejectedValueOnce(new Error('network down'));
+    await expect(flushTelemetry({ timeoutMs: 100 })).resolves.toBeUndefined();
   });
 });
 
@@ -1027,21 +1044,15 @@ describe('telemetry bootstrap', () => {
   it('disables the singleton without attaching a sink when opted out', async () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
     vi.stubGlobal('fetch', fetchImpl);
-    const saved = process.env['KIMI_DISABLE_TELEMETRY'];
-    try {
-      process.env['KIMI_DISABLE_TELEMETRY'] = 'true';
-      initializeTelemetry({
-        homeDir: await tempHome(),
-        deviceId: 'dev',
-        appName: 'kimi-code-cli',
-        version: '1.2.3',
-      });
-      track('dropped');
-      await shutdownTelemetry();
-    } finally {
-      if (saved === undefined) delete process.env['KIMI_DISABLE_TELEMETRY'];
-      else process.env['KIMI_DISABLE_TELEMETRY'] = saved;
-    }
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', 'true');
+    initializeTelemetry({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+    });
+    track('dropped');
+    await shutdownTelemetry();
 
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -1238,7 +1249,7 @@ describe('telemetry bootstrap', () => {
     });
     track('sync_flush');
 
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
@@ -1257,7 +1268,7 @@ describe('telemetry bootstrap', () => {
     });
 
     vi.advanceTimersByTime(1_500);
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');

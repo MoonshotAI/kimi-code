@@ -8,11 +8,6 @@ const NO_SWITCH_WHILE_BUSY = {
   acp: 'An ACP editor sends session/load only for an idle session; the negative case covers it.',
 };
 const LONG_ANSWER = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
-const RENDERS_ONLY_THE_LATER_PART = 'Desktop and Web render only the later part of a long conversation, so the first prompt is not on the page; the negative case covers it.';
-const SHOWS_THE_FIRST_PROMPT = {
-  tui: 'The terminal UI scrolls up to the first prompt; the positive case covers it.',
-  acp: 'session/load replays the whole session, so the first prompt always arrives; the positive case covers it.',
-};
 
 selfTest('openSession', {
   positive: {
@@ -37,19 +32,21 @@ selfTest('openSession', {
         expect(back?.texts('user').some((text) => text.includes('Ask the later question.'))).toBe(false);
       },
     },
-    'goes back to a session whose first prompt a long answer pushed out of sight': selfTestCase({ except: { desktop: RENDERS_ONLY_THE_LATER_PART, web: RENDERS_ONLY_THE_LATER_PART } }, async ({ product, model }) => {
-      model.script(say('The earlier answer.'), say(LONG_ANSWER), say('The later answer.'));
-      await product.send('Ask the earlier question.');
-      await product.waitIdle();
-      await product.send('Ask for a long answer.');
-      await product.waitIdle();
-      await product.newSession();
-      await product.send('Ask the later question.');
-      await product.waitIdle();
-      await product.openSession('Ask the earlier question.');
-      await product.expectReply('Paragraph number 80.');
-      await product.expectTranscript('The earlier answer.');
-    }),
+    'goes back to a session whose first prompt a long answer pushed out of sight': {
+      run: async ({ product, model }) => {
+        model.script(say('The earlier answer.'), say(LONG_ANSWER), say('The later answer.'));
+        await product.send('Ask the earlier question.');
+        await product.waitIdle();
+        await product.send('Ask for a long answer.');
+        await product.waitIdle();
+        await product.newSession();
+        await product.send('Ask the later question.');
+        await product.waitIdle();
+        await product.openSession('Ask the earlier question.');
+        await product.expectReply('Paragraph number 80.');
+        await product.expectTranscript('The earlier answer.');
+      },
+    },
     'goes back to the later session as well': {
       run: async ({ product, model }) => {
         model.script(say('The first answer.'), say('The second answer.'), say('More in the first session.'), say('More in the second session.'));
@@ -99,18 +96,6 @@ selfTest('openSession', {
       model.hold('busy').release();
       await product.waitIdle();
       await product.expectReply('Finished in the later session.');
-    }),
-    'fails for a session so long that the page shows only its later part': selfTestCase({ except: SHOWS_THE_FIRST_PROMPT }, async ({ product, model }) => {
-      model.script(say('The earlier answer.'), say(LONG_ANSWER), say('The later answer.'));
-      await product.send('Ask the earlier question.');
-      await product.waitIdle();
-      await product.send('Ask for a long answer.');
-      await product.waitIdle();
-      await product.newSession();
-      await product.send('Ask the later question.');
-      await product.waitIdle();
-      await expect(product.openSession('Ask the earlier question.')).rejects.toThrow('shows only its later part');
-      await product.expectReply('Paragraph number 80.');
     }),
     'fails for a title that no session has': {
       run: async ({ product, model }) => {

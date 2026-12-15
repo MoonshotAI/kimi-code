@@ -27,15 +27,15 @@ scenario(
     await product.expectReply('Still the same conversation.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(4);
+    expect(requests, '前提：权限模式切换及重启前后共四次主通道请求').toHaveLength(4);
     const reminders = requests.map((request) => request.remindersSinceReply.join('\n'));
-    expect(reminders[0]).not.toContain('Auto permission mode');
-    expect(reminders[1]).toContain('Auto permission mode is active');
-    expect(reminders[2]).toContain('Auto permission mode is no longer active');
-    expect(requests.map((request) => request.view.system)).toEqual(requests.map(() => requests[0]?.view.system));
-    expect(requests.map((request) => request.tools)).toEqual(requests.map(() => requests[0]?.tools));
+    expect(reminders[0], '开启前，模型没有收到自动权限模式提醒').not.toContain('Auto permission mode');
+    expect(reminders[1], '开启后，提醒模型自动权限模式已生效').toContain('Auto permission mode is active');
+    expect(reminders[2], '关闭后，提醒模型自动权限模式已停用').toContain('Auto permission mode is no longer active');
+    expect(requests.map((request) => request.view.system), '权限模式切换及重启都不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
+    expect(requests.map((request) => request.tools), '权限模式切换及重启都不改工具列表').toEqual(requests.map(() => requests[0]?.tools));
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.map((entry) => entry.baseline)).toEqual([undefined, ...main.slice(0, -1).map((entry) => entry.request)]);
-    expect(main.every((entry) => entry.break === undefined)).toBe(true);
+    expect(main.map((entry) => entry.baseline), '权限模式切换及重启后，主通道逐次接续缓存前缀').toEqual([undefined, ...main.slice(0, -1).map((entry) => entry.request)]);
+    expect(main.every((entry) => entry.break === undefined), '权限模式切换及重启都没有打断提示词缓存').toBe(true);
   },
 );

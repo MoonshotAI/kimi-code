@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, AppWorkspace, GitStatusEntry, GitStatusBatchResult, PullRequestBatchResult } from '@moonshot-ai/app-core/api';
 import type { WorkspaceFolder } from '@moonshot-ai/app-core/client';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { useSessionInfo } from '../src/composables/useSessionInfo';
 import { sessionInfoStore } from '../src/stores/sessionInfo';
@@ -47,7 +48,7 @@ function prBatch(
 }
 
 function mockBatches(getGitStatusBatch: unknown, getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}))) {
-  initClientApi({ getGitStatusBatch, getPullRequestBatch } as never);
+  initClientApi(createFakeKimiWebApi({ getGitStatusBatch, getPullRequestBatch } as never));
 }
 
 beforeEach(() => {
@@ -404,7 +405,7 @@ describe('sessionInfoStore', () => {
     const getSessionContextSummary = vi.fn()
       .mockResolvedValueOnce(summary1)
       .mockReturnValueOnce(nextSummary.promise);
-    initClientApi({ getSessionContextSummary } as never);
+    initClientApi(createFakeKimiWebApi({ getSessionContextSummary } as never));
 
     await useSessionInfo().observeContext('s1');
     expect(getSessionContextSummary).toHaveBeenCalledExactlyOnceWith('s1', undefined, { background: true });
@@ -433,7 +434,7 @@ describe('sessionInfoStore', () => {
       .mockResolvedValueOnce(summary)
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(summary);
-    initClientApi({ getSessionContextSummary } as never);
+    initClientApi(createFakeKimiWebApi({ getSessionContextSummary } as never));
 
     await useSessionInfo().observeContext('s1');
     await useSessionInfo().refreshContext('s1');
@@ -459,7 +460,7 @@ describe('sessionInfoStore $resetSession', () => {
       groups: [{ role: 'user', count: 1, tokens: 1200 }],
     };
     const getSessionContextSummary = vi.fn().mockResolvedValue(summary);
-    initClientApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never);
+    initClientApi(createFakeKimiWebApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never));
 
     const { observe, unobserve, observeContext } = useSessionInfo();
     const inFlight = observe('s1', folders('/a'));
@@ -500,7 +501,7 @@ describe('sessionInfoStore $resetSession', () => {
     const getSessionContextSummary = vi.fn()
       .mockReturnValueOnce(firstContext.promise)
       .mockReturnValueOnce(secondContext.promise);
-    initClientApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never);
+    initClientApi(createFakeKimiWebApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never));
 
     const { observe, observeContext } = useSessionInfo();
     const oldFolders = observe('s1', folders('/a'));
@@ -545,7 +546,7 @@ describe('sessionInfoStore $resetSession', () => {
       .mockReturnValueOnce(firstContext.promise)
       .mockReturnValueOnce(secondContext.promise)
       .mockReturnValueOnce(thirdContext.promise);
-    initClientApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never);
+    initClientApi(createFakeKimiWebApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never));
 
     const { observe, observeContext, refresh } = useSessionInfo();
     const firstLoad = observe('s1', folders('/a'));

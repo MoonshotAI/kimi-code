@@ -17,6 +17,6 @@ scenario(
     await product.restart();
     await product.expectTranscript(prompt);
     await product.expectError(refusal);
-    expect(model.requests('main')).toHaveLength(1);
+    expect(model.requests('main'), '重启后保留失败状态，不自动重试模型请求').toHaveLength(1);
   },
 );

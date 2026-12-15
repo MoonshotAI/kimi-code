@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { appMock } = vi.hoisted(() => ({
   appMock: {
@@ -15,10 +15,6 @@ import { isCanaryVersion, isCanaryChannelEnabled, isCanaryDisplay, isDevCanaryOv
 beforeEach(() => {
   appMock.isPackaged = true;
   appMock.getVersion.mockReturnValue('0.0.20-canary.1');
-});
-
-afterEach(() => {
-  delete process.env['KIMI_DESKTOP_CANARY'];
 });
 
 describe('release-channel helpers', () => {
@@ -39,7 +35,7 @@ describe('release-channel helpers', () => {
   it('dev override simulates canary display identity without packaging', () => {
     expect(isDevCanaryOverride(false)).toBe(false);
     expect(isCanaryDisplay('0.0.17', false)).toBe(false);
-    process.env['KIMI_DESKTOP_CANARY'] = 'true';
+    vi.stubEnv('KIMI_DESKTOP_CANARY', 'true');
     expect(isDevCanaryOverride(false)).toBe(true);
     expect(isCanaryDisplay('0.0.17', false)).toBe(true);
     expect(isDevCanaryOverride(true)).toBe(false);

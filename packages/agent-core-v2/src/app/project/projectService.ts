@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
 import { basename, isAbsolute } from 'pathe';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import {
   encodeWorkDirKey,
@@ -487,9 +485,24 @@ export class ProjectService implements IProjectService {
     let changed = false;
     const now = Date.now();
     for (const [id, bucket] of await this.bucketRoots()) {
-      if (byId.has(id) || deletedIds.has(id)) continue;
-      byId.set(id, implicitEntry(id, bucket.root, now, bucket.clientKind, bucket.visibility));
-      changed = true;
+      if (deletedIds.has(id)) continue;
+      const existing = byId.get(id);
+      if (existing === undefined) {
+        byId.set(id, implicitEntry(id, bucket.root, now, bucket.clientKind, bucket.visibility));
+        changed = true;
+        continue;
+      }
+      if (existing.kind !== 'implicit' || existing.visibility === undefined) continue;
+      if (bucket.visibility === undefined) {
+        byId.set(id, { ...existing, visibility: undefined });
+        changed = true;
+        continue;
+      }
+      const merged = [...new Set([...existing.visibility, ...bucket.visibility])];
+      if (merged.length !== existing.visibility.length) {
+        byId.set(id, { ...existing, visibility: merged });
+        changed = true;
+      }
     }
     return changed;
   }
@@ -666,11 +679,3 @@ function implicitEntry(
     visibility,
   };
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IProjectService,
-  ProjectService,
-  ScopeActivation.OnScopeCreated,
-  'workspace',
-);

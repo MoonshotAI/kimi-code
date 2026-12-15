@@ -3,6 +3,7 @@ import { nextTick, ref } from 'vue';
 import { defineStore } from 'pinia';
 import {
   setContextInspectorEnabled,
+  setServerHostProfile,
   setSessionMentions,
   setSidebarTabs,
 } from '@moonshot-ai/app-core/composables';
@@ -141,6 +142,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
   }
 
   function syncClientExperimentalSignals(): void {
+    setServerHostProfile(experimentalBeta.value?.profile ?? null);
     const contextFeature = experimentalFeatures.value.find(
       (feature) => feature.id === 'context_inspector',
     );

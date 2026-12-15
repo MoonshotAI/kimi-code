@@ -251,16 +251,7 @@ const mergeTurnPatterns: readonly Pattern<NativeMessage>[] = [
   mergeConsecutiveUsers({
     isUser: (content) => content.role === 'user',
     isToolResultOnly: (content) => content.parts[0]?.functionResponse !== undefined,
-    merge: (last, next) => {
-      const lastStartsWithFunctionResponse = last.parts[0]?.functionResponse !== undefined;
-      const nextHasFunctionResponse = next.parts.some(
-        (part) => part.functionResponse !== undefined,
-      );
-      if (lastStartsWithFunctionResponse && !nextHasFunctionResponse) {
-        return { ...next, parts: [...next.parts, ...last.parts] };
-      }
-      return { ...last, parts: [...last.parts, ...next.parts] };
-    },
+    merge: (last, next) => ({ ...last, parts: [...last.parts, ...next.parts] }),
   }),
 ];
 

@@ -60,7 +60,7 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
         await expect(
           loop.submit({ input: [{ type: 'text', text: 'blocked by gate' }], promptId: 'blocked-prompt' }),
         ).resolves.toBeUndefined();
-        await expect(loop.promptHandle('blocked-prompt')!.completion).resolves.toMatchObject({ state: 'blocked' });
+        await expect(loop.waitPrompt('blocked-prompt', 'settled')).resolves.toMatchObject({ state: 'blocked' });
       } finally {
         gate.dispose();
       }
@@ -77,7 +77,7 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'steer target' }] });
       await model.hold('steer-hold').reached();
       const steered = loop.sendNow({ role: 'user', content: [{ type: 'text', text: 'steer follow-up' }] });
-      await expect(loop.promptHandle(steered.id)!.completion).resolves.toMatchObject({ state: 'completed' });
+      await expect(loop.waitPrompt(steered.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
       await loop.settled();
       expect(activity.state()).toMatchObject({ busy: false, mainTurnActive: false, lastTurnReason: 'completed' });
       await expect(mirrored()).resolves.toBe('completed');
@@ -87,7 +87,7 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
         content: [{ type: 'text', text: 'prompt-only note' }],
         attributes: { promptOnly: true },
       });
-      await expect(loop.promptHandle(notification.id)!.completion).resolves.toMatchObject({ state: 'completed' });
+      await expect(loop.waitPrompt(notification.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
       await loop.settled();
       expect(activity.state()).toMatchObject({ busy: false, mainTurnActive: false, lastTurnReason: 'completed' });
       await expect(mirrored()).resolves.toBe('completed');

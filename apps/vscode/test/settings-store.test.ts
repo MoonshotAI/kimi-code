@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MCP_SECRET_MASK } from "../shared/legacy-sdk";
 import type { AccountProfileResponse, AccountProfileSnapshot } from "../shared/types";
@@ -80,10 +80,6 @@ beforeEach(() => {
     pendingQuestion: null,
     planMode: false,
   });
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 describe("Webview model settings persistence", () => {

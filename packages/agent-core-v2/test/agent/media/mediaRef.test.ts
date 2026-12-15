@@ -11,33 +11,11 @@ import {
   isDaemonFileUrl,
   matchMediaPathTags,
   matchSingleMediaPathTag,
-  mediaKindForMime,
-  mediaKindForPath,
   mediaKindOfPart,
   parseDaemonFileUrl,
 } from '#/agent/media/mediaRef';
 
 describe('media kind classification', () => {
-  it('classifies paths by suffix, case-insensitively', () => {
-    expect(mediaKindForPath('/a/b/shot.PNG')).toBe('image');
-    expect(mediaKindForPath('clip.mp4')).toBe('video');
-    expect(mediaKindForPath('song.MP3')).toBe('audio');
-    expect(mediaKindForPath('/a/b/track.weba')).toBe('audio');
-    expect(mediaKindForPath('/a.b/clip')).toBeUndefined();
-    expect(mediaKindForPath('/a/shot.')).toBeUndefined();
-    expect(mediaKindForPath('notes.txt')).toBeUndefined();
-  });
-
-  it('classifies MIME types, ignoring case and parameters', () => {
-    expect(mediaKindForMime('image/png')).toBe('image');
-    expect(mediaKindForMime(' Image/JPEG ')).toBe('image');
-    expect(mediaKindForMime('video/mp4; codecs=avc1')).toBe('video');
-    expect(mediaKindForMime('audio/mpeg')).toBe('audio');
-    expect(mediaKindForMime(' Audio/OGG; codecs=opus ')).toBe('audio');
-    expect(mediaKindForMime('application/pdf')).toBeUndefined();
-    expect(mediaKindForMime('text/plain')).toBeUndefined();
-  });
-
   it('classifies content parts by their type', () => {
     const image: ContentPart = { type: 'image_url', imageUrl: { url: 'https://x/y.png' } };
     const video: ContentPart = { type: 'video_url', videoUrl: { url: 'https://x/y.mp4' } };

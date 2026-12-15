@@ -8,6 +8,7 @@ export default {
   workspaceSection: 'Workspace',
   personalWorkspace: 'Personal workspace',
   businessWorkspace: 'Business workspace',
+  unnamedWorkspace: 'Not set',
   moreWorkspaces: 'More workspaces',
   searchWorkspaces: 'Search workspaces',
   noMatchingWorkspaces: 'No matching workspaces',

@@ -19,7 +19,7 @@ import { SubagentGrid } from '@moonshot-ai/app-components';
 import { TodoCard } from '@moonshot-ai/app-components';
 import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
-import { Icon, IconButton, installImeCompositionLatch, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
@@ -78,7 +78,7 @@ watch(() => props.dockPanel, (panel) => {
 const planMode = client.planMode;
 const planArmed = client.planArmed;
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
   () =>
     panelApi?.isExpanded() === true &&
@@ -402,7 +402,6 @@ function onDockResize(): void {
 }
 
 onMounted(() => {
-  installImeCompositionLatch();
   document.fonts?.ready.then(resetPillCollapse);
   if (typeof ResizeObserver !== 'function' || !dockRef.value) return;
   dockResizeObserver = new ResizeObserver(onDockResize);
@@ -734,7 +733,13 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   z-index: var(--z-sticky);
 }
 .chat-dock.has-popup { z-index: var(--z-dropdown); }
-.chat-dock.align-center { margin-left: auto; margin-right: auto; }
+.chat-dock.align-center {
+  --dock-inline-left: calc(16px + var(--transcript-gutter, 0px));
+  --dock-inline-right: calc(16px + var(--transcript-gutter, 0px));
+  max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));
+  margin-left: auto;
+  margin-right: auto;
+}
 .chat-dock.align-left { margin-left: 0; margin-right: auto; }
 .chat-dock.align-mobile { max-width: none; }
 

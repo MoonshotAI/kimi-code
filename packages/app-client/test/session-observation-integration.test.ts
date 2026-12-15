@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { nextTick } from 'vue';
 import type { AppConfig, AppEvent, AppGoal, AppSession, AppSkill, KimiEventHandlers, KimiWebApi, PromptSubmission, PromptSubmitResult, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { CompactionItem, ConversationFrame, ConversationTurn, ToolCallItem } from '@moonshot-ai/app-core/conversation';
@@ -40,10 +41,13 @@ function deferred<T>() {
 
 const cleanups: (() => void)[] = [];
 
+beforeAll(async () => {
+  await import('../src/client/useKimiWebClient');
+});
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 async function setup() {
@@ -79,9 +83,9 @@ async function setup() {
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'remote-model' })),
     listProviders: vi.fn(async () => []),
   };
+  const hostDeviceApi = createFakeKimiWebApi(hostApi as never);
   const api = {
-    deviceApi: (hostId: string | undefined) => (hostId === 'dev' ? hostApi : api),
-    getMeta: vi.fn(async () => null),
+    deviceApi: (hostId: string | undefined) => (hostId === 'dev' ? hostDeviceApi : clientApi),
     connectEvents: vi.fn((next: KimiEventHandlers) => {
       handlers = next;
       return {
@@ -108,7 +112,8 @@ async function setup() {
     generateSessionTitle: vi.fn<KimiWebApi['generateSessionTitle']>().mockResolvedValue(null),
     getFileUrl: (id: string) => `file:${id}`,
   };
-  initClientApi(api as never);
+  const clientApi = createFakeKimiWebApi(api as never);
+  initClientApi(clientApi);
   setKimiClientDeps({ t: key => key });
   sessionsStore().setSessions(sessions);
   workspacesStore().workspaces = [{ id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 3 }];
@@ -146,7 +151,7 @@ async function setup() {
   };
   const compaction = (sid: string, phase: 'started' | 'completed' | 'cancelled', trigger: 'manual' | 'auto' = 'manual') => {
     if (phase === 'started') {
-      handlers.onAgentState?.(sid, 'main', agentState('idle', { compacting: true }));
+      handlers.onAgentState?.(sid, 'main', agentState('idle', { compacting: true, compactingStartedAt: Date.now() }));
       return;
     }
     if (phase === 'completed') {
@@ -343,7 +348,7 @@ it('lists the projects and sessions of a host again once it is reachable', async
   expect(workspacesStore().workspaces.map((workspace) => workspace.id)).toEqual(['ws1', 'remote-ws']);
   expect(h.sessionsStore().sessions.find((s) => s.id === 's-remote')?.hostId).toBe('dev');
   expect(
-    h.sessionViewsStore().workspaceGroups.find((g) => g.workspace.id === 'remote-ws')?.sessions.map((s) => s.id),
+    h.client.workspaceGroups.value.find((g) => g.workspace.id === 'remote-ws')?.sessions.map((s) => s.id),
   ).toEqual(['s-remote']);
   expect(h.hostApi.listModels).not.toHaveBeenCalled();
 
@@ -421,7 +426,7 @@ it('cascades cleanup when an SSH host is removed and restores sessions when re-a
 
   h.event('', { type: 'hostsChanged', hosts: [] });
   expect(h.sessionsStore().activeSessionId).toBeUndefined();
-  expect(workspacesStore().activeWorkspaceId).toBe('ws1');
+  expect(h.client.activeWorkspaceId.value).toBe('ws1');
   expect(workspacesStore().workspaces.map((w) => w.id)).toEqual(['ws1']);
   expect(workspacesStore().trustErrorByWorkspaceId['remote-ws']).toBeUndefined();
   expect(workspacesStore().trustLoadingByWorkspaceId['remote-ws']).toBe(false);
@@ -449,7 +454,7 @@ it('cascades cleanup when an SSH host is removed and restores sessions when re-a
   expect(workspacesStore().workspaces.map((w) => w.id)).toEqual(['ws1', 'remote-ws']);
   expect(h.sessionsStore().sessions.find((s) => s.id === 's-remote')?.hostId).toBe('new-dev');
   expect(
-    h.sessionViewsStore().workspaceGroups.find((g) => g.workspace.id === 'remote-ws')?.sessions.map((s) => s.id),
+    h.client.workspaceGroups.value.find((g) => g.workspace.id === 'remote-ws')?.sessions.map((s) => s.id),
   ).toEqual(['s-remote']);
 });
 
@@ -813,6 +818,53 @@ it('reports compaction as running immediately while compactSession is in flight 
   expect(h.client.wouldEnqueuePrompt()).toBe(false);
 });
 
+it('uses the server compaction start time across session switches and cold opens, and refreshes it for the next compaction', async () => {
+  const h = await setup();
+  const api = h.api as typeof h.api & { compactSession: ReturnType<typeof vi.fn> };
+  api.compactSession = vi.fn().mockResolvedValue({});
+  await h.client.selectSession('a');
+  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    expect(h.client.compact()).toBe('sent');
+    expect(h.client.compaction.value).toEqual({ status: 'running' });
+    await vi.advanceTimersByTimeAsync(100);
+    const startedAt = Date.now();
+    h.compaction('a', 'started');
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
+
+    await vi.advanceTimersByTimeAsync(6_000);
+    const coldStartedAt = Date.now();
+    h.compaction('c', 'started');
+    await h.client.selectSession('b');
+    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    expect(h.client.compaction.value).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(4_000);
+    await h.client.selectSession('c');
+    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: coldStartedAt });
+
+    await h.client.selectSession('a');
+    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
+
+    h.compaction('a', 'completed');
+    await vi.waitFor(() => expect(h.client.compaction.value).toBeNull());
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    const restartedAt = Date.now();
+    h.compaction('a', 'started');
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: restartedAt });
+    expect(restartedAt).toBeGreaterThan(startedAt + 15_000);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('skips a queued /compact when an auto compaction completed while it waited', async () => {
   const h = await setup();
   const api = h.api as typeof h.api & {
@@ -1096,7 +1148,7 @@ it('refreshes skills once when a local save responds before its workspace event'
   h.api.updateWorkspace.mockResolvedValue(updated);
 
   await expect(
-    workspacesStore().saveWorkspace({ id: 'ws1', additionalDirs: ['/rest-first'] }),
+    h.client.saveWorkspace({ id: 'ws1', additionalDirs: ['/rest-first'] }),
   ).resolves.toBe(true);
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
@@ -1125,7 +1177,7 @@ it('refreshes skills once when a workspace event precedes a local primary respon
   const updated = { ...current, root: '/primary', additionalDirs: ['/workspace'] };
   const response = deferred<Awaited<ReturnType<KimiWebApi['setWorkspacePrimary']>>>();
   h.api.setWorkspacePrimary.mockReturnValue(response.promise);
-  const saving = workspacesStore().setWorkspacePrimary({ id: 'ws1', path: '/primary' });
+  const saving = h.client.setWorkspacePrimary({ id: 'ws1', path: '/primary' });
   await vi.waitFor(() => expect(h.api.setWorkspacePrimary).toHaveBeenCalledOnce());
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
@@ -1139,6 +1191,64 @@ it('refreshes skills once when a workspace event precedes a local primary respon
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
   expect(h.api.listSkills).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the project recency floor following session activity once the client starts', async () => {
+  const h = await setup();
+  const { workspacesStore } = await import('../src/stores/workspaces');
+  const later = '2026-03-01T00:00:00.000Z';
+
+  h.sessionsStore().updateSession('b', (session) => ({ ...session, updatedAt: later }));
+  await nextTick();
+
+  expect(workspacesStore().workspaceRecencyFloor.ws1).toBe(Date.parse(later));
+});
+
+it('leaves the open chat when another client removes its project', async () => {
+  const h = await setup();
+  const { workspacesStore } = await import('../src/stores/workspaces');
+  workspacesStore().workspaces = [
+    ...workspacesStore().workspaces,
+    { id: 'ws2', root: '/other', name: 'other', sessionCount: 1 },
+  ];
+  await h.client.selectSession('a');
+  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+  h.filesStore().selectedDiffPath = 'a.ts';
+
+  h.event('', { type: 'workspaceDeleted', workspaceId: 'ws1', root: '/workspace' });
+
+  expect(h.sessionsStore().activeSessionId).toBeUndefined();
+  expect(h.client.sessionLoading.value).toBe(false);
+  expect(h.filesStore().selectedDiffPath).toBeNull();
+  expect(workspacesStore().storedActiveWorkspaceId).toBe('ws2');
+  expect(workspacesStore().workspaces.map((workspace) => workspace.id)).toEqual(['ws2']);
+});
+
+it('drops the projects of a removed host and moves off its draft', async () => {
+  const h = await setup();
+  const store = await addRemoteWorkspace();
+  const { hostsStore } = await import('../src/stores/hosts');
+  expect(h.client.openWorkspaceDraft('remote-ws')).toBe(true);
+  expect(store.storedActiveWorkspaceId).toBe('remote-ws');
+
+  hostsStore().applySnapshot([]);
+
+  expect(store.workspaces.map((workspace) => workspace.id)).toEqual(['ws1']);
+  expect(store.storedActiveWorkspaceId).toBe('ws1');
+});
+
+it('opens new chat drafts and existing projects through the client', async () => {
+  const h = await setup();
+  await h.client.selectSession('a');
+  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+
+  expect(h.client.openNewSessionDraft()).toBe(true);
+  expect(h.sessionsStore().activeSessionId).toBeUndefined();
+
+  expect(h.client.openMostRecentWorkspaceByRoot('/workspace')?.id).toBe('ws1');
+  await vi.waitFor(() => expect(h.sessionsStore().activeSessionId).toBe('a'));
+  expect(h.client.mainView.value).toBe('chat');
+  expect(h.client.openMostRecentWorkspaceByRoot('/missing')).toBeUndefined();
 });
 
 it('reloads stale workspace and session skills when revisiting a background workspace', async () => {

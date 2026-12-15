@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import {
+  clientKindSchema,
+  importableClientKindSchema,
+  isoDateTimeSchema,
+  visibilityClientKindSchema,
+} from './primitives';
+
+export { clientKindSchema, importableClientKindSchema, visibilityClientKindSchema };
 
 export const workspaceIdSchema = z
   .string()
@@ -19,6 +26,8 @@ export const workspaceSchema = z.object({
   created_at: isoDateTimeSchema,
   last_opened_at: isoDateTimeSchema,
   session_count: z.number().int().nonnegative(),
+  client_kind: clientKindSchema.optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
 });
 
 export type Workspace = z.infer<typeof workspaceSchema>;

@@ -2151,9 +2151,6 @@ describe('runtime TUI mode switching', () => {
     vi.stubEnv('TERM', 'xterm-256color');
     vi.stubEnv('TERMUX_VERSION', '');
     vi.stubEnv('TMUX', '');
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
 
     const { tui, vt } = mountKimiTui('regular', { height: 12 });
     const host = tui as unknown as SlashCommandHost;

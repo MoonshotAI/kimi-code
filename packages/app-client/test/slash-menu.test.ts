@@ -983,3 +983,75 @@ describe('useSlashMenu — skills refresh', () => {
     expect(slash.open.value).toBe(false);
   });
 });
+
+describe('useSlashMenu — skill order', () => {
+  const SERVER_ORDER: AppSkill[] = [
+    { name: 'agent-browser', description: 'Browse', path: '/home/.kimi-code/skills/agent-browser/SKILL.md', source: 'user' },
+    { name: 'check-docs', description: 'Docs', path: 'builtin://check-docs', source: 'builtin' },
+    { name: 'deploy', description: 'Deploy', path: '/plugins/ship/skills/deploy/SKILL.md', source: 'plugin' },
+    { name: 'gen-changesets', description: 'Changesets', path: '/work/main/.agents/skills/gen-changesets/SKILL.md', source: 'project', workspaceDir: '/work/main' },
+    { name: 'lint', description: 'Lint', path: '/work/alpha/.agents/skills/lint/SKILL.md', source: 'project', workspaceDir: '/work/alpha' },
+    { name: 'review', description: 'Review', path: '/work/zeta/.agents/skills/review/SKILL.md', source: 'project', workspaceDir: '/work/zeta' },
+    { name: 'review', description: 'Review', path: '/work/alpha/.agents/skills/review/SKILL.md', source: 'project', workspaceDir: '/work/alpha' },
+    { name: 'write-goal', description: 'Goal', path: 'builtin://write-goal', source: 'builtin' },
+    { name: 'brainstorm', description: 'Brainstorm', path: '/home/.kimi-code/skills/brainstorm/SKILL.md', source: 'user' },
+  ];
+
+  const EMPTY_QUERY_ORDER = [
+    '/work/main/.agents/skills/gen-changesets/SKILL.md',
+    '/work/alpha/.agents/skills/lint/SKILL.md',
+    '/work/alpha/.agents/skills/review/SKILL.md',
+    '/work/zeta/.agents/skills/review/SKILL.md',
+    '/home/.kimi-code/skills/agent-browser/SKILL.md',
+    '/home/.kimi-code/skills/brainstorm/SKILL.md',
+    '/plugins/ship/skills/deploy/SKILL.md',
+    'builtin://check-docs',
+    'builtin://write-goal',
+  ];
+
+  function setupOrdered(initialText: string) {
+    const editor: MockEditor = {
+      value: initialText,
+      selectionStart: initialText.length,
+      setSelectionRange(start: number) { this.selectionStart = start; },
+      focus: () => {},
+    };
+    const text = ref(initialText);
+    const editorRef = ref(editor as unknown as TextFieldLike) as Ref<TextFieldLike | null>;
+    const slash = useSlashMenu({
+      text,
+      editorRef,
+      skills: () => SERVER_ORDER,
+      currentDir: () => '/work/main/packages/app',
+      emitCommand: () => {},
+      historyPush: () => {},
+    });
+    return { slash };
+  }
+
+  it('lists inline skills by source group, main project folder first, then alphabetically', () => {
+    const { slash } = setupOrdered('help me /');
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value.every((item) => item.isSkill === true)).toBe(true);
+    expect(slash.items.value.map((item) => item.skillPath)).toEqual(EMPTY_QUERY_ORDER);
+  });
+
+  it('keeps commands first and orders the skill section the same way for a leading slash', () => {
+    const { slash } = setupOrdered('/');
+    slash.update();
+    const firstSkill = slash.items.value.findIndex((item) => item.isSkill === true);
+    expect(firstSkill).toBeGreaterThan(0);
+    expect(slash.items.value.slice(0, firstSkill).every((item) => item.isSkill !== true)).toBe(true);
+    expect(slash.items.value.slice(firstSkill).map((item) => item.skillPath)).toEqual(EMPTY_QUERY_ORDER);
+  });
+
+  it('keeps relevance order with the server default variant first once a query is typed', () => {
+    const { slash } = setupOrdered('/skill:review');
+    slash.update();
+    expect(slash.items.value.map((item) => item.skillPath)).toEqual([
+      '/work/zeta/.agents/skills/review/SKILL.md',
+      '/work/alpha/.agents/skills/review/SKILL.md',
+    ]);
+  });
+});

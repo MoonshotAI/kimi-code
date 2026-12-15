@@ -5,8 +5,6 @@ import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { resolvePath } from '#/_base/utils/paths';
@@ -21,7 +19,8 @@ import { PermissionRuleSchema } from '#/agent/permissionRules/permissionRuleSche
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import { HOOKS_SECTION, HooksConfigSchema, type HookDefConfig } from '#/features/externalHooks/configSection';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import { type HookDefConfig, HooksConfigSchema } from '#/features/externalHooks/hookConfig';
 import { watch } from '#/human/utils/watch';
 import {
   isMcpServerConfig,
@@ -77,7 +76,7 @@ export function resolveManagedRoot(platform: NodeJS.Platform): string {
   return '/etc/kimi/code';
 }
 
-class DefaultManagedPolicyOptions implements IManagedPolicyOptions {
+export class DefaultManagedPolicyOptions implements IManagedPolicyOptions {
   declare readonly _serviceBrand: undefined;
 }
 
@@ -507,19 +506,3 @@ export class ManagedPolicyService extends Disposable implements IManagedPolicySe
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IManagedPolicyOptions,
-  DefaultManagedPolicyOptions,
-  ScopeActivation.OnDemand,
-  'managedPolicy',
-);
-
-registerScopedService(
-  LifecycleScope.App,
-  IManagedPolicyService,
-  ManagedPolicyService,
-  ScopeActivation.OnDemand,
-  'managedPolicy',
-);

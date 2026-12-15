@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { InsertPathMentionKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 import { clientPinia, filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -40,6 +41,7 @@ function mount(component: Component, props?: Record<string, unknown>): HTMLEleme
 }
 
 beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
   insertPathMention = undefined;
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -65,7 +67,6 @@ afterEach(() => {
   closeFileContextMenu();
   insertPathMention = undefined;
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 describe('useFileTreePosition', () => {
@@ -276,7 +277,7 @@ describe('FileTreePositionMenu', () => {
 describe('FileTreeSidebar root', () => {
   it('loads the root again after its session tree is cleared', async () => {
     const listDirectory = vi.fn().mockResolvedValue({ items: [], truncated: false });
-    initClientApi({ listDirectory } as unknown as KimiWebApi);
+    initClientApi(createFakeKimiWebApi({ listDirectory } as unknown as KimiWebApi));
     mount(FileTreeSidebar, { sessionId: 's-cleared', cwd: '/repo', selectedPath: null });
     await vi.waitFor(() => expect(filesStore().fileTreeBySession['s-cleared']?.children['.']).toEqual([]));
     expect(listDirectory).toHaveBeenCalledTimes(1);
@@ -305,7 +306,7 @@ describe('FileTreeSidebar search', () => {
       ],
       truncated: false,
     });
-    initClientApi({ listDirectory, suggestFilesAtRoots } as unknown as KimiWebApi);
+    initClientApi(createFakeKimiWebApi({ listDirectory, suggestFilesAtRoots } as unknown as KimiWebApi));
     const onSelect = vi.fn();
     const root = mount(FileTreeSidebar, {
       sessionId: 's1',

@@ -1,5 +1,5 @@
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
-import { placeToolCall, type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
+import { placeToolCall, recordedToolCall, type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { CompactionResult } from '#/agent/fullCompaction/types';
 import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/permissionRules';
@@ -15,7 +15,10 @@ import type {
   GoalStatus,
 } from '#/features/goal/types';
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
-import { estimateTokens, estimateTokensForMessages } from '#/session/tokenCounting/tokens';
+import {
+  estimateMessagesTokens as estimateTokensForMessages,
+  estimateTextTokens as estimateTokens,
+} from '@moonshot-ai/core/llm/context-usage';
 import {
   isNewerWireVersion,
   migrateV1_4ToV1_5,
@@ -29,6 +32,7 @@ import {
   type WireRecord,
 } from '#/wire/record';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
+import { WireTurnClock } from '#/wire/turnClock';
 import { matchWireTurnInputRecords, wireRecordObject } from '#/wire/turnInput';
 
 import type { AgentReplayRecord, AgentReplayRecordPayload } from './types';
@@ -164,8 +168,7 @@ class WireReplayFoldState {
   private readonly pendingToolResultIds = new Set<string>();
   private deferred: DeferredReplayEntry[] = [];
   private goal: FoldGoalState | undefined;
-  private nextTurnId = 0;
-  private readonly cancelledTurnIds = new Set<number>();
+  private readonly turnClock = new WireTurnClock();
 
   apply(record: WireRecord): void {
     const time = record.time ?? Date.now();
@@ -199,13 +202,8 @@ class WireReplayFoldState {
         return;
       case 'turn.cancel': {
         const turnId = record['turnId'];
-        if (
-          record['target'] !== undefined &&
-          typeof turnId === 'number' &&
-          turnId >= this.nextTurnId
-        ) {
-          this.cancelledTurnIds.add(turnId);
-          while (this.cancelledTurnIds.delete(this.nextTurnId)) this.nextTurnId += 1;
+        if (record['target'] !== undefined && typeof turnId === 'number') {
+          this.turnClock.cancelQueued(turnId);
         }
         return;
       }
@@ -264,9 +262,7 @@ class WireReplayFoldState {
 
   private updateTurnId(record: WireRecord): void {
     const explicitTurnId = record['turnId'];
-    const turnId = typeof explicitTurnId === 'number' ? explicitTurnId : this.nextTurnId;
-    this.nextTurnId = Math.max(this.nextTurnId, turnId + 1);
-    while (this.cancelledTurnIds.delete(this.nextTurnId)) this.nextTurnId += 1;
+    this.turnClock.assignPrompt(typeof explicitTurnId === 'number' ? explicitTurnId : undefined);
   }
 
   private pushHistory(messages: readonly ContextMessage[], time: number): void {
@@ -364,15 +360,7 @@ class WireReplayFoldState {
             `Received tool_call for unknown step_uuid '${event.stepUuid}' (no open step_begin)`,
           );
         }
-        const call = {
-          type: 'function' as const,
-          id: event.toolCallId,
-          rawId: event.rawId,
-          name: event.name,
-          arguments:
-            event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
-          extras: event.extras,
-        };
+        const call = recordedToolCall(event);
         const placed = this.openCallIndexes.get(event.stepUuid);
         if (placed === undefined || event.callIndex === undefined) {
           this.openCallIndexes.set(event.stepUuid, undefined);

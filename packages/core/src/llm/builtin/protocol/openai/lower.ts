@@ -51,16 +51,20 @@ export interface Request {
 const OMITTED_AUDIO_PLACEHOLDER = '(audio omitted: not supported by this provider)';
 const OMITTED_VIDEO_PLACEHOLDER = '(video omitted: not supported by this provider)';
 
-function convertContentPart(part: ContentPart): NativePart | null {
+function convertContentPart(
+  part: ContentPart,
+  passthrough?: Record<string, unknown>,
+): NativePart | null {
   switch (part.type) {
     case 'text':
-      return { type: 'text', text: part.text };
+      return { ...passthrough, type: 'text', text: part.text };
     case 'think':
       return null;
     case 'image_url': {
       const url = mediaUrlOf(part);
       const id = mediaFileIdOf(part);
       return {
+        ...passthrough,
         type: 'image_url',
         image_url: id === undefined ? { url } : { url, id },
       };
@@ -69,6 +73,7 @@ function convertContentPart(part: ContentPart): NativePart | null {
       const url = mediaUrlOf(part);
       const id = mediaFileIdOf(part);
       return {
+        ...passthrough,
         type: 'audio_url',
         audio_url: id === undefined ? { url } : { url, id },
       };
@@ -77,6 +82,7 @@ function convertContentPart(part: ContentPart): NativePart | null {
       const url = mediaUrlOf(part);
       const id = mediaFileIdOf(part);
       return {
+        ...passthrough,
         type: 'video_url',
         video_url: id === undefined ? { url } : { url, id },
       };
@@ -107,10 +113,11 @@ export interface OpenAILowerContext {
   readonly reasoningKey: string;
   readonly preserveThinking: boolean;
   readonly toolMessageConversion: ToolMessageConversion | undefined;
+  readonly passthroughKey?: string;
 }
 
 export function lowerMessage(message: Message, lower: OpenAILowerContext): NativeMessage[] {
-  const { reasoningKey, preserveThinking } = lower;
+  const { reasoningKey, preserveThinking, passthroughKey } = lower;
   let reasoningContent = '';
   let hasReasoningPart = false;
   const nonThinkParts: ContentPart[] = [];
@@ -124,6 +131,12 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
       nonThinkParts.push(part);
     }
   }
+  const partPassthrough = (part: ContentPart): Record<string, unknown> | undefined =>
+    message.role === 'assistant' &&
+    passthroughKey !== undefined &&
+    (part.type === 'text' || part.type === 'think')
+      ? part.passthrough?.[passthroughKey]
+      : undefined;
   let content: string | NativePart[] | undefined;
   if (message.role === 'tool' && lower.toolMessageConversion !== 'keep_parts') {
     content = message.content.some((part) => part.type !== 'text' && part.type !== 'think')
@@ -131,11 +144,15 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
       : extractText(message);
   } else {
     const firstPart = nonThinkParts[0];
-    if (nonThinkParts.length === 1 && firstPart?.type === 'text') {
+    if (
+      nonThinkParts.length === 1 &&
+      firstPart?.type === 'text' &&
+      Object.keys(partPassthrough(firstPart) ?? {}).length === 0
+    ) {
       content = firstPart.text;
     } else if (nonThinkParts.length > 0) {
       content = nonThinkParts
-        .map((part) => convertContentPart(part))
+        .map((part) => convertContentPart(part, partPassthrough(part)))
         .filter((part): part is NativePart => part !== null);
     }
   }
@@ -152,6 +169,7 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
       tool_calls:
         message.toolCalls.length > 0
           ? message.toolCalls.map((toolCall) => ({
+              ...(passthroughKey === undefined ? undefined : toolCall.passthrough?.[passthroughKey]),
               id: toolCall.id,
               type: 'function' as const,
               function: { name: toolCall.name, arguments: toolCall.arguments ?? '' },
@@ -326,6 +344,7 @@ export const openAIPipeline: PipelineSpec<
   Request
 > = {
   media: openAIChatMedia,
+  replaysPassthrough: true,
   toolCallId: { normalize: (id) => sanitizeToolCallId(id, 64), maxLength: 64 },
   patterns: (module) => openAIMediaConversionPatterns(module.options?.toolMessageConversion),
   thinkingHistory: (module) =>
@@ -350,6 +369,7 @@ export const openAIPipeline: PipelineSpec<
       ),
       preserveThinking: false,
       toolMessageConversion: module.options?.toolMessageConversion,
+      passthroughKey: module.passthroughKey,
     });
     const [native] = converted;
     if (

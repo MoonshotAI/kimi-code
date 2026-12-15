@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
@@ -26,29 +27,19 @@ const tempDirs: string[] = [];
 const CONFIG_ENV_PATTERN =
   /^(KIMI_MODEL_|KIMI_LOOP_|KIMI_MCP_|KIMI_WEB_|KIMI_IMAGE_|KIMI_CODE_BACKGROUND_|KIMI_CODE_MODEL_CATALOG_)/;
 
-function scrubConfigEnv(): () => void {
-  const saved: Record<string, string> = {};
+function scrubConfigEnv(): void {
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && CONFIG_ENV_PATTERN.test(key)) {
-      saved[key] = value;
-      delete process.env[key];
-    }
+    if (value !== undefined && CONFIG_ENV_PATTERN.test(key)) vi.stubEnv(key, undefined);
   }
-  return () => {
-    for (const [key, value] of Object.entries(saved)) {
-      process.env[key] = value;
-    }
-  };
 }
 
 afterEach(async () => {
   await removeTempDirs(tempDirs);
-  vi.unstubAllEnvs();
 });
 
 describe('Session skills', () => {
   it('submits multiple skills with a prompt as one grouped turn', async () => {
-    const restoreEnv = scrubConfigEnv();
+    scrubConfigEnv();
     const homeDir = await makeTempDir(tempDirs, 'kimi-sdk-skills-home-');
     const workDir = await makeTempDir(tempDirs, 'kimi-sdk-skills-work-');
     await writeSkill(workDir, 'review', [
@@ -92,7 +83,6 @@ describe('Session skills', () => {
       expect(events.filter((event) => event.type === 'turn.started')).toHaveLength(1);
     } finally {
       await harness.close();
-      restoreEnv();
     }
   });
 
@@ -126,7 +116,7 @@ describe('Session skills', () => {
       const session = await harness.createSession({ id: 'ses_sdk_skill_variants', workDir });
       const variants = (await session.listSkills()).filter((skill) => skill.name === 'review');
       expect(variants).toHaveLength(2);
-      const secondary = variants.find((skill) => skill.path.includes(additionalDir))!;
+      const secondary = variants.find((skill) => skill.path.includes(slashPathOf(additionalDir)))!;
       expect(secondary.workspaceDir).toContain('kimi-sdk-skills-additional-');
       const activated = waitForSDKEvent(session, (event) => event.type === 'skill.activated');
 

@@ -16,7 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
 const isDark = useIsDark();
-const feedback = inject(DesktopFeedbackKey);
+const feedback = inject(DesktopFeedbackKey, undefined);
 const menu = ref<InstanceType<typeof Menu>>();
 const editor = ref<InstanceType<typeof Textarea>>();
 const scrolls = ref(false);
@@ -217,7 +217,6 @@ async function submit(): Promise<void> {
         <FeedbackGuideLink :urls="form?.learn_more_url" icon-only />
       </div>
       <Button
-        size="sm"
         :loading="updating"
         :disabled="!canSubmit"
         :aria-label="t(retry ? 'feedback.resubmitDetails' : 'feedback.submitDetails')"
@@ -348,7 +347,7 @@ async function submit(): Promise<void> {
   line-height: 1.5;
   user-select: none;
 }
-.feedback-count.is-over { color: #ff3849; }
+.feedback-count.is-over { color: var(--color-danger); }
 .feedback-popover-footer { justify-content: space-between; gap: var(--space-2); }
 .feedback-consent { min-width: 0; gap: 6px; }
 .feedback-consent .ui-check { min-width: 0; gap: 6px; }

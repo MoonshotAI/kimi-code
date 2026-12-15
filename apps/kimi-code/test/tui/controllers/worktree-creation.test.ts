@@ -8,9 +8,9 @@ import {
   KimiError,
   type CreatedWorktree,
   type WorktreeCreateEvent,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   WorktreeCreationController,
@@ -107,10 +107,7 @@ function makeHost() {
 describe('WorktreeCreationController', () => {
   beforeEach(() => {
     vi.stubEnv('HOME', '/home/me');
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
+    vi.stubEnv('USERPROFILE', '/home/me');
   });
 
   it('creates and enters the worktree', async () => {
@@ -143,7 +140,7 @@ describe('WorktreeCreationController', () => {
         '',
         '✓ Entered worktree fix-login',
         '  Uncommitted changes in /repo stay there.',
-        "  packages/foo doesn't exist at this commit, so the session starts at the worktree root.",
+        `  ${join('packages', 'foo')} doesn't exist at this commit, so the session starts at the worktree root.`,
       ].join('\n'),
     );
     expect(controller.busy).toBe(false);

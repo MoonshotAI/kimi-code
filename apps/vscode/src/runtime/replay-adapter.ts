@@ -41,13 +41,6 @@ export function replaySessionToWebviewEvents(
   return replayAgentToWebviewEvents(main, sessionId, buildSubagentReplayIndex(state));
 }
 
-export function replayToWebviewEvents(
-  agent: ResumedAgentState,
-  sessionId: string,
-): UIStreamEvent[] {
-  return replayAgentToWebviewEvents(agent, sessionId);
-}
-
 function replayAgentToWebviewEvents(
   agent: ResumedAgentState,
   sessionId: string,
@@ -655,8 +648,4 @@ function isVisiblePrompt(record: AgentReplayRecord): boolean {
     record.message.role === "user" &&
     isVisibleUserMessage(record.message.origin)
   );
-}
-
-export function replayRecordTurnCount(records: readonly AgentReplayRecord[]): number {
-  return records.filter(isVisiblePrompt).length;
 }

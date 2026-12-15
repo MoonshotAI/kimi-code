@@ -3,25 +3,24 @@ import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { PROVIDER_PRESETS, safeGetJson, safeSetJson, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import {
+  followUiPreferences,
+  loadRecentModels,
+  PROVIDER_PRESETS,
+  saveRecentModels,
+  UI_PREFERENCE_KEYS,
+} from '@moonshot-ai/app-core/lib';
 import { resolveChatModel } from '../lib/chatGate';
 import { clientPinia } from './pinia';
 
-const RECENT_MODELS_STORAGE_KEY = STORAGE_KEYS.recentModels;
 const RECENT_MODELS_HISTORY_LIMIT = 20;
-
-function loadRecentModelsFromStorage(): string[] {
-  const parsed = safeGetJson<unknown>(RECENT_MODELS_STORAGE_KEY);
-  return Array.isArray(parsed) && parsed.every((item) => typeof item === 'string') ? parsed : [];
-}
-
-function saveRecentModelsToStorage(value: string[]): void {
-  safeSetJson(RECENT_MODELS_STORAGE_KEY, value);
-}
 
 export const useModelsStore = defineStore('kimi.models', () => {
   const models = ref<AppModel[]>([]);
-  const recentModelIds = ref<string[]>(loadRecentModelsFromStorage());
+  const recentModelIds = ref<string[]>(loadRecentModels());
+  followUiPreferences([UI_PREFERENCE_KEYS.modelsRecentIds], () => {
+    recentModelIds.value = loadRecentModels();
+  });
   const providers = ref<AppProvider[]>([]);
 
   const skillsBySession = ref<Record<string, AppSkill[]>>({});
@@ -191,7 +190,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
       ...prioritized,
       ...recentModelIds.value.filter((id) => !prioritizedSet.has(id)),
     ].slice(0, RECENT_MODELS_HISTORY_LIMIT);
-    saveRecentModelsToStorage(recentModelIds.value);
+    saveRecentModels(recentModelIds.value);
   }
 
   function loadSkillsForSession(sessionId: string, options?: ReadRequestOptions): Promise<boolean> {

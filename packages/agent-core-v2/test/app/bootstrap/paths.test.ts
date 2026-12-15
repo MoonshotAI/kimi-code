@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ensureKimiHome, resolveConfigPath, resolveKimiHome } from '#/app/bootstrap/bootstrap';
 
@@ -13,14 +13,8 @@ describe('bootstrap path helpers', () => {
     });
 
     it('falls back to KIMI_CODE_HOME env', () => {
-      const prev = process.env['KIMI_CODE_HOME'];
-      process.env['KIMI_CODE_HOME'] = '/env/kimi';
-      try {
-        expect(resolveKimiHome()).toBe('/env/kimi');
-      } finally {
-        if (prev === undefined) delete process.env['KIMI_CODE_HOME'];
-        else process.env['KIMI_CODE_HOME'] = prev;
-      }
+      vi.stubEnv('KIMI_CODE_HOME', '/env/kimi');
+      expect(resolveKimiHome()).toBe('/env/kimi');
     });
   });
 

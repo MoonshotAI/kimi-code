@@ -305,6 +305,37 @@ describe('DaemonEventSocket subscribe retry', () => {
     expect(sentFrames(first, 'subscribe')).toHaveLength(2);
   });
 
+  it('asks for the debug context on every subscription once it is enabled, including after a reconnect', () => {
+    const handlers = makeHandlers();
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers });
+    socket.connect();
+    const ws = FakeWebSocket.instances[0]!;
+    ws.open();
+    socket.subscribeConversation('sess_1', 'main');
+    socket.subscribeConversation('sess_2', 'main');
+
+    socket.setDebugContext(true);
+    socket.setDebugContext(true);
+    socket.subscribeConversation('sess_1', 'agent_1');
+    socket.setDebugContext(false);
+
+    expect(sentFrames(ws, 'subscribe').map((frame) => [frame['session_id'], frame['agent_ids'], frame['debug_context']])).toEqual([
+      ['sess_1', ['main'], undefined],
+      ['sess_2', ['main'], undefined],
+      ['sess_1', ['main'], true],
+      ['sess_2', ['main'], true],
+      ['sess_1', ['main', 'agent_1'], true],
+      ['sess_1', ['main', 'agent_1'], undefined],
+      ['sess_2', ['main'], undefined],
+    ]);
+
+    socket.setDebugContext(true);
+    socket.reconnect();
+    const next = FakeWebSocket.instances.at(-1)!;
+    next.open();
+    expect(sentFrames(next, 'subscribe').map((frame) => frame['debug_context'])).toEqual([true, true]);
+  });
+
   it('resends the earlier agents of a session when another agent joins', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const handlers = makeHandlers();

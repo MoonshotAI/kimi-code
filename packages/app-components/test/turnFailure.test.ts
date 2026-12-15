@@ -25,7 +25,6 @@ vi.mock('@moonshot-ai/app-composer/transcript', async () => {
     }),
     copyComposerSnapshot: vi.fn(),
     copyTextWithFlavor: vi.fn(),
-    isBubbleInternalScroll: () => false,
   };
 });
 
@@ -122,7 +121,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 describe('ChatPane turn failure', () => {

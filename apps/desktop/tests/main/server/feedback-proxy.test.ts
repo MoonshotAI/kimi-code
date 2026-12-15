@@ -17,7 +17,6 @@ vi.mock('@moonshot-ai/agent-core-v2/_base/utils/proxy', () => ({
 import {
   createDesktopFeedbackProxyResolver,
   proxyChainFromPacResult,
-  proxyUrlFromPacResult,
 } from '../../../src/main/server/feedback-proxy';
 
 beforeEach(() => {
@@ -64,27 +63,24 @@ describe('proxyChainFromPacResult', () => {
       undefined,
     ]);
   });
-});
-
-describe('proxyUrlFromPacResult', () => {
-  it('returns undefined for direct or empty PAC results', () => {
-    expect(proxyUrlFromPacResult('DIRECT')).toBeUndefined();
-    expect(proxyUrlFromPacResult('')).toBeUndefined();
-    expect(proxyUrlFromPacResult('QUIC proxy.example.test:443; DIRECT')).toBeUndefined();
-  });
 
   it('parses HTTP, HTTPS, and SOCKS proxies in priority order', () => {
-    expect(proxyUrlFromPacResult('PROXY 127.0.0.1:7890; DIRECT')).toBe('http://127.0.0.1:7890');
-    expect(proxyUrlFromPacResult('HTTPS proxy.example.test:8443; PROXY 127.0.0.1:7890')).toBe('https://proxy.example.test:8443');
-    expect(proxyUrlFromPacResult('SOCKS5 127.0.0.1:1080; DIRECT')).toBe('socks5://127.0.0.1:1080');
-    expect(proxyUrlFromPacResult('SOCKS 127.0.0.1:1080')).toBe('socks4://127.0.0.1:1080');
-    expect(proxyUrlFromPacResult('SOCKS4 127.0.0.1:1080')).toBe('socks4://127.0.0.1:1080');
+    expect(proxyChainFromPacResult('PROXY 127.0.0.1:7890; DIRECT')).toEqual(['http://127.0.0.1:7890', undefined]);
+    expect(proxyChainFromPacResult('HTTPS proxy.example.test:8443; PROXY 127.0.0.1:7890')).toEqual([
+      'https://proxy.example.test:8443',
+      'http://127.0.0.1:7890',
+    ]);
+    expect(proxyChainFromPacResult('SOCKS5 127.0.0.1:1080; DIRECT')).toEqual(['socks5://127.0.0.1:1080', undefined]);
+    expect(proxyChainFromPacResult('SOCKS 127.0.0.1:1080')).toEqual(['socks4://127.0.0.1:1080']);
+    expect(proxyChainFromPacResult('SOCKS4 127.0.0.1:1080')).toEqual(['socks4://127.0.0.1:1080']);
   });
 
   it('skips malformed or credentialed entries and falls back to the next candidate', () => {
-    expect(proxyUrlFromPacResult('PROXY user:pass@127.0.0.1:7890; PROXY 127.0.0.1:7891')).toBe('http://127.0.0.1:7891');
-    expect(proxyUrlFromPacResult('PROXY ; SOCKS5 127.0.0.1:1080')).toBe('socks5://127.0.0.1:1080');
-    expect(proxyUrlFromPacResult('PROXY http://:bad; DIRECT')).toBeUndefined();
+    expect(proxyChainFromPacResult('PROXY user:pass@127.0.0.1:7890; PROXY 127.0.0.1:7891')).toEqual([
+      'http://127.0.0.1:7891',
+    ]);
+    expect(proxyChainFromPacResult('PROXY ; SOCKS5 127.0.0.1:1080')).toEqual(['socks5://127.0.0.1:1080']);
+    expect(proxyChainFromPacResult('PROXY http://:bad; DIRECT')).toEqual([undefined]);
   });
 });
 

@@ -492,12 +492,25 @@ function parseJsonPointerArrayIndex(part: string): number | null {
 
 function normalizeSchemaNode(node: Record<string, unknown>, isRoot: boolean): void {
   normalizeTupleItems(node);
-  normalizeTypeAndUnions(node);
+  normalizeOneOf(node);
+  normalizeTypeAndUnions(node, isRoot);
   normalizeEnumAndConstTypes(node, isRoot);
   visitChildSchemas(node, (child) => {
     if (isRecord(child)) normalizeSchemaNode(child, false);
   });
   pruneUndefinedRequired(node);
+}
+
+function normalizeOneOf(node: Record<string, unknown>): void {
+  if (!Array.isArray(node['oneOf'])) return;
+  const branches = node['oneOf'] as unknown[];
+  delete node['oneOf'];
+  if (!Array.isArray(node['anyOf'])) {
+    node['anyOf'] = branches;
+    return;
+  }
+  const existing = node['anyOf'] as unknown[];
+  node['anyOf'] = [...existing, ...branches];
 }
 
 function normalizeTupleItems(node: Record<string, unknown>): void {
@@ -533,38 +546,24 @@ function clampMaxItems(node: Record<string, unknown>, limit: number): void {
   node['maxItems'] = typeof current === 'number' ? Math.min(current, limit) : limit;
 }
 
-function normalizeTypeAndUnions(node: Record<string, unknown>): void {
+function normalizeTypeAndUnions(node: Record<string, unknown>, isRoot: boolean): void {
   if (Array.isArray(node['type'])) {
-    const allowedTypes = parseTypeArray(node['type']);
-    if (hasAnyUnionKey(node)) {
-      for (const key of UNION_KEYS) {
-        intersectUnionWithTypes(node, key, allowedTypes);
-      }
-      delete node['type'];
-      return;
-    }
+    const parsed = parseTypeArray(node['type']);
+    const allowedTypes = isRoot ? intersectTypeSets(parsed, ['object']) : parsed;
     if (allowedTypes.length === 0) {
       delete node['type'];
       return;
     }
     if (allowedTypes.length === 1) {
       node['type'] = allowedTypes[0];
+    } else {
+      splitMultiTypeNode(node, allowedTypes);
       return;
     }
-    splitMultiTypeNode(node, allowedTypes);
-    return;
   }
 
-  if (typeof node['type'] === 'string' && hasAnyUnionKey(node)) {
-    const parentType = node['type'] as JsonSchemaType;
-    const parentConstraints = extractStructureKeys(node, parentType);
-    delete node['type'];
-    for (const key of UNION_KEYS) {
-      intersectUnionWithTypes(node, key, [parentType]);
-    }
-    if (Object.keys(parentConstraints).length > 0) {
-      wrapParentConstraintsAroundUnions(node, parentType, parentConstraints);
-    }
+  if (typeof node['type'] === 'string' && Array.isArray(node['anyOf'])) {
+    intersectUnionWithTypes(node, 'anyOf', [node['type'] as JsonSchemaType]);
   }
 }
 
@@ -584,12 +583,25 @@ function splitMultiTypeNode(node: Record<string, unknown>, types: readonly JsonS
   const enumValues = Array.isArray(node['enum']) ? node['enum'] : undefined;
   const hasConst = hasOwn(node, 'const');
   const constValue = node['const'];
+  const existingUnion = Array.isArray(node['anyOf']) ? node['anyOf'] : undefined;
 
   for (const type of types) {
     const branch: Record<string, unknown> = {
       type,
       ...extractStructureKeys(node, type),
     };
+    if (existingUnion !== undefined) {
+      const narrowed = existingUnion.flatMap((item) => {
+        const result = narrowBranchToTypes(cloneJsonValue(item), [type]);
+        return result === undefined ? [] : [result];
+      });
+      if (narrowed.length === 0) continue;
+      if (narrowed.length === 1 && isRecord(narrowed[0])) {
+        Object.assign(branch, narrowed[0]);
+      } else {
+        branch['anyOf'] = narrowed;
+      }
+    }
     if (enumValues !== undefined) {
       const matched = enumValues.filter((value) => valueMatchesSchemaType(value, type));
       if (matched.length === 0) continue;
@@ -604,6 +616,7 @@ function splitMultiTypeNode(node: Record<string, unknown>, types: readonly JsonS
 
   if (enumValues !== undefined) delete node['enum'];
   if (hasConst) delete node['const'];
+  if (existingUnion !== undefined) delete node['anyOf'];
   delete node['type'];
   if (branches.length === 1) {
     Object.assign(node, branches[0]);
@@ -639,21 +652,6 @@ function structureKeysForType(type: JsonSchemaType): ReadonlySet<string> {
   if (type === 'string') return STRING_STRUCTURE_KEYS;
   if (type === 'number' || type === 'integer') return NUMERIC_STRUCTURE_KEYS;
   return new Set();
-}
-
-function wrapParentConstraintsAroundUnions(
-  node: Record<string, unknown>,
-  parentType: JsonSchemaType,
-  constraints: Record<string, unknown>,
-): void {
-  const unions: Record<string, unknown> = {};
-  for (const key of UNION_KEYS) {
-    if (!hasOwn(node, key)) continue;
-    unions[key] = node[key];
-    delete node[key];
-  }
-  const existingAllOf: unknown[] = Array.isArray(node['allOf']) ? (node['allOf'] as unknown[]) : [];
-  node['allOf'] = [{ type: parentType, ...constraints }, unions, ...existingAllOf];
 }
 
 function hasAnyUnionKey(node: Record<string, unknown>): boolean {
@@ -716,11 +714,7 @@ function narrowBranchToTypes(
     }
     return branch;
   }
-  const narrowedType = allowedTypes.length === 1 ? allowedTypes[0] : [...allowedTypes];
-  if (hasAnyKey(branch, TYPE_COMPLETION_SKIP_KEYS)) {
-    return { allOf: [{ type: narrowedType }, branch] };
-  }
-  branch['type'] = narrowedType;
+  branch['type'] = allowedTypes.length === 1 ? allowedTypes[0] : [...allowedTypes];
   return branch;
 }
 
@@ -748,7 +742,15 @@ function valueMatchesSchemaType(value: unknown, type: JsonSchemaType): boolean {
 }
 
 function normalizeEnumAndConstTypes(node: Record<string, unknown>, isRoot: boolean): void {
-  if (hasAnyKey(node, TYPE_COMPLETION_SKIP_KEYS)) return;
+  if (isRoot) {
+    node['type'] = 'object';
+  }
+  if (hasAnyKey(node, TYPE_COMPLETION_SKIP_KEYS)) {
+    if (!isRoot && !hasOwn(node, 'type') && hasStructuralHints(node)) {
+      node['type'] = inferTypeFromStructure(node);
+    }
+    return;
+  }
 
   if (!hasOwn(node, 'type')) {
     const enumValues = node['enum'];

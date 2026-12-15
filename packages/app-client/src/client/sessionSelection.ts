@@ -2,7 +2,7 @@ import { getClientApi } from './api';
 import type { AppSession, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
-import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
+import type { MainView, SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
 import { t } from './deps';
 import { track } from '../contracts';
@@ -30,7 +30,7 @@ export interface SessionSelectionDeps {
   appendSession: (session: AppSession) => void;
   setActiveSessionId: (id: string | undefined) => void;
   writeSessionUrl: (sessionId: string | undefined, mode: SessionUrlMode) => void;
-  setMainView: (view: 'chat' | 'sessionAdmin') => void;
+  setMainView: (view: MainView) => void;
   setSessionLoading: (loading: boolean) => void;
 }
 
@@ -181,12 +181,22 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     await selectSession(sessionId, { source });
   }
 
+  function beginNavigation(): number {
+    return ++navigationAttempt;
+  }
+
+  function isCurrentNavigation(navigation: number): boolean {
+    return navigation === navigationAttempt;
+  }
+
   return {
     refreshSessionSidecars,
     fetchSessionIntoList,
     backfillPinnedSession,
     selectSession,
     openSessionLink,
+    beginNavigation,
+    isCurrentNavigation,
   };
 }
 

@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   appendRolloutDecisionLog,
@@ -316,16 +316,14 @@ describe('appendRolloutDecisionLog', () => {
 });
 
 describe('resolveUpdateDeviceId', () => {
-  const originalEnv = { ...process.env };
   let dir: string;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'kimi-rollout-device-id-'));
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
   });
 
   afterEach(() => {
-    process.env = { ...originalEnv };
     rmSync(dir, { recursive: true, force: true });
   });
 

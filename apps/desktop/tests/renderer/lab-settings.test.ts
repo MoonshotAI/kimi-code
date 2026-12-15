@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
@@ -19,7 +20,6 @@ afterEach(async () => {
   app = null;
   document.body.innerHTML = '';
   localStorage.clear();
-  vi.unstubAllGlobals();
   const { configStore } = await import('@moonshot-ai/app-client/stores');
   configStore().resetConfig();
   const { resetClientApi, resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');
@@ -54,7 +54,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     useSidebarTabs().setSidebarTabs(false);
     useContextInspector().setContextInspectorEnabled(false);
 
-    initClientApi({ setConfig, getMeta } as never);
+    initClientApi(createFakeKimiWebApi({ setConfig, getMeta } as never));
     setKimiClientDeps({
       t: (key: string) => key,
     });
@@ -393,6 +393,80 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);
     expect(towerSwitch.disabled).toBe(true);
+  }, 60_000);
+
+  it('does not add extra hints when toggling Tower in Lab', async () => {
+    vi.stubGlobal('kimiDesktop', undefined);
+    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
+    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { default: SettingsDialog } = await import(
+      '../../src/renderer/components/settings/SettingsDialog.vue'
+    );
+
+    i18n.global.locale.value = 'zh';
+    initClientApi(createFakeKimiWebApi({
+      setConfig: vi.fn().mockResolvedValue({ providers: {} }),
+      getMeta: vi.fn().mockResolvedValue(null),
+    } as never));
+    setKimiClientDeps({ t: (key: string) => key });
+    configStore().experimentalBeta = {
+      profile: 'desktop',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
+    configStore().experimentalFeatures = [
+      {
+        id: 'tower',
+        title: 'Tower mode',
+        description: 'Multi-agent mode',
+        env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+        stage: 'experimental',
+        effectTiming: 'restart',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
+    ];
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      render: () =>
+        h(SettingsDialog, {
+          colorScheme: 'light',
+          fontScale: 'medium',
+          notify: false,
+          notifySound: false,
+          onFetchUsage: async () => ({ kind: 'error' }) as never,
+        }),
+    });
+    app.use(i18n);
+    app.use(clientPinia);
+    app.provide(KimiI18nKey, { t: (key: string) => key });
+    app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+    app.mount(host);
+    await flush();
+
+    [...document.querySelectorAll<HTMLButtonElement>('button.tab')]
+      .find((btn) => btn.textContent?.includes('实验室'))!
+      .click();
+    await flush();
+
+    const towerSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
+    )!;
+    const hints = () =>
+      [...towerSwitch.closest('.row')!.querySelectorAll('.hint')].map((el) => el.textContent?.trim());
+    const description = '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效';
+
+    expect(hints()).toEqual([description]);
+    towerSwitch.click();
+    await vi.waitFor(() => expect(towerSwitch.getAttribute('aria-checked')).toBe('true'));
+    expect(hints()).toEqual([description]);
   }, 60_000);
 });
 

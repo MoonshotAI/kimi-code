@@ -147,6 +147,8 @@ export function toAppSession(wire: WireSession): AppSession {
     pullRequest: wire.git === undefined ? undefined : (wire.git.pull_request ?? null),
     hostId: wire.host_id,
     ...(wire.worktree === undefined ? {} : { worktree: toAppSessionWorktree(wire.worktree) }),
+    clientKind: wire.client_kind,
+    visibility: wire.visibility,
   };
 }
 
@@ -288,6 +290,9 @@ export function toWorkspaceGitBranches(wire: WireWorkspaceGitBranches): Workspac
       remote: branch.remote,
       remoteSource: branch.remote_source,
     })),
+    ...(wire.worktree_unavailable_reason === undefined
+      ? {}
+      : { worktreeUnavailableReason: wire.worktree_unavailable_reason }),
   };
 }
 
@@ -357,6 +362,8 @@ export function toAppWorkspace(wire: WireWorkspace): AppWorkspace {
     additionalDirs: wire.additional_dirs,
     lastOpenedAt: wire.last_opened_at,
     sessionCount: wire.session_count,
+    clientKind: wire.client_kind,
+    visibility: wire.visibility,
     ...(wire.host_id === undefined ? {} : { hostId: wire.host_id }),
   };
 }
@@ -471,7 +478,7 @@ export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmi
     plan_mode: input.planMode,
     swarm_mode: input.swarmMode,
     goal_objective: input.goalObjective,
-    goal_control: input.goalControl,
+    goal_control: input.goalControl === 'edit' ? undefined : input.goalControl,
     skills: input.skills,
   };
 }
@@ -646,6 +653,7 @@ export function toAppAgentState(state: WireAgentState): AppAgentState {
   return {
     status: state.status,
     compacting: state.compacting,
+    ...(state.compacting_started_at === undefined ? {} : { compactingStartedAt: Date.parse(state.compacting_started_at) }),
     model: state.model,
     thinking: state.thinking,
     permissionMode: state.permission_mode,

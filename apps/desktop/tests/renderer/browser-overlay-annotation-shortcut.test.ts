@@ -76,7 +76,6 @@ afterEach(() => {
   host?.remove();
   host = undefined;
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('browser annotation confirm shortcut', () => {

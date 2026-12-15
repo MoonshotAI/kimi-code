@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { kimiRendererViteConfig } from '@moonshot-ai/vite-preset';
 import { KIMI_CORE_VERSION } from './scripts/kimi-core-version.mjs';
+import { HOST_COMPAT } from './scripts/pr-preview-compat.mjs';
 
 const preset = kimiRendererViteConfig({
   root: fileURLToPath(new URL('./src/renderer', import.meta.url)),
@@ -15,6 +16,7 @@ export default defineConfig({
   assetsInclude: preset.assetsInclude,
   define: {
     __KIMI_CORE_VERSION__: JSON.stringify(KIMI_CORE_VERSION),
+    __KIMI_HOST_COMPAT__: JSON.stringify(HOST_COMPAT),
   },
   resolve: {
     alias: {

@@ -16,6 +16,7 @@ import {
   createCommandRunner,
   createTestAgent,
   execEnvServices,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 
@@ -23,12 +24,13 @@ const textOf = (message: ContextMessage): string =>
   message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 
 describe('AgentShellCommandService', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
   let context: IAgentLoopService;
   let shell: IAgentShellCommandService;
 
   async function setup(stdout: string, exitCode: number): Promise<void> {
-    ctx = createTestAgent(execEnvServices({ processRunner: createCommandRunner(stdout, exitCode) }));
+    ctx = createTestAgent({ model: model() }, execEnvServices({ processRunner: createCommandRunner(stdout, exitCode) }));
     await ctx.restorePersisted();
     context = ctx.get(IAgentLoopService);
     shell = ctx.get(IAgentShellCommandService);
@@ -146,7 +148,7 @@ describe('AgentShellCommandService', () => {
 
     await shell.run({ command: 'echo hi' });
 
-    expect(ctx.llmCalls.length).toBe(0);
+    expect(model().requests()).toHaveLength(0);
   });
 
   it('publishes shell.completed with the outcome for interactive runs', async () => {

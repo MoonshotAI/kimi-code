@@ -1,10 +1,10 @@
 import { IInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiation';
 import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
-import { environmentTempTarget, IAgentEnvironmentService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
+import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
 import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
 import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
 import { IAgentScopeContext } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
@@ -12,7 +12,7 @@ import { IAgentToolExecutorService } from '@moonshot-ai/agent-core-v2/agent/tool
 import { legacyDidExecuteContext, legacyRejectedResult, type LegacyAfterContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/legacyHooks';
 import type { ToolDidExecuteContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolHooks';
 import { IAgentToolRegistryService } from '@moonshot-ai/agent-core-v2/agent/toolRegistry/toolRegistry';
-import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/agent/toolSelect/toolSelect';
+import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelect';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { MCP_SECTION, type McpSection } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configSection';
@@ -88,9 +88,9 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     @IAgentToolExecutorService executor: IAgentToolExecutorService,
     @IEventBus eventBus: IEventBus,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
-    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IConfigService private readonly configService: IConfigService,
+    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
   ) {
     super();
     const host = session.host;
@@ -113,6 +113,11 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         if (!context.isNewTurn) return undefined;
         return host.dialogReminder(sessionId);
       }));
+      this._register(onCoreTurnLifecycle(eventBus, {
+        onStarted: (turnId) => {
+          host.observeMainTurn(sessionId, turnId);
+        },
+      }));
     }
     if (this.isSubagent()) {
       const { agentId, generation } = scope.agentContext;
@@ -129,8 +134,10 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           }
         },
       });
-      this._register(eventBus.subscribe(TurnEnded, (event) => {
-        host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
+      this._register(onCoreTurnLifecycle(eventBus, {
+        onEnded: (event) => {
+          host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
+        },
       }));
       this._register({ dispose: () => host.closeSubagent(sessionId, agentId, generation) });
     }
@@ -178,16 +185,17 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       resolveExecution: (args) => ({
         approvalRule: name,
         execute: async (context) => {
+          const imageMaxEdgePx = this.imageLimits.maxEdgePx();
           const result = await withDeadline(this.toolTimeoutMs(), context.signal, (signal) => host.run({
             sessionId,
             args,
             signal,
+            imageMaxEdgePx,
             ...(subagent ? { run: { agentId, generation, turnId: context.turnId } } : {}),
           }));
           return mcpResultToExecutableOutput(result, name, {
             signal: context.signal,
             attachmentStore: this.attachmentStore,
-            originals: environmentTempTarget(this.environment, 'original-images'),
             telemetry: this.telemetry,
             providerType: this.loop.getModelProviderType(),
           });

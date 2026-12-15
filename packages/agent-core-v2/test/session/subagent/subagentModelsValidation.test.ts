@@ -5,7 +5,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IConfigService } from '#/app/config/config';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
-import { type Model } from '#/provider-catalog/model/catalog';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import {
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
@@ -14,7 +14,7 @@ import { ISessionSubagentModelsValidationService } from '#/session/subagent/suba
 import { SessionSubagentModelsValidationService } from '#/session/subagent/subagentModelsValidationService';
 
 import { StubConfigService } from '../../stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 describe('SessionSubagentModelsValidationService', () => {
   let disposables: DisposableStore;

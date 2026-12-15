@@ -159,6 +159,7 @@ export const VCS_METADATA_DIRS: ReadonlySet<string> = new Set([
 export interface SuggestQuery {
   readonly nameQuery: string;
   readonly pathSegments: readonly string[];
+  readonly rawQuery: string;
   readonly showHidden: boolean;
   readonly followGitignore: boolean;
   readonly includeGlobs?: readonly string[];
@@ -171,6 +172,7 @@ export interface SuggestCandidate {
   readonly kind: 'file' | 'directory' | 'symlink';
   readonly ignored: boolean;
   readonly tier: number;
+  readonly exactCase: boolean;
   readonly depth: number;
   readonly span: number;
   readonly score: number;
@@ -271,12 +273,20 @@ export function evaluateSuggestCandidate(
   const score = Math.min(1, raw / 4);
   const base = relPath.length - name.length;
   const positions = pathMode ? match.positions : match.positions.map((p) => base + p);
+  const rawChars: string[] = [];
+  for (const ch of query.rawQuery) {
+    if (ch !== '/') rawChars.push(ch);
+  }
+  const matchedText = pathMode ? relPath : name;
+  const exactCase = rawChars.length === match.positions.length &&
+    rawChars.every((ch, index) => matchedText.startsWith(ch, match.positions[index]!));
   return {
     path: relPath,
     name,
     kind,
     ignored,
     tier: match.tier,
+    exactCase,
     depth: segments.length,
     span: match.span,
     score,
@@ -286,6 +296,7 @@ export function evaluateSuggestCandidate(
 
 export function compareSuggestCandidates(a: SuggestCandidate, b: SuggestCandidate): number {
   if (a.tier !== b.tier) return b.tier - a.tier;
+  if (a.exactCase !== b.exactCase) return Number(b.exactCase) - Number(a.exactCase);
   if (a.ignored !== b.ignored) return Number(a.ignored) - Number(b.ignored);
   if (a.depth !== b.depth) return a.depth - b.depth;
   if (a.name.length !== b.name.length) return a.name.length - b.name.length;

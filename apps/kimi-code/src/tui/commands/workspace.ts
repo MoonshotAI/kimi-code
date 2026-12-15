@@ -1,7 +1,8 @@
 import {
   BusinessMembershipRevokedError,
+  formatBusinessWorkspaceName,
   OAuthWorkspaceSwitchError,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type { ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
 
 import { WorkspaceSelectorComponent } from '../components/dialogs/workspace-selector';
@@ -43,7 +44,7 @@ function hasBlockingPrompt(host: SlashCommandHost): boolean {
 }
 
 function workspaceSelectionLabel(workspace: ManagedWorkspace): string {
-  if (workspace.kind === 'business') return workspace.name;
+  if (workspace.kind === 'business') return formatBusinessWorkspaceName(workspace.name);
   return workspace.name.length > 0 && workspace.name !== 'Personal'
     ? `${workspace.name} · Personal workspace`
     : 'Personal workspace';
