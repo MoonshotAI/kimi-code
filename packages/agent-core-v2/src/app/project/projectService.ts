@@ -97,6 +97,7 @@ export class ProjectService implements IProjectService {
       let ws!: Project;
       let existing: Project | undefined;
       await this.store.update(async (catalog) => {
+        existing = undefined;
         const byId = new Map(catalog.workspaces.map((entry) => [entry.id, entry]));
         const deletedIds = new Set(catalog.deletedIds);
         const decision = await this.decide(dir, catalog.workspaces, homeDirs);
@@ -142,6 +143,7 @@ export class ProjectService implements IProjectService {
       let revived!: Project;
       let created = false;
       await this.store.update(async (catalog) => {
+        created = false;
         const existing = catalog.workspaces.find((ws) => ws.id === id);
         if (existing !== undefined) {
           revived = existing;
@@ -196,6 +198,7 @@ export class ProjectService implements IProjectService {
       let ws!: Project;
       let reused = false;
       await this.store.update((catalog) => {
+        reused = false;
         if (input.idempotencyKey !== undefined) {
           const mapped = catalog.idempotencyKeys?.[input.idempotencyKey];
           const existing =
@@ -253,6 +256,7 @@ export class ProjectService implements IProjectService {
       await this.ensureMerged();
       let touched: Project | undefined;
       await this.store.update(async (catalog) => {
+        touched = undefined;
         const existing = catalog.workspaces.find((ws) => ws.id === id);
         if (existing === undefined) return catalog;
         await this.requireDirectory(existing.root);
@@ -275,6 +279,7 @@ export class ProjectService implements IProjectService {
       await this.ensureMerged();
       let updated: Project | undefined;
       await this.store.update(async (catalog) => {
+        updated = undefined;
         const existing = catalog.workspaces.find((ws) => ws.id === id);
         if (existing === undefined) return catalog;
         const additionalDirs =
@@ -305,6 +310,8 @@ export class ProjectService implements IProjectService {
       let updated: Project | undefined;
       let previousRoot: string | undefined;
       await this.store.update(async (catalog) => {
+        updated = undefined;
+        previousRoot = undefined;
         const existing = catalog.workspaces.find((ws) => ws.id === id);
         if (existing === undefined) return catalog;
         if (existing.kind === 'implicit') {
@@ -360,6 +367,7 @@ export class ProjectService implements IProjectService {
       await this.ensureMerged();
       let updated: Project | undefined;
       await this.store.update((catalog) => {
+        updated = undefined;
         const existing = catalog.workspaces.find((ws) => ws.id === id);
         if (existing === undefined || existing.visibility === undefined) return catalog;
         const visibility =
@@ -382,6 +390,7 @@ export class ProjectService implements IProjectService {
       let deletedRoot: string | undefined;
       let deletedWorkspace: Project | undefined;
       await this.store.update(async (catalog) => {
+        deletedRoot = undefined;
         deletedWorkspace = catalog.workspaces.find((ws) => ws.id === id);
         let root = deletedWorkspace?.root;
         if (root === undefined) {

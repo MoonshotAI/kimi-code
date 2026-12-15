@@ -476,6 +476,118 @@ describe('WorkspaceService (file-backed)', () => {
     expect(await registry.update(a.id, { name: 'whatever' })).toBeUndefined();
   });
 
+  it('touch returns undefined and emits no update when a concurrent commit deletes the project during a retry', async () => {
+    const hostFs = new HostFileSystem();
+    let gateArmed = false;
+    let statEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      statEntered = resolve;
+    });
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const gated = Object.create(hostFs) as IHostFileSystem;
+    gated.stat = async (path: string) => {
+      if (gateArmed && normalize(path) === normalize(homeDir)) {
+        gateArmed = false;
+        statEntered();
+        await gate;
+      }
+      return hostFs.stat(path);
+    };
+    const registry = build(gated);
+    const created = await registry.resolveImplicit(homeDir);
+    published = [];
+    gateArmed = true;
+
+    const touching = registry.touch(created.id);
+    await entered;
+    await writeProjectsJson({});
+    releaseGate();
+
+    await expect(touching).resolves.toBeUndefined();
+    expect(published).toEqual([]);
+  });
+
+  it('update returns undefined and emits no update when a concurrent commit deletes the project during a retry', async () => {
+    const extra = join(homeDir, 'extra-dir');
+    await fsp.mkdir(extra, { recursive: true });
+    const registry = build();
+    const created = await registry.resolveImplicit(homeDir);
+    const localConfig = currentHost!.app.accessor.get(IProjectLocalConfigService);
+    const resolveDirs = localConfig.resolveAdditionalDirs.bind(localConfig);
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let resolveEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      resolveEntered = resolve;
+    });
+    let gateArmed = true;
+    vi.spyOn(localConfig, 'resolveAdditionalDirs').mockImplementation(async (root, dirs) => {
+      if (gateArmed) {
+        gateArmed = false;
+        resolveEntered();
+        await gate;
+      }
+      return resolveDirs(root, dirs);
+    });
+    published = [];
+
+    const updating = registry.update(created.id, { name: 'renamed', additionalDirs: [extra] });
+    await entered;
+    await writeProjectsJson({});
+    releaseGate();
+
+    await expect(updating).resolves.toBeUndefined();
+    expect(published).toEqual([]);
+  });
+
+  it('reviveImplicit emits no duplicate create event when a concurrent commit recreates the project during a retry', async () => {
+    const storage = new FileStorageService(homeDir);
+    const read = storage.read.bind(storage);
+    let gateArmed = false;
+    let readEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      readEntered = resolve;
+    });
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    vi.spyOn(storage, 'read').mockImplementation(async (scope, key) => {
+      if (gateArmed && key === 'session_index.jsonl') {
+        gateArmed = false;
+        readEntered();
+        await gate;
+      }
+      return read(scope, key);
+    });
+    const registry = build(new HostFileSystem(), storage);
+    await registry.list();
+    const id = encodeWorkDirKey(homeDir);
+    published = [];
+    gateArmed = true;
+
+    const reviving = registry.reviveImplicit(id, homeDir);
+    await entered;
+    await writeProjectsJson({
+      [id]: {
+        root: homeDir,
+        name: 'recreated-externally',
+        kind: 'implicit',
+        created_at: '2026-01-01T00:00:00.000Z',
+        last_opened_at: '2026-01-01T00:00:00.000Z',
+      },
+    });
+    releaseGate();
+
+    await expect(reviving).resolves.toMatchObject({ id, name: 'recreated-externally' });
+    expect(published).toEqual([]);
+  });
+
   it('writes through on update and delete', async () => {
     const created = await build().resolveImplicit(homeDir);
     await build().update(created.id, { name: 'renamed' });
