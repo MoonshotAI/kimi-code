@@ -209,6 +209,7 @@
           "scenarios": [
             "turn/stopped-reply-stays-after-restart.spec.ts",
             "errors/failed-turn-stays-failed-after-restart.spec.ts",
+            "errors/reopened-retry-keeps-only-the-successful-answer.spec.ts",
             "conversation/quit-during-turn-keeps-the-prompt.spec.ts"
           ]
         },
