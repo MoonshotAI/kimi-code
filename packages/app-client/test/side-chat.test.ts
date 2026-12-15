@@ -11,6 +11,7 @@ import { permissionsStore } from '../src/stores/permissions';
 import { agentStatesStore } from '../src/stores/agentStates';
 import type { ExtendedState } from '../src/client/types';
 import { networkError } from './daemonErrors';
+import { sessionWorktree } from '../src/testing/worktreeFixtures';
 
 const apiMock = {
   getFileUrl: (id: string) => `/files/${id}`,
@@ -155,7 +156,7 @@ function createSideChat(
   let optimisticId = 0;
   const pushOperationFailure = vi.fn();
   const sideChat = useSideChat(state, {
-    api,
+    api: () => api,
     conversations,
     pushOperationFailure,
     nextOptimisticMsgId: () => `msg_opt_${++optimisticId}`,
@@ -194,6 +195,21 @@ beforeEach(() => {
   apiMock.submitPrompt.mockImplementation(async (_sid: string, input: PromptSubmission) => echoSubmit(input));
   seedCatalog();
   permissionsStore().$reset();
+});
+
+describe('useSideChat — worktree setup', () => {
+  it('neither starts nor sends a side chat while the worktree is being set up', async () => {
+    const state = createState();
+    state.sessions[0] = { ...state.sessions[0]!, worktree: sessionWorktree('running') };
+    const { sideChat, pushOperationFailure } = createSideChat(state);
+
+    expect(await sideChat.openSideChatOn('sess_1', 'what changed?')).toEqual({ target: null, sent: false });
+    expect(await sideChat.sendSideChatPromptOn('sess_1', 'agent_btw_1', 'and now?')).toBe(false);
+
+    expect(apiMock.startBtw).not.toHaveBeenCalled();
+    expect(apiMock.submitPrompt).not.toHaveBeenCalled();
+    expect(pushOperationFailure).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('useSideChat — sendSideChatPromptOn', () => {
@@ -798,51 +814,47 @@ describe('useSideChat — multiple targets per session', () => {
       },
     };
     vi.stubGlobal('window', { localStorage: fakeStorage });
-    try {
-      apiMock.closeAgent
-        .mockRejectedValueOnce(
-          new DaemonApiError({
-            code: SERVER_AUTH_UNAUTHORIZED_CODE,
-            msg: 'unauthorized',
-            requestId: 'req-auth',
-          }),
-        )
-        .mockResolvedValue({ closed: true });
+    apiMock.closeAgent
+      .mockRejectedValueOnce(
+        new DaemonApiError({
+          code: SERVER_AUTH_UNAUTHORIZED_CODE,
+          msg: 'unauthorized',
+          requestId: 'req-auth',
+        }),
+      )
+      .mockResolvedValue({ closed: true });
 
-      fakeStorage.setItem(
-        'kimi-web.side-chat.pending-closes.v1',
-        JSON.stringify([{ sessionId: 'sess_other', agentId: 'agent_btw_other' }]),
-      );
+    fakeStorage.setItem(
+      'kimi-web.side-chat.pending-closes.v1',
+      JSON.stringify([{ sessionId: 'sess_other', agentId: 'agent_btw_other' }]),
+    );
 
-      const { sideChat } = createSideChat();
-      expect(sideChat.isClosedSideChatAgent('sess_other', 'agent_btw_other')).toBe(true);
+    const { sideChat } = createSideChat();
+    expect(sideChat.isClosedSideChatAgent('sess_other', 'agent_btw_other')).toBe(true);
 
-      await sideChat.openSideChatOn('sess_1');
-      sideChat.closeSideChat('agent_btw_1');
-      await Promise.resolve();
-      await Promise.resolve();
+    await sideChat.openSideChatOn('sess_1');
+    sideChat.closeSideChat('agent_btw_1');
+    await Promise.resolve();
+    await Promise.resolve();
 
-      const stored = JSON.parse(
-        fakeStorage.getItem('kimi-web.side-chat.pending-closes.v1') ?? '[]',
-      );
-      expect(stored).toEqual([
-        { sessionId: 'sess_other', agentId: 'agent_btw_other' },
-        { sessionId: 'sess_1', agentId: 'agent_btw_1' },
-      ]);
+    const stored = JSON.parse(
+      fakeStorage.getItem('kimi-web.side-chat.pending-closes.v1') ?? '[]',
+    );
+    expect(stored).toEqual([
+      { sessionId: 'sess_other', agentId: 'agent_btw_other' },
+      { sessionId: 'sess_1', agentId: 'agent_btw_1' },
+    ]);
 
-      const reloaded = createSideChat();
-      expect(reloaded.sideChat.isClosedSideChatAgent('sess_1', 'agent_btw_1')).toBe(true);
-      expect(reloaded.sideChat.isClosedSideChatAgent('sess_other', 'agent_btw_other')).toBe(true);
+    const reloaded = createSideChat();
+    expect(reloaded.sideChat.isClosedSideChatAgent('sess_1', 'agent_btw_1')).toBe(true);
+    expect(reloaded.sideChat.isClosedSideChatAgent('sess_other', 'agent_btw_other')).toBe(true);
 
-      reloaded.sideChat.flushPendingCloses();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+    reloaded.sideChat.flushPendingCloses();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
 
-      expect(fakeStorage.getItem('kimi-web.side-chat.pending-closes.v1')).toBeNull();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(fakeStorage.getItem('kimi-web.side-chat.pending-closes.v1')).toBeNull();
   });
 });
 

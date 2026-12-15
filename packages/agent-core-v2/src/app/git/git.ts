@@ -1,107 +1,117 @@
-import { z } from 'zod';
-
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
 import type { GitWorkTree } from './workTree';
 
 export type { GitWorkTree } from './workTree';
 
-export const fsGitStatusSchema = z.enum([
-  'clean',
-  'modified',
-  'added',
-  'deleted',
-  'renamed',
-  'untracked',
-  'ignored',
-  'conflicted',
-]);
-export type FsGitStatus = z.infer<typeof fsGitStatusSchema>;
+export const READ_ONLY_GIT_ENV: Readonly<Record<string, string>> = { GIT_OPTIONAL_LOCKS: '0' };
 
-export const fsPullRequestSchema = z.object({
-  number: z.number().int().positive(),
-  state: z.enum(['open', 'merged', 'closed', 'draft']),
-  url: z.string().url(),
-});
-export type FsPullRequest = z.infer<typeof fsPullRequestSchema>;
+export type FsGitStatus =
+  | 'clean'
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'renamed'
+  | 'untracked'
+  | 'ignored'
+  | 'conflicted';
 
-export const fsGitStatusRequestSchema = z.object({
-  root: z.string().min(1).optional(),
-  paths: z.array(z.string().min(1)).optional(),
-  include_pull_request: z.boolean().optional(),
-});
-export type FsGitStatusRequest = z.infer<typeof fsGitStatusRequestSchema>;
+export interface FsPullRequest {
+  number: number;
+  state: 'open' | 'merged' | 'closed' | 'draft';
+  url: string;
+}
 
-export const fsPullRequestRequestSchema = z.object({
-  root: z.string().min(1).optional(),
-});
-export type FsPullRequestRequest = z.infer<typeof fsPullRequestRequestSchema>;
+export type FsPullRequestStatus = 'found' | 'none' | 'unavailable' | 'failed';
+
+export interface FsPullRequestLookupStatus {
+  pull_request_status: FsPullRequestStatus;
+  pull_request_error?: string;
+}
+
+export interface FsPullRequestLookup {
+  readonly pullRequest: FsPullRequest | null;
+  readonly status: FsPullRequestStatus;
+  readonly error?: string;
+}
+
+export interface FsGitStatusRequest {
+  root?: string;
+  paths?: string[];
+  include_pull_request?: boolean;
+  include_untracked?: boolean;
+}
+
+export interface FsPullRequestRequest {
+  root?: string;
+}
 
 export interface GitStatusOptions {
   pathFilter?: ReadonlySet<string>;
   scopeToCwd?: boolean;
   includePullRequest?: boolean;
-  includeStats?: boolean;
+  includeUntracked?: boolean;
 }
 
-export const fsGitStatusResponseSchema = z.object({
-  branch: z.string(),
-  ahead: z.number().int().nonnegative(),
-  behind: z.number().int().nonnegative(),
-  entries: z.record(z.string(), fsGitStatusSchema),
-  additions: z.number().int().nonnegative(),
-  deletions: z.number().int().nonnegative(),
-  pullRequest: fsPullRequestSchema.nullable(),
-});
-export type FsGitStatusResponse = z.infer<typeof fsGitStatusResponseSchema>;
+export interface FsGitStatusResponse {
+  branch: string;
+  ahead: number;
+  behind: number;
+  entries: Record<string, FsGitStatus>;
+  additions: number;
+  deletions: number;
+  pullRequest: FsPullRequest | null;
+  upstream?: string;
+  head?: string;
+  detached?: boolean;
+  stats_error?: string;
+  pull_request_status?: FsPullRequestStatus;
+  pull_request_error?: string;
+}
 
-export const fsBatchErrorSchema = z.object({
-  code: z.number().int(),
-  msg: z.string(),
-});
-export type FsBatchError = z.infer<typeof fsBatchErrorSchema>;
+export interface FsBatchError {
+  code: number;
+  msg: string;
+}
 
-export const fsGitStatusBatchRequestSchema = z.object({
-  roots: z.array(z.string().min(1)).min(1).max(32),
-  include_pull_request: z.boolean().optional(),
-});
-export type FsGitStatusBatchRequest = z.infer<typeof fsGitStatusBatchRequestSchema>;
+export interface FsGitStatusBatchRequest {
+  roots: string[];
+  include_pull_request?: boolean;
+  include_untracked?: boolean;
+}
 
-export const fsGitStatusBatchResponseSchema = z.object({
-  results: z.record(z.string(), fsGitStatusResponseSchema),
-  errors: z.record(z.string(), fsBatchErrorSchema),
-});
-export type FsGitStatusBatchResponse = z.infer<typeof fsGitStatusBatchResponseSchema>;
+export interface FsGitStatusBatchResponse {
+  results: Record<string, FsGitStatusResponse>;
+  errors: Record<string, FsBatchError>;
+}
 
-export const fsPullRequestBatchRequestSchema = z.object({
-  roots: z.array(z.string().min(1)).min(1).max(32),
-});
-export type FsPullRequestBatchRequest = z.infer<typeof fsPullRequestBatchRequestSchema>;
+export interface FsPullRequestBatchRequest {
+  roots: string[];
+}
 
-export const fsPullRequestBatchResponseSchema = z.object({
-  results: z.record(z.string(), fsPullRequestSchema.nullable()),
-  errors: z.record(z.string(), fsBatchErrorSchema),
-});
-export type FsPullRequestBatchResponse = z.infer<typeof fsPullRequestBatchResponseSchema>;
+export interface FsPullRequestBatchResponse {
+  results: Record<string, FsPullRequest | null>;
+  errors: Record<string, FsBatchError>;
+  statuses?: Record<string, FsPullRequestLookupStatus>;
+}
 
-export const fsDiffRequestSchema = z.object({
-  path: z.string().min(1),
-  root: z.string().min(1).optional(),
-});
-export type FsDiffRequest = z.infer<typeof fsDiffRequestSchema>;
+export interface FsDiffRequest {
+  path: string;
+  root?: string;
+}
 
-export const fsDiffResponseSchema = z.object({
-  path: z.string(),
-  diff: z.string(),
-  truncated: z.boolean(),
-});
-export type FsDiffResponse = z.infer<typeof fsDiffResponseSchema>;
+export interface FsDiffResponse {
+  path: string;
+  diff: string;
+  truncated: boolean;
+}
 
 export interface IGitService {
   readonly _serviceBrand: undefined;
 
   status(cwd: string, options?: GitStatusOptions): Promise<FsGitStatusResponse>;
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
+  pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
   findWorkTree(cwd: string): Promise<GitWorkTree | null>;
 }

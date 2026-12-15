@@ -1,9 +1,8 @@
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { sameDir } from '#/_base/utils/workdir-slug';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { LifecycleScope } from '#/app/scopes';
 import { loadAgentsMdDetailed } from '#/agent/profile/context';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -21,7 +20,11 @@ import { resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/works
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 
-import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from './environmentBinding';
+import {
+  IAgentEnvironmentBindingSeed,
+  IAgentEnvironmentBindingService,
+  type LocalWorkDirRebindInput,
+} from './environmentBinding';
 import { EnvironmentSetBinding, environmentBindingKey } from './environmentBindingOps';
 
 export const ENVIRONMENT_BINDING_REMINDER_VARIANT = 'environment_binding';
@@ -58,7 +61,7 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
   declare readonly _serviceBrand: undefined;
   private readonly changeEmitter = new Emitter<EnvironmentBinding>();
   readonly onDidChange = this.changeEmitter.event;
-  private readonly restoreHook: IDisposable;
+  private readonly restoreTask: IDisposable;
   private readonly missingWorkdirRegistration: ReminderRegistration | undefined;
 
   constructor(
@@ -75,7 +78,7 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
     @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {
     this.state.contributeState(environmentBindingKey);
-    this.restoreHook = dispatcher.hooks.onDidRestore.register('agent-environment-binding', async (_ctx, next) => {
+    this.restoreTask = dispatcher.afterRestore('agent-environment-binding', async () => {
       const replayed = this.state.get(environmentBindingKey);
       if (replayed === undefined) {
         await this.dispatcher.dispatch(
@@ -86,7 +89,6 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
       if (replayed === undefined ? this.current.environmentId !== LOCAL_ENVIRONMENT_ID : this.isSeedRoundTrip(replayed)) {
         this.emitEnvironmentReminder(this.current);
       }
-      await next();
     });
     this.missingWorkdirRegistration =
       this.scopeContext.agentId === MAIN_AGENT_ID
@@ -131,6 +133,26 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
     const lease = this.resolver.acquire(binding, []);
     lease.dispose();
     return this.commit(binding);
+  }
+
+  async rebindLocalWorkDir(input: LocalWorkDirRebindInput): Promise<EnvironmentBinding> {
+    const next: EnvironmentBinding = {
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      cwd: input.cwd,
+    };
+    await this.dispatcher.dispatch(
+      new EnvironmentSetBinding({
+        agentId: this.scopeContext.agentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
+        cwd: input.cwd,
+        originCwd: input.originCwd,
+        pendingBaseline: input.pendingBaseline,
+      }),
+    );
+    this.state.set(environmentBindingKey, next);
+    this.applySessionWorkDir(next);
+    this.changeEmitter.fire(next);
+    return next;
   }
 
   private commit(binding: EnvironmentBinding): EnvironmentBinding {
@@ -227,14 +249,16 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
           isHostFsNotFound(error) || isHostFsNotDirectory(error) ? 'missing' : 'unknown',
       );
       if (state === 'unknown') return undefined;
+      const disclosedMissing = context.lastDisclosure?.missingCwd;
+      const alreadyDisclosed = disclosedMissing !== undefined && sameDir(disclosedMissing, cwd);
       if (state === 'present') {
-        if (context.lastDisclosure?.missingCwd !== cwd) return undefined;
+        if (!alreadyDisclosed) return undefined;
         return {
           content: `The working directory \`${cwd}\` is available again.`,
           disclosure: {},
         };
       }
-      if (context.lastDisclosure?.missingCwd === cwd) return undefined;
+      if (alreadyDisclosed) return undefined;
       return {
         content: `The working directory \`${cwd}\` no longer exists.`,
         disclosure: { missingCwd: cwd },
@@ -246,9 +270,7 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
 
   dispose(): void {
     this.missingWorkdirRegistration?.dispose();
-    this.restoreHook.dispose();
+    this.restoreTask.dispose();
     this.changeEmitter.dispose();
   }
 }
-
-registerScopedService(LifecycleScope.Agent, IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');

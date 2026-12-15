@@ -1,6 +1,12 @@
 import type { ScrollView } from "./components/scroll-view.ts";
 import { allocateStackSizes, visibleStackEntries } from "./components/stack.ts";
-import { getLayoutNode } from "./layout-node.ts";
+import {
+	type BoxLayoutRect,
+	getLayoutNode,
+	type LayoutViewport,
+	type StackLayoutEntry,
+	type StackLayoutNode,
+} from "./layout-node.ts";
 import { cropKittyImageLine, getKittyImageMetadata, getMaxKittyImageRows, isImageLine } from "./terminal-image.ts";
 import { type Component, CURSOR_MARKER, compositeTuiLine } from "./tui.ts";
 import {
@@ -11,7 +17,7 @@ import {
 	visibleWidth,
 } from "./utils.ts";
 
-const OSC133_ZONE_PREFIX = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
+export const OSC133_ZONE_PREFIX = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
 
 export interface LayoutRect {
 	x: number;
@@ -30,6 +36,7 @@ export interface LayoutBox {
 	lineOffset?: number;
 	scrollView?: ScrollView;
 	scrollContentLines?: readonly string[];
+	paintFrame?: (rect: BoxLayoutRect, clip: BoxLayoutRect, screen: string[], totalWidth: number) => void;
 	layer: number;
 }
 
@@ -55,13 +62,29 @@ export interface ScrollbarGeometry {
 	maxScrollTop: number;
 }
 
-interface LayoutContext {
-	viewport: { width: number; height: number };
+export interface MeasureContext {
+	viewport: LayoutViewport;
 	renderCache: LayoutRenderCache;
 	/** Output of an earlier frame with the same content; entries are copied into `renderCache` when used. */
 	reusableOutput: LayoutRenderCache | undefined;
+}
+
+interface LayoutContext extends MeasureContext {
 	requestRender: () => void;
 	primaryScrollView: ScrollView | undefined;
+}
+
+interface VStackPlan {
+	entries: StackLayoutEntry[];
+	heights: number[];
+	height: number;
+}
+
+interface HStackPlan {
+	entries: StackLayoutEntry[];
+	widths: number[];
+	naturalHeights: number[];
+	height: number;
 }
 
 function intersect(a: LayoutRect, b: LayoutRect): LayoutRect {
@@ -72,7 +95,7 @@ function intersect(a: LayoutRect, b: LayoutRect): LayoutRect {
 	return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
 }
 
-function renderCached(context: LayoutContext, component: Component, width: number): readonly string[] {
+export function renderCached(context: MeasureContext, component: Component, width: number): readonly string[] {
 	const safeWidth = Math.max(1, Math.floor(width));
 	let widths = context.renderCache.get(component);
 	if (!widths) {
@@ -87,12 +110,84 @@ function renderCached(context: LayoutContext, component: Component, width: numbe
 	return lines;
 }
 
-function measureHeight(context: LayoutContext, component: Component, width: number): number {
-	return renderCached(context, component, width).length;
+export function cursorLineOffset(lines: readonly string[], height: number): number {
+	if (lines.length <= height || height <= 0) return 0;
+	const cursorLine = lines.findIndex((line) => line.includes(CURSOR_MARKER));
+	return cursorLine >= height ? cursorLine - height + 1 : 0;
 }
 
-function measureWidth(context: LayoutContext, component: Component, width: number): number {
+export function measureHeight(context: MeasureContext, component: Component, width: number): number {
+	const safeWidth = Math.max(1, Math.floor(width));
+	const node = getLayoutNode(component);
+	if (node?.type === "box") {
+		const innerWidth = Math.max(1, safeWidth - node.insets.left - node.insets.right);
+		let childrenHeight = 0;
+		for (const child of node.children) {
+			childrenHeight += measureHeight(context, child, innerWidth);
+		}
+		if (
+			childrenHeight === 0 &&
+			node.insets.top === 0 &&
+			node.insets.bottom === 0
+		) {
+			return 0;
+		}
+		return node.insets.top + childrenHeight + node.insets.bottom;
+	}
+	return renderCached(context, component, safeWidth).length;
+}
+
+export function measureWidth(context: MeasureContext, component: Component, width: number): number {
 	return renderCached(context, component, width).reduce((max, line) => Math.max(max, visibleWidth(line)), 0);
+}
+
+function planVStack(
+	context: MeasureContext,
+	node: StackLayoutNode,
+	width: number,
+	height: number | undefined,
+): VStackPlan {
+	const entries = visibleStackEntries(node.entries, context.viewport);
+	const intrinsicHeights = entries.map((entry) =>
+		typeof entry.basis === "number" ? entry.basis : measureHeight(context, entry.component, width),
+	);
+	const heights = allocateStackSizes(entries, intrinsicHeights, height, node.gap);
+	const naturalHeight = heights.reduce((sum, size) => sum + size, 0) + Math.max(0, entries.length - 1) * node.gap;
+	return { entries, heights, height: height === undefined ? naturalHeight : Math.max(0, Math.floor(height)) };
+}
+
+function planHStack(
+	context: MeasureContext,
+	node: StackLayoutNode,
+	width: number,
+	height: number | undefined,
+): HStackPlan {
+	const entries = visibleStackEntries(node.entries, context.viewport);
+	const intrinsicWidths = entries.map((entry) =>
+		typeof entry.basis === "number" ? entry.basis : measureWidth(context, entry.component, width),
+	);
+	const widths = allocateStackSizes(entries, intrinsicWidths, width, node.gap);
+	const naturalHeights = entries.map((entry, index) =>
+		measureHeight(context, entry.component, Math.max(1, widths[index]!)),
+	);
+	const tallest = naturalHeights.reduce((max, childHeight) => Math.max(max, childHeight), 0);
+	return { entries, widths, naturalHeights, height: height === undefined ? tallest : Math.max(0, height) };
+}
+
+export function naturalLayoutHeight(context: MeasureContext, component: Component, width: number): number {
+	const safeWidth = Math.max(1, Math.floor(width));
+	const node = getLayoutNode(component);
+	if (!node) return renderCached(context, component, safeWidth).length;
+	switch (node.type) {
+		case "box":
+			return measureHeight(context, component, safeWidth);
+		case "scroll":
+			return naturalLayoutHeight(context, node.component, node.state.getContentWidth(safeWidth));
+		case "vstack":
+			return planVStack(context, node, safeWidth, undefined).height;
+		case "hstack":
+			return planHStack(context, node, safeWidth, undefined).height;
+	}
 }
 
 function withParent(box: LayoutBox, parent: LayoutBox): LayoutBox {
@@ -124,11 +219,7 @@ function layoutComponent(
 	if (!node) {
 		const lines = renderCached(context, component, safeWidth);
 		const allocatedHeight = height === undefined ? lines.length : Math.max(0, Math.floor(height));
-		let lineOffset = 0;
-		if (lines.length > allocatedHeight && allocatedHeight > 0) {
-			const cursorLine = lines.findIndex((line) => line.includes(CURSOR_MARKER));
-			if (cursorLine >= allocatedHeight) lineOffset = cursorLine - allocatedHeight + 1;
-		}
+		const lineOffset = cursorLineOffset(lines, allocatedHeight);
 		return {
 			component,
 			rect: { x, y, width: safeWidth, height: allocatedHeight },
@@ -138,6 +229,54 @@ function layoutComponent(
 			lineOffset,
 			layer: 0,
 		};
+	}
+
+	if (node.type === "box") {
+		const innerRenderWidth = Math.max(1, safeWidth - node.insets.left - node.insets.right);
+		const naturalHeight =
+			height === undefined
+				? measureHeight(context, component, safeWidth)
+				: 0;
+		const allocatedHeight = height === undefined ? naturalHeight : Math.max(0, Math.floor(height));
+		const rect = { x, y, width: safeWidth, height: allocatedHeight };
+		const boxClip = intersect(clip, rect);
+		const innerWidth = Math.max(0, safeWidth - node.insets.left - node.insets.right);
+		const innerHeight = Math.max(0, allocatedHeight - node.insets.top - node.insets.bottom);
+		const innerRect = {
+			x: x + node.insets.left,
+			y: y + node.insets.top,
+			width: innerWidth,
+			height: innerHeight,
+		};
+		const innerClip = intersect(boxClip, innerRect);
+		const box: LayoutBox = {
+			component,
+			rect,
+			clip: boxClip,
+			children: [],
+			paintFrame: node.paintFrame,
+			layer: 0,
+		};
+		if (innerWidth <= 0 || (height !== undefined && innerHeight <= 0)) {
+			return box;
+		}
+		if (node.children.length === 1) {
+			const childHeight = height === undefined ? undefined : innerHeight;
+			box.children.push(
+				withParent(
+					layoutComponent(context, node.children[0]!, innerRect.x, innerRect.y, innerRenderWidth, childHeight, innerClip),
+					box,
+				),
+			);
+		} else {
+			let childY = innerRect.y;
+			for (const child of node.children) {
+				const childBox = layoutComponent(context, child, innerRect.x, childY, innerRenderWidth, undefined, innerClip);
+				box.children.push(withParent(childBox, box));
+				childY += childBox.rect.height;
+			}
+		}
+		return box;
 	}
 
 	if (node.type === "scroll") {
@@ -174,15 +313,8 @@ function layoutComponent(
 		return box;
 	}
 
-	const entries = visibleStackEntries(node.entries, context.viewport);
-	const gapTotal = Math.max(0, entries.length - 1) * node.gap;
 	if (node.type === "vstack") {
-		const intrinsicHeights = entries.map((entry) =>
-			typeof entry.basis === "number" ? entry.basis : measureHeight(context, entry.component, safeWidth),
-		);
-		const sizes = allocateStackSizes(entries, intrinsicHeights, height, node.gap);
-		const naturalHeight = sizes.reduce((sum, size) => sum + size, 0) + gapTotal;
-		const allocatedHeight = height === undefined ? naturalHeight : Math.max(0, Math.floor(height));
+		const { entries, heights, height: allocatedHeight } = planVStack(context, node, safeWidth, height);
 		const rect = { x, y, width: safeWidth, height: allocatedHeight };
 		const box: LayoutBox = {
 			component,
@@ -195,26 +327,16 @@ function layoutComponent(
 		for (let index = 0; index < entries.length; index++) {
 			box.children.push(
 				withParent(
-					layoutComponent(context, entries[index]!.component, x, childY, safeWidth, sizes[index]!, box.clip),
+					layoutComponent(context, entries[index]!.component, x, childY, safeWidth, heights[index]!, box.clip),
 					box,
 				),
 			);
-			childY += sizes[index]! + node.gap;
+			childY += heights[index]! + node.gap;
 		}
 		return box;
 	}
 
-	const intrinsicWidths = entries.map((entry) =>
-		typeof entry.basis === "number" ? entry.basis : measureWidth(context, entry.component, safeWidth),
-	);
-	const widths = allocateStackSizes(entries, intrinsicWidths, safeWidth, node.gap);
-	const intrinsicHeights = entries.map((entry, index) =>
-		measureHeight(context, entry.component, Math.max(1, widths[index]!)),
-	);
-	const allocatedHeight =
-		height === undefined
-			? intrinsicHeights.reduce((max, childHeight) => Math.max(max, childHeight), 0)
-			: Math.max(0, height);
+	const { entries, widths, naturalHeights, height: allocatedHeight } = planHStack(context, node, safeWidth, height);
 	const rect = { x, y, width: safeWidth, height: allocatedHeight };
 	const box: LayoutBox = {
 		component,
@@ -225,7 +347,7 @@ function layoutComponent(
 	};
 	let childX = x;
 	for (let index = 0; index < entries.length; index++) {
-		const naturalChildHeight = intrinsicHeights[index]!;
+		const naturalChildHeight = naturalHeights[index]!;
 		const childHeight = node.align === "stretch" ? allocatedHeight : Math.min(allocatedHeight, naturalChildHeight);
 		let childY = y;
 		if (node.align === "center") childY += Math.floor((allocatedHeight - childHeight) / 2);
@@ -334,8 +456,8 @@ function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number): v
 	}
 }
 
-function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
-	if (box.lines) {
+export function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
+	if (box.lines && box.clip.width > 0 && box.clip.height > 0) {
 		const offset = box.lineOffset ?? 0;
 		const firstRow = Math.max(box.rect.y, box.clip.y, 0);
 		const lastRow = Math.min(box.rect.y + box.rect.height, box.clip.y + box.clip.height, screen.length);
@@ -385,6 +507,7 @@ function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
 	}
 
 	paintScrollbar(box, screen, totalWidth);
+	box.paintFrame?.(box.rect, box.clip, screen, totalWidth);
 }
 
 /**
@@ -464,6 +587,14 @@ export function getScrollViewsAt(frame: LayoutFrame, x: number, y: number): Scro
 	const visit = (box: LayoutBox, depth: number): void => {
 		if (!containsPoint(box.clip, x, y)) return;
 		if (box.scrollView && containsPoint(box.rect, x, y)) result.push({ scrollView: box.scrollView, depth });
+		const singleChild = box.paintFrame && box.children.length === 1 ? box.children[0] : undefined;
+		if (
+			singleChild?.scrollView &&
+			containsPoint(box.rect, x, y) &&
+			!containsPoint(singleChild.clip, x, y)
+		) {
+			result.push({ scrollView: singleChild.scrollView, depth: depth + 1 });
+		}
 		for (const child of box.children) visit(child, depth + 1);
 	};
 	visit(frame.root, 0);

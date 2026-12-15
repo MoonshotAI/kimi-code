@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
@@ -5,9 +8,9 @@ import {
   KimiError,
   type CreatedWorktree,
   type WorktreeCreateEvent,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   WorktreeCreationController,
@@ -82,6 +85,7 @@ function makeHost() {
     applyWorkLocation: vi.fn(async () => {}),
     showError: vi.fn(),
     exitWithError: vi.fn(),
+    track: vi.fn(),
   };
   const controller = new WorktreeCreationController(host as unknown as WorktreeCreationHost);
   const text = (): string =>
@@ -103,10 +107,7 @@ function makeHost() {
 describe('WorktreeCreationController', () => {
   beforeEach(() => {
     vi.stubEnv('HOME', '/home/me');
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
+    vi.stubEnv('USERPROFILE', '/home/me');
   });
 
   it('creates and enters the worktree', async () => {
@@ -139,7 +140,7 @@ describe('WorktreeCreationController', () => {
         '',
         '✓ Entered worktree fix-login',
         '  Uncommitted changes in /repo stay there.',
-        "  packages/foo doesn't exist at this commit, so the session starts at the worktree root.",
+        `  ${join('packages', 'foo')} doesn't exist at this commit, so the session starts at the worktree root.`,
       ].join('\n'),
     );
     expect(controller.busy).toBe(false);
@@ -220,6 +221,60 @@ describe('WorktreeCreationController', () => {
     expect(controller.busy).toBe(false);
   });
 
+  it('rejects before creating a worktree when beforeCreate throws', async () => {
+    const { host, controller, text } = makeHost();
+    const onRejected = vi.fn();
+
+    await controller.run(
+      { name: 'fix-login', mode: 'move' },
+      {
+        beforeCreate: () => {
+          throw new Error('Background task is still running.');
+        },
+        onRejected,
+      },
+    );
+
+    expect(host.harness.createWorktree).not.toHaveBeenCalled();
+    expect(onRejected).toHaveBeenCalledWith(expect.objectContaining({ message: 'Background task is still running.' }));
+    expect(text()).toBe('');
+  });
+
+  it('reports moved session completion and preserves the created worktree if moving throws', async () => {
+    const { controller, text } = makeHost();
+
+    await controller.run({ name: 'fix-login', mode: 'move' }, { enter: async () => true });
+    expect(text()).toBe(['', '✓ Moved session to worktree fix-login'].join('\n'));
+
+    const failed = makeHost();
+    const repoDir = mkdtempSync(join(tmpdir(), 'kimi-wt-sub-fail-'));
+    const subDir = join(repoDir, 'packages', 'sub');
+    mkdirSync(subDir, { recursive: true });
+    try {
+      failed.host.state.appState = { workDir: subDir, projectRoot: repoDir } as {
+        workDir: string;
+        projectRoot?: string;
+      };
+      failed.host.harness.createWorktree.mockImplementationOnce(
+        succeed(createdWorktree({ repoRoot: repoDir, sourceRoot: repoDir })),
+      );
+      await failed.controller.run(
+        { name: 'fix-login', mode: 'move' },
+        {
+          enter: async () => {
+            throw new Error('Turn is running.');
+          },
+        },
+      );
+      const normalized = failed.text().replaceAll(/\n\s+/g, ' ');
+      expect(normalized).toContain("✗ Created worktree fix-login, couldn't move session");
+      expect(normalized).toContain('Turn is running.');
+      expect(normalized).toContain(`Session stays in ${subDir}. Run /worktree to open fix-login.`);
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
   it('shows the git error under the failed step and retries on Try again', async () => {
     const { host, controller, text, choose } = makeHost();
     host.harness.createWorktree.mockImplementationOnce(
@@ -244,6 +299,10 @@ describe('WorktreeCreationController', () => {
 
     expect(host.harness.createWorktree).toHaveBeenCalledTimes(2);
     expect(text()).toContain('✓ Entered worktree fix-login');
+    expect(host.track).toHaveBeenCalledWith('worktree_action_invoked', {
+      action: 'retry',
+      source: 'cli_prompt',
+    });
   });
 
   it('stays in the source directory when the failure prompt is dismissed', async () => {
@@ -263,6 +322,10 @@ describe('WorktreeCreationController', () => {
     expect(host.applyWorkLocation).not.toHaveBeenCalled();
     expect(text()).toContain("✗ Couldn't copy files from .worktreeinclude");
     expect(controller.busy).toBe(false);
+    expect(host.track).toHaveBeenCalledWith('worktree_action_invoked', {
+      action: 'use_local',
+      source: 'cli_prompt',
+    });
   });
 
   it('cancels a running creation and stays in the source directory', async () => {
@@ -287,6 +350,10 @@ describe('WorktreeCreationController', () => {
     expect(text()).toBe(['', '● Cancelled. Staying in /repo.'].join('\n'));
     expect(controller.cancel()).toBe(false);
     expect(host.applyWorkLocation).not.toHaveBeenCalled();
+    expect(host.track).toHaveBeenCalledWith('worktree_action_invoked', {
+      action: 'cancel',
+      source: 'cli_prompt',
+    });
   });
 
   it('falls back to projectRoot when creating a worktree from a missing workDir', async () => {

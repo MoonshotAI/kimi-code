@@ -107,7 +107,6 @@ describe('MCP authorization card', () => {
       expect(host.textContent).not.toContain(request.authorizationUrl);
       expect(host.textContent).toContain('已过期');
     } finally {
-      vi.unstubAllGlobals();
       open.mockRestore();
       vi.useRealTimers();
     }
@@ -116,6 +115,11 @@ describe('MCP authorization card', () => {
 
 describe('GenericTool computer use row', () => {
   const tool = { name: 'mcp__kimi-cu__get_app_state', arg: '{"mode":"image","app":"com.google.Chrome"}' };
+  const attachmentNotes = [
+    'Attachment reference: "kimi-file://f_mcp_1"',
+    'Session-relative attachment: "media/f_mcp_1.png"',
+    'MIME: "image/png"; size: 4 bytes. Pass the attachment reference to Read or ReadMediaFile in the current session.',
+  ];
 
   it.each([
     ['en', 'Screenshot app'],
@@ -191,7 +195,6 @@ describe('GenericTool computer use row', () => {
     expect([...host.querySelectorAll('.tl-name')].map((n) => n.textContent)).toEqual(realCalls.map((c) => c.label));
     expect([...host.querySelectorAll('.tl-dim')].map((n) => n.textContent)).toEqual(['com.anysphere.sand']);
     expect(host.textContent).not.toMatch(/[{}"]/);
-    vi.unstubAllGlobals();
   });
 
   it('keeps the activity run open between steps and folds when the run settles', async () => {
@@ -226,7 +229,6 @@ describe('GenericTool computer use row', () => {
     state.streaming = false;
     await nextTick();
     expect(host.querySelector('.ar-head')?.getAttribute('aria-expanded')).toBe('false');
-    vi.unstubAllGlobals();
   });
 
   it('renders other MCP tools with the raw name and args', () => {
@@ -234,60 +236,77 @@ describe('GenericTool computer use row', () => {
     expect(host.querySelector('.tl-name')?.textContent).toBe('mcp__other__click');
     expect(host.querySelector('.tl-dim')?.textContent).toBe('{"x":1}');
   });
+
+  it('keeps the computer use row for a returned screenshot and shows it when expanded', async () => {
+    mount({ ...tool, media: { kind: 'image', url: 'data:image/png;base64,AAAA' } }, 'en');
+    expect(host.querySelector('.tl-name')?.textContent).toBe('Screenshot app');
+    expect(host.querySelector('img')).toBeNull();
+    host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+    await nextTick();
+    expect(host.querySelector('.gt-media img')).not.toBeNull();
+    expect(host.querySelector('.media-title')).toBeNull();
+    expect(host.textContent).not.toContain('mcp__');
+  });
+
+  it('lets an image-only MCP result expand to just the image', async () => {
+    mount(
+      {
+        name: 'mcp__other__snap',
+        arg: '',
+        output: attachmentNotes,
+        resultText: '',
+        media: { kind: 'image', url: 'data:image/png;base64,AAAA' },
+      },
+      'en',
+    );
+    host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+    await nextTick();
+    expect(host.querySelector('.gt-media img')).not.toBeNull();
+    expect(host.textContent).not.toContain('No output');
+    expect(host.textContent).not.toContain('kimi-file://');
+  });
+
+  it('shows the text of a media result without the attachment notes meant for the model', async () => {
+    const text = 'Window "Settings" (1200x760), section General.';
+    mount(
+      {
+        ...tool,
+        output: [text, ...attachmentNotes],
+        resultText: text,
+        media: { kind: 'image', url: 'data:image/png;base64,AAAA' },
+      },
+      'en',
+    );
+    host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+    await nextTick();
+    expect(host.querySelector('.gt-media img')).not.toBeNull();
+    expect(host.textContent).toContain(text);
+    expect(host.textContent).not.toContain('kimi-file://');
+  });
 });
 
-describe('Auto Review hint', () => {
-  const HINT = 'Auto Review in progress…';
-
-  function mountReviewingRun(): ToolCall {
-    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-    const i18n = createKimiI18n({ locale: 'en' });
-    setKimiClientDeps({
-      t: (key: string, params?: Record<string, unknown>) =>
-        params === undefined ? i18n.global.t(key) : i18n.global.t(key, params),
-    } as never);
-    const tool = reactive({ id: 'call_1', name: 'mcp__other__click', arg: '{"x":1}', status: 'running', autoReviewing: true } as ToolCall);
-    app = createApp({ setup: () => () => h(ActivityRun, { items: [{ kind: 'tool', tool }], live: true, forceOpen: true }) });
-    app.use(i18n);
-    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
-    app.mount(host);
-    return tool;
-  }
-
-  const rowHint = () => [...host.querySelectorAll('.tl-faint')].some((node) => node.textContent === HINT);
-  const summaryHint = () => host.querySelector('.ar-sum')?.textContent?.includes(HINT) === true;
-
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  });
-
-  it('shows the hint on the tool row and the run summary once a review passes 3 seconds', async () => {
-    const tool = mountReviewingRun();
+describe('GenericTool ReadMediaFile row', () => {
+  it('shows the type, size and dimensions under the expanded image without repeating the file name', async () => {
+    mount(
+      {
+        name: 'ReadMediaFile',
+        arg: '{"path":"assets/poster.png"}',
+        media: {
+          kind: 'image',
+          url: 'data:image/png;base64,AAAA',
+          path: 'assets/poster.png',
+          mimeType: 'image/png',
+          bytes: 1_258_291,
+          dimensions: '1024x1024',
+        },
+      },
+      'en',
+    );
+    expect(host.querySelector('.media-details')).toBeNull();
+    host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
     await nextTick();
-    expect([rowHint(), summaryHint()]).toEqual([false, false]);
-
-    await vi.advanceTimersByTimeAsync(2_999);
-    expect([rowHint(), summaryHint()]).toEqual([false, false]);
-
-    await vi.advanceTimersByTimeAsync(1);
-    expect([rowHint(), summaryHint()]).toEqual([true, true]);
-
-    tool.autoReviewing = undefined;
-    await nextTick();
-    expect([rowHint(), summaryHint()]).toEqual([false, false]);
-  });
-
-  it('never shows the hint for a review that finishes within 3 seconds', async () => {
-    const tool = mountReviewingRun();
-    await vi.advanceTimersByTimeAsync(2_000);
-    tool.autoReviewing = undefined;
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect([rowHint(), summaryHint()]).toEqual([false, false]);
+    expect(host.querySelector('.gt-media img')).not.toBeNull();
+    expect(host.querySelector('.media-details')?.textContent).toBe('image/png · 1.2 MB · 1024x1024');
   });
 });
 

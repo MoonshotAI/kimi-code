@@ -1,11 +1,11 @@
-import type { HostUiCapability, ContentPart } from '@moonshot-ai/agent-core-v2';
+import type { HostUiCapability, ContentPart, ClientKind } from '@moonshot-ai/agent-core-v2';
 import type {
   ExportSessionManifest,
   ShellEnvironment,
-} from '@moonshot-ai/agent-core-v2/app/sessionExport/sessionExport';
+} from '@moonshot-ai/agent-core-v2/features/sessionExport/sessionExport';
 import type { EnvironmentStatus as SessionEnvironmentStatus } from '@moonshot-ai/agent-core-v2/environment/environment';
 import type { RemoteEnvironmentEntry } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
-import type { KimiHostIdentity, OAuthRefreshOutcome } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity, OAuthRefreshOutcome } from '@moonshot-ai/kimi-code-account';
 
 import type { ResumeSessionResult } from '#/replay';
 import type { PermissionMode } from '#/permission';
@@ -33,6 +33,7 @@ export interface AgentEnvironmentBinding {
 }
 
 export type { EnvironmentStatus as SessionEnvironmentStatus } from '@moonshot-ai/agent-core-v2/environment/environment';
+export type { ClientKind, VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 
 export type SessionEnvironmentType = 'local' | 'ssh' | 'docker' | 'command';
 
@@ -144,7 +145,7 @@ export type { ToolInfo } from '#/tool';
 export type {
   ExportSessionManifest,
   ShellEnvironment,
-} from '@moonshot-ai/agent-core-v2/app/sessionExport/sessionExport';
+} from '@moonshot-ai/agent-core-v2/features/sessionExport/sessionExport';
 
 export interface CronTaskSnapshot {
   readonly id: string;
@@ -336,6 +337,7 @@ export interface KimiHarnessOptions {
    * offer the dependent tool.
    */
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly clientKind?: ClientKind;
   readonly telemetry?: TelemetryClient | undefined;
   readonly onOAuthRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
   /**
@@ -427,6 +429,11 @@ export interface ResumeSessionInput {
 
 export interface ReloadSessionInput extends ResumeSessionInput {
   readonly forcePluginSessionStartReminder?: boolean;
+}
+
+export interface MoveSessionInput {
+  readonly id: string;
+  readonly workDir: string;
 }
 
 export interface AddAdditionalDirInput {

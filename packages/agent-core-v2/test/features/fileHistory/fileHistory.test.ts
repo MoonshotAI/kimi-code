@@ -1,9 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { edit, read, say, write } from '@moonshot-ai/testkit/model';
 import { Immer } from 'immer';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { popConstructionFrame, pushConstructionFrame } from '#/_base/di/fiber';
@@ -12,9 +14,8 @@ import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
-import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus, type ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IAgentFileHistoryService, type FileBackupEntry, type FileHistoryState } from '#/features/fileHistory/fileHistory';
@@ -54,7 +55,15 @@ import type { RunnableToolExecution } from '#/tool/toolContract';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { registerTestAgentWire, registerTestEventDispatcher, testWireScope } from '../../wire/stubs';
-import { createTestAgent, homeDirServices } from '../../harness';
+import {
+  createTestAgent,
+  homeDirServices,
+  hostEnvironmentServices,
+  testkitAgentFixtures,
+  useTestkitModel,
+  type TestkitAgentFixtures,
+} from '../../harness';
+import { hostPathClass } from '../../mcpCore/stubs';
 
 const SCOPE = 'wire';
 const KEY = 'file-history-test';
@@ -214,14 +223,20 @@ describe('AgentFileHistoryService', () => {
 
   function startTurn(turnId: number): void {
     eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId, origin: USER_PROMPT_ORIGIN }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+      }),
       scopeCtx.agentContext,
     );
   }
 
   function endTurn(turnId: number): void {
     eventBus.publish(
-      new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+      }),
       scopeCtx.agentContext,
     );
   }
@@ -715,35 +730,27 @@ describe('file history session lists', () => {
 });
 
 describe('file history through real scripted turns', () => {
+  const model = useTestkitModel();
+
   it('checkpoints edits across turns and serves exact per-turn changes', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'file-history-e2e-'));
     const home = await mkdtemp(join(tmpdir(), 'file-history-home-'));
     const file = join(dir, 'notes.txt');
     await writeFile(file, 'alpha\nbeta\n');
-    const ctx = createTestAgent(homeDirServices(home));
+    const ctx = createTestAgent(homeDirServices(home), hostEnvironmentServices(home, hostPathClass), { model: model() });
     try {
       await ctx.rpc.setPermission({ mode: 'yolo' });
 
-      const editCall = (id: string, oldString: string, newString: string): ToolCall => ({
-        type: 'function',
-        id,
-        name: 'Edit',
-        arguments: JSON.stringify({ path: file, old_string: oldString, new_string: newString }),
-      });
-      const readCall: ToolCall = {
-        type: 'function',
-        id: 'call_r1',
-        name: 'Read',
-        arguments: JSON.stringify({ path: file }),
-      };
-      ctx.mockNextResponse({ type: 'text', text: 'Reading.' }, readCall);
-      ctx.mockNextResponse({ type: 'text', text: 'First edit.' }, editCall('call_e1', 'beta', 'gamma'));
-      ctx.mockNextResponse({ type: 'text', text: 'Second edit.' }, editCall('call_e2', 'gamma', 'delta'));
-      ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+      model().script(
+        read(file, { id: 'call_r1', text: 'Reading.' }),
+        edit({ path: file, old_string: 'beta', new_string: 'gamma' }, { id: 'call_e1', text: 'First edit.' }),
+        edit({ path: file, old_string: 'gamma', new_string: 'delta' }, { id: 'call_e2', text: 'Second edit.' }),
+        say('Done.'),
+      );
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Edit the file twice' }] });
       await ctx.untilTurnEnd();
 
-      ctx.mockNextResponse({ type: 'text', text: 'Nothing else.' });
+      model().script(say('Nothing else.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Thanks' }] });
       await ctx.untilTurnEnd();
 
@@ -752,20 +759,20 @@ describe('file history through real scripted turns', () => {
       expect(await readFile(file, 'utf8')).toBe('alpha\ndelta\n');
 
       const state = service.history();
-      expect(state.tracked).toEqual([file]);
+      expect(state.tracked).toEqual([slashPathOf(file)]);
       const startOfTurn0 = state.checkpoints.find((c) => c.turnId === 0);
       const endOfTurn0 = state.checkpoints.find((c) => c.turnId === 0 && c.phase === 'end');
       const startOfTurn1 = state.checkpoints.find((c) => c.turnId === 1);
-      expect(startOfTurn0?.entries[file]?.version).toBe(1);
-      expect(endOfTurn0?.entries[file]?.version).toBe(2);
-      expect(startOfTurn1?.entries[file]).toBeUndefined();
+      expect(startOfTurn0?.entries[slashPathOf(file)]?.version).toBe(1);
+      expect(endOfTurn0?.entries[slashPathOf(file)]?.version).toBe(2);
+      expect(startOfTurn1?.entries[slashPathOf(file)]).toBeUndefined();
 
-      expect((await service.contentAt(0, file))?.content).toBe('alpha\nbeta\n');
-      expect((await service.contentAt(0, file, 'end'))?.content).toBe('alpha\ndelta\n');
-      expect(await service.contentAt(1, file)).toBeUndefined();
+      expect((await service.contentAt(0, slashPathOf(file)))?.content).toBe('alpha\nbeta\n');
+      expect((await service.contentAt(0, slashPathOf(file), 'end'))?.content).toBe('alpha\ndelta\n');
+      expect(await service.contentAt(1, slashPathOf(file))).toBeUndefined();
 
       expect(await service.changes(0)).toEqual([
-        { path: file, status: 'modified', additions: 1, deletions: 1 },
+        { path: slashPathOf(file), status: 'modified', additions: 1, deletions: 1 },
       ]);
       expect(await service.changes(1)).toEqual([]);
 
@@ -782,22 +789,15 @@ describe('file history through real scripted turns', () => {
   it('records a Write-created file as added with its real content', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'file-history-e2e-'));
     const file = join(dir, 'fresh.txt');
-    const ctx = createTestAgent();
+    const ctx = createTestAgent(hostEnvironmentServices(homedir(), hostPathClass), { model: model() });
     try {
       await ctx.rpc.setPermission({ mode: 'yolo' });
 
-      const writeCall: ToolCall = {
-        type: 'function',
-        id: 'call_w1',
-        name: 'Write',
-        arguments: JSON.stringify({ path: file, content: 'one\ntwo\nthree\n' }),
-      };
-      ctx.mockNextResponse({ type: 'text', text: 'Writing.' }, writeCall);
-      ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+      model().script(write({ path: file, content: 'one\ntwo\nthree\n' }, { id: 'call_w1', text: 'Writing.' }), say('Done.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Create the file' }] });
       await ctx.untilTurnEnd();
 
-      ctx.mockNextResponse({ type: 'text', text: 'Idle.' });
+      model().script(say('Idle.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Thanks' }] });
       await ctx.untilTurnEnd();
 
@@ -805,12 +805,12 @@ describe('file history through real scripted turns', () => {
       await service.settled();
 
       const state = service.history();
-      expect(state.checkpoints.find((c) => c.turnId === 0)?.entries[file]).toEqual({
+      expect(state.checkpoints.find((c) => c.turnId === 0)?.entries[slashPathOf(file)]).toEqual({
         key: null,
         version: 1,
       });
       expect(await service.changes(0)).toEqual([
-        { path: file, status: 'added', additions: 3, deletions: 0 },
+        { path: slashPathOf(file), status: 'added', additions: 3, deletions: 0 },
       ]);
     } finally {
       await ctx.dispose();
@@ -819,8 +819,122 @@ describe('file history through real scripted turns', () => {
   });
 });
 
-describe('displacedCheckpoints', () => {
-  function record(turnId: number, phase: 'start' | 'end') {
+const fileHistoryEngineTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(hostEnvironmentServices(homedir(), hostPathClass)));
+
+describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
+  fileHistoryEngineTest(
+    'attributes checkpoints to the active core turn across steps and skips gate-blocked turns',
+    async ({ agent, model }) => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), 'file-history-testkit-')));
+      try {
+        const notes = join(dir, 'notes.txt');
+        const created = join(dir, 'created.txt');
+        await writeFile(notes, 'alpha\nbeta\n');
+        await agent.restorePersisted();
+        await agent.rpc.setPermission({ mode: 'yolo' });
+        const service = agent.get(IAgentFileHistoryService);
+        const loop = agent.get(IAgentLoopService);
+
+        model.script(
+          read(notes),
+          edit({ path: notes, old_string: 'beta', new_string: 'gamma' }),
+          say('Edited notes.'),
+        );
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Read then edit notes' }] });
+        await agent.untilTurnEnd();
+        await service.settled();
+
+        expect(service.history().checkpoints.map((c) => ({ turnId: c.turnId, phase: c.phase }))).toEqual([
+          { turnId: 0, phase: 'start' },
+          { turnId: 0, phase: 'end' },
+        ]);
+        expect(await service.changes(0)).toEqual([
+          { path: slashPathOf(notes), status: 'modified', additions: 1, deletions: 1 },
+        ]);
+
+        const gate = loop.hooks.onBeforeSubmitPrompt.register('test-block-file-history', async (ctx, next) => {
+          ctx.block = true;
+          await next();
+        });
+        try {
+          await expect(
+            loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
+          ).resolves.toBeUndefined();
+          await expect(loop.waitPrompt('blocked-fh', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+        } finally {
+          gate.dispose();
+        }
+        await service.settled();
+        expect(service.history().checkpoints.some((c) => c.turnId === 1)).toBe(false);
+
+        model.script(
+          write({ path: created, content: 'fresh\n' }),
+          say('Created file.'),
+        );
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Create a file' }] });
+        await agent.untilTurnEnd();
+        await service.settled();
+
+        expect(
+          service.history().checkpoints.some(
+            (c) => c.turnId === 2 && c.phase === 'start' && c.entries[slashPathOf(created)] !== undefined,
+          ),
+        ).toBe(true);
+        expect(service.history().checkpoints.some((c) => c.turnId === 2 && c.phase === 'end')).toBe(true);
+        expect(await service.changes(2)).toEqual([
+          { path: slashPathOf(created), status: 'added', additions: 1, deletions: 0 },
+        ]);
+        expect((await service.contentAt(0, slashPathOf(notes)))?.content).toBe('alpha\nbeta\n');
+        expect((await service.contentAt(0, slashPathOf(notes), 'end'))?.content).toBe('alpha\ngamma\n');
+        expect(await service.turnRecorded(0)).toBe(true);
+        expect(await service.turnRecorded(1)).toBe(false);
+        expect(await service.turnRecorded(2)).toBe(true);
+
+        await agent.expectResumeMatches();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  fileHistoryEngineTest(
+    'serves the same per-turn changes after a resume when one turn edits several files',
+    async ({ agent, model }) => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), 'file-history-testkit-')));
+      try {
+        const readme = join(dir, 'README.md');
+        const notes = join(dir, 'notes.txt');
+        await writeFile(readme, '# Demo\n\nOld intro line.\nKeep me.\n');
+        await writeFile(notes, 'alpha\nbeta\n');
+        await agent.restorePersisted();
+        await agent.rpc.setPermission({ mode: 'yolo' });
+
+        model.script(
+          edit({ path: notes, old_string: 'beta', new_string: 'gamma' }),
+          edit({ path: readme, old_string: 'Old intro line.', new_string: 'New intro line.\nSecond intro line.' }),
+          say('Edited both.'),
+        );
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Edit both files' }] });
+        await agent.untilTurnEnd();
+        await agent.get(IAgentFileHistoryService).settled();
+
+        const expected = [
+          { path: slashPathOf(readme), status: 'modified', additions: 2, deletions: 1 },
+          { path: slashPathOf(notes), status: 'modified', additions: 1, deletions: 1 },
+        ];
+        expect(await agent.get(IAgentFileHistoryService).changes(0)).toEqual(expected);
+
+        const resumed = await agent.resumeFromWire();
+        expect(await resumed.get(IAgentFileHistoryService).changes(0)).toEqual(expected);
+        expect(resumed.get(IAgentFileHistoryService).history()).toEqual(agent.get(IAgentFileHistoryService).history());
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe('displacedCheckpoints', () => {  function record(turnId: number, phase: 'start' | 'end') {
     return { turnId, phase, entries: {} };
   }
 
@@ -1037,6 +1151,23 @@ describe('fileHistoryKey folds at scale', () => {
 
     const second = foldEvents(events, freshState(), { checkpoints: [], tracked: [] });
     expect(second).toEqual(first);
+  });
+
+  it('folds the whole sequence into one draft, as a resume replays it, to the same state as the linear reference', () => {
+    const events = scriptedEvents();
+    const reference: ReferenceState = { checkpoints: [], tracked: [] };
+    const draft = replayImmer.createDraft(freshState());
+    for (const event of events) {
+      const fold = fileHistoryKey.replayable.folds.get(
+        event instanceof FileHistoryCheckpointed ? FileHistoryCheckpointed : FileHistoryTracked,
+      )!;
+      fold(draft, event, foldCtx);
+      referenceFold(reference, event);
+    }
+    const state = replayImmer.finishDraft(draft) as FileHistoryState;
+    expect(state.tracked).toEqual(reference.tracked);
+    expect(state.checkpoints).toEqual(reference.checkpoints);
+    expect(state).toEqual(foldEvents(events, freshState(), { checkpoints: [], tracked: [] }));
   });
 
   it('resumes folding from a mid-sequence state snapshot identically', () => {

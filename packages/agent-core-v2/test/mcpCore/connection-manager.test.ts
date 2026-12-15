@@ -1,7 +1,6 @@
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'pathe';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -61,13 +60,12 @@ function createManager(options: McpConnectionManagerOptions = {}): McpConnection
   });
 }
 
-import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
+import { deferred, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import {
   crashAfterConnectServer,
   createMemoryMcpOAuthStore,
   cwdStdioServer,
-  hangingListStdioServer,
   hostPathClass,
   mockStdioServer,
   slowStdioServer,
@@ -78,8 +76,70 @@ import {
   type StdioServerCommand,
 } from './stubs';
 
+const MOCK_FOUR_TOOLS = [
+  { name: 'echo', description: 'Echoes input text', inputSchema: { type: 'object' as const } },
+  { name: 'boom', description: 'Always returns an error result', inputSchema: { type: 'object' as const } },
+  { name: 'read_env', description: 'Returns env var value', inputSchema: { type: 'object' as const } },
+  { name: 'whoami', description: 'Returns client name', inputSchema: { type: 'object' as const } },
+];
+
+async function flushMicrotasks(turns = 8): Promise<void> {
+  for (let i = 0; i < turns; i++) {
+    await Promise.resolve();
+  }
+}
+
+function mockSdkClient(
+  tools: readonly { name: string; description?: string; inputSchema: { type: 'object' } }[] = MOCK_FOUR_TOOLS,
+) {
+  const connect = vi.spyOn(Client.prototype, 'connect').mockResolvedValue();
+  const listTools = vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools } as never);
+  const close = vi.spyOn(Client.prototype, 'close').mockResolvedValue();
+  return { connect, listTools, close };
+}
+
 function stdioConfig(server: StdioServerCommand = mockStdioServer()) {
   return { transport: 'stdio' as const, ...server };
+}
+
+function fixedReplyStdioServer(replyBytes: number): StdioServerCommand {
+  const script = [
+    "let pending = '';",
+    "process.stdin.setEncoding('utf8');",
+    "process.stdin.on('data', (chunk) => {",
+    "  pending += chunk;",
+    "  let idx = pending.indexOf('\\n');",
+    "  while (idx >= 0) {",
+    "    const raw = pending.slice(0, idx);",
+    "    pending = pending.slice(idx + 1);",
+    "    idx = pending.indexOf('\\n');",
+    "    if (raw.trim() === '') continue;",
+    "    const msg = JSON.parse(raw);",
+    "    if (msg.method === 'initialize') {",
+    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fixed-reply', version: '1.0.0' } } }) + '\\n');",
+    "    } else if (msg.method === 'tools/list') {",
+    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'fixed', description: 'Returns a fixed-size text', inputSchema: { type: 'object', properties: {} } }] } }) + '\\n');",
+    "    } else if (msg.method === 'tools/call') {",
+    `      process.stdout.write('{"jsonrpc":"2.0","id":' + msg.id + ',"result":{"content":[{"type":"text","text":"' + 'a'.repeat(${replyBytes}) + '"}]}}\\n');`,
+    "    }",
+    "  }",
+    "});",
+  ].join('\n');
+  return { command: process.execPath, args: ['-e', script] };
+}
+
+async function dropAndReconnect(
+  cm: McpConnectionManager,
+  connect: { readonly mock: { readonly instances: readonly unknown[] } },
+  name: string,
+): Promise<number> {
+  (connect.mock.instances.at(-1) as Client | undefined)?.onclose?.();
+  const retryAt = cm.get(name)?.nextRetryAt;
+  expect(retryAt).toBeDefined();
+  const delay = retryAt! - Date.now();
+  await vi.advanceTimersByTimeAsync(Math.ceil(delay) + 1);
+  expect(cm.get(name)?.status).toBe('connected');
+  return delay;
 }
 
 const OAUTH_CHALLENGE = {
@@ -334,6 +394,7 @@ describe('McpConnectionManager', () => {
   });
 
   it('isolates permanent startup and discovery failures without retry or blocking the rest', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const statuses: string[] = [];
     const cm = createManager({
       reconnectRetryEnabled: true,
@@ -348,13 +409,16 @@ describe('McpConnectionManager', () => {
       expect(cm.get('good')?.status).toBe('connected');
       expect(cm.get('bad')?.status).toBe('failed');
       expect(cm.get('bad')?.error).toBeDefined();
-      await sleep(300);
+      expect(cm.get('bad')?.nextRetryAt).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1_000);
       expect(cm.get('bad')?.status).toBe('failed');
       expect(statuses.filter((s) => s.startsWith('bad:'))).toEqual(['bad:pending', 'bad:failed']);
     } finally {
+      vi.useRealTimers();
       await cm.shutdown();
     }
 
+    vi.useFakeTimers();
     const connectSpy = vi.spyOn(Client.prototype, 'connect').mockResolvedValue();
     const listTools = vi.spyOn(Client.prototype, 'listTools');
     const discovery = createManager({
@@ -386,9 +450,10 @@ describe('McpConnectionManager', () => {
       } as never);
       await discovery.connect('schema', { transport: 'http', url: 'https://example.test/mcp' });
       expect(discovery.get('schema')).toMatchObject({ status: 'failed', nextRetryAt: undefined });
-      await sleep(250);
+      await vi.advanceTimersByTimeAsync(1_000);
       expect(listTools).toHaveBeenCalledTimes(4);
     } finally {
+      vi.useRealTimers();
       await discovery.shutdown();
       connectSpy.mockRestore();
       listTools.mockRestore();
@@ -396,6 +461,18 @@ describe('McpConnectionManager', () => {
   }, 20000);
 
   it('markRemoved tombstones the entry: client closed, entry kept, reconnect rejected, in-flight connects invalidated, re-connect revives', async () => {
+    const slowListStarted = deferred();
+    const slowListGate = deferred();
+    let listCalls = 0;
+    const { listTools } = mockSdkClient();
+    listTools.mockImplementation(async () => {
+      listCalls += 1;
+      if (listCalls === 3) {
+        slowListStarted.resolve();
+        await slowListGate.promise;
+      }
+      return { tools: MOCK_FOUR_TOOLS } as never;
+    });
     const cm = createManager();
     try {
       await cm.connectAll({ alpha: stdioConfig() });
@@ -419,16 +496,16 @@ describe('McpConnectionManager', () => {
       expect(cm.get('alpha')?.status).toBe('connected');
       expect(cm.resolved('alpha')).toBeDefined();
 
-      const delayedMockServer = mockStdioServer({ startDelayMs: 400 });
       const connecting = cm.connect('slow', {
-        transport: 'stdio',
-        ...delayedMockServer,
+        ...stdioConfig(),
         startupTimeoutMs: 5_000,
       });
-      await sleep(50);
-      expect(await cm.markRemoved('slow')).toBe(true);
+      await slowListStarted.promise;
+      const removing = cm.markRemoved('slow');
+      slowListGate.resolve();
+      expect(await removing).toBe(true);
       await connecting;
-      await sleep(600);
+      await flushMicrotasks();
       expect(cm.get('slow')?.status).toBe('removed');
       expect(cm.resolved('slow')).toBeUndefined();
       expect(statuses.filter((s) => s.startsWith('slow:'))).toEqual([
@@ -436,27 +513,34 @@ describe('McpConnectionManager', () => {
         'slow:removed',
       ]);
     } finally {
+      slowListGate.resolve();
+      vi.restoreAllMocks();
       await cm.shutdown();
     }
   }, 20000);
 
   it('connect with the identical config is a no-op for a live entry', async () => {
+    const { connect } = mockSdkClient();
     const cm = createManager();
     const statuses: string[] = [];
     cm.onStatusChange((entry) => statuses.push(`${entry.name}:${entry.status}`));
     try {
       await cm.connect('alpha', stdioConfig());
       expect(cm.get('alpha')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(1);
       statuses.length = 0;
 
       await cm.connect('alpha', stdioConfig());
       expect(cm.get('alpha')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(1);
       expect(statuses).toEqual([]);
 
       await cm.connect('alpha', { ...stdioConfig(), startupTimeoutMs: 5_000 });
       expect(cm.get('alpha')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(2);
       expect(statuses).toEqual(['alpha:pending', 'alpha:connected']);
     } finally {
+      vi.restoreAllMocks();
       await cm.shutdown();
     }
   }, 20000);
@@ -467,6 +551,7 @@ describe('McpConnectionManager', () => {
       { transport: 'sse' as const, url: 'https://example.invalid/sse', envVar: 'LEGACY_MCP_TOKEN' },
     ];
     for (const { transport, url, envVar } of cases) {
+      vi.useFakeTimers();
       const statuses: string[] = [];
       const cm = createManager({
         envLookup: () => undefined,
@@ -482,10 +567,12 @@ describe('McpConnectionManager', () => {
         expect(entry?.transport).toBe(transport);
         expect(entry?.status).toBe('failed');
         expect(entry?.error).toContain(`"${envVar}" is not set or is empty`);
-        await sleep(250);
+        expect(entry?.nextRetryAt).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1_000);
         expect(cm.get('remote')?.status).toBe('failed');
         expect(statuses).toEqual(['remote:pending', 'remote:failed']);
       } finally {
+        vi.useRealTimers();
         await cm.shutdown();
       }
     }
@@ -520,16 +607,31 @@ describe('McpConnectionManager', () => {
   }, 15000);
 
   it('reflects the per-server deferred field and the resolved default in the resolved view', async () => {
+    mockSdkClient();
     const cm = createManager();
     try {
       await cm.connectAll({
         plain: stdioConfig(),
-        pinned: { ...stdioConfig(), deferred: true },
+        optedOut: { ...stdioConfig(), deferred: false },
       });
-      expect(cm.resolved('plain')?.deferred).toBe(false);
-      expect(cm.resolved('pinned')?.deferred).toBe(true);
+      expect(cm.resolved('plain')?.deferred).toBe(true);
+      expect(cm.resolved('optedOut')?.deferred).toBe(false);
     } finally {
       await cm.shutdown();
+    }
+
+    const inlineDefault = createManager({
+      resolveDefaults: () => ({ defaultDeferred: false }),
+    });
+    try {
+      await inlineDefault.connectAll({
+        plain: stdioConfig(),
+        pinned: { ...stdioConfig(), deferred: true },
+      });
+      expect(inlineDefault.resolved('plain')?.deferred).toBe(false);
+      expect(inlineDefault.resolved('pinned')?.deferred).toBe(true);
+    } finally {
+      await inlineDefault.shutdown();
     }
 
     const defaulted = createManager({
@@ -561,6 +663,7 @@ describe('McpConnectionManager', () => {
       expect(captured.resolved('plain')?.deferred).toBe(false);
     } finally {
       await captured.shutdown();
+      vi.restoreAllMocks();
     }
   }, 15000);
 
@@ -653,15 +756,20 @@ describe('McpConnectionManager', () => {
   }, 20000);
 
   it('joins in-flight startup and repeated initial loads without stale overwrites', async () => {
+    const connectStarted = deferred();
+    const connectGate = deferred();
+    const { connect: sdkConnect } = mockSdkClient();
+    sdkConnect.mockImplementation(async () => {
+      connectStarted.resolve();
+      await connectGate.promise;
+    });
     const cm = createManager();
     const seen: Array<{ name: string; status: McpServerEntry['status'] }> = [];
     cm.onStatusChange((entry) => {
       seen.push({ name: entry.name, status: entry.status });
     });
-    const delayedMockServer = mockStdioServer({ startDelayMs: 250 });
     const config = {
-      transport: 'stdio' as const,
-      ...delayedMockServer,
+      ...stdioConfig(),
       startupTimeoutMs: 2_000,
     };
 
@@ -672,11 +780,14 @@ describe('McpConnectionManager', () => {
     });
 
     try {
-      await sleep(50);
+      await connectStarted.promise;
+      await flushMicrotasks();
       expect(repeatedSettled).toBe(false);
-      await cm.reconnect('slow');
-      await Promise.all([connect, repeated]);
+      const reconnecting = cm.reconnect('slow');
+      connectGate.resolve();
+      await Promise.all([connect, repeated, reconnecting]);
 
+      expect(sdkConnect).toHaveBeenCalledTimes(1);
       expect(cm.get('slow')).toMatchObject({
         status: 'connected',
         toolCount: 4,
@@ -686,8 +797,10 @@ describe('McpConnectionManager', () => {
         'connected',
       ]);
     } finally {
+      connectGate.resolve();
+      vi.restoreAllMocks();
       await cm.shutdown();
-      await Promise.race([Promise.all([connect, repeated]).catch(() => {}), sleep(1_000)]);
+      await Promise.allSettled([connect, repeated]);
     }
   }, 7000);
 
@@ -720,31 +833,49 @@ describe('McpConnectionManager', () => {
   });
 
   it('reconnectAndJoin joins an in-flight reconnect instead of starting a second one', async () => {
+    const secondStarted = deferred();
+    const secondGate = deferred();
+    let connectCalls = 0;
+    const { connect } = mockSdkClient();
+    connect.mockImplementation(async () => {
+      connectCalls += 1;
+      if (connectCalls === 2) {
+        secondStarted.resolve();
+        await secondGate.promise;
+      }
+    });
     const cm = createManager();
     const seen: Array<{ name: string; status: McpServerEntry['status'] }> = [];
     cm.onStatusChange((entry) => {
       seen.push({ name: entry.name, status: entry.status });
     });
-    const delayedMockServer = mockStdioServer({ startDelayMs: 250 });
 
     try {
       await cm.connectAll({
         slow: {
-          transport: 'stdio',
-          ...delayedMockServer,
+          ...stdioConfig(),
           startupTimeoutMs: 5_000,
         },
       });
       seen.length = 0;
 
-      await Promise.all([cm.reconnectAndJoin('slow'), cm.reconnectAndJoin('slow')]);
+      const first = cm.reconnectAndJoin('slow');
+      await secondStarted.promise;
+      const second = cm.reconnectAndJoin('slow');
+      await flushMicrotasks();
+      expect(connect).toHaveBeenCalledTimes(2);
+      secondGate.resolve();
+      await Promise.all([first, second]);
 
       expect(cm.get('slow')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(2);
       expect(seen.filter((event) => event.name === 'slow').map((event) => event.status)).toEqual([
         'pending',
         'connected',
       ]);
     } finally {
+      secondGate.resolve();
+      vi.restoreAllMocks();
       await cm.shutdown();
     }
   }, 20000);
@@ -784,54 +915,60 @@ describe('McpConnectionManager', () => {
   }, 15000);
 
   it('serializes replacement close and tracks disabled or removed clients through shutdown', async () => {
+    const { close } = mockSdkClient();
     const cm = createManager();
-    let releaseReplacement = (): void => {};
-    let releaseDisable = (): void => {};
-    let releaseRemoval = (): void => {};
+    const replacementGate = deferred();
+    const disableGate = deferred();
+    const removalGate = deferred();
     try {
       await cm.connectAll({ alpha: stdioConfig() });
       expect(cm.list()).toHaveLength(1);
       await cm.shutdown();
       expect(cm.list()).toEqual([]);
 
-      const replacementGate = new Promise<void>((resolve) => {
-        releaseReplacement = resolve;
+      const replacementStarted = deferred();
+      close.mockImplementation(() => {
+        replacementStarted.resolve();
+        return replacementGate.promise;
       });
-      vi.spyOn(Client.prototype, 'close').mockImplementation(() => replacementGate);
       await cm.connectAll({ alpha: stdioConfig() });
       let reconnectSettled = false;
       const reconnect = cm.reconnect('alpha').then(() => {
         reconnectSettled = true;
       });
-      await sleep(50);
+      await replacementStarted.promise;
+      await flushMicrotasks();
       expect(reconnectSettled).toBe(false);
       expect(cm.get('alpha')?.status).toBe('pending');
-      releaseReplacement();
-      vi.restoreAllMocks();
+      close.mockResolvedValue();
+      replacementGate.resolve();
       await reconnect;
       expect(cm.get('alpha')?.status).toBe('connected');
 
-      const disableGate = new Promise<void>((resolve) => {
-        releaseDisable = resolve;
+      const disableStarted = deferred();
+      close.mockImplementation(() => {
+        disableStarted.resolve();
+        return disableGate.promise;
       });
-      vi.spyOn(Client.prototype, 'close').mockImplementation(() => disableGate);
       let disableSettled = false;
       const disabling = cm.connect('alpha', { ...stdioConfig(), enabled: false }).then(() => {
         disableSettled = true;
       });
-      await sleep(50);
+      await disableStarted.promise;
+      await flushMicrotasks();
       expect(disableSettled).toBe(false);
-      releaseDisable();
-      vi.restoreAllMocks();
+      close.mockResolvedValue();
+      disableGate.resolve();
       await disabling;
       expect(cm.get('alpha')?.status).toBe('disabled');
       await cm.connect('alpha', stdioConfig());
       expect(cm.get('alpha')?.status).toBe('connected');
 
-      const removalGate = new Promise<void>((resolve) => {
-        releaseRemoval = resolve;
+      const removalStarted = deferred();
+      close.mockImplementation(() => {
+        removalStarted.resolve();
+        return removalGate.promise;
       });
-      vi.spyOn(Client.prototype, 'close').mockImplementation(() => removalGate);
       let removeSettled = false;
       let shutdownSettled = false;
       const removing = cm.remove('alpha').then(() => {
@@ -840,18 +977,19 @@ describe('McpConnectionManager', () => {
       const shutting = cm.shutdown().then(() => {
         shutdownSettled = true;
       });
-      await sleep(50);
+      await removalStarted.promise;
+      await flushMicrotasks();
       expect(removeSettled).toBe(false);
       expect(shutdownSettled).toBe(false);
-      releaseRemoval();
-      vi.restoreAllMocks();
+      close.mockResolvedValue();
+      removalGate.resolve();
       await Promise.all([removing, shutting]);
       expect(cm.list()).toEqual([]);
       await cm.shutdown();
     } finally {
-      releaseReplacement();
-      releaseDisable();
-      releaseRemoval();
+      replacementGate.resolve();
+      disableGate.resolve();
+      removalGate.resolve();
       vi.restoreAllMocks();
       await cm.shutdown();
     }
@@ -880,6 +1018,17 @@ describe('McpConnectionManager', () => {
   });
 
   it('shutdown cancels in-flight startup without late status updates', async () => {
+    const listStarted = deferred();
+    const listGate = deferred();
+    const { listTools, close } = mockSdkClient();
+    listTools.mockImplementation(async () => {
+      listStarted.resolve();
+      await listGate.promise;
+      return { tools: [] } as never;
+    });
+    close.mockImplementation(async () => {
+      listGate.reject(new Error('client closed'));
+    });
     const cm = createManager();
     const seen: Array<{ name: string; status: McpServerEntry['status'] }> = [];
     cm.onStatusChange((entry) => {
@@ -888,22 +1037,23 @@ describe('McpConnectionManager', () => {
 
     const connectPromise = cm.connectAll({
       slowList: {
-        transport: 'stdio',
-        ...hangingListStdioServer(),
+        ...stdioConfig(),
         startupTimeoutMs: 5_000,
       },
     });
 
-    await sleep(50);
-    await cm.shutdown();
-
-    const result = await Promise.race([
-      connectPromise.then(() => 'resolved' as const),
-      sleep(1_000).then(() => 'hung' as const),
-    ]);
-    expect(result).toBe('resolved');
-    expect(cm.list()).toEqual([]);
-    expect(seen).toEqual([{ name: 'slowList', status: 'pending' }]);
+    try {
+      await listStarted.promise;
+      await cm.shutdown();
+      await connectPromise;
+      expect(close).toHaveBeenCalled();
+      expect(cm.list()).toEqual([]);
+      expect(seen).toEqual([{ name: 'slowList', status: 'pending' }]);
+    } finally {
+      listGate.reject(new Error('cleanup'));
+      vi.restoreAllMocks();
+      await cm.shutdown();
+    }
   }, 2000);
 
   it('honors startupTimeoutMs from the entry or the resolved default by marking slow servers failed', async () => {
@@ -934,29 +1084,215 @@ describe('McpConnectionManager', () => {
   }, 15000);
 
   it('honors startupTimeoutMs while discovering tools', async () => {
+    vi.useFakeTimers();
+    const { listTools } = mockSdkClient();
+    listTools.mockReturnValue(new Promise(() => {}));
     const cm = createManager();
     const connectPromise = cm.connectAll({
       slowList: {
-        transport: 'stdio',
-        ...hangingListStdioServer(),
+        ...stdioConfig(),
         startupTimeoutMs: 100,
       },
     });
     try {
-      const result = await Promise.race([
-        connectPromise.then(() => 'resolved' as const),
-        sleep(1_000).then(() => 'hung' as const),
-      ]);
-      expect(result).toBe('resolved');
+      await vi.advanceTimersByTimeAsync(100);
+      await connectPromise;
 
       const entry = cm.get('slowList');
       expect(entry?.status).toBe('failed');
       expect(entry?.error?.toLowerCase()).toContain('timed out');
     } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
       await cm.shutdown();
-      await Promise.race([connectPromise.catch(() => {}), sleep(1_000)]);
     }
   }, 7000);
+
+  it.each([
+    ['stdio', stdioConfig()],
+    ['http', { transport: 'http' as const, url: 'https://example.test/mcp' }],
+    ['sse', { transport: 'sse' as const, url: 'https://example.test/sse' }],
+  ])(
+    'applies the built-in 30s startup timeout without narrowing tool calls or liveness pings over %s',
+    async (_transport, config) => {
+      const connect = vi.spyOn(Client.prototype, 'connect').mockResolvedValue();
+      const listTools = vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+      const callTool = vi.spyOn(Client.prototype, 'callTool').mockResolvedValue({ content: [] });
+      const ping = vi.spyOn(Client.prototype, 'ping').mockResolvedValue({});
+      const cm = createManager();
+      try {
+        await cm.connectAll({ server: config });
+        expect(connect).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ timeout: 30_000 }),
+        );
+        expect(listTools).toHaveBeenCalledWith(
+          undefined,
+          expect.objectContaining({ timeout: 30_000 }),
+        );
+
+        const client = cm.resolved('server')?.client;
+        if (client === undefined) throw new Error('expected a connected client');
+        await client.callTool('echo', { text: 'hi' });
+        await client.ping();
+        expect(callTool).toHaveBeenCalledWith(
+          { name: 'echo', arguments: { text: 'hi' } },
+          undefined,
+          undefined,
+        );
+        expect(ping).toHaveBeenCalledWith(expect.objectContaining({ timeout: 5_000 }));
+      } finally {
+        await cm.shutdown();
+        vi.restoreAllMocks();
+      }
+    },
+  );
+
+  it.each(['connect', 'listTools'] as const)(
+    'keeps an unconfigured server hanging in %s pending past 2s until the 30s startup deadline',
+    async (phase) => {
+      vi.useFakeTimers();
+      const connect = vi.spyOn(Client.prototype, 'connect');
+      const listTools = vi.spyOn(Client.prototype, 'listTools');
+      if (phase === 'connect') {
+        connect.mockReturnValue(new Promise<void>(() => {}));
+      } else {
+        connect.mockResolvedValue();
+        listTools.mockReturnValue(new Promise(() => {}));
+      }
+      const close = vi.spyOn(Client.prototype, 'close').mockResolvedValue();
+      const cm = createManager({ reconnectRetryEnabled: true });
+      try {
+        const connecting = cm.connect('slow', {
+          transport: 'http',
+          url: 'https://example.test/mcp',
+        });
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(cm.get('slow')?.status).toBe('pending');
+        expect(close).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(28_000);
+        await connecting;
+        const entry = cm.get('slow');
+        expect(entry?.status).toBe('failed');
+        expect(entry?.error).toContain('Timed out after 30000ms');
+        expect(entry?.nextRetryAt).toBeDefined();
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        await cm.shutdown();
+      }
+    },
+  );
+
+  it('marks a stdio startup timeout as failed without background retries until manually reconnected', async () => {
+    vi.useFakeTimers();
+    let failNext = true;
+    const connect = vi.spyOn(Client.prototype, 'connect').mockImplementation(() =>
+      failNext ? new Promise<void>(() => {}) : Promise.resolve(),
+    );
+    vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+    vi.spyOn(Client.prototype, 'close').mockResolvedValue();
+    const cm = createManager({
+      reconnectRetryEnabled: true,
+      resolveDefaults: () => ({ reconnectInitialDelayMs: 1_000, reconnectMaxDelayMs: 5_000 }),
+    });
+    try {
+      const connecting = cm.connect('slow', { ...stdioConfig(), startupTimeoutMs: 3_000 });
+      await vi.advanceTimersByTimeAsync(3_000);
+      await connecting;
+      expect(cm.get('slow')?.status).toBe('failed');
+      expect(cm.get('slow')?.error).toContain('Timed out after 3000ms');
+      expect(cm.get('slow')?.nextRetryAt).toBeUndefined();
+      expect(connect).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(cm.get('slow')?.status).toBe('failed');
+      expect(connect).toHaveBeenCalledTimes(1);
+
+      failNext = false;
+      await cm.reconnect('slow');
+      expect(cm.get('slow')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      await cm.shutdown();
+    }
+  });
+
+  it('still auto-reconnects an established stdio server after it drops', async () => {
+    vi.useFakeTimers();
+    const connect = vi.spyOn(Client.prototype, 'connect').mockResolvedValue();
+    vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+    vi.spyOn(Client.prototype, 'close').mockResolvedValue();
+    const cm = createManager({
+      reconnectRetryEnabled: true,
+      resolveDefaults: () => ({ reconnectInitialDelayMs: 1_000, reconnectMaxDelayMs: 2_000 }),
+    });
+    try {
+      await cm.connectAll({ live: stdioConfig() });
+      const sdkClient = connect.mock.instances[0] as Client | undefined;
+      sdkClient?.onclose?.();
+
+      const dropped = cm.get('live');
+      expect(dropped?.status).toBe('failed');
+      expect(dropped?.nextRetryAt).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(cm.get('live')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      await cm.shutdown();
+    }
+  });
+
+  it('backs off when an stdio server keeps dropping right after it connects', async () => {
+    vi.useFakeTimers();
+    const connect = vi.spyOn(Client.prototype, 'connect').mockResolvedValue();
+    vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+    vi.spyOn(Client.prototype, 'close').mockResolvedValue();
+    const cm = createManager({
+      reconnectRetryEnabled: true,
+      resolveDefaults: () => ({ reconnectInitialDelayMs: 1_000, reconnectMaxDelayMs: 100_000 }),
+    });
+    try {
+      await cm.connectAll({ flapping: stdioConfig() });
+      const delays: number[] = [];
+      for (let drop = 0; drop < 4; drop++) delays.push(await dropAndReconnect(cm, connect, 'flapping'));
+      delays.forEach((delay, drop) => {
+        expect(delay).toBeGreaterThanOrEqual(1_000 * 2 ** drop * 0.5);
+        expect(delay).toBeLessThanOrEqual(1_000 * 2 ** drop);
+      });
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      await cm.shutdown();
+    }
+  });
+
+  it('starts over from the first reconnect delay once a connection stayed up', async () => {
+    vi.useFakeTimers();
+    const connect = vi.spyOn(Client.prototype, 'connect').mockResolvedValue();
+    vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+    vi.spyOn(Client.prototype, 'close').mockResolvedValue();
+    const cm = createManager({
+      reconnectRetryEnabled: true,
+      resolveDefaults: () => ({ reconnectInitialDelayMs: 1_000, reconnectMaxDelayMs: 100_000 }),
+    });
+    try {
+      await cm.connectAll({ steady: stdioConfig() });
+      for (let drop = 0; drop < 3; drop++) await dropAndReconnect(cm, connect, 'steady');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await dropAndReconnect(cm, connect, 'steady')).toBeLessThanOrEqual(1_000);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      await cm.shutdown();
+    }
+  });
 
   it.each([
     ['stdio', stdioConfig()],
@@ -1041,13 +1377,13 @@ describe('McpConnectionManager', () => {
 
   it('lets a per-server toolTimeoutMs override the resolved default tool timeout', async () => {
     const cm = createManager({
-      resolveDefaults: () => ({ toolTimeoutMs: 100 }),
+      resolveDefaults: () => ({ toolTimeoutMs: 50 }),
     });
     try {
       await cm.connectAll({
         slowTool: {
           transport: 'stdio',
-          ...slowToolStdioServer(),
+          ...slowToolStdioServer(250),
           toolTimeoutMs: 10_000,
         },
       });
@@ -1057,6 +1393,39 @@ describe('McpConnectionManager', () => {
       expect(result.content).toEqual([{ type: 'text', text: 'hi' }]);
     } finally {
       await cm.shutdown();
+    }
+  }, 20000);
+
+  it('threads the resolved maxStdioMessageBytes override into stdio clients', async () => {
+    const overDefaultBytes = 32 * 1024 * 1024;
+    const defaultCm = createManager();
+    const raisedCm = createManager({
+      resolveDefaults: () => ({ maxStdioMessageBytes: 64 * 1024 * 1024 }),
+    });
+    const tightenedCm = createManager({
+      resolveDefaults: () => ({ maxStdioMessageBytes: 4 * 1024 }),
+    });
+    try {
+      await defaultCm.connectAll({ fixed: stdioConfig(fixedReplyStdioServer(overDefaultBytes)) });
+      const defaultClient = defaultCm.resolved('fixed')?.client;
+      if (defaultClient === undefined) throw new Error('expected default client to connect');
+      await expect(defaultClient.callTool('fixed', {})).rejects.toThrow(/Connection closed/);
+
+      await raisedCm.connectAll({ fixed: stdioConfig(fixedReplyStdioServer(overDefaultBytes)) });
+      const raisedClient = raisedCm.resolved('fixed')?.client;
+      if (raisedClient === undefined) throw new Error('expected raised client to connect');
+      const raisedResult = await raisedClient.callTool('fixed', {});
+      expect(raisedResult.content).toEqual([{ type: 'text', text: 'a'.repeat(overDefaultBytes) }]);
+
+      await tightenedCm.connectAll({ fixed: stdioConfig(fixedReplyStdioServer(16 * 1024)) });
+      const tightenedClient = tightenedCm.resolved('fixed')?.client;
+      if (tightenedClient === undefined) throw new Error('expected tightened client to connect');
+      await expect(tightenedClient.callTool('fixed', {})).rejects.toThrow(/Connection closed/);
+      await vi.waitFor(() => {
+        expect(tightenedCm.get('fixed')?.error).toContain('MCP stdio message exceeds the 4 KiB limit');
+      });
+    } finally {
+      await Promise.all([defaultCm.shutdown(), raisedCm.shutdown(), tightenedCm.shutdown()]);
     }
   }, 20000);
 
@@ -1082,8 +1451,8 @@ describe('McpConnectionManager', () => {
       expect(entry?.status).toBe('needs-auth');
       expect(entry?.error).toContain('run /mcp-config login gated');
       expect(entry?.toolCount).toBe(0);
-      await sleep(250);
-      expect(cm.get('gated')?.status).toBe('needs-auth');
+      expect(entry?.nextRetryAt).toBeUndefined();
+      expect((cm as unknown as { reconcileTimer?: unknown }).reconcileTimer).toBeUndefined();
       expect(statuses).toEqual(['gated:pending', 'gated:needs-auth']);
     } finally {
       await cm.shutdown();
@@ -1147,10 +1516,9 @@ describe('McpConnectionManager', () => {
       cm.rescheduleRetries();
       expect(cm.get('remote')?.nextRetryAt).toBeLessThan(initialRetryAt!);
 
-      for (let i = 0; i < 100; i++) {
-        if (cm.get('remote')?.status === 'connected') break;
-        await sleep(25);
-      }
+      await vi.waitFor(() => {
+        expect(cm.get('remote')?.status).toBe('connected');
+      });
       const entry = cm.get('remote');
       expect(entry?.status).toBe('connected');
       expect(entry?.toolCount).toBe(1);
@@ -1179,11 +1547,9 @@ describe('McpConnectionManager', () => {
     try {
       await stdio.connectAll({ resource: stdioConfig() });
       expect(stdio.get('resource')?.status).toBe('failed');
-      expect(stdio.get('resource')?.nextRetryAt).toBeDefined();
-      for (let i = 0; i < 100; i++) {
-        if (stdio.get('resource')?.status === 'connected') break;
-        await sleep(25);
-      }
+      expect(stdio.get('resource')?.nextRetryAt).toBeUndefined();
+      expect(spawn).toHaveBeenCalledTimes(1);
+      await stdio.reconnect('resource');
       expect(stdio.get('resource')?.status).toBe('connected');
       expect(spawn).toHaveBeenCalledTimes(2);
     } finally {
@@ -1194,23 +1560,24 @@ describe('McpConnectionManager', () => {
 
   it('joins manual reconnects to an automatic handshake already in flight', async () => {
     let hits = 0;
-    let releaseThird = (): void => {};
-    const thirdGate = new Promise<void>((resolve) => {
-      releaseThird = resolve;
-    });
+    const thirdHit = deferred();
+    const thirdGate = deferred();
     const server = await startEchoHttpMcpServer({
       name: 'cm-coord',
       intercept: async () => {
         hits += 1;
         if (hits <= 2) return { status: 500 };
-        if (hits === 3) await thirdGate;
+        if (hits === 3) {
+          thirdHit.resolve();
+          await thirdGate.promise;
+        }
         return undefined;
       },
     });
 
     const cm = createManager({
       reconnectRetryEnabled: true,
-      resolveDefaults: () => ({ reconnectInitialDelayMs: 150, reconnectMaxDelayMs: 300 }),
+      resolveDefaults: () => ({ reconnectInitialDelayMs: 10, reconnectMaxDelayMs: 20 }),
     });
     const seen: Array<{ name: string; status: McpServerEntry['status'] }> = [];
     cm.onStatusChange((e) => seen.push({ name: e.name, status: e.status }));
@@ -1224,20 +1591,17 @@ describe('McpConnectionManager', () => {
       });
       expect(cm.get('remote')?.status).toBe('failed');
 
-      for (let i = 0; i < 100; i++) {
-        if (hits >= 3) break;
-        await sleep(25);
-      }
+      await thirdHit.promise;
       expect(hits).toBe(3);
       expect(cm.get('remote')?.status).toBe('pending');
       let joinedSettled = false;
       const joined = cm.reconnectAndJoin('remote').then(() => {
         joinedSettled = true;
       });
-      await sleep(50);
+      await flushMicrotasks();
       expect(hits).toBe(3);
       expect(joinedSettled).toBe(false);
-      releaseThird();
+      thirdGate.resolve();
       await joined;
 
       expect(cm.get('remote')?.status).toBe('connected');
@@ -1248,7 +1612,7 @@ describe('McpConnectionManager', () => {
         'connected',
       ]);
     } finally {
-      releaseThird();
+      thirdGate.resolve();
       await cm.shutdown();
       await server.close();
     }
@@ -1280,8 +1644,7 @@ describe('McpConnectionManager', () => {
             },
           });
           expect(cm.get('keyed')?.status).toBe('failed');
-          await sleep(250);
-          expect(cm.get('keyed')?.status).toBe('failed');
+          expect(cm.get('keyed')?.nextRetryAt).toBeUndefined();
           expect(statuses).toEqual(['keyed:pending', 'keyed:failed']);
         } finally {
           await cm.shutdown();
@@ -1409,10 +1772,9 @@ describe('McpConnectionManager', () => {
       expect(cm.get('crashy')?.status).toBe('connected');
       writeFileSync(exitSignal, '');
 
-      for (let i = 0; i < 100; i++) {
-        if (cm.get('crashy')?.status === 'failed') break;
-        await sleep(50);
-      }
+      await vi.waitFor(() => {
+        expect(cm.get('crashy')?.status).toBe('failed');
+      });
       const entry = cm.get('crashy');
       expect(entry?.status).toBe('failed');
       expect(entry?.toolCount).toBe(0);
@@ -1455,7 +1817,7 @@ describe('McpConnectionManager', () => {
       await cm.connectAll({ alpha: stdioConfig() });
       expect(cm.get('alpha')?.status).toBe('connected');
       await cm.shutdown();
-      await sleep(100);
+      await flushMicrotasks();
       expect(seen.filter((s) => s.name === 'alpha').map((s) => s.status)).toEqual([
         'pending',
         'connected',
@@ -1493,31 +1855,33 @@ describe('McpConnectionManager', () => {
       const internalClient = (cm as unknown as {
         entries: Map<string, { client?: { client: { onerror?: (e: Error) => void } } }>;
       }).entries.get('remote')?.client?.client;
+      const tails = (cm as unknown as { operationTails: Map<string, Promise<void>> }).operationTails;
       internalClient?.onerror?.(new Error('Maximum reconnection attempts (3) exceeded.'));
 
-      await sleep(300);
+      await tails.get('remote');
       expect(ping.mock.calls.length).toBeGreaterThan(0);
       expect(cm.get('remote')?.status).toBe('connected');
       expect(cm.get('remote')?.toolCount).toBe(1);
       expect(cm.resolved('remote')?.client).toBe(clientBefore);
       expect(seen).toEqual([]);
 
+      const probeStarted = deferred();
       const probeGate = new Promise<void>((resolve) => {
         releaseProbe = resolve;
       });
       ping.mockClear();
-      ping.mockImplementation(() => probeGate.then(() => ({})));
+      ping.mockImplementation(() => {
+        probeStarted.resolve();
+        return probeGate.then(() => ({}));
+      });
       internalClient?.onerror?.(new Error('Maximum reconnection attempts (3) exceeded.'));
-      for (let i = 0; i < 100; i++) {
-        if (ping.mock.calls.length > 0) break;
-        await sleep(10);
-      }
+      await probeStarted.promise;
       expect(ping).toHaveBeenCalled();
       let shutdownSettled = false;
       const shutting = cm.shutdown().then(() => {
         shutdownSettled = true;
       });
-      await sleep(50);
+      await flushMicrotasks();
       expect(shutdownSettled).toBe(false);
       releaseProbe();
       await shutting;
@@ -1542,7 +1906,16 @@ describe('McpConnectionManager', () => {
       resolveDefaults: () => ({ reconnectInitialDelayMs: 50, reconnectMaxDelayMs: 100 }),
     });
     const seen: Array<{ name: string; status: McpServerEntry['status'] }> = [];
-    cm.onStatusChange((e) => seen.push({ name: e.name, status: e.status }));
+    const failedEvent = deferred<McpServerEntry>();
+    let waitForRecovery = false;
+    const recoveredEvent = deferred<McpServerEntry>();
+    cm.onStatusChange((e) => {
+      seen.push({ name: e.name, status: e.status });
+      if (e.name === 'remote' && e.status === 'failed') failedEvent.resolve(e);
+      if (waitForRecovery && e.name === 'remote' && e.status === 'connected') {
+        recoveredEvent.resolve(e);
+      }
+    });
     try {
       await cm.connectAll({
         remote: {
@@ -1559,21 +1932,15 @@ describe('McpConnectionManager', () => {
       healthy = false;
       internalClient?.onerror?.(new Error('Maximum reconnection attempts (3) exceeded.'));
 
-      for (let i = 0; i < 100; i++) {
-        if (cm.get('remote')?.status === 'failed') break;
-        await sleep(25);
-      }
-      const entry = cm.get('remote');
-      expect(entry?.status).toBe('failed');
-      expect(entry?.toolCount).toBe(0);
-      expect(entry?.error).toContain('Maximum reconnection attempts');
-      expect(entry?.nextRetryAt).toBeDefined();
+      const entry = await failedEvent.promise;
+      expect(entry.status).toBe('failed');
+      expect(entry.toolCount).toBe(0);
+      expect(entry.error).toContain('Maximum reconnection attempts');
+      expect(entry.nextRetryAt).toBeDefined();
 
+      waitForRecovery = true;
       healthy = true;
-      for (let i = 0; i < 100; i++) {
-        if (cm.get('remote')?.status === 'connected') break;
-        await sleep(25);
-      }
+      await recoveredEvent.promise;
       const recovered = cm.get('remote');
       expect(recovered?.status).toBe('connected');
       expect(recovered?.toolCount).toBe(1);
@@ -1700,10 +2067,10 @@ describe('McpConnectionManager', () => {
       void second.then(() => {
         secondSettled = true;
       });
-      for (let i = 0; i < 100; i++) {
-        if (cm.get('hyper')?.status === 'needs-auth' && invalidation.mock.calls.length > 0) break;
-        await sleep(10);
-      }
+      await vi.waitFor(() => {
+        expect(cm.get('hyper')?.status).toBe('needs-auth');
+        expect(invalidation).toHaveBeenCalled();
+      });
       expect(cm.get('hyper')?.status).toBe('needs-auth');
       expect((await peek.mock.results[0]?.value)?.tokens).toBeDefined();
       expect(invalidation).toHaveBeenCalled();
@@ -1730,10 +2097,9 @@ describe('McpConnectionManager', () => {
       void third.then(() => {
         thirdSettled = true;
       });
-      for (let i = 0; i < 100; i++) {
-        if (invalidation.mock.calls.length >= 2) break;
-        await sleep(10);
-      }
+      await vi.waitFor(() => {
+        expect(invalidation.mock.calls.length).toBeGreaterThanOrEqual(2);
+      });
       expect(thirdSettled).toBe(false);
       const connectSpy = vi.spyOn(Client.prototype, 'connect').mockResolvedValue();
       const listSpy = vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
@@ -1749,10 +2115,9 @@ describe('McpConnectionManager', () => {
       void fourth.then(() => {
         fourthSettled = true;
       });
-      for (let i = 0; i < 100; i++) {
-        if (invalidation.mock.calls.length >= 3) break;
-        await sleep(10);
-      }
+      await vi.waitFor(() => {
+        expect(invalidation.mock.calls.length).toBeGreaterThanOrEqual(3);
+      });
       expect(fourthSettled).toBe(false);
       expect(
         (cm as unknown as { pendingNeedsAuthTransitions: Set<Promise<boolean>> })

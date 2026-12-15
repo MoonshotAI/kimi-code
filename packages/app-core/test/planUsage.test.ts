@@ -4,6 +4,7 @@ import {
   MAX_USER_LEVEL,
   formatQuotaLabel,
   formatResetAt,
+  isCodeMembershipPlan,
   isFreePlan,
   moneyParts,
   monthlyBreakdown,
@@ -134,6 +135,17 @@ describe('formatResetAt', () => {
     expect(formatResetAt(after(45 * 1000), tEn, 'en')).toBe('resets in 45s');
   });
 
+  it('keeps localized reset countdown units when Intl.DurationFormat is unavailable', () => {
+    vi.stubGlobal('Intl', { ...Intl, DurationFormat: undefined });
+    try {
+      expect(formatResetAt(after((3 * 86400 + 5 * 60) * 1000), t, 'zh')).toBe('3 天 5 分钟后重置');
+      expect(formatResetAt(after(45 * 1000), t, 'zh')).toBe('45 秒后重置');
+      expect(formatResetAt(after((3 * 86400 + 5 * 60) * 1000), tEn, 'en')).toBe('resets in 3d5m');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('reads an already-passed timestamp as reset', () => {
     expect(formatResetAt(after(-1000), t, 'zh')).toBe('已重置');
     expect(formatResetAt(after(0), t, 'zh')).toBe('已重置');
@@ -186,6 +198,23 @@ describe('isFreePlan', () => {
     expect(isFreePlan(11, 2)).toBe(true);
     expect(isFreePlan(16, 2)).toBe(false);
     expect(isFreePlan(30, 2)).toBe(false);
+  });
+});
+
+describe('isCodeMembershipPlan', () => {
+  it.each<[number, number | undefined, boolean]>([
+    [10, 1, false],
+    [10, undefined, false],
+    [11, 1, true],
+    [20, 1, true],
+    [30, 1, true],
+    [10, 2, false],
+    [15, 2, false],
+    [16, 2, true],
+    [20, 2, true],
+    [30, 2, true],
+  ])('treats userLevel %i with goodsVersion %s as code membership: %s', (userLevel, goodsVersion, expected) => {
+    expect(isCodeMembershipPlan(userLevel, goodsVersion)).toBe(expected);
   });
 });
 

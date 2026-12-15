@@ -3,15 +3,19 @@ import { createHash } from 'node:crypto';
 import { normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IConfigService } from '#/app/config/config';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IEventBus } from '#/app/event/eventBus';
+import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import type {
+  ContextInjectionContext,
+  ContextInjectionResult,
+} from '#/features/reminder/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { ProfileData } from '#/agent/profile/profile';
@@ -26,7 +30,16 @@ import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { loadAgentsMdForRoots, splitAgentsMdFiles, type LoadedAgentsMd } from '#/agent/profile/context';
+import {
+  extractAgentsMdPathsFromSystemPrompt,
+  loadAgentsMdForRoots,
+  splitAgentsMdFiles,
+  type LoadedAgentsMd,
+} from '#/agent/profile/context';
+import {
+  globalAgentsMdPaths,
+  isGlobalAgentsMdPath,
+} from '#/features/worktree/agent/workdirMoveReminder';
 import { isToolActiveComposed } from '#/agent/toolPolicy/evaluate';
 import { TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
@@ -51,11 +64,17 @@ const SUBAGENTS_CHANGE_VARIANT = 'subagents_change';
 const WORKSPACE_DIRS_CHANGE_VARIANT = 'workspace_dirs_change';
 
 const SKILL_LISTING_MARKER = 'DISREGARD any earlier skill listings';
+const RESTORED_CHANGES_VARIANT = 'restored_changes';
 
 interface AgentsMdChanges {
   readonly modified: readonly string[];
   readonly deleted: readonly string[];
   readonly added: readonly string[];
+}
+
+interface SkillsChangeDisclosure {
+  readonly kind: 'skills_change';
+  readonly hash: string;
 }
 
 interface ProjectPrimaryChange {
@@ -74,6 +93,7 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
   declare readonly _serviceBrand: undefined;
 
   private muted = false;
+  private restoredChangesPending = false;
   private workspaceDirsNotificationTail: Promise<void> = Promise.resolve();
 
   private legacySubagentBaseline: { readonly names: readonly string[] } | undefined;
@@ -97,18 +117,40 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     @ISessionToolPolicyGate private readonly toolPolicyGate: ISessionToolPolicyGate,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+    @IEventBus private readonly eventBus: IEventBus,
     @ILogService private readonly log: ILogService,
   ) {
     super();
     this.states.contributeState(changeNotifierSnapshotKey);
     this._register(
-      this.instructions.onDidChange(() => {
-        void this.notifyAgentsMdChanges();
+      this.dispatcher.afterRestore('changeNotifier', () => {
+        this.armRestoredChangesCheck();
       }),
     );
     this._register(
-      this.skillCatalog.onDidChange(() => {
-        void this.notifySkillChanges();
+      this.eventBus.subscribe(ContextUndone, (event) => {
+        if (event.agentId === this.scopeContext.agentId) this.armRestoredChangesCheck();
+      }),
+    );
+    this._register(
+      this.reminder.register(RESTORED_CHANGES_VARIANT, async () => {
+        if (!this.restoredChangesPending) return undefined;
+        this.restoredChangesPending = false;
+        await this.notifyAllChanges();
+        return undefined;
+      }),
+    );
+    if (this.scopeContext.agentId === MAIN_AGENT_ID) {
+      this._register(
+        this.reminder.register<SkillsChangeDisclosure>(
+          SKILLS_CHANGE_VARIANT,
+          (context) => this.provideSkillsChangeReminder(context),
+        ),
+      );
+    }
+    this._register(
+      this.instructions.onDidChange(() => {
+        void this.notifyAgentsMdChanges();
       }),
     );
     this._register(
@@ -128,6 +170,11 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         names: this.agentCatalog.list().map((profile) => profile.name),
       };
     });
+  }
+
+  private armRestoredChangesCheck(): void {
+    this.restoredChangesPending =
+      this.scopeContext.agentId === MAIN_AGENT_ID && this.profile.data().profileName !== undefined;
   }
 
   private get snapshot(): ChangeNotifierSnapshotState {
@@ -156,7 +203,6 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
 
   async notifyAllChanges(input?: SubagentChangesInput): Promise<void> {
     await this.notifyAgentsMdChanges();
-    await this.notifySkillChanges();
     await this.notifySubagentChanges(input);
     await this.notifyWorkspaceDirsChanges();
   }
@@ -200,30 +246,33 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     }
   }
 
-  async notifySkillChanges(): Promise<void> {
-    if (this.scopeContext.agentId !== MAIN_AGENT_ID || this.muted) return;
+  private async provideSkillsChangeReminder(
+    context: ContextInjectionContext<SkillsChangeDisclosure>,
+  ): Promise<ContextInjectionResult<SkillsChangeDisclosure> | undefined> {
+    if (this.scopeContext.agentId !== MAIN_AGENT_ID || this.muted) return undefined;
     try {
       const profileData = this.profile.data();
-      if (profileData.profileName === undefined) return;
+      if (profileData.profileName === undefined) return undefined;
       await this.skillCatalog.ready;
+      if (this.muted) return undefined;
       const listing = this.skillCatalog.catalog.getModelSkillListing();
       const hash = hashText(listing);
-      const snapshot = this.snapshot;
-      if (snapshot.skillsHash === hash || this.muted) return;
-      await this.recordSnapshot({ skillsHash: hash });
-      if (snapshot.skillsHash === undefined) {
-        if (listing === '') {
-          if (!profileData.systemPrompt.includes(SKILL_LISTING_MARKER)) return;
-        } else if (
-          profileData.systemPrompt.includes(`${listing}\n\n`) ||
-          profileData.systemPrompt.endsWith(listing)
-        ) {
-          return;
-        }
+      const baselineHash =
+        context.lastDisclosure?.kind === SKILLS_CHANGE_VARIANT
+          ? context.lastDisclosure.hash
+          : this.snapshot.skillsHash;
+      if (baselineHash === hash) return undefined;
+      if (baselineHash === undefined && promptCoversSkillListing(profileData.systemPrompt, listing)) {
+        return undefined;
       }
-      this.reminder.notify(skillsChangeText(listing), { variant: SKILLS_CHANGE_VARIANT });
+      return {
+        content: skillsChangeText(listing),
+        disclosure: { kind: SKILLS_CHANGE_VARIANT, hash },
+      };
     } catch (error) {
+      context.signal?.throwIfAborted();
       this.log.warn('skill change notification failed', { error });
+      return undefined;
     }
   }
 
@@ -388,6 +437,29 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     return this.enqueueWorkspaceDirsNotification(() => this.seedBeliefsNow(seed));
   }
 
+  async syncAgentsMdSnapshot(loaded: LoadedAgentsMd): Promise<void> {
+    if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
+    const globals = globalAgentsMdPaths(this.localEnvironment.homeDir, this.bootstrap.homeDir);
+    const profileData = this.profile.data();
+    const promptPaths =
+      profileData.agentsMdPaths ?? extractAgentsMdPathsFromSystemPrompt(profileData.systemPrompt);
+    const previousFiles =
+      this.snapshot.agentsMdFiles ??
+      hashAgentsMdContents(splitAgentsMdFiles(profileData.systemPrompt, promptPaths));
+    const agentsMdFiles: Record<string, string> = {};
+    for (const [path, fileHash] of Object.entries(previousFiles)) {
+      if (isGlobalAgentsMdPath(path, globals)) {
+        agentsMdFiles[path] = fileHash;
+      }
+    }
+    for (const [path, content] of loaded.files) {
+      if (!isGlobalAgentsMdPath(path, globals)) {
+        agentsMdFiles[path] = hashText(content);
+      }
+    }
+    await this.recordSnapshot({ agentsMdHash: undefined, agentsMdFiles });
+  }
+
   private async seedBeliefsNow(seed: BeliefsSeed): Promise<void> {
     try {
       await this.projectInfo.ready;
@@ -521,6 +593,11 @@ function skillsChangeText(listing: string): string {
     return 'The skill catalog changed since your system prompt was rendered; no skills are currently available.';
   }
   return `The skill catalog changed since your system prompt was rendered; the listing below replaces it.\n\n${listing}`;
+}
+
+function promptCoversSkillListing(systemPrompt: string, listing: string): boolean {
+  if (listing === '') return !systemPrompt.includes(SKILL_LISTING_MARKER);
+  return systemPrompt.includes(`${listing}\n\n`) || systemPrompt.endsWith(listing);
 }
 
 function addedProfileLabel(profile: {
@@ -658,11 +735,3 @@ function projectDirsChangeText(
   );
   return lines.join('\n');
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentChangeNotifierService,
-  AgentChangeNotifierService,
-  ScopeActivation.OnScopeCreated,
-  'changeNotifier',
-);

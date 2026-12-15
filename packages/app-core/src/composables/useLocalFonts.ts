@@ -2,11 +2,6 @@ import { ref, type Ref } from 'vue';
 
 export type LocalFontsState = 'idle' | 'querying' | 'ready' | 'unavailable';
 
-export function filterFontFamilies(families: readonly string[], text: string): string[] {
-  const needle = text.trim().toLowerCase();
-  return families.filter((family) => family.toLowerCase().includes(needle));
-}
-
 export interface LocalFontFace {
   family?: unknown;
   style?: unknown;

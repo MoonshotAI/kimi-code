@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { basename } from '@moonshot-ai/app-core/lib';
 import { parseReadOutput } from '@moonshot-ai/app-core/lib';
-import { argFilePath, num } from '@moonshot-ai/app-components';
+import { argFilePath, num } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
@@ -13,7 +13,7 @@ import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useTool
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
-const { panelApi, status, args, argText, hasOutput } = useToolCard(props);
+const { panelApi, status, args, argText, hasOutput } = useToolCard(props, t);
 
 const path = computed(() => argFilePath(args.value) ?? '');
 const fileName = computed(() => (path.value ? basename(path.value) : ''));

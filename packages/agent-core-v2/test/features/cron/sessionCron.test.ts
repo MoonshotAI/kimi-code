@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -7,14 +11,14 @@ import { CronCursor } from '#/features/cron/cronOps';
 import type { WireRecord } from '#/wire/record';
 
 import {
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  openTestAgent,
   type TestAgentContext,
   type TestAgentOptions,
 } from '../../harness';
 
 async function bootCronContext(options: TestAgentOptions = {}): Promise<TestAgentContext> {
-  const ctx = createTestAgent(options);
+  const ctx = await openTestAgent(options);
   ctx.kimiConfig = {
     ...ctx.kimiConfig,
     cron: { debug: false, noJitter: true, noStale: false, disabled: false, manualTick: true },
@@ -159,12 +163,15 @@ describe('session cron wire persistence', () => {
   });
 
   it('stops the poll timer on dispose without unhandled rejections', async () => {
+    const clockDir = mkdtempSync(join(tmpdir(), 'kimi-cron-dispose-'));
+    const frozenClockFile = join(clockDir, 'clock.txt');
+    writeFileSync(frozenClockFile, String(Date.UTC(2026, 0, 1, 0, 0, 30)));
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown): void => {
       unhandled.push(reason);
     };
     process.on('unhandledRejection', onUnhandled);
-    const ctx = createTestAgent();
+    const ctx = await openTestAgent();
     ctx.kimiConfig = {
       ...ctx.kimiConfig,
       cron: {
@@ -174,6 +181,7 @@ describe('session cron wire persistence', () => {
         disabled: false,
         manualTick: false,
         pollIntervalMs: 10,
+        clock: `file:${frozenClockFile}`,
       },
     };
     let disposed = false;
@@ -189,6 +197,7 @@ describe('session cron wire persistence', () => {
     } finally {
       process.off('unhandledRejection', onUnhandled);
       if (!disposed) await ctx.dispose();
+      rmSync(clockDir, { recursive: true, force: true });
     }
   });
 });

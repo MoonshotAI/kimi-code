@@ -37,6 +37,18 @@ selfTest('stop', {
         await product.expectReply('The command was stopped.');
       },
     },
+    'stops a reply that is streaming chunks at a slow pace': {
+      run: async ({ product, model }) => {
+        model.script(held('paced-reply', say(['First half. ', 'Second half. ', 'Third half.'], { intervalMs: 80 }), 1));
+        await product.send('Answer in several parts.');
+        await model.hold('paced-reply').reached();
+        await product.expectReply('First half.');
+        await product.stop();
+        await product.waitIdle();
+        model.hold('paced-reply').release();
+        expect(model.requests('main').map((request) => request.state)).toEqual(['aborted']);
+      },
+    },
     'stops a turn while a command waits for approval, so the command never runs': {
       except: { tui: ANSWER_FIRST_ON_TUI },
       run: async ({ product, model, workspace }) => {

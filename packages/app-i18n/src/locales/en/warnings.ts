@@ -3,6 +3,7 @@ export default {
   errorLabel: 'Error',
   noteLabel: 'Note',
   agentWarningFallback: 'agent warning',
+  configWarningTitle: 'Configuration warning',
   unhandledEvent: 'Unhandled event: {type}',
   agentError: {
     title: 'Model request failed',

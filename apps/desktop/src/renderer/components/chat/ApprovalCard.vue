@@ -3,11 +3,17 @@ import { computed, inject, nextTick, onActivated, onDeactivated, onMounted, onUn
 import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock } from '../../types';
 import type { ApprovalDecision } from '../../api/types';
-import { useAppearance } from '@moonshot-ai/app-core';
+import { useAppearance } from '@moonshot-ai/app-core/composables';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { Badge, Button, Icon, IconButton, Spinner, Textarea, Tooltip, openDialogCount, useImeComposition } from '@moonshot-ai/app-ui';
-import { browserApprovalPresentation, HighlightedCode, createCwdAssumedResolver } from '@moonshot-ai/app-components';
+import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, openDialogCount, Spinner, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import {
+  browserApprovalPresentation,
+  HighlightedCode,
+  StatusGlyph,
+  createCwdAssumedResolver,
+  type StatusGlyphStatus,
+} from '@moonshot-ai/app-components';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { basename, isApplePlatform } from '@moonshot-ai/app-core/lib';
 import {
@@ -28,12 +34,22 @@ const emit = defineEmits<{
   decide: [response: { decision: ApprovalDecision; scope?: 'session'; feedback?: string; selectedLabel?: string }];
 }>();
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const client = useKimiWebClient();
 const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));
 
 const { t } = useI18n();
+
+function isTodoDone(status: string): boolean {
+  return status === 'done' || status === 'completed';
+}
+
+function todoGlyphStatus(status: string): StatusGlyphStatus {
+  if (isTodoDone(status)) return 'done';
+  if (status === 'in_progress') return 'run';
+  return 'pending';
+}
 
 interface PlanReviewView {
   plan: string;
@@ -248,10 +264,8 @@ function cancelFeedback(): void {
   feedbackText.value = '';
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-
 function onFeedbackKeydown(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     submitFeedback();
@@ -305,7 +319,7 @@ function handleKeydown(e: KeyboardEvent): void {
   const active = document.activeElement;
   const tag = (active?.tagName ?? '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || (active instanceof HTMLElement && active.isContentEditable)) return;
-  if (e.altKey || e.shiftKey || e.repeat || isComposingKeyEvent(e)) return;
+  if (e.altKey || e.shiftKey || e.repeat || isImeKeyEvent(e)) return;
   if (openDialogCount.value > 0 || e.defaultPrevented) return;
   const plain = !e.metaKey && !e.ctrlKey;
   const modEnter = e.key === 'Enter' && (isApplePlatform() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
@@ -352,12 +366,6 @@ onActivated(() => {
     if (document.activeElement === document.body) feedbackRef.value?.el?.focus({ preventScroll: true });
   });
 });
-function reviewTitle(review: NonNullable<ApprovalBlock['review']>): string {
-  if (review.outcome === 'failed') return t('approval.reviewFailed');
-  const risk = t(`approval.reviewRisk.${review.risk ?? 'medium'}`);
-  return t('approval.reviewDenied', { risk });
-}
-
 onUpdated(updateScrollSeams);
 </script>
 
@@ -394,11 +402,6 @@ onUpdated(updateScrollSeams);
 
     <div v-if="paneMounted" ref="paneEl" class="apane" :inert="minimized">
       <div class="ab" :class="{ 'has-feedback': feedbackOpen }">
-        <div v-if="block.review" class="review-detail">
-          <div class="review-title">{{ reviewTitle(block.review) }}</div>
-          <div class="review-body">{{ block.review.reason }}</div>
-        </div>
-
         <Tooltip v-if="block.kind === 'plan_review' && block.path" :text="block.path">
           <button
             type="button"
@@ -450,12 +453,12 @@ onUpdated(updateScrollSeams);
           <span v-if="block.description" class="chip-detail">{{ block.description }}</span>
         </div>
 
-        <div v-else-if="block.kind === 'todo'" class="body-todo">
-          <div v-for="(item, i) in block.items" :key="i" class="todo-item">
-            <span class="todo-glyph">{{ item.status === 'done' || item.status === 'completed' ? '✓' : '○' }}</span>
-            <span class="todo-title" :class="{ 'todo-done': item.status === 'done' || item.status === 'completed' }">{{ item.title }}</span>
-          </div>
-        </div>
+        <ul v-else-if="block.kind === 'todo'" class="body-todo">
+          <li v-for="(item, i) in block.items" :key="i" class="todo-item">
+            <StatusGlyph class="todo-glyph" :status="todoGlyphStatus(item.status)" />
+            <span class="todo-title" :class="{ 'todo-done': isTodoDone(item.status) }">{{ item.title }}</span>
+          </li>
+        </ul>
 
         <div v-else-if="block.kind === 'plan_review'" ref="planWrapEl" class="body-plan-wrap" :class="{ scrolled: planScrolled }" @scroll="onPlanScroll">
           <div ref="planBodyEl" class="body-plan" :class="{ expanded }" @scroll="onPlanScroll">
@@ -483,7 +486,7 @@ onUpdated(updateScrollSeams);
         <div v-else-if="block.kind === 'browser'" class="body-generic browser-approval">
           <div class="browser-approval-action"><Icon name="browser" size="sm" /><span>{{ browserApproval?.label }}</span></div>
           <div v-if="browserApproval?.detail" class="chip-detail">{{ browserApproval.detail }}</div>
-          <Button variant="text" size="sm" :aria-expanded="showBrowserDetails" @click="showBrowserDetails = !showBrowserDetails">{{ t('approval.browserDetails') }}</Button>
+          <Link :aria-expanded="showBrowserDetails" @click="showBrowserDetails = !showBrowserDetails">{{ t('approval.browserDetails') }}</Link>
           <HighlightedCode v-if="showBrowserDetails" :code="JSON.stringify(block.input, null, 2)" path="browser-action.json" wrap />
         </div>
 
@@ -501,8 +504,6 @@ onUpdated(updateScrollSeams);
                 :rows="3"
                 :resize="false"
                 @keydown="onFeedbackKeydown"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
               />
             </div>
           </div>
@@ -532,39 +533,8 @@ onUpdated(updateScrollSeams);
   </div>
 </template>
 
+<style scoped src="@moonshot-ai/app-components/dock-card.css"></style>
 <style scoped>
-.appr {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(var(--app-height, 100dvh) - var(--dock-card-top-clearance));
-  margin: var(--space-2) 0;
-  background: var(--color-surface-raised);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-2xl);
-  box-shadow: var(--shadow-input);
-  overflow: hidden auto;
-  animation: kimi-card-in var(--duration-base) var(--ease-out);
-  container-type: inline-size;
-}
-.appr::before {
-  content: '';
-  position: sticky;
-  top: 0;
-  flex: none;
-  height: var(--p-scroll-seam-h);
-  margin-bottom: calc(-1 * var(--p-scroll-seam-h));
-  z-index: var(--z-raised);
-  pointer-events: none;
-  opacity: 0;
-  background:
-    linear-gradient(to bottom, color-mix(in srgb, var(--color-text) 2.5%, transparent), transparent 35%),
-    linear-gradient(to bottom, color-mix(in srgb, var(--color-text) 1.75%, transparent), transparent 65%),
-    linear-gradient(to bottom, color-mix(in srgb, var(--color-text) 1.25%, transparent), transparent);
-  transition: opacity var(--duration-slow) var(--ease-out);
-}
-.appr.scrolled::before { opacity: 1; }
-.appr > .ah,
-.apane > .af { flex: none; }
 .apane {
   display: flex;
   flex-direction: column;
@@ -575,43 +545,8 @@ onUpdated(updateScrollSeams);
 .appr.minimized { transition: background var(--duration-fast) var(--ease-out); }
 .appr.minimized:hover { background: var(--color-hover); }
 
-.ah {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: var(--space-4) var(--space-4) 0;
-  flex-wrap: nowrap;
-  transition: padding-bottom 220ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-.adot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 14px;
-  height: 14px;
-}
-.adot::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: var(--color-attention);
-}
 .appr.minimized .ah { padding-bottom: var(--space-3); }
 .appr.minimized .ah.clickable { cursor: pointer; }
-.akind {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-text);
-  font-size: var(--text-lg);
-  line-height: var(--leading-normal);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .apeek {
   flex: 1 1 auto;
   min-width: 0;
@@ -641,13 +576,6 @@ onUpdated(updateScrollSeams);
   margin-left: 0;
 }
 
-.ab {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  padding: var(--space-2) var(--space-4) 0;
-}
 .ab.has-feedback { overflow: hidden auto; }
 .ab > * { flex: 0 1 auto; min-height: 0; }
 .ab > .plan-path,
@@ -716,32 +644,18 @@ onUpdated(updateScrollSeams);
   color: var(--color-text-faint);
   margin-top: var(--space-2);
 }
-.shell-danger,
-.review-detail {
+.shell-danger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   color: var(--color-danger);
   font: var(--text-sm)/var(--leading-normal) var(--font-ui);
   background: var(--color-danger-soft);
 }
-.shell-danger {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
 .shell-danger-ic { flex: none; }
-.review-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-bottom: var(--space-2);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.review-title {
-  font-weight: var(--weight-medium);
-}
 
 .body-fields {
   display: flex;
@@ -778,6 +692,9 @@ onUpdated(updateScrollSeams);
 .chip-detail { font: var(--text-xs) var(--font-ui); color: var(--color-text-muted); }
 
 .body-todo {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   overflow-y: auto;
 }
 .todo-item {
@@ -788,8 +705,15 @@ onUpdated(updateScrollSeams);
   font: var(--text-base)/var(--leading-normal) var(--font-ui);
   color: var(--color-text);
 }
-.todo-glyph { color: var(--color-accent); font-size: var(--text-sm); flex: none; width: 14px; }
-.todo-title { color: var(--color-text); }
+.todo-item .todo-glyph {
+  height: calc(var(--text-base) * var(--leading-normal));
+}
+.todo-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
 .todo-done { color: var(--color-text-muted); text-decoration: line-through; }
 
 .browser-approval { display: flex; flex-direction: column; gap: var(--space-2); }
@@ -912,20 +836,6 @@ onUpdated(updateScrollSeams);
   box-shadow: none;
 }
 
-.af {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 0 var(--space-4) var(--space-4);
-}
-.abtns {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  width: 100%;
-}
 .abtns > :deep(.asession) {
   margin-right: auto;
 }
@@ -948,19 +858,12 @@ onUpdated(updateScrollSeams);
   .abtn-enter-active,
   .abtn-leave-active,
   .apeek-enter-active,
-  .apeek-leave-active,
-  .ah {
+  .apeek-leave-active {
     transition: none;
   }
 }
-@media (max-width: 640px) {
-  .appr {
-    margin-inline: max(12px, var(--safe-left)) max(12px, var(--safe-right));
-  }
-}
 @media (pointer: coarse) {
-  .popt-key,
-  .abtns :deep(.ui-button__cap) {
+  .popt-key {
     display: none;
   }
 }
@@ -970,28 +873,12 @@ onUpdated(updateScrollSeams);
     padding: var(--space-3);
   }
 
-  .abtns {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .abtns > :deep(.ui-button) {
-    width: 100%;
-    min-width: 0;
-    min-height: 46px;
-    justify-content: center;
-    white-space: normal;
-  }
   .abtns > :deep(.asession) {
     margin-right: 0;
   }
 }
 
 @container (max-width: 480px) {
-  .af { flex-direction: column; align-items: stretch; }
-  .abtns .amain {
-    order: -1;
-    grid-column: 1 / -1;
-  }
   .abtns > :deep(.asession) {
     grid-column: 1 / -1;
   }

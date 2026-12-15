@@ -13,6 +13,7 @@ export interface ConversationError {
   readonly status_code?: number;
   readonly request_id?: string;
   readonly retryable?: boolean;
+  readonly provider_error_code?: string;
 }
 
 export interface ConversationUsage {
@@ -57,6 +58,9 @@ export interface ConversationRequestDebug {
   readonly finish_reason?: string;
   readonly usage?: ConversationUsage;
   readonly timing?: ConversationRequestTiming;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly request_id?: string;
 }
 
 interface ConversationItemBase {
@@ -161,7 +165,6 @@ export interface ToolCallItem extends ConversationItemBase {
   readonly type: 'tool_call';
   readonly name: string;
   readonly stage?: 'input' | 'awaiting_approval' | 'executing';
-  readonly auto_review?: boolean;
   readonly input?: unknown;
   readonly input_text?: string;
   readonly fields?: Readonly<Record<string, unknown>>;
@@ -221,13 +224,36 @@ export interface ForkBoundaryItem extends ConversationItemBase {
 
 export type SystemItem = CompactionItem | ForkBoundaryItem;
 
+export type ModelContextSource = 'reminder' | 'skill' | 'hook' | 'trigger' | 'tool_schema';
+
+export interface ModelContextTool {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Readonly<Record<string, unknown>>;
+}
+
+export interface ModelContextItem extends ConversationItemBase {
+  readonly type: 'model_context';
+  readonly source: ModelContextSource;
+  readonly name?: string;
+  readonly path?: string;
+  readonly text: string;
+  readonly tools?: readonly ModelContextTool[];
+}
+
+export interface ModelContextSnapshot {
+  readonly system_prompt?: string;
+  readonly tools?: readonly ModelContextTool[];
+}
+
 export type ConversationItem =
   | UserMessageItem
   | AssistantMessageItem
   | ReasoningItem
   | ToolCallItem
   | NotificationItem
-  | SystemItem;
+  | SystemItem
+  | ModelContextItem;
 
 export interface ConversationTurnHeader {
   readonly turn_id: string;
@@ -271,7 +297,8 @@ export type ConversationEventFrame =
       readonly delta: string;
     }
   | { readonly type: 'item.removed'; readonly turn_id: string; readonly item_id: string }
-  | { readonly type: 'turns.removed'; readonly turn_ids: readonly string[] };
+  | { readonly type: 'turns.removed'; readonly turn_ids: readonly string[] }
+  | ({ readonly type: 'model_context.snapshot' } & ModelContextSnapshot);
 
 export interface ConversationNotice {
   readonly level: 'info' | 'warning' | 'error';
@@ -303,5 +330,6 @@ export const CONVERSATION_FRAME_TYPES: ReadonlySet<string> = new Set([
   'item.ended',
   'item.delta',
   'item.removed',
+  'model_context.snapshot',
   'notice',
 ]);

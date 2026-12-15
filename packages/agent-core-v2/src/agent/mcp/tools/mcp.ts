@@ -4,7 +4,8 @@ import { Error2, ErrorCodes, toErrorMessage } from '#/errors';
 import { isAbortError } from '#/_base/utils/abort';
 
 import type { ExecutableTool, ExecutableToolContext } from '#/tool/toolContract';
-import { mcpResultToExecutableOutput, type McpOutputOptions } from '#/agent/mcp/output';
+import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
+import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
 import type { MCPClient, MCPToolResult } from '#/mcpCore/types';
 import {
@@ -15,9 +16,8 @@ import {
 } from '#/mcpCore/client-shared';
 
 interface McpToolOptions {
+  readonly attachmentStore: ISessionMediaStore;
   readonly serverName?: string;
-  readonly attachmentStore?: McpOutputOptions['attachmentStore'];
-  readonly originals?: () => McpOutputOptions['originals'];
   readonly telemetry?: ITelemetryService;
   readonly providerType?: () => string | undefined;
   readonly reconnect?: (signal?: AbortSignal) => Promise<MCPClient | undefined>;
@@ -25,11 +25,18 @@ interface McpToolOptions {
   readonly onUnauthorized?: (error: unknown, client: MCPClient) => Promise<boolean>;
 }
 
+export function mcpToolRemovedMessage(qualifiedName: string): string {
+  return (
+    `MCP server for tool "${qualifiedName}" has been removed ` +
+    '(plugin uninstalled or config deleted). Do not call this tool again.'
+  );
+}
+
 export function createMcpTool(
   qualifiedName: string,
   tool: KosongTool,
   client: MCPClient,
-  options: McpToolOptions = {},
+  options: McpToolOptions,
 ): ExecutableTool {
   const callTool = (activeClient: MCPClient, args: unknown, signal: AbortSignal) =>
     activeClient.callTool(tool.name, (args ?? {}) as Record<string, unknown>, signal);
@@ -42,9 +49,7 @@ export function createMcpTool(
       execute: async (context) => {
         if (options.isRemoved?.() === true) {
           return {
-            output:
-              `MCP server for tool "${qualifiedName}" has been removed ` +
-              `(plugin uninstalled or config deleted). Do not call this tool again.`,
+            output: mcpToolRemovedMessage(qualifiedName),
             isError: true,
           };
         }
@@ -66,7 +71,6 @@ export function createMcpTool(
         return mcpResultToExecutableOutput(result, qualifiedName, {
           signal: context.signal,
           attachmentStore: options.attachmentStore,
-          originals: options.originals?.(),
           telemetry: options.telemetry,
           providerType: options.providerType?.(),
         });

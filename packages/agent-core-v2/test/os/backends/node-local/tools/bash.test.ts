@@ -24,6 +24,8 @@ import { type ISessionContext, makeSessionContext } from '#/session/sessionConte
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
+import { BashParserService } from '#/app/bashParser/bashParserService';
+import { isConcurrencySafe } from '#/tool/toolContract';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import {
@@ -447,6 +449,71 @@ describe('BashTool', () => {
     await expect(service.wait(taskId!)).resolves.toMatchObject({ status: 'completed' });
   });
 
+  describe('concurrency safety', () => {
+    function classifiedSafety(command: string, env: IHostEnvironment = createTestEnv()): boolean {
+      const channel = createTaskChannel();
+      const backend = Object.assign(
+        new FakeEnvironment(
+          { environmentId: 'local', generation: 'test' },
+          { capabilities: ['process'], pathClass: env.pathClass },
+        ),
+        { host: env },
+      );
+      const ctx = createTestCtx();
+      const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
+      const tool = new BashTool(
+        environment,
+        ctx,
+        stubWorkspaceContext(ctx.cwd),
+        channel.toolExecutor,
+        channel.outputs,
+        stubToolPolicy(),
+        stubConfig(),
+        new BashParserService(),
+      );
+      const execution = tool.resolveExecution({ command });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      return isConcurrencySafe(execution);
+    }
+
+    it.for([
+      'ls',
+      'ls -la src',
+      'cat package.json',
+      'sed -n "1,5p" package.json',
+      'git status',
+      'git diff --stat',
+      'ls && cat package.json',
+    ])('marks AST-proven read-only command %j as concurrency-safe', (command) => {
+      expect(classifiedSafety(command)).toBe(true);
+    });
+
+    it.for([
+      'npm test',
+      'node script.js',
+      'echo hi > out.txt',
+      'cat a.txt > b.txt',
+      'rm -f a.txt',
+      'ls &',
+      'cat $(whoami)',
+      'git commit -m "wip"',
+    ])('marks non-read-only command %j as an exclusive barrier', (command) => {
+      expect(classifiedSafety(command)).toBe(false);
+    });
+
+    it('falls back to exclusive when no bash parser is provided', () => {
+      const { runner } = createTestRunner(processWithOutput());
+      const execution = bashTool(runner).resolveExecution({ command: 'ls' });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      expect(isConcurrencySafe(execution)).toBe(false);
+    });
+
+    it('treats risky Windows UNC path arguments as exclusive on win32 only', () => {
+      expect(classifiedSafety('cat //server/share/a.txt', windowsBashEnv)).toBe(false);
+      expect(classifiedSafety('cat //server/share/a.txt', createTestEnv())).toBe(true);
+    });
+  });
+
   it('exposes current metadata and schema', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);
@@ -554,22 +621,12 @@ describe('BashTool', () => {
     const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
     const tool = bashTool(runner);
     vi.stubEnv('GIT_TERMINAL_PROMPT', '1');
-    try {
-      await executeTool(tool, context({ command: 'git status', timeout: 60 }));
-      expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '1' });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await executeTool(tool, context({ command: 'git status', timeout: 60 }));
+    expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '1' });
     exec.mockClear();
-    const previous = process.env['GIT_TERMINAL_PROMPT'];
-    delete process.env['GIT_TERMINAL_PROMPT'];
-    try {
-      await executeTool(tool, context({ command: 'git status', timeout: 60 }));
-      expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0' });
-    } finally {
-      if (previous === undefined) delete process.env['GIT_TERMINAL_PROMPT'];
-      else process.env['GIT_TERMINAL_PROMPT'] = previous;
-    }
+    vi.stubEnv('GIT_TERMINAL_PROMPT', undefined);
+    await executeTool(tool, context({ command: 'git status', timeout: 60 }));
+    expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0' });
   });
 
   it('uses args.cwd when provided', async () => {
@@ -896,6 +953,37 @@ describe('BashTool', () => {
     expect(result.output).toContain('Interrupted by user');
   });
 
+  it('kills a command that was still starting when the user stopped it before reporting the stop', async () => {
+    let resolveWait: (code: number) => void = () => {};
+    const waitPromise = new Promise<number>((resolve) => {
+      resolveWait = resolve;
+    });
+    const proc = processWithOutput({
+      wait: async () => waitPromise,
+      kill: async () => {
+        resolveWait(143);
+      },
+    });
+    let finishStarting: (started: IHostProcess) => void = () => {};
+    const { runner, exec } = createTestRunner(vi.fn(() => new Promise<IHostProcess>((resolve) => {
+      finishStarting = resolve;
+    })));
+    const controller = new AbortController();
+    const tool = bashTool(runner);
+
+    const running = executeTool(tool, context({ command: 'sleep 20' }, controller.signal));
+    await vi.waitFor(() => {
+      expect(exec).toHaveBeenCalled();
+    });
+    controller.abort();
+    finishStarting(proc);
+    const result = await running;
+
+    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(result).toMatchObject({ isError: true });
+    expect(result.output).toContain('Interrupted by user');
+  });
+
   it('caps retained output and reports the true total via spill when stdout exceeds the retention cap', async () => {
     const huge = Buffer.alloc(10 * 1024 * 1024 + 1, 'x');
     const { runner } = createTestRunner(processWithOutput({ stdout: huge }));
@@ -1031,19 +1119,14 @@ describe('BashTool', () => {
   });
 
   it('does not inject GIT_SSH_COMMAND into the spawn environment', async () => {
-    const previous = process.env['GIT_SSH_COMMAND'];
-    delete process.env['GIT_SSH_COMMAND'];
-    try {
-      const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
-      const tool = bashTool(runner);
+    vi.stubEnv('GIT_SSH_COMMAND', undefined);
+    const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
+    const tool = bashTool(runner);
 
-      await executeTool(tool, context({ command: 'true', timeout: 60 }));
+    await executeTool(tool, context({ command: 'true', timeout: 60 }));
 
-      const env = exec.mock.calls[0]?.[2]?.env as Record<string, string>;
-      expect(Object.prototype.hasOwnProperty.call(env, 'GIT_SSH_COMMAND')).toBe(false);
-    } finally {
-      if (previous !== undefined) process.env['GIT_SSH_COMMAND'] = previous;
-    }
+    const env = exec.mock.calls[0]?.[2]?.env as Record<string, string>;
+    expect(Object.prototype.hasOwnProperty.call(env, 'GIT_SSH_COMMAND')).toBe(false);
   });
 
   it('rewrites nul-redirect on Windows so the spawned argv has /dev/null', async () => {

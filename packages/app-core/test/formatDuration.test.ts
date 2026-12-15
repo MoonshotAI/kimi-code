@@ -61,17 +61,22 @@ describe('formatDuration', () => {
     expect(formatDuration(-1, 'zh', { secondsDisplay: 'always' })).toBe('0 秒');
   });
 
-  it('falls back to ASCII concatenation with day carry when Intl.DurationFormat is unavailable', () => {
+  it('falls back to locale-aware units with day carry when Intl.DurationFormat is unavailable', () => {
     vi.stubGlobal('Intl', { ...Intl, DurationFormat: undefined });
     expect(formatDuration(0, 'en')).toBe('');
     expect(formatDuration(999, 'zh')).toBe('');
     expect(formatDuration(0, 'en', { secondsDisplay: 'always' })).toBe('0s');
+    expect(formatDuration(0, 'zh', { secondsDisplay: 'always' })).toBe('0 秒');
     expect(formatDuration(45_000, 'en')).toBe('45s');
+    expect(formatDuration(45_000, 'zh')).toBe('45 秒');
     expect(formatDuration(297_000, 'en')).toBe('4m57s');
+    expect(formatDuration(297_000, 'zh')).toBe('4 分钟 57 秒');
     expect(formatDuration((60 + 5) * 60_000, 'en')).toBe('1h5m');
+    expect(formatDuration((60 + 5) * 60_000, 'zh')).toBe('1 小时 5 分钟');
     expect(formatDuration(2_877_480_000, 'en')).toBe('33d7h');
-    expect(formatDuration(2_877_480_000, 'zh')).toBe('33d7h');
+    expect(formatDuration(2_877_480_000, 'zh')).toBe('33 天 7 小时');
     expect(formatDuration((3 * 86_400 + 5 * 60) * 1000, 'en')).toBe('3d5m');
-    expect(formatDuration(86_400_000, 'zh')).toBe('1d');
+    expect(formatDuration((3 * 86_400 + 5 * 60) * 1000, 'zh')).toBe('3 天 5 分钟');
+    expect(formatDuration(86_400_000, 'zh')).toBe('1 天');
   });
 });

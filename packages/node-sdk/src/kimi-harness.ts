@@ -1,10 +1,10 @@
 import { ErrorCodes, KimiError } from '#/errors';
-import type { ExperimentalFeatureState } from '#/flag';
-import type { ImageLimits } from '#/image';
+import type { BetaMasterSwitchState, ExperimentalFeatureState } from '#/flag';
+import type { ImageLimitsReader } from '#/image';
 import { withTelemetryContext } from '#/telemetry';
 
 import { capabilityRpc, Session } from '#/session';
-import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { KimiAuthFacade } from '#/auth';
 import type { ConfigSectionChange, SDKRpcClientBase } from '#/rpc';
 import type {
@@ -40,6 +40,7 @@ import type {
   RenameSessionInput,
   ResumeSessionInput,
   ReloadSessionInput,
+  MoveSessionInput,
   RefreshProviderModelsOptions,
   RefreshProviderModelsResponse,
   SessionPlacement,
@@ -88,8 +89,10 @@ export interface KimiHarnessEnvironmentOptions {
    * engine-owned: they win over both the static and the per-call
    * session-scoped properties, and lose only to the canonical harness fields.
    */
-  readonly sessionStartedDynamicProperties?: () => TelemetryProperties;
-  readonly imageLimits?: ImageLimits | undefined;
+  readonly sessionStartedDynamicProperties?: (session: {
+    sessionId: string;
+  }) => TelemetryProperties | Promise<TelemetryProperties>;
+  readonly imageLimits?: ImageLimitsReader | undefined;
 }
 
 /** @deprecated Use {@link KimiHarnessEnvironmentOptions}. */
@@ -108,13 +111,16 @@ export class KimiHarness {
   private readonly ensureConfigFileImpl: () => Promise<void>;
   private readonly closeImpl: () => void | Promise<void>;
   private readonly sessionStartedProperties: TelemetryProperties;
-  private readonly sessionStartedDynamicProperties: (() => TelemetryProperties) | undefined;
+  private readonly sessionStartedDynamicProperties:
+    | ((session: { sessionId: string }) => TelemetryProperties | Promise<TelemetryProperties>)
+    | undefined;
 
   /**
-   * Ingestion-side [image] limits owned by this harness's core; undefined for
-   * daemon-client hosts, where the env var / built-in defaults apply.
+   * The engine's live [image] limits, for compression done on the client side
+   * (such as pasted images); undefined when the harness was built without them,
+   * in which case callers fall back to the built-in defaults.
    */
-  readonly imageLimits: ImageLimits | undefined;
+  readonly imageLimits: ImageLimitsReader | undefined;
 
   constructor(
     private readonly rpc: SDKRpcClientBase,
@@ -168,22 +174,11 @@ export class KimiHarness {
   async createSession(options: CreateSessionOptions): Promise<Session> {
     const { planMode, sessionStartedProperties, ...coreOptions } = stripLegacyKaosOptions(options);
     const summary = await this.rpc.createSession(coreOptions);
-    const session = new Session({
-      id: summary.id,
-      workDir: summary.workDir,
-      summary,
-      rpc: this.rpc,
-      onClose: () => {
-        if (this.activeSessions.get(summary.id) === session) {
-          this.activeSessions.delete(summary.id);
-        }
-      },
-    });
-    this.activeSessions.set(session.id, session);
+    const session = this.bindSessionInstance(summary);
     if (planMode === true) {
       await session.setPlanMode(true);
     }
-    this.trackSessionStarted(summary.id, false, sessionStartedProperties);
+    await this.trackSessionStarted(summary.id, false, { ...sessionStartedProperties, source: 'startup' });
     this.trackSessionEvent(session.id, 'session_new');
     return session;
   }
@@ -214,9 +209,7 @@ export class KimiHarness {
     }
   }
 
-  private async doResumeSession(input: ResumeSessionInput, id: string): Promise<Session> {
-    const { sessionStartedProperties, ...resumeInput } = stripLegacyKaosOptions(input);
-    const summary = await this.rpc.resumeSession({ ...resumeInput, id });
+  private bindSessionInstance(summary: SessionSummary): Session {
     const session = new Session({
       id: summary.id,
       workDir: summary.workDir,
@@ -228,8 +221,24 @@ export class KimiHarness {
         }
       },
     });
+    session.setStaleReloadHandler(undefined);
     this.activeSessions.set(session.id, session);
-    this.trackSessionStarted(summary.id, true, sessionStartedProperties);
+    return session;
+  }
+
+  private async registerActiveSession(
+    summary: SessionSummary,
+    sessionStartedProperties?: ResumeSessionInput['sessionStartedProperties'],
+  ): Promise<Session> {
+    const session = this.bindSessionInstance(summary);
+    await this.trackSessionStarted(summary.id, true, { ...sessionStartedProperties, source: 'resume' });
+    return session;
+  }
+
+  private async doResumeSession(input: ResumeSessionInput, id: string): Promise<Session> {
+    const { sessionStartedProperties, ...resumeInput } = stripLegacyKaosOptions(input);
+    const summary = await this.rpc.resumeSession({ ...resumeInput, id });
+    const session = await this.registerActiveSession(summary, sessionStartedProperties);
     this.trackSessionEvent(session.id, 'session_resume');
     return session;
   }
@@ -249,21 +258,23 @@ export class KimiHarness {
       sessionId: id,
       forcePluginSessionStartReminder: input.forcePluginSessionStartReminder,
     });
-    const session = new Session({
-      id: summary.id,
-      workDir: summary.workDir,
-      summary,
-      rpc: this.rpc,
-      onClose: () => {
-        if (this.activeSessions.get(summary.id) === session) {
-          this.activeSessions.delete(summary.id);
-        }
-      },
-    });
-    this.activeSessions.set(session.id, session);
-    this.trackSessionStarted(summary.id, true);
+    const session = await this.registerActiveSession(summary);
     this.trackSessionEvent(session.id, 'session_reload');
     return session;
+  }
+
+  async moveSession(input: MoveSessionInput): Promise<Session> {
+    const id = normalizeSessionId(input.id);
+    const active = this.activeSessions.get(id);
+    if (active !== undefined && !active.isClosed) {
+      await active.moveSession(input.workDir);
+      return active;
+    }
+    const summary = await this.rpc.moveSession({
+      sessionId: id,
+      workDir: input.workDir,
+    });
+    return this.registerActiveSession(summary);
   }
 
   async forkSession(input: ForkSessionInput): Promise<Session> {
@@ -274,19 +285,8 @@ export class KimiHarness {
       metadata: input.metadata,
       turnIndex: input.turnIndex,
     });
-    const session = new Session({
-      id: summary.id,
-      workDir: summary.workDir,
-      summary,
-      rpc: this.rpc,
-      onClose: () => {
-        if (this.activeSessions.get(summary.id) === session) {
-          this.activeSessions.delete(summary.id);
-        }
-      },
-    });
-    this.activeSessions.set(session.id, session);
-    this.trackSessionStarted(summary.id, true);
+    const session = this.bindSessionInstance(summary);
+    await this.trackSessionStarted(summary.id, false, { source: 'fork' });
     this.trackSessionEvent(session.id, 'session_fork');
     return session;
   }
@@ -524,8 +524,17 @@ export class KimiHarness {
     return this.rpc.onConfigSectionChanged(listener);
   }
 
+  /** Called with the full current warning list whenever it changes, e.g. after config.toml is edited and reloaded. */
+  onConfigDiagnosticsChanged(listener: (diagnostics: ConfigDiagnostics) => void): Unsubscribe {
+    return this.rpc.onConfigDiagnosticsChanged(listener);
+  }
+
   async getExperimentalFeatures(): Promise<readonly ExperimentalFeatureState[]> {
     return this.rpc.getExperimentalFeatures();
+  }
+
+  async getExperimentalBetaState(): Promise<BetaMasterSwitchState> {
+    return this.rpc.getExperimentalBetaState();
   }
 
   /**
@@ -715,15 +724,18 @@ export class KimiHarness {
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track(event);
   }
 
-  private trackSessionStarted(
+  private async trackSessionStarted(
     eventSessionId: string,
     resumed: boolean,
     sessionScoped?: TelemetryProperties,
-  ): void {
+  ): Promise<void> {
+    const dynamic = await Promise.resolve()
+      .then(() => this.sessionStartedDynamicProperties?.({ sessionId: eventSessionId }))
+      .catch(() => undefined);
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track('session_started', {
       ...this.sessionStartedProperties,
       ...sessionScoped,
-      ...this.sessionStartedDynamicProperties?.(),
+      ...dynamic,
       client_id: '',
       client_name: this.identity?.productName ?? '',
       client_version: this.identity?.version ?? '',
@@ -740,12 +752,10 @@ function resumeCoalesceKey(id: string, input: ResumeSessionInput): string {
 }
 
 function stripLegacyKaosOptions<T extends object>(input: T): T {
-  const { kaos, persistenceKaos, ...rest } = input as T & {
+  const { kaos: _kaos, persistenceKaos: _persistenceKaos, ...rest } = input as T & {
     kaos?: unknown;
     persistenceKaos?: unknown;
   };
-  void kaos;
-  void persistenceKaos;
   return rest as T;
 }
 

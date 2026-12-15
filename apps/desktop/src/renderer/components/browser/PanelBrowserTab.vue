@@ -32,9 +32,8 @@ const annotationPicking = computed(() => annotationHost?.isPicking(props.browser
 const props = defineProps<{
   browserId: string;
   active: boolean;
-
-
   occluded: boolean;
+  expanded?: boolean;
 }>();
 const emit = defineEmits<{
   titleChange: [title: string];
@@ -42,6 +41,7 @@ const emit = defineEmits<{
   faviconChange: [favicon: string | undefined];
   loadingChange: [loading: boolean];
   openSettings: [section: BrowserSettingsSection];
+  toggleExpanded: [];
 }>();
 
 const EMPTY_TAB_ITEMS = [
@@ -497,6 +497,18 @@ onUnmounted(() => {
         </IconButton>
       </div>
       <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
+      <Button
+        v-if="expanded"
+        class="pb-restore"
+        variant="secondary"
+        size="xs"
+        icon="collapse"
+        :aria-label="t('panel.collapse')"
+        :title="t('panel.collapse')"
+        @click="emit('toggleExpanded')"
+      >
+        {{ t('panel.collapse') }}
+      </Button>
       <BrowserDownloadButton :browser-id="browserId" :active="active && !occluded" @open-all="emit('openSettings', 'downloads')" />
       <IconButton size="sm" :label="t('browser.openInDefaultBrowser')" :tooltip="t('browser.openInDefaultBrowser')" :disabled="!canOpenInDefaultBrowser" @click="openInDefaultBrowser">
         <Icon name="external-link" />
@@ -579,7 +591,7 @@ onUnmounted(() => {
       <div v-else-if="state.error" class="pb-message" role="alert">
         <p class="pb-error-title">{{ t('browser.loadFailed') }}</p>
         <p class="pb-error-detail">{{ state.error }}</p>
-        <Button size="sm" variant="secondary" @click="retry">{{ t('browser.retry') }}</Button>
+        <Button variant="secondary" @click="retry">{{ t('browser.retry') }}</Button>
       </div>
       <div v-else-if="state.url === ''" class="pb-empty">
         <EmptyState class="pb-empty-state" size="lg" :title="t('browser.empty.title')">
@@ -664,6 +676,10 @@ onUnmounted(() => {
   flex: 1;
   min-width: 0;
   box-shadow: none;
+}
+
+.pb-restore {
+  flex: none;
 }
 
 

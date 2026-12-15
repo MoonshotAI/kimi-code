@@ -1,6 +1,6 @@
 import { constants, createWriteStream } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 import { app, dialog, shell } from 'electron';
@@ -11,7 +11,8 @@ import { collectDiagnosticsSnapshot } from './collector';
 import { CRASH_DUMPS_DIR, INCIDENTS_DIR, MAIN_LOG_FILE, diagnosticRoots, log, logsDir, systemVersion, tildify } from './log';
 import { DIAGNOSTICS_RETENTION_MS, listCrashDumps, rotatedLogIndex } from './log-retention';
 import type { TrayLocale } from '../shell/tray';
-import { getMainWindow, showMainWindow } from '../window/main-window';
+import { getMainWindow } from '../window/window-registry';
+import { showMainWindow } from '../window/main-window';
 import type { FeedbackDiagnosticsArchive } from '../../shared/feedback-diagnostics';
 
 const CORE_LOG_PATTERN = /^kimi-code\.log(\.\d+)?$/;
@@ -159,13 +160,31 @@ async function copyFeedbackLog(source: string, dest: string): Promise<void> {
   }
 }
 
+async function isRealFileUnder(root: string, target: string): Promise<boolean> {
+  const rel = relative(root, target);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return false;
+  if (!(await lstat(root)).isDirectory()) return false;
+  const parts = rel.split(sep);
+  let current = root;
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part);
+    const info = await lstat(current);
+    if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile()) return false;
+  }
+  return true;
+}
+
 export async function collectFeedbackDiagnosticsArchive(): Promise<FeedbackDiagnosticsArchive> {
   const scratch = await mkdtemp(join(app.getPath('temp'), 'kimi-feedback-diagnostics-'));
   const fileName = diagnosticsFileName();
   const target = join(scratch, fileName);
   try {
     const dir = logsDir();
-    const entries = (await sortedNames(dir)).filter(isRuntimeLogName).map((name) => ({ source: join(dir, name), name: `logs/${name}` }));
+    const candidates = await collectDiagnosticsEntries([dir]);
+    const entries: DiagnosticsEntry[] = [];
+    for (const candidate of candidates) {
+      if (await isRealFileUnder(dir, candidate.source).catch(() => false)) entries.push(candidate);
+    }
     const snapshot = { version: app.getVersion(), os: systemVersion(), platform: process.platform, arch: process.arch };
     const archive = await writeDiagnosticsZip(target, entries, snapshot, scratch, copyFeedbackLog);
     if (archive.bytes > FEEDBACK_ARCHIVE_LIMIT_BYTES) throw new Error('Feedback diagnostics archive is too large');

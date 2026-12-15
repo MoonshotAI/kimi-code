@@ -216,7 +216,6 @@ describe('DaemonKimiWebApi plugins', () => {
 describe('DaemonKimiWebApi MCP OAuth', () => {
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   });
 
   it('gets auth statuses without active verification', async () => {

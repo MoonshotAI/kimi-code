@@ -1,5 +1,6 @@
 
 import type { ConversationNotice } from '../../conversation/types';
+import type { AppNoticeDetail } from '../../contracts';
 import { isPlaceholderSessionUsage } from './mappers';
 import type {
   AppApprovalRequest,
@@ -7,7 +8,6 @@ import type {
   AppEvent,
   AppGoal,
   AppNotice,
-  AppNoticeDetail,
   AppWarning,
   AppQuestionRequest,
   AppSession,
@@ -21,6 +21,7 @@ const DEFAULT_REDUCE_CONTEXT: ReduceContext = { t: (key) => key };
 
 export interface CompactionStatus {
   status: 'running';
+  startedAt?: number;
 }
 
 export interface KimiClientState {
@@ -236,11 +237,11 @@ export function reduceAppEvent(
     case 'pluginsChanged':
     case 'capabilityChanged':
     case 'hostsChanged':
+    case 'uiPreferencesChanged':
       break;
 
     default: {
       const _exhaustive: never = event;
-      void _exhaustive;
       break;
     }
   }

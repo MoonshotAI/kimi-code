@@ -46,8 +46,24 @@ export {
   trackMenuSurface,
 } from './composables/menuStack';
 export { ensurePointerTracking, isSyntheticPointerMove } from './composables/pointerMovement';
-export { useImeComposition } from './composables/useImeComposition';
-export { IconResolverKey, SIZE_PX, type IconSize } from './icons';
+export { isImeKeyEvent, resetImeComposition } from './composables/imeComposition';
+export {
+  dragOverlayScrollbarThumb,
+  overlayScrollbarThumb,
+  useOverlayScrollbar,
+  type OverlayScrollbarThumb,
+  type UseOverlayScrollbar,
+} from './composables/useOverlayScrollbar';
+export { IconResolverKey, SIZE_PX, type IconSize } from './iconResolver';
 
 export { default as MetricBadge } from './components/ui/MetricBadge.vue';
-export { menuNavigationIndex } from './composables/menuNavigation';
+export { focusMenuContainerItem, menuNavigationIndex } from './composables/menuNavigation';
+export {
+  readTerminalTheme,
+  TERMINAL_ANSI_SLOTS,
+  TERMINAL_MINIMUM_CONTRAST_RATIO,
+  TERMINAL_THEME_FALLBACKS,
+  TERMINAL_THEME_TOKENS,
+  type TerminalAnsiSlot,
+  type TerminalTheme,
+} from './lib/terminalTheme';

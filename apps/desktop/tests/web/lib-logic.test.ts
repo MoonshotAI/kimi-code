@@ -62,7 +62,6 @@ describe('bounded Web trace', () => {
   afterEach(() => {
     setTraceEnabled(false);
     clearTrace();
-    vi.unstubAllGlobals();
   });
 
   it('copies only allowlisted key-path metadata into the independent export ring', () => {
@@ -681,12 +680,12 @@ describe('toolMeta', () => {
 
   it('summarizes tool arguments for card headers', () => {
     expect(
-      toolSummary('Read', JSON.stringify({ path: 'src/a.ts', offset: 10, limit: 5 })),
+      toolSummary((key) => key, 'Read', JSON.stringify({ path: 'src/a.ts', offset: 10, limit: 5 })),
     ).toBe('src/a.ts:10-15');
-    expect(toolSummary('Read', '{}')).toBe('');
-    expect(toolSummary('Bash', JSON.stringify({ command: 'pnpm test' }))).toBe('pnpm test');
+    expect(toolSummary((key) => key, 'Read', '{}')).toBe('');
+    expect(toolSummary((key) => key, 'Bash', JSON.stringify({ command: 'pnpm test' }))).toBe('pnpm test');
     expect(
-      toolSummary('WebFetch', JSON.stringify({ url: 'https://example.com/path/to' })),
+      toolSummary((key) => key, 'WebFetch', JSON.stringify({ url: 'https://example.com/path/to' })),
     ).toBe('example.com/path');
   });
 });
@@ -733,6 +732,13 @@ describe('resolveToolRenderer', () => {
 
   it('falls back to the Generic renderer for unknown tools', () => {
     expect(resolveToolRenderer(tool('some_future_tool'))).toBe(GenericTool);
+  });
+
+  it('renders every result that carries media as an ordinary tool row', () => {
+    const media = { kind: 'image' as const, url: 'x' };
+    for (const name of ['ReadMediaFile', 'mcp__plugin-kimi-cu_mac__get_app_state', 'mcp__images__generate_image']) {
+      expect(resolveToolRenderer({ ...tool(name, 'ok'), media })).toBe(GenericTool);
+    }
   });
 });
 

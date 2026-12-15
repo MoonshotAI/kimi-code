@@ -22,20 +22,22 @@ export interface RenderedUserPromptHookParts {
 export function renderUserPromptHookResult(
   results: readonly HookResult[] | undefined,
 ): RenderedUserPromptHookParts | undefined {
-  const messages =
-    results
-      ?.filter((result) => result.action !== 'block')
-      ?.map(userPromptHookMessage)
-      .filter(isNonEmptyString) ??
-    [];
-  if (messages.length === 0) return undefined;
-  return {
-    event: 'UserPromptSubmit',
-    messages,
-    parts: messages.map((message) =>
-      userPromptSubmitHookPart(renderHookResult('UserPromptSubmit', message)),
-    ),
-  };
+  const messages: string[] = [];
+  const parts: TextPart[] = [];
+  for (const result of results ?? []) {
+    if (result.action === 'block' || result.timedOut === true) continue;
+    if (result.exitCode !== undefined && result.exitCode !== 0) continue;
+    const context = result.additionalContext?.trim();
+    if (context !== undefined && context.length > 0) {
+      parts.push(userPromptSubmitHookPart(renderHookResult('UserPromptSubmit', context)));
+    }
+    const message = userPromptHookMessage(result);
+    if (message === undefined) continue;
+    messages.push(message);
+    parts.push(userPromptSubmitHookPart(renderHookResult('UserPromptSubmit', message)));
+  }
+  if (parts.length === 0) return undefined;
+  return { event: 'UserPromptSubmit', messages, parts };
 }
 
 export function renderUserPromptHookBlockResult(
@@ -62,16 +64,9 @@ export function renderUserPromptHookBlockResult(
 }
 
 function userPromptHookMessage(result: HookResult): string | undefined {
-  if (result.timedOut === true || (result.exitCode !== undefined && result.exitCode !== 0)) {
-    return undefined;
-  }
   const message = result.message?.trim();
   if (message !== undefined && message.length > 0) return message;
   if (result.structuredOutput === true) return undefined;
   const stdout = result.stdout?.trim();
   return stdout === undefined || stdout.length === 0 ? undefined : stdout;
-}
-
-function isNonEmptyString(value: string | undefined): value is string {
-  return value !== undefined && value.length > 0;
 }

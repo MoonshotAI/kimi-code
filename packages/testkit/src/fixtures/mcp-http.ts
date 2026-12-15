@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -8,10 +9,12 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 
 import { serveFakeMcpCatalog, type FakeMcpCatalog, type FakeMcpTool } from '#/fixtures/mcp-catalog';
+import { fakeMcpOAuth, type FakeMcpOAuth, type FakeMcpOAuthLog } from '#/fixtures/mcp-oauth';
 
 export interface FakeMcpHttpRequest {
   readonly method: string;
   readonly path: string;
+  readonly url: string;
   readonly headers: IncomingHttpHeaders;
   readonly body: string;
   readonly rpcMethods: readonly string[];
@@ -28,6 +31,8 @@ export interface FakeMcpHttpServerOptions extends FakeMcpCatalog {
   readonly name?: string;
   readonly transport?: 'streamable-http' | 'sse';
   readonly bearerToken?: string;
+  readonly oauth?: true;
+  readonly initializeDelayMs?: number;
   readonly intercept?: (request: FakeMcpHttpRequest) => FakeMcpHttpResponse | undefined | Promise<FakeMcpHttpResponse | undefined>;
 }
 
@@ -36,9 +41,11 @@ export interface FakeMcpHttpServer {
   readonly origin: string;
   readonly requests: readonly FakeMcpHttpRequest[];
   readonly answered: readonly FakeMcpHttpRequest[];
+  readonly oauth?: FakeMcpOAuthLog;
   addTool(tool: FakeMcpTool): void;
   updateTool(name: string, change: Partial<Omit<FakeMcpTool, 'name'>>): void;
   removeTool(name: string): void;
+  disconnect(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -52,7 +59,9 @@ const MCP_PATH = '/mcp';
 const SSE_MESSAGES_PATH = '/messages';
 
 export async function startFakeMcpHttpServer(options: FakeMcpHttpServerOptions): Promise<FakeMcpHttpServer> {
+  if (options.oauth === true && options.bearerToken !== undefined) throw new Error('startFakeMcpHttpServer() takes either a fixed bearerToken or oauth, not both.');
   const name = options.name ?? 'fake-mcp';
+  let oauth: FakeMcpOAuth | undefined;
   let tools = [...options.tools];
   const requests: FakeMcpHttpRequest[] = [];
   const answered: FakeMcpHttpRequest[] = [];
@@ -69,7 +78,8 @@ export async function startFakeMcpHttpServer(options: FakeMcpHttpServerOptions):
     void readRequest(incoming).then(async (request) => {
       requests.push(request);
       response.once('finish', () => answered.push(request));
-      const answer = (await options.intercept?.(request)) ?? unauthorized(request, options.bearerToken);
+      if (options.initializeDelayMs !== undefined && request.rpcMethods.includes('initialize')) await sleep(options.initializeDelayMs);
+      const answer = oauth?.answer(request) ?? (await options.intercept?.(request)) ?? oauth?.challenge(request) ?? unauthorized(request, options.bearerToken);
       if (answer !== undefined) {
         send(response, answer);
         return;
@@ -148,15 +158,22 @@ export async function startFakeMcpHttpServer(options: FakeMcpHttpServerOptions):
     http.listen(0, '127.0.0.1', resolve);
   });
   const origin = `http://127.0.0.1:${String((http.address() as AddressInfo).port)}`;
+  if (options.oauth === true) oauth = fakeMcpOAuth(name, origin, `${origin}${MCP_PATH}`);
 
   return {
     url: `${origin}${MCP_PATH}`,
     origin,
     requests,
     answered,
+    ...(oauth === undefined ? {} : { oauth }),
     addTool: (tool) => changeTools([...tools, tool]),
     updateTool: (toolName, change) => changeTools(tools.map((tool) => (tool.name === toolName ? { ...tool, ...change } : tool))),
     removeTool: (toolName) => changeTools(tools.filter((tool) => tool.name !== toolName)),
+    async disconnect() {
+      const open = [...sessions.values()];
+      sessions.clear();
+      await Promise.all(open.map((session) => session.transport.close()));
+    },
     async close() {
       await Promise.all([...sessions.values()].map((session) => session.transport.close()));
       sessions.clear();
@@ -174,9 +191,11 @@ async function readRequest(incoming: IncomingMessage): Promise<FakeMcpHttpReques
   const body = Buffer.concat(chunks).toString('utf8');
   const parsed = parseJson(body);
   const messages: readonly unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+  const url = new URL(incoming.url ?? '/', 'http://127.0.0.1');
   return {
     method: incoming.method ?? 'GET',
-    path: new URL(incoming.url ?? '/', 'http://127.0.0.1').pathname,
+    path: url.pathname,
+    url: `${url.pathname}${url.search}`,
     headers: incoming.headers,
     body,
     rpcMethods: messages.flatMap((message) => {

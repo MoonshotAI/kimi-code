@@ -53,36 +53,51 @@ try {
   log(`tsc exited ${String(code)} (non-fatal; declarations are still emitted)`);
 }
 
-log('scanning for registerScopedService(...) bindings');
+log('scanning for composition add(...) bindings');
 const project = new Project();
-project.addSourceFilesAtPaths(join(SRC, '**', '*.ts'));
+const compositionFiles = project.addSourceFilesAtPaths(join(SRC, 'app', 'composition', '**', '*.ts'));
 
 const dropByDts = new Map();
-const implFiles = [];
+const implFiles = new Set();
 
-for (const sf of project.getSourceFiles()) {
+for (const sf of compositionFiles) {
   const calls = sf
     .getDescendantsOfKind(SyntaxKind.CallExpression)
-    .filter((c) => c.getExpression().getText() === 'registerScopedService');
-  if (calls.length === 0) continue;
-
-  implFiles.push(sf.getFilePath());
-  const names = new Set();
+    .filter((c) => c.getExpression().getText() === 'add');
   for (const call of calls) {
-    const args = call.getArguments();
-    if (args.length < 3) continue;
-    const text = args[2].getText().trim();
-    names.add(/^[A-Za-z_$][\w$]*$/.test(text) ? text : '*');
+    const bindingArg = call.getArguments()[1];
+    if (bindingArg === undefined) continue;
+    const ctorArg =
+      bindingArg.getKind() === SyntaxKind.NewExpression &&
+      bindingArg.getExpression().getText() === 'SyncDescriptor'
+        ? bindingArg.getArguments()[0]
+        : bindingArg;
+    if (ctorArg === undefined || ctorArg.getKind() !== SyntaxKind.Identifier) continue;
+    const declarations = ctorArg.getSymbol()?.getDeclarations() ?? [];
+    for (const decl of declarations) {
+      let declaringFile;
+      let className;
+      if (decl.getKind() === SyntaxKind.ImportSpecifier) {
+        const spec = decl.getImportDeclaration().getModuleSpecifierValue();
+        if (!spec.startsWith('#/')) continue;
+        declaringFile = join(SRC, `${spec.slice(2)}.ts`);
+        className = decl.getName();
+      } else if (decl.getKind() === SyntaxKind.ClassDeclaration) {
+        declaringFile = decl.getSourceFile().getFilePath();
+        className = decl.getName();
+      }
+      if (declaringFile === undefined || className === undefined) continue;
+      implFiles.add(declaringFile);
+      const rel = relative(SRC, declaringFile).replace(/\.ts$/, '.d.ts');
+      const dtsPath = join(TMP, rel);
+      const existing = dropByDts.get(dtsPath) ?? new Set();
+      existing.add(className);
+      dropByDts.set(dtsPath, existing);
+    }
   }
-
-  const rel = relative(SRC, sf.getFilePath()).replace(/\.ts$/, '.d.ts');
-  const dtsPath = join(TMP, rel);
-  const existing = dropByDts.get(dtsPath) ?? new Set();
-  for (const n of names) existing.add(n);
-  dropByDts.set(dtsPath, existing);
 }
 
-log(`found ${implFiles.length} impl files`);
+log(`found ${implFiles.size} impl files`);
 
 let scrubbedFiles = 0;
 let scrubbedClasses = 0;

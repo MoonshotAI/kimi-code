@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mkdtempSync, rmSync, appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -783,6 +783,158 @@ describe('AppendLogStore', () => {
     ]);
   });
 
+  it('decodes a 64 MiB single-line record once across 64 KiB chunks', async () => {
+    const data = Buffer.alloc(48 * 1024 * 1024, 0x61).toString('base64');
+    const line = `${JSON.stringify({ n: 1, data })}\n`;
+    const bytes = enc.encode(line);
+    const chunks: Uint8Array[] = [];
+    for (let offset = 0; offset < bytes.byteLength; offset += 64 * 1024) {
+      chunks.push(bytes.subarray(offset, offset + 64 * 1024));
+    }
+    const log = appendLog(chunkedStorage(chunks));
+    const decodeSpy = vi.spyOn(TextDecoder.prototype, 'decode');
+    try {
+      const out: Array<{ n: number; data: string }> = [];
+      for await (const r of log.read<{ n: number; data: string }>(SCOPE, KEY)) out.push(r);
+
+      expect(out).toHaveLength(1);
+      expect(out[0]?.n).toBe(1);
+      expect(out[0]?.data.length).toBe(data.length);
+      expect(out[0]?.data === data).toBe(true);
+      expect(decodeSpy).toHaveBeenCalledTimes(1);
+      expect(decodeSpy).toHaveBeenCalledWith(expect.any(Uint8Array), { stream: true });
+      const decoded: unknown = decodeSpy.mock.results[0]?.value;
+      expect(typeof decoded === 'string' ? decoded.length : -1).toBe(line.length);
+    } finally {
+      decodeSpy.mockRestore();
+    }
+  });
+
+  it('preserves CRLF stripping, empty-line skipping, and line numbers across chunks', async () => {
+    const raw = `\n\r\n${JSON.stringify({ n: 1 })}\r\n\nGARBAGE\r\n${JSON.stringify({ n: 2 })}\n`;
+    const bytes = enc.encode(raw);
+    const chunks = Array.from(bytes, (b) => new Uint8Array([b]));
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }]);
+    expect(truncations).toHaveLength(1);
+    expect(truncations[0]).toMatchObject({ lineNumber: 5, reason: 'corrupted' });
+  });
+
+  it('keeps a parseable torn final line without a trailing newline across chunks', async () => {
+    const raw = `${JSON.stringify({ n: 1 })}\n{"n":2}`;
+    const bytes = enc.encode(raw);
+    const chunks = [bytes.slice(0, 9), new Uint8Array(0), bytes.slice(9)];
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(truncations).toEqual([]);
+  });
+
+  it('reports an unparseable torn final line ending with CR across chunks', async () => {
+    const raw = `${JSON.stringify({ n: 1 })}\n{"n":\r`;
+    const bytes = enc.encode(raw);
+    const chunks = [bytes.slice(0, 11), bytes.slice(11, 13), bytes.slice(13)];
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }]);
+    expect(truncations).toEqual([{ lineNumber: 2, reason: 'truncated' }]);
+  });
+
+  it('ignores a lone CR at end of stream without reporting truncation', async () => {
+    const raw = `${JSON.stringify({ n: 1 })}\n\r`;
+    const bytes = enc.encode(raw);
+    const chunks = [bytes.slice(0, -1), bytes.slice(-1)];
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }]);
+    expect(truncations).toEqual([]);
+  });
+
+  it('strips a leading BOM split across chunks but keeps a BOM on a later line', async () => {
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf]);
+    const line1 = enc.encode(`${JSON.stringify({ n: 1 })}\n`);
+    const line2 = enc.encode(`${JSON.stringify({ n: 2 })}\n`);
+    const all = new Uint8Array(bom.byteLength + line1.byteLength + bom.byteLength + line2.byteLength);
+    all.set(bom, 0);
+    all.set(line1, bom.byteLength);
+    all.set(bom, bom.byteLength + line1.byteLength);
+    all.set(line2, bom.byteLength + line1.byteLength + bom.byteLength);
+    const chunks = [all.subarray(0, 1), new Uint8Array(0), all.subarray(1, 14), all.subarray(14)];
+    const log = appendLog(chunkedStorage(chunks));
+    const truncations: AppendLogTruncation[] = [];
+
+    const out: Rec[] = [];
+    for await (const r of log.read<Rec>(SCOPE, KEY, {
+      onTruncate: (truncation) => truncations.push(truncation),
+    })) {
+      out.push(r);
+    }
+
+    expect(out).toEqual([{ n: 1 }]);
+    expect(truncations).toHaveLength(1);
+    expect(truncations[0]).toMatchObject({ lineNumber: 2, reason: 'corrupted' });
+  });
+
+  it('decodes four-byte UTF-8 characters split across chunks and empty chunks', async () => {
+    const full = `${JSON.stringify({ n: 1, s: '🚀🌍' })}\n${JSON.stringify({ n: 2, s: '😀' })}`;
+    const bytes = enc.encode(full);
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < bytes.byteLength; i += 3) {
+      chunks.push(bytes.subarray(i, i + 3));
+      chunks.push(new Uint8Array(0));
+    }
+    const log = appendLog(chunkedStorage(chunks));
+
+    const out: Array<Rec & { s: string }> = [];
+    for await (const r of log.read<Rec & { s: string }>(SCOPE, KEY)) out.push(r);
+    expect(out).toEqual([
+      { n: 1, s: '🚀🌍' },
+      { n: 2, s: '😀' },
+    ]);
+  });
+
+  it('flushes an incomplete UTF-8 sequence before a newline as a replacement character', async () => {
+    const raw = Buffer.concat([enc.encode('{"s":"'), Buffer.from([0xe4, 0xb8]), enc.encode('"}\n')]);
+    const log = appendLog(chunkedStorage([raw.subarray(0, 7), raw.subarray(7)]));
+
+    const out: Array<{ s: string }> = [];
+    for await (const r of log.read<{ s: string }>(SCOPE, KEY)) out.push(r);
+    expect(out).toEqual([{ s: '\uFFFD' }]);
+  });
+
   it('does not emit onDidWrite when a flush persists nothing', async () => {
     const events: string[] = [];
     record.onDidWrite((write) => events.push(`${write.scope}/${write.key}`));
@@ -898,6 +1050,132 @@ describe('AppendLogStore session lock integration', () => {
 
     expect(log.externallyModified(SCOPE, KEY)).toBe(true);
   });
+
+  it.each([false, true])(
+    'does not report external modification when an own append lands while reading (priorRead=%s)',
+    async (priorRead) => {
+      const path = join(homeDir, SCOPE, KEY);
+      writeFileSync(path, `${JSON.stringify({ n: 1 })}\n`);
+      if (priorRead) await readAll();
+      const originalReadStream = storage.readStream.bind(storage);
+      storage.readStream = async function* (scope, key, range) {
+        yield* originalReadStream(scope, key, range);
+        log.append<Rec>(SCOPE, KEY, { n: 2 });
+        await log.flush();
+      };
+
+      await readAll();
+
+      expect(log.externallyModified(SCOPE, KEY)).toBe(false);
+      expect(JSON.parse(readFileSync(path, 'utf8').trim().split('\n').at(-1)!)).toEqual({ n: 2 });
+    },
+  );
+
+  it('still reports external modification when an external append races an own append while reading', async () => {
+    const path = join(homeDir, SCOPE, KEY);
+    writeFileSync(path, `${JSON.stringify({ n: 1 })}\n`);
+    await readAll();
+    const originalReadStream = storage.readStream.bind(storage);
+    storage.readStream = async function* (scope, key, range) {
+      yield* originalReadStream(scope, key, range);
+      log.append<Rec>(SCOPE, KEY, { n: 2 });
+      await log.flush();
+      appendFileSync(path, `${JSON.stringify({ n: 3 })}\n`);
+    };
+
+    await readAll();
+
+    expect(log.externallyModified(SCOPE, KEY)).toBe(true);
+  });
+
+  it('keeps reporting external modification while a re-read of external bytes is still in progress', async () => {
+    const path = join(homeDir, SCOPE, KEY);
+    writeFileSync(path, `${JSON.stringify({ n: 1 })}\n`);
+    await readAll();
+    appendFileSync(path, `${JSON.stringify({ n: 2 })}\n`);
+    expect(log.externallyModified(SCOPE, KEY)).toBe(true);
+
+    const originalReadStream = storage.readStream.bind(storage);
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let markReading!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      markReading = resolve;
+    });
+    storage.readStream = async function* (scope, key, range) {
+      markReading();
+      await readGate;
+      yield* originalReadStream(scope, key, range);
+    };
+
+    const rereading = readAll();
+    await reading;
+    expect(log.externallyModified(SCOPE, KEY)).toBe(true);
+
+    releaseRead();
+    await rereading;
+    expect(log.externallyModified(SCOPE, KEY)).toBe(false);
+  });
+
+  it('does not overwrite known length when a rewrite completes during a read', async () => {
+    const path = join(homeDir, SCOPE, KEY);
+    writeFileSync(path, `${JSON.stringify({ n: 1 })}\n`);
+    await readAll();
+    const originalReadStream = storage.readStream.bind(storage);
+    storage.readStream = async function* (scope, key, range) {
+      yield* originalReadStream(scope, key, range);
+      await log.rewrite<Rec>(SCOPE, KEY, [{ n: 10 }, { n: 20 }, { n: 30 }]);
+    };
+
+    await readAll();
+
+    expect(log.externallyModified(SCOPE, KEY)).toBe(false);
+  });
+
+  it.each(['own', 'external'])(
+    'does not let an earlier overlapping read roll back length known to a later read (%s append)',
+    async (kind) => {
+      const path = join(homeDir, SCOPE, KEY);
+      writeFileSync(path, `${JSON.stringify({ n: 1 })}\n`);
+      await readAll();
+      const originalReadStream = storage.readStream.bind(storage);
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let markFirstReading!: () => void;
+      const firstReading = new Promise<void>((resolve) => {
+        markFirstReading = resolve;
+      });
+      let call = 0;
+      storage.readStream = async function* (scope, key, range) {
+        call += 1;
+        if (call === 1) {
+          markFirstReading();
+          await firstGate;
+        }
+        yield* originalReadStream(scope, key, range);
+      };
+
+      const firstRead = readAll();
+      await firstReading;
+      if (kind === 'own') {
+        log.append<Rec>(SCOPE, KEY, { n: 2 });
+        await log.flush();
+      } else {
+        appendFileSync(path, `${JSON.stringify({ n: 2 })}\n`);
+      }
+      await readAll();
+      expect(log.externallyModified(SCOPE, KEY)).toBe(false);
+
+      releaseFirst();
+      await firstRead;
+
+      expect(log.externallyModified(SCOPE, KEY)).toBe(false);
+    },
+  );
 
   it('resets known length after rewrite', async () => {
     log.append<Rec>(SCOPE, KEY, { n: 1 });

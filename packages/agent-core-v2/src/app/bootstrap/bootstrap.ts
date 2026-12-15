@@ -3,17 +3,12 @@ import { homedir } from 'node:os';
 
 import { join } from 'pathe';
 
-import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 
-import { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { createAppScope, type Scope, type ScopeSeed } from '#/_base/di/scope';
-import {
-  IFileSystemStorageService,
-} from '#/persistence/interface/storage';
-import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
-import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
-import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
+import type { ScopeSeed } from '#/_base/di/scope';
+import type { ExperimentalProfile, ExperimentalSurface } from '#/app/flag/flagRegistry';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 
 export type HostUiCapability = 'update_panel';
 
@@ -25,6 +20,9 @@ export interface HostArgs {
   readonly replyStyleGuide?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly surface?: ExperimentalSurface;
+  readonly experimentalProfile?: ExperimentalProfile;
+  readonly clientKind?: ClientKind;
 }
 
 export interface HostArgsInput {
@@ -35,9 +33,36 @@ export interface HostArgsInput {
   readonly replyStyleGuide?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly surface?: ExperimentalSurface;
+  readonly experimentalProfile?: ExperimentalProfile;
+  readonly clientKind?: ClientKind;
 }
 
-export function resolveHostArgs(input: HostArgsInput | undefined): HostArgs {
+export function resolveExperimentalSurface(
+  identity?: KimiHostIdentity,
+  explicit?: ExperimentalSurface,
+): ExperimentalSurface {
+  if (explicit !== undefined) return explicit;
+  if (identity?.platform === 'kimi_code_desktop') return 'desktop';
+  if (identity?.userAgentSuffix === 'web') return 'web';
+  return 'tui';
+}
+
+export function resolveExperimentalProfile(
+  identity?: KimiHostIdentity,
+  surface?: ExperimentalSurface,
+  explicit?: ExperimentalProfile,
+): ExperimentalProfile {
+  if (explicit !== undefined) return explicit;
+  if (identity?.platform === 'kimi_code_desktop' || surface === 'desktop') return 'desktop';
+  return 'cli';
+}
+
+export function resolveHostArgs(
+  input: HostArgsInput | undefined,
+  identity?: KimiHostIdentity,
+): HostArgs {
+  const surface = resolveExperimentalSurface(identity, input?.surface);
   return {
     agentFiles: input?.agentFiles,
     skillDirs: input?.skillDirs,
@@ -46,6 +71,13 @@ export function resolveHostArgs(input: HostArgsInput | undefined): HostArgs {
     replyStyleGuide: input?.replyStyleGuide,
     nonInteractive: input?.nonInteractive,
     uiCapabilities: input?.uiCapabilities,
+    surface,
+    experimentalProfile: resolveExperimentalProfile(
+      identity,
+      surface,
+      input?.experimentalProfile,
+    ),
+    clientKind: input?.clientKind,
   };
 }
 
@@ -92,6 +124,7 @@ export interface IBootstrapService {
   getEnv(name: string): string | undefined;
   scope(name: PersistenceScopeName): string;
   readonly configKey: string;
+  readonly clientKind: ClientKind | undefined;
 }
 
 export const IBootstrapService: ServiceIdentifier<IBootstrapService> =
@@ -123,7 +156,7 @@ export function resolveBootstrapOptions(input: BootstrapInput): IBootstrapOption
     cwd: input.cwd ?? process.cwd(),
     env,
     clientIdentity: input.clientIdentity,
-    args: resolveHostArgs(input.args),
+    args: resolveHostArgs(input.args, input.clientIdentity),
   };
 }
 
@@ -132,35 +165,6 @@ export function bootstrapSeed(input: BootstrapInput): ScopeSeed {
     [
       IBootstrapOptions as ServiceIdentifier<unknown>,
       resolveBootstrapOptions(input),
-    ],
-  ];
-}
-
-export interface BootstrapResult {
-  readonly app: Scope;
-}
-
-export function bootstrap(input: BootstrapInput, extraSeeds: ScopeSeed = []): BootstrapResult {
-  const options = resolveBootstrapOptions(input);
-  const app = createAppScope({
-    seeds: [...bootstrapSeed(input), ...storageSeed(options), ...skillSeed(), ...extraSeeds],
-  });
-  return { app };
-}
-
-function storageSeed(options: IBootstrapOptions): ScopeSeed {
-  const file = (): SyncDescriptor<IFileSystemStorageService> =>
-    new SyncDescriptor(FileStorageService, [options.homeDir, 0o700, 0o600]);
-  return [
-    [IFileSystemStorageService as ServiceIdentifier<unknown>, file()],
-  ];
-}
-
-function skillSeed(): ScopeSeed {
-  return [
-    [
-      ISkillDiscovery as ServiceIdentifier<unknown>,
-      new SyncDescriptor(FileSkillDiscovery, []),
     ],
   ];
 }

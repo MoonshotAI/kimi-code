@@ -32,33 +32,3 @@ export async function fetchRcDevices(): Promise<RcDeviceList> {
     max_devices: typeof body.max_devices === 'number' ? body.max_devices : undefined,
   };
 }
-
-function rcDeviceUrl(deviceId: string, suffix = ''): string {
-  return `/v1/remote/devices/${encodeURIComponent(deviceId)}${suffix}`;
-}
-
-export async function renameRcDevice(deviceId: string, alias: string): Promise<void> {
-  const res = await fetch(rcDeviceUrl(deviceId), {
-    method: 'PATCH',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ alias }),
-  });
-  if (!res.ok) throw new RcDevicesFetchError(res.status);
-}
-
-export async function deactivateRcDevice(deviceId: string): Promise<void> {
-  const res = await fetch(rcDeviceUrl(deviceId, '/deactivate'), {
-    method: 'POST',
-    credentials: 'same-origin',
-  });
-  if (!res.ok) throw new RcDevicesFetchError(res.status);
-}
-
-export async function deleteRcDevice(deviceId: string): Promise<void> {
-  const res = await fetch(rcDeviceUrl(deviceId), {
-    method: 'DELETE',
-    credentials: 'same-origin',
-  });
-  if (!res.ok) throw new RcDevicesFetchError(res.status);
-}

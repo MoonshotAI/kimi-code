@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from 'node:util';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   WorktreeProgressComponent,
@@ -25,10 +25,7 @@ function rendered(progress: WorktreeProgress, width = 120): string {
 describe('WorktreeProgressComponent', () => {
   beforeEach(() => {
     vi.stubEnv('HOME', '/home/me');
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
+    vi.stubEnv('USERPROFILE', '/home/me');
   });
 
   it('titles itself before and after the name is known', () => {
@@ -144,6 +141,37 @@ describe('WorktreeProgressComponent', () => {
     );
     expect(rendered({ phase: 'cancelled', sourceDir: '/home/me/code/repo' })).toBe(
       ['', '● Cancelled. Staying in ~/code/repo.'].join('\n'),
+    );
+    expect(
+      rendered({
+        phase: 'moved',
+        name: 'fix-login',
+        sourceDir: '/home/me/code/repo',
+        sourceDirty: true,
+        missingSubdir: 'packages/foo',
+      }),
+    ).toBe(
+      [
+        '',
+        '✓ Moved session to worktree fix-login',
+        '  Uncommitted changes in ~/code/repo stay there.',
+        "  packages/foo doesn't exist at this commit, so the session continues at the worktree root.",
+      ].join('\n'),
+    );
+    expect(
+      rendered({
+        phase: 'move_failed',
+        name: 'fix-login',
+        sourceDir: '/home/me/code/repo',
+        reason: 'Session busy.',
+      }),
+    ).toBe(
+      [
+        '',
+        "✗ Created worktree fix-login, couldn't move session",
+        '  Session busy.',
+        '  Session stays in ~/code/repo. Run /worktree to open fix-login.',
+      ].join('\n'),
     );
   });
 

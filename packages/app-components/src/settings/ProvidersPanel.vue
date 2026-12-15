@@ -102,7 +102,7 @@ function onManagedRow(): void {
     <template v-if="view.kind === 'list'">
       <div class="pp-head">
         <h3 class="sec-title">{{ t('settings.tabs.providers') }}</h3>
-        <Button variant="secondary" size="sm" @click="navigate({ kind: 'add' })">
+        <Button variant="secondary" @click="navigate({ kind: 'add' })">
           <Icon name="plus" size="sm" />
           {{ t('providers.addProvider') }}
         </Button>
@@ -147,7 +147,7 @@ function onManagedRow(): void {
           >
             <ProviderBrandIcon :id="p.id" size="sm" />
             <div class="grow">
-              <span class="pp-id">{{ providerDisplayName(p.id, t) }}</span>
+              <span class="pp-id">{{ providerDisplayName(p.id, t, [p]) }}</span>
               <Badge variant="neutral" size="sm">{{ p.type }}</Badge>
             </div>
             <span v-if="p.hasApiKey" class="pp-count">

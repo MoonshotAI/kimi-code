@@ -7,14 +7,14 @@ const mocks = vi.hoisted(() => ({ client: null as unknown, archive: vi.fn(), rel
 vi.mock('vue-i18n',()=>({useI18n:()=>({t:(k:string)=>k})}));
 vi.mock('../../src/renderer/lib/browserOverlayMenu',()=>({registerBrowserOverlayMenu:(r: BrowserOverlayMenuRegistration)=>{mocks.registration=r;return {available:true,open:ref(false),close(){},refresh(){}}}}));
 vi.mock('@moonshot-ai/app-core/lib',async(importOriginal)=>({sessionLink:(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()).sessionLink,copyTextToClipboard:vi.fn(),sessionLinksSupported:()=>mocks.sessionLinks,isMacosDesktop:true,safeGetJson:vi.fn(()=>null),safeSetJson:vi.fn(),STORAGE_KEYS:{shortcutOverrides:'kimi.shortcutOverrides'}}));
-vi.mock('@moonshot-ai/app-core',()=>({useSidebarTabs:()=>({sidebarTabs:ref(false)})}));
+vi.mock('@moonshot-ai/app-core/composables',()=>({useSidebarTabs:()=>({sidebarTabs:ref(false)})}));
 vi.mock('@moonshot-ai/app-components',()=>({OpenInMenu:{}}));
 vi.mock('@moonshot-ai/app-client/contracts',()=>({track(){}}));
 vi.mock('@moonshot-ai/app-client/client',()=>({useKimiWebClient:()=>mocks.client}));
-vi.mock('@moonshot-ai/app-client/stores',()=>({sessionViewsStore:()=>({activeSessionTitle:'A',activeSessionPinned:false}),workspacesStore:()=>({isLocalWorkspace:true})}));
+vi.mock('@moonshot-ai/app-client/composables',()=>({useWorkspaceViews:()=>({activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false)})}));
 vi.mock('@moonshot-ai/app-client/panel',()=>({panelApiKey:Symbol()}));
 vi.mock('../../src/renderer/composables/useNativeTerminal',()=>({useNativeTerminal:()=>({})}));
-vi.mock('@moonshot-ai/app-ui',()=>({Icon:{},IconButton:{},Menu:{},MenuItem:{},Tooltip:{},useImeComposition:()=>({})}));
+vi.mock('@moonshot-ai/app-ui',()=>({Icon:{},IconButton:{},isImeKeyEvent:()=>false,Menu:{},MenuItem:{},Tooltip:{}}));
 interface HostNode {
   tag?: string;
   children: HostNode[];
@@ -32,11 +32,11 @@ const renderer = createRenderer<HostNode, HostNode>({
   parentNode: (node) => node.parent ?? null, nextSibling: () => null,
   setScopeId: () => {},
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); });
 
 
 it('rejects old session menu actions after switching and reopening another context', async () => {
-  const client = { activeSessionId: ref('A'), activeSessionArchived: ref(false), visibleWorkspace: ref(null), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null), activePullRequest: ref(null), archiveSessionWithToast: mocks.archive };
+  const client = { activeSessionId: ref('A'), activeSessionArchived: ref(false), visibleWorkspace: ref(null), activeSessionEnvironment: ref('local'), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null), activePullRequest: ref(null), archiveSessionWithToast: mocks.archive };
   mocks.client = client;
   vi.stubGlobal('document', { removeEventListener() {} });
   vi.stubGlobal('window', { removeEventListener() {} });
@@ -68,7 +68,7 @@ it('rejects old session menu actions after switching and reopening another conte
 });
 
 function mountHeader() {
-  const client = { activeSessionId: ref('A'), activeSessionArchived: ref(false), visibleWorkspace: ref(null), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null), activePullRequest: ref(null), archiveSessionWithToast: mocks.archive, reloadSession: mocks.reload };
+  const client = { activeSessionId: ref('A'), activeSessionArchived: ref(false), visibleWorkspace: ref(null), activeSessionEnvironment: ref('local'), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null), activePullRequest: ref(null), archiveSessionWithToast: mocks.archive, reloadSession: mocks.reload };
   mocks.client = client;
   vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} });

@@ -254,15 +254,9 @@ describe('startup steps and recent lines', () => {
 
 describe('defaultMainLogPath', () => {
   it('lives under <KIMI_CODE_HOME>/logs', () => {
-    const prev = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = '/tmp/kimi-home-test';
-    try {
-      expect(logsDir()).toBe(join('/tmp/kimi-home-test', 'logs'));
-      expect(defaultMainLogPath()).toBe(join('/tmp/kimi-home-test', 'logs', 'kimi-code-desktop.log'));
-    } finally {
-      if (prev === undefined) delete process.env['KIMI_CODE_HOME'];
-      else process.env['KIMI_CODE_HOME'] = prev;
-    }
+    vi.stubEnv('KIMI_CODE_HOME', '/tmp/kimi-home-test');
+    expect(logsDir()).toBe(join('/tmp/kimi-home-test', 'logs'));
+    expect(defaultMainLogPath()).toBe(join('/tmp/kimi-home-test', 'logs', 'kimi-code-desktop.log'));
   });
 });
 

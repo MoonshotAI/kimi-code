@@ -968,6 +968,10 @@ describe('CustomEditor alternate submit keys', () => {
   });
 
   it.each([CTRL_ENTER, SUPER_ENTER, CTRL_Q])('inserts a newline for %j inside a paste burst', (data) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const editor = makeEditor();
     const submits = submitting(editor);
 

@@ -10,6 +10,7 @@ import {
   type TelemetryClient,
 } from '@moonshot-ai/kimi-code-sdk';
 import {
+  flushTelemetry,
   setCrashPhase,
   setTelemetryContext,
   shutdownTelemetry,
@@ -17,13 +18,14 @@ import {
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
 
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, TUI_HOST_UI_CAPABILITIES } from '#/constant/app';
+import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, TUI_HOST_UI_CAPABILITIES } from '#/constant/app';
 import { detectPendingMigration, resolveLegacySourceHome, sameLegacyPath } from '#/migration/index';
 import type { TuiConfig } from '#/tui/config';
 import { loadTuiConfig, resolveAnimationFrameRate, resolveTuiMode, TuiConfigParseError } from '#/tui/config';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { formatWorktreeExit } from '#/tui/controllers/worktree-exit';
 import { KimiTUI } from '#/tui/index';
+import { experimentalFeatureMap } from '#/utils/experimental-features';
 import { startupTrace } from '#/utils/startup-trace';
 import { currentTheme, getColorPalette } from '#/tui/theme';
 import { combineStartupNotice } from '#/tui/utils/startup';
@@ -31,7 +33,7 @@ import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import { restoreTerminalModes } from '#/utils/terminal-restore';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
-import { worktreeFlagOffError, type CLIOptions } from './options';
+import type { CLIOptions } from './options';
 import { resolveAgentProfileSelection } from './agent-selection';
 import { resolveAdditionalDirs, resolveLaunchPaths } from './launch-paths';
 import { createCliTelemetryBootstrap, initializeCliTelemetry } from './telemetry';
@@ -41,7 +43,7 @@ import { createKimiCodeHostIdentity } from './host-identity';
 export async function runShell(
   opts: CLIOptions,
   version: string,
-  runOptions: { readonly migrateOnly?: boolean } = {},
+  runOptions: { readonly migrateOnly?: boolean; readonly programResumeToken?: string } = {},
 ): Promise<void> {
   const startedAt = Date.now();
   const configStartedAt = startedAt;
@@ -69,6 +71,7 @@ export async function runShell(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
   let tui!: KimiTUI;
   const harnessOptions: KimiHarnessOptions = {
@@ -76,6 +79,7 @@ export async function runShell(
     identity: createKimiCodeHostIdentity(version),
     skillDirs: launchPaths.skillDirs,
     uiCapabilities: TUI_HOST_UI_CAPABILITIES,
+    clientKind: CLI_CLIENT_KIND,
     telemetry: telemetryClient,
     onOAuthRefresh: (outcome) => {
       if (outcome.success) {
@@ -130,18 +134,12 @@ export async function runShell(
   }
   const config = await harness.getConfig();
   startupTrace('config:loaded');
-  if (
-    opts.worktree !== undefined &&
-    !(await harness.getExperimentalFeatures()).some((feature) => feature.id === 'worktree' && feature.enabled)
-  ) {
-    await harness.close();
-    throw worktreeFlagOffError();
-  }
   const workLocation = await harness.resolveWorkLocation(workDir);
   const configMs = Date.now() - configStartedAt;
   const agentProfile = await resolveAgentProfileSelection(opts, workDir);
   const tuiModeResolution = resolveTuiMode(tuiConfig.tuiMode);
   const animationFrameRateResolution = resolveAnimationFrameRate();
+  const tuiDom = experimentalFeatureMap(await harness.getExperimentalFeatures())['tui_dom'] === true;
   tui = new KimiTUI(harness, {
     cliOptions:
       opts.worktree !== undefined ? { ...opts, agentFiles: launchPaths.agentFiles } : opts,
@@ -155,6 +153,7 @@ export async function runShell(
     tuiConfig,
     resolvedTuiMode: tuiModeResolution.mode,
     animationFrameRate: animationFrameRateResolution.fps,
+    tuiDom,
     version,
     workDir: workLocation.cwd,
     projectRoot: workLocation.projectRoot,
@@ -164,6 +163,9 @@ export async function runShell(
     migrationPlan,
     migrateOnly: runOptions.migrateOnly,
     telemetryDisabled: config.telemetry === false,
+    ...(runOptions.programResumeToken === undefined
+      ? {}
+      : { programResumeToken: runOptions.programResumeToken }),
   });
 
   initializeCliTelemetry({

@@ -98,17 +98,29 @@ export class LaneState implements Lane {
   }
 }
 
-export function promptCacheRoleOf(request: RequestFacts): BuiltInLaneName {
-  const agentRole = request.metadata?.agentRole;
-  return agentRole !== undefined && agentRole !== 'main' ? 'subagent' : builtInLaneOf(request);
+export function subagentStepOf(request: RequestFacts): { readonly agent: string; readonly continues: boolean; readonly compacts: boolean } | undefined {
+  const metadata = request.metadata;
+  if (metadata?.agentRole === undefined || metadata.agentRole === 'main') return undefined;
+  return {
+    agent: `${metadata.agentRole} ${metadata.parentRequestId ?? ''}`,
+    continues: metadata.stepReason === 'tool_results',
+    compacts: metadata.stepReason === 'compact',
+  };
 }
 
-export function builtInLaneOf(request: RequestFacts): BuiltInLaneName {
+export type RoleOf = (request: RequestFacts) => BuiltInLaneName | undefined;
+
+export function promptCacheRoleOf(request: RequestFacts, roleOf?: RoleOf): BuiltInLaneName {
+  const agentRole = request.metadata?.agentRole;
+  return agentRole !== undefined && agentRole !== 'main' ? 'subagent' : builtInLaneOf(request, roleOf);
+}
+
+export function builtInLaneOf(request: RequestFacts, roleOf?: RoleOf): BuiltInLaneName {
   const metadata = request.metadata;
   if (metadata !== undefined) {
     if (metadata.stepReason === 'compact') return 'compaction';
     if (metadata.agentRole !== undefined && metadata.agentRole !== 'main') return 'subagent';
     return 'main';
   }
-  return request.view.tools.length === 0 ? 'side' : 'main';
+  return roleOf?.(request) ?? (request.view.tools.length === 0 ? 'side' : 'main');
 }

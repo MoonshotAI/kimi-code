@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, reactive, type App } from 'vue';
+import { computed, createApp, h, nextTick, reactive, toValue, type App, type MaybeRefOrGetter } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, type IconName } from '@moonshot-ai/app-client/icons';
+import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import type {
   AppPluginMarketplaceEntry,
   AppPluginOrigin,
@@ -20,20 +20,85 @@ import {
 const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
   authorization: null as unknown as ReturnType<typeof useMcpAuthorization>,
+  isMacosDesktop: false,
+  refreshMembership: vi.fn(),
+  openUpgrade: vi.fn(),
+  openLogin: vi.fn(),
+  track: vi.fn(),
+  toast: vi.fn(),
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
   return {
     ...actual,
-    usePlugins: () => fakes.current,
+    usePlugins: (options?: { locale?: MaybeRefOrGetter<string> }) => {
+      const locale = toValue(options?.locale) || 'en';
+      if (!locale.startsWith('zh')) return fakes.current;
+      const localize = (item: PluginViewModel): PluginViewModel => {
+        const zh = item.catalogEntry?.locale?.['zh'] as { displayName?: string; shortDescription?: string } | undefined;
+        if (!zh) return item;
+        return {
+          ...item,
+          displayName: zh.displayName ?? item.displayName,
+          shortDescription: zh.shortDescription ?? item.shortDescription,
+        };
+      };
+      const rows = computed(() => fakes.current.rows.value.map(localize));
+      const marketplaceRows = computed(() =>
+        rows.value.filter((item) => item.catalogEntry !== undefined || item.capability !== undefined),
+      );
+      const installedRows = computed(() => rows.value.filter((item) => item.installedPlugin !== undefined));
+      return {
+        ...fakes.current,
+        rows,
+        marketplaceRows,
+        officialRows: computed(() => marketplaceRows.value.filter((item) => item.official)),
+        curatedRows: computed(() => marketplaceRows.value.filter((item) => !item.official)),
+        installedRows,
+        installedGroups: computed(() => ({
+          marketplace: installedRows.value.filter((item) => item.installedPlugin?.origin === 'marketplace'),
+          custom: installedRows.value.filter((item) => item.installedPlugin?.origin !== 'marketplace'),
+        })),
+      };
+    },
     useMcpAuthorization: () => fakes.authorization,
+    useCodeMembership: () => ({
+      signedIn: computed(() => membershipState.signedIn),
+      hasCodeMembership: computed(() => membershipState.hasCodeMembership),
+      refreshMembership: () => fakes.refreshMembership(),
+      openLogin: (options?: { onSuccess?: () => void }) => fakes.openLogin(options),
+    }),
   };
 });
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
-  connectEventsIfNeeded: vi.fn(),
-}));
+vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/contracts')>();
+  return {
+    ...actual,
+    track: (event: string, payload?: Record<string, unknown>) => fakes.track(event, payload),
+  };
+});
+
+vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
+  return {
+    ...actual,
+    get isMacosDesktop() {
+      return fakes.isMacosDesktop;
+    },
+    openUpgrade: (section?: 'pricing') => fakes.openUpgrade(section),
+  };
+});
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+  return {
+    ...actual,
+    connectEventsIfNeeded: vi.fn(),
+    toast: (options: unknown, key?: number) => fakes.toast(options, key),
+  };
+});
 
 import PluginsPanel from '../src/settings/PluginsPanel.vue';
 
@@ -54,6 +119,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 let plugins: ReturnType<typeof usePlugins>;
 let rowData: PluginViewModel[];
+const membershipState = reactive({ signedIn: true, hasCodeMembership: true });
 
 function entry(
   id: string,
@@ -121,7 +187,6 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     unsupported: false,
     capabilitiesUnsupported: false,
     capabilitiesLoadFailed: false,
-    extensionHint: false,
     busy: {},
     rowErrors: {},
   });
@@ -155,8 +220,13 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
       state.rowErrors = {};
     }),
     refresh: vi.fn(async () => {}),
-    install: vi.fn(async () => {}),
-    installRow: vi.fn(async () => {}),
+    refreshCapability: vi.fn(async (id: string) => state.capabilities.find((item) => item.id === id)),
+    requestCapabilityPermissions: vi.fn(async (id: string) => ({
+      failed: false as const,
+      status: state.capabilities.find((item) => item.id === id),
+    })),
+    install: vi.fn(async () => 'installed' as const),
+    installRow: vi.fn(async () => 'installed' as const),
     installSource: vi.fn(async (source: string) => {
       if (source === 'bad') {
         state.rowErrors.__custom__ = 'bad zip';
@@ -168,10 +238,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
         official: false,
       }));
     }),
-    setupCapability: vi.fn(async () => {}),
-    dismissExtensionHint: vi.fn(() => {
-      state.extensionHint = false;
-    }),
+    setupCapability: vi.fn(async () => 'installed' as const),
     remove: vi.fn(async () => {}),
     setEnabled: vi.fn(async () => {}),
     busyKey: (id: string, action: 'install' | 'remove' | 'toggle') => `${id}:${action}`,
@@ -182,6 +249,16 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   rowData = reactive<PluginViewModel[]>([]);
+  fakes.isMacosDesktop = false;
+  membershipState.signedIn = true;
+  membershipState.hasCodeMembership = true;
+  fakes.refreshMembership.mockReset();
+  fakes.refreshMembership.mockResolvedValue(undefined);
+  fakes.openUpgrade.mockReset();
+  fakes.openLogin.mockReset();
+  fakes.track.mockReset();
+  fakes.toast.mockReset();
+  localStorage.clear();
 });
 
 afterEach(() => {
@@ -196,7 +273,7 @@ async function settle(): Promise<void> {
 }
 
 async function hoverTooltipText(target: Element | null): Promise<string | undefined> {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
   try {
     document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
     target?.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
@@ -243,6 +320,35 @@ async function setInput(input: HTMLInputElement, value: string): Promise<void> {
 }
 
 describe('PluginsPanel', () => {
+  it('renders managed plugins as read-only in the installed list and details', async () => {
+    rowData.push(
+      row('acme-org', {
+        official: false,
+        displayName: 'Acme Org',
+        shortDescription: 'Organization standards',
+        installedPlugin: installed('acme-org', 'custom', { displayName: 'Acme Org', managed: true }),
+      }),
+    );
+    await mountPanel();
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    tabs[1]!.click();
+    await settle();
+
+    const pluginRow = host.querySelector<HTMLElement>('[data-plugin-row="acme-org"]')!;
+    expect(pluginRow.textContent).toContain('Managed');
+    const toggle = host.querySelector<HTMLButtonElement>('.plugin-actions [role="switch"]');
+    expect(toggle?.disabled).toBe(true);
+    const moreActions = buttons().find((button) => button.getAttribute('aria-label') === 'More actions');
+    expect(moreActions).toBeUndefined();
+    expect(buttons().some((button) => button.textContent?.trim() === 'Update')).toBe(false);
+
+    pluginRow.click();
+    await settle();
+    expect(host.querySelector('.plugin-details')?.textContent).toContain('Managed');
+    const detailsToggle = host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions [role="switch"]');
+    expect(detailsToggle?.disabled).toBe(true);
+  });
+
   it('filters marketplace rows in real time by name and displayed description', async () => {
     rowData.push(
       row('vercel', {
@@ -275,6 +381,35 @@ describe('PluginsPanel', () => {
     await setInput(search, 'missing');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
     expect(host.textContent).toContain('No matching plugins');
+  });
+
+  it('uses the active UI locale for marketplace, installed, and detail rows', async () => {
+    rowData.push(row('vercel', {
+      catalogEntry: entry('vercel', 'Vercel', {
+        locale: { zh: { shortDescription: '部署前端应用' } },
+      }),
+      installedPlugin: installed('vercel', 'marketplace', { displayName: 'Vercel' }),
+      displayName: 'Vercel',
+      shortDescription: 'Deploy applications',
+    }));
+    await mountPanel('zh');
+
+    expect(host.querySelector('.plugin-row__main')?.textContent).toContain('部署前端应用');
+
+    const search = host.querySelector<HTMLInputElement>('.pp-search input')!;
+    await setInput(search, '部署');
+    expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
+    await setInput(search, '');
+
+    clickButton('Vercel');
+    await settle();
+    expect(host.querySelector('.plugin-details__tagline')?.textContent).toBe('部署前端应用');
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="返回"]')!.click();
+    await settle();
+
+    clickButton('我的插件');
+    await settle();
+    expect(host.querySelector('.plugin-row__main')?.textContent).toContain('部署前端应用');
   });
 
   it('keeps the search slot stable across views and shortens the English marketplace tab', async () => {
@@ -647,7 +782,7 @@ describe('PluginsPanel', () => {
     expect(plugins.refresh).toHaveBeenCalledWith(true);
   });
 
-  it('shows installed and target versions with the English uninstall label', async () => {
+  it('hides version numbers in details while keeping row versions and the update and uninstall actions', async () => {
     rowData.push(row('cloudbase', {
       catalogEntry: entry('cloudbase', 'CloudBase', { version: '2.0.0' }),
       installedPlugin: installed('cloudbase', 'marketplace', { version: '1.2.3' }),
@@ -656,15 +791,20 @@ describe('PluginsPanel', () => {
     }));
     await mountPanel();
 
+    expect(host.querySelector('.plugin-row__version')?.textContent).toBe('1.2.3');
     clickButton('CloudBase');
     await settle();
 
-    const details = host.querySelector('.plugin-details');
-    expect(details?.querySelector('.plugin-details__version')?.textContent).toBe('v1.2.3');
-    expect(details?.querySelector('.plugin-details__version--update')?.textContent?.trim()).toBe(
-      'Update to v2.0.0',
-    );
-    expect(details?.querySelector('.plugin-actions .ui-button')?.textContent).toContain('Update');
+    const details = host.querySelector('.plugin-details')!;
+    expect(details.querySelector('.plugin-details__version')).toBeNull();
+    expect(details.querySelector('.plugin-details__name-line')?.textContent).not.toContain('1.2.3');
+    expect(details.querySelector('.plugin-details__name-line')?.textContent).not.toContain('2.0.0');
+    const updateButton = details.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!;
+    expect(updateButton.textContent).toContain('Update');
+    expect(updateButton.disabled).toBe(false);
+    updateButton.click();
+    await settle();
+    expect(plugins.installRow).toHaveBeenCalledWith(rowData[0], { confirmStopProcesses: expect.any(Function) });
 
     host.querySelector<HTMLButtonElement>('.plugin-actions [aria-label="More actions"]')!.click();
     await settle();
@@ -1148,7 +1288,7 @@ describe('PluginsPanel', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('anchors the browser extension hint to its plugin row', async () => {
+  it('omits the legacy inline extension hint on the list row and keeps the detail guide entry', async () => {
     rowData.push(
       row('kimi-browser-extension', {
         catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
@@ -1157,6 +1297,7 @@ describe('PluginsPanel', () => {
         installedPlugin: installed('kimi-browser-extension', 'marketplace'),
         installId: 'kimi-webbridge',
         capabilityRequired: true,
+        displayName: 'Kimi Browser Extension',
         capability: {
           id: 'kimi-webbridge',
           pluginId: 'kimi-browser-extension',
@@ -1164,28 +1305,29 @@ describe('PluginsPanel', () => {
           description: 'Browser automation',
           supported: true,
           state: 'ready',
-          steps: [{ id: 'extension', state: 'missing' }],
+          steps: [
+            { id: 'daemon', state: 'ok' },
+            { id: 'skill', state: 'ok' },
+            { id: 'extension', state: 'missing', optional: true },
+          ],
           install: { running: false },
         },
       }),
-      row('cloudbase', { catalogEntry: entry('cloudbase', 'CloudBase') }),
     );
     await mountPanel();
-    plugins.state.extensionHint = true;
-    await nextTick();
 
-    const browserRow = host.querySelector('[data-plugin-row="kimi-browser-extension"]')!
-      .closest('.plugin-row')!;
-    const otherRow = host.querySelector('[data-plugin-row="cloudbase"]')!
-      .closest('.plugin-row')!;
-    const hint = host.querySelector('.pp-ext-hint')!;
-    expect(browserRow.contains(hint)).toBe(true);
-    expect(otherRow.contains(hint)).toBe(false);
-    expect(host.querySelectorAll('.pp-ext-hint')).toHaveLength(1);
-
-    hint.querySelector<HTMLButtonElement>('.pp-ext-close')!.click();
-    await nextTick();
     expect(host.querySelector('.pp-ext-hint')).toBeNull();
+    expect(host.textContent).not.toContain('One step left');
+    expect(guideDialog()).toBeNull();
+
+    clickButton('Kimi Browser Extension');
+    await settle();
+    const badge = host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!;
+    expect(badge.textContent).toContain('Extension not connected');
+
+    badge.click();
+    await settle();
+    expect(guideDialog()).not.toBeNull();
   });
 
   it('uses a secondary install button in rows and keeps the primary action in details', async () => {
@@ -1235,6 +1377,300 @@ describe('PluginsPanel', () => {
         confirmStopProcesses: expect.any(Function),
       });
     }
+  });
+
+  it('shows a minimal membership tag on the card and the credit notice on install', async () => {
+    const datasourceRow = row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', {
+        iconUrl: 'https://cdn.example.test/kimi-datasource.png',
+      }),
+      displayName: 'Kimi Datasource',
+      shortDescription: '查询数据源',
+      iconUrl: 'https://cdn.example.test/kimi-datasource.png',
+    });
+    rowData.push(datasourceRow);
+    await mountPanel('zh');
+
+    const badge = host.querySelector<HTMLElement>('.plugin-row .plugin-membership-badge')!;
+    expect(badge.textContent?.trim()).toBe('会员');
+    expect(badge.getAttribute('title')).toBe('仅会员可用');
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    expect(plugins.installRow).not.toHaveBeenCalled();
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
+    expect(dialog.classList.contains('ui-dialog--sm')).toBe(true);
+    expect(dialog.classList.contains('plugin-credit-dialog')).toBe(true);
+    expect(dialog.querySelector('.ui-dialog__head .plugin-icon--sm')).not.toBeNull();
+    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
+    expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
+      'Kimi Datasource',
+    );
+    expect(dialog.textContent).not.toContain('安装「');
+    expect(
+      dialog.querySelector<HTMLImageElement>('.ui-dialog__head .plugin-icon__image')?.getAttribute('src'),
+    ).toBe('https://cdn.example.test/kimi-datasource.png');
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度。',
+    );
+    expect(dialog.textContent).not.toContain('升级');
+
+    dialog.querySelector<HTMLButtonElement>('.confirm-dialog__cancel')!.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).not.toHaveBeenCalled();
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    const confirm = document.querySelector<HTMLButtonElement>(
+      '[role="dialog"] .confirm-dialog__confirm',
+    )!;
+    expect(confirm.textContent?.trim()).toBe('安装');
+    confirm.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).toHaveBeenCalledWith(datasourceRow, {
+      confirmStopProcesses: expect.any(Function),
+    });
+  });
+
+  it('prompts signed-out users to log in before installing a membership plugin', async () => {
+    membershipState.signedIn = false;
+    rowData.push(row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    }));
+    await mountPanel('zh');
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    expect(plugins.installRow).not.toHaveBeenCalled();
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
+    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
+    expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
+      'Kimi Datasource',
+    );
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请登录会员后使用。',
+    );
+
+    const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
+    expect(confirm.textContent?.trim()).toBe('登录');
+    confirm.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(fakes.openLogin).toHaveBeenCalledTimes(1);
+    expect(plugins.installRow).not.toHaveBeenCalled();
+  });
+
+  it.each(['Free', 'Go'])('prompts %s users without a Kimi Code membership to upgrade with the same dialog layout', async () => {
+    membershipState.hasCodeMembership = false;
+    rowData.push(row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    }));
+    await mountPanel('zh');
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    expect(plugins.installRow).not.toHaveBeenCalled();
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
+    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
+    expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
+      'Kimi Datasource',
+    );
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用。',
+    );
+
+    expect(fakes.refreshMembership).toHaveBeenCalledTimes(1);
+    const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
+    expect(confirm.textContent?.trim()).toBe('升级会员');
+    confirm.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(fakes.openUpgrade).toHaveBeenCalledWith('pricing');
+    expect(plugins.installRow).not.toHaveBeenCalled();
+  });
+
+  async function clickLoginFromInstallPrompt(): Promise<() => void> {
+    membershipState.signedIn = false;
+    membershipState.hasCodeMembership = false;
+    rowData.push(row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    }));
+    await mountPanel('zh');
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[role="dialog"] .confirm-dialog__confirm')!.click();
+    await settle();
+    const onSuccess = fakes.openLogin.mock.calls[0]?.[0]?.onSuccess as (() => void) | undefined;
+    expect(onSuccess).toBeTypeOf('function');
+    return onSuccess!;
+  }
+
+  it('installs a membership plugin directly after login when the account is a Code member', async () => {
+    const onSuccess = await clickLoginFromInstallPrompt();
+    membershipState.signedIn = true;
+    membershipState.hasCodeMembership = true;
+    onSuccess();
+    await settle();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).toHaveBeenCalledTimes(1);
+    expect(fakes.openUpgrade).not.toHaveBeenCalled();
+  });
+
+  it('shows the upgrade prompt after login when the account is not a Code member', async () => {
+    const onSuccess = await clickLoginFromInstallPrompt();
+    membershipState.signedIn = true;
+    membershipState.hasCodeMembership = false;
+    onSuccess();
+    await settle();
+
+    expect(plugins.installRow).not.toHaveBeenCalled();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用。',
+    );
+    dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
+    await settle();
+    expect(fakes.openUpgrade).toHaveBeenCalledWith('pricing');
+  });
+
+  it('offers install when a membership refresh picks up a recent upgrade', async () => {
+    membershipState.hasCodeMembership = false;
+    fakes.refreshMembership.mockImplementation(async () => {
+      membershipState.hasCodeMembership = true;
+    });
+    const datasourceRow = row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    });
+    rowData.push(datasourceRow);
+    await mountPanel('zh');
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+
+    expect(fakes.refreshMembership).toHaveBeenCalledTimes(1);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度。',
+    );
+    const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
+    expect(confirm.textContent?.trim()).toBe('安装');
+    confirm.click();
+    await settle();
+
+    expect(fakes.openUpgrade).not.toHaveBeenCalled();
+    expect(plugins.installRow).toHaveBeenCalledWith(datasourceRow, {
+      confirmStopProcesses: expect.any(Function),
+    });
+  });
+
+  it('installs free plugins directly without a credit dialog or membership tag', async () => {
+    const freePlugin = row('acme-free', {
+      catalogEntry: entry('acme-free', 'Acme Free', { billing: 'free' }),
+      displayName: 'Acme Free',
+    });
+    rowData.push(freePlugin);
+    await mountPanel('en');
+
+    expect(host.querySelector('.plugin-membership-badge')).toBeNull();
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).toHaveBeenCalledWith(freePlugin, {
+      confirmStopProcesses: expect.any(Function),
+    });
+  });
+
+  it('updates installed membership plugins directly without a credit dialog', async () => {
+    const installedDatasource = installed('kimi-datasource', 'marketplace', {
+      displayName: 'Kimi Datasource',
+      catalogId: 'kimi-datasource',
+      version: '1.0.0',
+    });
+    const updateRow = row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', {
+        billing: 'membership',
+        version: '1.1.0',
+        updateAvailable: true,
+      }),
+      installedPlugin: installedDatasource,
+      displayName: 'Kimi Datasource',
+      updateAvailable: true,
+    });
+    rowData.push(updateRow);
+    await mountPanel('en');
+
+    const badge = host.querySelector<HTMLElement>('.plugin-row .plugin-membership-badge')!;
+    expect(badge.textContent?.trim()).toBe('Member');
+    expect(badge.getAttribute('title')).toBe('Available to members only.');
+
+    const updateButton = host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!;
+    expect(updateButton.textContent?.trim()).toBe('Update');
+    updateButton.click();
+    await settle();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).toHaveBeenCalledWith(updateRow, {
+      confirmStopProcesses: expect.any(Function),
+    });
+  });
+
+  it('shows membership badges on details and follows catalog billing metadata on install', async () => {
+    const imageRow = row('code-image-generation', {
+      catalogEntry: entry('code-image-generation', 'Image Generation', {
+        iconUrl: 'https://cdn.example.test/code-image-generation.png',
+      }),
+      displayName: 'Image Generation',
+      iconUrl: 'https://cdn.example.test/code-image-generation.png',
+    });
+    const freeRow = row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Datasource Free', { billing: 'free' }),
+      displayName: 'Datasource Free',
+    });
+    const meteredRow = row('acme-metered', {
+      catalogEntry: entry('acme-metered', 'Acme Metered', { billing: 'membership' }),
+      displayName: 'Acme Metered',
+    });
+    rowData.push(imageRow, freeRow, meteredRow);
+    await mountPanel('zh');
+
+    const rows = [...host.querySelectorAll<HTMLElement>('.plugin-row')];
+    expect(rows[0]?.querySelector('.plugin-membership-badge')?.textContent?.trim()).toBe('会员');
+    expect(rows[1]?.querySelector('.plugin-membership-badge')).toBeNull();
+    expect(rows[2]?.querySelector('.plugin-membership-badge')?.textContent?.trim()).toBe('会员');
+
+    host.querySelector<HTMLButtonElement>('[data-plugin-row="code-image-generation"]')!.click();
+    await settle();
+    expect(host.querySelector('.plugin-details .plugin-membership-badge')?.textContent?.trim()).toBe('会员');
+
+    host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions .ui-button')!.click();
+    await settle();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
+    expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
+      'Image Generation',
+    );
+    expect(
+      dialog.querySelector<HTMLImageElement>('.ui-dialog__head .plugin-icon__image')?.getAttribute('src'),
+    ).toBe('https://cdn.example.test/code-image-generation.png');
   });
 
   it.each([false, true])('asks before stopping running plugin processes: %s', async (confirmed) => {
@@ -1340,6 +1776,7 @@ describe('PluginsPanel', () => {
       plugins.state.installed.push(installed('vercel-package', 'marketplace', {
         catalogId: 'vercel-catalog',
       }));
+      return 'installed';
     });
 
     host.querySelector<HTMLButtonElement>(
@@ -1366,8 +1803,12 @@ describe('PluginsPanel', () => {
     );
     await mountPanel();
     vi.mocked(plugins.installRow).mockImplementation(async (item) => {
-      if (item.id === 'failed') plugins.state.rowErrors.failed = 'install failed';
+      if (item.id === 'failed') {
+        plugins.state.rowErrors.failed = 'install failed';
+        return 'failed';
+      }
       if (item.id === 'capability') plugins.state.installed.push(installed('capability', 'marketplace'));
+      return 'installed';
     });
     const clickAction = (id: string): void => {
       host.querySelector<HTMLButtonElement>(`[data-plugin-row="${id}"]`)!
@@ -1766,6 +2207,587 @@ describe('PluginsPanel', () => {
       serverName: 'vercel',
       runtimeName: 'plugin-vercel:vercel',
     });
+  });
+
+  function guideDialog(): HTMLElement | null {
+    return document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Connect browser extension"]');
+  }
+
+  async function flushAsync(): Promise<void> {
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    await nextTick();
+  }
+
+  it('opens the WebBridge guide after a first install from the list without permanent dismiss', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    try {
+      rowData.push(row('kimi-browser-extension', {
+        installId: 'kimi-webbridge',
+        catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
+          capabilityId: 'kimi-webbridge',
+          version: '1.11.3',
+        }),
+        capability: {
+          id: 'kimi-webbridge',
+          pluginId: 'kimi-browser-extension',
+          displayName: 'Kimi Browser Extension',
+          description: 'Browser control',
+          supported: true,
+          state: 'not_installed',
+          steps: [
+            { id: 'daemon', state: 'missing' },
+            { id: 'skill', state: 'missing' },
+            { id: 'extension', state: 'missing', optional: true },
+          ],
+          install: { running: false },
+        },
+        capabilityRequired: true,
+        displayName: 'Kimi Browser Extension',
+      }));
+      await mountPanel();
+      vi.mocked(plugins.installRow).mockImplementation(async () => {
+        rowData[0]!.installedPlugin = installed('kimi-browser-extension', 'marketplace', { version: '1.11.3' });
+        rowData[0]!.capability = {
+          ...rowData[0]!.capability!,
+          state: 'ready',
+          steps: [
+            { id: 'daemon', state: 'ok' },
+            { id: 'skill', state: 'ok' },
+            { id: 'extension', state: 'missing', optional: true },
+          ],
+        };
+        return 'installed';
+      });
+
+      host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions .ui-button')!.click();
+      await flushAsync();
+
+      const dialog = guideDialog();
+      expect(dialog).not.toBeNull();
+      expect(dialog?.querySelector('.ui-dialog__close')).toBeNull();
+      expect(dialog?.textContent).toContain('Select a browser, then install and enable the Kimi browser extension');
+      expect(dialog?.querySelectorAll('.wb-guide__browser')).toHaveLength(2);
+      expect(fakes.track).toHaveBeenCalledWith('webbridge_guide_show', {
+        plugin_id: 'kimi-webbridge',
+        entry: 'install',
+      });
+
+      dialog?.querySelector<HTMLButtonElement>('[data-browser="chrome"]')!.click();
+      expect(openSpy).toHaveBeenCalledWith(
+        'https://chromewebstore.google.com/detail/kimi-webbridge/fldmhceldgbpfpkbgopacenieobmligc',
+        '_blank',
+        'noopener',
+      );
+      expect(fakes.track).toHaveBeenCalledWith('webbridge_guide_click', {
+        plugin_id: 'kimi-webbridge',
+        action: 'chrome',
+        connected: false,
+      });
+
+      const later = [...dialog!.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === 'Maybe later')!;
+      later.click();
+      await flushAsync();
+
+      expect(guideDialog()).toBeNull();
+      expect(localStorage.length).toBe(0);
+      expect(fakes.track).toHaveBeenCalledWith('webbridge_guide_click', {
+        plugin_id: 'kimi-webbridge',
+        action: 'later',
+        connected: false,
+      });
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('hides version labels in details, skips auto-guide on update, and clears the badge after Done detects connection', async () => {
+    rowData.push(row('kimi-browser-extension', {
+      installId: 'kimi-webbridge',
+      catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
+        capabilityId: 'kimi-webbridge',
+        version: '1.11.4',
+      }),
+      installedPlugin: installed('kimi-browser-extension', 'marketplace', { version: '1.11.3' }),
+      capability: {
+        id: 'kimi-webbridge',
+        pluginId: 'kimi-browser-extension',
+        displayName: 'Kimi Browser Extension',
+        description: 'Browser control',
+        supported: true,
+        state: 'ready',
+        steps: [
+          { id: 'daemon', state: 'ok' },
+          { id: 'skill', state: 'ok' },
+          { id: 'extension', state: 'missing', optional: true },
+        ],
+        install: { running: false },
+      },
+      capabilityRequired: true,
+      displayName: 'Kimi Browser Extension',
+      updateAvailable: true,
+    }));
+    await mountPanel();
+    expect(host.querySelector('.plugin-row__version')?.textContent).toBe('1.11.3');
+    clickButton('Kimi Browser Extension');
+    await settle();
+
+    const details = host.querySelector('.plugin-details')!;
+    expect(details.querySelector('.plugin-details__version')).toBeNull();
+    expect(details.querySelector('.plugin-details__name-line')?.textContent).not.toContain('1.11.3');
+    expect(details.querySelector('.plugin-details__name-line')?.textContent).not.toContain('1.11.4');
+    const badge = details.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!;
+    expect(badge.textContent).toContain('Extension not connected');
+
+    details.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await flushAsync();
+    expect(plugins.installRow).toHaveBeenCalledTimes(1);
+    expect(guideDialog()).toBeNull();
+
+    badge.click();
+    await flushAsync();
+    expect(guideDialog()).not.toBeNull();
+    expect(fakes.track).toHaveBeenCalledWith('webbridge_guide_show', {
+      plugin_id: 'kimi-webbridge',
+      entry: 'detail',
+    });
+
+    vi.mocked(plugins.refreshCapability).mockImplementation(async () => {
+      rowData[0]!.capability!.steps = [
+        { id: 'daemon', state: 'ok' },
+        { id: 'skill', state: 'ok' },
+        { id: 'extension', state: 'ok', optional: true },
+      ];
+      return rowData[0]!.capability;
+    });
+    const done = [...guideDialog()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Done')!;
+    done.click();
+    await flushAsync();
+
+    expect(plugins.refreshCapability).toHaveBeenCalledWith('kimi-webbridge');
+    expect(guideDialog()).toBeNull();
+    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+    expect(host.querySelector('.plugin-details__version')).toBeNull();
+    expect(host.querySelector('.plugin-details')?.textContent).not.toContain('v1.11.3');
+    expect(fakes.track).toHaveBeenCalledWith('webbridge_guide_click', {
+      plugin_id: 'kimi-webbridge',
+      action: 'done',
+      connected: true,
+    });
+    expect(fakes.track).toHaveBeenCalledWith('webbridge_connect_result', {
+      plugin_id: 'kimi-webbridge',
+      connected: true,
+      duration_ms: expect.any(Number),
+    });
+  });
+
+  it('hides the WebBridge badge while uninstalled, installing, or when the daemon is not running', async () => {
+    rowData.push(row('kimi-browser-extension', {
+      installId: 'kimi-webbridge',
+      catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
+        capabilityId: 'kimi-webbridge',
+        version: '1.11.3',
+      }),
+      installedPlugin: installed('kimi-browser-extension', 'marketplace', { version: '1.11.3' }),
+      capability: {
+        id: 'kimi-webbridge',
+        pluginId: 'kimi-browser-extension',
+        displayName: 'Kimi Browser Extension',
+        description: 'Browser control',
+        supported: true,
+        state: 'partial',
+        steps: [
+          { id: 'daemon', state: 'missing' },
+          { id: 'skill', state: 'ok' },
+          { id: 'extension', state: 'missing', optional: true },
+        ],
+        install: { running: false },
+      },
+      capabilityRequired: true,
+      displayName: 'Kimi Browser Extension',
+    }));
+    await mountPanel();
+    clickButton('Kimi Browser Extension');
+    await settle();
+    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+
+    rowData[0]!.capability!.steps[0] = { id: 'daemon', state: 'ok' };
+    rowData[0]!.capability!.install = { running: true, step: 'daemon' };
+    await settle();
+    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+  });
+
+  it('shows the macOS CU permission badge, enters waiting state on click, and clears after permissions are granted', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      fakes.isMacosDesktop = true;
+      rowData.push(row('kimi-cu', {
+        installId: 'kimi-cu',
+        catalogEntry: entry('kimi-cu', 'Kimi Computer Use', { capabilityId: 'kimi-cu' }),
+        installedPlugin: installed('kimi-cu', 'marketplace', { version: '0.5.4' }),
+        capability: {
+          id: 'kimi-cu',
+          pluginId: 'kimi-cu',
+          displayName: 'Kimi Computer Use',
+          description: 'macOS GUI automation',
+          supported: true,
+          state: 'partial',
+          steps: [
+            { id: 'plugin', state: 'ok' },
+            { id: 'app', state: 'ok' },
+            { id: 'service', state: 'ok' },
+            { id: 'permissions', state: 'missing', detail: 'screenRecording' },
+            { id: 'permissions.accessibility', state: 'ok' },
+            { id: 'permissions.screenRecording', state: 'missing' },
+          ],
+          install: { running: false },
+        },
+        capabilityRequired: true,
+        displayName: 'Kimi Computer Use',
+      }));
+      await mountPanel();
+      vi.mocked(plugins.requestCapabilityPermissions).mockResolvedValue({
+        failed: false,
+        status: rowData[0]!.capability!,
+      });
+      clickButton('Kimi Computer Use');
+      await settle();
+
+      const badge = host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!;
+      expect(badge.textContent).toContain('Permissions not enabled');
+      badge.click();
+      await flushAsync();
+
+      expect(plugins.requestCapabilityPermissions).toHaveBeenCalledWith('kimi-cu');
+      expect(host.querySelector('.plugin-details__status-waiting')?.textContent).toContain('Waiting for permissions…');
+      expect(fakes.track).toHaveBeenCalledWith('cu_permission_click', {
+        plugin_id: 'kimi-cu',
+        entry: 'detail',
+      });
+
+      vi.mocked(plugins.refreshCapability).mockImplementation(async () => {
+        rowData[0]!.capability = {
+          ...rowData[0]!.capability!,
+          state: 'ready',
+          steps: [
+            { id: 'plugin', state: 'ok' },
+            { id: 'app', state: 'ok' },
+            { id: 'service', state: 'ok' },
+            { id: 'permissions', state: 'ok' },
+            { id: 'permissions.accessibility', state: 'ok' },
+            { id: 'permissions.screenRecording', state: 'ok' },
+          ],
+        };
+        return rowData[0]!.capability;
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      await flushAsync();
+
+      expect(plugins.refreshCapability).toHaveBeenCalledWith('kimi-cu');
+      expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
+      expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+      expect(fakes.track).toHaveBeenCalledWith('cu_permission_result', {
+        plugin_id: 'kimi-cu',
+        accessibility_granted: true,
+        screen_granted: true,
+        result: 'granted',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('exits the CU waiting state and shows a toast without inline errors when the permission request fails', async () => {
+    fakes.isMacosDesktop = true;
+    rowData.push(row('kimi-cu', {
+      installId: 'kimi-cu',
+      catalogEntry: entry('kimi-cu', 'Kimi Computer Use', { capabilityId: 'kimi-cu' }),
+      installedPlugin: installed('kimi-cu', 'marketplace', { version: '0.5.4' }),
+      capability: {
+        id: 'kimi-cu',
+        pluginId: 'kimi-cu',
+        displayName: 'Kimi Computer Use',
+        description: 'macOS GUI automation',
+        supported: true,
+        state: 'partial',
+        steps: [
+          { id: 'plugin', state: 'ok' },
+          { id: 'app', state: 'ok' },
+          { id: 'service', state: 'ok' },
+          { id: 'permissions', state: 'missing' },
+          { id: 'permissions.accessibility', state: 'missing' },
+          { id: 'permissions.screenRecording', state: 'missing' },
+        ],
+        install: { running: false },
+      },
+      capabilityRequired: true,
+      displayName: 'Kimi Computer Use',
+    }));
+    await mountPanel();
+    vi.mocked(plugins.requestCapabilityPermissions).mockResolvedValue({ failed: true });
+    clickButton('Kimi Computer Use');
+    await settle();
+    const heroBefore = host.querySelector('.plugin-details__hero')!.textContent;
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!.click();
+    await flushAsync();
+
+    expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
+    expect(host.querySelector('.plugin-details__status-badge')?.textContent).toContain('Permissions not enabled');
+    expect(host.querySelector('.plugin-details__hero')!.textContent).toBe(heroBefore);
+    expect(host.querySelector('.plugin-status__error')).toBeNull();
+    expect(host.querySelector('.plugin-status')).toBeNull();
+    expect(plugins.state.rowErrors['kimi-cu']).toBeUndefined();
+    expect(fakes.toast).toHaveBeenCalledTimes(1);
+    expect(fakes.toast).toHaveBeenCalledWith({
+      mode: 'replace',
+      variant: 'danger',
+      title: 'Couldn\'t open permission settings',
+      message: 'Make sure KimiCU is installed, then try again',
+      duration: 5_000,
+    }, undefined);
+    expect(fakes.track).not.toHaveBeenCalledWith('cu_permission_result', expect.anything());
+  });
+
+  it('shows a localized Chinese toast when opening CU permission settings fails', async () => {
+    fakes.isMacosDesktop = true;
+    rowData.push(row('kimi-cu', {
+      installId: 'kimi-cu',
+      catalogEntry: entry('kimi-cu', 'Kimi Computer Use', { capabilityId: 'kimi-cu' }),
+      installedPlugin: installed('kimi-cu', 'marketplace', { version: '0.5.4' }),
+      capability: {
+        id: 'kimi-cu',
+        pluginId: 'kimi-cu',
+        displayName: 'Kimi Computer Use',
+        description: 'macOS GUI automation',
+        supported: true,
+        state: 'partial',
+        steps: [
+          { id: 'plugin', state: 'ok' },
+          { id: 'app', state: 'ok' },
+          { id: 'service', state: 'ok' },
+          { id: 'permissions', state: 'missing' },
+          { id: 'permissions.accessibility', state: 'missing' },
+          { id: 'permissions.screenRecording', state: 'missing' },
+        ],
+        install: { running: false },
+      },
+      capabilityRequired: true,
+      displayName: 'Kimi Computer Use',
+    }));
+    await mountPanel('zh');
+    vi.mocked(plugins.requestCapabilityPermissions).mockResolvedValue({ failed: true });
+    clickButton('Kimi Computer Use');
+    await settle();
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!.click();
+    await flushAsync();
+
+    expect(host.querySelector('.plugin-status')).toBeNull();
+    expect(fakes.toast).toHaveBeenCalledWith({
+      mode: 'replace',
+      variant: 'danger',
+      title: '无法打开权限设置',
+      message: '请确认已安装 KimiCU 后重试',
+      duration: 5_000,
+    }, undefined);
+  });
+
+  it('restores the CU permission badge without an error banner when the waiting window expires', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      fakes.isMacosDesktop = true;
+      rowData.push(row('kimi-cu', {
+        installId: 'kimi-cu',
+        catalogEntry: entry('kimi-cu', 'Kimi Computer Use', { capabilityId: 'kimi-cu' }),
+        installedPlugin: installed('kimi-cu', 'marketplace', { version: '0.5.4' }),
+        capability: {
+          id: 'kimi-cu',
+          pluginId: 'kimi-cu',
+          displayName: 'Kimi Computer Use',
+          description: 'macOS GUI automation',
+          supported: true,
+          state: 'partial',
+          steps: [
+            { id: 'plugin', state: 'ok' },
+            { id: 'app', state: 'ok' },
+            { id: 'service', state: 'ok' },
+            { id: 'permissions', state: 'missing', detail: 'screenRecording' },
+            { id: 'permissions.accessibility', state: 'ok' },
+            { id: 'permissions.screenRecording', state: 'missing' },
+          ],
+          install: { running: false },
+        },
+        capabilityRequired: true,
+        displayName: 'Kimi Computer Use',
+      }));
+      await mountPanel();
+      vi.mocked(plugins.requestCapabilityPermissions).mockReturnValue(new Promise(() => {}));
+      vi.mocked(plugins.refreshCapability).mockImplementation(async () => rowData[0]!.capability!);
+      clickButton('Kimi Computer Use');
+      await settle();
+
+      host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!.click();
+      await flushAsync();
+      expect(host.querySelector('.plugin-details__status-waiting')?.textContent).toContain('Waiting for permissions…');
+
+      await vi.advanceTimersByTimeAsync(241_000);
+      await flushAsync();
+
+      expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
+      expect(host.querySelector('.plugin-details__status-badge')?.textContent).toContain('Permissions not enabled');
+      expect(host.querySelector('.plugin-status__error')).toBeNull();
+      expect(fakes.toast).not.toHaveBeenCalled();
+      expect(fakes.track).toHaveBeenCalledWith('cu_permission_result', {
+        plugin_id: 'kimi-cu',
+        accessibility_granted: true,
+        screen_granted: false,
+        result: 'partial',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps waiting without an error banner after a client timeout until polling detects granted permissions', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      fakes.isMacosDesktop = true;
+      rowData.push(row('kimi-cu', {
+        installId: 'kimi-cu',
+        catalogEntry: entry('kimi-cu', 'Kimi Computer Use', { capabilityId: 'kimi-cu' }),
+        installedPlugin: installed('kimi-cu', 'marketplace', { version: '0.5.4' }),
+        capability: {
+          id: 'kimi-cu',
+          pluginId: 'kimi-cu',
+          displayName: 'Kimi Computer Use',
+          description: 'macOS GUI automation',
+          supported: true,
+          state: 'partial',
+          steps: [
+            { id: 'plugin', state: 'ok' },
+            { id: 'app', state: 'ok' },
+            { id: 'service', state: 'ok' },
+            { id: 'permissions', state: 'missing' },
+            { id: 'permissions.accessibility', state: 'missing' },
+            { id: 'permissions.screenRecording', state: 'missing' },
+          ],
+          install: { running: false },
+        },
+        capabilityRequired: true,
+        displayName: 'Kimi Computer Use',
+      }));
+      await mountPanel();
+      let grantedByUser = false;
+      vi.mocked(plugins.requestCapabilityPermissions).mockImplementation(async () => ({
+        failed: false as const,
+        status: rowData[0]!.capability!,
+      }));
+      vi.mocked(plugins.refreshCapability).mockImplementation(async () => {
+        if (grantedByUser) {
+          rowData[0]!.capability = {
+            ...rowData[0]!.capability!,
+            state: 'ready',
+            steps: [
+              { id: 'plugin', state: 'ok' },
+              { id: 'app', state: 'ok' },
+              { id: 'service', state: 'ok' },
+              { id: 'permissions', state: 'ok' },
+              { id: 'permissions.accessibility', state: 'ok' },
+              { id: 'permissions.screenRecording', state: 'ok' },
+            ],
+          };
+        }
+        return rowData[0]!.capability!;
+      });
+      clickButton('Kimi Computer Use');
+      await settle();
+
+      host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!.click();
+      await vi.advanceTimersByTimeAsync(30_000);
+      await flushAsync();
+
+      expect(host.querySelector('.plugin-details__status-waiting')?.textContent).toContain('Waiting for permissions…');
+      expect(host.querySelector('.plugin-status__error')).toBeNull();
+      expect(fakes.toast).not.toHaveBeenCalled();
+
+      grantedByUser = true;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await flushAsync();
+
+      expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
+      expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+      expect(host.querySelector('.plugin-status__error')).toBeNull();
+      expect(fakes.toast).not.toHaveBeenCalled();
+      expect(fakes.track).toHaveBeenCalledWith('cu_permission_result', {
+        plugin_id: 'kimi-cu',
+        accessibility_granted: true,
+        screen_granted: true,
+        result: 'granted',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not re-trigger native CU permission prompt after first install and hides CU badges off macOS or before install', async () => {
+    fakes.isMacosDesktop = true;
+    rowData.push(row('kimi-cu', {
+      installId: 'kimi-cu',
+      catalogEntry: entry('kimi-cu', 'Kimi Computer Use', { capabilityId: 'kimi-cu' }),
+      capability: {
+        id: 'kimi-cu',
+        pluginId: 'kimi-cu',
+        displayName: 'Kimi Computer Use',
+        description: 'macOS GUI automation',
+        supported: true,
+        state: 'not_installed',
+        steps: [{ id: 'plugin', state: 'missing' }, { id: 'app', state: 'missing' }],
+        install: { running: false },
+      },
+      capabilityRequired: true,
+      displayName: 'Kimi Computer Use',
+    }));
+    await mountPanel();
+    clickButton('Kimi Computer Use');
+    await settle();
+    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
+    await settle();
+
+    vi.mocked(plugins.installRow).mockImplementation(async () => {
+      rowData[0]!.installedPlugin = installed('kimi-cu', 'marketplace', { version: '0.5.4' });
+      rowData[0]!.capability = {
+        ...rowData[0]!.capability!,
+        state: 'partial',
+        steps: [
+          { id: 'plugin', state: 'ok' },
+          { id: 'app', state: 'ok' },
+          { id: 'service', state: 'ok' },
+          { id: 'permissions', state: 'missing' },
+          { id: 'permissions.accessibility', state: 'missing' },
+          { id: 'permissions.screenRecording', state: 'missing' },
+        ],
+      };
+      return 'installed';
+    });
+    host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions .ui-button')!.click();
+    await flushAsync();
+
+    expect(plugins.requestCapabilityPermissions).not.toHaveBeenCalled();
+    expect(fakes.track).toHaveBeenCalledWith('cu_permission_click', {
+      plugin_id: 'kimi-cu',
+      entry: 'install',
+    });
+
+    fakes.isMacosDesktop = false;
+    rowData[0]!.capability!.pluginId = 'kimi-cu-win';
+    await settle();
+    clickButton('Kimi Computer Use');
+    await settle();
+    expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
+    expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
   });
 
 });

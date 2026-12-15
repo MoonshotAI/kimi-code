@@ -1,17 +1,12 @@
 
 import type { ServicesAccessor } from '#/_base/di/instantiation';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { getLiveSessionById } from '#/app/sessionManager/sessionLookup';
-import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
-import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
-import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { normalizeSessionMeta, encodeSessionMeta } from '#/session/sessionMetadata/sessionMetadataService';
 
-import { sessionScopeOf, legacySessionMetaScopeOf, projectPersistenceScope } from './internal/addressing';
+import { mapBatchOrdered } from './internal/batch';
+import { withColdSessionMeta } from './internal/coldSessionMeta';
 import { SessionArchived, SessionRestored } from './sessionLifecycleEvents';
 
 export type ColdSessionArchiveOutcome = 'updated' | 'not_found';
@@ -21,57 +16,19 @@ export async function setColdSessionArchived(
   sessionId: string,
   archived: boolean,
 ): Promise<ColdSessionArchiveOutcome> {
-  const summary = await accessor.get(ISessionIndex).get(sessionId);
-  if (summary === undefined) return 'not_found';
-  const lease = accessor.get(ISessionLockService).lease(sessionId);
-  try {
-    const docs = accessor.get(IAtomicDocumentStore);
-    const metaScope = sessionScopeOf(
-      projectPersistenceScope(
-        accessor.get(IBootstrapService).scope('sessions'),
-        summary.workspaceId,
-      ),
-      sessionId,
-    );
-    let raw = await docs.get<SessionMeta>(metaScope, 'state.json');
-    let legacyMetaScope: string | undefined;
-    if (raw === undefined) {
-      legacyMetaScope = legacySessionMetaScopeOf(metaScope);
-      raw = await docs.get<SessionMeta>(legacyMetaScope, 'state.json');
-    }
-    if (raw === undefined) return 'not_found';
-    const persisted = normalizeSessionMeta(raw, sessionId);
+  const outcome = await withColdSessionMeta(accessor, sessionId, async ({ summary, persisted, write }) => {
     const archivedAt = archived ? Date.now() : undefined;
     const nextMeta: SessionMeta = { ...persisted, archived, archivedAt };
-    await docs.set(metaScope, 'state.json', encodeSessionMeta(nextMeta));
-    if (legacyMetaScope !== undefined) await docs.delete(legacyMetaScope, 'state.json');
-    accessor.get(ISessionIndexMirror).record(
-      buildSessionSummary({
-        id: sessionId,
-        workspaceId: summary.workspaceId,
-        cwd: nextMeta.cwd ?? summary.cwd,
-        environmentId: nextMeta.environmentId,
-        environmentCwd: nextMeta.environmentCwd,
-        title: nextMeta.title,
-        lastPrompt: nextMeta.lastPrompt,
-        createdAt: nextMeta.createdAt,
-        updatedAt: nextMeta.updatedAt,
-        archived,
-        archivedAt,
-        custom: nextMeta.custom,
-        lastTurnReason: nextMeta.lastTurnReason,
-      }),
-    );
-    const payload = { sessionId, workspaceId: summary.workspaceId };
+    await write(nextMeta);
+    const payload = { sessionId, workspaceId: summary.projectId };
     if (archived) {
       accessor.get(IEventService).publish(new SessionArchived({ payload }));
     } else if (persisted.archived) {
       accessor.get(IEventService).publish(new SessionRestored({ payload }));
     }
-    return 'updated';
-  } finally {
-    lease.release();
-  }
+    return 'updated' as const;
+  });
+  return outcome ?? 'not_found';
 }
 
 export async function setSessionArchived(
@@ -101,8 +58,7 @@ export async function setSessionArchivedBatch(
   ids: readonly string[],
   archived: boolean,
 ): Promise<SessionArchiveBatchItemOutcome[]> {
-  const outcomes: (SessionArchiveBatchItemOutcome | undefined)[] = ids.map(() => undefined);
-  const applyOne = async (id: string): Promise<SessionArchiveBatchItemOutcome> => {
+  return mapBatchOrdered(ids, async (id): Promise<SessionArchiveBatchItemOutcome> => {
     try {
       const outcome = await setSessionArchived(accessor, id, archived);
       return outcome === 'updated'
@@ -116,16 +72,5 @@ export async function setSessionArchivedBatch(
         message: error instanceof Error ? error.message : String(error),
       };
     }
-  };
-
-  const BATCH_CONCURRENCY = 8;
-  let next = 0;
-  const workers = Array.from({ length: Math.min(BATCH_CONCURRENCY, ids.length) }, async () => {
-    while (next < ids.length) {
-      const index = next++;
-      outcomes[index] = await applyOne(ids[index] as string);
-    }
   });
-  await Promise.all(workers);
-  return outcomes as SessionArchiveBatchItemOutcome[];
 }

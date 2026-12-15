@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { computed, ref } from 'vue';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { clientLocale, resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 afterEach(() => {
@@ -10,14 +9,13 @@ afterEach(() => {
 
 describe('clientLocale', () => {
   it('defaults to en when no locale getter is injected', () => {
-    setKimiClientDeps({ api: () => ({}) as unknown as KimiWebApi, t: (key) => key });
+    setKimiClientDeps({ t: (key) => key });
     expect(clientLocale()).toBe('en');
   });
 
   it('tracks the host reactive locale inside computed duration projections', () => {
     const locale = ref<'en' | 'zh'>('en');
     setKimiClientDeps({
-      api: () => ({}) as unknown as KimiWebApi,
       t: (key) => key,
       locale: () => locale.value,
     });

@@ -229,7 +229,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: var(--space-2);
   padding: 14px var(--dialog-pad-x) var(--dialog-pad-x);
 }
 

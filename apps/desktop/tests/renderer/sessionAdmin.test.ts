@@ -8,21 +8,21 @@ import {
   resetKimiClientDeps,
   setKimiClientDeps,
   useSessionAdmin,
-  type SessionAdminFilters,
+  type SessionAdminFilters, initClientApi, resetClientApi,
 } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { pageItems } from '@moonshot-ai/app-components/support';
 import { sessionListStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
 
-const getKimiWebApiMock = vi.fn();
 
 beforeEach(() => {
-  getKimiWebApiMock.mockReset();
-  setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+  setKimiClientDeps({ t: (key) => key });
   sessionListStore().resetSessionList();
   workspacesStore().workspaces = [];
 });
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -63,7 +63,7 @@ function filters(partial: Partial<SessionAdminFilters> = {}): SessionAdminFilter
 
 function createAdmin() {
   const listSessions = vi.fn().mockResolvedValue(page([row('s1')]));
-  getKimiWebApiMock.mockReturnValue({ listSessions });
+  initClientApi(createFakeKimiWebApi({ listSessions } as never));
   const pushOperationFailure = vi.fn();
   const applySessionsArchivedLocally = vi.fn().mockResolvedValue(undefined);
   const admin = useSessionAdmin({ pushOperationFailure, applySessionsArchivedLocally });
@@ -149,7 +149,6 @@ describe('session admin query mapping', () => {
 describe('session admin data layer (fetch orchestration)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    getKimiWebApiMock.mockReset();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -184,7 +183,7 @@ describe('session admin data layer (fetch orchestration)', () => {
     const listWorkspaces = vi.fn().mockResolvedValue([
       { id: 'wd_admin_seen', root: '/app', name: 'app', kind: 'implicit', additionalDirs: [], sessionCount: 1 },
     ]);
-    getKimiWebApiMock.mockReturnValue({ listSessions, listWorkspaces });
+    initClientApi(createFakeKimiWebApi({ listSessions, listWorkspaces } as never));
     listSessions.mockResolvedValue(page([{ ...row('s1'), workspaceId: 'wd_admin_seen', cwd: '/app-fix' }]));
 
     admin.ensureSeeded();
@@ -274,7 +273,7 @@ describe('session admin data layer (fetch orchestration)', () => {
       .fn()
       .mockReturnValueOnce(new Promise<SessionsPage>((r) => (resolveOld = r)))
       .mockReturnValueOnce(new Promise<SessionsPage>((r) => (resolveNew = r)));
-    getKimiWebApiMock.mockReturnValue({ listSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
     const admin = useSessionAdmin({
       pushOperationFailure: vi.fn(),
       applySessionsArchivedLocally: vi.fn().mockResolvedValue(undefined),
@@ -302,7 +301,7 @@ describe('session admin data layer (fetch orchestration)', () => {
       .mockResolvedValueOnce(page([], 30))
       .mockResolvedValueOnce(page([], 5))
       .mockResolvedValueOnce(page([row('s2')], 5));
-    getKimiWebApiMock.mockReturnValue({ listSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
     const admin = useSessionAdmin({
       pushOperationFailure: vi.fn(),
       applySessionsArchivedLocally: vi.fn().mockResolvedValue(undefined),
@@ -362,7 +361,7 @@ describe('session admin data layer (fetch orchestration)', () => {
       .fn()
       .mockResolvedValueOnce(page([row('s1')]))
       .mockRejectedValueOnce(new Error('boom'));
-    getKimiWebApiMock.mockReturnValue({ listSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
     const pushOperationFailure = vi.fn();
     const admin = useSessionAdmin({
       pushOperationFailure,
@@ -406,7 +405,6 @@ describe('admin pager page-number folding', () => {
 describe('session admin selection', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    getKimiWebApiMock.mockReset();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -494,7 +492,6 @@ describe('session admin selection', () => {
 describe('session admin batch archive/restore', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    getKimiWebApiMock.mockReset();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -512,7 +509,7 @@ describe('session admin batch archive/restore', () => {
       succeeded: results.filter((r) => r.ok).length,
       failed: results.filter((r) => !r.ok).length,
     });
-    getKimiWebApiMock.mockReturnValue({ listSessions, archiveSessions, restoreSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions, archiveSessions, restoreSessions } as never));
     const pushOperationFailure = vi.fn();
     const applySessionsArchivedLocally = vi.fn().mockResolvedValue(undefined);
     const admin = useSessionAdmin({ pushOperationFailure, applySessionsArchivedLocally });
@@ -572,7 +569,7 @@ describe('session admin batch archive/restore', () => {
   it('endpoint throw: surfaces via pushOperationFailure, outcome counts everything failed', async () => {
     const listSessions = vi.fn().mockResolvedValue(page([row('s1')]));
     const archiveSessions = vi.fn().mockRejectedValue(new Error('boom'));
-    getKimiWebApiMock.mockReturnValue({ listSessions, archiveSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions, archiveSessions } as never));
     const pushOperationFailure = vi.fn();
     const applySessionsArchivedLocally = vi.fn().mockResolvedValue(undefined);
     const admin = useSessionAdmin({ pushOperationFailure, applySessionsArchivedLocally });
@@ -615,7 +612,6 @@ describe('session admin batch archive/restore', () => {
 describe('session admin select-all-matching', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    getKimiWebApiMock.mockReset();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -632,7 +628,7 @@ describe('session admin select-all-matching', () => {
       nextPageToken: null,
       total: 2,
     });
-    getKimiWebApiMock.mockReturnValue({ listSessions, listSessionIds });
+    initClientApi(createFakeKimiWebApi({ listSessions, listSessionIds } as never));
     const pushOperationFailure = vi.fn();
     const applySessionsArchivedLocally = vi.fn().mockResolvedValue(undefined);
     const admin = useSessionAdmin({ pushOperationFailure, applySessionsArchivedLocally });
@@ -724,7 +720,7 @@ describe('session admin select-all-matching', () => {
       succeeded: 2,
       failed: 0,
     });
-    getKimiWebApiMock.mockReturnValue({ listSessions, listSessionIds, archiveSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions, listSessionIds, archiveSessions } as never));
     admin.ensureSeeded();
     await flush();
     await admin.selectAllMatching();
@@ -772,10 +768,10 @@ describe('session admin select-all-matching', () => {
     const hanging = new Promise((r) => {
       resolveIds = r;
     });
-    getKimiWebApiMock.mockReturnValue({
+    initClientApi(createFakeKimiWebApi({
       listSessions: vi.fn().mockResolvedValue(page([row('s1')])),
       listSessionIds: vi.fn().mockReturnValue(hanging),
-    });
+    } as never));
 
     const pending = admin.selectAllMatching();
     admin.applyFilters({ workspaceIds: ['wsX'], status: 'open', updatedFrom: '', updatedTo: '' });
@@ -796,7 +792,6 @@ describe('session admin select-all-matching', () => {
 describe('session admin batch chunking (>5000 ids)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    getKimiWebApiMock.mockReset();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -818,7 +813,7 @@ describe('session admin batch chunking (>5000 ids)', () => {
     const archiveSessions = vi
       .fn()
       .mockImplementation((ids: string[]) => Promise.resolve(okResults(ids)));
-    getKimiWebApiMock.mockReturnValue({ listSessions, archiveSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions, archiveSessions } as never));
     const applySessionsArchivedLocally = vi.fn().mockResolvedValue(undefined);
     const admin = useSessionAdmin({
       pushOperationFailure: vi.fn(),
@@ -840,7 +835,7 @@ describe('session admin batch chunking (>5000 ids)', () => {
   it('a thrown chunk aborts the rest; everything unexecuted counts as failed', async () => {
     const listSessions = vi.fn().mockResolvedValue(page([row('s1')]));
     const archiveSessions = vi.fn().mockRejectedValue(new Error('boom'));
-    getKimiWebApiMock.mockReturnValue({ listSessions, archiveSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions, archiveSessions } as never));
     const pushOperationFailure = vi.fn();
     const admin = useSessionAdmin({
       pushOperationFailure,
@@ -883,7 +878,7 @@ describe('dropSession', () => {
         () => new Promise<SessionsPage>((resolve) => { resolveFirst = resolve; }),
       )
       .mockResolvedValue(page([row('s2')]));
-    getKimiWebApiMock.mockReturnValue({ listSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
     const admin = useSessionAdmin({
       pushOperationFailure: vi.fn(),
       applySessionsArchivedLocally: vi.fn(),
@@ -916,7 +911,7 @@ describe('dropSession pagination and materialization interplay', () => {
       .fn()
       .mockResolvedValueOnce(page([row('s1'), row('s2')], 2))
       .mockResolvedValueOnce(page([row('s2')], 1));
-    getKimiWebApiMock.mockReturnValue({ listSessions });
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
     const admin = useSessionAdmin({
       pushOperationFailure: vi.fn(),
       applySessionsArchivedLocally: vi.fn(),
@@ -939,7 +934,7 @@ describe('dropSession pagination and materialization interplay', () => {
       () => new Promise((resolve) => { resolveIds = resolve; }),
     );
     const listSessions = vi.fn().mockResolvedValue(page([row('s2')], 1));
-    getKimiWebApiMock.mockReturnValue({ listSessionIds, listSessions });
+    initClientApi(createFakeKimiWebApi({ listSessionIds, listSessions } as never));
     const admin = useSessionAdmin({
       pushOperationFailure: vi.fn(),
       applySessionsArchivedLocally: vi.fn(),

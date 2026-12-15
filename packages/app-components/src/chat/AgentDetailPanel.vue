@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Spinner } from '@moonshot-ai/app-ui';
 
 import { usePanelScroll } from '@moonshot-ai/app-client/composables';
-import { ModelDisplayKey, PinScrollKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { ComposerText } from '@moonshot-ai/app-composer/transcript';
 import type { AgentMember, ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
@@ -34,7 +35,7 @@ const mediaLabels = computed(() => ({
   video: t('composer.attachmentVideo'),
 }));
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 provide(
   panelApiKey,
   panelApi && {
@@ -199,8 +200,8 @@ const showOutputState = computed(() => outputLoading.value || showEmptyOutput.va
 
 provide(PinScrollKey, (el: HTMLElement, ms?: number) => panelScroll.hold(el, ms));
 
-const modelDisplay = inject(ModelDisplayKey);
-const subagentEffort = inject(SubagentEffortKey);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 const typeLabel = computed(() => {
   const type = props.member.subagentType?.trim();
   return type ? type.charAt(0).toUpperCase() + type.slice(1) : undefined;

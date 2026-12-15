@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
-import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk';
 
 import {
   ClipboardMediaError,
@@ -18,7 +17,7 @@ import {
   EXIT_CONFIRM_WINDOW_MS,
   LLM_NOT_SET_MESSAGE,
 } from '../constant/kimi-tui';
-import { isKeyRelease, isKeyRepeat, Key, matchesKey, TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { isKeyRelease, isKeyRepeat, isViewportTUI, Key, matchesKey } from '@moonshot-ai/pi-tui';
 import { normalizeCapsLockedCtrl } from '../components/editor/custom-editor';
 import { FOLLOW_UP_KEYMAP, resolveFollowUpBehavior, type FollowUpDelivery } from '../config';
 import { MEDIA_STAGING_TTL_SECONDS } from '../constant/media';
@@ -42,6 +41,7 @@ export interface EditorKeyboardHost {
   session: Session | undefined;
   cancelInFlight: (() => void) | undefined;
   harness?: KimiHarness | undefined;
+  requestCancelBeforeTurn?(): void;
 
   handleUserInput(text: string, delivery?: FollowUpDelivery): void;
   readonly btwPanelController: BtwPanelController;
@@ -379,10 +379,9 @@ export class EditorKeyboardController {
       return true;
     };
 
-    const { ui } = host.state;
-    if (ui instanceof TuiAltScreen) {
-      this.disposeSelectionCopy = ui.addInputListener((data) => this.handleSelectionCopyKey(ui, data));
-    }
+    this.disposeSelectionCopy = host.state.ui.addInputListener((data) =>
+      this.handleSelectionCopyKey(data),
+    );
 
     editor.onUndo = () => {
       host.track('undo');
@@ -425,11 +424,22 @@ export class EditorKeyboardController {
   dispose(): void {
     this.disposed = true;
     this.disposeSelectionCopy?.();
+    this.disposeSelectionCopy = undefined;
+    this.copyKeyHeld = false;
     this.clearPendingExit();
     this.clearPendingUndoEsc();
   }
 
-  private handleSelectionCopyKey(ui: TuiAltScreen, data: string): { consume: true } | undefined {
+  resetSelectionCopyState(): void {
+    this.copyKeyHeld = false;
+  }
+
+  private handleSelectionCopyKey(data: string): { consume: true } | undefined {
+    const { ui } = this.host.state;
+    if (!isViewportTUI(ui)) {
+      this.copyKeyHeld = false;
+      return undefined;
+    }
     const key = normalizeCapsLockedCtrl(data);
     if (!SELECTION_COPY_KEYS.some((copyKey) => matchesKey(key, copyKey))) return undefined;
     if (isKeyRelease(key)) {
@@ -494,6 +504,7 @@ export class EditorKeyboardController {
       return;
     }
     this.host.cancelRunningShellCommand();
+    this.host.requestCancelBeforeTurn?.();
     void this.host.session?.cancel();
   }
 
@@ -559,40 +570,17 @@ export class EditorKeyboardController {
 
   private async finishClipboardImagePaste(
     attachment: ImageAttachment,
-    originalBytes: Uint8Array,
-    originalMime: string,
-    originalWidth: number,
-    originalHeight: number,
+    bytes: Uint8Array,
+    mime: string,
+    width: number,
+    height: number,
   ): Promise<void> {
-    const compressed = await compressImageForModel(originalBytes, originalMime, {
-      maxEdge: this.host.harness?.imageLimits?.maxEdgePx(),
-      telemetry: {
-        client: {
-          track: (event, properties) =>
-            this.host.track(event, properties === undefined ? undefined : { ...properties }),
-        },
-        source: 'tui_paste',
-      },
-    });
-    const original = compressed.changed
-      ? {
-          bytes: originalBytes,
-          width: compressed.originalWidth,
-          height: compressed.originalHeight,
-          byteLength: originalBytes.length,
-          mime: originalMime,
-        }
-      : undefined;
-    const uploaded = await this.uploadImageToDaemonFileStore(
-      compressed.changed ? compressed.data : originalBytes,
-      compressed.changed ? compressed.mimeType : originalMime,
-    );
+    const uploaded = await this.uploadImageToDaemonFileStore(bytes, mime);
     const completed = this.imageStore.completeImage(attachment, {
-      bytes: compressed.changed ? compressed.data : originalBytes,
-      mime: compressed.changed ? compressed.mimeType : originalMime,
-      width: compressed.width || originalWidth,
-      height: compressed.height || originalHeight,
-      original,
+      bytes,
+      mime,
+      width,
+      height,
       fileId: uploaded?.id,
       fileExpiresAt: parseExpiry(uploaded),
     });

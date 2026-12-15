@@ -1,6 +1,3 @@
-import { LifecycleScope } from '#/app/scopes';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { unwrapErrorCause } from '#/_base/errors/errors';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 
@@ -44,11 +41,3 @@ export class FileEditService implements IFileEditService {
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IFileEditService,
-  FileEditService,
-  ScopeActivation.OnScopeCreated,
-  'edit',
-);

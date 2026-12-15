@@ -5,11 +5,18 @@ export interface FormatDurationOptions {
 type DurationUnitKey = 'days' | 'hours' | 'minutes' | 'seconds';
 type SelectedDurationUnit = [DurationUnitKey, number];
 
-const FALLBACK_UNIT_SUFFIX: Record<DurationUnitKey, string> = {
+const FALLBACK_ASCII_UNIT: Record<DurationUnitKey, string> = {
   days: 'd',
   hours: 'h',
   minutes: 'm',
   seconds: 's',
+};
+
+const FALLBACK_ZH_UNIT: Record<DurationUnitKey, string> = {
+  days: '天',
+  hours: '小时',
+  minutes: '分钟',
+  seconds: '秒',
 };
 
 const durationFormatters = new Map<string, Intl.DurationFormat>();
@@ -94,7 +101,10 @@ export function formatDuration(ms: number, locale: string = 'en', options: Forma
   const chinese = isChineseLocale(locale);
   const formatter = getDurationFormatter(locale, chinese ? 'short' : 'narrow', secondsDisplay);
   if (formatter === null) {
-    return selected.map(([unit, value]) => `${value}${FALLBACK_UNIT_SUFFIX[unit]}`).join('');
+    if (chinese) {
+      return selected.map(([unit, value]) => `${value} ${FALLBACK_ZH_UNIT[unit]}`).join(' ');
+    }
+    return selected.map(([unit, value]) => `${value}${FALLBACK_ASCII_UNIT[unit]}`).join('');
   }
 
   const duration: Partial<Record<DurationUnitKey, number>> = {};

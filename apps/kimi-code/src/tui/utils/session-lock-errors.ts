@@ -1,4 +1,4 @@
-import { ErrorCodes, isKimiError } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, isKimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
 export function isSessionOccupiedError(error: unknown): boolean {
   return isKimiError(error) && error.code === ErrorCodes.SESSION_OCCUPIED;
