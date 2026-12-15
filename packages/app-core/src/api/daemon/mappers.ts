@@ -128,6 +128,7 @@ export function toAppSession(wire: WireSession): AppSession {
     archived: wire.archived ?? false,
     archivedAt: wire.archived_at,
     lastPrompt: wire.last_prompt,
+    forkedFrom: wire.forked_from,
     cwd: wire.cwd,
     model: '',
     usage: {

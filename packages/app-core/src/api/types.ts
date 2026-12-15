@@ -99,6 +99,7 @@ export interface AppSession {
   archived: boolean;
   archivedAt?: string;
   lastPrompt?: string;
+  forkedFrom?: string;
   cwd: string;
   model: string;
   usage: AppSessionUsage;

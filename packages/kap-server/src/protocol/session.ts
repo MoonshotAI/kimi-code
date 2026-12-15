@@ -45,6 +45,7 @@ export const sessionSchema = z.object({
   archived: z.boolean().optional(),
   archived_at: isoDateTimeSchema.optional(),
   last_prompt: z.string().optional(),
+  forked_from: z.string().min(1).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   git: sessionGitSchema.optional(),
   worktree: sessionWorktreeSchema.optional(),

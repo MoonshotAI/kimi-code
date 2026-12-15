@@ -75,6 +75,7 @@ const SUMMARIES: SessionSummary[] = [
     cwd: '/repo/a',
     title: 'Alpha',
     lastPrompt: 'do alpha',
+    forkedFrom: 'source-alpha',
     createdAt: 3_000,
     updatedAt: 5_000,
     archived: false,
@@ -337,6 +338,7 @@ describe('server /api/v1/sessions list', () => {
       workspace_id: WS_A,
       title: 'Alpha',
       last_prompt: 'do alpha',
+      forked_from: 'source-alpha',
       created_at: new Date(3_000).toISOString(),
       updated_at: new Date(5_000).toISOString(),
       archived: false,
@@ -354,6 +356,7 @@ describe('server /api/v1/sessions list', () => {
 
     const second = page.items[1] as Session;
     expect(second.title).toBe('');
+    expect(second.forked_from).toBeUndefined();
     const third = page.items[2] as Session;
     expect(third.last_prompt).toBeUndefined();
   });
@@ -896,6 +899,7 @@ describe('server /api/v1/sessions list', () => {
 
     const first = a.sessions[0] as Session;
     expect(first.last_prompt).toBe('do alpha');
+    expect(first.forked_from).toBe('source-alpha');
     expect(first.cwd).toBe('/repo/a');
     expect('git' in first).toBe(false);
   });

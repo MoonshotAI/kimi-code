@@ -583,6 +583,10 @@ export class FileSessionIndex implements ISessionIndex {
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
       if (manifest === undefined) return;
       this.generation = manifest.seq;
+      if (manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
+        await this.ensureProjection();
+        return;
+      }
       await this.reconcile(manifest.seq, 'manual');
     });
   }
@@ -637,6 +641,10 @@ export class FileSessionIndex implements ISessionIndex {
         return;
       }
       this.generation = manifest.seq;
+      if (manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
+        await this.ensureProjection();
+        return;
+      }
       if (await this.manifestFresh(manifest)) return;
       if (!(await this.manifestPrimariesFresh(manifest))) {
         await this.ensureProjection();
