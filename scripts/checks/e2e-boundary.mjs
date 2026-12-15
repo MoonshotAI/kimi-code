@@ -33,7 +33,6 @@ const ALLOWED_EVERYWHERE = new Set([
 ]);
 
 const ALLOWED_ONLY_IN = {
-  '@playwright/test/reporter': ['tests/e2e/support/shards.ts'],
   '@agentclientprotocol/sdk': ['tests/e2e/surfaces/acp.ts'],
   '@moonshot-ai/pi-tui/testing': ['tests/e2e/surfaces/tui.ts', 'tests/e2e/surfaces/terminal-process.ts'],
   '@moonshot-ai/testkit/services': ['tests/e2e/support/scenario.ts'],

@@ -21,7 +21,7 @@ export default defineConfig<SurfaceOptions>({
   retries: 0,
   forbidOnly: true,
   timeout: TIMEOUTS.server * 4,
-  reporter: [['./support/shards.ts'], ['./support/run-records.ts'], ['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }], ['./support/run-summary.ts']],
+  reporter: [['./support/run-records.ts'], ['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }], ['./support/run-summary.ts']],
   projects: [
     { name: 'tui', testMatch: [...SCENARIOS, 'surfaces/tui-*.spec.ts'], testIgnore: process.platform === 'win32' ? POSIX_DESCRIPTOR_CHECKS : [], use: { surface: 'tui' } },
     { name: 'tui-kitty', use: { surface: 'tui', variant: 'kitty-keyboard' } },

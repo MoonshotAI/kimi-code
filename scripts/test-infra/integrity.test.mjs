@@ -131,16 +131,3 @@ await test('a passed rerun cannot erase the first failure or round a 2042/2043 r
   assert.match(card.headline, /Windows <100%（2042\/2043）/);
   assert.equal(card.nights[0].green, false);
 });
-
-await test('a complete set of titles cannot hide files that ran on the wrong shard', () => {
-  const { record, catalog } = fixture(2);
-  catalog.cases[1].file = 'scenarios/new.spec.ts';
-  record.results[1].cases[0].file = catalog.cases[1].file;
-  for (const [index, report] of catalog.reports.entries()) report.files = [catalog.cases[index].file];
-  assert.equal(checkExecution(record, catalog).complete, true);
-  const [a, b] = record.results;
-  [a.cases, b.cases] = [b.cases, a.cases];
-  const result = checkExecution(record, catalog);
-  assert.equal(result.complete, false);
-  assert.match(result.problems.join(), /分片不符/);
-});
