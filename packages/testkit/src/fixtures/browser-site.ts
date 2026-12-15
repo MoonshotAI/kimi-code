@@ -24,7 +24,15 @@ const UPLOAD_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><title
 <h1>Upload receipt</h1><label>Receipt <input type="file"></label>
 <script>const input = document.querySelector('input');
 input.addEventListener('change', async () => {
-  await fetch('/files', { method: 'POST', body: JSON.stringify(Array.from(input.files, file => file.name)) });
+  const files = Array.from(input.files);
+  if (location.search === '?digest' && files.length === 1) {
+    const hash = await crypto.subtle.digest('SHA-256', await files[0].arrayBuffer());
+    const output = document.createElement('output');
+    output.textContent = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    document.body.append(output);
+    input.value = '';
+  }
+  await fetch('/files', { method: 'POST', body: JSON.stringify(files.map(file => file.name)) });
 });
 input.addEventListener('cancel', async () => { await fetch('/cancel', { method: 'POST' }); });
 </script></html>`;
