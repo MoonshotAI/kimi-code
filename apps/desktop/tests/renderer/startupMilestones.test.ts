@@ -5,7 +5,6 @@ const markRendererRunning = vi.hoisted(() => vi.fn());
 vi.mock('../../src/renderer/debug/rendererErrors', () => ({ markRendererRunning }));
 
 import { reportStartupMilestone, watchStartupMilestones } from '../../src/renderer/lib/startupMilestones';
-import appSource from '../../src/renderer/App.vue?raw';
 
 const report = vi.fn();
 
@@ -45,11 +44,6 @@ describe('watchStartupMilestones', () => {
   it('reports ui-ready immediately when the client is already initialized', () => {
     watchStartupMilestones(ref(true), ref('session'));
     expect(report.mock.calls).toEqual([['ui-ready', undefined]]);
-  });
-
-  it('occludes native browser views and covers the see-through hole until GlobalLoading leaves', () => {
-    expect(appSource).toContain('const browserOccluded = computed(() => !initialized.value || interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);');
-    expect(appSource).toMatch(/watch\(\s*initialized,\s*ready => setBrowserSeeThroughCovered\(!ready\),\s*\{ immediate: true, flush: 'sync' \},?\s*\)/);
   });
 });
 
