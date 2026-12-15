@@ -2,4 +2,4 @@
 'kimi-code-app': patch
 ---
 
-Show `@` file suggestions in the composer menu as results stream in, and keep file ranking consistent regardless of installed search tools.
+Keep `@` file search in the composer menu responsive while typing, stream results in large projects, and rank files consistently regardless of installed search tools.
