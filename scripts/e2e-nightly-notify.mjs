@@ -9,7 +9,7 @@ import { journeyCatalog, previousCatalog, withHistoricalCatalog } from './test-i
 import { readCaseCatalog } from './e2e-catalog.mjs';
 import { COVERAGE_NIGHTS, loadFeatureMap } from './e2e-feature-coverage.mjs';
 import { commitsBetween, recentRuns } from './main-history.mjs';
-import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart } from './nightly-history.mjs';
+import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart, validCase } from './nightly-history.mjs';
 import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const MOST_CASES = 15;
@@ -81,7 +81,8 @@ function resultsIn(path, name) {
     return { unreadable: `${name}：${error.message}` };
   }
   const shaped = typeof parsed?.platform === 'string' && Array.isArray(parsed.errors) && Array.isArray(parsed.failures) && (parsed.shard === null || typeof parsed.shard?.total === 'number');
-  if (!shaped) return { unreadable: `${name}：不是 run-summary 写出的结果格式` };
+  if (!shaped || (parsed.cases !== undefined && (!Array.isArray(parsed.cases) || !parsed.cases.every(validCase)))
+      || parsed.failures.some(failure => typeof failure?.title !== 'string')) return { unreadable: `${name}：不是 run-summary 写出的结果格式` };
   const [folder, ...inside] = name.split(/[\\/]/);
   return inside.length === 0 ? parsed : { ...parsed, source: folder };
 }
@@ -397,7 +398,7 @@ export async function interruptedShards({ jobs, github, catalog, run }) {
     try {
       if (!catalog || !github.jobLog || !Number.isSafeInteger(job.id)) return info;
       const log = await github.jobLog(job.id);
-      return { ...info, ...partialEvidence(log, catalog, run) };
+      return { ...info, ...partialEvidence(log, catalog, run, job.name) };
     } catch {
       return info;
     }

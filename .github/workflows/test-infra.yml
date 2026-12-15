@@ -39,6 +39,9 @@ jobs:
       - name: Check CI failure classification with an actual Vitest failure and rerun
         if: runner.os == 'Linux' && fromJSON(inputs.selection).drivers
         run: node --test scripts/test-infra/ci-failures.test.mjs
+      - name: Verify Playwright evidence through the nightly summary without posting
+        if: fromJSON(inputs.selection).drivers
+        run: node --test scripts/test-infra/playwright-evidence.test.mjs
       - name: Verify journal isolation, model strictness and TUI teardown
         if: fromJSON(inputs.selection).fixtures
         run: pnpm exec vitest run --config scripts/test-infra/fixtures.config.ts --testTimeout=30000

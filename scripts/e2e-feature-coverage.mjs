@@ -32,7 +32,8 @@ export function featureCoverage({ map, nights, catalog }) {
   const casesByFile = catalog === undefined ? undefined : Object.groupBy(catalog.cases, entry => entry.file);
   const snapshots = known.map((night, index) => ({
     night,
-    byFile: !night.run || night.run.sha === catalog?.commit ? casesByFile : recordedCases(night),
+    byFile: night.journeyCatalog ? recordedCases(night)
+      : !night.run || night.run.sha === catalog?.commit ? casesByFile : undefined,
     incomplete: index > 0 && night.execution?.complete === false,
   }));
   const journeys = map.journeys.map((journey) => ({
@@ -60,40 +61,53 @@ export function featureCoverage({ map, nights, catalog }) {
   return { nights: known.length, journeys, features: byRisk, gaps, lowerLayer, metrics: [...featureMetrics(byRisk), ...journeyMetrics(journeys, known.length)] };
 }
 
-function cellOf(journey, surface, platform, nights, casesByFile) {
-  const files = (journey.golden ?? []).map(file => `scenarios/${file}`);
-  if (files.length === 0) return { surface, platform, state: 'gap', passed: 0 };
-  if (casesByFile === undefined || files.some(file => casesByFile[file] === undefined)) return { surface, platform, state: 'unknown', passed: 0 };
+function selection(journey, surface, platform, byFile) {
   const project = journey.projects?.[surface] ?? surface;
-  const applicable = byFile => new Set(files.flatMap(file => byFile[file] ?? [])
+  const files = journey.golden.map(file => `scenarios/${file}`);
+  const missing = files.some(file => !Object.hasOwn(byFile, file));
+  const ids = new Set(files.flatMap(file => byFile[file] ?? [])
     .filter(entry => !Object.hasOwn(entry.platforms, platform) && entry.projects.some(option => option.project === project && option.runs))
     .map(catalogCaseId));
-  const current = applicable(casesByFile);
-  if (current.size === 0) return { surface, platform, state: 'not_applicable', passed: 0 };
-  const history = nights.map(({ night, byFile, incomplete }) => {
-    const runId = night.run?.id;
-    const entries = night.results.filter(r => r.platform === platform && (r.repeatEach ?? 1) === 1);
-    const cases = entries.flatMap(r => r.cases ?? []).filter(entry => entry.projectName === project);
-    if (entries.some(r => r.commit && r.commit !== night.run?.sha)) return { runId, status: 'unknown' };
-    const scope = byFile ?? (night.historicalFiles
-      ? Object.fromEntries(files.filter(file => night.historicalFiles.includes(file)).map(file => [file, casesByFile[file]]))
-      : undefined);
-    if (!scope) return { runId, status: 'unknown' };
-    const expected = applicable(scope);
-    const introducedLater = [...current].filter(id => !expected.has(id)).length;
-    const relevant = cases.filter(entry => expected.has(catalogCaseId(entry)));
-    const passed = new Set(relevant.filter(entry => entry.status === 'passed').map(catalogCaseId)).size;
-    const skipped = relevant.filter(entry => entry.status === 'skipped').length;
-    let status;
-    if (relevant.some(entry => FAILED.has(entry.status))) status = 'failed';
-    else if (incomplete || relevant.length !== new Set(relevant.map(catalogCaseId)).size) status = 'unknown';
-    else if (!expected.size) status = 'not_applicable';
-    else if (passed === expected.size) status = 'passed';
-    else if (!byFile) status = 'unknown';
-    else status = passed ? 'partial' : 'absent';
-    return { runId, status, expected: expected.size, passed, skipped, introducedLater };
-  });
-  const applicableNights = history.filter(item => item.status !== 'not_applicable');
+  return { project, files, ids, missing };
+}
+
+function nightOutcome({ night, byFile, incomplete }, journey, surface, platform, current) {
+  const runId = night.run?.id;
+  const unknown = { runId, status: 'unknown' };
+  const legacy = !byFile && !night.journeyCatalog && night.historicalFiles;
+  if (!byFile && !legacy) return unknown;
+  const journeys = night.journeyCatalog?.journeys;
+  const prior = journeys ? journeys.find(item => item.id === journey.id) : journey;
+  if (!prior || !prior.surfaces.includes(surface)) return { runId, status: 'not_introduced', introducedLater: current.ids.size };
+  if (!prior.golden.length) return unknown;
+  const scope = legacy
+    ? Object.fromEntries(current.files.filter(file => legacy.includes(file)).map(file => [file, current.byFile[file]]))
+    : byFile;
+  const { project, ids, missing } = selection(prior, surface, platform, scope);
+  if (missing && journeys) return unknown;
+  const introducedLater = [...current.ids].filter(id => !ids.has(id)).length;
+  const entries = night.results.filter(r => r.platform === platform && (r.repeatEach ?? 1) === 1);
+  if (entries.some(r => r.commit && r.commit !== night.run?.sha)) return unknown;
+  const relevant = entries.flatMap(r => r.cases ?? []).filter(entry => entry?.projectName === project && ids.has(catalogCaseId(entry)));
+  const passed = relevant.filter(entry => entry.status === 'passed').length;
+  const skipped = relevant.filter(entry => entry.status === 'skipped').length;
+  let status;
+  if (relevant.some(entry => FAILED.has(entry.status))) status = 'failed';
+  else if (incomplete || relevant.length !== new Set(relevant.map(catalogCaseId)).size) status = 'unknown';
+  else if (!ids.size) status = missing ? 'not_introduced' : 'not_applicable';
+  else if (passed === ids.size) status = 'passed';
+  else if (legacy) status = 'unknown';
+  else status = passed ? 'partial' : 'absent';
+  return { runId, status, expected: ids.size, passed, skipped, introducedLater };
+}
+
+function cellOf(journey, surface, platform, nights, casesByFile) {
+  if (!journey.golden?.length) return { surface, platform, state: 'gap', passed: 0 };
+  const current = casesByFile && selection(journey, surface, platform, casesByFile);
+  if (!current || current.missing) return { surface, platform, state: 'unknown', passed: 0 };
+  if (!current.ids.size) return { surface, platform, state: 'not_applicable', passed: 0 };
+  const history = nights.map(night => nightOutcome(night, journey, surface, platform, { ...current, byFile: casesByFile }));
+  const applicableNights = history.filter(item => !['not_applicable', 'not_introduced'].includes(item.status));
   const passed = history.filter(item => item.status === 'passed').length;
   const statuses = new Set(history.map(item => item.status));
   let state;

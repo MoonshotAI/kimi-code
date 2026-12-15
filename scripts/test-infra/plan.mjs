@@ -41,6 +41,15 @@ export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8')
   return plan;
 }
 
+export function scenarioInventoryProblems(cases, scenarios) {
+  const listed = new Set(scenarios.map(item => `scenarios/${item.file}`));
+  const discovered = new Set(cases.filter(item => item.kind === 'scenario').map(item => item.file));
+  return [
+    ...[...listed].filter(file => !discovered.has(file)).map(file => `功能地图已登记但目录未发现 ${file}`),
+    ...[...discovered].filter(file => !listed.has(file)).map(file => `目录已发现但功能地图未登记 ${file}`),
+  ];
+}
+
 export function expectedCases(catalog) {
   const expected = new Map();
   const pairs = new Map();

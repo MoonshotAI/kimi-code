@@ -9,7 +9,9 @@ export function journeyCatalog(catalog) {
     file, title, platforms: Object.fromEntries(Object.keys(platforms).map(platform => [platform, true])),
     projects: projects.map(({ project, runs }) => ({ project, runs })),
   }));
-  return cases.length ? { commit: catalog.commit, count: cases.length, cases } : undefined;
+  if (!cases.length) return undefined;
+  const journeys = catalog.journeys;
+  return { commit: catalog.commit, count: cases.length, cases, ...(journeys && { journeys, journeyCount: journeys.length }) };
 }
 
 export function recordedCases(night) {
@@ -20,6 +22,13 @@ export function recordedCases(night) {
     && typeof entry.title === 'string' && entry.platforms && typeof entry.platforms === 'object'
     && !Array.isArray(entry.platforms) && Array.isArray(entry.projects)
     && entry.projects.every(p => typeof p?.project === 'string' && typeof p.runs === 'boolean'))) return undefined;
+  if (saved.journeys !== undefined || saved.journeyCount !== undefined) {
+    const lists = a => Array.isArray(a) && a.every(s => typeof s === 'string');
+    if (!Array.isArray(saved.journeys) || saved.journeyCount !== saved.journeys.length
+        || !saved.journeys.every(j => typeof j?.id === 'string' && lists(j.surfaces) && lists(j.golden)
+          && (!j.projects || Object.values(j.projects).every(project => typeof project === 'string')))
+        || new Set(saved.journeys.map(j => j.id)).size !== saved.journeys.length) return undefined;
+  }
   return Object.groupBy(saved.cases, entry => entry.file);
 }
 
@@ -44,7 +53,7 @@ export function withHistoricalCatalog(night, load) {
     catalog = undefined;
   }
   if (!catalog) return { ...night, historicalFiles: filesAtCommit(night.run.sha) };
-  if (catalog.commit !== night.run.sha) return night;
+  if (catalog.commit !== night.run.sha || (catalog.runId && catalog.runId !== String(night.run.id))) return night;
   return { ...night, journeyCatalog: journeyCatalog(catalog) };
 }
 

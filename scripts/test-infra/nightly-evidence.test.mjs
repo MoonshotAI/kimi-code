@@ -25,9 +25,10 @@ const map = {
 };
 function night(sha, entries) {
   const cases = entries.map(([title, status]) => ({ projectName, file: entry(title).file, title, status, repeat: 0 }));
+  const failures = cases.filter(c => c.status === 'failed');
   return {
     run: { id: sha === 'current' ? 3 : 2, sha, createdAt: '2026-12-16T00:00:00Z' }, jobs: [],
-    results: [{ commit: sha, platform: process.platform, source, shard, repeatEach: 1, status: 'passed', errors: [], failures: [], cases }],
+    results: [{ commit: sha, platform: process.platform, source, shard, repeatEach: 1, status: failures.length ? 'failed' : 'passed', errors: [], failures, cases }],
   };
 }
 const today = night('current', [['early', 'passed'], ['later', 'passed']]);
@@ -160,4 +161,103 @@ await test('a driver failure does not become a product regression or erase the p
   const sources = [...workflow.matchAll(/E2E_PROGRESS_SOURCE: (.+)/g)].map(m => m[1]);
   assert.equal(sources.length, 7);
   for (const name of sources) assert.ok(workflow.includes(`name: ${name}\n`));
+});
+
+await test('an old golden file still matters after a journey moves to another file and project', () => {
+  const original = { ...entry('original'), projects: [{ project: 'web-insecure', runs: true }] };
+  const previous = night('old', [['original', 'failed']]);
+  previous.results[0].cases[0].projectName = 'web-insecure';
+  previous.journeyCatalog = journeyCatalog({
+    ...oldPlan, cases: [original],
+    journeys: [{ id: 'J1', surfaces: ['web'], projects: { web: 'web-insecure' }, golden: ['original.spec.ts'] }],
+  });
+  assert.equal(review(previous).cell.state, 'failing');
+  previous.results = [];
+  assert.equal(review(previous).cell.state, 'partial');
+  previous.journeyCatalog.journeys[0].golden = ['missing.spec.ts'];
+  assert.equal(review(previous).cell.state, 'unknown');
+});
+
+await test('an old night without this journey is distinct from a missing report for an existing journey', () => {
+  const previous = { ...old, journeyCatalog: journeyCatalog({ ...oldPlan, journeys: [] }) };
+  const { cell } = review(previous);
+  assert.equal(cell.history[1].status, 'not_introduced');
+  assert.equal(cell.applicableNights, 1);
+  assert.equal(cell.passed, 1);
+  const plan = { ...oldPlan, journeys: [{ id: 'J1', surfaces: ['web'], golden: ['early.spec.ts'] }] };
+  assert.equal(review({ ...old, results: [], journeyCatalog: journeyCatalog(plan) }).cell.state, 'partial');
+});
+
+await test('successful jobs cannot turn a verified first failure green, even after a passing rerun', () => {
+  const record = night('current', [['early', 'passed'], ['later', 'failed']]);
+  record.jobs = [{ name: 'Web (optional, 1/4)', conclusion: 'success' }];
+  const [result] = record.results;
+  result.status = 'failed';
+  result.failures = [{ ...result.cases[1], rerun: { passed: 5, failed: 0 } }];
+  const card = scorecard({ record, catalog, history: [] });
+  assert.equal(card.execution.complete, true);
+  assert.equal(card.nights[0].green, false);
+  assert.equal(card.metrics.find(m => m.name === 'nightly.green').value, 0);
+  result.status = 'passed';
+  result.failures = [];
+  const contradictory = scorecard({ record, catalog, history: [] });
+  assert.equal(contradictory.execution.complete, false);
+  assert.equal(contradictory.execution.groups.scenario.failed, 1);
+  assert.equal(contradictory.nights[0].green, false);
+});
+
+await test('the same commit does not authenticate another workflow run, attempt or shard', () => {
+  const record = structuredClone(today);
+  record.run.attempt = 2;
+  const plan = { ...catalog, runId: String(record.run.id) };
+  const stamp = { runId: plan.runId, attempt: 2, shardSource: source };
+  const read = (fields, directory = plan) => scorecard({
+    record: { ...record, results: [{ ...record.results[0], ...fields }] }, catalog: directory, history: [],
+  });
+  assert.equal(read(stamp).execution.complete, true);
+  assert.equal(read(stamp, { ...plan, runId: '400' }).execution.complete, false);
+  for (const change of [{ runId: '400' }, { attempt: 1 }, { shardSource: 'e2e-results-web-2' }, { attempt: undefined }]) {
+    const card = read({ ...stamp, ...change });
+    assert.equal(card.execution.complete, false);
+    assert.equal(card.execution.groups.scenario.ran, 0);
+    assert.equal(card.nights[0].green, false);
+    assert.ok(!card.metrics.some(m => m.name === 'e2e.cases.pass_rate'));
+  }
+});
+
+await test('a bad case or an unplanned report cannot crash or pollute the verified counts', () => {
+  const record = structuredClone(today);
+  record.results[0].cases.push(null);
+  record.results.push({ ...record.results[0], source: 'foreign', cases: [{ ...record.results[0].cases[0], title: 'ghost', status: 'failed' }] });
+  const card = scorecard({ record, catalog, history: [], featureMap: map });
+  assert.equal(card.execution.complete, false);
+  assert.equal(card.execution.groups.scenario.ran, 2);
+  assert.equal(card.execution.groups.scenario.failed, 0);
+  assert.ok(!card.metrics.some(m => m.name === 'e2e.cases.failed' && m.value > 0));
+  assert.ok(!card.metrics.some(m => m.name === 'e2e.cases.pass_rate'));
+});
+
+await test('another shard cannot donate a valid log, even from the same attempt', async () => {
+  const log = logOf(catalog.cases, ['passed', 'passed']);
+  const jobs = [{ name: 'Web (optional, 2/4)', conclusion: 'cancelled', id: 9 }];
+  const github = { jobLog: async () => log };
+  const [evidence] = await interruptedShards({ jobs, github, catalog, run });
+  assert.equal(evidence.source, undefined);
+  assert.equal(evidence.complete, false);
+});
+
+await test('streamed identities stay bound to their original attempt if only the header is replaced', () => {
+  const log = logOf(catalog.cases, ['passed']).replace('"attempt":1', '"attempt":2');
+  assert.throws(() => partialEvidence(log, catalog, { ...run, run_attempt: 2 }));
+});
+
+await test('dropping a whole non-golden scenario from discovery and results cannot shrink the denominator silently', () => {
+  const featureMap = { ...map, scenarios: ['early', 'later', 'renew-token'].map(name => ({ file: `${name}.spec.ts`, features: [] })) };
+  const card = scorecard({ record: today, catalog, featureMap, history: [] });
+  assert.equal(card.execution.complete, false);
+  assert.match(card.problems.join('\n'), /renew-token/);
+  assert.ok(!card.metrics.some(item => item.name === 'e2e.cases.pass_rate'));
+  const intact = { ...catalog, cases: [...catalog.cases, entry('renew-token')] };
+  const record = night('current', [['early', 'passed'], ['later', 'passed'], ['renew-token', 'passed']]);
+  assert.equal(scorecard({ record, catalog: intact, featureMap, history: [] }).execution.complete, true);
 });

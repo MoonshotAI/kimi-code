@@ -27,7 +27,7 @@ function isFinder(name) {
 }
 
 export function greenNight(record) {
-  if (record.execution?.complete === false) return false;
+  if (record.execution?.complete === false || Object.values(record.execution?.groups ?? {}).some(group => group.failed > 0)) return false;
   return record.jobs.every(job => isFinder(job.name) || job.conclusion === 'success' || job.conclusion === 'skipped');
 }
 
@@ -102,6 +102,7 @@ function platformCases(results) {
 function unstableCases(nights) {
   const seen = new Map();
   for (const night of nights) {
+    if (night.execution?.complete === false) continue;
     for (const [key, { failed }] of caseOutcomes(caseResults(night.results, 'e2e'))) {
       const states = seen.get(key) ?? new Set();
       states.add(failed);
@@ -229,7 +230,7 @@ function headline({ evidence, nights, green, streak, cases, unstable, problems, 
 }
 
 export function scorecard({ record: original, history, metricDocuments = [], problems: readProblems = [], featureMap, catalog }) {
-  const execution = catalog || featureMap ? checkExecution(original, catalog) : original.execution;
+  const execution = catalog || featureMap ? checkExecution(original, catalog, featureMap?.scenarios) : original.execution;
   const record = { ...original, execution };
   const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
   const problems = [...readProblems, ...(execution?.problems ?? []), ...(featureMap?.problems ?? []).map(problem => `功能地图：${problem}`)];
@@ -237,6 +238,14 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
   if (featureMap !== undefined && runCatalog === undefined) problems.push('用例目录缺失、无法读取或不属于这次运行的提交，旅程覆盖待核实');
   const repeatExecution = runCatalog?.repeat ? checkRepeats(record, runCatalog) : undefined;
   if (repeatExecution) problems.push(...repeatExecution.problems);
+  if ((catalog?.reports && execution?.complete === false) || repeatExecution?.problems.length) {
+    record.results = original.results.filter(result => {
+      if (!Array.isArray(result.cases)) return true;
+      const part = resultPart(result);
+      if (part === 'repeat') return !repeatExecution?.problems.length;
+      return part !== 'e2e' || execution?.complete !== false;
+    });
+  }
   const coverage = featureMap === undefined ? undefined : featureCoverage({
     map: featureMap,
     catalog: runCatalog?.reports && !execution?.complete ? undefined : runCatalog,
@@ -336,7 +345,7 @@ export function scorecardMarkdown(card) {
       '### 中断分片的日志旁证', '',
       '只计目录及本次尝试能核实的进度，不替代完整报告。未确认包括中断、意外跳过和未收到终态的用例。', '',
       ...card.interruptedShards.map(item => `- ${item.job} · ${item.source
-        ? `适用 ${item.applicable}，通过 ${item.passed}，失败 ${item.failed}，未确认 ${item.unconfirmed}`
+        ? `适用 ${item.applicable}，通过 ${item.passed}，失败 ${item.failed}，未确认 ${item.unconfirmed}（已启动未完成 ${item.unfinished}，意外跳过 ${item.skipped}，无启动证据 ${item.noStartEvidence}）`
         : '未取得可信进度'}`), '',
     ] : []),
     ...(card.repeatExecution ? [
