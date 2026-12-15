@@ -128,7 +128,7 @@ describe('LinkCard', () => {
     await nextTick();
     const [labelInput] = [...mount.container.querySelectorAll<HTMLInputElement>('input')];
     expect(mount.setEditing).toHaveBeenCalledWith(true);
-    expect([...mount.container.querySelectorAll('.ui-button')].map((el) => el.classList.contains('ui-button--md'))).toEqual([true, true]);
+    expect([...mount.container.querySelectorAll('.ui-button')].map((el) => el.classList.contains('ui-button--xs'))).toEqual([true, true]);
 
     labelInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true }));
     expect(mount.close).not.toHaveBeenCalled();

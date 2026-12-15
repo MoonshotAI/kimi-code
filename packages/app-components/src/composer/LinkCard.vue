@@ -111,8 +111,8 @@ onMounted(() => {
         <Button variant="secondary" size="xs" @click="startEditing">{{ t('composer.linkEditTitle') }}</Button>
       </template>
       <template v-else>
-        <Button variant="secondary" size="md" @click="mount.close()">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="md" :disabled="edited === null" @click="save">{{ t('composer.linkEditSave') }}</Button>
+        <Button variant="secondary" size="xs" @click="mount.close()">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" size="xs" :disabled="edited === null" @click="save">{{ t('composer.linkEditSave') }}</Button>
       </template>
     </div>
   </div>
