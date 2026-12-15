@@ -1,13 +1,14 @@
 import { cp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 export async function buildSessionFixture(name: string): Promise<{
   home: string;
   sessionDir: string;
   cleanup: () => Promise<void>;
 }> {
-  const src = new URL(`./sessions/${name}`, import.meta.url).pathname;
+  const src = fileURLToPath(new URL(`./sessions/${name}`, import.meta.url));
   const home = await mkdtemp();
   const sessionsDir = join(home, 'sessions', 'wd_test_000000000000');
   const sessionDir = join(sessionsDir, 'session_fixture');

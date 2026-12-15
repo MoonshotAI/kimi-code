@@ -86,7 +86,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   for (const [name, descriptor] of objectUrlDescriptors) {
     if (descriptor) Object.defineProperty(URL, name, descriptor);
     else Reflect.deleteProperty(URL, name);

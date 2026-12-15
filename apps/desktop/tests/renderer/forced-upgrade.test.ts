@@ -5,7 +5,7 @@ import type { UpdateStatus } from '@moonshot-ai/app-client/composables';
 const mocks = vi.hoisted(() => ({ track: vi.fn() }));
 vi.mock('../../src/renderer/lib/track', () => ({ track: mocks.track }));
 
-import { createForcedUpgradeController, desktopMinimumVersion, isForcedUpgradeRequired } from '../../src/renderer/lib/forcedUpgrade';
+import { createForcedUpgradeController, desktopMinimumVersion, isForcedUpgradeRequired, resolveForcedUpgradeChannel } from '../../src/renderer/lib/forcedUpgrade';
 
 function setup(overrides: { checkVersion?: string; minimum?: string } = {}) {
   const status = ref<UpdateStatus>({ state: 'idle' });
@@ -16,6 +16,7 @@ function setup(overrides: { checkVersion?: string; minimum?: string } = {}) {
   const controller = createForcedUpgradeController({
     currentVersion: '1.1.0',
     supported: true,
+    ready: ref(true),
     status,
     fetchPolicy: async () => ({ desktopMinVersion: overrides.minimum ?? '1.2.0' }),
     check,
@@ -43,6 +44,127 @@ describe('forced upgrade controller', () => {
     expect(isForcedUpgradeRequired('1.1.0', '1.2.0')).toBe(true);
     expect(isForcedUpgradeRequired('1.2.0', '1.2.0')).toBe(false);
     expect(isForcedUpgradeRequired('1.2.0-canary.1', '1.2.0')).toBe(true);
+  });
+
+  it('keeps Canary builds on Canary and honors configured channels on latest builds', () => {
+    expect(resolveForcedUpgradeChannel('1.2.0-canary.1', 'stable')).toBe('canary');
+    expect(resolveForcedUpgradeChannel('1.2.0-canary.1', 'latest')).toBe('canary');
+    expect(resolveForcedUpgradeChannel('1.2.0', 'stable')).toBe('stable');
+    expect(resolveForcedUpgradeChannel('1.2.0', 'canary')).toBe('canary');
+    expect(resolveForcedUpgradeChannel('1.2.0', undefined)).toBe('latest');
+  });
+
+  it('resolves stable minimums only from channels.stable without global fallback', () => {
+    const policy = {
+      desktopMinVersion: '2.0.0',
+      channels: { stable: { desktopMinVersion: '1.2.0' } },
+    };
+    expect(desktopMinimumVersion(policy, 'stable')).toBe('1.2.0');
+    expect(desktopMinimumVersion(policy, 'latest')).toBe('2.0.0');
+    expect(desktopMinimumVersion({ desktopMinVersion: '2.0.0' }, 'stable')).toBeNull();
+    expect(
+      desktopMinimumVersion({ channels: { stable: { desktopMinVersion: 'bad' } } }, 'stable'),
+    ).toBeNull();
+  });
+
+  it('uses the stable minimum and channel from resolved config', async () => {
+    const status = ref<UpdateStatus>({ state: 'idle' });
+    const channel = ref<'latest' | 'canary' | 'stable'>('stable');
+    const controller = createForcedUpgradeController({
+      currentVersion: '1.1.0',
+      supported: true,
+      ready: ref(true),
+      status,
+      channel,
+      fetchPolicy: async () => ({
+        desktopMinVersion: '2.0.0',
+        channels: { stable: { desktopMinVersion: '1.2.0' } },
+      }),
+      check: async () => ({ outcome: 'latest' }),
+      download: vi.fn(),
+      install: vi.fn(),
+    });
+    await controller.start();
+    expect(controller.phase.value).toBe('prompt');
+    expect(controller.minimumVersion.value).toBe('1.2.0');
+    expect(mocks.track).toHaveBeenCalledWith('forced_upgrade_prompt_shown', expect.objectContaining({
+      channel: 'stable',
+      minimum_version: '1.2.0',
+    }));
+    controller.dispose();
+  });
+
+  it('waits for resolved config before evaluating the channel-specific policy', async () => {
+    const status = ref<UpdateStatus>({ state: 'idle' });
+    const ready = ref(false);
+    const channel = ref<'latest' | 'canary' | 'stable'>('latest');
+    const fetchPolicy = vi.fn(async () => ({
+      desktopMinVersion: '2.0.0',
+      channels: { stable: { desktopMinVersion: '1.2.0' } },
+    }));
+    const controller = createForcedUpgradeController({
+      currentVersion: '1.1.0',
+      supported: true,
+      ready,
+      status,
+      channel,
+      fetchPolicy,
+      check: async () => ({ outcome: 'latest' }),
+      download: vi.fn(),
+      install: vi.fn(),
+    });
+
+    await controller.start();
+    expect(fetchPolicy).not.toHaveBeenCalled();
+    expect(controller.phase.value).toBe('idle');
+
+    channel.value = 'stable';
+    ready.value = true;
+    await nextTick();
+    await Promise.resolve();
+
+    expect(fetchPolicy).toHaveBeenCalledOnce();
+    expect(controller.phase.value).toBe('prompt');
+    expect(controller.minimumVersion.value).toBe('1.2.0');
+    controller.dispose();
+  });
+
+  it('reevaluates and clears stale policy state when the channel hot reloads', async () => {
+    const status = ref<UpdateStatus>({ state: 'idle' });
+    const ready = ref(true);
+    const channel = ref<'latest' | 'canary' | 'stable'>('latest');
+    const fetchPolicy = vi.fn(async () => ({
+      desktopMinVersion: '1.0.0',
+      channels: { stable: { desktopMinVersion: '1.2.0' } },
+    }));
+    const controller = createForcedUpgradeController({
+      currentVersion: '1.1.0',
+      supported: true,
+      ready,
+      status,
+      channel,
+      fetchPolicy,
+      check: async () => ({ outcome: 'latest' }),
+      download: vi.fn(),
+      install: vi.fn(),
+    });
+
+    await controller.start();
+    expect(controller.phase.value).toBe('idle');
+
+    channel.value = 'stable';
+    await nextTick();
+    await Promise.resolve();
+    expect(controller.phase.value).toBe('prompt');
+    expect(controller.minimumVersion.value).toBe('1.2.0');
+
+    channel.value = 'latest';
+    await nextTick();
+    await Promise.resolve();
+    expect(controller.phase.value).toBe('idle');
+    expect(controller.minimumVersion.value).toBe('1.0.0');
+    expect(fetchPolicy).toHaveBeenCalledTimes(3);
+    controller.dispose();
   });
 
   it('enables skip after ten seconds and does not persist it', async () => {

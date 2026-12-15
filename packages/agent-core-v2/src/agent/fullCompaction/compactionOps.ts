@@ -9,6 +9,7 @@ import {
   type ContextApplyCompactionPayload,
 } from '#/agent/contextMemory/contextEvents';
 import type { WireLineRange } from '#/wire/record';
+import type { KimiErrorPayload } from '#/_base/errors/serialize';
 
 import type { CompactionBeginData, CompactionResult, CompactionSource } from './types';
 
@@ -35,7 +36,10 @@ export interface FullCompactionBegin extends CompactionBeginData {
   readonly agentId: string;
 }
 
-const fullCompactionCancelSchema = z.object({ agentId: z.string() });
+const fullCompactionCancelSchema = z.object({
+  agentId: z.string(),
+  error: z.custom<KimiErrorPayload>().optional(),
+});
 
 export class FullCompactionCancel extends AgentEvent2<
   z.infer<typeof fullCompactionCancelSchema>
@@ -46,6 +50,7 @@ export class FullCompactionCancel extends AgentEvent2<
 }
 export interface FullCompactionCancel {
   readonly agentId: string;
+  readonly error?: KimiErrorPayload;
 }
 
 const fullCompactionCompleteSchema = z.object({ agentId: z.string() });
@@ -84,6 +89,18 @@ export class CompactionBlocked extends AgentEvent2<CompactionBlockedPayload> {
 }
 export interface CompactionBlocked extends CompactionBlockedPayload {}
 
+export interface CompactionScheduleChangedPayload {
+  readonly agentId: string;
+  readonly promptId?: string;
+  readonly instruction?: string;
+}
+
+export class CompactionScheduleChanged extends AgentEvent2<CompactionScheduleChangedPayload> {
+  static override readonly type = 'compaction.schedule_changed';
+  static override readonly observable = true;
+}
+export interface CompactionScheduleChanged extends CompactionScheduleChangedPayload {}
+
 export class CompactionCancelled extends AgentEvent2<AgentDomainTrait> {
   static override readonly type = 'compaction.cancelled';
   static override readonly observable = true;
@@ -109,6 +126,10 @@ export interface CompactionStartedEvent extends Omit<CompactionStartedPayload, '
 
 export interface CompactionBlockedEvent extends Omit<CompactionBlockedPayload, 'agentId'> {
   readonly type: 'compaction.blocked';
+}
+
+export interface CompactionScheduleChangedEvent extends Omit<CompactionScheduleChangedPayload, 'agentId'> {
+  readonly type: 'compaction.schedule_changed';
 }
 
 export interface CompactionCancelledEvent {

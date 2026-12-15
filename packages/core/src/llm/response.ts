@@ -2,6 +2,7 @@ import type {
   AssistantMessage,
   FinishInfo,
   FinishReason,
+  SettledAssistantMessage,
   StreamedMessagePart,
   ToolCall,
 } from '#/llm/message';
@@ -29,7 +30,6 @@ export type LlmErrorKind =
   | 'image_format'
   | 'empty_response'
   | 'provider'
-  | 'invalid_tool_arguments'
   | 'unknown';
 
 export type LlmRemoteErrorKind = Exclude<LlmErrorKind, 'syntax'>;
@@ -175,7 +175,7 @@ export type LlmDeltaEvent =
 export type LlmRetry =
   | {
       readonly type: 'llm.retry';
-      readonly reason: 'backoff' | 'invalid_tool_arguments';
+      readonly reason: 'backoff';
       readonly error: LlmErrorMessage;
       readonly message?: AssistantMessage | null;
       readonly usage?: TokenUsage;
@@ -217,7 +217,11 @@ export interface LlmOutput {
 export type LlmErrorDiagnostics = Readonly<Record<string, unknown>>;
 
 export type LlmOutcome =
-  | ({ readonly type: 'done' } & LlmOutput)
+  | ({
+      readonly type: 'done';
+      readonly message: SettledAssistantMessage;
+      readonly usage: TokenUsage;
+    } & Omit<LlmOutput, 'message' | 'usage'>)
   | ({
       readonly type: 'failed';
       readonly error: LlmErrorMessage;

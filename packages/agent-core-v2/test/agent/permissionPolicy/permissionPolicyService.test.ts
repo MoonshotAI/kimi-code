@@ -23,6 +23,7 @@ import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/tool
 import { IHostEnvironment, type IHostEnvironment as HostEnvironmentService } from '#/os/interface/hostEnvironment';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentPermissionPolicyService, type PermissionPolicyEvaluation } from '#/agent/permissionPolicy/permissionPolicy';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { AgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicyService';
 import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
@@ -143,6 +144,7 @@ describe('AgentPermissionPolicyService chain', () => {
         reg.define(IAgentPermissionGate, AgentPermissionGate);
         reg.definePartialInstance(IGitService, { findWorkTree: async () => null });
         reg.define(IBashParserService, BashParserService);
+        reg.definePartialInstance(IManagedPolicyService, {});
         reg.define(IAgentPermissionPolicyService, AgentPermissionPolicyService);
       },
       strict: true,
@@ -839,6 +841,7 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
           findWorkTree: (cwd: string) => findGitWorkTree(hostFs, cwd),
         });
         reg.define(IBashParserService, BashParserService);
+        reg.definePartialInstance(IManagedPolicyService, {});
         reg.define(IAgentPermissionPolicyService, AgentPermissionPolicyService);
       },
       strict: true,
@@ -1345,6 +1348,7 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
           findWorkTree: () => Promise.resolve(null),
         });
         reg.define(IBashParserService, BashParserService);
+        reg.definePartialInstance(IManagedPolicyService, {});
         reg.define(IAgentPermissionPolicyService, AgentPermissionPolicyService);
       },
       strict: true,

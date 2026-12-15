@@ -2,10 +2,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  CoreLoopEvent,
   IAgentCronService,
   IAgentGoalService,
   IAgentLifecycleService,
@@ -24,11 +26,12 @@ import {
   IEventDispatcher,
   IEventService,
   IFileSystemStorageService,
+  IFlagService,
   ILogService,
   IMcpOAuthService,
-  IModelService,
   IOAuthToolkit,
-  IProviderService,
+  IProjectAliases,
+  IProjectService,
   IRegionService,
   ISessionContext,
   ISessionIndex,
@@ -51,6 +54,7 @@ import {
 import {
   KimiError,
   SDKRpcClientV2,
+  type CreatedWorktree,
   type WorkspaceTrustInfo,
   type WorkspaceTrustMcpServerInfo,
 } from '@moonshot-ai/kimi-code-sdk';
@@ -59,6 +63,7 @@ import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app'
 
 import { runV2Print } from '../../src/cli/v2/run-v2-print';
 import { resetKimiRegionCache } from '../../src/utils/region';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 const mocks = vi.hoisted(() => ({
   bootstrap: vi.fn(),
@@ -82,9 +87,9 @@ vi.mock('@moonshot-ai/agent-core-v2', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
-  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-oauth')>(
-    '@moonshot-ai/kimi-code-oauth',
+vi.mock('@moonshot-ai/kimi-code-account', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-account')>(
+    '@moonshot-ai/kimi-code-account',
   );
   return {
     ...actual,
@@ -93,8 +98,8 @@ vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk')>();
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk/lite')>();
   return {
     ...actual,
     resolveKimiHome: mocks.resolveKimiHome,
@@ -195,9 +200,23 @@ function makeFakeHarness(toolUpdates = false) {
     [
       IEventBus,
       {
-        subscribe: vi.fn((handler: (event: Event2<any>) => void) => {
-          eventListeners.add(handler);
-          return { dispose: () => eventListeners.delete(handler) };
+        subscribe: vi.fn((
+          typeOrHandler: string | { readonly type: string } | ((event: Event2<any>) => void),
+          maybeHandler?: (event: Event2<any>) => void,
+        ) => {
+          const type = typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
+            ? undefined
+            : typeof typeOrHandler === 'string'
+              ? typeOrHandler
+              : typeOrHandler.type;
+          const handler = (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
+            ? typeOrHandler
+            : maybeHandler) as (event: Event2<any>) => void;
+          const wrapped = (event: Event2<any>): void => {
+            if (type === undefined || event.type === type) handler(event);
+          };
+          eventListeners.add(wrapped);
+          return { dispose: () => eventListeners.delete(wrapped) };
         }),
       },
     ],
@@ -210,6 +229,7 @@ function makeFakeHarness(toolUpdates = false) {
       {
         setModel: vi.fn(async () => ({ model: 'k2' })),
         getModel: () => 'k2',
+        rawHistory: () => [],
         data: () => ({ profileName: profileState.profileName }),
         submit: vi.fn(() => {
           for (const listener of [...eventListeners]) {
@@ -226,15 +246,26 @@ function makeFakeHarness(toolUpdates = false) {
               listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
               listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as unknown as Event2<any>);
             }
-            listener({ type: 'assistant.delta', turnId: 1, delta: 'hello world' } as unknown as Event2<any>);
+            listener(new CoreLoopEvent({
+              agentId: 'main',
+              event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
+            }));
+            listener(new CoreLoopEvent({
+              agentId: 'main',
+              event: {
+                type: 'llm.delta.part',
+                turnId: 1,
+                step: 1,
+                block: 0,
+                part: { type: 'text', text: 'hello world' },
+              },
+            }));
           }
           return { id: 'p1' };
         }),
-        promptHandle: vi.fn(() => ({
-          launched: Promise.resolve({
-            id: 1,
-            result: Promise.resolve({ type: 'completed' }),
-          }),
+        waitPrompt: vi.fn(async () => ({
+          id: 1,
+          result: Promise.resolve({ type: 'completed' }),
         })),
         snapshot: vi.fn(() => ({
           state: 'idle',
@@ -249,7 +280,8 @@ function makeFakeHarness(toolUpdates = false) {
         })),
         cancel: vi.fn(() => false),
         settled: vi.fn(async () => {}),
-        tryAcquireQuiescence: vi.fn(() => ({ dispose: vi.fn() })),
+        loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })) },
+        tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
       },
     ],
     [
@@ -313,7 +345,7 @@ function makeFakeHarness(toolUpdates = false) {
         list: vi.fn(async () => ({ items: [] })),
         get: vi.fn(async (id: string) => ({
           id,
-          workspaceId: 'wd_v2',
+          projectId: 'wd_v2',
           cwd: process.cwd(),
           createdAt: 1,
           updatedAt: 1,
@@ -343,8 +375,7 @@ function makeFakeHarness(toolUpdates = false) {
       },
     ],
     [IOAuthToolkit, { getCachedAccessToken: vi.fn(async () => undefined) }],
-    [IModelService, { ready: Promise.resolve() }],
-    [IProviderService, { ready: Promise.resolve() }],
+    [IProviderCatalogService, { ready: Promise.resolve() }],
     [IEventService, { subscribe: vi.fn(() => ({ dispose: vi.fn() })) }],
     [ILogService, { warn: vi.fn() }],
     [IMcpOAuthService, { shutdown: vi.fn(async () => {}) }],
@@ -358,6 +389,9 @@ function makeFakeHarness(toolUpdates = false) {
       },
     ],
     [IFileSystemStorageService, {}],
+    [IFlagService, { enabled: vi.fn(() => false) }],
+    [IProjectService, { peekImplicit: vi.fn(async () => ({ id: 'wd_v2', root: process.cwd() })) }],
+    [IProjectAliases, { resolveAliasIds: vi.fn(async (id: string) => [id]) }],
     [IEnvironmentService, { addProvider: vi.fn(async () => ({ dispose: vi.fn() })) }],
     [
       ITelemetryService,
@@ -413,7 +447,6 @@ describe('runV2Print', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    vi.unstubAllEnvs();
     resetKimiRegionCache();
   });
 
@@ -600,7 +633,7 @@ describe('runV2Print', () => {
     });
 
     const input = mocks.bootstrap.mock.calls[0]?.[0] as BootstrapInput;
-    expect(input.args?.agentFiles).toEqual([agentFile]);
+    expect(input.args?.agentFiles).toEqual([slashPathOf(agentFile)]);
 
     const sessions = appServices.get(ISessionManager) as { create: ReturnType<typeof vi.fn> };
     expect(sessions.create).toHaveBeenCalledWith({
@@ -927,9 +960,43 @@ describe('runV2Print', () => {
 
     await runV2Print(opts({ continue: true }) as never, '1.2.3-test', { stdout, stderr });
 
-    expect(workdirSessions.listForWorkdir).toHaveBeenCalledWith(process.cwd(), { limit: 1 });
+    expect(workdirSessions.listForWorkdir).toHaveBeenCalledWith(process.cwd(), { limit: 20, before: undefined });
     expect(index.listRecent).not.toHaveBeenCalled();
     expect(sessions.resume.mock.calls.map(([id]) => id)).toEqual(['ses_here']);
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('skips newer sessions hidden from the CLI host when continuing in print mode', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, appServices } = makeFakeHarness();
+    Object.assign(appServices.get(IBootstrapService) as object, { clientKind: 'cli' });
+    const workdirSessions = appServices.get(IProjectSessions) as { listForWorkdir: ReturnType<typeof vi.fn> };
+    workdirSessions.listForWorkdir
+      .mockResolvedValueOnce({
+        items: [
+          { id: 'ses_vscode', cwd: process.cwd(), clientKind: 'vscode', visibility: ['vscode'] },
+          { id: 'ses_acp', cwd: process.cwd(), clientKind: 'acp', visibility: ['acp'] },
+        ],
+        nextCursor: 'cursor-1',
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: 'ses_cli', cwd: process.cwd(), clientKind: 'cli', visibility: ['cli'] }],
+        nextCursor: undefined,
+      });
+    const sessions = appServices.get(ISessionManager) as {
+      create: ReturnType<typeof vi.fn>;
+      resume: ReturnType<typeof vi.fn>;
+    };
+
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts({ continue: true }) as never, '1.2.3-test', { stdout, stderr });
+
+    expect(workdirSessions.listForWorkdir).toHaveBeenNthCalledWith(1, process.cwd(), { limit: 20, before: undefined });
+    expect(workdirSessions.listForWorkdir).toHaveBeenNthCalledWith(2, process.cwd(), { limit: 20, before: 'cursor-1' });
+    expect(sessions.resume.mock.calls.map(([id]) => id)).toEqual(['ses_cli']);
     expect(sessions.create).not.toHaveBeenCalled();
   });
 
@@ -948,7 +1015,7 @@ describe('runV2Print', () => {
     expect(sessions.create).toHaveBeenCalledWith(expect.objectContaining({ workDir: process.cwd() }));
   });
 
-  it('refuses to resume a session pinned in another directory and names that directory', async () => {
+  it('refuses to resume a session from another project and names that directory', async () => {
     const stdout = writer();
     const stderr = writer();
     const otherDir = await mkdtemp(join(tmpdir(), 'kimi-print-app-fix-'));
@@ -956,7 +1023,7 @@ describe('runV2Print', () => {
     const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
     index.get.mockResolvedValue({
       id: 'ses_other',
-      workspaceId: 'wd_v2',
+      projectId: 'wd_other',
       cwd: otherDir,
       environmentCwd: otherDir,
       createdAt: 1,
@@ -979,7 +1046,7 @@ describe('runV2Print', () => {
     expect(sessions.resume).not.toHaveBeenCalled();
   });
 
-  it('refuses to resume a session whose directory no longer exists and gives no cd hint', async () => {
+  it('refuses to resume a session from another project whose directory no longer exists and gives no cd hint', async () => {
     const stdout = writer();
     const stderr = writer();
     const removed = await mkdtemp(join(tmpdir(), 'kimi-print-removed-'));
@@ -988,7 +1055,7 @@ describe('runV2Print', () => {
     const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
     index.get.mockResolvedValue({
       id: 'ses_gone',
-      workspaceId: 'wd_v2',
+      projectId: 'wd_other',
       cwd: missing,
       environmentCwd: missing,
       createdAt: 1,
@@ -1020,7 +1087,7 @@ describe('runV2Print', () => {
     const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
     index.get.mockResolvedValue({
       id: 'ses_win',
-      workspaceId: 'wd_v2',
+      projectId: 'wd_v2',
       cwd: String.raw`C:\Work\App`,
       environmentCwd: String.raw`C:\Work\App`,
       createdAt: 1,
@@ -1172,15 +1239,13 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof vi.fn>;
+      waitPrompt: ReturnType<typeof vi.fn>;
     };
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: Promise.resolve({
-          type: 'failed',
-          error: { code: 'provider.overloaded', message: 'llm request failed' },
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: Promise.resolve({
+        type: 'failed',
+        error: { code: 'provider.overloaded', message: 'llm request failed' },
       }),
     });
 
@@ -1206,15 +1271,13 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof vi.fn>;
+      waitPrompt: ReturnType<typeof vi.fn>;
     };
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: Promise.resolve({
-          type: 'failed',
-          error: { code: 'provider.overloaded', message: 'llm request failed' },
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: Promise.resolve({
+        type: 'failed',
+        error: { code: 'provider.overloaded', message: 'llm request failed' },
       }),
     });
     const dispatcher = agentServices.get(IEventDispatcher) as {
@@ -1240,11 +1303,11 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const order: string[] = [];
-    const loop = agentServices.get(IAgentLoopService) as {
+    const loop = agentServices.get(IAgentLoopService) as unknown as {
       snapshot: ReturnType<typeof vi.fn>;
       cancel: ReturnType<typeof vi.fn>;
       settled: ReturnType<typeof vi.fn>;
-      tryAcquireQuiescence: ReturnType<typeof vi.fn>;
+      tryAcquireHold: ReturnType<typeof vi.fn>;
     };
     loop.snapshot.mockReturnValue({
       state: 'running',
@@ -1265,7 +1328,7 @@ describe('runV2Print', () => {
       if (!order.includes('settled')) order.push('settled');
     });
     const guardDispose = vi.fn();
-    loop.tryAcquireQuiescence = vi.fn(() => ({ dispose: guardDispose }));
+    loop.tryAcquireHold = vi.fn(() => ({ dispose: guardDispose }));
     const taskService = agentServices.get(IAgentTaskService) as {
       list: ReturnType<typeof vi.fn>;
       stop: ReturnType<typeof vi.fn>;
@@ -1282,17 +1345,15 @@ describe('runV2Print', () => {
     });
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof vi.fn>;
+      waitPrompt: ReturnType<typeof vi.fn>;
       snapshot: ReturnType<typeof vi.fn>;
       cancel: ReturnType<typeof vi.fn>;
     };
     let settleTurn!: (result: unknown) => void;
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: new Promise((resolve) => {
-          settleTurn = resolve;
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: new Promise((resolve) => {
+        settleTurn = resolve;
       }),
     });
     let promptPhase: 'launching' | 'active' | 'empty' = 'launching';
@@ -1338,7 +1399,7 @@ describe('runV2Print', () => {
 
     const handlers = new Map<string, () => Promise<void>>();
     const fakeProcess = {
-      once: (signal: string, handler: () => Promise<void>) => {
+      on: (signal: string, handler: () => Promise<void>) => {
         handlers.set(signal, handler);
       },
       off: () => {},
@@ -1376,11 +1437,46 @@ describe('runV2Print', () => {
 
     expect(order).toEqual(['stop', 'cancel', 'settled', 'flush', `exit:${exitCode}`]);
     expect(app.dispose).toHaveBeenCalledOnce();
-    expect(loop.tryAcquireQuiescence).toHaveBeenCalled();
+    expect(loop.tryAcquireHold).toHaveBeenCalledWith('quiescence');
     const lastGuardRelease = guardDispose.mock.invocationCallOrder.at(-1);
     const appDisposeOrder = app.dispose.mock.invocationCallOrder[0];
     expect(lastGuardRelease).toBeGreaterThan(appDisposeOrder!);
     expect(await outcome).toBeInstanceOf(Error);
+  });
+
+  it('keeps its signal handlers until cleanup has closed the engine', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app } = makeFakeHarness();
+    const order: string[] = [];
+    app.dispose.mockImplementation(() => {
+      order.push('dispose');
+    });
+    const fakeProcess = {
+      on: (signal: string) => {
+        order.push(`on:${signal}`);
+      },
+      off: (signal: string) => {
+        order.push(`off:${signal}`);
+      },
+      exit: vi.fn(),
+    };
+
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr, process: fakeProcess as never });
+
+    expect(order).toEqual([
+      'on:SIGINT',
+      'on:SIGTERM',
+      'on:SIGHUP',
+      'dispose',
+      'off:SIGINT',
+      'off:SIGTERM',
+      'off:SIGHUP',
+    ]);
+    expect(fakeProcess.exit).not.toHaveBeenCalled();
   });
 
   it('warns on stderr when workspace trust skips project-level MCP servers', async () => {
@@ -1439,7 +1535,7 @@ describe('runV2Print', () => {
   describe('the trust warning of a resumed session', () => {
     const summary = (overrides: Record<string, unknown>) => ({
       id: 'ses_managed',
-      workspaceId: 'wm_managed',
+      projectId: 'wm_managed',
       cwd: process.cwd(),
       createdAt: 1,
       updatedAt: 1,
@@ -1515,5 +1611,240 @@ describe('runV2Print', () => {
     await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
 
     expect(stdout.text()).toContain('hello world');
+  });
+
+  describe('worktree and same-project resume', () => {
+    function sampleCreated(overrides: Partial<CreatedWorktree> = {}): CreatedWorktree {
+      return {
+        worktree: {
+          path: '/tmp/home/worktrees/wd_repo/fix-login',
+          name: 'fix-login',
+          head: '1234567890abcdef',
+          branch: undefined,
+          missing: false,
+          managed: true,
+        },
+        repoRoot: '/tmp/repo',
+        sourceRoot: '/tmp/repo',
+        cwd: '/tmp/home/worktrees/wd_repo/fix-login',
+        cwdFallback: false,
+        copiedFiles: ['.env'],
+        sourceDirty: true,
+        ...overrides,
+      };
+    }
+
+    it('creates a worktree, runs session in worktree cwd, and reports it', async () => {
+      const stdout = writer();
+      const stderr = writer();
+      const { app, appServices } = makeFakeHarness();
+      const created = sampleCreated();
+      const createWt = vi.spyOn(SDKRpcClientV2.prototype, 'createWorktree').mockResolvedValueOnce(created);
+      const listWt = vi.spyOn(SDKRpcClientV2.prototype, 'listWorktrees').mockResolvedValueOnce({
+        repoRoot: created.repoRoot,
+        currentCheckoutRoot: created.repoRoot,
+        bare: false,
+        worktrees: [created.worktree],
+      });
+      mocks.bootstrap.mockReturnValue({ app });
+      mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+      try {
+        await runV2Print(opts({ worktree: 'fix-login', worktreeBase: 'v1' }) as never, '1.2.3-test', { stdout, stderr });
+
+        expect(createWt).toHaveBeenCalledWith({ cwd: process.cwd(), name: 'fix-login', base: 'v1' });
+        const sessions = appServices.get(ISessionManager) as { create: ReturnType<typeof vi.fn> };
+        expect(sessions.create).toHaveBeenCalledWith(expect.objectContaining({ workDir: created.cwd }));
+        expect(stderr.text()).toContain('Copied 1 file from .worktreeinclude: .env');
+        expect(stderr.text()).toContain('Uncommitted changes in /tmp/repo stay there.');
+        expect(stderr.text()).not.toContain('git stash');
+        expect(stderr.text()).toContain('Worktree: /tmp/home/worktrees/wd_repo/fix-login (detached at 1234567)');
+      } finally {
+        createWt.mockRestore();
+        listWt.mockRestore();
+      }
+    });
+
+    it('creates a worktree in an untrusted project and warns about skipped project-level MCP servers', async () => {
+      const stdout = writer();
+      const stderr = writer();
+      const { app, appServices } = makeFakeHarness();
+      const created = sampleCreated({ copiedFiles: [], sourceDirty: false });
+      const createWt = vi.spyOn(SDKRpcClientV2.prototype, 'createWorktree').mockResolvedValueOnce(created);
+      const listWt = vi.spyOn(SDKRpcClientV2.prototype, 'listWorktrees').mockResolvedValueOnce({
+        repoRoot: created.repoRoot,
+        currentCheckoutRoot: created.repoRoot,
+        bare: false,
+        worktrees: [created.worktree],
+      });
+      trustInfo.mockResolvedValueOnce(
+        gated({
+          name: 'proj-mcp',
+          transport: 'stdio',
+          command: 'node',
+          args: ['server.js'],
+          origin: '/tmp/repo/.mcp.json',
+        }),
+      );
+      mocks.bootstrap.mockReturnValue({ app });
+      mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+      const previousExitCode = process.exitCode;
+
+      try {
+        await runV2Print(opts({ worktree: 'fix-login' }) as never, '1.2.3-test', { stdout, stderr });
+
+        expect(process.exitCode).toBe(previousExitCode);
+        expect(createWt).toHaveBeenCalledOnce();
+        expect(trustInfo).toHaveBeenCalledWith(created.cwd, {
+          sessionId: undefined,
+          environmentId: 'local',
+          environmentCwd: undefined,
+        });
+        const sessions = appServices.get(ISessionManager) as { create: ReturnType<typeof vi.fn> };
+        expect(sessions.create).toHaveBeenCalledWith(expect.objectContaining({ workDir: created.cwd }));
+        expect(stderr.text()).toContain(
+          'Warning: this project is not trusted; skipped 1 project-level MCP server: proj-mcp (stdio: node server.js).',
+        );
+        expect(stderr.text()).toContain('Worktree: /tmp/home/worktrees/wd_repo/fix-login (detached at 1234567)');
+        expect(stdout.text()).toContain('hello world');
+      } finally {
+        process.exitCode = previousExitCode;
+        createWt.mockRestore();
+        listWt.mockRestore();
+      }
+    });
+
+    it('auto-switches for -S in another directory of the same project, warns if missing, and rejects other projects', async () => {
+      const existingOtherDir = await mkdtemp(join(tmpdir(), 'kimi-print-same-project-'));
+      try {
+        const { app, appServices } = makeFakeHarness();
+        (appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> }).get.mockResolvedValue({
+          id: 'ses_same',
+          projectId: 'wd_v2',
+          cwd: existingOtherDir,
+        });
+        mocks.bootstrap.mockReturnValue({ app });
+        mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+        const stderrSame = writer();
+        await runV2Print(opts({ session: 'ses_same' }) as never, '1.2.3-test', { stdout: writer(), stderr: stderrSame });
+        expect(stderrSame.text()).toContain(`Switched to ${existingOtherDir} to resume this session.`);
+
+        const missingDir = join(existingOtherDir, 'deleted');
+        (appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> }).get.mockResolvedValue({
+          id: 'ses_gone',
+          projectId: 'wd_v2',
+          cwd: missingDir,
+        });
+        const stderrGone = writer();
+        await runV2Print(opts({ session: 'ses_gone' }) as never, '1.2.3-test', { stdout: writer(), stderr: stderrGone });
+        expect(stderrGone.text()).toContain(`working directory "${missingDir}" no longer exists; continuing anyway.`);
+
+        (appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> }).get.mockResolvedValue({
+          id: 'ses_other_project',
+          projectId: 'wd_different_project',
+          cwd: existingOtherDir,
+        });
+        await expect(
+          runV2Print(opts({ session: 'ses_other_project' }) as never, '1.2.3-test', { stdout: writer(), stderr: writer() }),
+        ).rejects.toThrow('Session "ses_other_project" was created under a different directory.');
+      } finally {
+        await rm(existingOtherDir, { recursive: true, force: true });
+      }
+    });
+
+    it('resolves relative --agent-file and --add-dir from the launch directory when creating a -w worktree', async () => {
+      const launchDir = await mkdtemp(join(tmpdir(), 'kimi-print-agent-launch-'));
+      const worktreeDir = await mkdtemp(join(tmpdir(), 'kimi-print-agent-wt-'));
+      await writeFile(
+        join(launchDir, 'local-reviewer.md'),
+        '---\nname: local-reviewer\ndescription: Reviews code.\n---\n\nYou review code.\n',
+      );
+      const cwd = vi.spyOn(process, 'cwd').mockReturnValue(launchDir);
+      const { app, appServices } = makeFakeHarness();
+      const created = sampleCreated({
+        repoRoot: launchDir,
+        sourceRoot: launchDir,
+        cwd: worktreeDir,
+        worktree: {
+          path: worktreeDir,
+          name: 'fix-login',
+          head: '1234567890abcdef',
+          branch: undefined,
+          missing: false,
+          managed: true,
+        },
+        copiedFiles: [],
+        sourceDirty: false,
+      });
+      const createWt = vi.spyOn(SDKRpcClientV2.prototype, 'createWorktree').mockResolvedValueOnce(created);
+      const listWt = vi.spyOn(SDKRpcClientV2.prototype, 'listWorktrees').mockResolvedValueOnce({
+        repoRoot: launchDir,
+        currentCheckoutRoot: launchDir,
+        bare: false,
+        worktrees: [created.worktree],
+      });
+      mocks.bootstrap.mockReturnValue({ app });
+      mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+      try {
+        await runV2Print(
+          opts({
+            worktree: 'fix-login',
+            agentFiles: ['./local-reviewer.md'],
+            addDirs: ['../shared', '~/team-dir'],
+          }) as never,
+          '1.2.3-test',
+          { stdout: writer(), stderr: writer() },
+        );
+
+        const sessions = appServices.get(ISessionManager) as { create: ReturnType<typeof vi.fn> };
+        expect(sessions.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            workDir: worktreeDir,
+            environmentId: 'local',
+            additionalDirs: [normalize(join(launchDir, '..', 'shared')), '~/team-dir'],
+            mainAgentBinding: { profile: 'local-reviewer', model: 'k2' },
+          }),
+        );
+      } finally {
+        createWt.mockRestore();
+        listWt.mockRestore();
+        cwd.mockRestore();
+        await rm(launchDir, { recursive: true, force: true });
+        await rm(worktreeDir, { recursive: true, force: true });
+      }
+    });
+
+    it('exits with code 1 and skips session creation when createWorktree fails', async () => {
+      const stdout = writer();
+      const stderr = writer();
+      const { app, appServices } = makeFakeHarness();
+      const createWt = vi
+        .spyOn(SDKRpcClientV2.prototype, 'createWorktree')
+        .mockRejectedValueOnce(new Error('A worktree already exists at /tmp/home/worktrees/wd_repo/fix-login.'));
+      const listWt = vi.spyOn(SDKRpcClientV2.prototype, 'listWorktrees');
+      mocks.bootstrap.mockReturnValue({ app });
+      const previousExitCode = process.exitCode;
+
+      try {
+        await runV2Print(opts({ worktree: 'fix-login' }) as never, '1.2.3-test', { stdout, stderr });
+
+        expect(process.exitCode).toBe(1);
+        expect(stderr.text()).toContain(
+          'error: A worktree already exists at /tmp/home/worktrees/wd_repo/fix-login.',
+        );
+        expect(stderr.text()).not.toContain('Worktree:');
+        expect(stdout.text()).toBe('');
+        const sessions = appServices.get(ISessionManager) as { create: ReturnType<typeof vi.fn> };
+        expect(sessions.create).not.toHaveBeenCalled();
+        expect(listWt).not.toHaveBeenCalled();
+        expect(trustInfo).not.toHaveBeenCalled();
+      } finally {
+        process.exitCode = previousExitCode;
+        createWt.mockRestore();
+        listWt.mockRestore();
+      }
+    });
   });
 });

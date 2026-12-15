@@ -1,7 +1,6 @@
 import { ScopeActivation } from '#/_base/di/instantiation';
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { IAgentSwarmService } from './agent/swarm';
 import { AgentSwarmService } from './agent/swarmService';
@@ -21,8 +20,6 @@ export class SwarmFeature extends Feature {
     this.contributeService(LifecycleScope.Session, ISessionSwarmService, SessionSwarmService, {
       activation: ScopeActivation.OnScopeCreated,
     });
-    this.contributeTool(IAgentSwarmTool, AgentSwarmTool, { name: 'AgentSwarm', domain: 'swarm', userConfigurable: true });
+    this.contributeTool(IAgentSwarmTool, AgentSwarmTool, { name: 'AgentSwarm', domain: 'swarm' });
   }
 }
-
-registerFeature(SwarmFeature);

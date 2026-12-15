@@ -96,6 +96,7 @@ const mocks = vi.hoisted(() => ({
   nativeThemeOn: vi.fn(),
   attachWindowDiagnostics: vi.fn(),
   attachWhiteScreenWatchdog: vi.fn(),
+  appOn: vi.fn(),
   markCleanExit: vi.fn(),
   windows: [] as unknown[],
   focusedWebContents: null as unknown,
@@ -150,6 +151,7 @@ vi.mock('electron', () => {
     loadURL = vi.fn(async (_url: string) => undefined);
     navigationHistory = { clear: vi.fn() };
     reload = vi.fn();
+    forcefullyCrashRenderer = vi.fn();
     executeJavaScript(): Promise<unknown> {
       return Promise.resolve(1);
     }
@@ -231,7 +233,7 @@ vi.mock('electron', () => {
       getPath: () => '/tmp/kimi-window-test',
       getAppPath: () => '/tmp/kimi-window-test/app',
       getVersion: () => '1.0.1',
-      on: vi.fn(),
+      on: mocks.appOn,
     },
     BaseWindow: FakeBaseWindow,
     BrowserWindow: { fromWebContents: vi.fn(() => null) },
@@ -277,7 +279,7 @@ vi.mock('../../../src/main/app/ui-state', () => ({
 }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: mocks.trackDesktopEvent, trySendDesktopEvent: vi.fn() }));
 vi.mock('../../../src/main/browser/browser-view', () => ({ attachBrowserWindow: mocks.attachBrowserWindow, isBrowserOccluded: () => mocks.browserOccluded }));
-vi.mock('../../../src/main/shell/menu', () => ({ setTerminalMenuFocus: vi.fn(), getTerminalMenuFocus: vi.fn(() => false) }));
+vi.mock('../../../src/main/shell/terminal-menu-focus', () => ({ setTerminalMenuFocus: vi.fn(), getTerminalMenuFocus: vi.fn(() => false) }));
 vi.mock('../../../src/main/browser/browser-overlay', () => ({
   attachBrowserOverlayWindow: mocks.attachBrowserOverlayWindow,
 }));
@@ -615,7 +617,7 @@ describe('window lifecycle telemetry', () => {
   it.each(['did-fail-load', 'did-fail-provisional-load', 'did-finish-load'])(
     'keeps startup actions queued until the renderer subscribes, even after %s',
     async (event) => {
-      const { showMainWindow, sendLaunchAction, selectSessionInRenderer, markRendererUiMounted } = await import('../../../src/main/window/main-window');
+      const { showMainWindow, sendLaunchAction, sendMenuActionWhenReady, selectSessionInRenderer, markRendererUiMounted } = await import('../../../src/main/window/main-window');
       showMainWindow();
       const contents = (lastWindow() as unknown as { webContents: StartupContents }).webContents;
       const startupUrl = 'data:text/html,startup';
@@ -626,6 +628,7 @@ describe('window lifecycle telemetry', () => {
       sendLaunchAction({ action: 'new-chat' });
       sendLaunchAction({ action: 'open-session', sessionId: 'linked-session' });
       selectSessionInRenderer('tray-session');
+      sendMenuActionWhenReady('open-update-dialog');
 
       contents.emit('did-start-navigation', { url: appUrl, isMainFrame: true, isSameDocument: false });
       contents.getURL = () => appUrl;
@@ -635,6 +638,7 @@ describe('window lifecycle telemetry', () => {
 
       expect(contents.send).not.toHaveBeenCalledWith(IPC.launchAction, expect.anything());
       expect(contents.send).not.toHaveBeenCalledWith(IPC.traySelectSession, expect.anything());
+      expect(contents.send).not.toHaveBeenCalledWith(IPC.menuAction, expect.anything());
 
       markRendererUiMounted(appUrl);
       markRendererUiMounted(appUrl);
@@ -643,6 +647,7 @@ describe('window lifecycle telemetry', () => {
         [IPC.launchAction, project],
         [IPC.launchAction, { action: 'new-chat' }],
         [IPC.launchAction, { action: 'open-session', sessionId: 'linked-session' }],
+        [IPC.menuAction, 'open-update-dialog'],
       ]);
     },
   );
@@ -1005,6 +1010,112 @@ describe('window lifecycle telemetry', () => {
       throw new Error('Render frame was disposed before WebFrameMain could be accessed');
     });
     expect(() => sendToRenderer(IPC.quitConfirmCancel, 1)).not.toThrow();
+  });
+
+  it('tracks renderer unresponsiveness until it responds, navigates or crashes', async () => {
+    const { showMainWindow, isRendererUnresponsive, onRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as { webContents: { emit(event: string, ...args: unknown[]): void } };
+    const onHang = vi.fn();
+    const off = onRendererUnresponsive(onHang);
+
+    expect(isRendererUnresponsive()).toBe(false);
+    win.webContents.emit('unresponsive');
+    win.webContents.emit('unresponsive');
+    expect(isRendererUnresponsive()).toBe(true);
+    expect(onHang).toHaveBeenCalledOnce();
+
+    win.webContents.emit('responsive');
+    expect(isRendererUnresponsive()).toBe(false);
+
+    win.webContents.emit('unresponsive');
+    expect(onHang).toHaveBeenCalledTimes(2);
+    win.webContents.emit('did-start-navigation', { url: 'app://renderer/index.html', isMainFrame: true, isSameDocument: false });
+    expect(isRendererUnresponsive()).toBe(false);
+
+    win.webContents.emit('unresponsive');
+    win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
+    expect(isRendererUnresponsive()).toBe(false);
+    off();
+  });
+
+  it('still notifies unresponsive listeners after before-quit starts waiting for confirmation', async () => {
+    const { showMainWindow, isRendererUnresponsive, isMarkedQuitting, onRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as { webContents: { emit(event: string, ...args: unknown[]): void } };
+    const beforeQuit = mocks.appOn.mock.calls.find(([event]) => event === 'before-quit')?.[1] as (() => void) | undefined;
+    expect(beforeQuit).toBeTypeOf('function');
+    beforeQuit!();
+    expect(isMarkedQuitting()).toBe(true);
+
+    const onHang = vi.fn();
+    const off = onRendererUnresponsive(onHang);
+    win.webContents.emit('unresponsive');
+    expect(isRendererUnresponsive()).toBe(true);
+    expect(onHang).toHaveBeenCalledOnce();
+    off();
+  });
+
+  it('shows and reloads the main window on manual reload even while the renderer is hung', async () => {
+    const { showMainWindow, reloadMainWindow, isRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as {
+      show: ReturnType<typeof vi.fn>;
+      focus: ReturnType<typeof vi.fn>;
+      webContents: { emit(event: string, ...args: unknown[]): void; reload: ReturnType<typeof vi.fn> };
+    };
+    win.webContents.emit('unresponsive');
+    expect(isRendererUnresponsive()).toBe(true);
+    win.show.mockClear();
+    win.webContents.reload.mockClear();
+
+    reloadMainWindow();
+    expect(win.show).toHaveBeenCalledOnce();
+    expect(win.webContents.reload).toHaveBeenCalledOnce();
+  });
+
+  it('replaces a hung renderer process on manual reload without scheduling a duplicate crash recovery reload', async () => {
+    const { showMainWindow, reloadMainWindow, isRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as {
+      webContents: {
+        emit(event: string, ...args: unknown[]): void;
+        reload: ReturnType<typeof vi.fn>;
+        forcefullyCrashRenderer: ReturnType<typeof vi.fn>;
+      };
+    };
+    vi.useFakeTimers();
+    try {
+      reloadMainWindow();
+      expect(win.webContents.forcefullyCrashRenderer).not.toHaveBeenCalled();
+      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+
+      win.webContents.emit('unresponsive');
+      expect(isRendererUnresponsive()).toBe(true);
+      win.webContents.forcefullyCrashRenderer.mockImplementation(() => {
+        win.webContents.emit('render-process-gone', {}, { reason: 'killed', exitCode: 1 });
+      });
+      win.webContents.reload.mockClear();
+
+      reloadMainWindow();
+      expect(win.webContents.forcefullyCrashRenderer).toHaveBeenCalledOnce();
+      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+      expect(win.webContents.forcefullyCrashRenderer.mock.invocationCallOrder[0]).toBeLessThan(
+        win.webContents.reload.mock.invocationCallOrder[0]!,
+      );
+
+      vi.advanceTimersByTime(5_000);
+      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+
+      win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
+      vi.advanceTimersByTime(5_000);
+      expect(win.webContents.reload).toHaveBeenCalledTimes(2);
+      win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
+      vi.advanceTimersByTime(5_000);
+      expect(win.webContents.reload).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -1,9 +1,7 @@
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { AsyncEmitter, type IWaitUntil } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IConfigService } from '#/app/config/config';
-import { LifecycleScope } from '#/app/scopes';
 import { ENVIRONMENTS_SECTION, resolveWorkspaceEnvironmentDeclarations } from '#/remote/declaration/configSection';
 import type { EnvironmentDeclarationSet } from '#/remote/declaration/remoteEnvironmentDeclaration';
 import { Error2, ErrorCodes } from '#/errors';
@@ -75,5 +73,3 @@ export class EnvironmentDeclarationService implements IEnvironmentDeclarationSer
     this.changes.dispose();
   }
 }
-
-registerScopedService(LifecycleScope.App, IEnvironmentDeclarationService, EnvironmentDeclarationService, ScopeActivation.OnScopeCreated, 'environmentDeclaration');

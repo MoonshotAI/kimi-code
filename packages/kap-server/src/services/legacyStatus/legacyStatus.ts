@@ -3,13 +3,11 @@ import {
   IAgentLoopService,
   ISessionTokenCountingService,
   ISessionUsageService,
-  IModelCatalog,
-  IModelService,
   isMissingConfiguredModelError,
-  MAIN_AGENT_ID,
   type IAgentScopeHandle,
   type UsageStatus,
 } from '@moonshot-ai/agent-core-v2';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export interface LegacyStatusSnapshot {
   readonly usage?: UsageStatus;
@@ -39,7 +37,7 @@ export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot
   try {
     modelSpec = model === '' ? undefined : profile.resolveModelContext().model;
   } catch (error) {
-    if (context.agentId !== MAIN_AGENT_ID || !isMissingConfiguredModelError(error, model)) throw error;
+    if (!isMissingConfiguredModelError(error, model)) throw error;
   }
   let maxContextTokens = modelSpec?.maxInputSize ?? modelSpec?.maxContextSize ?? 0;
   if (maxContextTokens === 0) {
@@ -54,9 +52,8 @@ export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot
 }
 
 function defaultModelContextTokens(agent: IAgentScopeHandle): number | undefined {
-  const models = agent.accessor.get(IModelService) as IModelService | undefined;
-  const catalog = agent.accessor.get(IModelCatalog) as IModelCatalog | undefined;
-  const defaultModel = models?.getDefaultModel();
+  const catalog = agent.accessor.get(IProviderCatalogService) as IProviderCatalogService | undefined;
+  const defaultModel = catalog?.getDefaultModelId();
   if (defaultModel === undefined || defaultModel.length === 0 || catalog === undefined) {
     return undefined;
   }

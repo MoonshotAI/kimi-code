@@ -4,7 +4,7 @@ import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Card, Icon, Skeleton } from '@moonshot-ai/app-ui';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import type { TurnFileChange } from '@moonshot-ai/app-components';
+import type { TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import { basename } from '@moonshot-ai/app-core/lib';
 import { pathRelativeTo } from '@moonshot-ai/app-core/lib';
 
@@ -21,7 +21,7 @@ const props = withDefaults(
   { interactive: true },
 );
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const { t } = useI18n();
 const interactive = computed(() => props.interactive !== false);
@@ -99,7 +99,7 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
 function openChange(change: TurnFileChange): void {
   panelApi?.openTurnDiff({
     turnId: props.turnId,
-    daemonTurnId: props.daemonTurnId,
+    daemonTurnId: change.daemonTurnId ?? props.daemonTurnId,
     sessionId: props.sessionId,
     cwd: props.cwd,
     change,
@@ -209,10 +209,10 @@ function openChange(change: TurnFileChange): void {
   flex: none;
 }
 .tf-add {
-  color: var(--color-success);
+  color: var(--color-diff-add-fg);
 }
 .tf-del {
-  color: var(--color-danger);
+  color: var(--color-diff-del-fg);
 }
 
 .tf-list {
@@ -324,9 +324,9 @@ button.tf-file:hover .tf-dir {
   flex: none;
 }
 .seg-add {
-  background: var(--color-success);
+  background: var(--color-diff-add-fg);
 }
 .seg-del {
-  background: var(--color-danger);
+  background: var(--color-diff-del-fg);
 }
 </style>

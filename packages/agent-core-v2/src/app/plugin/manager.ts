@@ -2,6 +2,13 @@ import { cp, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
+import {
+  blockedErrorMessage,
+  isPluginAllowedByPolicy,
+  type ManagedPluginDescriptor,
+  type ManagedPluginsPolicy,
+} from '#/app/managedPolicy/managedPolicy';
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { discoverFileSkills } from '#/features/skill/catalog/fileSkillDiscovery';
 import type { SkillDiscoveryResult } from '#/features/skill/catalog/skillDiscovery';
@@ -45,6 +52,8 @@ export interface PluginManagerOptions {
   readonly platform?: NodeJS.Platform;
   readonly availability?: PluginAvailabilityStore;
   readonly discoverSkills?: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
+  readonly managedPlugins?: () => readonly ManagedPluginDescriptor[];
+  readonly pluginsPolicy?: () => ManagedPluginsPolicy;
 }
 
 export interface PluginInstallOptions {
@@ -93,10 +102,13 @@ export class PluginManager {
   private readonly platform: NodeJS.Platform;
   private readonly availability: PluginAvailabilityStore;
   private readonly discoverSkills: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
+  private readonly managedPlugins: () => readonly ManagedPluginDescriptor[];
+  private readonly pluginsPolicy: () => ManagedPluginsPolicy;
   private readonly packages: PluginPackageCache;
   private readonly inspections = new Map<string, PluginInspection>();
   private readonly inspectionLoads = new Map<string, Promise<PluginInspection>>();
-  private records = new Map<string, PluginRecord>();
+  private userRecords = new Map<string, PluginRecord>();
+  private managedRecords = new Map<string, PluginRecord>();
 
   constructor(options: PluginManagerOptions) {
     this.kimiHomeDir = options.kimiHomeDir;
@@ -104,36 +116,104 @@ export class PluginManager {
     this.platform = options.platform ?? process.platform;
     this.availability = options.availability ?? new PluginAvailabilityStore(options.kimiHomeDir);
     this.discoverSkills = options.discoverSkills ?? discoverFileSkills;
+    this.managedPlugins = options.managedPlugins ?? (() => []);
+    this.pluginsPolicy = options.pluginsPolicy ?? (() => ({}));
     this.packages = new PluginPackageCache(options.kimiHomeDir);
   }
 
   async load(): Promise<void> {
     await this.availability.refresh();
-    const file = await readInstalled(this.kimiHomeDir);
+    const [file, managed] = await Promise.all([
+      readInstalled(this.kimiHomeDir),
+      this.loadManagedRecords(),
+    ]);
     const next = new Map<string, PluginRecord>();
     for (const entry of file.plugins) {
       next.set(entry.id, await this.materialize(entry));
     }
-    this.records = next;
+    this.userRecords = next;
+    this.managedRecords = managed;
   }
 
   private recordAvailable(record: PluginRecord): boolean {
     return this.availability.supports(record, this.client, this.platform);
   }
 
+  private recordAllowed(record: PluginRecord): boolean {
+    return isPluginAllowedByPolicy(this.pluginsPolicy(), record.id, record.managed === true);
+  }
+
   private requireAvailable(record: PluginRecord): void {
     if (!this.recordAvailable(record)) throw pluginNotFound(record.id);
   }
 
+  private assertMutablePlugin(id: string): void {
+    const key = normalizePluginId(id);
+    if (this.managedPlugins().some((descriptor) => descriptor.id === key)) {
+      throw new Error2(
+        ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
+        blockedErrorMessage(`plugin "${key}" is managed by your organization`),
+        { details: { id: key } },
+      );
+    }
+    if (!isPluginAllowedByPolicy(this.pluginsPolicy(), key, false)) {
+      throw new Error2(
+        ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
+        blockedErrorMessage(`plugin "${key}" is not allowed`),
+        { details: { id: key } },
+      );
+    }
+  }
+
+  private activeRecords(): Map<string, PluginRecord> {
+    const merged = new Map<string, PluginRecord>();
+    for (const [id, record] of this.managedRecords) {
+      if (this.recordAllowed(record) && this.recordAvailable(record)) merged.set(id, record);
+    }
+    for (const [id, record] of this.userRecords) {
+      if (merged.has(id)) continue;
+      if (!this.recordAllowed(record) || !this.recordAvailable(record)) continue;
+      merged.set(id, record);
+    }
+    return merged;
+  }
+
+  private async loadManagedRecords(): Promise<Map<string, PluginRecord>> {
+    const next = new Map<string, PluginRecord>();
+    for (const descriptor of this.managedPlugins()) {
+      const parsed = await parseManifest(descriptor.root);
+      if (parsed.manifest === undefined || parsed.diagnostics.some((d) => d.severity === 'error')) {
+        const message =
+          parsed.diagnostics.find((d) => d.severity === 'error')?.message ?? 'no manifest';
+        throw new Error2(
+          ManagedPolicyErrors.codes.MANAGED_POLICY_INVALID,
+          `Invalid managed plugin at ${descriptor.root}: ${message}`,
+          { details: { path: descriptor.manifestPath } },
+        );
+      }
+      const stats = await stat(descriptor.manifestPath).catch(() => undefined);
+      const record = await recordFrom({
+        id: descriptor.id,
+        root: descriptor.root,
+        enabled: true,
+        installedAt: stats?.mtime.toISOString() ?? new Date(0).toISOString(),
+        source: 'local-path',
+        origin: 'custom',
+        managed: true,
+        parsed,
+        discoverSkills: this.discoverSkills,
+      });
+      next.set(record.id, record);
+    }
+    return next;
+  }
+
   list(): readonly PluginRecord[] {
-    return [...this.records.values()]
-      .filter((record) => this.recordAvailable(record))
-      .toSorted((a, b) => a.id.localeCompare(b.id));
+    return [...this.activeRecords().values()].toSorted((a, b) => a.id.localeCompare(b.id));
   }
 
   get(id: string): PluginRecord | undefined {
-    const record = this.records.get(normalizePluginId(id));
-    return record !== undefined && this.recordAvailable(record) ? record : undefined;
+    return this.activeRecords().get(normalizePluginId(id));
   }
 
   async install(source: string, options: PluginInstallOptions = {}): Promise<PluginRecord> {
@@ -165,7 +245,8 @@ export class PluginManager {
     const resolved = resolveInstallSource(source);
     const migrateFrom =
       options.migrateFrom === undefined ? undefined : normalizePluginId(options.migrateFrom);
-    const legacy = migrateFrom === undefined ? undefined : this.records.get(migrateFrom);
+    if (migrateFrom !== undefined) this.assertMutablePlugin(migrateFrom);
+    const legacy = migrateFrom === undefined ? undefined : this.userRecords.get(migrateFrom);
     if (options.expectedSha256 !== undefined && resolved.kind !== 'zip-url') {
       throw new Error2(
         ErrorCodes.VALIDATION_FAILED,
@@ -180,7 +261,7 @@ export class PluginManager {
     let zipTmpDir: string | undefined;
     let managedCopy: ManagedPluginCopy | undefined;
     let github: PluginGithubMetadata | undefined;
-    const previousRecords = this.records;
+    const previousRecords = this.userRecords;
     let persisted = false;
 
     try {
@@ -260,10 +341,11 @@ export class PluginManager {
           { details: { migrateFrom, pluginId: id } },
         );
       }
+      this.assertMutablePlugin(id);
       managedCopy = await copyPluginToManagedRoot(this.kimiHomeDir, id, sourceRoot);
       const normalizedRoot = managedCopy.root;
       const managedParsed = await parseManifest(normalizedRoot);
-      const existing = this.records.get(id);
+      const existing = this.userRecords.get(id);
       const now = new Date().toISOString();
       const record = await recordFrom({
         id,
@@ -282,11 +364,11 @@ export class PluginManager {
         requiredSkill: options.requiredSkill,
         discoverSkills: this.discoverSkills,
       });
-      const next = new Map(this.records);
+      const next = new Map(this.userRecords);
       if (migrateFrom !== undefined) next.delete(migrateFrom);
       next.set(id, record);
       await this.persist(next);
-      this.records = next;
+      this.userRecords = next;
       persisted = true;
       let result: PluginRecord | PluginInstallReloadResult = record;
       if (reloadAfterInstall) {
@@ -303,7 +385,7 @@ export class PluginManager {
             { details: { pluginId: id, errors: targetErrors } },
           );
         }
-        const installedRecord = this.records.get(id);
+        const installedRecord = this.userRecords.get(id);
         if (installedRecord === undefined) {
           throw new Error2(
             ErrorCodes.PLUGIN_LOAD_FAILED,
@@ -336,7 +418,7 @@ export class PluginManager {
         } catch (restoreError) {
           restorationErrors.push(restoreError);
         }
-        this.records = previousRecords;
+        this.userRecords = previousRecords;
       }
       if (managedCopy !== undefined) {
         try {
@@ -360,23 +442,26 @@ export class PluginManager {
     }
   }
 
-  async setEnabled(id: string, enabled: boolean): Promise<void> {
+  private requireMutableUserRecord(id: string): { key: string; current: PluginRecord } {
     const key = normalizePluginId(id);
-    const current = this.records.get(key);
+    this.assertMutablePlugin(key);
+    const current = this.userRecords.get(key);
     if (current === undefined) throw pluginNotFound(id);
     this.requireAvailable(current);
+    return { key, current };
+  }
+
+  async setEnabled(id: string, enabled: boolean): Promise<void> {
+    const { key, current } = this.requireMutableUserRecord(id);
     if (current.enabled === enabled) return;
-    const next = new Map(this.records);
+    const next = new Map(this.userRecords);
     next.set(key, { ...current, enabled, updatedAt: new Date().toISOString() });
     await this.persist(next);
-    this.records = next;
+    this.userRecords = next;
   }
 
   async setMcpServerEnabled(id: string, server: string, enabled: boolean): Promise<void> {
-    const key = normalizePluginId(id);
-    const current = this.records.get(key);
-    if (current === undefined) throw pluginNotFound(id);
-    this.requireAvailable(current);
+    const { key, current } = this.requireMutableUserRecord(id);
     if (current.manifest?.mcpServers?.[server] === undefined) {
       throw new Error2(
         ErrorCodes.MCP_SERVER_NOT_FOUND,
@@ -392,30 +477,31 @@ export class PluginManager {
         [server]: { enabled },
       },
     };
-    const next = new Map(this.records);
+    const next = new Map(this.userRecords);
     next.set(key, {
       ...current,
       capabilities: nextCapabilities,
       updatedAt: new Date().toISOString(),
     });
     await this.persist(next);
-    this.records = next;
+    this.userRecords = next;
   }
 
   async remove(id: string): Promise<void> {
-    const key = normalizePluginId(id);
-    const current = this.records.get(key);
-    if (current === undefined) throw pluginNotFound(id);
-    this.requireAvailable(current);
-    const next = new Map(this.records);
+    const { key } = this.requireMutableUserRecord(id);
+    const next = new Map(this.userRecords);
     next.delete(key);
     await this.persist(next);
-    this.records = next;
+    this.userRecords = next;
   }
 
   async checkUpdates(): Promise<readonly PluginUpdateStatus[]> {
-    const records = [...this.records.values()].filter(
-      (record) => this.recordAvailable(record) && record.source === 'github' && record.github !== undefined,
+    const records = [...this.userRecords.values()].filter(
+      (record) =>
+        this.recordAllowed(record) &&
+        this.recordAvailable(record) &&
+        record.source === 'github' &&
+        record.github !== undefined,
     );
     const results = await Promise.all(
       records.map(async (record) => {
@@ -434,7 +520,10 @@ export class PluginManager {
   async reload(requiredSkill?: RequiredPluginSkill): Promise<ReloadSummary> {
     const prevIds = new Set(this.list().map((record) => record.id));
     await this.availability.refresh();
-    const file = await readInstalled(this.kimiHomeDir);
+    const [file, managed] = await Promise.all([
+      readInstalled(this.kimiHomeDir),
+      this.loadManagedRecords(),
+    ]);
     const next = new Map<string, PluginRecord>();
     const errors: Array<{ id: string; message: string }> = [];
     for (const entry of file.plugins) {
@@ -450,7 +539,8 @@ export class PluginManager {
         errors.push({ id: entry.id, message: (error as Error).message });
       }
     }
-    this.records = next;
+    this.userRecords = next;
+    this.managedRecords = managed;
     const nextIds = new Set(this.list().map((record) => record.id));
     const added: string[] = [];
     for (const id of nextIds) if (!prevIds.has(id)) added.push(id);
@@ -459,10 +549,11 @@ export class PluginManager {
     return { added, removed, errors };
   }
 
-  enabledHooks(): readonly HookDef[] {
+  enabledHooks(managed = false): readonly HookDef[] {
     const out: HookDef[] = [];
-    for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+    for (const record of this.activeRecords().values()) {
+      if ((record.managed === true) !== managed) continue;
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const hook of record.manifest.hooks ?? []) {
         out.push({
           ...hook,
@@ -477,11 +568,14 @@ export class PluginManager {
     return out;
   }
 
+  enabledManagedHooks(): readonly HookDef[] {
+    return this.enabledHooks(true);
+  }
+
   async enabledCommands(): Promise<readonly PluginCommandDef[]> {
     const out: PluginCommandDef[] = [];
-    const records = [...this.records.values()];
-    for (const record of records) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+    for (const record of this.activeRecords().values()) {
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const entry of record.manifest.commands ?? []) {
         const def = await loadPluginCommand({
           commandPath: entry.path,
@@ -494,10 +588,11 @@ export class PluginManager {
     return out;
   }
 
-  pluginSkillRoots(): readonly SkillRoot[] {
+  pluginSkillRoots(managed = false): readonly SkillRoot[] {
     const roots: SkillRoot[] = [];
-    for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+    for (const record of this.activeRecords().values()) {
+      if ((record.managed === true) !== managed) continue;
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const dir of record.manifest.skills ?? []) {
         roots.push({
           path: dir,
@@ -510,10 +605,15 @@ export class PluginManager {
     return roots;
   }
 
-  pluginAgentRoots(): readonly PluginAgentRoot[] {
+  managedPluginSkillRoots(): readonly SkillRoot[] {
+    return this.pluginSkillRoots(true);
+  }
+
+  pluginAgentRoots(managed = false): readonly PluginAgentRoot[] {
     const roots: PluginAgentRoot[] = [];
-    for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+    for (const record of this.activeRecords().values()) {
+      if ((record.managed === true) !== managed) continue;
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const dir of record.manifest.agents ?? []) {
         roots.push({ path: dir, source: 'plugin' });
       }
@@ -521,10 +621,14 @@ export class PluginManager {
     return roots;
   }
 
+  managedPluginAgentRoots(): readonly PluginAgentRoot[] {
+    return this.pluginAgentRoots(true);
+  }
+
   enabledSessionStarts(): readonly EnabledPluginSessionStart[] {
     const out: EnabledPluginSessionStart[] = [];
-    for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok') continue;
+    for (const record of this.activeRecords().values()) {
+      if (!record.enabled || record.state !== 'ok') continue;
       const skill = record.manifest?.sessionStart?.skill;
       if (skill === undefined) continue;
       out.push({ pluginId: record.id, skillName: skill });
@@ -534,8 +638,9 @@ export class PluginManager {
 
   enabledSystemPrompts(): readonly EnabledPluginSystemPrompt[] {
     const out: EnabledPluginSystemPrompt[] = [];
-    for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok') continue;
+    for (const record of this.activeRecords().values()) {
+      if (record.managed === true) continue;
+      if (!record.enabled || record.state !== 'ok') continue;
       const content = record.manifest?.systemPrompt;
       if (content === undefined) continue;
       out.push({ pluginId: record.id, content });
@@ -543,10 +648,11 @@ export class PluginManager {
     return out;
   }
 
-  enabledMcpServers(): Record<string, McpServerConfig> {
+  enabledMcpServers(managed = false): Record<string, McpServerConfig> {
     const out: Record<string, McpServerConfig> = {};
-    for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+    for (const record of this.activeRecords().values()) {
+      if ((record.managed === true) !== managed) continue;
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
         if (!isMcpServerEnabled(record, name, config)) continue;
         out[pluginMcpRuntimeName(record.id, name)] = withPluginMcpRuntime(
@@ -559,10 +665,14 @@ export class PluginManager {
     return out;
   }
 
+  enabledManagedMcpServers(): Record<string, McpServerConfig> {
+    return this.enabledMcpServers(true);
+  }
+
   mcpServerEntries(): readonly PluginMcpServerEntry[] {
     const out: PluginMcpServerEntry[] = [];
-    for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || record.state !== 'ok' || record.manifest === undefined) continue;
+    for (const record of this.activeRecords().values()) {
+      if (record.state !== 'ok' || record.manifest === undefined) continue;
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
         const enabled = record.enabled && isMcpServerEnabled(record, name, config);
         const effective = withPluginMcpRuntime(
@@ -575,6 +685,7 @@ export class PluginManager {
           config: effective,
           pluginId: record.id,
           serverName: name,
+          managed: record.managed === true,
         });
       }
     }
@@ -892,6 +1003,7 @@ async function recordFrom(input: {
   origin: PluginOrigin;
   catalogId?: string;
   marketplaceSource?: string;
+  managed?: boolean;
   parsed: ParsedManifestResult;
   requiredSkill?: string;
   discoverSkills: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
@@ -959,12 +1071,14 @@ async function recordFrom(input: {
     shadowedManifestPath: parsed.shadowedManifestPath,
     diagnostics: parsed.diagnostics,
     skillInstructions: parsed.manifest?.skillInstructions,
+    managed: input.managed,
   };
 }
 
 function recordToSummary(record: PluginRecord): PluginSummary {
   return {
     id: record.id,
+    managed: record.managed,
     displayName: record.manifest?.interface?.displayName ?? record.id,
     description: record.manifest?.description,
     shortDescription: record.manifest?.interface?.shortDescription,

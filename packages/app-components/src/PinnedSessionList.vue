@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import './lib/anchored-menu.css';
 import type { PinnedEntry, Session } from '@moonshot-ai/app-core/client/types';
 import type {
   DropPosition,
@@ -9,6 +10,7 @@ import type {
   SessionListRowMeasure,
 } from '@moonshot-ai/app-core/lib';
 import {
+  followUiPreferences,
   loadPinnedCollapsed,
   loadPinnedSessionDisplayMode,
   isNoopGesture,
@@ -25,14 +27,15 @@ import {
   savePinnedSessionDisplayMode,
   sessionsListMinHeight,
   STORAGE_KEYS,
+  UI_PREFERENCE_KEYS,
 } from '@moonshot-ai/app-core/lib';
-import { useAppearance } from '@moonshot-ai/app-core';
-import { useResizable, useOverlayScrollbar } from '@moonshot-ai/app-client/composables';
+import { useAppearance } from '@moonshot-ai/app-core/composables';
+import { useResizable } from '@moonshot-ai/app-client/composables';
 import SessionRow from './SessionRow.vue';
 import SidebarSectionHeader from './sidebar/SidebarSectionHeader.vue';
 import { useAnchoredMenu } from './composables/useAnchoredMenu';
 import { useSessionDrag, usePinnedListDrag } from './composables/useSessionDrag';
-import { Icon, IconButton, Menu, MenuItem, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 
@@ -66,6 +69,15 @@ const emit = defineEmits<{
 
 const collapsed = ref(loadPinnedCollapsed());
 const displayMode = ref<PinnedSessionDisplayMode>(loadPinnedSessionDisplayMode());
+onBeforeUnmount(
+  followUiPreferences(
+    [UI_PREFERENCE_KEYS.sidebarPinnedCollapsed, UI_PREFERENCE_KEYS.sidebarPinnedSessionDisplayMode],
+    () => {
+      collapsed.value = loadPinnedCollapsed();
+      displayMode.value = loadPinnedSessionDisplayMode();
+    },
+  ),
+);
 const showPinnedWorkspace = computed(() => displayMode.value === 'workspace');
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
@@ -893,7 +905,5 @@ const {
   box-shadow: inset 0 0 0 1px var(--color-accent);
 }
 </style>
-
-<style src="./lib/anchored-menu.css"></style>
 
 <style scoped src="./lib/locate-flash.css"></style>

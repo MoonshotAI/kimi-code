@@ -1,6 +1,7 @@
 
 import type { AppTask, SessionPlan } from '../api/types';
-import type { ConversationRequestDebug } from '../conversation/types';
+import type { ConversationContinuation, ConversationRequestDebug, ModelContextSource, ModelContextTool } from '../conversation/types';
+import type { SessionEnvironmentKind } from '../lib/sessionWorktree';
 
 export interface FileData {
   path: string;
@@ -40,6 +41,7 @@ export interface Session {
   cwd?: string;
   cwdLabel?: string;
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
+  environment?: Exclude<SessionEnvironmentKind, 'local'>;
 }
 
 export interface Workspace {
@@ -96,6 +98,7 @@ export interface ToolCall {
   timing?: string;
   output?: string[];
   resultText?: string;
+  note?: string;
   media?: ToolMedia;
   defaultExpanded?: boolean;
   planPath?: string;
@@ -167,6 +170,13 @@ export type ApprovalBlock =
   | { kind: 'browser'; input: Record<string, unknown> }
   | { kind: 'generic'; summary: string };
 
+export interface TurnCompactionError {
+  code: string;
+  message: string;
+  statusCode?: number;
+  requestId?: string;
+}
+
 export type TurnRole = 'user' | 'assistant' | 'compaction' | 'cron' | 'goal';
 
 export interface FilePreviewRequest {
@@ -202,6 +212,15 @@ export interface TaskNotification {
   createdAt?: string;
 }
 
+export interface ContextCue {
+  readonly id: string;
+  readonly kind: ModelContextSource | 'command' | 'note';
+  readonly name?: string;
+  readonly path?: string;
+  readonly text: string;
+  readonly tools?: readonly ModelContextTool[];
+}
+
 export type TurnBlock = (
   | { kind: 'text'; text: string; final?: boolean }
   | {
@@ -212,6 +231,7 @@ export type TurnBlock = (
     }
   | { kind: 'tool'; tool: ToolCall }
   | { kind: 'notification'; notification: TaskNotification }
+  | { kind: 'context'; cue: ContextCue }
 ) & { streaming?: boolean; debug?: readonly ConversationRequestDebug[] };
 
 export interface TurnAttachment {
@@ -246,9 +266,10 @@ export interface ChatTurn {
   daemonTurnId?: number;
   forkTurnIndex?: number;
   daemonTurnState?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  daemonTurnContinuation?: ConversationContinuation;
   attachments?: TurnAttachment[];
   inlineAttachments?: TurnAttachment[];
-  compaction?: { trigger?: 'manual' | 'auto'; tokensBefore?: number; tokensAfter?: number };
+  compaction?: { trigger?: 'manual' | 'auto'; tokensBefore?: number; tokensAfter?: number; error?: TurnCompactionError };
   createdAt?: string;
   endedAt?: string;
   durationMs?: number;
@@ -257,6 +278,8 @@ export interface ChatTurn {
   pluginCommand?: { pluginId: string; commandName: string; args?: string };
   cron?: CronTurnData;
   goalContinuation?: boolean;
+  contextBefore?: readonly ContextCue[];
+  contextAfter?: readonly ContextCue[];
 }
 
 export interface TodoView {
@@ -309,8 +332,7 @@ export interface QueuedPromptView {
   attachmentCount: number;
   attachments?: TurnAttachment[];
   editText?: string;
-  kind?: 'prompt' | 'compact';
-  instruction?: string;
+  editable?: boolean;
 }
 
 export interface UIQuestion {
@@ -347,4 +369,5 @@ export interface TurnFileChange {
   binary?: boolean;
   oversize?: boolean;
   status?: string;
+  daemonTurnId?: number;
 }

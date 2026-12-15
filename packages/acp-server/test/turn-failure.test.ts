@@ -1,8 +1,9 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { SessionNotification } from '@agentclientprotocol/sdk';
-import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
+import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2';
+import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
@@ -13,6 +14,7 @@ import {
 } from '@moonshot-ai/testkit/vitest';
 import { describe, expect, test as base, vi } from 'vitest';
 
+import { retryingToSessionUpdate } from '../src/events-map';
 import { AcpSession } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 
@@ -22,14 +24,15 @@ const test = base.extend<Fixtures>({ ...homeFixtures(), ...modelFixtures() });
 
 async function inAcpSession(
   fixtures: Fixtures,
-  loopControl: Readonly<Record<string, number>>,
+  config: KimiConfig,
   run: (client: TestClient, sessionId: string) => Promise<void>,
+  clientCapabilities: ClientCapabilities = {},
 ): Promise<void> {
   await fixtures.model.listen();
-  await writeKimiConfig(fixtures.testHome.dataDir, { ...fakeModelConfig(fixtures.model), loopControl });
+  await writeKimiConfig(fixtures.testHome.dataDir, mergeKimiConfig(fakeModelConfig(fixtures.model), config));
   const client = await createTestClient({ homeDir: fixtures.testHome.dataDir });
   try {
-    await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     const { sessionId } = (await client.send('session/new', {
       cwd: fixtures.testHome.workspace,
       mcpServers: [],
@@ -65,6 +68,24 @@ function agentText(client: TestClient, sessionId: string): string {
     .join('');
 }
 
+function updatesOf(
+  client: TestClient,
+  sessionId: string,
+  kind: string,
+): Array<{ sessionUpdate: string; description?: string }> {
+  return client
+    .sessionUpdates()
+    .map(
+      (message) =>
+        message.params as {
+          sessionId: string;
+          update: { sessionUpdate: string; description?: string };
+        },
+    )
+    .filter((message) => message.sessionId === sessionId && message.update.sessionUpdate === kind)
+    .map((message) => message.update);
+}
+
 describe('how session/prompt answers a turn that ended', () => {
   test('answers with the error when a model request fails, and takes the next prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
     model.script(
@@ -94,7 +115,7 @@ describe('how session/prompt answers a turn that ended', () => {
     const notes = join(testHome.workspace, 'notes.txt');
     await writeFile(notes, 'Step one.\n');
     model.script(read(notes));
-    await inAcpSession({ model, testHome }, { max_steps_per_turn: 1 }, async (client, sessionId) => {
+    await inAcpSession({ model, testHome }, { loopControl: { max_steps_per_turn: 1 } }, async (client, sessionId) => {
       expect(await promptAnswer(client, sessionId, 'Keep going.')).toMatchObject({
         error: {
           code: -32603,
@@ -178,6 +199,107 @@ test('streams a background task notification between editor prompts', { timeout:
   });
 });
 
+test('streams the turn a blocking Stop hook continues between editor prompts', { timeout: 30_000 }, async ({ model, testHome }) => {
+  const answer = 'The parser reads tokens.';
+  const continued = 'I touched no files.';
+  const reason = 'Also list the files you touched.';
+  const decision = JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: reason } });
+  const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
+  model.script(say(answer), say(continued));
+
+  await inAcpSession({ model, testHome }, { hooks: [{ event: 'Stop', command: stopHook }] }, async (client, sessionId) => {
+    const usageUpdates = () => client.sessionUpdates()
+      .map(({ params }) => params as SessionNotification)
+      .filter((params) => params.sessionId === sessionId && params.update.sessionUpdate === 'usage_update');
+
+    expect(await promptAnswer(client, sessionId, 'Describe the parser.')).toEqual({ result: { stopReason: 'end_turn' } });
+    await expect.poll(() => usageUpdates()).toHaveLength(2);
+    expect(agentText(client, sessionId)).toBe(answer + continued);
+    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main')[1]?.userTextsSinceReply.join('\n')).toContain(reason);
+  });
+});
+
+describe('retry progress notifications', () => {
+  test('sends live notices for each retry without adding assistant text', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const failure = httpError(429, {
+      message: 'The example service is not ready yet.',
+      retryAfterSeconds: 1,
+    });
+    model.script(failure, failure, say('Recovered.'));
+    await inAcpSession(
+      { model, testHome },
+      {},
+      async (client, sessionId) => {
+        expect(await promptAnswer(client, sessionId, 'Trigger retries.')).toMatchObject({
+          result: { stopReason: 'end_turn' },
+        });
+        const notices = updatesOf(client, sessionId, 'notice');
+        expect(notices).toHaveLength(2);
+        expect(notices[0]).toMatchObject({
+          severity: 'warning',
+          title: 'Model request failed; retrying (attempt 2)',
+          description: expect.stringContaining('in 1s'),
+        });
+        expect(notices[0]?.description).toContain('429');
+        expect(notices[0]?.description).toContain('The example service is not ready yet.');
+        expect(notices[1]).toMatchObject({ title: 'Model request failed; retrying (attempt 3)' });
+        expect(agentText(client, sessionId)).toBe('Recovered.');
+      },
+      { session: { notices: {} } },
+    );
+    expect(model.requests('main').map((request) => request.state)).toEqual([
+      'failed',
+      'failed',
+      'finished',
+    ]);
+  });
+
+  test('falls back to an assistant-visible message that stays out of model history', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      httpError(429, { message: 'The example service is not ready yet.', retryAfterSeconds: 1 }),
+      say('Recovered.'),
+    );
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Trigger a retry.')).toMatchObject({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(updatesOf(client, sessionId, 'notice')).toHaveLength(0);
+      const text = agentText(client, sessionId);
+      expect(text).toContain('Model request failed; retrying (attempt 2)');
+      expect(text).toContain('429');
+      expect(text).toContain('The example service is not ready yet.');
+      expect(text.endsWith('\n\nRecovered.')).toBe(true);
+      expect(JSON.stringify(model.requests('main')[1]?.view.messages)).not.toContain(
+        'Model request failed; retrying',
+      );
+    });
+  });
+
+  test('does not present an unbounded retry as exceeding a finite maximum', () => {
+    const notification = retryingToSessionUpdate(
+      'session-test',
+      {
+        failedAttempt: 10,
+        nextAttempt: 11,
+        maxAttempts: 10,
+        delayMs: 0,
+        errorName: 'rate_limit',
+        errorMessage: 'Try again.',
+        statusCode: 429,
+      },
+      true,
+    );
+    expect(notification).toMatchObject({
+      update: {
+        sessionUpdate: 'notice',
+        title: 'Model request failed; retrying (attempt 11)',
+        description: expect.stringContaining('immediately'),
+      },
+    });
+  });
+});
+
 describe('a turn that fails after the editor asked to cancel it', () => {
   interface Launched {
     readonly turn_id: number;
@@ -197,7 +319,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     const session = Object.create(AcpSession.prototype) as AcpSession;
     const internals = session as unknown as {
       driver?: { turnId?: number };
-      taskNotificationTurnId?: number;
+      agentStartedTurnId?: number;
       onTurnEnded(event: unknown): void;
     };
     Object.assign(session as unknown as Record<string, unknown>, {
@@ -207,6 +329,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       pendingPromptAborts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
+      imageLimits: { maxEdgePx: () => MAX_IMAGE_EDGE_PX },
       klient: { global: { kosong: { listModels: async () => [] } } },
       agent: {
         prompt: () =>
@@ -223,7 +346,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       cancels,
       promptSent: () => launch !== undefined,
       startTaskNotification: (turnId) => {
-        internals.taskNotificationTurnId = turnId;
+        internals.agentStartedTurnId = turnId;
       },
       launch: (launched) => {
         if (launch === undefined) throw new Error('the session has not launched a turn yet');
@@ -292,5 +415,135 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     expect(editor.cancels).toEqual([{ turnId: 8 }]);
     editor.endTurnWithFailure(8);
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+});
+
+describe('a turn the agent starts before the editor prompt learns its turn', () => {
+  type SessionArgs = ConstructorParameters<typeof AcpSession>;
+
+  async function sessionWithHeldLaunch(): Promise<{
+    readonly session: AcpSession;
+    promptSent(): boolean;
+    launch(turnId: number): void;
+    rejectLaunch(error: unknown): void;
+    startTurn(turnId: number, origin: unknown): void;
+    say(turnId: number, text: string): void;
+    endTurn(turnId: number): void;
+    agentText(): string;
+  }> {
+    const updates: SessionNotification[] = [];
+    const agentListeners = new Map<string, (event: unknown) => void>();
+    const busListeners: Array<(envelope: { event: unknown }) => void> = [];
+    const unsubscribed = { dispose: () => {} };
+    let launch: ((launched: { turn_id: number }) => void) | undefined;
+    let rejectLaunch: ((error: unknown) => void) | undefined;
+    const agent = {
+      events: {
+        on: (name: string, listener: (event: unknown) => void) => {
+          agentListeners.set(name, listener);
+          return unsubscribed;
+        },
+      },
+      prompt: () =>
+        new Promise<{ turn_id: number }>((resolve, reject) => {
+          launch = resolve;
+          rejectLaunch = reject;
+        }),
+      cancel: async () => {},
+      getModel: async () => 'k2',
+      getThinking: async () => 'off',
+    };
+    const handle = {
+      agent: () => agent,
+      events: { on: () => unsubscribed },
+      interactions: { list: async () => [] },
+      skills: { list: async () => [] },
+    };
+    const session = new AcpSession(
+      { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
+      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      'session-test',
+      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      false,
+      undefined,
+      () => ({
+        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
+          busListeners.push(listener);
+          return unsubscribed;
+        },
+      }) as unknown as ReturnType<SessionArgs[6]>,
+    );
+    await session.init();
+    const agentEvent = (name: string, event: unknown) => {
+      agentListeners.get(name)?.(event);
+    };
+    return {
+      session,
+      promptSent: () => launch !== undefined,
+      launch: (turnId) => {
+        if (launch === undefined) throw new Error('the session has not launched a turn yet');
+        launch({ turn_id: turnId });
+      },
+      rejectLaunch: (error) => {
+        if (rejectLaunch === undefined) throw new Error('the session has not launched a turn yet');
+        rejectLaunch(error);
+      },
+      startTurn: (turnId, origin) => {
+        agentEvent('turn.started', { turnId, origin });
+      },
+      say: (turnId, text) => {
+        for (const listener of busListeners) {
+          listener({ event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } } });
+        }
+      },
+      endTurn: (turnId) => {
+        agentEvent('turn.ended', { turnId, reason: 'completed' });
+      },
+      agentText: () =>
+        updates
+          .filter(({ update }) => update.sessionUpdate === 'agent_message_chunk')
+          .map(({ update }) => (update as { content: { text: string } }).content.text)
+          .join(''),
+    };
+  }
+
+  test('streams the Stop hook continuation after the answer of the prompt it follows', async () => {
+    const editor = await sessionWithHeldLaunch();
+    const answer = editor.session.prompt([{ type: 'text', text: 'Describe the parser.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+
+    editor.startTurn(1, { kind: 'user' });
+    editor.say(1, 'The parser reads tokens.');
+    editor.endTurn(1);
+    editor.startTurn(2, { kind: 'system_trigger', name: 'stop_hook' });
+    editor.say(2, 'I touched no files.');
+    expect(editor.agentText()).toBe('');
+
+    editor.launch(1);
+    await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(editor.agentText()).toBe('The parser reads tokens.I touched no files.');
+
+    editor.say(2, ' Done.');
+    editor.endTurn(2);
+    expect(editor.agentText()).toBe('The parser reads tokens.I touched no files. Done.');
+  });
+
+  test('still streams an agent turn queued behind an editor prompt that is rejected', async () => {
+    const editor = await sessionWithHeldLaunch();
+    const answer = editor.session.prompt([{ type: 'text', text: 'Describe the parser.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+
+    editor.say(2, 'The task ');
+    editor.startTurn(2, { kind: 'task' });
+    editor.say(2, 'finished.');
+    expect(editor.agentText()).toBe('');
+
+    editor.rejectLaunch(Object.assign(new Error('another turn is already in progress'), { code: 'turn.agent_busy' }));
+    await expect(answer).rejects.toMatchObject({ data: { code: 'turn.agent_busy' } });
+    expect(editor.agentText()).toContain('finished.');
   });
 });

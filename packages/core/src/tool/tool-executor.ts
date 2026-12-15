@@ -1,17 +1,23 @@
 import { randomBytes } from 'node:crypto';
 
 import type { ContentPart } from '#/llm/message';
+import { isPromiseLike } from '#/hook/result';
 import { abortedToolOutput, isUserCancellation } from '#/utils/abort';
 import { clock } from '#/utils/clock';
 import { log, type LogContext } from '#/utils/log';
 import { now } from '#/utils/now';
-import { parseToolCallArguments } from '#/tool/args';
+import {
+  formatToolArgumentsIssue,
+  invalidToolArgsMessage,
+  parseToolCallArguments,
+} from '#/tool/args';
 
 import { memoryOutputStore } from './output-store';
 import { ToolTimeoutError } from './types';
 import type {
   AfterExecuteHookContext,
   ExecutableTool,
+  ExternalToolOutput,
   ToolAbortType,
   ToolAcknowledgement,
   ToolCall,
@@ -189,12 +195,14 @@ class CallControl<TContext> {
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
+  private settledResult: ToolResult | undefined;
   private structured: Record<string, unknown> = {};
   private stopping: ((reason: unknown) => void) | undefined;
   private responseSettled = false;
   private stopped: { readonly reason: unknown } | undefined;
   private abandoned = false;
   private detachedAck: ToolDetachAck | undefined;
+  private externalOutput: ExternalToolOutput | undefined;
   private detachAck: ((reason: unknown) => ToolAcknowledgement) | undefined;
   private readonly detachment = deferred<ToolDetachAck>();
   private release: (result: ToolResult) => void = () => {};
@@ -307,6 +315,7 @@ class CallControl<TContext> {
       result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
     }
     this.change(() => {
+      this.settledResult = result;
       this.remember(result.outcome);
       this.total.end();
       this.execution?.end();
@@ -319,11 +328,22 @@ class CallControl<TContext> {
     try {
       const tool = this.host.resolveTool(this.call.name);
       this.enter('parse');
-      const parsed = parseToolCallArguments(this.call.arguments);
-      if (parsed.parseFailed) {
+      if (this.call.argumentsError !== undefined) {
+        this.setArgs({});
         throw new ToolStop(rejected(
           'parse',
-          `Invalid args for tool "${this.call.name}": ${parsed.error ?? 'Malformed JSON'}`,
+          invalidToolArgsMessage(this.call.name, this.call.argumentsError),
+        ));
+      }
+      const parsed = parseToolCallArguments(this.call.arguments);
+      if (parsed.parseFailed) {
+        const issue = formatToolArgumentsIssue(
+          parsed.error ?? 'Malformed JSON',
+          this.call.arguments ?? '',
+        );
+        throw new ToolStop(rejected(
+          'parse',
+          invalidToolArgsMessage(this.call.name, issue),
           parsed.error,
         ));
       }
@@ -331,7 +351,8 @@ class CallControl<TContext> {
       if (tool === undefined) {
         throw new ToolStop(rejected('resolve', `Tool "${this.call.name}" not found`, undefined, 'resolve'));
       }
-      this.decideSync('validate', (ctx) => this.host.hook?.validating?.(ctx));
+      const validating = this.decide('validate', (ctx) => this.host.hook?.validating?.(ctx));
+      if (isPromiseLike(validating)) await validating;
       const synthetic = await this.prepare(tool);
       if (synthetic !== undefined) return this.returned(synthetic);
       if (tool.execute === undefined) {
@@ -368,6 +389,7 @@ class CallControl<TContext> {
         detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
         onDetach: (acknowledge) => this.onDetach(acknowledge),
         write: (text) => this.write(text),
+        useOutputFile: () => this.useOutputFile(),
         flush: () => this.flush(),
         set: (fields) => this.set(fields),
       };
@@ -392,14 +414,24 @@ class CallControl<TContext> {
     }
   }
 
-  private async decide<T extends ToolDecision | ToolStartingDecision>(
+  private decide<T extends ToolDecision | ToolStartingDecision>(
     phase: ToolPhase,
     decider: (
       context: ToolDecisionContext<unknown, TContext, any>,
     ) => T | void | Promise<T | void>,
-  ): Promise<T | void> {
+  ): T | void | Promise<T | void> {
     this.enter(phase);
-    const decision = await decider(this.decisionContext());
+    const returned = decider(this.decisionContext());
+    if (isPromiseLike(returned)) {
+      return (returned as Promise<T | void>).then((decision) => this.applyDecision<T>(phase, decision));
+    }
+    return this.applyDecision<T>(phase, returned as T | void);
+  }
+
+  private applyDecision<T extends ToolDecision | ToolStartingDecision>(
+    phase: ToolPhase,
+    decision: T | void,
+  ): T | void {
     this.signal.throwIfAborted();
     if (decision === undefined) return;
     if ('reject' in decision) {
@@ -417,36 +449,18 @@ class CallControl<TContext> {
     return decision;
   }
 
-  private decideSync<T extends ToolDecision>(
-    phase: ToolPhase,
-    decider: (
-      context: ToolDecisionContext<unknown, TContext, any>,
-    ) => T | void,
-  ): T | void {
-    this.enter(phase);
-    const decision = decider(this.decisionContext());
-    if (decision === undefined) return;
-    if ('reject' in decision) {
-      log.info({
-        ...this.logContext('tool.rejected'),
-        reason: decision.reject,
-        synthetic: decision.result !== undefined,
-      }, 'tool event');
-      throw new ToolStop(rejected(phase, decision.reject, decision.data), decision.result);
-    }
-    if ('args' in decision) {
-      log.debug(this.logContext('tool.args_rewritten'), 'tool event');
-      this.setArgs(decision.args);
-    }
-    return decision;
-  }
-
-  private async prepare(tool: AnyTool<TContext>): Promise<ToolReturn | undefined> {
+  private validateArgs(tool: AnyTool<TContext>): void {
     this.enter('validate');
     const validation = toolArgsError(tool, this.args);
     if (validation !== null) {
-      throw new ToolStop(rejected('validate', `Invalid args for tool "${tool.name}": ${validation}`));
+      const received = JSON.stringify(this.args, null, 2) ?? String(this.args);
+      const issue = formatToolArgumentsIssue(validation, received);
+      throw new ToolStop(rejected('validate', invalidToolArgsMessage(tool.name, issue)));
     }
+  }
+
+  private async prepare(tool: AnyTool<TContext>): Promise<ToolReturn | undefined> {
+    this.validateArgs(tool);
     this.enter('resolve');
     const preparation = await tool.prepare?.({
       call: this.call,
@@ -572,6 +586,22 @@ class CallControl<TContext> {
     return this.log;
   }
 
+  useOutputFile(): ExternalToolOutput | undefined {
+    if (this.externalOutput !== undefined) return this.externalOutput;
+    if (this.log !== undefined || this.store.openExternalFile === undefined) return undefined;
+    const log = this.store.openExternalFile(this.taskId);
+    this.log = log;
+    this.externalOutput = {
+      emit: (text, offset) => {
+        if (text.length === 0 || this.frozen || this.detachedAck !== undefined) return;
+        this.emit({ type: 'output', offset, text });
+      },
+      follow: log.follow?.bind(log),
+      drain: () => log.drain?.() ?? Promise.resolve(),
+    };
+    return this.externalOutput;
+  }
+
   set(fields: object): void {
     if (this.frozen) return;
     this.update(fields);
@@ -629,6 +659,7 @@ class CallControl<TContext> {
       detached: this.detachedAck !== undefined,
       fields: this.fields(),
       prepared: this.hasPrepared ? this.prepared : undefined,
+      ...(this.settledResult === undefined ? {} : { result: this.settledResult }),
       error,
       stopReason,
       outputError,

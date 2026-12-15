@@ -22,7 +22,7 @@ All sessions are saved under `$KIMI_CODE_HOME/sessions/` (default: `~/.kimi-code
 ```
 
 - `state.json`: session metadata such as title and creation time.
-- `agents/*/wire.jsonl`: the agent event stream, used for session recovery and replay. It also carries a request trace — the tool schemas, request parameters, and MCP tool listings sent to the model — for debugging.
+- `agents/*/wire.jsonl`: the agent event stream, used for session recovery and replay. Resuming a session restores the agent's initial tool schemas from its recorded baseline. It also carries a request trace — the tool schemas, request parameters, and MCP tool listings sent to the model — for debugging.
 
 ::: warning
 Do not manually edit files inside the `sessions/` directory — doing so may prevent sessions from being restored correctly.
@@ -79,7 +79,7 @@ You can pass a hint to tell the model what to prioritize when compressing:
 /compact Keep the discussion about database migrations
 ```
 
-Typing `/compact` while the agent is running joins the message queue and runs when its turn comes; a duplicate `/compact` is refused while one is already queued; if the context was auto-compacted while it waited, the queued command is skipped.
+Typing `/compact` while the agent is busy schedules it to run right after the current turn finishes, before queued messages. While a compaction is already scheduled, repeating `/compact` keeps the same reservation and a new instruction updates it; once compaction starts, another `/compact` is refused until it finishes. If the context was auto-compacted after the request, a `/compact` without an instruction is skipped, while one with an instruction still runs.
 
 ## Forking a session
 

@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { AgentNotifyUserNudgeService, IAgentNotifyUserNudgeService } from './notifyUserNudgeService';
 import { ISessionNotify } from './sessionNotify';
@@ -14,11 +13,8 @@ export class NotifyFeature extends Feature {
     this.contributeTool(INotifyUserTool, NotifyUserTool, {
       name: NOTIFY_USER_TOOL_NAME,
       domain: 'notify',
-      userConfigurable: true,
       when: (accessor) => accessor.get(ISessionNotify).enabled,
     });
     this.contributeAgentService(IAgentNotifyUserNudgeService, AgentNotifyUserNudgeService);
   }
 }
-
-registerFeature(NotifyFeature);

@@ -1,16 +1,33 @@
-import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { bashPathOf, createTestHome, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import {
+  bashPathOf,
+  corpusProblems,
+  createTestHome,
+  installCorpus,
+  installedCorpusPath,
+  recipeOf,
+  releasedCorpora,
+  RELEASED_ANSWER,
+  RELEASED_PROMPT,
+  slashPathOf,
+  until,
+  writeKimiConfig,
+  type ReleasedCorpus,
+  type TestHome,
+} from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapSocket, type KapTurn } from '@moonshot-ai/testkit/kap';
 import { bash, fakeModelConfig, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
-import { corpusProblems, installCorpus, releasedCorpora, RELEASED_ANSWER, RELEASED_PROMPT, type ReleasedCorpus } from './support/released-corpus';
+import { untilTurnEndedOnDisk } from './support/released-corpus';
 
 const test = base.extend<ModelFixtures>(modelFixtures());
 const corpora = await releasedCorpora();
+const greetings = corpora.filter(corpus => recipeOf(corpus) === 'greeting');
 const CORPUS_TIMEOUT_MS = 90_000;
 
 function startServer(home: TestHome): Promise<KapProcess> {
@@ -49,12 +66,7 @@ async function continueAndRecover(corpus: ReleasedCorpus, home: TestHome, model:
     await second.prompt(id, 'Continue the greeting.');
     await second.waitIdle(id);
     completed = await second.turns(id);
-    const turnNumber = completed.at(-1)?.['turn_number'];
-    const wire = join(home.dataDir, Object.keys(corpus.manifest.files).find(name => name.endsWith('/agents/main/wire.jsonl'))!);
-    await until(`the turn continuing ${writer} is on disk before the process is killed`, async () => (await readFile(wire, 'utf8')).trimEnd().split('\n').some(line => {
-      const record = JSON.parse(line) as { type: string; turnId?: number; reason?: string };
-      return record.type === 'turn.ended' && record.turnId === turnNumber && record.reason === 'completed';
-    }));
+    await untilTurnEndedOnDisk(corpus, home, completed.at(-1)?.['turn_number']);
   } finally {
     await second.crash();
   }
@@ -76,10 +88,10 @@ test('every released corpus is complete and unchanged since it was captured', as
   for (const corpus of corpora) expect(await corpusProblems(corpus), corpus.manifest.writer).toEqual([]);
 });
 
-test('[L0:kap.cold-recovery] continues sessions written by every released version in fresh KAP processes and recovers the completed turn after a crash', { timeout: CORPUS_TIMEOUT_MS * Math.max(corpora.length, 1) }, async ({ model }) => {
-  expect(corpora.map(corpus => corpus.version), 'released corpora').not.toEqual([]);
+test('continues the greeting sessions released versions wrote in fresh KAP processes and recovers the completed turn after a crash', { timeout: CORPUS_TIMEOUT_MS * Math.max(greetings.length, 1) }, async ({ model }) => {
+  expect(greetings.map(corpus => corpus.version), 'released greeting corpora').not.toEqual([]);
   await model.listen();
-  for (const corpus of corpora) {
+  for (const corpus of greetings) {
     const home = await createTestHome(`cold-recovery-${corpus.version}`);
     try {
       await continueAndRecover(corpus, home, model);
@@ -132,8 +144,34 @@ async function toolOutputOf(model: FakeModel, request: number): Promise<string |
   return model.request(request).view.messages.find((message) => message.role === 'tool')?.text.replace(/^Wall time: \d+\.\d{3} seconds\n/, '');
 }
 
+interface MainWireRecord {
+  readonly type: string;
+  readonly promptId?: string;
+  readonly turnId?: number;
+  readonly message?: { readonly id?: string };
+  readonly event?: { readonly type?: string; readonly turnId?: string };
+}
+
+async function mainWireOf(home: TestHome, sessionId: string): Promise<readonly MainWireRecord[]> {
+  const sessions = join(home.dataDir, 'sessions');
+  for (const workspace of await readdir(sessions)) {
+    const wire = join(sessions, workspace, sessionId, 'agents', 'main', 'wire.jsonl');
+    if (!existsSync(wire)) continue;
+    return (await readFile(wire, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line) as MainWireRecord);
+  }
+  return [];
+}
+
+async function promptRequestOnDisk(home: TestHome, sessionId: string, promptId: string): Promise<boolean> {
+  const records = await mainWireOf(home, sessionId);
+  const turnId = records.find((record) => record.type === 'turn.prompt' && record.promptId === promptId)?.turnId;
+  return turnId !== undefined &&
+    records.some((record) => record.type === 'context.append_message' && record.message?.id === promptId) &&
+    records.some((record) => record.type === 'context.append_loop_event' && record.event?.type === 'step.begin' && record.event.turnId === String(turnId));
+}
+
 test('keeps a released session without an environment cwd following the current root of its workspace', { timeout: CORPUS_TIMEOUT_MS }, async ({ model }) => {
-  const corpus = corpora.at(-1)!;
+  const corpus = greetings.at(-1)!;
   await model.listen();
   const home = await createTestHome(`cold-recovery-follow-${corpus.version}`);
   try {
@@ -147,17 +185,17 @@ test('keeps a released session without an environment cwd following the current 
     const id = corpus.manifest.sessionId;
     const server = await startServer(home);
     try {
-      expect((await server.session(id)).cwd, 'cwd of the released session').toBe(moved);
+      expect((await server.session(id)).cwd, 'cwd of the released session').toBe(slashPathOf(moved));
       model.script(bash('pwd -P'), say('Still at the root.'));
       const before = model.requests('main').length;
       await server.prompt(id, 'Where are you?');
       await server.waitIdle(id);
       expect(await toolOutputOf(model, before + 1)).toBe(`${bashPathOf(await realpath(moved))}\n`);
-      expect((await server.session(id)).cwd).toBe(moved);
+      expect((await server.session(id)).cwd).toBe(slashPathOf(moved));
     } finally {
       await server.close();
     }
-    const state = join(home.dataDir, Object.keys(corpus.manifest.files).find((name) => name.endsWith('/state.json'))!);
+    const state = installedCorpusPath(corpus, Object.keys(corpus.manifest.files).find((name) => name.endsWith('/state.json'))!, home);
     expect(JSON.parse(await readFile(state, 'utf8')), 'state.json of the released session').not.toHaveProperty('environmentCwd');
   } finally {
     await home.remove();
@@ -213,7 +251,7 @@ test('continues a session at the root of a managed project in the new folder aft
   }
 });
 
-test('keeps a pinned session in its directory after the server crashes mid-turn and restarts', { timeout: CORPUS_TIMEOUT_MS }, async ({ model }) => {
+test('keeps a pinned session in its directory and its interrupted prompt after the server crashes mid-turn and restarts', { timeout: CORPUS_TIMEOUT_MS }, async ({ model }) => {
   await model.listen();
   const home = await createTestHome('cold-recovery-pinned');
   try {
@@ -225,10 +263,12 @@ test('keeps a pinned session in its directory after the server crashes mid-turn 
     try {
       const atMain = await first.createSession({ cwd: main });
       created = await first.createSession({ cwd: pinnedDir });
-      expect(created).toMatchObject({ workspace_id: atMain.workspace_id, cwd: pinnedDir });
+      expect(created).toMatchObject({ workspace_id: atMain.workspace_id, cwd: slashPathOf(pinnedDir) });
       model.script(held('mid-turn', say('never finished')));
-      await first.prompt(created.id, 'Start something long.');
+      const prompt = await first.prompt(created.id, 'Start something long.');
       await model.hold('mid-turn').reached();
+      await until('the interrupted prompt and its request are on disk before the process is killed', () =>
+        promptRequestOnDisk(home, created.id, prompt.user_message_id));
     } finally {
       await first.crash();
     }
@@ -236,13 +276,21 @@ test('keeps a pinned session in its directory after the server crashes mid-turn 
     const second = await startServer(home);
     try {
       expect(second.pid).not.toBe(first.pid);
-      expect(await second.session(created.id)).toMatchObject({ workspace_id: created.workspace_id, cwd: pinnedDir });
+      expect(await second.session(created.id)).toMatchObject({ workspace_id: created.workspace_id, cwd: slashPathOf(pinnedDir) });
+      expect(await second.turns(created.id), 'turns after the crash').toMatchObject([{
+        status: 'ended',
+        outcome: 'interrupted',
+        end_reason: 'aborted',
+        items: [{ type: 'user_message', text: 'Start something long.' }],
+      }]);
+      const interrupted = model.requests('main').at(-1)!.view.messages;
       model.script(bash('pwd -P'), say('Still pinned.'));
       const before = model.requests('main').length;
       await second.prompt(created.id, 'Where are you?');
       await second.waitIdle(created.id);
+      expect(model.requests('main')[before]!.view.messages.slice(0, interrupted.length), 'context after the crash').toEqual(interrupted);
       expect(await toolOutputOf(model, before + 1)).toBe(`${bashPathOf(await realpath(pinnedDir))}\n`);
-      expect(await second.session(created.id)).toMatchObject({ cwd: pinnedDir });
+      expect(await second.session(created.id)).toMatchObject({ cwd: slashPathOf(pinnedDir) });
     } finally {
       await second.close();
     }
@@ -270,7 +318,7 @@ test('revives the repository project of a pinned worktree session whose project 
     });
     const second = await startServer(home);
     try {
-      expect(await second.session(created.id)).toMatchObject({ workspace_id: created.workspace_id, cwd: worktree });
+      expect(await second.session(created.id)).toMatchObject({ workspace_id: created.workspace_id, cwd: slashPathOf(worktree) });
       model.script(bash('pwd -P'), say('Revived.'));
       const before = model.requests('main').length;
       await second.prompt(created.id, 'Where are you?');

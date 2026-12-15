@@ -1,22 +1,30 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
-import { getLiveSessionById, IAgentLifecycleService, IEventBus } from '@moonshot-ai/agent-core-v2';
+import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import { call, createFakeModel, exitPlanMode, say, write, type FakeModel } from '@moonshot-ai/testkit/model';
+import {
+  askUserQuestion,
+  call,
+  createFakeModel,
+  exitPlanMode,
+  FAKE_PROVIDER_DEFAULTS,
+  fakeModelConfig,
+  held,
+  reply,
+  say,
+  write,
+  type FakeModel,
+} from '@moonshot-ai/testkit/model';
+import { removeDirectory, slashPathOf, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AcpInteractionBridge } from '../src/interaction-bridge';
 import { AcpSession, mapPromptLaunchError } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
-import { writeFakeModelConfig, type FakeModelConfigOptions } from './_helpers/fakeModelConfig';
 import { solidPngBase64 } from './_helpers/png';
-
-const STDIO_MCP_FIXTURE = fileURLToPath(
-  new URL('../../agent-core-v2/test/mcpCore/fixtures/mock-stdio-server.mjs', import.meta.url),
-);
 
 describe('acp-server real prompt turn (scripted LLM)', () => {
   let homeDir: string | undefined;
@@ -38,7 +46,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -58,12 +66,15 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
   async function boot(
     clientCapabilities: Record<string, unknown> = {},
     imageInput = false,
-    defaults?: Pick<FakeModelConfigOptions, 'defaultPlanMode' | 'defaultPermissionMode'>,
+    defaults?: Pick<KimiConfig, 'defaultPlanMode' | 'defaultPermissionMode' | 'extra'>,
   ): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-e2e-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { image: imageInput, baseUrl: model.origin, ...defaults });
+    await writeKimiConfig(homeDir, {
+      ...fakeModelConfig(model, { type: 'openai', capabilities: imageInput ? ['image_in'] : undefined }),
+      ...defaults,
+    });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     if (clientCapabilities['terminal'] === true) installTerminalClient(client);
@@ -100,6 +111,33 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(usageUpdate?.size).toBe(262144);
     expect(usageUpdate?.used).toBeGreaterThan(0);
     expect(usageUpdate?.cost).toBeUndefined();
+  }, 30_000);
+
+  it('replays a file tool card at the session directory, even when the editor loads the session from another one', async () => {
+    const c = await boot();
+    const project = join(homeDir!, 'project');
+    const elsewhere = join(homeDir!, 'elsewhere');
+    await mkdir(project);
+    await mkdir(elsewhere);
+    await writeFile(join(project, 'notes.txt'), 'hello\n');
+    model!.script(call('Read', { path: 'notes.txt' }, { id: 'call_read' }), say('read it'));
+
+    const created = (await c.send('session/new', { cwd: project, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+    await c.send('session/prompt', { sessionId: created.sessionId, prompt: [{ type: 'text', text: 'read the notes' }] });
+
+    const beforeLoad = c.sessionUpdates().length;
+    await c.send('session/load', { sessionId: created.sessionId, cwd: elsewhere, mcpServers: [] });
+    type ToolCallWire = { sessionUpdate?: string; toolCallId?: string; locations?: Array<{ path: string }> };
+    const replayed = c
+      .sessionUpdates()
+      .slice(beforeLoad)
+      .map((m) => (m.params as { update?: ToolCallWire }).update)
+      .find((u) => u?.sessionUpdate === 'tool_call' && u.toolCallId?.endsWith(':call_read'));
+    const located = replayed?.locations?.[0]?.path;
+
+    expect(located).toBeDefined();
+    expect(await realpath(located!)).toBe(await realpath(join(project, 'notes.txt')));
   }, 30_000);
 
   it.each([
@@ -204,6 +242,31 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       .find((u) => u?.sessionUpdate === 'tool_call_update' && u?.status === 'completed');
     expect(terminal).toBeDefined();
     expect(model!.requests()[1]?.rawBody).toContain('hello_from_bash');
+  }, 30_000);
+
+  it('keeps a command card on the editor terminal, without repeating its output as text, when the editor offers terminals', async () => {
+    const c = await boot({ terminal: true });
+    model!.script(call('Bash', { command: 'printf terminal_probe' }, { id: 'call_term' }), say('ran it'));
+    c.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const result = (await c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'run it' }],
+    })) as { stopReason: string };
+    expect(result.stopReason).toBe('end_turn');
+    expect(model!.requests()[1]?.rawBody).toContain('delta_stream');
+
+    type ToolCallWire = { sessionUpdate?: string; toolCallId?: string; content?: Array<{ type: string }> };
+    const cardUpdates = c
+      .sessionUpdates()
+      .map((m) => (m.params as { update?: ToolCallWire }).update)
+      .filter((u) => u?.sessionUpdate === 'tool_call_update' && u.toolCallId?.endsWith(':call_term'));
+    expect(cardUpdates.at(-1)?.content).toEqual([{ type: 'terminal', terminalId: 'term-1' }]);
+    expect(JSON.stringify(cardUpdates)).not.toContain('delta_stream');
   }, 30_000);
 
   it('bridges AskUserQuestion through elicitation/create for form-capable clients', async () => {
@@ -368,12 +431,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     const upgrade = updates.find(
       (u) => u?.sessionUpdate === 'tool_call_update' && u?.locations !== undefined,
     );
-    expect(upgrade?.locations?.[0]?.path).toBe(filePath);
+    expect(upgrade?.locations?.[0]?.path).toBe(slashPathOf(filePath));
 
     const terminal = updates.find(
       (u) => u?.sessionUpdate === 'tool_call_update' && u?.status === 'completed',
     );
-    expect(terminal?.locations?.[0]?.path).toBe(filePath);
+    expect(terminal?.locations?.[0]?.path).toBe(slashPathOf(filePath));
   }, 30_000);
 
   it('settles as cancelled without launching a turn when cancel arrives during image compression', async () => {
@@ -392,6 +455,28 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     expect(result.stopReason).toBe('cancelled');
     expect(model!.requests().length).toBe(0);
+  }, 30_000);
+
+  it('compresses prompt images to the configured [image] max_edge_px before the model sees them', async () => {
+    const c = await boot({}, true, { extra: { image: { max_edge_px: 1200 } } });
+    model!.script(say('seen'));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const result = (await c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'image', data: solidPngBase64(3600, 1800), mimeType: 'image/png' }],
+    })) as { stopReason: string };
+
+    expect(result.stopReason).toBe('end_turn');
+    const sent = model!
+      .requests()
+      .map((request) => /data:image\/png;base64,([A-Za-z0-9+/=]+)/.exec(request.rawBody)?.[1])
+      .find((data) => data !== undefined);
+    const png = Buffer.from(sent ?? '', 'base64');
+    expect({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) }).toEqual({ width: 1200, height: 600 });
   }, 30_000);
 
   it('streams tool-call args deltas: lazy pending CREATE → cumulative update → started upgrade → completed', async () => {
@@ -589,6 +674,306 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     ).toBe(true);
     expect(updates.some((u) => u?.title === 'raw-stdout-bytes')).toBe(false);
   }, 30_000);
+
+  it('maps core llm.delta.part events to ACP chunks and resets stream tool ids on retry and step end', async () => {
+    const c = await boot();
+    model!.script(held('acp-core-deltas', say('done')));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'stream' }],
+    });
+    await model!.hold('acp-core-deltas').reached();
+
+    const session = getLiveSessionById(c.server.core.accessor, created.sessionId)!;
+    const bus = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
+    const emit = (event: CoreLoopEvent['event']): void => {
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event }));
+    };
+
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, block: 0, part: { type: 'text', text: 'Hello ' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, block: 0, part: { type: 'think', think: 'pondering' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, block: 0, part: { type: 'think', think: 'secret-thought', hidden: true } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 42, argumentsPart: 'orphan-before-function' } });
+
+    emit({
+      type: 'llm.delta.part',
+      turnId: 0,
+      step: 1,
+      part: { type: 'function', id: 'call_step1', name: 'Bash', arguments: '', _streamIndex: 0 },
+    });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '{"command":' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"echo hi"}' } });
+
+    emit({
+      type: 'llm.retry',
+      turnId: 0,
+      step: 1,
+      reason: 'backoff',
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 3,
+      delayMs: 0,
+      error: { kind: 'rate_limit', message: 'slow down', requestId: null, retryAfterMs: null, headers: null, retryable: true },
+    });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: 'orphan-after-retry' } });
+
+    emit({
+      type: 'llm.delta.part',
+      turnId: 0,
+      step: 2,
+      part: { type: 'function', id: 'call_step2', name: 'Read', arguments: '', _streamIndex: 0 },
+    });
+    emit({ type: 'step.ended', turnId: 0, step: 2, outcome: { type: 'continue' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 2, part: { type: 'tool_call_part', index: 0, argumentsPart: 'orphan-after-step-end' } });
+
+    await vi.waitFor(() => {
+      const text = JSON.stringify(c.sessionUpdates());
+      expect(text).toContain('pondering');
+      expect(text).toContain('{\\"command\\":\\"echo hi\\"}');
+      expect(text).toContain('call_step2');
+    }, 10_000);
+
+    model!.hold('acp-core-deltas').release();
+    expect(await promptPromise).toEqual({ stopReason: 'end_turn' });
+
+    type Update = {
+      sessionUpdate?: string;
+      toolCallId?: string;
+      status?: string;
+      title?: string;
+      content?: { type: string; text?: string };
+    };
+    const updates = c.sessionUpdates().map((m) => (m.params as { update: Update }).update);
+    const serialized = JSON.stringify(updates);
+    expect(serialized).not.toContain('secret-thought');
+    expect(serialized).not.toContain('orphan-before-function');
+    expect(serialized).not.toContain('orphan-after-retry');
+    expect(serialized).not.toContain('orphan-after-step-end');
+
+    const step1 = updates.filter((u) => u.toolCallId === '0:call_step1');
+    expect(step1[0]).toMatchObject({ sessionUpdate: 'tool_call', status: 'pending', title: 'Bash' });
+    expect(step1.at(-1)).toMatchObject({
+      sessionUpdate: 'tool_call_update',
+      status: 'in_progress',
+      content: [{ type: 'content', content: { type: 'text', text: '{"command":"echo hi"}' } }],
+    });
+    expect(updates.filter((u) => u.toolCallId === '0:call_step2')).toHaveLength(1);
+  }, 30_000);
+
+  it('shows what a running command has printed when the editor offers no terminal', async () => {
+    const c = await boot();
+    model!.script(call('Bash', { command: "printf 'rea%s\\n' dy; sleep 30" }, { id: 'call_slow' }));
+    c.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'run the slow command' }],
+    });
+
+    type ToolCallWire = {
+      sessionUpdate?: string;
+      toolCallId?: string;
+      status?: string;
+      content?: Array<{ type: string; content?: { type: string; text?: string } }>;
+    };
+    const cardUpdates = () =>
+      c
+        .sessionUpdates()
+        .map((m) => (m.params as { update?: ToolCallWire }).update)
+        .filter((u) => u?.sessionUpdate === 'tool_call_update' && u.toolCallId?.endsWith(':call_slow'))
+        .map((u) => ({ status: u?.status, text: (u?.content ?? []).map((part) => part.content?.text ?? '').join('') }));
+    await vi.waitFor(() => {
+      expect(cardUpdates().map((u) => u.text)).toContain('ready\n');
+    }, 10_000);
+    expect(cardUpdates().map((u) => u.status)).not.toEqual(expect.arrayContaining(['completed']));
+    expect(cardUpdates().map((u) => u.status)).not.toEqual(expect.arrayContaining(['failed']));
+
+    c.notify('session/cancel', { sessionId: created.sessionId });
+    const result = (await promptPromise) as { stopReason: string };
+    expect(result.stopReason).toBe('cancelled');
+    expect(cardUpdates().at(-1)?.status).toBe('failed');
+    expect(cardUpdates().at(-1)?.text).toContain('ready');
+  }, 30_000);
+
+  describe('when the editor learns the turn id only after the model has called a tool', () => {
+    type ReactToPending = (pending: readonly Interaction[], release: () => void) => void;
+
+    const releaseOnceAnInteractionIsPending: ReactToPending = (pending, release) => {
+      if (pending.length > 0) release();
+    };
+
+    function holdLaunch(react: ReactToPending, land: (launched: unknown) => unknown = (launched) => launched): () => void {
+      let releaseLaunch!: () => void;
+      const launchHeld = new Promise<void>((resolve) => {
+        releaseLaunch = resolve;
+      });
+      const sessions = AcpSession.prototype as unknown as {
+        driveLaunch(this: AcpSession, launch: Promise<unknown>): Promise<unknown>;
+      };
+      const driveLaunch = sessions.driveLaunch;
+      const heldLaunch = vi.spyOn(sessions, 'driveLaunch').mockImplementation(function (this: AcpSession, launch) {
+        return driveLaunch.call(
+          this,
+          launch.then(async (launched) => {
+            await launchHeld;
+            return land(launched);
+          }),
+        );
+      });
+      const bridges = AcpInteractionBridge.prototype as unknown as {
+        onPendingChanged(this: AcpInteractionBridge, pending: readonly Interaction[]): void;
+      };
+      const onPendingChanged = bridges.onPendingChanged;
+      const watchedBridge = vi.spyOn(bridges, 'onPendingChanged').mockImplementation(function (this: AcpInteractionBridge, pending) {
+        onPendingChanged.call(this, pending);
+        react(pending, releaseLaunch);
+      });
+      return () => {
+        heldLaunch.mockRestore();
+        watchedBridge.mockRestore();
+      };
+    }
+
+    type WireToolCall = { sessionUpdate?: string; toolCallId?: string; rawInput?: { questions?: unknown[] } };
+    type WirePermission = { toolCall?: { toolCallId?: string } };
+
+    function permissionRequestIndex(c: TestClient): number {
+      return c.received.findIndex((m) => m.method === 'session/request_permission');
+    }
+
+    function announcedIndex(c: TestClient, toolCallId: string | undefined, matches: (update: WireToolCall) => boolean): number {
+      return c.received.findIndex((m) => {
+        if (m.method !== 'session/update') return false;
+        const update = (m.params as { update?: WireToolCall }).update;
+        return update !== undefined && update.toolCallId === toolCallId && matches(update);
+      });
+    }
+
+    async function prompt(c: TestClient, text: string): Promise<string> {
+      const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+      await c.waitForSessionUpdate('available_commands_update', 10_000);
+      const result = (await c.send('session/prompt', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text }],
+      })) as { stopReason: string };
+      return result.stopReason;
+    }
+
+    it('announces every question of the tool call before asking the editor the first one', async () => {
+      const restore = holdLaunch(releaseOnceAnInteractionIsPending);
+      try {
+        const c = await boot();
+        model!.script(askUserQuestion({
+          questions: [
+            { question: 'Which database should we use?', header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false },
+            { question: 'Which cache should we use?', header: 'Cache', options: [{ label: 'Redis' }, { label: 'None' }], multi_select: false },
+          ],
+        }, { id: 'call_q' }));
+        model!.script(say('noted'));
+        c.onRequest('session/request_permission', () => ({ outcome: { outcome: 'selected', optionId: 'q0_opt_1' } }));
+
+        expect(await prompt(c, 'Help me set up storage.')).toBe('end_turn');
+
+        const asked = permissionRequestIndex(c);
+        expect(asked).toBeGreaterThanOrEqual(0);
+        const toolCallId = (c.received[asked]!.params as WirePermission).toolCall?.toolCallId;
+        expect(toolCallId).toMatch(/:call_q$/);
+        const announced = announcedIndex(c, toolCallId, (update) => update.rawInput?.questions?.length === 2);
+        expect(announced).toBeGreaterThanOrEqual(0);
+        expect(announced).toBeLessThan(asked);
+      } finally {
+        restore();
+      }
+    }, 30_000);
+
+    it('shows the tool call to the editor before asking it to approve the call', async () => {
+      const restore = holdLaunch(releaseOnceAnInteractionIsPending);
+      try {
+        const c = await boot();
+        model!.script(write({ path: 'late-turn.txt', content: 'written after approval\n' }, { id: 'call_w' }));
+        model!.script(say('done'));
+        c.onRequest('session/request_permission', () => ({ outcome: { outcome: 'selected', optionId: 'approve_once' } }));
+
+        expect(await prompt(c, 'Write the file.')).toBe('end_turn');
+
+        const asked = permissionRequestIndex(c);
+        expect(asked).toBeGreaterThanOrEqual(0);
+        const toolCallId = (c.received[asked]!.params as WirePermission).toolCall?.toolCallId;
+        expect(toolCallId).toMatch(/:call_w$/);
+        const announced = announcedIndex(c, toolCallId, (update) => update.sessionUpdate === 'tool_call');
+        expect(announced).toBeGreaterThanOrEqual(0);
+        expect(announced).toBeLessThan(asked);
+        expect(await readFile(join(homeDir!, 'late-turn.txt'), 'utf8')).toBe('written after approval\n');
+      } finally {
+        restore();
+      }
+    }, 30_000);
+
+    it('still asks the editor to approve the call when the prompt fails before the editor learns the turn id', async () => {
+      const restore = holdLaunch(releaseOnceAnInteractionIsPending, () => {
+        throw new Error('the prompt launch was lost');
+      });
+      try {
+        const c = await boot();
+        model!.script(write({ path: 'lost-launch.txt', content: 'written after approval\n' }, { id: 'call_w' }));
+        model!.script(say('done'));
+        c.onRequest('session/request_permission', () => ({ outcome: { outcome: 'selected', optionId: 'approve_once' } }));
+
+        await expect(prompt(c, 'Write the file.')).rejects.toThrow('session prompt failed');
+
+        await vi.waitFor(() => {
+          expect(model!.requests()).toHaveLength(2);
+        }, 10_000);
+        const asked = permissionRequestIndex(c);
+        expect(asked).toBeGreaterThanOrEqual(0);
+        expect((c.received[asked]!.params as WirePermission).toolCall?.toolCallId).toMatch(/:call_w$/);
+        expect(await readFile(join(homeDir!, 'lost-launch.txt'), 'utf8')).toBe('written after approval\n');
+      } finally {
+        restore();
+      }
+    }, 30_000);
+
+    it('does not ask the editor about a call the user stopped before the editor learned the turn id', async () => {
+      let stopTurn = (): void => undefined;
+      let stopped = false;
+      const restore = holdLaunch((pending, release) => {
+        if (pending.length > 0) {
+          stopped = true;
+          stopTurn();
+          return;
+        }
+        if (stopped) release();
+      });
+      try {
+        const c = await boot();
+        model!.script(write({ path: 'stopped.txt', content: 'never written\n' }, { id: 'call_w' }));
+        c.onRequest('session/request_permission', () => ({ outcome: { outcome: 'cancelled' } }));
+        const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+        await c.waitForSessionUpdate('available_commands_update', 10_000);
+        stopTurn = () => {
+          c.notify('session/cancel', { sessionId: created.sessionId });
+        };
+
+        const result = (await c.send('session/prompt', {
+          sessionId: created.sessionId,
+          prompt: [{ type: 'text', text: 'Write the file.' }],
+        })) as { stopReason: string };
+
+        expect(stopped).toBe(true);
+        expect(result.stopReason).toBe('cancelled');
+        expect(c.received.filter((m) => m.method === 'session/request_permission')).toEqual([]);
+        await expect(readFile(join(homeDir!, 'stopped.txt'), 'utf8')).rejects.toThrow();
+      } finally {
+        restore();
+      }
+    }, 30_000);
+  });
 });
 
 describe('mapPromptLaunchError', () => {
@@ -626,7 +1011,7 @@ describe('acp-server prompt error hygiene', () => {
       client = undefined;
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -679,7 +1064,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -688,7 +1073,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     homeDir = await mkdtemp(join(tmpdir(), 'acp-builtin-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { baseUrl: model.origin });
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
     return client;
@@ -740,9 +1125,9 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     const { chunk, stopReason } = await runSlash(c, sessionId, '/status');
     expect(stopReason).toBe('end_turn');
     expect(chunk).toContain(`Session: ${sessionId}`);
-    expect(chunk).toContain('Model: fake');
+    expect(chunk).toContain(`Model: ${FAKE_PROVIDER_DEFAULTS.alias}`);
     expect(chunk).toContain('Mode: default');
-    expect(chunk).toContain(`Working directory: ${homeDir}`);
+    expect(chunk).toContain(`Working directory: ${slashPathOf(homeDir!)}`);
     expect(model!.requests().length).toBe(0);
   }, 30_000);
 
@@ -777,7 +1162,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
           type: 'http',
           name: 'mock',
           url: 'http://127.0.0.1:1/mcp',
-          headers: [{ name: 'X-Test-Fixture', value: STDIO_MCP_FIXTURE }],
+          headers: [{ name: 'X-Test-Fixture', value: 'example' }],
         },
       ],
     })) as { sessionId: string };
@@ -889,7 +1274,7 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -953,12 +1338,12 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
 
   async function boot(
     clientCapabilities: Record<string, unknown>,
-    defaults?: Pick<FakeModelConfigOptions, 'defaultPermissionMode'>,
+    defaults?: Pick<KimiConfig, 'defaultPermissionMode' | 'hooks'>,
   ): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-terminal-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { baseUrl: model.origin, ...defaults });
+    await writeKimiConfig(homeDir, { ...fakeModelConfig(model, { type: 'openai' }), ...defaults });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     return client;
@@ -1064,6 +1449,62 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
       );
       expect(created).toBeGreaterThanOrEqual(0);
       expect(announced).toBeGreaterThan(created);
+
+      const t = terminals[0]!;
+      const updates = toolCallUpdates(c);
+      const attached = updates.find((u) => u.content?.[0]?.type === 'terminal');
+      expect(attached?.content?.[0]?.terminalId).toBe(t.id);
+      const completed = updates.find((u) => u.status === 'completed');
+      expect(completed?.content).toEqual([{ type: 'terminal', terminalId: t.id }]);
+    } finally {
+      heldLaunch.mockRestore();
+    }
+  }, 30_000);
+
+  it('attaches the terminal of a Stop hook continuation that runs Bash before the editor prompt learns its turn', async () => {
+    let releaseLaunch!: () => void;
+    const launchHeld = new Promise<void>((resolve) => {
+      releaseLaunch = resolve;
+    });
+    const sessions = AcpSession.prototype as unknown as {
+      driveLaunch(this: AcpSession, launch: Promise<unknown>): Promise<unknown>;
+    };
+    const driveLaunch = sessions.driveLaunch;
+    const heldLaunch = vi.spyOn(sessions, 'driveLaunch').mockImplementation(function (this: AcpSession, launch) {
+      return driveLaunch.call(
+        this,
+        launch.then(async (launched) => {
+          await launchHeld;
+          return launched;
+        }),
+      );
+    });
+    try {
+      const decision = JSON.stringify({
+        hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'Also list the files.' },
+      });
+      const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
+      const c = await boot({ terminal: true }, { defaultPermissionMode: 'yolo', hooks: [{ event: 'Stop', command: stopHook }] });
+      const terminals = fakeTerminalClient(c, 'parser.ts\n');
+      c.onRequest('terminal/wait_for_exit', async () => {
+        releaseLaunch();
+        await c.waitForSessionUpdate('tool_call', 10_000);
+        return { exitCode: 0, signal: null };
+      });
+      model!.script(say('The parser reads tokens.'));
+      model!.script(reply(say(' Listing the files.'), call('Bash', { command: 'ls' }, { id: 'call_1' })));
+      model!.script(say(' I touched parser.ts.'));
+
+      const { stopReason } = await runPrompt(c);
+      expect(stopReason).toBe('end_turn');
+      const agentText = () =>
+        c
+          .sessionUpdates()
+          .map((m) => (m.params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update)
+          .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+          .map((u) => u?.content?.text ?? '')
+          .join('');
+      await expect.poll(agentText).toBe('The parser reads tokens. Listing the files. I touched parser.ts.');
 
       const t = terminals[0]!;
       const updates = toolCallUpdates(c);

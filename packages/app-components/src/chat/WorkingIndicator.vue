@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineProps<{
   label?: string;
+  labelDetail?: string | null;
   idle?: boolean;
   staticLabel?: boolean;
 }>();
@@ -14,7 +15,9 @@ defineProps<{
         <span class="wi-eye wi-eye--right" />
       </span>
     </span>
-    <span v-if="label" class="wi-label">{{ label }}</span>
+    <span v-if="label || labelDetail" class="wi-label">
+      {{ label }}<span v-if="labelDetail" aria-hidden="true"> · {{ labelDetail }}</span>
+    </span>
     <slot />
   </div>
 </template>
@@ -30,6 +33,7 @@ defineProps<{
   font-size: var(--markdown-body-font-size);
   line-height: var(--markdown-body-line-height);
   color: var(--color-text-muted);
+  user-select: none;
 }
 
 .wi-face {

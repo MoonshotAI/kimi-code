@@ -3,11 +3,12 @@ import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vu
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
-import { copyTextToClipboard, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, fileTypeIcon, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
-import { OpenFileLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { OpenFileLinkKey, OpenMarkdownImageKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
-import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useWarningsStore } from '@moonshot-ai/app-client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
@@ -34,10 +35,16 @@ async function resolveMarkdownImage(src: string): Promise<string> {
   return resolved;
 }
 provide(ResolveImageKey, resolveMarkdownImage);
+const parentOpenImage = inject(OpenMarkdownImageKey, undefined);
+provide(
+  OpenMarkdownImageKey,
+  parentOpenImage &&
+    ((payload) => parentOpenImage({ ...payload, path: payload.path === undefined ? undefined : resolveImageSrc(payload.path) })),
+);
 provide(OpenFileLinkKey, undefined);
 
 function resolveMarkdownLinkDir(href: string): string {
-  if (href.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(href) || href.startsWith('\\\\')) {
+  if (href === '~' || href.startsWith('~/') || href.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(href) || href.startsWith('\\\\')) {
     return href;
   }
   return resolveRelativePath(href, markdownBaseDir.value);
@@ -233,6 +240,12 @@ const imageSrc = computed<string | null>(() => {
   return null;
 });
 
+const imageFailed = ref(false);
+watch(imageSrc, () => {
+  imageFailed.value = false;
+});
+const imageVisible = computed(() => imageSrc.value !== null && !imageFailed.value);
+
 const PDF_VIEWER_PARAMS = '#toolbar=0&navpanes=0';
 
 const pdfSrc = computed<string | null>(() => {
@@ -282,14 +295,16 @@ const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.fi
 
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 
-const openInService = inject(OpenInServiceKey);
-const localFiles = computed(() => workspacesStore().isLocalWorkspace);
+const openInService = inject(OpenInServiceKey, undefined);
+const { isLocalWorkspace: localFiles } = useWorkspaceViews();
 const hostActions = computed(() => Boolean(props.externalActions) && localFiles.value);
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const warningsStore = useWarningsStore();
 const canOpenInDefaultApp = computed(
   () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
 );
+
+const unsupportedFileIsImage = computed(() => fileTypeIcon(openTargetPath.value) === 'ft-image');
 
 async function openInDefaultApp(): Promise<void> {
   if (!canOpenInDefaultApp.value || openWithDefaultApp === undefined) return;
@@ -514,22 +529,22 @@ function menuDownload(): void {
       </div>
 
       <div class="fp-content">
-        <div v-if="error && !loading" class="fp-empty fp-error">
+        <div v-if="error && !loading" class="fp-empty fp-error" data-panel-content>
           <span>{{ error }}</span>
-          <Button v-if="canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
+          <Button v-if="canOpenInDefaultApp" variant="secondary" @click="openInDefaultApp">
             <Icon name="external-link" size="sm" />
             {{ t('conversation.openInDefaultApp') }}
           </Button>
-          <Button v-if="closable" variant="secondary" size="sm" @click="emit('close')">
+          <Button v-if="closable" variant="secondary" @click="emit('close')">
             {{ t('filePreview.close') }}
           </Button>
         </div>
 
-        <div v-else-if="!file && !loading" class="fp-empty">
+        <div v-else-if="!file && !loading" class="fp-empty" data-panel-content>
           <slot name="empty">{{ t('filePreview.empty') }}</slot>
         </div>
 
-        <div v-else-if="loading" class="fp-loading">
+        <div v-else-if="loading" class="fp-loading" data-panel-content>
           <Spinner size="sm" aria-hidden="true" />
           <span>{{ t('filePreview.loading') }}</span>
         </div>
@@ -542,6 +557,7 @@ function menuDownload(): void {
         <div
           v-if="contentKind === 'markdown'"
           class="fp-body"
+          data-panel-content
           :class="{ 'fp-markdown': markdownMode === 'preview' }"
           :data-quote-display-lines="markdownMode === 'preview' || undefined"
         >
@@ -564,12 +580,12 @@ function menuDownload(): void {
         <!-- Body: JSON (pretty-printed: only an ACTUALLY reformatted document
              has FORMATTED display lines instead of source-file lines — the
              quote provenance marker tracks jsonReformatted) -->
-        <div v-else-if="contentKind === 'json'" class="fp-body fp-code" :data-quote-display-lines="jsonReformatted || undefined">
+        <div v-else-if="contentKind === 'json'" class="fp-body fp-code" data-panel-content :data-quote-display-lines="jsonReformatted || undefined">
           <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
         </div>
 
         <!-- Body: HTML (sandboxed preview + source mode) -->
-        <div v-else-if="contentKind === 'html'" class="fp-body">
+        <div v-else-if="contentKind === 'html'" class="fp-body" data-panel-content>
           <iframe
             v-if="htmlMode === 'preview'"
             class="fp-html-frame"
@@ -583,7 +599,7 @@ function menuDownload(): void {
         </div>
 
         <!-- Body: PDF -->
-        <div v-else-if="contentKind === 'pdf'" class="fp-body fp-pdf-wrap">
+        <div v-else-if="contentKind === 'pdf'" class="fp-body fp-pdf-wrap" data-panel-content>
           <iframe v-if="pdfSrc" class="fp-pdf-frame" :src="pdfSrc" :title="file.path"></iframe>
           <div v-else class="fp-binary-card">
             <span class="fp-binary-label">{{ t('filePreview.pdfNoPreview') }}</span>
@@ -591,7 +607,7 @@ function menuDownload(): void {
         </div>
 
         <!-- Body: CSV -->
-        <div v-else-if="contentKind === 'csv'" class="fp-body fp-table-wrap">
+        <div v-else-if="contentKind === 'csv'" class="fp-body fp-table-wrap" data-panel-content>
           <table class="fp-table">
             <tbody>
               <tr v-for="(row, ri) in csvRows" :key="ri" :class="lineClass(ri + 1)" :data-line="ri + 1">
@@ -603,38 +619,37 @@ function menuDownload(): void {
         </div>
 
         <!-- Body: Image (base64) -->
-        <div v-else-if="contentKind === 'image'" class="fp-body fp-image-wrap">
-          <template v-if="imageSrc">
+        <div v-else-if="contentKind === 'image'" class="fp-body fp-image-wrap" :class="{ 'fp-image-backdrop': imageVisible }" data-panel-content>
+          <template v-if="imageSrc && !imageFailed">
             <img
               :src="imageSrc"
               :alt="file.path"
               class="fp-image"
               :class="{ actual: imageFit === 'actual' }"
+              @error="imageFailed = true"
             />
           </template>
           <div v-else class="fp-binary-card">
             <span class="fp-binary-icon">
               <Icon name="image-off" size="lg" />
             </span>
-            <span class="fp-binary-label">{{ t('filePreview.imageNoPreview', { mime: file.mime, size: formatSize(file.size) }) }}</span>
+            <span class="fp-binary-label">{{ t('filePreview.unsupportedFormat') }}</span>
           </div>
         </div>
 
         <!-- Body: Text/Code (with line numbers) -->
-        <div v-else-if="contentKind === 'text'" class="fp-body fp-code">
+        <div v-else-if="contentKind === 'text'" class="fp-body fp-code" data-panel-content>
           <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
         </div>
 
         <!-- Body: Binary / unknown -->
-        <div v-else class="fp-body fp-binary-wrap">
+        <div v-else class="fp-body fp-binary-wrap" data-panel-content>
           <div class="fp-binary-card">
             <span class="fp-binary-icon">
-              <Icon name="file-off" size="lg" />
+              <Icon :name="unsupportedFileIsImage ? 'image-off' : 'file-off'" size="lg" />
             </span>
-            <span class="fp-binary-label">
-              {{ t('filePreview.binaryNoPreview', { mime: file.mime || t('filePreview.unknownType'), size: formatSize(file.size) }) }}
-            </span>
-            <Button v-if="canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
+            <span class="fp-binary-label">{{ t('filePreview.unsupportedFormat') }}</span>
+            <Button v-if="canOpenInDefaultApp" variant="secondary" @click="openInDefaultApp">
               <Icon name="external-link" size="sm" />
               {{ t('conversation.openInDefaultApp') }}
             </Button>
@@ -805,6 +820,9 @@ function menuDownload(): void {
   align-items: center;
   justify-content: center;
   padding: 24px;
+}
+
+.fp-image-backdrop {
   background: var(--panel2);
 }
 
@@ -829,14 +847,13 @@ function menuDownload(): void {
 
 .fp-binary-card {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 12px;
   padding: 20px 24px;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: 6px;
-  background: var(--color-surface);
   color: var(--color-text-faint);
   font-size: var(--text-base);
+  text-align: center;
   margin: 32px auto;
   max-width: 480px;
 }
@@ -845,10 +862,15 @@ function menuDownload(): void {
   color: var(--color-text-quaternary);
   flex: none;
 }
+
 .fp-error {
   flex-direction: column;
   padding: 24px;
   text-align: center;
+}
+
+.fp-error :deep(.ui-button) {
+  user-select: none;
 }
 
 @media (max-width: 640px) {
@@ -858,7 +880,6 @@ function menuDownload(): void {
 
 .fp-empty,
 .fp-loading { font-family: var(--font-ui); }
-.fp-binary-card { border: var(--p-hairline) solid var(--color-line); border-radius: var(--radius-md); }
 .fp-binary-label { font-family: var(--font-ui); }
 .fp-image { border-radius: var(--radius-md); }
 .seg-btn { font-family: var(--font-ui); }

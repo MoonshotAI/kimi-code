@@ -10,9 +10,12 @@ import type {
   ThinkingEffort,
   TokenUsage,
   ToolInputDisplay,
+  WorkLocation,
 } from '@moonshot-ai/kimi-code-sdk';
 
-import type { FollowUpBehavior, MarkdownConfig, NotificationsConfig, StatusLineConfig, TranscriptConfig, TuiMode, UpgradePreferences } from './config';
+export type { WorkLocation };
+
+import type { FollowUpBehavior, MarkdownConfig, NotificationsConfig, StatusLineConfig, TranscriptConfig, TuiMode, UpgradePreferences, WheelScrollLines } from './config';
 import type { PendingApproval, PendingQuestion } from './reverse-rpc/types';
 import type { ColorToken, ThemeName } from './theme';
 import type { MediaAttachment, VideoAttachment } from './utils/image-attachment-store';
@@ -36,9 +39,19 @@ export interface EnvironmentSlotState {
   readonly connectError?: string;
 }
 
+export interface ManagedWorkspaceSummary {
+  readonly hasBusinessWorkspace: boolean;
+  readonly workspaceName?: string;
+  readonly statusWorkspaceLine?: string;
+  readonly planLabel?: string;
+}
+
 export interface AppState {
   model: string;
   workDir: string;
+  projectRoot?: string;
+  isGitRepo?: boolean;
+  worktree?: WorkLocation['worktree'];
   additionalDirs: readonly string[];
   sessionId: string;
   permissionMode: PermissionMode;
@@ -67,6 +80,7 @@ export interface AppState {
   editorCommand: string | null;
   disablePasteBurst?: boolean;
   copyOnSelect?: boolean;
+  wheelScrollLines?: WheelScrollLines;
   renderLatex?: boolean;
   cacheExpiryHint?: boolean;
   disableFeedbackSurvey?: boolean;
@@ -84,6 +98,7 @@ export interface AppState {
   mcpServersSummary: string | null;
   banner?: BannerState | null;
   environment?: EnvironmentSlotState;
+  managedWorkspace?: ManagedWorkspaceSummary | null;
 }
 
 export function sumTokenUsage(total: TokenUsage): number | undefined {
@@ -194,7 +209,7 @@ export type TranscriptEntryKind =
   | 'cron'
   | 'goal';
 
-export type SkillActivationTrigger = 'user-slash' | 'model-tool' | 'nested-skill';
+export type SkillActivationTrigger = 'user-slash' | 'model-tool';
 
 export interface PluginCommandTranscriptData {
   readonly activationId: string;
@@ -260,7 +275,7 @@ export interface InlineSkillActivation {
   readonly occurrences?: readonly { commandName: string; start: number }[];
 }
 
-export type ModelSwitchPersistence = 'session' | 'model' | 'model-and-effort';
+export type ModelSwitchPersistence = 'session' | 'model';
 
 interface QueuedEntryBase {
   readonly text: string;
@@ -283,14 +298,6 @@ export interface QueuedBashCommand extends QueuedEntryBase {
   readonly agentId?: string;
 }
 
-export interface QueuedCompactCommand extends QueuedEntryBase {
-  readonly mode: 'compact';
-  readonly agentId?: string;
-  readonly compactInstruction?: string;
-  readonly compactRetries?: number;
-  readonly queuedAfterAutoSerial?: number;
-}
-
 export interface QueuedModelSwitch extends QueuedEntryBase {
   readonly mode: 'model-switch';
   readonly alias: string;
@@ -302,15 +309,19 @@ export interface QueuedModelSwitch extends QueuedEntryBase {
 export type QueuedMessage =
   | QueuedPromptMessage
   | QueuedBashCommand
-  | QueuedCompactCommand
   | QueuedModelSwitch;
+
+export interface ScheduledCompaction {
+  readonly promptId: string;
+  readonly instruction?: string;
+}
 
 export function isPromptQueuedMessage(message: QueuedMessage): message is QueuedPromptMessage {
   return message.mode === undefined || message.mode === 'prompt';
 }
 
 export function isQueuedCompactionBarrier(message: QueuedMessage): boolean {
-  return message.mode === 'compact' || message.mode === 'model-switch';
+  return message.mode === 'model-switch';
 }
 
 export type SteerOutcome = 'steered' | 'failed' | 'restored';
@@ -342,6 +353,7 @@ export interface TUIStartupOptions {
   readonly agentFiles?: readonly string[];
   readonly environment?: string;
   readonly environmentCwd?: string;
+  readonly worktree?: { readonly name: string; readonly base?: string };
   readonly startupNotice?: string;
 }
 
@@ -352,6 +364,7 @@ export interface KimiTUIOptions {
   startup: TUIStartupOptions;
   resolvedTuiMode?: TuiMode;
   animationFrameRate?: number;
+  tuiDom?: boolean;
 }
 
 export interface PendingExit {

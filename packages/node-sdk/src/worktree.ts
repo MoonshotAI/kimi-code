@@ -5,11 +5,9 @@ export type {
   InspectWorktreeRemovalInput,
   KimiWorktree,
   RemoveWorktreeInput,
-  RunSetupScriptInput,
-  RunSetupScriptOptions,
   WorktreeCreateEvent,
   WorktreeCreateStep,
   WorktreeListing,
   WorktreeLocation as WorkLocation,
   WorktreeRemovalCheck,
-} from '@moonshot-ai/agent-core-v2/app/worktree/worktree';
+} from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';

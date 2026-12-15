@@ -22,26 +22,25 @@ const mocks = vi.hoisted(() => ({
   showMainWindow: vi.fn(),
   createWindow: vi.fn(),
   sendToRenderer: vi.fn(),
+  sendMenuActionWhenReady: vi.fn(),
   getMainWindow: vi.fn((): { webContents: object } | null => null),
   focusedContents: vi.fn((): { isDestroyed: () => boolean; selectAll: () => void; undo: () => void; redo: () => void } | null => null),
   connect: vi.fn(),
   requestUpdateCheck: vi.fn(),
   requestUpdateDownload: vi.fn(),
-  requestUpdateInstall: vi.fn(),
-  getUpdateStatus: vi.fn(() => ({ state: 'idle' as const })),
-  getUpdateAutoDownload: vi.fn(() => false),
   isLinuxNativeTitleBar: vi.fn(() => false),
   devToolsMode: vi.fn((): 'right' | 'detach' => 'detach'),
   openExternal: vi.fn(),
   sendActionToFirstResponder: vi.fn(),
   exportDiagnostics: vi.fn(async () => {}),
   openLogsFolder: vi.fn(async () => {}),
+  showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })),
 }));
 
 vi.mock('electron', () => ({
   webContents: { getFocusedWebContents: mocks.focusedContents },
   app: { getLocale: () => 'en-US', isPackaged: true, getVersion: () => '1.0.1' },
-  dialog: { showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })) },
+  dialog: { showMessageBox: mocks.showMessageBox },
   Menu: {
     buildFromTemplate: vi.fn((template: unknown) => template),
     setApplicationMenu: vi.fn(),
@@ -51,10 +50,13 @@ vi.mock('electron', () => ({
   shell: { openExternal: mocks.openExternal },
 }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: mocks.trackDesktopEvent, trySendDesktopEvent: vi.fn() }));
-vi.mock('../../../src/main/window/main-window', () => ({
+vi.mock('../../../src/main/window/window-registry', () => ({
   getMainWindow: mocks.getMainWindow,
-  createWindow: mocks.createWindow,
   sendToRenderer: mocks.sendToRenderer,
+}));
+vi.mock('../../../src/main/window/main-window', () => ({
+  createWindow: mocks.createWindow,
+  sendMenuActionWhenReady: mocks.sendMenuActionWhenReady,
   showMainWindow: mocks.showMainWindow,
   devToolsMode: mocks.devToolsMode,
   usesCustomTitleBar: (platform: NodeJS.Platform, linuxNativeTitleBar: boolean) =>
@@ -69,11 +71,8 @@ vi.mock('../../../src/main/diagnostics/diagnostics-export', () => ({
   openLogsFolder: mocks.openLogsFolder,
 }));
 vi.mock('../../../src/main/release/updater', () => ({
-  getUpdateAutoDownload: mocks.getUpdateAutoDownload,
-  getUpdateStatus: mocks.getUpdateStatus,
   requestUpdateCheck: mocks.requestUpdateCheck,
   requestUpdateDownload: mocks.requestUpdateDownload,
-  requestUpdateInstall: mocks.requestUpdateInstall,
 }));
 
 function submenuItems(item: MenuItemConstructorOptions): MenuItemConstructorOptions[] {
@@ -153,10 +152,6 @@ function installedRoles(template: MenuItemConstructorOptions[]): string[] {
 function stubPlatform(platform: string): void {
   vi.stubGlobal('navigator', { platform });
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('native accelerator completeness', () => {
   it('every role the menu installs is in the Electron role table (update both on menu/Electron changes)', () => {
@@ -628,6 +623,41 @@ describe('close-session-view click routing', () => {
   });
 });
 
+describe('Retry Connection', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function clickRetry(template: MenuItemConstructorOptions[]): void {
+    const click = walkItems(template).find((entry) => entry.id === 'retry-connection')?.click as (() => void) | undefined;
+    if (click === undefined) throw new Error('the menu has no clickable Retry Connection item');
+    click();
+  }
+
+  it('reconnects the main window to the Kimi Code service and tells the renderer', () => {
+    const win = { webContents: {} };
+    mocks.getMainWindow.mockReturnValueOnce(win);
+    clickRetry(menuTemplate(true, 'en'));
+    expect(mocks.connect).toHaveBeenCalledExactlyOnceWith(win);
+    expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.menuAction, 'retry-connection');
+    expect(mocks.createWindow).not.toHaveBeenCalled();
+  });
+
+  it('opens a new main window when there is none to reconnect', () => {
+    mocks.getMainWindow.mockReturnValueOnce(null);
+    clickRetry(menuTemplate(true, 'en'));
+    expect(mocks.createWindow).toHaveBeenCalledOnce();
+    expect(mocks.connect).not.toHaveBeenCalled();
+  });
+
+  it('reconnects from the Help menu of the custom title bar too', () => {
+    const win = { webContents: {} };
+    mocks.getMainWindow.mockReturnValueOnce(win);
+    clickRetry(windowsMenuTemplate('en', {}, false, false));
+    expect(mocks.connect).toHaveBeenCalledExactlyOnceWith(win);
+  });
+});
+
 describe('menu telemetry', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -643,6 +673,18 @@ describe('menu telemetry', () => {
     clickItem(appMenuItems(menuTemplate(true, 'en')).find((item) => item.id === 'check-for-updates'));
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('menu_action', { action: 'check-for-updates' });
     await new Promise((resolve) => setImmediate(resolve));
+  });
+
+  it('opens the renderer update dialog without downloading when an update is available', async () => {
+    mocks.requestUpdateCheck.mockResolvedValue({ outcome: 'available', version: '1.2.3' });
+    clickItem(appMenuItems(menuTemplate(true, 'en')).find((item) => item.id === 'check-for-updates'));
+    await vi.waitFor(() => {
+      expect(mocks.sendMenuActionWhenReady).toHaveBeenCalledWith('open-update-dialog');
+    });
+
+    expect(mocks.showMainWindow).toHaveBeenCalledOnce();
+    expect(mocks.requestUpdateDownload).not.toHaveBeenCalled();
+    expect(mocks.showMessageBox).not.toHaveBeenCalled();
   });
 
   it('tracks the Help menu Documentation / Console links', async () => {

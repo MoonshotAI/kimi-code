@@ -16,13 +16,13 @@ scenario(
     await model.hold('drafting').reached();
     await product.queue(first);
     await product.queue(second);
-    expect(model.requests('main')).toHaveLength(1);
+    expect(model.requests('main'), '当前回复未结束时，排队消息还没有发给模型').toHaveLength(1);
     model.hold('drafting').release();
     await product.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['finished', 'finished', 'finished']);
-    expect(requests.map((request) => request.userTextsSinceReply)).toEqual([[prompt], [first], [second]]);
+    expect(requests.map((request) => request.state), '原消息和两条排队消息各发一次且正常完成').toEqual(['finished', 'finished', 'finished']);
+    expect(requests.map((request) => request.userTextsSinceReply), '两条排队消息依次各作为新回合交给模型').toEqual([[prompt], [first], [second]]);
     await product.expectReply(answers[2]);
     for (const text of [prompt, first, second, ...answers]) await product.expectTranscript(text);
   },

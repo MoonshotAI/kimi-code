@@ -51,7 +51,7 @@ function segments(text: string, ranges?: readonly BrowserTextRange[]) {
     :expanded="submenuOpen"
     @click="emit('openSubmenu', item.id, $event.detail === 0)"
   >
-    <span v-if="iconGutter" class="overlay-menu-icon" aria-hidden="true"><Icon v-if="item.icon" :name="item.icon" :style="item.tone ? { color: `var(--color-${item.tone})` } : undefined" /></span>
+    <span v-if="iconGutter" class="overlay-menu-icon" aria-hidden="true"><Icon v-if="item.icon" :name="item.icon" /></span>
     <span class="overlay-menu-text">
       <span class="overlay-menu-title"><span class="overlay-menu-label">{{ item.label }}</span></span>
     </span>
@@ -59,7 +59,7 @@ function segments(text: string, ranges?: readonly BrowserTextRange[]) {
   </MenuItem>
   <template v-else>
   <MenuItem :class="['overlay-menu-row', { 'has-metrics': item.metrics?.length, 'is-single-line': !item.description && !item.progress && !item.metrics?.length }]" :data-tone="item.tone" :active="item.selected" :role="listbox ? 'option' : item.selected === undefined ? undefined : 'menuitemradio'" :aria-checked="listbox ? undefined : item.selected" :aria-selected="listbox ? item.selected : undefined" :danger="item.danger" :disabled="item.disabled" @focusin="emit('closeSubmenu')" @click="emit('action', item.id)">
-    <span v-if="iconGutter" class="overlay-menu-icon" aria-hidden="true"><Favicon v-if="item.favicon && item.favicon !== failedFavicon" :src="item.favicon" class="overlay-menu-favicon" referrerpolicy="no-referrer" @error="failedFavicon = item.favicon" /><Icon v-else-if="item.icon" :name="item.icon" :style="item.tone ? { color: `var(--color-${item.tone})` } : undefined" /></span>
+    <span v-if="iconGutter" class="overlay-menu-icon" aria-hidden="true"><Favicon v-if="item.favicon && item.favicon !== failedFavicon" :src="item.favicon" class="overlay-menu-favicon" referrerpolicy="no-referrer" @error="failedFavicon = item.favicon" /><Icon v-else-if="item.icon" :name="item.icon" /></span>
     <span class="overlay-menu-text">
       <span class="overlay-menu-title"><span class="overlay-menu-label"><template v-for="(segment, index) in segments(item.label, item.labelRanges)" :key="index"><strong v-if="segment.match" class="overlay-menu-match">{{ segment.text }}</strong><template v-else>{{ segment.text }}</template></template></span><span v-if="item.metrics?.length" class="overlay-menu-metrics"><MetricBadge v-for="metric in item.metrics" :key="metric.label" :label="metric.label" muted>{{ metric.value }}</MetricBadge></span></span>
       <span v-if="item.description" class="overlay-menu-description"><template v-for="(segment, index) in segments(item.description, item.descriptionRanges)" :key="index"><strong v-if="segment.match" class="overlay-menu-match">{{ segment.text }}</strong><template v-else>{{ segment.text }}</template></template></span>

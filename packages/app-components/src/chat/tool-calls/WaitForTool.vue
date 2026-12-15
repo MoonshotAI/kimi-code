@@ -1,23 +1,15 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
-import { computed, watch } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon } from '@moonshot-ai/app-ui';
 import { formatDuration, parseWaitForResult, type WaitForResult } from '@moonshot-ai/app-core/lib';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { toolLabel } from '@moonshot-ai/app-components';
-import { parseArgRecord, str } from '@moonshot-ai/app-components';
+import { str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
+import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
-const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
-
-const { t } = useI18n();
-
-const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
-
-const args = computed(() => parseArgRecord(props.tool.arg));
+const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const taskId = computed(() => str(args.value?.task_id) ?? str(args.value?.taskId));
 
 const result = computed(() => (status.value === 'error' ? null : parseWaitForResult(props.tool.output)));
@@ -80,12 +72,19 @@ const waited = computed(() => {
 });
 const chip = computed(() => waited.value || props.tool.timing || '');
 
-function runningTasksText(r: WaitForResult): string {
-  if (r.runningSamples.length === 0) return '';
-  const lines = [...r.runningSamples];
+type DetailRow =
+  | { key: string; label: string; value: string; mono: boolean; items?: undefined; more?: undefined }
+  | { key: 'runningTasks'; label: string; items: readonly string[]; more?: string; value?: undefined; mono?: undefined };
+
+function runningTasksRow(r: WaitForResult): DetailRow | null {
+  if (r.runningSamples.length === 0) return null;
   const remaining = r.runningCount - r.runningSamples.length;
-  if (remaining > 0) lines.push(t('tools.waitfor.moreRunning', { count: remaining }));
-  return lines.join('\n');
+  return {
+    key: 'runningTasks',
+    label: t('tools.waitfor.field.runningTasks'),
+    items: r.runningSamples,
+    ...(remaining > 0 ? { more: t('tools.waitfor.moreRunning', { count: remaining }) } : {}),
+  };
 }
 
 const RESULT_KEYS: Record<WaitForResult['status'], string> = {
@@ -95,11 +94,11 @@ const RESULT_KEYS: Record<WaitForResult['status'], string> = {
   no_tasks: 'tools.waitfor.noTasks',
 };
 
-const details = computed(() => {
+const details = computed<DetailRow[]>(() => {
   const r = result.value;
   if (!r) return [];
   const completed = r.status === 'completed';
-  return [
+  const rows: (DetailRow | null)[] = [
     { key: 'result', label: t('tools.waitfor.field.result'), value: t(RESULT_KEYS[r.status]), mono: false },
     { key: 'task', label: t('tools.waitfor.field.task'), value: r.taskId ?? '', mono: true },
     { key: 'taskStatus', label: t('tools.waitfor.field.taskStatus'), value: completed ? finishedStatusLabel.value : '', mono: false },
@@ -108,27 +107,22 @@ const details = computed(() => {
     { key: 'timeout', label: t('tools.waitfor.field.timeout'), value: r.timeoutMs === undefined ? '' : formatDuration(r.timeoutMs), mono: false },
     { key: 'finishedDuringWait', label: t('tools.waitfor.field.finishedDuringWait'), value: r.extraCount > 0 ? String(r.extraCount) : '', mono: false },
     { key: 'stillRunning', label: t('tools.waitfor.field.stillRunning'), value: r.runningCount > 0 ? String(r.runningCount) : '', mono: false },
-    { key: 'runningTasks', label: t('tools.waitfor.field.runningTasks'), value: runningTasksText(r), mono: false },
+    runningTasksRow(r),
     { key: 'warning', label: t('tools.waitfor.field.warning'), value: r.warning ?? '', mono: false },
-  ].filter((row) => row.value !== '');
+  ];
+  return rows.filter((row): row is DetailRow => row !== null && (row.items !== undefined || row.value !== ''));
 });
 
-const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
+const { t } = useI18n();
+const { status, args, hasOutput, toolNameLabel } = useToolCard(props, t);
 const canExpand = computed(() => details.value.length > 0 || hasOutput.value);
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
-
-watch(
-  () => [props.tool.defaultExpanded, props.tool.output?.length, props.tool.status] as const,
-  () => {
-    if (props.tool.defaultExpanded === true && canExpand.value) open.value = true;
-  },
-);
+const { open } = useToolCardExpansion(props, canExpand);
 </script>
 
 <template>
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
     <template #leading><Icon name="clock" size="sm" /></template>
-    <span class="tl-name">{{ toolLabel(tool.name) }}</span>
+    <span class="tl-name">{{ toolNameLabel }}</span>
     <span v-if="headline" class="tl-dim">{{ headline }}</span>
     <span v-if="chip" class="tl-faint">{{ chip }}</span>
     <template #trailing>
@@ -140,7 +134,13 @@ watch(
         <dl v-if="details.length > 0" class="wf-fields">
           <template v-for="row in details" :key="row.key">
             <dt>{{ row.label }}</dt>
-            <dd :class="{ mono: row.mono }">{{ row.value }}</dd>
+            <dd v-if="row.items" class="wf-list-cell">
+              <ul class="wf-running-list">
+                <li v-for="(item, index) in row.items" :key="index">{{ item }}</li>
+              </ul>
+              <p v-if="row.more" class="wf-running-more">{{ row.more }}</p>
+            </dd>
+            <dd v-else :class="{ mono: row.mono }">{{ row.value }}</dd>
           </template>
         </dl>
         <OutputPanel v-if="result?.outputPreview" class="wf-output" :lines="result.outputPreview.split('\n')" />
@@ -172,6 +172,27 @@ watch(
   color: var(--color-text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.wf-fields dd.wf-list-cell {
+  white-space: normal;
+}
+.wf-running-list {
+  margin: 0;
+  padding: 0 0 0 var(--space-4);
+  list-style: disc outside;
+}
+.wf-running-list li {
+  list-style-type: inherit;
+  overflow-wrap: anywhere;
+}
+.wf-running-list li + li {
+  margin-top: var(--space-1);
+}
+.wf-running-more {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+  color: var(--color-text-faint);
+  font-size: var(--text-sm);
 }
 .wf-fields dd.mono {
   font-family: var(--font-mono);

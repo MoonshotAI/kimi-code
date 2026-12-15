@@ -3,6 +3,7 @@ export default {
   errorLabel: 'Error',
   noteLabel: 'Note',
   agentWarningFallback: 'agent warning',
+  configWarningTitle: 'Configuration warning',
   unhandledEvent: 'Unhandled event: {type}',
   agentError: {
     title: 'Model request failed',
@@ -13,6 +14,7 @@ export default {
     filtered: 'Response filtered by the provider',
     api: 'Model API error',
     contextOverflow: 'Context size exceeded',
+    compactionFailed: 'Context compaction failed',
   },
   details: {
     cause: 'Cause',

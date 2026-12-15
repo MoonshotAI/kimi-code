@@ -44,8 +44,7 @@ export async function handleTitleCommand(host: SlashCommandHost, args: string): 
   host.showStatus(`Session title set to: ${newTitle}`);
 }
 
-export async function handleForkCommand(host: SlashCommandHost, args: string): Promise<void> {
-  void args;
+export async function handleForkCommand(host: SlashCommandHost, _args: string): Promise<void> {
   const session = host.session;
   if (session === undefined) {
     host.showError(NO_ACTIVE_SESSION_MESSAGE);
@@ -174,7 +173,7 @@ export async function handleInitCommand(host: SlashCommandHost): Promise<void> {
     await session.init();
     host.track('init_complete');
     host.streamingUI.timeline.turnEnded('completed');
-    host.streamingUI.finalizeTurn((item) => {
+    host.streamingUI.finalizeTurnlessRequest((item) => {
       host.sendQueuedMessage(session, item);
     });
   } catch (error) {

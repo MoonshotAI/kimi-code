@@ -12,7 +12,6 @@ import {
   type ExecutableToolResult,
   type ToolExecution,
 } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import {
   resolvePathAccessPath,
   type WorkspaceConfig,
@@ -159,10 +158,3 @@ export class WriteTool implements IWriteTool {
     return undefined;
   }
 }
-
-registerAgentToolService(IWriteTool, WriteTool, {
-  name: 'Write',
-  domain: 'os/backends',
-  userConfigurable: true,
-  requiredEnvironmentCapabilities: ['fs'],
-});

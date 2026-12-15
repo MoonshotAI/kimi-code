@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 
 export const conversationStatusSchema = z.enum(['running', 'ended']);
 export type ConversationStatus = z.infer<typeof conversationStatusSchema>;
@@ -28,6 +28,7 @@ export const errorInfoSchema = z.object({
   status_code: z.number().int().optional(),
   request_id: z.string().optional(),
   retryable: z.boolean().optional(),
+  provider_error_code: z.string().optional(),
 });
 export type ErrorInfo = z.infer<typeof errorInfoSchema>;
 
@@ -77,6 +78,9 @@ export const requestDebugSchema = z.object({
   finish_reason: z.string().optional(),
   usage: usageSchema.optional(),
   timing: requestTimingSchema.optional(),
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  request_id: z.string().optional(),
 });
 export type RequestDebug = z.infer<typeof requestDebugSchema>;
 
@@ -247,6 +251,7 @@ export const compactionItemSchema = z.object({
   tokens_after: z.number().nonnegative().optional(),
   compacted_count: z.number().int().nonnegative().optional(),
   summary: z.string().optional(),
+  error: errorInfoSchema.optional(),
 });
 export type CompactionItem = z.infer<typeof compactionItemSchema>;
 

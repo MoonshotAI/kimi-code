@@ -1,10 +1,12 @@
-import { bash, held, say, think } from '@moonshot-ai/testkit/model';
+import { bash, held, say, think, type ReplyStep } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest } from '../support/scenario';
 
 const PROMPT = 'Draft the release notes.';
 const STEERED = 'Use the release profile.';
 const MARKER = "printf 'x\\n' > marker.txt";
+const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+const GATED = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done; printf 'buil%s\\n' t";
 
 selfTest('steer', {
   positive: {
@@ -21,6 +23,42 @@ selfTest('steer', {
         await product.expectReply('Drafting them with the release profile.');
       },
     },
+    'returns once the model writing its reply takes the steer, before the next reply writes anything': {
+      run: async ({ product, model }) => {
+        model.script(
+          held('drafting', say(['Drafting the ', 'notes now.']), 1),
+          held('answering', say('Drafting them with the release profile.'), 0),
+        );
+        await product.send(PROMPT);
+        await model.hold('drafting').reached();
+        await product.steer(STEERED);
+        const answering = await model.hold('answering').reached();
+        expect(answering.userTextsSinceReply.at(-1)).toBe(STEERED);
+        model.hold('answering').release();
+        await product.waitIdle();
+        expect(model.requests('main').map((request) => request.state)).toEqual(['aborted', 'finished']);
+        await product.expectReply('Drafting them with the release profile.');
+      },
+    },
+    'steers the same words again after a long answer pushed the first steer off the screen': {
+      run: async ({ product, model }) => {
+        model.script(
+          held('drafting', say(['Drafting the ', 'notes now.']), 1),
+          held('long', say([LONG_ANSWER, ' Still drafting.']), 1),
+          say('Drafting them with the release profile.'),
+        );
+        await product.send(PROMPT);
+        await model.hold('drafting').reached();
+        await product.steer(STEERED);
+        await model.hold('long').reached();
+        await product.steer(STEERED);
+        await product.waitIdle();
+        const requests = model.requests('main');
+        expect(requests.map((request) => request.state)).toEqual(['aborted', 'aborted', 'finished']);
+        expect(requests[2]?.userTextsSinceReply.at(-1)).toBe(STEERED);
+        await product.expectReply('Drafting them with the release profile.');
+      },
+    },
     'reaches the model while it is thinking, which starts the request over': {
       run: async ({ product, model }) => {
         model.script(held('thinking', think(['Looking at the notes', ' from the last release']), 1), say('Drafting them with the release profile.'));
@@ -32,6 +70,33 @@ selfTest('steer', {
         expect(requests.map((request) => request.state)).toEqual(['aborted', 'finished']);
         expect(requests[1]?.userTextsSinceReply.at(-1)).toBe(STEERED);
         await product.expectReply('Drafting them with the release profile.');
+      },
+    },
+    'shows the steered message while a command runs and delivers it after the command result': {
+      run: async ({ product, model, workspace }) => {
+        const answer = (): ReplyStep => held('answering', say('Built with the release profile.'), 0);
+        model.script(
+          bash(GATED),
+          (request) => {
+            if (request.userTextsSinceReply.includes(STEERED)) return answer();
+            model.script(answer());
+            return say('Finished the build first.');
+          },
+        );
+        await product.send('Run the slow build.');
+        await product.approve();
+        await product.expectTool({ name: 'Bash', target: GATED, status: 'running', output: 'ready' });
+        await product.steer(STEERED);
+        expect(model.requests('main')).toHaveLength(1);
+        await workspace.write('gate.txt', '');
+        const answered = await model.hold('answering').reached();
+        expect(answered.userTextsSinceReply.at(-1)).toBe(STEERED);
+        expect(answered.texts('tool').join('\n')).toMatch(/(^|\n)built(\n|$)/);
+        model.hold('answering').release();
+        await product.waitIdle();
+        const requests = model.requests('main');
+        expect(requests.map((request) => request.state)).toEqual(requests.map(() => 'finished'));
+        await product.expectReply('Built with the release profile.');
       },
     },
   },

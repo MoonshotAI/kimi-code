@@ -15,8 +15,8 @@ scenario('does not ask again for a command the user approved for the session', {
   await product.waitIdle();
 
   const requests = model.requests('main');
-  expect(requests).toHaveLength(4);
-  expect(requests[3]?.texts('tool')).toHaveLength(3);
+  expect(requests, '三次命令各回传一次结果，没有额外请求').toHaveLength(4);
+  expect(requests[3]?.texts('tool'), '模型收齐两次同命令与另一条命令的结果').toHaveLength(3);
   await product.expectTool({ name: 'Bash', target: repeated, status: 'done' });
   await product.expectTool({ name: 'Bash', target: other, status: 'done' });
   await product.expectReply('Logged twice and wrote other.txt.');

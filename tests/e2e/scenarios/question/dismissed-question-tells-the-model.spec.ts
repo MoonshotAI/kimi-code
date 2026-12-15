@@ -13,7 +13,7 @@ scenario('tells the model the user dismissed its question', {}, async ({ product
   await product.waitIdle();
 
   const requests = model.requests('main');
-  expect(requests).toHaveLength(2);
-  expect(requests[1]?.texts('tool').map((text) => JSON.parse(text) as unknown)).toEqual([{ answers: {}, note: 'User dismissed the question without answering.' }]);
+  expect(requests, '关闭问题后只向模型回传一次结果').toHaveLength(2);
+  expect(requests[1]?.texts('tool').map((text) => JSON.parse(text) as unknown), '模型收到空答案及用户未作答就关闭的说明').toEqual([{ answers: {}, note: 'User dismissed the question without answering.' }]);
   await product.expectReply('No answer, so I will keep the current setup.');
 });

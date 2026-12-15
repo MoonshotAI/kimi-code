@@ -10,15 +10,16 @@ import {
   type IConfigService,
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
-import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
-import type { IModelCatalog, Model } from '#/llm-adapter/model/catalog';
+import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import {
   declaredDefaultEffortForModel,
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
-import type { ThinkingConfig } from '#/llm-adapter/model/thinking';
+import type { ThinkingConfig } from '#/features/providerCatalog/catalog/model/thinking';
+import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export const SUBAGENT_SECTION = 'subagent';
 export const SECONDARY_MODEL_SECTION = 'secondaryModel';
@@ -131,7 +132,7 @@ export const SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE =
 
 export function assertValidSubagentModelPool(
   pool: SubagentModelPool,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): void {
   const aliases = Object.keys(pool.models);
   if (pool.defaultModel === undefined) {
@@ -161,7 +162,7 @@ export function assertValidSubagentModelPool(
 
 export function assertValidSubagentModelConfig(
   config: IConfigService,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): void {
   const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
   const pool = resolveSubagentModelPool(config);
@@ -172,7 +173,7 @@ export function assertValidSubagentModelConfig(
 function assertValidSubagentDefaultEffort(
   section: SecondaryModelConfig | undefined,
   pool: SubagentModelPool | undefined,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): void {
   const effort =
     section?.defaultEffort === undefined

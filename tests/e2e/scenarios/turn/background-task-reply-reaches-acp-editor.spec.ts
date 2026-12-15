@@ -37,8 +37,8 @@ scenario('delivers a background task reply and completed tool to the ACP editor 
   await product.expectReply(next);
 
   const requests = model.requests('main');
-  expect(requests).toHaveLength(5);
-  expect(requests[2]?.texts('user').join('\n')).toContain('type="task.completed"');
-  expect(requests[3]?.texts('tool').join('\n')).toContain('The workspace contains 42 files.');
-  expect(requests[4]?.texts('user').join('\n')).toContain(followup);
+  expect(requests, '后台通知与后续追问按预期共发五个主通道请求').toHaveLength(5);
+  expect(requests[2]?.texts('user').join('\n'), '后台子 agent 完成后，模型收到完成通知').toContain('type="task.completed"');
+  expect(requests[3]?.texts('tool').join('\n'), '后台通知回合读到的文件内容交给模型').toContain('The workspace contains 42 files.');
+  expect(requests[4]?.texts('user').join('\n'), '后台通知结束后，用户新问题仍交给模型').toContain(followup);
 });

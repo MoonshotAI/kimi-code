@@ -8,6 +8,10 @@ export class BrowserControlError extends Error {
   }
 }
 
+export function browserUserTakeoverError(): BrowserControlError {
+  return new BrowserControlError('BROWSER_USER_TAKEOVER', 'The user has manually taken over the browser. Stop browser actions and ask the user what they would like to do next. Do not retry or reacquire control during this turn. Browser control is available again when the user starts a new turn.');
+}
+
 interface BlockedController {
   sessionId: string;
   run?: BrowserSubagentRun;
@@ -20,7 +24,7 @@ export class BrowserControlOwnershipState {
   private blocked = new Map<string, BlockedController>();
   private revisions = new Map<string, number>();
   private takeoverRevisions = new Map<string, number>();
-  private turns = new Map<string, string>();
+  private turns = new Map<string, number>();
   private clocks = new Map<string, { startedAt: number; pausedAt: number | null }>();
   private agentClosing = new Map<string, number>();
 
@@ -38,7 +42,6 @@ export class BrowserControlOwnershipState {
     const active = new Map<string, BrowserControlPresentation>();
     for (const control of controls) {
       this.sessions.set(control.browserId, control.sessionId);
-      if (control.controller === undefined) this.observeTurn(control.sessionId, control.turnId);
       if (control.status !== 'idle' && (control.controller !== undefined || control.turnId !== null)) {
         active.set(control.sessionId, control);
       }
@@ -90,6 +93,9 @@ export class BrowserControlOwnershipState {
   isBlocked(sessionId: string | undefined, run?: BrowserSubagentRun): boolean {
     return sessionId !== undefined && this.blocked.has(this.key(sessionId, run));
   }
+  isTakenOver(sessionId: string, run?: BrowserSubagentRun): boolean {
+    return this.blocked.get(this.key(sessionId, run))?.userTakeover === true;
+  }
 
   takeOver(browserId: string): boolean {
     const sessionId = this.sessions.get(browserId);
@@ -136,16 +142,16 @@ export class BrowserControlOwnershipState {
 
   isAgentClosing(browserId: string): boolean { return this.agentClosing.has(browserId); }
 
-  observeTurn(sessionId: string, turnId: string | null): void {
-    if (turnId === null) return;
+  observeTurn(sessionId: string, turnId: number): boolean {
     const previous = this.turns.get(sessionId);
     this.turns.set(sessionId, turnId);
-    if (previous !== undefined && previous !== turnId) {
-      const key = this.key(sessionId);
-      if (this.blocked.delete(key)) trySendDesktopEvent('browser_control_changed', { action: 'handback', trigger: 'new_turn', session_id: sessionId });
-      this.revisions.set(key, this.revision(sessionId) + 1);
-      this.clocks.delete(key);
-    }
+    if (previous === undefined || previous === turnId) return false;
+    const key = this.key(sessionId);
+    const handedBack = this.blocked.delete(key);
+    if (handedBack) trySendDesktopEvent('browser_control_changed', { action: 'handback', trigger: 'new_turn', session_id: sessionId });
+    this.revisions.set(key, this.revision(sessionId) + 1);
+    this.clocks.delete(key);
+    return handedBack;
   }
 
   assertAllowed(sessionId: string | undefined, revision?: number, run?: BrowserSubagentRun, allowRelease = false): void {
@@ -153,7 +159,7 @@ export class BrowserControlOwnershipState {
     const ownRelease = allowRelease && revision !== undefined && currentRevision === revision + 1 && sessionId !== undefined && !this.active.has(sessionId);
     const takeoverRevision = sessionId === undefined ? undefined : this.takeoverRevisions.get(this.key(sessionId, run));
     if (this.isBlocked(sessionId, run) || (revision !== undefined && takeoverRevision !== undefined && revision < takeoverRevision)) {
-      throw new BrowserControlError('BROWSER_USER_TAKEOVER', 'The user has manually taken over the browser. Stop browser actions and ask the user what they would like to do next. Do not retry or reacquire control during this turn. Browser control is available again when the user starts a new turn.');
+      throw browserUserTakeoverError();
     }
     if (revision !== undefined && revision !== currentRevision && !ownRelease) {
       throw new BrowserControlError('TAB_NOT_ACTIVE', 'Browser control changed; request a new operation under the current control.');

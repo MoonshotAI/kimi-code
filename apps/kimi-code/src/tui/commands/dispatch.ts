@@ -1,5 +1,5 @@
-import type { Component, Focusable } from '@moonshot-ai/pi-tui';
-import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
+import { isViewportTUI, type Component, type Focusable } from '@moonshot-ai/pi-tui';
+import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import type { ReverseRpcModalOwner } from '../reverse-rpc/modal-coordinator';
 
 import type { KimiHarness, Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
@@ -13,8 +13,9 @@ import type { ModelMigrationController } from '../controllers/model-migration';
 import type { StreamingUIController } from '../controllers/streaming-ui';
 import type { TasksBrowserController } from '../controllers/tasks-browser';
 import { tryHandleDanceCommand } from '../easter-eggs/dance';
-import type { FollowUpDelivery } from '../config';
+import type { FollowUpDelivery, TuiMode } from '../config';
 import type { ResolvedTheme } from '../theme/colors';
+import type { TuiModeSwitchResult } from '../tui-renderer';
 import type { TUIState } from '../tui-state';
 import type {
   AppState,
@@ -59,7 +60,7 @@ import { handleReloadCommand, handleReloadTuiCommand } from './reload';
 import type { SkillListSession } from './skills';
 import {
   canRestoreSubmittedInput,
-  resolveUserInput,
+  resolveHostUserInput,
   type SlashCommandIntent,
   slashBusyMessage,
   slashCommandBusyReason,
@@ -75,6 +76,7 @@ import { handleSwarmCommand } from './swarm';
 import { handleTowerCommand } from './tower';
 import { handleUndoCommand } from './undo';
 import { handleRemoteControlCommand, handleWebCommand } from './web';
+import { handleWorkspaceCommand } from './workspace';
 
 export { handleLoginCommand, handleLogoutCommand } from './auth';
 export { handleBtwCommand } from './btw';
@@ -109,6 +111,7 @@ export {
 } from './session';
 export { handleUndoCommand } from './undo';
 export { handleRemoteControlCommand, handleWebCommand } from './web';
+export { handleWorkspaceCommand } from './workspace';
 
 export interface SlashCommandHost {
   state: TUIState;
@@ -123,6 +126,7 @@ export interface SlashCommandHost {
   showStatus(msg: string, color?: ColorToken): void;
   showNotice(title: string, detail?: string): void;
   appendTranscriptEntry(entry: TranscriptEntry): void;
+  replaceTranscriptEntries?(entries: readonly TranscriptEntry[]): void;
   track(event: string, props?: Record<string, unknown>): void;
   mountEditorReplacement(
     panel: Component & Focusable,
@@ -142,13 +146,12 @@ export interface SlashCommandHost {
   waitForSessionAssembly(): Promise<void>;
   readonly sessionReplacementInFlight: boolean;
   switchToSession(session: Session, message: string): Promise<void>;
-  reloadCurrentSessionView(session: Session, message: string): Promise<void>;
+  reloadCurrentSessionView(session: Session, message?: string): Promise<void>;
   beginSessionRequest(): void;
   failSessionRequest(message: string): void;
   sendQueuedMessage(session: Session, item: QueuedMessage): void;
   drainQueueIfIdle(): void;
   completedCompactionSerial: number;
-  enqueueCompactCommand(args: string): boolean;
   enqueueModelSwitch(
     alias: string,
     thinking: ThinkingEffort,
@@ -164,8 +167,10 @@ export interface SlashCommandHost {
 
   applyTheme(theme: ThemeName, resolved?: ResolvedTheme): Promise<void>;
   refreshTerminalThemeTracking(): void;
+  switchTuiMode(mode: TuiMode): TuiModeSwitchResult;
 
   stop(exitCode?: number): Promise<void>;
+  requestExit(): Promise<void>;
   setExitOpenUrl(url: string): void;
   setExitForegroundTask(task: (exitCode: number) => Promise<void>): void;
   showHelpPanel(): void;
@@ -174,6 +179,7 @@ export interface SlashCommandHost {
     { readonly environmentId: string; readonly environmentCwd?: string } | undefined
   >;
   showSessionPicker(): Promise<void>;
+  showWorktreePanel(): Promise<void>;
   sendNormalUserInput(text: string, preExtracted?: ExtractionResult, delivery?: FollowUpDelivery): void;
   sendInlineSkillUserInput(
     text: string,
@@ -204,19 +210,7 @@ export function dispatchInput(
   text: string,
   delivery: FollowUpDelivery = 'default',
 ): void {
-  const { intent, activations } = resolveUserInput({
-    input: text,
-    skillCommandMap: host.skillCommandMap,
-    pluginCommandMap: host.pluginCommandMap,
-    isStreaming: host.state.appState.streamingPhase !== 'idle',
-    isCompacting: host.state.appState.isCompacting,
-    skillVariantPathForCommand: host.skillVariantPathForCommand === undefined
-      ? undefined
-      : (commandName, tokenStart) => host.skillVariantPathForCommand!(commandName, tokenStart),
-    defaultSkillPathForCommand: host.defaultSkillPathForCommand === undefined
-      ? undefined
-      : (commandName) => host.defaultSkillPathForCommand!(commandName),
-  });
+  const { intent, activations } = resolveHostUserInput(host, text);
   if (intent.kind === 'skill' || (activations.length > 0 && intent.kind !== 'builtin')) {
     const leading = activations[0];
     if (intent.kind === 'skill' && leading?.args !== undefined && host.state.appState.model.trim().length > 0) {
@@ -287,16 +281,6 @@ async function executeSlashCommand(
       host.sendNormalUserInput(intent.input, undefined, delivery);
       return;
     case 'builtin':
-      if (intent.enqueue === true) {
-        if (!host.enqueueCompactCommand(intent.args)) {
-          host.track('input_command_invalid', { reason: 'duplicate-compact', command: intent.name });
-          host.showError('A /compact is already queued.');
-          host.restoreInputText(input);
-          return;
-        }
-        host.track('input_queue');
-        return;
-      }
       host.track('input_command', { command: intent.name });
       if (intent.name === 'new' && parsedCommand?.name === 'clear') {
         host.track('clear');
@@ -352,10 +336,7 @@ async function handleBuiltInSlashCommand(
       resolveSlashCommandAvailability(command, args) === 'idle-only'
     ) {
       if (name === 'compact' && busyReason === 'streaming' && !host.state.appState.isCompacting) {
-        if (!host.enqueueCompactCommand(args)) {
-          host.showError('A /compact is already queued.');
-          if (canRestoreSubmittedInput(host)) host.restoreInputText(input);
-        }
+        await handleCompactCommand(host, args);
         return;
       }
       host.showError(slashBusyMessage(name, busyReason));
@@ -365,11 +346,18 @@ async function handleBuiltInSlashCommand(
   }
   switch (name) {
     case 'exit':
-      void host.stop();
+      void host.requestExit();
       return;
     case 'help':
       host.showHelpPanel();
       return;
+    case 'find': {
+      if (isViewportTUI(host.state.ui)) {
+        const query = args.trim();
+        host.state.ui.openSearch(query.length > 0 ? query : undefined);
+      }
+      return;
+    }
     case 'version':
       host.showStatus(`Kimi Code v${host.state.appState.version}`);
       return;
@@ -390,6 +378,9 @@ async function handleBuiltInSlashCommand(
     case 'sessions':
       void host.showSessionPicker();
       return;
+    case 'worktree':
+      await host.showWorktreePanel();
+      return;
     case 'tasks':
       void host.tasksBrowserController.show();
       return;
@@ -406,7 +397,7 @@ async function handleBuiltInSlashCommand(
     case 'add-dir':
       await handleAddDirCommand(host, args);
       return;
-    case 'experiments':
+    case 'lab':
       await showExperimentsPanel(host);
       return;
     case 'reload':
@@ -444,6 +435,9 @@ async function handleBuiltInSlashCommand(
       return;
     case 'status':
       void showStatusReport(host);
+      return;
+    case 'workspace':
+      await handleWorkspaceCommand(host);
       return;
     case 'feedback':
       await handleFeedbackCommand(host);

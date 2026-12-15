@@ -82,15 +82,24 @@ export interface ToolOutput {
   readonly closed?: boolean;
   append(chunk: string): number | undefined;
   onAppend?(listener: (chunk: string, offset: number) => void): () => void;
+  follow?(startOffset: number | (() => number | undefined), listener: (chunk: string, offset: number) => void): () => void;
   preview(maxBytes?: number): ToolOutputSnapshot;
   read(offset: number, maxBytes: number): Promise<string>;
   flush(): Promise<void>;
+  drain?(): Promise<void>;
   close(): Promise<void>;
   error(): string | undefined;
 }
 
 export interface ToolOutputStore {
   open(taskId: string): ToolOutput;
+  openExternalFile?(taskId: string): ToolOutput;
+}
+
+export interface ExternalToolOutput {
+  readonly emit: (text: string, offset: number) => void;
+  readonly follow?: (startOffset: number | (() => number | undefined), listener: (chunk: string, offset: number) => void) => () => void;
+  readonly drain: () => Promise<void>;
 }
 
 export interface ToolTimeSpan {
@@ -117,6 +126,7 @@ export interface ToolExecutionSnapshot<TFields extends object = object, TPrepare
   readonly detached: boolean;
   readonly fields: Readonly<Partial<TFields>>;
   readonly prepared?: TPrepared;
+  readonly result?: ToolResult;
   readonly error?: ToolError;
   readonly stopReason?: string;
   readonly outputError?: string;
@@ -150,6 +160,7 @@ export interface ToolExecuteContext<
   detach(reason?: unknown, acknowledgement?: ToolAcknowledgement): ToolDetachAck | undefined;
   onDetach(acknowledge: (reason: unknown) => ToolAcknowledgement): void;
   write(text: string): number | undefined;
+  useOutputFile(): ExternalToolOutput | undefined;
   flush(): Promise<void>;
   set(fields: Partial<TFields>): void;
 }
@@ -201,7 +212,7 @@ export type ToolExecutionEvent<TFields extends object = object, TPrepared = unkn
 export interface ToolExecutorHook<TContext = unknown, TPrepared = unknown> {
   validating?(
     context: ToolPrepareContext<any, TContext>,
-  ): ToolDecision | void;
+  ): ToolDecision | void | Promise<ToolDecision | void>;
   starting?(
     context: ToolDecisionContext<any, TContext, TPrepared>,
   ): ToolStartingDecision | void | Promise<ToolStartingDecision | void>;

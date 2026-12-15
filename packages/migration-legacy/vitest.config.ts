@@ -4,5 +4,6 @@ export default defineConfig({
   test: {
     name: 'migration-legacy',
     include: ['test/**/*.test.ts'],
+    setupFiles: ['test/setup.ts'],
   },
 });

@@ -19,12 +19,15 @@ export interface ModelConfig {
   readonly maxContextSize?: number;
   readonly capabilities?: readonly string[];
   readonly displayName?: string;
+  readonly supportEfforts?: readonly string[];
+  readonly defaultEffort?: string;
   readonly extra?: Readonly<Record<string, TomlValue>>;
 }
 
 export interface KimiConfig {
   readonly defaultModel?: string;
   readonly defaultPermissionMode?: 'manual' | 'auto' | 'yolo';
+  readonly defaultPlanMode?: boolean;
   readonly providers?: Readonly<Record<string, ProviderConfig>>;
   readonly models?: Readonly<Record<string, ModelConfig>>;
   readonly loopControl?: Readonly<Record<string, TomlValue>>;
@@ -37,6 +40,7 @@ export function kimiConfigToml(config: KimiConfig): string {
   const document: Record<string, TomlValue> = {};
   if (config.defaultModel !== undefined) document['default_model'] = config.defaultModel;
   if (config.defaultPermissionMode !== undefined) document['default_permission_mode'] = config.defaultPermissionMode;
+  if (config.defaultPlanMode !== undefined) document['default_plan_mode'] = config.defaultPlanMode;
   Object.assign(document, config.extra);
   if (config.providers !== undefined) document['providers'] = mapValues(config.providers, providerTable);
   if (config.models !== undefined) document['models'] = mapValues(config.models, modelTable);
@@ -47,9 +51,16 @@ export function kimiConfigToml(config: KimiConfig): string {
   return config.raw === undefined ? body : `${body}\n${config.raw}\n`;
 }
 
-export async function writeKimiConfig(dataDir: string, config: KimiConfig): Promise<string> {
+export interface KimiConfigFileFormat {
+  readonly bom?: true;
+  readonly lineEndings?: 'lf' | 'crlf';
+}
+
+export async function writeKimiConfig(dataDir: string, config: KimiConfig, format: KimiConfigFileFormat = {}): Promise<string> {
   const path = join(dataDir, 'config.toml');
-  await writeFile(path, kimiConfigToml(config), 'utf8');
+  const text = kimiConfigToml(config);
+  const lines = format.lineEndings === 'crlf' ? text.replaceAll(/\r?\n/g, '\r\n') : text;
+  await writeFile(path, format.bom === true ? `\uFEFF${lines}` : lines, 'utf8');
   return path;
 }
 
@@ -79,6 +90,8 @@ function modelTable(model: ModelConfig): TomlValue {
   if (model.maxContextSize !== undefined) table['max_context_size'] = model.maxContextSize;
   if (model.capabilities !== undefined) table['capabilities'] = model.capabilities;
   if (model.displayName !== undefined) table['display_name'] = model.displayName;
+  if (model.supportEfforts !== undefined) table['support_efforts'] = model.supportEfforts;
+  if (model.defaultEffort !== undefined) table['default_effort'] = model.defaultEffort;
   return { ...table, ...model.extra };
 }
 

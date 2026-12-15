@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { copyCodeBlockFallback } from './clipboard';
 
 interface FakeDocument {
@@ -32,10 +32,6 @@ function installDocument(execResult: boolean | Error): FakeDocument {
 function installNavigator(clipboard: unknown): void {
   vi.stubGlobal('navigator', clipboard === undefined ? {} : { clipboard });
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('copyCodeBlockFallback', () => {
   it('does not overwrite selected text when a native copy event bubbles on plain HTTP', () => {

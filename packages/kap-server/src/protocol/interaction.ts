@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 
 import { approvalDecisionSchema, approvalResponseSchema, approvalScopeSchema } from './approval';
 import { questionAnswerMethodSchema, questionAnswerSchema, questionItemSchema } from './question';
@@ -26,14 +26,16 @@ const interactionEventBaseSchema = z.object({
   tool_call_id: z.string().min(1).optional(),
 });
 
+const approvalInteractionRequestSchema = z.object({
+  tool_name: z.string().min(1),
+  action: z.string(),
+  tool_input_display: z.unknown().optional(),
+  expires_at: isoDateTimeSchema,
+});
+
 export const approvalInteractionEventSchema = interactionEventBaseSchema.extend({
   kind: z.literal('approval'),
-  request: z.object({
-    tool_name: z.string().min(1),
-    action: z.string(),
-    tool_input_display: z.unknown().optional(),
-    expires_at: isoDateTimeSchema,
-  }),
+  request: approvalInteractionRequestSchema,
   response: approvalResponseSchema.optional(),
 });
 
@@ -77,7 +79,7 @@ export const questionInteractionRespondSchema = z
     method: questionAnswerMethodSchema.optional(),
   })
   .refine((body) => (body.dismissed === true) !== (body.answers !== undefined), {
-    message: 'provide exactly one of answers or dismissed',
+    error: 'provide exactly one of answers or dismissed',
   });
 
 export const interactionRespondRequestSchema = z.discriminatedUnion('kind', [
@@ -102,12 +104,7 @@ const pendingInteractionBaseSchema = z.object({
 
 export const pendingApprovalInteractionSchema = pendingInteractionBaseSchema.extend({
   kind: z.literal('approval'),
-  request: z.object({
-    tool_name: z.string().min(1),
-    action: z.string(),
-    tool_input_display: z.unknown().optional(),
-    expires_at: isoDateTimeSchema,
-  }),
+  request: approvalInteractionRequestSchema,
 });
 
 export const pendingQuestionInteractionSchema = pendingInteractionBaseSchema.extend({

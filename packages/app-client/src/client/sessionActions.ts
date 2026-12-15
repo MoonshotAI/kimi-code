@@ -1,7 +1,10 @@
+import { getClientApi } from './api';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { isDaemonApiError, isPlaceholderSessionUsage, isSessionOccupiedError, SESSION_BUSY_CODE, SESSION_EXPORT_TOO_LARGE_CODE } from '@moonshot-ai/app-core/api';
 import { isDesktop } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, notifySessionForked, sessionExportTraceToJsonl, t, traceKeyEvent } from './deps';
+import { t } from './deps';
+import { notifySessionForked } from './sessionLifecycle';
+import { sessionExportTraceToJsonl, traceKeyEvent } from '../lib/trace';
 import { track } from '../contracts';
 import { modelsStore } from '../stores/models';
 import { promptStore } from '../stores/prompt';
@@ -11,6 +14,7 @@ import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
+import { useWarningActions } from '../composables/useWarningActions';
 
 export type CompactRequestResult = 'sent' | 'queued' | 'duplicate' | 'compacting';
 
@@ -21,10 +25,10 @@ export interface SessionActionsDeps {
   upsertSessionSorted: (session: AppSession) => void;
   promptBacklog: (sessionId: string) => 'busy' | 'lined-up' | 'clear';
   isCompactionRunning: (sessionId: string) => boolean;
-  flushQueue: (sessionId: string) => void;
 }
 
 export function createSessionActions(deps: SessionActionsDeps) {
+  const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
   let exportInFlight = false;
 
   async function exportSession(targetSessionId?: string): Promise<boolean> {
@@ -33,7 +37,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     if (!sessionId) {
       const message = t('commands.export.noSession');
       traceKeyEvent('export:failed', { status: 'no-session' });
-      warningsStore().pushOperationFailure('exportSession', new Error(message), { message });
+      pushOperationFailure('exportSession', new Error(message), { message });
       return false;
     }
     exportInFlight = true;
@@ -41,7 +45,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     traceKeyEvent('export:start', { sessionId });
     try {
       const webLog = sessionExportTraceToJsonl();
-      const { blob, fileName } = await getKimiWebApi().exportSession(sessionId, webLog, {
+      const { blob, fileName } = await getClientApi().exportSession(sessionId, webLog, {
         desktop: isDesktop,
       });
       if (typeof document === 'undefined') throw new Error('Document is unavailable');
@@ -91,7 +95,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
         phase: typeof failure?.phase === 'string' ? failure.phase : undefined,
         httpStatus: typeof failure?.status === 'number' ? failure.status : undefined,
       });
-      warningsStore().pushOperationFailure('exportSession', error, {
+      pushOperationFailure('exportSession', error, {
         sessionId,
         ...(isDaemonApiError(error) && error.code === SESSION_EXPORT_TOO_LARGE_CODE
           ? { message: t('commands.export.tooLarge', { sessionId }) }
@@ -110,26 +114,38 @@ export function createSessionActions(deps: SessionActionsDeps) {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return undefined;
     if (deps.isCompactionRunning(sid)) return 'compacting';
-    const backlog = deps.promptBacklog(sid);
-    if (backlog !== 'clear') {
-      const store = promptStore();
-      if (store.hasQueuedCompact(sid)) return 'duplicate';
-      store.enqueueCompactForSession(sid, instruction);
-      if (backlog === 'lined-up') deps.flushQueue(sid);
-      return 'queued';
-    }
     const store = promptStore();
+    const pending = store.pendingCompactionBySession[sid];
+    if (pending !== undefined && instruction === undefined) return 'duplicate';
+    const queued = pending !== undefined || deps.promptBacklog(sid) !== 'clear';
     store.beginCompactStart(sid);
-    void retryWhileOccupied(sid, () => getKimiWebApi().compactSession(sid, instruction)).then(
-      () => store.holdCompactStartGrace(sid),
+    void retryWhileOccupied(sid, () => getClientApi().compactSession(sid, instruction)).then(
+      (result) => {
+        if (result.acceptedAs === 'queue') {
+          store.settleCompactStart(sid);
+          store.setPendingCompaction(sid, {
+            promptId: result.promptId,
+            ...(instruction === undefined ? {} : { instruction }),
+          });
+          return;
+        }
+        store.holdCompactStartGrace(sid);
+      },
       (err) => {
         store.settleCompactStart(sid);
         hooks?.onRequestRejected?.(err);
         if (isSessionOccupiedError(err)) return;
-        warningsStore().pushOperationFailure('compact', err, { sessionId: sid });
+        if (isDaemonApiError(err) && err.code === 40910) {
+          warningsStore().pushWarning({
+            severity: 'warning',
+            title: t(deps.isCompactionRunning(sid) ? 'commands.compactQueue.compacting' : 'commands.compactQueue.busy'),
+          });
+          return;
+        }
+        pushOperationFailure('compact', err, { sessionId: sid });
       },
     );
-    return 'sent';
+    return queued ? 'queued' : 'sent';
   }
 
   async function forkSession(sessionId?: string, turnIndex?: number): Promise<void> {
@@ -137,20 +153,20 @@ export function createSessionActions(deps: SessionActionsDeps) {
     if (!sid || sessionRuntimeStore().forkInFlightBySession[sid] === true) return;
     sessionRuntimeStore().forkInFlightBySession[sid] = true;
     try {
-      const forked = await getKimiWebApi().forkSession(sid, { turnIndex });
+      const forked = await getClientApi().forkSession(sid, { turnIndex });
       sessionListStore().notePoolInsert(forked.id);
       deps.upsertSessionSorted(forked);
       try {
         await notifySessionForked(sid, forked.id);
       } catch (error) {
-        warningsStore().pushOperationFailure('fork', error, {
+        pushOperationFailure('fork', error, {
           sessionId: forked.id,
           message: t('browser.forkTabsFailed'),
         });
       }
       await deps.selectSession(forked.id, { skipTrack: true });
     } catch (err) {
-      warningsStore().pushOperationFailure('fork', err, { sessionId: sid });
+      pushOperationFailure('fork', err, { sessionId: sid });
     } finally {
       delete sessionRuntimeStore().forkInFlightBySession[sid];
     }
@@ -163,9 +179,9 @@ export function createSessionActions(deps: SessionActionsDeps) {
     if (target === null) return null;
     try {
       sessionRatingStore().endSession(sid);
-      await retryWhileOccupied(sid, () => getKimiWebApi().undoSession(sid, target.turnId));
+      await retryWhileOccupied(sid, () => getClientApi().undoSession(sid, target.turnId));
       const reasonChangeBefore = sessionRuntimeStore().lastTurnReasonChangeBySession[sid];
-      void getKimiWebApi()
+      void getClientApi()
         .getSession(sid)
         .then((fresh) => {
           if (sessionRuntimeStore().lastTurnReasonChangeBySession[sid] !== reasonChangeBefore) return;
@@ -177,7 +193,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     } catch (err) {
       if (isSessionOccupiedError(err)) return null;
       if (notifySessionStale(err, 'operation')) return null;
-      warningsStore().pushOperationFailure('undo', err, { sessionId: sid });
+      pushOperationFailure('undo', err, { sessionId: sid });
       return null;
     }
   }
@@ -188,7 +204,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     const target = sessionsStore().sessions.find((session) => session.id === sid);
     if (target?.archived === true) {
       track('session_reload_result', { result: 'archived' });
-      warningsStore().pushOperationFailure('reloadSession', new Error(t('commands.reload.archived')), {
+      pushOperationFailure('reloadSession', new Error(t('commands.reload.archived')), {
         sessionId: sid,
         message: t('commands.reload.archived'),
       });
@@ -196,7 +212,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     }
     try {
       sessionRatingStore().endSession(sid);
-      const reloaded = await getKimiWebApi().reloadSession(sid);
+      const reloaded = await getClientApi().reloadSession(sid);
       const merged = { ...reloaded };
       const existingPr = target?.pullRequest;
       if (
@@ -217,14 +233,14 @@ export function createSessionActions(deps: SessionActionsDeps) {
       deps.upsertSessionSorted(merged);
       await modelsStore().loadSkillsForSession(sid).catch(() => {
       });
-      warningsStore().refreshSessionWarnings(sid);
+      refreshSessionWarnings(sid);
       warningsStore().pushWarning({ severity: 'success', title: t('header.sessionReloaded') });
       track('session_reload_result', { result: 'success' });
       return true;
     } catch (err) {
       const busy = isDaemonApiError(err) && err.code === SESSION_BUSY_CODE;
       track('session_reload_result', { result: busy ? 'busy' : 'error' });
-      warningsStore().pushOperationFailure('reloadSession', err, {
+      pushOperationFailure('reloadSession', err, {
         sessionId: sid,
         ...(busy ? { message: t('commands.reload.busy') } : {}),
       });

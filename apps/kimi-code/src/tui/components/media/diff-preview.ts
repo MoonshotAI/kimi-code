@@ -93,52 +93,6 @@ export function computeDiffLines(
   return result;
 }
 
-export function renderDiffLines(
-  oldText: string,
-  newText: string,
-  path: string,
-  isIncomplete: boolean = false,
-  oldStart?: number,
-  newStart?: number,
-  maxLines?: number,
-): string[] {
-  const s = makeDiffStyles();
-  const diffLines = computeDiffLines(oldText, newText, oldStart ?? 1, newStart ?? 1, isIncomplete);
-  const changedLines = diffLines.filter((l) => l.kind !== 'context');
-  const added = changedLines.filter((l) => l.kind === 'add').length;
-  const removed = changedLines.filter((l) => l.kind === 'delete').length;
-
-  const output: string[] = [];
-
-  let header = '';
-  if (added > 0) header += s.addBold(`+${String(added)} `);
-  if (removed > 0) header += s.delBold(`-${String(removed)} `);
-  header += path;
-  output.push(header);
-
-  const shown =
-    maxLines !== undefined && maxLines >= 0 && changedLines.length > maxLines
-      ? changedLines.slice(0, maxLines)
-      : changedLines;
-
-  for (const line of shown) {
-    const marker = line.kind === 'add' ? '+' : '-';
-    const color = line.kind === 'add' ? s.add : s.del;
-    output.push(s.gutter(String(line.lineNum).padStart(4) + ' ') + color(marker + ' ' + line.code));
-  }
-
-  const hidden = changedLines.length - shown.length;
-  if (hidden > 0) {
-    output.push(
-      s.meta(
-        `     … ${String(hidden)} more change${hidden > 1 ? 's' : ''} hidden (ctrl+o to expand)`,
-      ),
-    );
-  }
-
-  return output;
-}
-
 export interface ClusteredDiffOptions {
   readonly contextLines?: number;
   readonly maxLines?: number;

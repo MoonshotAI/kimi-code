@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,13 +17,14 @@ import {
 
 import { TEST_CLIENT_IDENTITY } from '../helpers/engine.js';
 import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
-import { IModelService } from '@moonshot-ai/agent-core-v2/llm-adapter/model/model';
 
 import type { Klient } from '../../src/index.js';
 import type { AgentHandle } from '../../src/core/klient.js';
 import type { KlientEvents } from '../../src/core/events/hub.js';
 import { KlientValidationError } from '../../src/core/validation.js';
 import { createKlient as createMemoryKlient } from '../../src/transports/memory/index.js';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 async function waitFor(
   predicate: () => Promise<boolean> | boolean,
@@ -99,8 +100,8 @@ afterEach(async () => {
 afterAll(async () => {
   await klient.close();
   app?.dispose();
-  await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
-  await rm(workRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+  await removeDirectory(homeDir);
+  await removeDirectory(workRoot);
 });
 
 async function registerModel(kind: ProviderKind, id: string, origin: string): Promise<void> {
@@ -109,7 +110,7 @@ async function registerModel(kind: ProviderKind, id: string, origin: string): Pr
     case 'kimi': {
       const provider = `${id}-provider`;
       await kosong.addProvider(provider, { type: 'kimi', auth: API_AUTH, baseUrl: `${origin}/v1` });
-      await app!.accessor.get(IModelService).set(id, {
+      await app!.accessor.get(IProviderCatalogService).setModelRecord(id, {
         model: 'kimi-k2-matrix',
         provider,
         protocol: 'openai',

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Kbd, Menu, MenuItem, useImeComposition } from '@moonshot-ai/app-ui';
-import { clampOverlayAxis, constrainOverlayViewport, installImeCompositionLatch, isContextClick, isImeKeyEvent, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+import { Button, Icon, isImeKeyEvent, Kbd, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { clampOverlayAxis, constrainOverlayViewport, isContextClick, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
 import { isApplePlatform, isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
@@ -29,8 +29,6 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const isMobile = useIsMobile();
 const isTouch = isMobile.value || (typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches === true);
-
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 const mode = ref<'menu' | 'comment'>('menu');
 const commentText = ref('');
@@ -114,7 +112,6 @@ function onDocKeydown(e: KeyboardEvent): void {
 }
 
 function attachListeners(): void {
-  installImeCompositionLatch();
   document.addEventListener('mousedown', onDocClick);
   window.addEventListener('keydown', onDocKeydown, true);
   window.addEventListener('resize', onViewportResize);
@@ -291,7 +288,7 @@ function onInputKeydown(e: KeyboardEvent): void {
     inputRef.value?.select();
     return;
   }
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   const keyCtx = { expanded: false };
   const newlineBinding = resolveComposerBinding('newline', keyCtx);
   if (newlineBinding !== null && newlineBinding.matches(e)) {
@@ -353,15 +350,13 @@ const enterHintKeys = computed<string[] | null>(() => {
           :placeholder="t('selection.commentPlaceholder')"
           @input="onCommentInput"
           @keydown="onInputKeydown"
-          @compositionstart="handleCompositionStart"
-          @compositionend="handleCompositionEnd"
         ></textarea>
         <div class="sab-actions">
-          <Button :size="isTouch ? 'lg' : 'sm'" variant="secondary" :class="{ 'is-touch': isTouch }" @click="dismiss">
+          <Button :size="isTouch ? 'lg' : 'md'" variant="secondary" :class="{ 'is-touch': isTouch }" @click="dismiss">
             {{ t('common.cancel') }}
           </Button>
           <Button
-            :size="isTouch ? 'lg' : 'sm'"
+            :size="isTouch ? 'lg' : 'md'"
             variant="primary"
             :class="{ 'is-touch': isTouch }"
             :disabled="commentText.trim().length === 0"

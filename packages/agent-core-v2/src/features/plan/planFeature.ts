@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import './configSection';
 import { IAgentPlanService } from './plan';
@@ -19,9 +18,6 @@ export class PlanFeature extends Feature {
     this.contributeTool(IExitPlanModeTool, ExitPlanModeTool, {
       name: EXIT_PLAN_MODE_TOOL_NAME,
       domain: 'plan',
-      userConfigurable: true,
     });
   }
 }
-
-registerFeature(PlanFeature);
