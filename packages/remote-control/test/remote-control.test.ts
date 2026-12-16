@@ -170,7 +170,7 @@ describe('Remote Control HTTP forwarding', () => {
       prefix,
     ).toString();
     expect(js).toBe(
-      `const a="${prefix}/assets/a.js";const s="${prefix}/sessions/";const p=function(e){return"${prefix}/"+e};`,
+      `const a="${prefix}/assets/a.js";const s="/sessions/";const p=function(e){return"${prefix}/"+e};`,
     );
 
     const css = rewriteRemoteControlResponse(
@@ -179,6 +179,16 @@ describe('Remote Control HTTP forwarding', () => {
       prefix,
     ).toString();
     expect(css).toBe(`.x{background:url(${prefix}/assets/x.png)}`);
+  });
+
+  it.each([
+    ['module prefix constant', 'const nD="/sessions/";const u=(id)=>`${nD}${encodeURIComponent(id)}`;'],
+    ['inlined prefix literal', 'const r=(p)=>p.startsWith("/sessions/")?p.slice(11):void 0;'],
+  ])('keeps session deep-link matching on the browser client intact when rewriting JavaScript (%s)', (_case, source) => {
+    const prefix = '/coding-relay/devices/device-1';
+    const rewritten = rewriteRemoteControlResponse('text/javascript', Buffer.from(source), prefix).toString();
+
+    expect(rewritten).toBe(source);
   });
 });
 
