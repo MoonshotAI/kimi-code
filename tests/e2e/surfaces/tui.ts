@@ -1348,6 +1348,13 @@ function groupOf(block: Block): ShownGroup {
   return { title: block.head, item: false, members };
 }
 
+export function expandedToolGroupsVisible(screen: Screen, markedBeforeExpansion: ReadonlySet<string>): boolean {
+  return blocksOf(screen).some((block) =>
+    block.mark === DONE_MARK && !markedBeforeExpansion.has(block.head) && GROUP_SUMMARY.test(block.head) &&
+    groupOf(block).members.some((member) => member.tool !== undefined),
+  );
+}
+
 function groupedTool(head: string, item = false): GroupedTool | undefined {
   if (head.startsWith(TASK_OUTPUT_ROW)) return undefined;
   return (Object.keys(GROUPED_TOOLS) as GroupedTool[]).find((tool) => head.startsWith(`${item ? GROUPED_TOOLS[tool].title : GROUPED_TOOLS[tool].row} `));
@@ -3693,12 +3700,20 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const marked = new Set(markedHeads(collapsed));
     let markedWhole = false;
     let unfolded = false;
+    const fold = async (label: string, shown: Screen): Promise<void> => {
+      if (this.turnOver(shown) || !expandedToolGroupsVisible(shown, marked)) {
+        await this.toggleDetails(label, shown);
+        return;
+      }
+      this.write(KEYS.toggleDetails);
+      await this.wait(label, (screen) => !expandedToolGroupsVisible(screen, marked) || undefined);
+    };
     const view: ReadingView = {
       isGroup: (block) => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head),
       whole: async (shown, reached) => {
         if (reached(shown) && settledBefore) return shown;
         if (!markedWhole) {
-          await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown);
+          await fold('the tool calls to fold for a look at the whole transcript', shown);
           unfolded = false;
           for (const head of markedHeads(await this.readAcrossPages(await this.read(), reached))) marked.add(head);
           markedWhole = true;
@@ -3711,7 +3726,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.toggleDetails('the folded tool calls to unfold', collapsed);
     unfolded = true;
     const folded = async (): Promise<void> => {
-      if (unfolded) await this.toggleDetails('the tool calls to fold again', await this.read());
+      if (unfolded) await fold('the tool calls to fold again', await this.read());
     };
     let result: T;
     try {
