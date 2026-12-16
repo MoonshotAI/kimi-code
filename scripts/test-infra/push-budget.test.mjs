@@ -5,12 +5,12 @@ import { test } from 'node:test';
 import { parse } from 'yaml';
 
 import { reportPlan } from './plan.mjs';
-import { budgetRows, history, summary } from './push-budget.mjs';
+import { budgetRows, pushHistory, summary } from './push-budget.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8');
 const { jobs } = parse(workflow);
 const name = 'ACP (optional)';
-const reports = [{ platform: 'linux', push: { name, minutes: 15 } }];
+const reports = [{ platform: 'linux', source: 'e2e-results-acp', push: { name, minutes: 15 } }];
 function job(id, conclusion, seconds) {
   return {
     id: 100 + id, name, run_id: id, run_attempt: 1, head_sha: 'commit', status: 'completed', conclusion,
@@ -33,14 +33,19 @@ await test('read ordinary Linux job limits separately from nightly and recording
   const plan = reportPlan();
   const rows = budgetRows(plan, []);
   assert.equal(rows.length, plan.filter(r => r.platform === 'linux').length);
-  assert.ok(rows.some(r => r.name === 'Web (optional, 1/4)' && r.minutes === 20));
-  assert.ok(rows.some(r => r.name === 'Desktop (optional, 5/5)' && r.minutes === 30));
-  assert.ok(rows.some(r => r.name === 'TUI regular (optional)' && r.minutes === 20));
+  assert.ok(rows.every(row => row.name && row.minutes > 0));
+  const changed = workflow.replaceAll(jobs.web['timeout-minutes'], 27);
+  const web = budgetRows(reportPlan({ yaml: changed }), []).filter(row => row.name.startsWith('Web '));
+  assert.equal(web.length, jobs.web.strategy.matrix.shard.length);
+  assert.ok(web.every(row => row.minutes === 27));
+  assert.ok(rows.some(row => row.name === 'TUI regular (optional)'));
   assert.ok(plan.filter(r => r.platform !== 'linux').every(r => !r.push));
-  assert.match(jobs.acp['timeout-minutes'], /&& 35 \|\| /);
-  const unknown = workflow.replace(jobs.acp['timeout-minutes'], '${{ inputs.timeout }}');
-  assert.throws(() => budgetRows(reportPlan({ yaml: unknown }), []), /budget/);
-  assert.throws(() => budgetRows([...reports, ...reports], []), /budget/);
+  const unknown = workflow.replace(jobs.acp['timeout-minutes'], "${{ github.event_name == 'push' && 20 || 35 }}");
+  const changedRows = budgetRows(reportPlan({ yaml: unknown }), [run(1, 'success', 850)]);
+  const acp = changedRows.find(row => row.name === name);
+  assert.deepEqual([acp.passed, acp.minutes, acp.close], [1, null, null]);
+  assert.ok(changedRows.filter(row => row.name !== name).every(row => row.minutes > 0));
+  assert.match(summary([...reports, ...reports], [run(2, 'success', 700)], ''), /作业名无法核对/);
 });
 
 await test('time only successes, count failures and interruptions separately and never turn missing evidence into headroom', () => {
@@ -72,7 +77,7 @@ await test('look up first attempts even for reruns and preserve gaps when indivi
       return [{ ...job(id, 'success', id * 10), run_attempt: attempt }];
     },
   };
-  const runs = await history(github, { id: 5, created_at: '2026-12-16T03:00:00Z' });
+  const runs = await pushHistory(github, { id: 5, created_at: '2026-12-16T03:00:00Z' });
   const [row] = budgetRows(reports, runs);
   assert.deepEqual([row.passed, row.missing, row.p90], [3, 1, 40]);
 });

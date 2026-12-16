@@ -16,10 +16,14 @@ export function repeatPlan(day) {
   };
 }
 
+const extendedRun = "(github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
+const tuiVariant = "${{ matrix.variant && format(' {0}', matrix.variant) || '' }}";
+
 function pushJob(job, name) {
   const limit = job['timeout-minutes'];
-  const minutes = Number.isInteger(limit) ? limit : Number(/&& \d+ \|\| (\d+) \}\}$/.exec(limit)?.[1]);
-  return { name, minutes: Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null };
+  if (Number.isInteger(limit)) return { name, minutes: limit };
+  const expression = /^\$\{\{\s*(.+?)\s+&&\s+\d+\s+\|\|\s+(\d+)\s*\}\}$/.exec(limit);
+  return { name, minutes: expression?.[1] === extendedRun ? Number(expression[2]) : null };
 }
 
 export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
@@ -32,14 +36,14 @@ export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8')
     plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null, ...(push && { push }) });
   }
   for (const { artifact, projects, variant } of jobs.tui.strategy.matrix.include) {
-    const name = variant ? `TUI ${variant} (optional)` : 'TUI (optional)';
+    const name = jobs.tui.name?.replace(tuiVariant, variant ? ` ${variant}` : '');
     add('linux', artifact, projectsOf(projects), 1, 1, pushJob(jobs.tui, name));
   }
   for (const job of ['acp', 'desktop', 'web']) {
     const suite = jobs[job].steps.find(step => step.id === 'suite');
     const shards = jobs[job].strategy?.matrix.shard ?? [1];
     for (const shard of shards) {
-      const name = jobs[job].name.replace('${{ matrix.shard }}', String(shard));
+      const name = jobs[job].name?.replace('${{ matrix.shard }}', String(shard));
       add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
     }
   }
