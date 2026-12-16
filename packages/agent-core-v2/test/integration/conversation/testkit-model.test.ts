@@ -13,7 +13,7 @@ import {
   solidPng,
   startFakeMcpHttpServer,
 } from '@moonshot-ai/testkit/fixtures';
-import { agent as subagent, call, createFakeModel, held, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
+import { agent as subagent, call, createFakeModel, held, httpError, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
@@ -731,6 +731,88 @@ base('localizes a remote MCP resource_link image before handing it to the model 
       await manager.shutdown();
       await mcpServer.close();
       await new Promise<void>((resolve, reject) => imageHttp.close((err) => err ? reject(err) : resolve()));
+      await model.close();
+      await home.remove();
+    }
+  }
+});
+
+base('keeps the session usable when an uploaded MCP image is rejected with an HTTP 422 media download failure', async () => {
+  const home = await createTestHome('mcp-image-422');
+  const png = solidPng(2, 2);
+  const mcpServer = await startFakeMcpHttpServer({
+    name: 'canva',
+    tools: [{ name: 'generate-image' }],
+    intercept: (request) => {
+      if (!request.rpcMethods.includes('tools/call')) return undefined;
+      const rpc = JSON.parse(request.body) as { id: number | string };
+      return {
+        status: 200,
+        json: {
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            content: [
+              { type: 'text', text: '{"jobId":"job-1","status":"SUCCESS"}' },
+              { type: 'image', data: png.toString('base64'), mimeType: 'image/png' },
+            ],
+          },
+        },
+      };
+    },
+  });
+  const model = createFakeModel();
+  const host = new HostEnvironmentService();
+  await host.ready;
+  const manager: McpConnectionManager = new McpConnectionManager({
+    environmentResolver: {
+      _serviceBrand: undefined,
+      inspect: () => agent.get(IAgentEnvironmentService).inspect(),
+      acquire: (_binding, required) => agent.get(IAgentEnvironmentService).acquire(required),
+      acquireWhenReady: (_binding, required) => agent.get(IAgentEnvironmentService).acquireWhenReady(required),
+    },
+    environmentId: 'local',
+    stdioCwd: home.workspace,
+  });
+  const agent = createTestAgent(
+    { model, cwd: home.workspace },
+    appService(IHostEnvironment, host),
+    execEnvServices({ processRunner: new HostProcessService() }),
+    mcpServices({ manager }),
+    permissionModeServices('yolo'),
+  );
+  try {
+    agent.configure({ modelCapabilities: { image_in: true, tool_use: true, maxContextSize: 131_072 } });
+    await manager.connectAll({ canva: { transport: 'http', url: mcpServer.url } });
+    model.script(
+      reply(call('mcp__canva__generate-image', {}, { id: 'gen-1' })),
+      httpError(422, { message: 'media could not be downloaded', type: 'invalid_request_error' }),
+      say('The generated image could not be attached, saved locally instead.'),
+      say('Still able to chat.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Generate a cute furry pet photo.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Thanks, what next?' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(4);
+    const afterTool = JSON.stringify(requests[1]!.body);
+    const recovered = JSON.stringify(requests[2]!.body);
+    const followUp = JSON.stringify(requests[3]!.body);
+    expect(afterTool).toContain('ms://file-0');
+    expect(recovered).not.toContain('ms://file-0');
+    expect(recovered).not.toContain('image_url');
+    expect(recovered).toContain('image omitted for provider compatibility');
+    expect(followUp).not.toContain('ms://file-0');
+    expect(followUp).not.toContain('image_url');
+    verifyModelOnce(model);
+  } finally {
+    try {
+      await agent.dispose();
+    } finally {
+      await manager.shutdown();
+      await mcpServer.close();
       await model.close();
       await home.remove();
     }

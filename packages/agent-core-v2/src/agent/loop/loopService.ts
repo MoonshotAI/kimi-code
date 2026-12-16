@@ -817,6 +817,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }));
       await this.ready();
       this.requesterExecution.recoveries.clear();
+      await this.mediaResolver.clearDownloadRejections();
       return;
     }
     if (loop.state.turn !== undefined || loop.state.resetting) {
@@ -840,6 +841,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         };
       });
       this.requesterExecution.recoveries.clear();
+      await this.mediaResolver.clearDownloadRejections();
       this.syncRequester();
       this.turns.invalidateHistory();
       this.scheduleTaskReconciliation(seededMessages);

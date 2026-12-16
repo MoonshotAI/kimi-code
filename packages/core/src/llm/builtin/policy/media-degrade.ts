@@ -13,6 +13,7 @@ import type {
   LlmRecoveryEntry,
   LlmRequestRewrite,
 } from '#/llm/policy/recovery';
+import type { LlmErrorMessage } from '#/llm/response';
 import { sha256Hex } from '#/utils/hash';
 
 export const MEDIA_DEGRADE_KEEP_RECENT = 2;
@@ -132,6 +133,16 @@ const IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS = [
   /unsupported media type for base64 image/i,
   /invalid data url for image/i,
 ] as const;
+const MEDIA_DOWNLOAD_STATUS_MESSAGE_PATTERNS = [
+  /\bmedia could not be downloaded\b/i,
+  /\b(?:image|video|audio)\b[^.;\n]{0,80}\bcould not be downloaded\b/i,
+  /\b(?:could not|cannot|can't|failed to|unable to)\s+download\b[^.;\n]{0,80}\b(?:media|image|video|audio)\b/i,
+] as const;
+
+export function isMediaDownloadError(error: LlmErrorMessage): boolean {
+  if (error.kind !== 'status' || error.statusCode !== 422) return false;
+  return MEDIA_DOWNLOAD_STATUS_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message));
+}
 
 function rewriteMessages(
   rewrite: (messages: readonly Message[]) => readonly Message[],
@@ -201,11 +212,12 @@ function stripEntry(messages: readonly Message[]): LlmRecoveryEntry | undefined 
 export function createMediaDegradeRecovery(): LlmRecovery {
   return {
     propose: ({ error, request, appliedRecoveries }) => {
+      const mediaDownload = isMediaDownloadError(error);
       const imageFormat =
         error.kind === 'image_format' ||
         ((error.kind === 'provider' || error.kind === 'syntax') &&
           IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message)));
-      if (error.kind !== 'request_too_large' && !imageFormat) return undefined;
+      if (error.kind !== 'request_too_large' && !imageFormat && !mediaDownload) return undefined;
       const messages = request.content.messages;
       const stripped = appliedRecoveries.some(
         (recovery) => recovery.strategy === MEDIA_RECOVERY_ID && recovery.action === 'stripped',

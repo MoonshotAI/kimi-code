@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
+import { createMediaDegradeRecovery, isMediaDownloadError } from '#/llm/builtin/policy/media-degrade';
 import { credentialRecovery, runWithCredentialRecovery } from '#/llm/policy/credentials';
 import { createUserMessage, type StreamedMessagePart, type ToolCall } from '#/llm/message';
 import type { LlmModule, Protocol } from '#/llm/protocol/protocol';
@@ -353,6 +353,73 @@ describe('LLM media recovery', () => {
       strategy: 'media-degrade',
       action: 'stripped',
     }));
+  });
+
+  it('isolates media on an explicit HTTP 422 media download failure and retries once', async () => {
+    let attempts = 0;
+    const sent: string[] = [];
+    const protocol = protocolWith({
+      sendStream: async (_client, request) => {
+        attempts += 1;
+        sent.push(JSON.stringify(request));
+        if (attempts === 1) throw Object.assign(new Error('media could not be downloaded'), { status: 422 });
+        return { body: asyncChunks(successfulChunks()) };
+      },
+      decodeError: (error): LlmRemoteErrorMessage => ({
+        kind: 'status',
+        message: error instanceof Error ? error.message : String(error),
+        statusCode: 422,
+        ...NULL_STATUS,
+        retryable: false,
+      }),
+    });
+    const pending = runGenerate(protocol, {
+      module: testModule({ messages: [mediaMessage('a')] }),
+      maxAttemptsPerStep: 1,
+      recoveries: [createMediaDegradeRecovery()],
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { outcome, events } = await pending;
+
+    expect(doneOutcome(outcome).message.content).toEqual([{ type: 'text', text: 'recovered' }]);
+    expect(attempts).toBe(2);
+    expect(sent[0]).not.toContain('"omitted"');
+    expect(sent[1]).toContain('"omitted":"stripped"');
+    expect(events.filter((event) => event.type === 'llm.retry' && event.reason === 'recovery')).toHaveLength(1);
+  });
+
+  it.each([
+    { statusCode: 400, message: 'media could not be downloaded' },
+    { statusCode: 400, message: 'Invalid request Error' },
+    { statusCode: 422, message: 'Invalid request Error' },
+    { statusCode: 422, message: 'unprocessable entity' },
+  ])('does not strip media without an explicit 422 media download failure ($statusCode: $message)', async ({ statusCode, message }) => {
+    let attempts = 0;
+    const protocol = protocolWith({
+      sendStream: async () => {
+        attempts += 1;
+        throw Object.assign(new Error(message), { status: statusCode });
+      },
+      decodeError: (error): LlmRemoteErrorMessage => ({
+        kind: 'status',
+        message: error instanceof Error ? error.message : String(error),
+        statusCode,
+        ...NULL_STATUS,
+        retryable: false,
+      }),
+    });
+    const pending = runGenerate(protocol, {
+      module: testModule({ messages: [mediaMessage('a')] }),
+      maxAttemptsPerStep: 1,
+      recoveries: [createMediaDegradeRecovery()],
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { outcome, events } = await pending;
+
+    expect(isMediaDownloadError({ kind: 'status', message, statusCode, ...NULL_STATUS, retryable: false })).toBe(false);
+    expect(outcome.type).toBe('failed');
+    expect(attempts).toBe(1);
+    expect(events.some((event) => event.type === 'llm.retry' && event.reason === 'recovery')).toBe(false);
   });
 });
 

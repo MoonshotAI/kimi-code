@@ -1,4 +1,4 @@
-import { createMediaDegradeRecovery } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
+import { createMediaDegradeRecovery, isMediaDownloadError } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
 import { isMediaPart, type Message, type ToolMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
@@ -92,6 +92,7 @@ export function registerAgentMediaTools(policy: PolicyRegistry): () => void {
 const MEDIA_UPLOAD_FAILED = 'media-upload-failed';
 
 function isUploadedMediaRequestError(error: LlmErrorMessage, rawError: unknown): boolean {
+  if (isMediaDownloadError(error)) return true;
   if (error.kind !== 'status' || error.statusCode !== 400) return false;
   if (/failed to validate image_url content:\s*blob ID \S+ does not exist\b/i.test(error.message)) {
     return true;
@@ -125,17 +126,28 @@ export function registerAgentMediaPolicy(
   });
   const removeRecovery = policy.addRecovery({
     propose: async (ctx) => {
+      const mediaDownload = isMediaDownloadError(ctx.error);
       const alreadyChecked = ctx.signal !== undefined && checkedUploadRuns.has(ctx.signal);
       if (
         !alreadyChecked &&
         !ctx.appliedRecoveries.some(({ strategy }) => strategy === MEDIA_UPLOAD_FAILED) &&
         ctx.resolvedRequest !== undefined &&
-        isUploadedMediaRequestError(ctx.error, ctx.rawError)
+        (mediaDownload || isUploadedMediaRequestError(ctx.error, ctx.rawError))
       ) {
         if (ctx.signal !== undefined) checkedUploadRuns.add(ctx.signal);
         if (await service.recoverFailedUploads(ctx.resolvedRequest.content.messages, ctx.resolvedRequest, ctx.signal)) {
           return { strategy: MEDIA_UPLOAD_FAILED, action: 'retry' };
         }
+      }
+      if (mediaDownload) {
+        if (ctx.resolvedRequest === undefined) return undefined;
+        const isolated = await service.rejectUndownloadableMedia(
+          ctx.request.content.messages,
+          ctx.resolvedRequest.content.messages,
+          ctx.resolvedRequest,
+          ctx.signal,
+        );
+        if (!isolated) return undefined;
       }
       return degradeRecovery.propose(ctx);
     },

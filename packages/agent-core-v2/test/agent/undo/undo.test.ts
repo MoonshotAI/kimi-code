@@ -533,6 +533,58 @@ describe('AgentConversationUndoService', () => {
     },
   );
 
+  it('restores surviving media after undoing the turn that triggered 422 media download recovery', async () => {
+    const inlineImageUrl = (label: string): string =>
+      `data:image/png;base64,${Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        Buffer.from(label),
+      ]).toString('base64')}`;
+    const imageCounts: number[] = [];
+    await setup();
+    const replyByImages: StepFactory = (request) => {
+      const images = request.view.messages
+        .flatMap((message) => message.parts)
+        .filter((part) => part.type === 'image');
+      imageCounts.push(images.length);
+      const hasBad = images.some((part) =>
+        part.url === inlineImageUrl('1-0.png') ||
+        model().uploads().some((upload) => part.url === `ms://${upload.id}` && upload.filename === '1-0.png'),
+      );
+      if (hasBad) return httpError(422, { message: 'media could not be downloaded' });
+      return say('ok');
+    };
+    model().script(replyByImages, replyByImages, replyByImages, replyByImages);
+    ctx.configure({
+      modelCapabilities: {
+        image_in: true, video_in: false, audio_in: false,
+        thinking: false, tool_use: true, maxContextSize: 128_000,
+      },
+    });
+    const runTurn = async (withImage: boolean) => {
+      const name = `${imageCounts.length}-0.png`;
+      const { turn } = submitPromptTurn(ctx.get(IAgentLoopService), {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'describe the images' },
+          ...(withImage ? [{ type: 'image_url' as const, imageUrl: { url: inlineImageUrl(name), name } }] : []),
+        ],
+        attributes: { origin: { kind: 'user' } },
+      });
+      await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
+      return turn.id;
+    };
+
+    expect(await runTurn(true)).toBe(0);
+    model().expectCacheBreak('422 media recovery omits the images an earlier turn sent', { at: 'history' });
+    expect(await runTurn(true)).toBe(1);
+    expect(imageCounts).toEqual([1, 2, 0]);
+
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
+    await ctx.get(IAgentConversationUndoService).undo(1);
+    expect(await runTurn(false)).toBe(2);
+    expect(imageCounts).toEqual([1, 2, 0, 1]);
+  });
+
   it('keeps machine and wire turn ids aligned across undo, a continued turn, and a restart', async () => {
     await setup();
     const undo = ctx.get(IAgentConversationUndoService);
