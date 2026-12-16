@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
-import { until } from './wait';
+import { until } from '#/fixtures/wait';
 
 const execute = promisify(execFile);
 
@@ -24,23 +24,22 @@ export async function answerLinuxFolderDialog(pid: number, folder: string | unde
     }
   };
   const id = await until('Electron to show the native Add folder dialog', find);
-  const key = (value: string) => xdotool('key', '--window', id, value);
   await xdotool('windowfocus', '--sync', id);
+  const input = async (...args: string[]) => {
+    if (await xdotool('getwindowfocus') !== id) throw new Error('The native Add dialog lost focus.');
+    await xdotool(...args);
+  };
   if (folder === undefined) {
-    await key('Escape');
+    await input('key', 'Escape');
   } else {
-    await key('ctrl+l');
-    await key('ctrl+a');
-    await xdotool('type', '--window', id, '--delay', '2', pathToFileURL(folder).href);
-    await key('Return');
+    await input('key', 'ctrl+l');
+    await input('key', 'ctrl+a');
+    await input('type', '--delay', '3', pathToFileURL(folder).href);
+    await input('key', 'Return');
   }
-  let confirmed = false;
   await until('the native Add folder dialog to close', async () => {
     if ((await find()) === undefined) return true;
-    if (folder !== undefined && !confirmed) {
-      confirmed = true;
-      await key('Return');
-    }
+    if (folder !== undefined) await input('key', 'Return');
     return undefined;
-  });
+  }, { intervalMs: 350 });
 }
