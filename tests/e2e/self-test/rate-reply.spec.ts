@@ -44,7 +44,7 @@ selfTest('rateReply', {
         await product.waitIdle();
         await product.expectReply('Here it is.');
         await product.signIn();
-        await expect(product.rateReply('Never said.', 'up')).rejects.toThrow('to show its rating buttons');
+        await expect(product.rateReply('Never said.', 'up')).rejects.toThrow(/^rateReply\("Never said\.", "up"\) found no such reply in the conversation\./);
         await expect(product.rateReply('Here it is.', 'none')).rejects.toThrow('found no rating on this reply to remove');
         await expect(product.rateReply('Here it is.', 'up', { reasons: ['other'] })).rejects.toThrow("only for a 'down' rating");
         await product.rateReply('Here it is.', 'up');

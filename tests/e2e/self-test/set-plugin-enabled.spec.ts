@@ -38,7 +38,7 @@ selfTest('setPluginEnabled', {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, RELEASE_KIT)] });
         model.script(say('The plugin is on.'));
         await product.signIn();
-        await expect(product.setPluginEnabled(RELEASE_KIT.displayName, false)).rejects.toThrow('the installed plugins to list "Release Kit"');
+        await expect(product.setPluginEnabled(RELEASE_KIT.displayName, false)).rejects.toMatchObject({ view: 'installed', plugin: RELEASE_KIT.displayName, offered: [] });
         await product.installPlugin(RELEASE_KIT.displayName);
         await product.newSession();
         await product.send('Is the plugin on?');
