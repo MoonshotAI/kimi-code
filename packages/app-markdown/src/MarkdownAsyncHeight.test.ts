@@ -134,6 +134,7 @@ it('keeps manually resized table dimensions after remounting from history state'
     Object.defineProperty(el, 'clientWidth', { value: width, configurable: true });
     el.getBoundingClientRect = () => ({ x: left, y: 100, left, top: 100, right: left + width, bottom: 460, width, height: 360, toJSON: () => ({}) }) as DOMRect;
   };
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 2000 });
   host.querySelector<HTMLButtonElement>('.md-table-toggle')!.click();
   const first = wrapper!;
   const firstHost = first.parentElement!;

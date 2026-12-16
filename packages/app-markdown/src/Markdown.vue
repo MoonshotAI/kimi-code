@@ -1564,17 +1564,6 @@ watch([() => numberedDiffs.size, segments], async () => {
   margin-left: 0 !important;
   transform: none !important;
 }
-.md :deep(.table-node-wrapper.md-table-wide.is-user-resized table) {
-  width: 100% !important;
-  min-width: 0 !important;
-  max-width: none !important;
-  table-layout: fixed !important;
-}
-.md :deep(.table-node-wrapper.md-table-wide.is-user-resized th),
-.md :deep(.table-node-wrapper.md-table-wide.is-user-resized td) {
-  max-width: none !important;
-  overflow-wrap: anywhere;
-}
 .md :deep(.table-node-wrapper.md-table-resizing) {
   transition: none !important;
 }
