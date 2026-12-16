@@ -269,6 +269,12 @@ export const VERBS = {
   expectSessionTarget: { on: ['desktop', 'web'], absentBecause: 'The window exposes the current session and identifies the rendered reply the user selected.', checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
   removeWorkspace: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: false },
+  renameProject: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
+  setProjectPinned: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
+  importProjectDirectory: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
+  previewTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web show a project file tree and preview.', checksInterface: true },
+  reopenFilesPanel: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web keep file previews in a side panel.', checksInterface: true },
+  sendTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web can add a file to chat from the project tree.', checksInterface: false },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
@@ -689,6 +695,12 @@ interface VerbSignatures {
   expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
   removeWorkspace(): Promise<void>;
+  renameProject(from: string, to: string): Promise<void>;
+  setProjectPinned(name: string, pinned: boolean): Promise<void>;
+  importProjectDirectory(directory: string): Promise<void>;
+  previewTreeFile(path: string, line: string, switchTo?: string): Promise<void>;
+  reopenFilesPanel(line: string): Promise<void>;
+  sendTreeFile(path: string, text: string): Promise<void>;
   addWorkspace(): Promise<void>;
   compact(): Promise<void>;
   resize(size: WindowSize): Promise<void>;

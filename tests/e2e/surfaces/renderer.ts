@@ -2536,6 +2536,147 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
+  private async openProjectOptions(verb: string, name: string): Promise<Locator> {
+    const group = this.projectGroup(name);
+    if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
+    const id = await group.getAttribute(PROJECT_ID, { timeout: TIMEOUTS.wait });
+    if (!id) throw new Error(`${verb} could not identify the project ${JSON.stringify(name)}.`);
+    await group.getByText(name, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
+    return this.sidebar().locator(`[${PROJECT_ID}=${quoted(id)}]`);
+  }
+
+  async renameProject(from: string, to: string): Promise<void> {
+    const verb = 'renameProject()';
+    if (!to.trim() || to === from) throw new Error(`${verb} needs a different, nonempty name.`);
+    const group = await this.openProjectOptions(verb, from);
+    await this.press(verb, 'Rename', this.page.getByRole('menuitem', { name: 'Rename', exact: true }));
+    const input = group.getByRole('textbox');
+    await input.fill(to, { timeout: TIMEOUTS.wait });
+    await input.press('Enter', { timeout: TIMEOUTS.wait });
+    await this.wait(`the same project to be named ${to}`, async () =>
+      (await group.getByText(to, { exact: true }).isVisible()) && !(await input.isVisible()) ? true : undefined,
+    );
+  }
+
+  async setProjectPinned(name: string, pinned: boolean): Promise<void> {
+    const verb = 'setProjectPinned()';
+    const group = await this.openProjectOptions(verb, name);
+    const choice = pinned ? PIN : UNPIN;
+    const other = this.page.getByRole('menuitem', { name: pinned ? UNPIN : PIN, exact: true });
+    const action = this.page.getByRole('menuitem', { name: choice, exact: true });
+    await action.or(other).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (await other.isVisible()) {
+      await this.page.keyboard.press('Escape');
+      throw new Error(`${verb} found ${name} already ${pinned ? 'pinned' : 'unpinned'}.`);
+    }
+    await this.press(verb, choice, action);
+    await this.wait(`${name} to ${pinned ? 'enter' : 'leave'} the pinned section`, async () =>
+      (await group.getByText(name, { exact: true }).isVisible()) && (await group.getAttribute('data-pin-key', { timeout: TIMEOUTS.wait }) !== null) === pinned ? true : undefined,
+    );
+  }
+
+  async importProjectDirectory(directory: string): Promise<void> {
+    const verb = 'importProjectDirectory()';
+    await this.openProjectOptions(verb, this.workspaceName());
+    await this.press(verb, 'Edit project', this.page.getByRole('menuitem', { name: 'Edit project', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Edit project' });
+    const folder = dialog.getByLabel(directory, { exact: true });
+    const importButton = dialog.getByRole('button', { name: 'Import config from primary directory' });
+    await importButton.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (await folder.isVisible()) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel' }));
+      throw new Error(`${verb} found ${directory} already listed before import.`);
+    }
+    await this.press(verb, 'Import config', importButton);
+    const empty = dialog.getByText('No importable directories in this project local.toml', { exact: true });
+    await folder.or(empty).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (await empty.isVisible()) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel' }));
+      throw new Error(`${verb} found no importable directories.`);
+    }
+    await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  private filesPanel(): Locator {
+    return this.page.getByRole('complementary', { name: DETAIL_PANEL }).locator(`.files-panel${SHOWN}`);
+  }
+
+  private async checkFilePreview(verb: string, line: string): Promise<void> {
+    const lines = this.filesPanel().locator('[data-panel-content] [data-line] .hl-text:visible');
+    await lines.first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    const shown = await lines.allInnerTexts();
+    if (!shown.includes(line)) {
+      throw new Error(`${verb} expected the preview to show ${JSON.stringify(line)} but saw ${JSON.stringify(shown)}.`);
+    }
+  }
+
+  async previewTreeFile(path: string, line: string, switchTo?: string): Promise<void> {
+    const verb = 'previewTreeFile()';
+    const panel = this.filesPanel();
+    if (!(await panel.isVisible())) {
+      await this.focusComposer(verb);
+      await this.page.keyboard.press('ControlOrMeta+Shift+e');
+      await panel.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    }
+    if (switchTo !== undefined) {
+      const roots = panel.getByRole('button', { name: 'Switch file tree root' });
+      if (!(await roots.isVisible())) throw new Error(`${verb} cannot switch to ${switchTo}: the file tree has no root selector.`);
+      await this.press(verb, 'Switch file tree root', roots);
+      const item = panel.getByRole('menuitemradio').and(this.page.getByTitle(switchTo, { exact: true }));
+      await this.press(verb, switchTo, item);
+      await this.wait('the selected root to change and the old preview to close', async () =>
+        (await roots.innerText({ timeout: TIMEOUTS.wait })).trim() === basename(switchTo) &&
+        (await panel.getByText('Select a file to preview', { exact: true }).isVisible()) &&
+        !(await panel.locator('[data-panel-content]').isVisible()) ? true : undefined,
+      );
+    }
+    const parts = path.split('/');
+    const row = (part: string) => panel.locator(`[data-file-path=${quoted(part)}]`);
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      const folder = parts.slice(0, depth).join('/');
+      if (!(await row(`${folder}/${parts[depth]}`).isVisible())) await this.press(verb, folder, row(folder));
+    }
+    await this.press(verb, path, row(path));
+    await panel.locator(`[data-file-path=${quoted(path)}].is-selected`).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    await this.checkFilePreview(verb, line);
+  }
+
+  async reopenFilesPanel(line: string): Promise<void> {
+    const verb = 'reopenFilesPanel()';
+    const panel = this.filesPanel();
+    if (!(await panel.isVisible())) throw new Error(`${verb} needs an open Files panel.`);
+    await this.press(verb, 'Close right panel', this.page.getByRole('button', { name: 'Close right panel', exact: true }));
+    await panel.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    await this.press(verb, 'Open right panel', this.page.getByRole('button', { name: 'Open right panel', exact: true }));
+    const detail = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tabs = detail.getByRole('tab', { selected: true });
+    await tabs.first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (!(await detail.getByRole('tab', { name: 'Files', selected: true, exact: true }).isVisible())) {
+      throw new Error(`${verb} expected Files to be active after reopening the panel, saw ${JSON.stringify(await tabs.allInnerTexts())}.`);
+    }
+    await this.checkFilePreview(verb, line);
+  }
+
+  async sendTreeFile(path: string, text: string): Promise<void> {
+    const verb = 'sendTreeFile()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle conversation.`);
+    await this.assertEmptyInput(verb);
+    const file = this.filesPanel().locator(`[data-file-path=${quoted(path)}].is-selected`);
+    if (!(await file.isVisible())) throw new Error(`${verb} needs ${path} selected in the file tree.`);
+    const before = await this.conversationSize();
+    await file.hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'More actions', file.getByRole('button', { name: 'More actions' }));
+    await this.press(verb, 'Add to chat', this.page.getByRole('menuitem', { name: 'Add to chat', exact: true }));
+    const name = basename(path);
+    await this.wait('the selected filename in the composer', async () => (await this.composerText()) === name || undefined);
+    await this.focusComposer(verb);
+    await this.page.keyboard.type(text);
+    await this.enter(`${name} ${text}`, before);
+    this.steered = [];
+  }
+
   async removeWorkspace(): Promise<void> {
     const name = this.workspaceName();
     const group = this.projectGroup(name);

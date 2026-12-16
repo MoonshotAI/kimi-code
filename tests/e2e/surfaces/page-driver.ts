@@ -385,6 +385,30 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().removeWorkspace();
   }
 
+  renameProject(from: string, to: string): Promise<void> {
+    return this.window().renameProject(from, to);
+  }
+
+  setProjectPinned(name: string, pinned: boolean): Promise<void> {
+    return this.window().setProjectPinned(name, pinned);
+  }
+
+  importProjectDirectory(directory: string): Promise<void> {
+    return this.window().importProjectDirectory(directory);
+  }
+
+  previewTreeFile(path: string, line: string, switchTo?: string): Promise<void> {
+    return this.window().previewTreeFile(path, line, switchTo);
+  }
+
+  reopenFilesPanel(line: string): Promise<void> {
+    return this.window().reopenFilesPanel(line);
+  }
+
+  sendTreeFile(path: string, text: string): Promise<void> {
+    return this.window().sendTreeFile(path, text);
+  }
+
   addWorkspace(): Promise<void> {
     return this.window().addWorkspace();
   }
