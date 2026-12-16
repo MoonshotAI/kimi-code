@@ -11,6 +11,52 @@ permissions:
   contents: read
 
 jobs:
+  acp-probe:
+    name: Verify both complete ACP projects and archives (draft only)
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'codex/acp-e2e-runtime'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      E2E_COMMIT: ${{ github.event.pull_request.head.sha }}
+      E2E_RECORD: failure
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @moonshot-ai/kimi-code run build
+      - name: Generate the catalog for an independent comparison
+        run: node scripts/e2e-catalog.mjs --out "$RUNNER_TEMP/plan/catalog.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: probe-catalog
+          path: ${{ runner.temp }}/plan/catalog.json
+          retention-days: 1
+      - name: Run the scenarios and driver self-tests over ACP
+        id: suite
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=acp --project=acp-bare
+        env:
+          TESTKIT_CLI_BUILD: dist
+          E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-acp
+          # Reuse compiled modules only within this job. Keep nightly timings and recording runs cold.
+          NODE_COMPILE_CACHE: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && env.E2E_RECORD == 'failure' && format('{0}/acp-compile-{1}-{2}', runner.temp, github.run_id, github.run_attempt) || '' }}
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+      - name: Check for an actual on-disk cache
+        run: du -sh "$RUNNER_TEMP/acp-compile-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-acp
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: error
+          retention-days: 1
+
   checks:
     name: Test infrastructure (${{ matrix.os }})
     if: github.event_name == 'pull_request'
@@ -55,7 +101,9 @@ jobs:
           packages/testkit/test/prompt-cache.test.ts
       - name: Check the discovered cases against the actual workflow matrix
         if: runner.os == 'Linux' && fromJSON(inputs.selection).drivers
-        run: node scripts/test-infra/check-catalog.mjs
+        run: |
+          node --test scripts/test-infra/push-budget.test.mjs
+          node scripts/test-infra/check-catalog.mjs
       - name: Check driver evidence and recording without building the product
         if: fromJSON(inputs.selection).drivers
         run: node scripts/test-infra/run-drivers.mjs

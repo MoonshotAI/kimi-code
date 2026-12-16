@@ -163,54 +163,6 @@ env:
   E2E_RECORD: ${{ (contains(github.event.pull_request.labels.*.name, 'e2e-recordings') || inputs.recordings) && 'on' || 'failure' }}
 
 jobs:
-  acp-probe:
-    name: Compare ACP startup on one Linux runner (draft only)
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'codex/acp-e2e-runtime'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @moonshot-ai/kimi-code run build
-      - name: Cross progress reporting with a fresh compilation cache for each batch
-        working-directory: tests/e2e
-        env:
-          TESTKIT_CLI_BUILD: dist
-        run: |
-          python3 - <<'PY'
-          import json,os,subprocess,time
-          from pathlib import Path
-          root=Path(os.environ['RUNNER_TEMP'])/'acp-check'
-          for i,arm in enumerate('ABDC'+'BCAD'+'CDBA'+'DACB'):
-              p=root/str(i)
-              p.mkdir(parents=True)
-              env={**os.environ,'E2E_RECORDS_DIR':str(p/'record'),'E2E_RESULTS_FILE':str(p/'summary.json')}
-              for k in ['GITHUB_STEP_SUMMARY','NODE_COMPILE_CACHE','E2E_PROGRESS_SOURCE']:
-                  env.pop(k,None)
-              if arm in 'BD':
-                  env['E2E_PROGRESS_SOURCE']='e2e-results-acp'
-              if arm in 'CD':
-                  env['NODE_COMPILE_CACHE']=str(p/'cache')
-              started=time.monotonic()
-              subprocess.run(['./node_modules/.bin/playwright','test','--project=acp','--project=acp-bare','--workers=2','self-test/wait-idle.spec.ts','scenarios/conversation/chinese-prompt-and-reply.spec.ts','scenarios/conversation/continues-after-restart.spec.ts'],env=env,check=True)
-              elapsed=round(time.monotonic()-started,3)
-              rows=[]
-              for f in (p/'record/records').rglob('*.json'):
-                  r=json.loads(f.read_text())
-                  assert r['attempt']['status']=='passed' and r['attempt']['retry']==0
-                  launch=next(s for s in r['steps'] if s.get('action')=='launch')
-                  rows.append([r['case']['project']+'/'+r['case']['id'],r['attempt']['durationMs'],launch['endMs']-launch['startMs']])
-              assert len(rows)==len(set(x[0] for x in rows))==24
-              print('ACP_PROBE '+json.dumps([i,arm,elapsed,sorted(rows)]),flush=True)
-          PY
-
   gate:
     name: Decide whether E2E runs
     if: >-
@@ -395,7 +347,8 @@ jobs:
     name: ACP (optional)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 35 || 15 }}
+    # Leave time for setup and report uploads even when the suite takes 14+ minutes.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 35 || 20 }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -415,6 +368,8 @@ jobs:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-acp
+          # Reuse compiled modules only within this job. Keep nightly timings and recording runs cold.
+          NODE_COMPILE_CACHE: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && env.E2E_RECORD == 'failure' && format('{0}/acp-compile-{1}-{2}', runner.temp, github.run_id, github.run_attempt) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -1310,3 +1265,9 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           overwrite: true
+      - name: Show recent main push job durations separately from the nightly verdict
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || (inputs.notify && inputs.notify_dry_run && !inputs.notify_run_id)) }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/test-infra/push-budget.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json"

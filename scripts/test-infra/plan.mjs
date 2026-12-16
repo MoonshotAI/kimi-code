@@ -16,20 +16,32 @@ export function repeatPlan(day) {
   };
 }
 
+function pushJob(job, name) {
+  const limit = job['timeout-minutes'];
+  const minutes = Number.isInteger(limit) ? limit : Number(/&& \d+ \|\| (\d+) \}\}$/.exec(limit)?.[1]);
+  return { name, minutes: Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null };
+}
+
 export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
   const { parse } = createRequire(import.meta.url)('yaml');
   const { jobs } = parse(yaml);
   const plan = [];
-  function add(platform, name, projects, current = 1, total = 1) {
+  function add(platform, name, projects, current = 1, total = 1, push) {
     const source = `e2e-results-${name}${total > 1 ? `-${current}` : ''}`;
     if (!projects.length || plan.some(report => report.source === source)) throw new Error(`Invalid E2E plan for ${source}`);
-    plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null });
+    plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null, ...(push && { push }) });
   }
-  for (const { artifact, projects } of jobs.tui.strategy.matrix.include) add('linux', artifact, projectsOf(projects));
+  for (const { artifact, projects, variant } of jobs.tui.strategy.matrix.include) {
+    const name = variant ? `TUI ${variant} (optional)` : 'TUI (optional)';
+    add('linux', artifact, projectsOf(projects), 1, 1, pushJob(jobs.tui, name));
+  }
   for (const job of ['acp', 'desktop', 'web']) {
     const suite = jobs[job].steps.find(step => step.id === 'suite');
     const shards = jobs[job].strategy?.matrix.shard ?? [1];
-    for (const shard of shards) add('linux', job, projectsOf(suite.run), shard, shards.length);
+    for (const shard of shards) {
+      const name = jobs[job].name.replace('${{ matrix.shard }}', String(shard));
+      add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
+    }
   }
   for (const os of macos ? ['windows', 'macos'] : ['windows']) {
     const suite = jobs[os].steps.find(step => step.id === 'suite');
