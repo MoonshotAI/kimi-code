@@ -620,7 +620,7 @@ describe('Model assembly (pure data)', () => {
       (sections['providers'] as Record<string, Record<string, unknown>>)['corp-openai']!['apiKey'] = 'sk-own';
       const { host, catalog } = createHost(sections);
       try {
-        expect(() => catalog.get('corp-openai/gpt')).toThrowError(/\[provider_registries\.corp\]/);
+        expect(() => catalog.get('corp-openai/gpt')).toThrow(/\[provider_registries\.corp\]/);
       } finally {
         host.dispose();
       }
