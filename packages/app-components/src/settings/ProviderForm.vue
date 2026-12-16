@@ -748,6 +748,8 @@ const persistedModelCount = computed(() => {
   box-shadow: 0 var(--space-5) 0 var(--color-bg);
 }
 .pf-foot .spacer { flex: 1; }
+.pf-foot > * { flex-shrink: 0; }
+.pf-foot > .pf-confirm-msg { flex-shrink: 1; min-width: 0; }
 .pf-confirm-msg {
   font-family: var(--font-ui);
   font-size: var(--text-sm);
