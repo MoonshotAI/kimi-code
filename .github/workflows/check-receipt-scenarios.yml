@@ -1,0 +1,41 @@
+name: Receipt and native picker scenarios
+on:
+  push:
+    branches: ['codex/receipt-loss-coverage']
+permissions:
+  contents: read
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade xvfb xdotool imagemagick libgtk-3-0 libgbm1 libasound2t64
+      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Record the virtual display during the isolated test
+        run: |
+          cat > "$RUNNER_TEMP/record.sh" <<'SCRIPT'
+          set -eu
+          mkdir -p "$RUNNER_TEMP/frames"
+          (while true; do import -window root -resize 1152x648 "$RUNNER_TEMP/frames/$(date +%s%N).jpg" || true; sleep 0.25; done) &
+          capture=$!
+          trap 'kill "$capture" || true' EXIT
+          pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --reporter=list --repeat-each=5 native-folder-picker pick-project-folder
+          SCRIPT
+      - name: Linux native project folder selection
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" bash "$RUNNER_TEMP/record.sh"
+        env:
+          TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: picker-frames
+          path: ${{ runner.temp }}/frames
+          retention-days: 1
