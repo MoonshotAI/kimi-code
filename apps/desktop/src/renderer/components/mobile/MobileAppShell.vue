@@ -1390,4 +1390,9 @@ body.m-duo-wide .global-preview.mobile {
   padding-top: var(--safe-top, 0px);
   border-top: none;
 }
+body.m-duo-wide .global-preview.mobile.expanded {
+  left: 0;
+  right: 0;
+  width: auto;
+}
 </style>

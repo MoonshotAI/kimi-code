@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useIsMobile, useWarningActions } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useIsMobile, useIsWideMobile, useWarningActions } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
@@ -53,6 +53,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
+const isWideMobile = useIsWideMobile();
 const client = useKimiWebClient();
 const rootEl = ref<HTMLElement | null>(null);
 const shellEl = ref<HTMLElement | null>(null);
@@ -499,7 +500,7 @@ watch(
         :revealed-tab-id="panel.revealedTabId.value"
         :expanded="panel.panelExpanded.value"
         :visible="panel.panelVisible.value"
-        :can-expand="!isMobile && props.panel.panelCanExpand.value"
+        :can-expand="props.panel.panelCanExpand.value && (!isMobile || isWideMobile)"
         :can-open-diff="Boolean(client.activeSessionId.value)"
         :can-open-files="Boolean(client.activeWorkspaceId.value)"
         :can-open-term="canOpenTerm"
