@@ -107,7 +107,7 @@ function submitRename(): void {
         :aria-label="t('sidebar.options')"
         @click="menuOpen = true"
       >
-        <Icon name="dots-horizontal" size="md" />
+        <Icon name="dots-horizontal" size="lg" />
       </IconButton>
     </div>
 
@@ -197,6 +197,14 @@ function submitRename(): void {
   width: 28px;
   height: 28px;
   stroke-width: 2.2;
+}
+.mch-more-btn {
+  width: 40px;
+  height: 44px;
+}
+.mch-more-btn svg {
+  width: 28px;
+  height: 28px;
 }
 .mch-center {
   flex: 1;
