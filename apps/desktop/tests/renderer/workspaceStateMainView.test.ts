@@ -3,7 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 
 import { computed, ref } from 'vue';
 
 import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
-import { filesStore, promptStore, sessionsStore, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { filesStore, promptStore, sessionShellStore, sessionsStore, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import {
   resetKimiClientDeps,
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
@@ -119,8 +119,10 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
     })),
   } as never));
 
+  sessionShellStore().mainView = 'chat';
+  sessionShellStore().sessionLoading = false;
+  sessionShellStore().loading = false;
   const rawState = {
-    mainView: 'chat' as 'chat' | 'sessionAdmin',
     get sessions() {
       return sessionsStore().sessions;
     },
@@ -134,8 +136,6 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
       sessionsStore().setActiveSessionId(next);
     },
     activeWorkspaceId: sessions.length > 0 ? 'ws1' : null,
-    sessionLoading: false,
-    loading: false,
     goalBySession: {} as Record<string, unknown>,
     workspaces: [] as Array<Record<string, unknown>>,
     sessionsHasMoreByWorkspace: {} as Record<string, boolean>,
@@ -221,7 +221,7 @@ describe('mainView ↔ URL binding (session admin page)', () => {
   });
 
   it('openSessionAdmin flips the main view and pushes /admin/sessions; idempotent', () => {
-    const { rawState, url, ws } = createState({
+    const { url, ws } = createState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1')],
       activeSessionId: 's1',
@@ -229,7 +229,7 @@ describe('mainView ↔ URL binding (session admin page)', () => {
 
     ws.openSessionAdmin();
 
-    expect(rawState.mainView).toBe('sessionAdmin');
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
     expect(url.path()).toBe('/admin/sessions');
     expect(url.added()).toBe(1);
 
@@ -238,7 +238,7 @@ describe('mainView ↔ URL binding (session admin page)', () => {
   });
 
   it('closeSessionAdmin returns to the chat view and restores the session URL', () => {
-    const { rawState, url, ws } = createState({
+    const { url, ws } = createState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1')],
       activeSessionId: 's1',
@@ -247,7 +247,7 @@ describe('mainView ↔ URL binding (session admin page)', () => {
 
     ws.closeSessionAdmin();
 
-    expect(rawState.mainView).toBe('chat');
+    expect(sessionShellStore().mainView).toBe('chat');
     expect(url.path()).toBe('/sessions/s1');
     expect(url.added()).toBe(2);
 
@@ -256,12 +256,12 @@ describe('mainView ↔ URL binding (session admin page)', () => {
   });
 
   it("closeSessionAdmin falls back to '/' when no session is active", () => {
-    const { rawState, url, ws } = createState();
+    const { url, ws } = createState();
     ws.openSessionAdmin();
 
     ws.closeSessionAdmin();
 
-    expect(rawState.mainView).toBe('chat');
+    expect(sessionShellStore().mainView).toBe('chat');
     expect(url.path()).toBe('/');
   });
 
@@ -293,7 +293,7 @@ describe('mainView ↔ URL binding (session admin page)', () => {
 
     await ws.selectSession('s2');
 
-    expect(rawState.mainView).toBe('chat');
+    expect(sessionShellStore().mainView).toBe('chat');
     expect(rawState.activeSessionId).toBe('s2');
     expect(url.path()).toBe('/sessions/s2');
     expect(url.added()).toBe(2);
@@ -308,12 +308,12 @@ describe('mainView ↔ URL binding (session admin page)', () => {
     ws.openSessionAdmin();
 
     await ws.selectSession('s2', { urlMode: 'none', skipTrack: true });
-    expect(rawState.mainView).toBe('sessionAdmin');
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
     expect(rawState.activeSessionId).toBe('s2');
     expect(url.path()).toBe('/admin/sessions');
 
     await ws.selectSession('s1', { urlMode: 'replace', skipTrack: true });
-    expect(rawState.mainView).toBe('sessionAdmin');
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
     expect(rawState.activeSessionId).toBe('s1');
     expect(url.path()).toBe('/admin/sessions');
     expect(url.added()).toBe(1);
@@ -330,7 +330,7 @@ describe('mainView ↔ URL binding (session admin page)', () => {
 
     await goBack();
 
-    await vi.waitFor(() => expect(rawState.mainView).toBe('sessionAdmin'));
+    await vi.waitFor(() => expect(sessionShellStore().mainView).toBe('sessionAdmin'));
     expect(rawState.activeSessionId).toBe('s1');
     expect(url.path()).toBe('/admin/sessions');
   });
@@ -347,7 +347,7 @@ describe('mainView ↔ URL binding (session admin page)', () => {
     await goBack();
 
     await vi.waitFor(() => expect(rawState.activeSessionId).toBe('s1'));
-    expect(rawState.mainView).toBe('chat');
+    expect(sessionShellStore().mainView).toBe('chat');
   });
 
   it("going back out of the admin page to '/' clears the active session", async () => {
@@ -359,7 +359,7 @@ describe('mainView ↔ URL binding (session admin page)', () => {
 
     await goBack();
 
-    await vi.waitFor(() => expect(rawState.mainView).toBe('chat'));
+    await vi.waitFor(() => expect(sessionShellStore().mainView).toBe('chat'));
     expect(rawState.activeSessionId).toBeUndefined();
   });
 });
@@ -570,7 +570,7 @@ describe('back and forward between sessions', () => {
   it('going back to the draft drops a session that is still loading and closes its file diff', async () => {
     const { rawState, url, ws } = await createBoundState({ sessions: [pooledSession('s1')] });
     await ws.selectSession('s1');
-    rawState.sessionLoading = true;
+    sessionShellStore().sessionLoading = true;
     filesStore().selectedDiffPath = 'src/a.ts';
     const fetch = deferSessionFetch();
     const selecting = ws.selectSession('s9');
@@ -582,7 +582,7 @@ describe('back and forward between sessions', () => {
 
     expect(rawState.activeSessionId).toBeUndefined();
     expect(url.path()).toBe('/');
-    expect(rawState.sessionLoading).toBe(false);
+    expect(sessionShellStore().sessionLoading).toBe(false);
     expect(filesStore().selectedDiffPath).toBeNull();
   });
 
@@ -628,13 +628,13 @@ describe('leaving the current session', () => {
       sessions: [pooledSession('s1', 'ws1')],
       activeSessionId: 's1',
     });
-    rawState.sessionLoading = true;
+    sessionShellStore().sessionLoading = true;
     filesStore().selectedDiffPath = 'src/a.ts';
 
     await leave(ws);
 
     expect(rawState.activeSessionId).toBeUndefined();
-    expect(rawState.sessionLoading).toBe(false);
+    expect(sessionShellStore().sessionLoading).toBe(false);
     expect(filesStore().selectedDiffPath).toBeNull();
     expect(url.path()).toBe('/');
     expect(url.added()).toBe(added);
@@ -651,7 +651,7 @@ describe('load() deep links', () => {
 
     await ws.load();
 
-    expect(rawState.mainView).toBe('sessionAdmin');
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
     expect(rawState.activeSessionId).toBe('s1');
     expect(url.path()).toBe('/admin/sessions');
     expect(url.added()).toBe(0);
@@ -665,7 +665,7 @@ describe('load() deep links', () => {
 
     await ws.load();
 
-    expect(rawState.mainView).toBe('chat');
+    expect(sessionShellStore().mainView).toBe('chat');
     expect(rawState.activeSessionId).toBe('s2');
     expect(url.path()).toBe('/sessions/s2');
     expect(url.added()).toBe(0);
@@ -679,7 +679,7 @@ describe('load() deep links', () => {
 
     await ws.load();
 
-    expect(rawState.mainView).toBe('chat');
+    expect(sessionShellStore().mainView).toBe('chat');
     expect(rawState.activeSessionId).toBe('s1');
     expect(url.path()).toBe('/sessions/s1');
     expect(url.added()).toBe(0);

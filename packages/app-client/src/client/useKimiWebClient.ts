@@ -162,6 +162,7 @@ import {
   type SessionWorkBaselineRun,
 } from '../stores/connection';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
+import { sessionShellStore } from '../stores/sessionShell';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionInfoStore } from '../stores/sessionInfo';
 import { worktreesStore } from '../stores/worktrees';
@@ -282,8 +283,6 @@ const rawState: ExtendedState = reactive({
   set warnings(next: AppWarning[]) {
     warningsStore().setWarnings(next);
   },
-  sessionStatusSettledBySession: {},
-  unavailableModelBySession: {},
   get serverVersion() {
     return configStore().serverVersion;
   },
@@ -302,7 +301,6 @@ const rawState: ExtendedState = reactive({
   get experimentalFlags() {
     return configStore().experimentalFlags;
   },
-  workspaceName: 'kimi-code',
   get thinking() {
     return modeStore().thinking;
   },
@@ -376,8 +374,6 @@ const rawState: ExtendedState = reactive({
     modeStore().goalModeBySession = next;
   },
 
-  loading: false,
-  sessionLoading: false,
   get availableOpenInApps() {
     return configStore().availableOpenInApps;
   },
@@ -459,7 +455,6 @@ const rawState: ExtendedState = reactive({
   set doneSessionsSeeded(next: boolean) {
     sessionListStore().doneSessionsSeeded = next;
   },
-  mainView: 'chat',
 });
 
 function setSessions(next: AppSession[]): void {
@@ -619,7 +614,6 @@ function forgetSession(sessionId: string): void {
   filesStore().clearSessionFileTree(sessionId);
   sessionInfoStore().$resetSession(sessionId);
   promptStore().clearOptimisticMessages(sessionId);
-  delete rawState.sessionStatusSettledBySession[sessionId];
   notifiedInteractionIdsBySession.delete(sessionId);
   failedCompactionSettled.delete(sessionId);
   failedCompactionErrorDue.delete(sessionId);
@@ -653,7 +647,7 @@ const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssu
 const MAIN_AGENT_STATE_WAIT_MS = 3000;
 
 function whenSessionStatusSettled(sessionId: string): Promise<void> {
-  if (rawState.sessionStatusSettledBySession[sessionId] === true) return Promise.resolve();
+  if (sessionRuntimeStore().sessionStatusSettledBySession[sessionId] === true) return Promise.resolve();
   return new Promise((resolve) => {
     const finish = (): void => {
       clearTimeout(timer);
@@ -662,7 +656,7 @@ function whenSessionStatusSettled(sessionId: string): Promise<void> {
     };
     const timer = setTimeout(finish, MAIN_AGENT_STATE_WAIT_MS);
     const stop = watch(
-      () => rawState.sessionStatusSettledBySession[sessionId] === true,
+      () => sessionRuntimeStore().sessionStatusSettledBySession[sessionId] === true,
       (settled) => {
         if (settled) finish();
       },
@@ -671,10 +665,10 @@ function whenSessionStatusSettled(sessionId: string): Promise<void> {
 }
 
 function applyMainAgentState(sessionId: string, state: AppAgentState): void {
-  if (state.model !== undefined && state.model !== '' && rawState.unavailableModelBySession?.[sessionId] !== undefined) {
-    const nextUnavailable = { ...rawState.unavailableModelBySession };
+  if (state.model !== undefined && state.model !== '' && sessionRuntimeStore().unavailableModelBySession?.[sessionId] !== undefined) {
+    const nextUnavailable = { ...sessionRuntimeStore().unavailableModelBySession };
     delete nextUnavailable[sessionId];
-    rawState.unavailableModelBySession = nextUnavailable;
+    sessionRuntimeStore().unavailableModelBySession = nextUnavailable;
   }
   foldDaemonPlanMode(rawState, sessionId, state.planMode);
   foldDaemonSwarmMode(rawState, sessionId, state.swarmMode);
@@ -832,8 +826,8 @@ function canUsePromptPrediction(sessionId: string): boolean {
   return (
     rawState.experimentalFlags?.['prompt_prediction'] === true &&
     sessionId === rawState.activeSessionId &&
-    rawState.mainView === 'chat' &&
-    !rawState.sessionLoading &&
+    sessionShellStore().mainView === 'chat' &&
+    !sessionShellStore().sessionLoading &&
     typeof document !== 'undefined' &&
     document.visibilityState === 'visible' &&
     !modeStore().planMode &&
@@ -1190,8 +1184,8 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
 }
 
 function markSessionStatusSettled(sid: string): void {
-  if (rawState.sessionStatusSettledBySession[sid] === true) return;
-  rawState.sessionStatusSettledBySession = { ...rawState.sessionStatusSettledBySession, [sid]: true };
+  if (sessionRuntimeStore().sessionStatusSettledBySession[sid] === true) return;
+  sessionRuntimeStore().sessionStatusSettledBySession = { ...sessionRuntimeStore().sessionStatusSettledBySession, [sid]: true };
 }
 
 function applySessionWorkBaseline(
@@ -1826,7 +1820,7 @@ const workspace = computed<Workspace>(() => {
   const activeSession = rawState.sessions.find((s) => s.id === rawState.activeSessionId);
   const branch = activeSession ? activeSession.cwd.split('/').pop() ?? activeSession.cwd : 'main';
   return {
-    name: rawState.workspaceName,
+    name: 'kimi-code',
     branch,
   };
 });
@@ -2224,7 +2218,7 @@ function onMainNotice(sessionId: string, notice: ConversationNotice): void {
     }
   }
   if (notice.code === 'model.not_configured') {
-    rawState.unavailableModelBySession = { ...rawState.unavailableModelBySession, [sessionId]: notice.title };
+    sessionRuntimeStore().unavailableModelBySession = { ...sessionRuntimeStore().unavailableModelBySession, [sessionId]: notice.title };
     void confirm({
       title: t('warnings.modelUnavailable.title'),
       message: t('warnings.modelUnavailable.message', { model: notice.title }),
@@ -2307,8 +2301,8 @@ const pendingCompaction = computed(() => {
 
 const connection = computed<ConnectionState>(() => connectionStore().connection);
 
-const loading = computed<boolean>(() => rawState.loading);
-const sessionLoading = computed<boolean>(() => rawState.sessionLoading);
+const loading = computed<boolean>(() => sessionShellStore().loading);
+const sessionLoading = computed<boolean>(() => sessionShellStore().sessionLoading);
 const loadingMoreMessages = computed<boolean>(() => activeMainConversation()?.loadingOlder ?? false);
 const hasMoreMessages = computed<boolean>(() => activeMainConversation()?.view.hasMore === true);
 const loadMoreMessagesError = computed<boolean>(() => activeMainConversation()?.loadOlderError ?? false);
@@ -2471,7 +2465,7 @@ const status = computed<ConversationStatus>(() => {
   const branch =
     gitInfo.value?.branch ??
     (activeSession ? activeSession.cwd.split('/').pop() ?? activeSession.cwd : 'main');
-  const unavailable = activeSession !== undefined && rawState.unavailableModelBySession?.[activeSession.id] !== undefined;
+  const unavailable = activeSession !== undefined && sessionRuntimeStore().unavailableModelBySession?.[activeSession.id] !== undefined;
   const rawModel = unavailable ? '—' : modelsStore().resolveSendModel(activeSession?.model, { includeDraft: activeSession === undefined }) ?? '—';
 
   const matched =
@@ -2542,7 +2536,7 @@ function gateVerdictInput(): ChatGateInput {
     : undefined;
   return {
     ...resolveGateChatModel(
-      activeSession !== undefined && rawState.unavailableModelBySession?.[activeSession.id] !== undefined ? null : activeSession?.model,
+      activeSession !== undefined && sessionRuntimeStore().unavailableModelBySession?.[activeSession.id] !== undefined ? null : activeSession?.model,
       { includeDraft: activeSession === undefined },
     ),
     modelsReady: modelsStore().modelsReady,
@@ -2557,7 +2551,7 @@ function activeSessionModelUnknown(): boolean {
   if (sid === null || sid === undefined) return false;
   const row = rawState.sessions.find((s) => s.id === sid);
   if (row === undefined || row.model !== '') return false;
-  return rawState.sessionStatusSettledBySession[sid] !== true;
+  return sessionRuntimeStore().sessionStatusSettledBySession[sid] !== true;
 }
 
 const chatGateVerdict = computed<ChatGateVerdict>(() => {
@@ -3017,7 +3011,7 @@ watch(
   () =>
     [
       mergedWorkspaces.value.map((w) => w.id).join('\0'),
-      rawState.loading,
+      sessionShellStore().loading,
       hostsStore().loaded && hostsStore().hosts.every((host) => host.status === 'ready'),
     ] as const,
   ([idsKey, loading, everyHostListed]) => {
@@ -3242,12 +3236,6 @@ const sessionSelection = createSessionSelection({
   appendSession,
   setActiveSessionId,
   writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
-  setMainView: (view) => {
-    rawState.mainView = view;
-  },
-  setSessionLoading: (loading) => {
-    rawState.sessionLoading = loading;
-  },
 });
 
 const sessionRoute = createSessionRoute(rawState, {
@@ -3375,7 +3363,7 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
     const sid = rawState.activeSessionId;
     if (sessionReadScope.activate(sid) && sid !== undefined) {
       sessionSelection.refreshSessionSidecars(sid, {
-        skipStatus: rawState.sessionStatusSettledBySession[sid] === true,
+        skipStatus: sessionRuntimeStore().sessionStatusSettledBySession[sid] === true,
       });
     }
     observeWorkspace(activeWorkspaceId.value);
@@ -3446,7 +3434,7 @@ const sessionAdmin = useSessionAdmin({
   applySessionsArchivedLocally: sessionListStore().applySessionsArchivedLocally,
 });
 watch(
-  () => rawState.mainView,
+  () => sessionShellStore().mainView,
   (view) => {
     if (view === 'sessionAdmin') sessionAdmin.ensureSeeded();
   },
@@ -3841,7 +3829,7 @@ export function useKimiWebClient() {
     recentSessionsForWorkspace,
     draftEntry: computed(() => promptStore().draftEntry),
     draftEntryNonce: computed(() => promptStore().draftEntryNonce),
-    mainView: computed(() => rawState.mainView),
+    mainView: computed(() => sessionShellStore().mainView),
     pendingBySession,
     unreadBySession,
 
@@ -3862,7 +3850,7 @@ export function useKimiWebClient() {
     activationBadges,
     compaction,
     status,
-    unavailableModelBySession: computed(() => rawState.unavailableModelBySession),
+    unavailableModelBySession: computed(() => sessionRuntimeStore().unavailableModelBySession),
     sessionCost,
     fileDiff,
     selectedDiffPath: computed(() => filesStore().selectedDiffPath),

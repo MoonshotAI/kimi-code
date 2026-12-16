@@ -106,7 +106,7 @@ export function useModelProviderState(
     const rawModel =
       activeSession === undefined
         ? store.draftModel ?? store.activeDefaultModel
-        : rawState.unavailableModelBySession?.[activeSession.id] !== undefined
+        : sessionRuntimeStore().unavailableModelBySession?.[activeSession.id] !== undefined
           ? null
           : activeSession.model || store.activeDefaultModel;
     return canonicalModelId(rawModel);
@@ -233,9 +233,9 @@ export function useModelProviderState(
       : persistSessionProfile({ model: modelId, thinking: nextThinking }, sid);
     void persisted.then((ok) => {
       if (!ok) return;
-      const nextUnavailable = { ...rawState.unavailableModelBySession };
+      const nextUnavailable = { ...sessionRuntimeStore().unavailableModelBySession };
       delete nextUnavailable[sid];
-      rawState.unavailableModelBySession = nextUnavailable;
+      sessionRuntimeStore().unavailableModelBySession = nextUnavailable;
     });
     return persisted;
   }

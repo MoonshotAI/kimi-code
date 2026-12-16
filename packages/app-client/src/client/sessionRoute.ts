@@ -18,6 +18,7 @@ import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import { t } from './deps';
 import type { ExtendedState } from './types';
+import { sessionShellStore } from '../stores/sessionShell';
 
 type DraftEntry = 'newChat' | 'workspace';
 
@@ -100,7 +101,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
       if (!deps.isCurrentNavigation(step) || outcome === 'ok') return true;
       warnLoadFailure(outcome);
       if (outcome === 'not-found') return replaceWith(rawState.sessions[0]?.id);
-      const standalonePath = mainViewPath(rawState.mainView);
+      const standalonePath = mainViewPath(sessionShellStore().mainView);
       return standalonePath !== undefined
         ? { ...replaceWith(undefined), path: standalonePath, state: undefined }
         : replaceWith(rawState.activeSessionId);
@@ -141,7 +142,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   function applyLocation(to: RouteLocationNormalized): void {
     const location = { pathname: stripRcDevicePrefix(to.path) };
     const view = mainViewFromLocation(location);
-    rawState.mainView = view;
+    sessionShellStore().mainView = view;
     if (view !== 'chat') return;
     const id = readSessionIdFromLocation(location);
     if (id === undefined) {
@@ -154,13 +155,13 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
 
   function showDraft(): void {
     deps.setActiveSessionId(undefined);
-    rawState.sessionLoading = false;
+    sessionShellStore().sessionLoading = false;
     filesStore().clearFileDiff();
   }
 
   function openDraft(entry?: DraftEntry): void {
     if (entry !== undefined) promptStore().setDraftEntry(entry);
-    rawState.mainView = 'chat';
+    sessionShellStore().mainView = 'chat';
     showDraft();
     writeSessionUrl(undefined, 'push');
   }
@@ -214,20 +215,20 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   }
 
   function writeSessionUrl(sessionId: string | undefined, mode: SessionUrlMode): void {
-    if (rawState.mainView !== 'chat') return;
+    if (sessionShellStore().mainView !== 'chat') return;
     writeUrl(sessionUrl(sessionId), mode, sessionId === undefined ? currentDraftState() : undefined);
   }
 
   function openMainView(view: StandaloneMainView): void {
     const path = mainViewPath(view);
     if (path === undefined) return;
-    rawState.mainView = view;
+    sessionShellStore().mainView = view;
     writeUrl(path, 'push');
   }
 
   function closeMainView(opts?: { urlMode?: 'push' | 'replace' }): void {
-    if (rawState.mainView === 'chat') return;
-    rawState.mainView = 'chat';
+    if (sessionShellStore().mainView === 'chat') return;
+    sessionShellStore().mainView = 'chat';
     writeSessionUrl(rawState.activeSessionId, opts?.urlMode ?? 'push');
   }
 
@@ -236,7 +237,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   }
 
   function closeSessionAdmin(opts?: { urlMode?: 'push' | 'replace' }): void {
-    if (rawState.mainView !== 'sessionAdmin') return;
+    if (sessionShellStore().mainView !== 'sessionAdmin') return;
     closeMainView(opts);
   }
 

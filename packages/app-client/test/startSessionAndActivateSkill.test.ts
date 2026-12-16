@@ -11,6 +11,7 @@ import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { modelsStore } from '../src/stores/models';
 import { modeStore } from '../src/stores/mode';
 import { permissionsStore } from '../src/stores/permissions';
+import { sessionShellStore } from '../src/stores/sessionShell';
 import { sessionsStore } from '../src/stores/sessions';
 import { promptStore } from '../src/stores/prompt';
 import { workspacesStore } from '../src/stores/workspaces';
@@ -71,6 +72,7 @@ function createdSession(id: string): AppSession {
 }
 
 function createWorkspaceState() {
+  sessionShellStore().sessionLoading = false;
   const rawState = {
     get sessions() {
       return sessionsStore().sessions;
@@ -84,7 +86,6 @@ function createWorkspaceState() {
     set activeSessionId(next: string | undefined) {
       sessionsStore().setActiveSessionId(next);
     },
-    sessionLoading: false,
     gitStatusBySession: {},
     get thinking() {
       return modeStore().thinking;
@@ -329,8 +330,8 @@ describe('startSessionAndActivateSkill', () => {
   ])('replaces the history entry of %s with the session its draft turns into', async (_name, url) => {
     window.history.pushState(null, '', url);
     const entries = window.history.length;
-    const { rawState, ws } = createWorkspaceState();
-    Object.assign(rawState, { mainView: 'chat' });
+    const { ws } = createWorkspaceState();
+    sessionShellStore().mainView = 'chat';
     onTestFinished(() => ws.sessionRouter().options.history.destroy());
 
     await ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
@@ -345,8 +346,8 @@ describe('startSessionAndActivateSkill', () => {
   ])('keeps the draft entry of %s opened while the session was being created', async (_name, openDraft) => {
     window.history.pushState(null, '', '/');
     const entries = window.history.length;
-    const { api, rawState, ws } = createWorkspaceState();
-    Object.assign(rawState, { mainView: 'chat' });
+    const { api, ws } = createWorkspaceState();
+    sessionShellStore().mainView = 'chat';
     onTestFinished(() => ws.sessionRouter().options.history.destroy());
     const store = workspacesStore();
     store.workspaces = [...store.workspaces, { id: 'other', root: '/other', name: 'other', sessionCount: 0 }];
@@ -367,8 +368,8 @@ describe('startSessionAndActivateSkill', () => {
     window.history.pushState(null, '', '/sessions/existing');
     window.history.pushState(null, '', '/');
     const entries = window.history.length;
-    const { api, rawState, ws } = createWorkspaceState();
-    Object.assign(rawState, { mainView: 'chat' });
+    const { api, ws } = createWorkspaceState();
+    sessionShellStore().mainView = 'chat';
     onTestFinished(() => ws.sessionRouter().options.history.destroy());
     const created = Promise.withResolvers<AppSession>();
     api.createSession.mockReturnValueOnce(created.promise);

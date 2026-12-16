@@ -21,6 +21,7 @@ import { permissionsStore, setPermissionsHooks } from '../src/stores/permissions
 import { promptStore } from '../src/stores/prompt';
 import { connectionStore, setEventConn } from '../src/stores/connection';
 import { sessionRuntimeStore } from '../src/stores/sessionRuntime';
+import { sessionShellStore } from '../src/stores/sessionShell';
 import { sessionsStore } from '../src/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { modeStore, setModeHooks } from '../src/stores/mode';
@@ -260,6 +261,9 @@ function createSession(): AppSession {
 }
 
 function createState(): ExtendedState {
+  sessionShellStore().mainView = 'chat';
+  sessionShellStore().loading = false;
+  sessionShellStore().sessionLoading = false;
   const state: ExtendedState = {
     ...createInitialState(),
     doneSessions: [],
@@ -268,7 +272,6 @@ function createState(): ExtendedState {
     doneSessionsLoading: false,
     doneSessionsLoadingMore: false,
     doneSessionsSeeded: false,
-    mainView: 'chat',
     get sessions() {
       return sessionsStore().sessions;
     },
@@ -300,7 +303,6 @@ function createState(): ExtendedState {
     get experimentalFlags() {
       return configStore().experimentalFlags;
     },
-    workspaceName: 'kimi-web',
     connection: 'connected',
     get thinking() {
       return modeStore().thinking;
@@ -374,8 +376,6 @@ function createState(): ExtendedState {
     set goalModeBySession(next: Record<string, boolean>) {
       modeStore().goalModeBySession = next;
     },
-    loading: false,
-    sessionLoading: false,
     gitStatusBySession: {},
     sessionsFullyLoaded: false,
     get availableOpenInApps() {
