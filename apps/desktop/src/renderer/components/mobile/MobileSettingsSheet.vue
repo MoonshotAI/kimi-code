@@ -79,6 +79,7 @@ const props = withDefaults(
 
 type SubpageView =
   | 'main'
+  | 'conversation'
   | 'account'
   | 'usage'
   | 'appearance'
@@ -118,6 +119,7 @@ const signedIn = computed(() => props.managedProviderStatus === 'authenticated')
 const rcMode = isRcLocation(window.location);
 
 const sheetTitle = computed(() => {
+  if (view.value === 'conversation') return t('mobile.tabSessions');
   if (view.value === 'account') return t('mobile.groupAccount');
   if (view.value === 'usage') return t('settings.planUsage.title');
   if (view.value === 'appearance') return t('theme.colorSchemeLabel');
@@ -138,6 +140,10 @@ const sheetCloseOnEsc = computed(
 );
 
 function onSheetBack(): void {
+  if (view.value === 'runningSend' || view.value === 'tabTitle') {
+    view.value = 'conversation';
+    return;
+  }
   view.value = 'main';
 }
 
@@ -155,9 +161,6 @@ const appVersionText =
   typeof __KIMI_CLIENT_VERSION__ === 'string' && __KIMI_CLIENT_VERSION__.trim()
     ? __KIMI_CLIENT_VERSION__
     : (props.serverVersion || '-');
-
-const commitShaText =
-  typeof __KIMI_COMMIT_SHA__ === 'string' ? __KIMI_COMMIT_SHA__.trim().slice(0, 8) : '';
 
 const homeUsagePct = ref<string | null>(null);
 let usageSeq = 0;
@@ -330,34 +333,8 @@ function onLogout(): void {
           </button>
           <div class="pref-inset-sep" />
 
-          <div class="pref-row pref-line-btn">
-            <span class="pref-row-main">
-              <span class="pref-line-label">{{ t('settings.turnFolding') }}</span>
-              <span class="pref-row-sub">{{ t('settings.turnFoldingHint') }}</span>
-            </span>
-            <Switch :model-value="turnFolding" :label="t('settings.turnFolding')" @update:model-value="setTurnFolding" />
-          </div>
-          <div class="pref-inset-sep" />
-
-          <div class="pref-row pref-line-btn">
-            <span class="pref-row-main">
-              <span class="pref-line-label">{{ t('settings.activityRunFolding') }}</span>
-              <span class="pref-row-sub">{{ t('settings.activityRunFoldingHint') }}</span>
-            </span>
-            <Switch :model-value="activityRunFolding" :label="t('settings.activityRunFolding')" @update:model-value="setActivityRunFolding" />
-          </div>
-          <div class="pref-inset-sep" />
-
-          <button type="button" class="pref-row pref-line-btn" @click="view = 'runningSend'">
-            <span class="pref-row-main row-inline">{{ t('settings.runningSendMode') }}</span>
-            <span class="pref-line-val">{{ runningSendLabel }}</span>
-            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
-          </button>
-          <div class="pref-inset-sep" />
-
-          <button type="button" class="pref-row pref-line-btn" @click="view = 'tabTitle'">
-            <span class="pref-row-main row-inline">{{ t('settings.browserTabTitle') }}</span>
-            <span class="pref-line-val">{{ tabTitleSummary }}</span>
+          <button type="button" class="pref-row pref-line-btn pref-conversation-entry" @click="view = 'conversation'">
+            <span class="pref-row-main row-inline">{{ t('mobile.tabSessions') }}</span>
             <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
           </button>
           <div class="pref-inset-sep" />
@@ -371,7 +348,6 @@ function onLogout(): void {
         <div class="m-pref-version">
           <KimiCodeWordmark class="m-pref-wordmark" />
           <div class="m-pref-ver-num">{{ appVersionText }}</div>
-          <div v-if="commitShaText" class="m-pref-ver-sha">{{ t('mobile.buildCommitLabel') }} {{ commitShaText }}</div>
         </div>
       </div>
 
@@ -504,6 +480,41 @@ function onLogout(): void {
         <p class="pref-scheme-hint">{{ t('settings.colorSchemeHint') }}</p>
       </div>
 
+      <div v-if="view === 'conversation'" class="pref-sub pref-conversation-sub">
+        <div class="pref-card pref-conv-card">
+          <div class="pref-row pref-line-btn">
+            <span class="pref-row-main">
+              <span class="pref-line-label">{{ t('settings.turnFolding') }}</span>
+              <span class="pref-row-sub">{{ t('settings.turnFoldingHint') }}</span>
+            </span>
+            <Switch :model-value="turnFolding" :label="t('settings.turnFolding')" @update:model-value="setTurnFolding" />
+          </div>
+          <div class="pref-inset-sep" />
+
+          <div class="pref-row pref-line-btn">
+            <span class="pref-row-main">
+              <span class="pref-line-label">{{ t('settings.activityRunFolding') }}</span>
+              <span class="pref-row-sub">{{ t('settings.activityRunFoldingHint') }}</span>
+            </span>
+            <Switch :model-value="activityRunFolding" :label="t('settings.activityRunFolding')" @update:model-value="setActivityRunFolding" />
+          </div>
+          <div class="pref-inset-sep" />
+
+          <button type="button" class="pref-row pref-line-btn" @click="view = 'runningSend'">
+            <span class="pref-row-main row-inline">{{ t('settings.runningSendMode') }}</span>
+            <span class="pref-line-val">{{ runningSendLabel }}</span>
+            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
+          <div class="pref-inset-sep" />
+
+          <button type="button" class="pref-row pref-line-btn" @click="view = 'tabTitle'">
+            <span class="pref-row-main row-inline">{{ t('settings.browserTabTitle') }}</span>
+            <span class="pref-line-val">{{ tabTitleSummary }}</span>
+            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
       <div v-if="view === 'runningSend'" class="pref-sub">
         <div class="pref-radio-list">
           <button
@@ -576,10 +587,6 @@ function onLogout(): void {
 .m-pref-ver-num {
   font-size: var(--text-sm);
   color: var(--color-text-muted);
-}
-.m-pref-ver-sha {
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
 }
 .pref-row {
   display: flex;

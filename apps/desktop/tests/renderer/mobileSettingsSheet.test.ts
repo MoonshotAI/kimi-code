@@ -493,3 +493,85 @@ describe('mobile settings appearance cards', () => {
     expect(onSetColorScheme).toHaveBeenCalledExactlyOnceWith('light');
   });
 });
+
+describe('mobile settings conversation subpage and version footer', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function mountMainSettings(): void {
+    host = document.createElement('div');
+    document.body.append(host);
+    const open = ref(true);
+    app = createApp({
+      render: () =>
+        h(MobileSettingsSheet, {
+          modelValue: open.value,
+          'onUpdate:modelValue': (v: boolean) => {
+            open.value = v;
+          },
+          status: baseStatus,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.use(clientPinia);
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({
+        setup: () => () => h('svg', { 'data-icon': name }),
+      }),
+    );
+    app.mount(host);
+  }
+
+  it('groups the four conversation settings into a Chats subpage and walks back step by step', async () => {
+    mountMainSettings();
+    await nextTick();
+    await nextTick();
+
+    const home = document.querySelector<HTMLElement>('.pref-home')!;
+    const entry = home.querySelector<HTMLButtonElement>('.pref-conversation-entry');
+    expect(entry).not.toBeNull();
+    expect(home.querySelector('.pref-conversation-sub')).toBeNull();
+
+    entry!.click();
+    await nextTick();
+    await nextTick();
+
+    const sub = document.querySelector<HTMLElement>('.pref-conversation-sub');
+    expect(sub).not.toBeNull();
+    const text = sub!.textContent || '';
+    for (const label of ['消息自动折叠', '工具调用汇总', '运行中发送消息', '标签页标题']) {
+      expect(text).toContain(label);
+    }
+
+    const runningBtn = [...sub!.querySelectorAll<HTMLButtonElement>('button.pref-line-btn')].find((b) =>
+      b.textContent?.includes('运行中发送消息'),
+    );
+    expect(runningBtn).toBeDefined();
+    runningBtn!.click();
+    await nextTick();
+    expect(document.querySelector('.pref-conversation-sub')).toBeNull();
+    expect(document.querySelector('.pref-radio-list')).not.toBeNull();
+
+    document.querySelector<HTMLButtonElement>('.sheet-back')!.click();
+    await nextTick();
+    expect(document.querySelector('.pref-conversation-sub')).not.toBeNull();
+
+    document.querySelector<HTMLButtonElement>('.sheet-back')!.click();
+    await nextTick();
+    expect(document.querySelector('.pref-conversation-sub')).toBeNull();
+    expect(document.querySelector<HTMLElement>('.pref-home')!.style.display).not.toBe('none');
+  });
+
+  it('shows only the version number in the footer without commit information', async () => {
+    vi.stubGlobal('__KIMI_COMMIT_SHA__', 'cafebabe1234');
+    mountMainSettings();
+    await nextTick();
+    await nextTick();
+
+    const ver = document.querySelector('.m-pref-version');
+    expect(ver).not.toBeNull();
+    expect(ver!.querySelector('.m-pref-ver-num')?.textContent?.trim()).toBeTruthy();
+    expect(ver!.querySelector('.m-pref-ver-sha')).toBeNull();
+  });
+});
