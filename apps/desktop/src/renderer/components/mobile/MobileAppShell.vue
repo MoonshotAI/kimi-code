@@ -891,14 +891,29 @@ body.m-duo-wide .app.mobile > .con {
 .app.mobile .con.mobile .panes:not(.is-transcript) .content-wrap {
   padding-bottom: calc(4px + var(--safe-bottom, 0px)) !important;
 }
+.app.mobile .con.mobile .panes:not(.is-transcript) .empty-spacer:not(.empty-tail) {
+  order: 0;
+  flex: 1 1 0;
+}
+.app.mobile .con.mobile .empty-hint {
+  order: 1;
+  flex: none;
+  padding-bottom: 0;
+}
 .app.mobile .con.mobile .empty-spacer.empty-tail {
-  flex: 0 0 0px;
-  height: 0;
+  order: 2;
+  flex: 1 1 0;
+  height: auto;
   min-height: 0;
   padding: 0;
 }
-.app.mobile .con.mobile .empty-hint {
-  padding-bottom: var(--space-4);
+.app.mobile .con.mobile .ws-pill-row {
+  order: 3;
+  flex: none;
+}
+.app.mobile .con.mobile .empty-composer {
+  order: 4;
+  flex: none;
 }
 .app.mobile .con.mobile .empty-logo {
   width: min(220px, 54vw);

@@ -21,7 +21,7 @@ const { t } = useI18n();
 
 const items = computed<{ key: MobileTabKey; icon: string; label: string }[]>(() => [
   { key: 'sessions', icon: 'message', label: t('mobile.tabSessions') },
-  { key: 'projects', icon: 'folder', label: t('mobile.tabProjects') },
+  { key: 'projects', icon: 'folder-closed', label: t('mobile.tabProjects') },
   { key: 'devices', icon: 'device-desktop', label: t('mobile.tabDevices') },
 ]);
 </script>

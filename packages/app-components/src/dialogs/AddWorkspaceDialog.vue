@@ -531,7 +531,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
           <Icon name="plus" size="md" />
         </IconButton>
         <Button
-          v-if="mkdirFs"
+          v-if="!embedded && mkdirFs"
           class="new-folder-trigger"
           variant="outline"
           size="xs"
@@ -540,6 +540,20 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
           @click="toggleCreateFolder"
         >
           <Icon name="folder-plus" size="sm" />
+          <span>{{ t('workspace.newFolder') }}</span>
+        </Button>
+      </div>
+
+      <div v-if="embedded && mkdirFs" class="path-tools">
+        <Button
+          class="new-folder-trigger"
+          variant="outline"
+          size="md"
+          :aria-expanded="createOpen"
+          :disabled="loading || !currentPath || creatingFolder"
+          @click="toggleCreateFolder"
+        >
+          <Icon name="folder-plus" size="md" />
           <span>{{ t('workspace.newFolder') }}</span>
         </Button>
       </div>
@@ -803,7 +817,8 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
 }
 
 @media (max-width: 640px) {
-  .folder-row { min-height: 44px; }
+  .folder-row { min-height: 44px; gap: var(--space-2); }
+  .folder-row :deep(.ui-check) { flex: none; }
   .actions { flex-wrap: wrap; }
   .banner-row { align-items: flex-start; }
 }
@@ -811,28 +826,85 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
 .aw-embed-frame {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   height: 100%;
   min-height: 0;
   width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   background: var(--color-bg);
 }
 .aw.aw-embedded {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   height: auto;
   width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .aw-embedded .pathbar {
-  padding: var(--space-2) var(--space-3);
-  gap: var(--space-1-5);
-}
-.aw-embedded .new-folder-trigger {
+  display: flex;
+  align-items: center;
   flex: none;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+}
+.aw-embedded .pathbar > .ui-icon-button {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+.aw-embedded .path-input-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.path-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 var(--space-4) var(--space-2);
+}
+.path-tools .new-folder-trigger {
+  flex: none;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  border-radius: var(--radius-md);
+}
+.path-tools .new-folder-trigger :deep(.ui-button__content) {
+  gap: 6px;
 }
 .aw-embedded .createbar {
+  flex: none;
+  margin: var(--space-1) var(--space-4) var(--space-2);
   padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+.aw-embedded .create-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.aw-embedded .create-input-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.aw-embedded .create-row :deep(.new-folder-submit),
+.aw-embedded .create-row :deep(.new-folder-cancel) {
+  flex: none;
+  white-space: nowrap;
+  min-width: 58px;
+  padding: 0 var(--space-3);
 }
 .aw-embedded .browse-error,
 .aw-embedded .add-error {
@@ -842,14 +914,32 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
   flex: 1 1 auto;
   height: auto;
   min-height: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4) var(--space-4);
 }
 .aw-embedded .folder-row {
   min-height: 50px;
-  padding-left: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-3);
+}
+.aw-embedded .folder-row :deep(.ui-check) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.aw-embedded .folder-row :deep(.ui-check__box) {
+  width: 21px;
+  height: 21px;
+  border-radius: var(--radius-md);
+  border-width: 1.5px;
+}
+.aw-embedded .folder-row :deep(.ui-check__box svg) {
+  width: 14px;
+  height: 14px;
 }
 .aw-embedded .folder-open {
-  min-height: 48px;
+  min-height: 44px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .aw-embedded .actions {
   flex: none;
