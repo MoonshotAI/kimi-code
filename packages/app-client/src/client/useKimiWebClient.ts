@@ -25,11 +25,9 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
 import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
-import { basename, filterListedSessions, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
-import { sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
+import { filterListedSessions, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import {
   classifySessionEnvironment,
-  sessionEnvironmentTag,
   sessionWorktreeBlocksSend,
   sessionWorktreeHoldsPrompts,
   type SessionEnvironmentKind,
@@ -125,6 +123,7 @@ import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { useSessionViews } from '../composables/useSessionViews';
+import { useSidebarSessionLists } from '../composables/useSidebarSessionLists';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -136,7 +135,7 @@ import { useSessionAdmin } from './useSessionAdmin';
 import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
 import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { sessionsStore } from '../stores/sessions';
-import { sessionListStore, setSessionListHooks, FLAT_SESSIONS_PAGE_SIZE } from '../stores/sessionList';
+import { sessionListStore, setSessionListHooks } from '../stores/sessionList';
 import { workspacesStore } from '../stores/workspaces';
 import { approvalsStore } from '../stores/approvals';
 import { filesStore } from '../stores/files';
@@ -323,22 +322,10 @@ const {
   mergedWorkspaces,
   workspacesView,
   workspaceById,
-  visibleWorkspaceIds,
 } = useWorkspaceViews();
 const { reconcileOrder, observeWorkspaceRecency } = useWorkspaceRecency();
-const {
-  sessionsForView,
-  flatSessionsAll,
-  unpinnedFlatSessionsAll: sidebarFlatSessionsAll,
-  pendingBySession,
-  isMainTurnActive,
-  recentSessionsForWorkspace: recentSessionRows,
-} = useSessionViews();
-const {
-  ensureFlatSessions,
-  loadMoreFlatSessions: loadMoreFlatSessionPages,
-  ensureSidebarFlatSessions: ensureSidebarFlatSessionPages,
-} = useFlatSessions();
+const { sessionsForView, isMainTurnActive } = useSessionViews();
+const { ensureFlatSessions } = useFlatSessions();
 const { unpinSession, unpinSessions, unpinWorkspace } = usePinnedOrdering();
 
 function forgetSession(sessionId: string): void {
@@ -2678,146 +2665,19 @@ const unreadBySession = computed<Record<string, boolean>>(
   () => sessionViewsStore().unreadBySession,
 );
 
-function recentSessionsForWorkspace(workspaceId: string | null, limit = 6): Session[] {
-  return recentSessionRows(workspaceId, limit, sessionListStore().doneSessions);
-}
-
-const flatVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
-
-function flatRowHasStatus(s: Session): boolean {
-  return (
-    sessionDisplayStatus({
-      busy: s.busy,
-      unread: unreadBySession.value[s.id] ?? false,
-      questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-      approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-      pendingInteraction: s.pendingInteraction,
-      lastTurnReason: s.lastTurnReason,
-    }) !== 'idle'
-  );
-}
-
-const flatRenderCount = computed<number>(() => {
-  const all = flatSessionsAll.value;
-  let window = flatVisibleCount.value;
-  for (let i = all.length - 1; i >= window; i--) {
-    if (flatRowHasStatus(all[i]!)) {
-      window = i + 1;
-      break;
-    }
-  }
-  return window;
-});
-
-const flatSessions = computed<Session[]>(() =>
-  flatSessionsAll.value.slice(0, flatRenderCount.value),
-);
-
-const flatListHasMore = computed(
-  () =>
-    sessionListStore().flatSessionsHasMore || flatRenderCount.value < flatSessionsAll.value.length,
-);
-
-function loadMoreFlatSessions(): void {
-  flatVisibleCount.value = flatRenderCount.value + FLAT_SESSIONS_PAGE_SIZE;
-  if (
-    flatVisibleCount.value > flatSessionsAll.value.length &&
-    sessionListStore().flatSessionsHasMore
-  ) {
-    void loadMoreFlatSessionPages();
-  }
-}
-
-const sidebarFlatVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
-
-const sidebarFlatRenderCount = computed<number>(() => {
-  const all = sidebarFlatSessionsAll.value;
-  let window = sidebarFlatVisibleCount.value;
-  for (let i = all.length - 1; i >= window; i--) {
-    if (flatRowHasStatus(all[i]!)) {
-      window = i + 1;
-      break;
-    }
-  }
-  return window;
-});
-
-const sidebarFlatSessions = computed<Session[]>(() =>
-  sidebarFlatSessionsAll.value.slice(0, sidebarFlatRenderCount.value),
-);
-
-const sidebarFlatHasMore = computed(
-  () =>
-    sessionListStore().flatSessionsHasMore ||
-    sidebarFlatRenderCount.value < sidebarFlatSessionsAll.value.length,
-);
-
-function ensureSidebarFlatSessions(): Promise<void> {
-  return ensureSidebarFlatSessionPages(sidebarFlatVisibleCount.value);
-}
-
-function loadMoreSidebarFlatSessions(): void {
-  sidebarFlatVisibleCount.value = sidebarFlatRenderCount.value + FLAT_SESSIONS_PAGE_SIZE;
-  if (
-    sidebarFlatVisibleCount.value > sidebarFlatSessionsAll.value.length &&
-    sessionListStore().flatSessionsHasMore
-  ) {
-    void loadMoreFlatSessionPages({
-      excludePinnedWorkspaces: true,
-      minUnpinnedCount: sidebarFlatVisibleCount.value,
-    });
-  }
-}
-
-const doneVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
-
-const doneSessionsAll = computed<Session[]>(() => {
-  const _trackedClock = sessionViewsStore().sessionTimeClock;
-  return sessionListStore().doneSessions
-    .filter((s) => visibleWorkspaceIds.value.has(workspaceIdForSession(s)))
-    .map((s) => {
-      const workspaceId = workspaceIdForSession(s);
-      const ws = workspaceById.value.get(workspaceId);
-      const live = sessionsStore().sessions.find((p) => p.id === s.id);
-      const updatedAt =
-        live !== undefined && new Date(live.updatedAt).getTime() > new Date(s.updatedAt).getTime()
-          ? live.updatedAt
-          : s.updatedAt;
-      return {
-        id: s.id,
-        title: s.title,
-        time: formatTime(t, updatedAt),
-        busy: live?.busy ?? s.busy,
-        pendingInteraction: live?.pendingInteraction ?? s.pendingInteraction,
-        lastTurnReason: live?.lastTurnReason ?? s.lastTurnReason,
-        lastPrompt: s.lastPrompt,
-        updatedAt,
-        workspaceId,
-        workspaceName: ws?.name,
-        hostId: ws?.hostId,
-        archived: true,
-        cwdLabel: s.cwd ? basename(s.cwd) : '-',
-        pullRequest: s.pullRequest,
-        environment: sessionEnvironmentTag(s),
-      };
-    })
-    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-});
-
-const doneSessions = computed<Session[]>(() =>
-  doneSessionsAll.value.slice(0, doneVisibleCount.value),
-);
-
-const doneListHasMore = computed(
-  () => sessionListStore().doneSessionsHasMore || doneVisibleCount.value < doneSessionsAll.value.length,
-);
-
-function loadMoreDoneSessions(): void {
-  doneVisibleCount.value += FLAT_SESSIONS_PAGE_SIZE;
-  if (doneVisibleCount.value > doneSessionsAll.value.length && sessionListStore().doneSessionsHasMore) {
-    void sessionListStore().loadMoreDoneSessions();
-  }
-}
+const {
+  recentSessionsForWorkspace,
+  flatSessions,
+  flatSessionsHasMore,
+  loadMoreFlatSessions,
+  sidebarFlatSessions,
+  sidebarFlatSessionsHasMore,
+  ensureSidebarFlatSessions,
+  loadMoreSidebarFlatSessions,
+  doneSessions,
+  doneSessionsHasMore,
+  loadMoreDoneSessions,
+} = useSidebarSessionLists();
 
 const activeSessionArchived = computed<boolean>(() => {
   const id = sessionsStore().activeSessionId;
@@ -3406,12 +3266,12 @@ export function useKimiWebClient() {
     activeWorkspaceTrustError,
     activeWorkspaceTrustLoading,
     flatSessions,
-    flatSessionsHasMore: flatListHasMore,
+    flatSessionsHasMore,
     flatSessionsLoadingMore: computed(() => sessionListStore().flatSessionsLoadingMore),
     sidebarFlatSessions,
-    sidebarFlatSessionsHasMore: sidebarFlatHasMore,
+    sidebarFlatSessionsHasMore,
     doneSessions,
-    doneSessionsHasMore: doneListHasMore,
+    doneSessionsHasMore,
     doneSessionsLoadingMore: computed(() => sessionListStore().doneSessionsLoadingMore),
     activeSessionArchived,
     recentSessionsForWorkspace,
