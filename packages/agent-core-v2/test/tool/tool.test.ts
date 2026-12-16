@@ -2766,7 +2766,7 @@ describe('Agent tool execution contract', () => {
     lifecycle.addHandle(
       'agent-child',
       'explore',
-      new Map([
+      new Map<unknown, unknown>([
         [
           ISessionTokenCountingService,
           {
