@@ -15,7 +15,6 @@ import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { authStore } from '../stores/auth';
 import { permissionsStore } from '../stores/permissions';
-import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { warningsStore } from '../stores/warnings';
 
