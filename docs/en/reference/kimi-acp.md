@@ -40,13 +40,13 @@ The table below lists the capabilities declared by the ACP server. The `agentCap
 
 With `@agentclientprotocol/sdk@1.x`, the ACP method set is organized by namespace: `core` and `session` cover the main agent flow, while `providers`, `nes` (inline-edit prediction), and `document` (buffer sync) are optional extension surfaces. On the client side, reverse-RPC methods are grouped under `session`, `fs`, `terminal`, and `elicitation`.
 
-**Summary: the ACP server implements the full core (3/3) and session (11/11) agent-side surface, 10/11 client reverse-RPC methods, and the `session/set_model` extension. Not implemented: `providers/*`, `nes/*`, `document/*`, and `elicitation/complete` — requests for them return `methodNotFound`.**
+**Summary: the ACP server implements the full core (3/3) and session (11/11) agent-side surface, 10/11 client reverse-RPC methods, and the `session/set_model` and `_session/steering` extensions. Not implemented: `providers/*`, `nes/*`, `document/*`, and `elicitation/complete` — requests for them return `methodNotFound`.**
 
 ### Core agent-side — IDE → agent (3 / 3)
 
 | Method | Implemented | Description |
 | --- | --- | --- |
-| `initialize` | Yes | Version negotiation; returns `agentInfo: { name: 'Kimi Code CLI', version }`, capability matrix, and `authMethods` (first-class `type:'terminal'` plus the legacy `_meta['terminal-auth']` fallback) |
+| `initialize` | Yes | Version negotiation; returns `agentInfo: { name: 'Kimi Code CLI', version }`, capability matrix, top-level `_meta.steering.supported: true`, and `authMethods` (first-class `type:'terminal'` plus the legacy `_meta['terminal-auth']` fallback) |
 | `authenticate` | Yes | Validates `method_id='login'`; returns `authRequired (-32000)` if the token is missing, `invalidParams (-32602)` for an unknown ID |
 | `logout` | Yes | Drops the managed provider's token; subsequent gated calls return `auth_required` again |
 
@@ -87,6 +87,7 @@ Sessions created or restored with Plan mode active report Plan in both mode pick
 | Method | Implemented | Description |
 | --- | --- | --- |
 | `session/set_model` | Yes | Carried over from the ACP 0.23 unstable surface as an extension method; equivalent to `set_config_option({configId:'model'})` |
+| `_session/steering` | Yes | Injects a follow-up message into a running turn (equivalent to `Ctrl-S` steering in the TUI). Accepts `{ sessionId, prompt }` and returns `{ outcome: 'injected' }` when a turn is running, keeping the original `session/prompt` pending until the turn including the steered input finishes. When no turn is running, returns `{ outcome: 'promptRequired', reason: 'noRunningTurn' }` without consuming the input, so the client can submit it via `session/prompt` |
 
 All methods not listed above return `methodNotFound`.
 

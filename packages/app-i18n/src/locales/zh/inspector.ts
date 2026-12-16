@@ -4,6 +4,7 @@ export default {
   compactContext: '压缩上下文',
   compactingContext: '正在压缩…',
   compactQueued: '等待压缩',
+  cancelQueuedCompact: '取消本轮结束后的压缩预约',
   usedAmount: '已用 {n}',
   freeAmount: '可用 {n}',
   freeSpace: '可用空间',

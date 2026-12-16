@@ -1,24 +1,25 @@
 import { normalize } from 'pathe';
 
-import { ToolOutputAccumulator } from '#/tool/output-accumulator';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
-  ToolAccesses,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+  failedToolReturn,
+  type AgentToolPrepared,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
+import { ToolOutputAccumulator } from '#/tool/output-accumulator';
+import { ToolAccesses } from '#/tool/toolContract';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService } from '#/features/auth/auth';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
-import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { Environment } from '#/environment/environment';
-import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import {
-  resolvePathAccessPath,
   type PathClass,
   isSensitiveFile,
   SENSITIVE_DOT_VARIANT_SUFFIXES,
@@ -29,7 +30,6 @@ import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
   ensureRgPath,
   rgUnavailableMessage,
-  type RgProbe,
 } from '#/os/backends/node-local/tools/rgLocator';
 import {
   DEFAULT_TIMEOUT_MS,
@@ -38,6 +38,12 @@ import {
   shouldRetryRipgrepEagain,
   type RunRgResult,
 } from '#/os/backends/node-local/tools/runRg';
+import {
+  createRgProbe,
+  prepareSearchToolContext,
+  relativizeIfUnder,
+  withPinnedSearchEnvironment,
+} from '../searchShared';
 import GREP_DESCRIPTION from './grep.md?raw';
 import { type GrepInput, GrepInputSchema, IGrepTool } from './grep';
 
@@ -63,6 +69,13 @@ const SENSITIVE_GLOBS_TO_EXCLUDE = [
 
 const CONTENT_LINE_RE = /^(.*?)([:-])(\d+)\2/;
 
+export interface GrepPrepared extends AgentToolPrepared {
+  readonly searchPaths: string[];
+  readonly expectedGeneration: string | undefined;
+  readonly env: IHostEnvironment;
+  readonly workspace: WorkspaceConfig;
+}
+
 export class GrepTool implements IGrepTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Grep' as const;
@@ -76,60 +89,54 @@ export class GrepTool implements IGrepTool {
     @IOAuthService private readonly auth?: IOAuthService,
   ) {}
 
-  private workspace(view: EnvironmentWorkspaceView): WorkspaceConfig {
-    return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
-  }
-
-  async resolveExecution(args: GrepInput): Promise<ToolExecution> {
-    const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
-    try {
-      const inspected = resolutionLease.environment;
-      const expectedGeneration = pinnedGeneration(inspected);
-      const view = new EnvironmentWorkspaceView(inspected, {
-        workDir: this.workspaceCtx.workDir,
-        additionalDirs: [
-          ...this.workspaceCtx.additionalDirs,
-          ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
-        ],
-      });
-      const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
-      const workspace = this.workspace(view);
-      let path: string | undefined;
-      if (args.path !== undefined) {
-        path = resolvePathAccessPath(args.path, {
-          env,
-          shellPathBridge: view.shellPathBridge,
-          workspace,
-          operation: 'search',
-          policy: { guardMode: 'absolute-outside-allowed', checkSensitive: false },
-        });
-      }
-      const searchPaths = [path ?? workspace.workspaceDir];
-      const searchPath = args.path ?? workspace.workspaceDir;
-      return {
-        accesses: ToolAccesses.searchTree(searchPaths[0]!),
+  async prepare({ args }: ToolPrepareContext<GrepInput>): Promise<ToolPreparation<GrepPrepared>> {
+    const { env, workspace, expectedGeneration, root } = await prepareSearchToolContext(
+      this.environment,
+      this.workspaceCtx,
+      this.skillCatalog,
+      args.path,
+    );
+    const searchPaths = [root];
+    const searchPath = args.path ?? workspace.workspaceDir;
+    return {
+      type: 'execute',
+      prepared: {
+        accesses: ToolAccesses.searchTree(root),
         description: `Searching for '${args.pattern}' in ${searchPath}`,
-        display: { kind: 'file_io', operation: 'grep', path: searchPaths[0]! },
+        display: { kind: 'file_io', operation: 'grep', path: root },
         approvalRule: literalRulePattern(this.name, args.pattern),
         matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern),
-        execute: async ({ signal }) => {
-          const lease = await acquireOrWhenReady(this.environment, ['fs', 'process']);
-          try {
-            if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
-              return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
-            }
-            return await this.execution(lease.environment, lease.environment.process!, lease.environment.fs!, env, workspace, args, signal, searchPaths);
-          } finally {
-            lease.dispose();
-          }
-        },
-      };
-    } finally {
-      resolutionLease.dispose();
-    }
+        searchPaths,
+        expectedGeneration,
+        env,
+        workspace,
+      },
+    };
   }
 
-  private async execution(
+  async execute(
+    ctx: ToolExecuteContext<GrepInput, AgentToolContext, AgentToolFields, GrepPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, prepared, signal } = ctx;
+    return withPinnedSearchEnvironment(
+      this.environment,
+      prepared.expectedGeneration,
+      (environment, fs, processService) => this.search(
+        ctx,
+        environment,
+        processService,
+        fs,
+        prepared.env,
+        prepared.workspace,
+        args,
+        signal,
+        prepared.searchPaths,
+      ),
+    );
+  }
+
+  private async search(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
     environment: Environment,
     processService: IHostProcessService,
     fs: IHostFileSystem,
@@ -138,15 +145,15 @@ export class GrepTool implements IGrepTool {
     args: GrepInput,
     signal: AbortSignal,
     searchPaths: string[],
-  ): Promise<ExecutableToolResult> {
+  ): Promise<ToolReturn> {
     if (signal.aborted) {
-      return { isError: true, output: 'Aborted before search started' };
+      return failedToolReturn('Aborted before search started');
     }
 
     const pathClass = env.pathClass;
     let rgPath: string;
     try {
-      const resolution = await ensureRgPath(this.createRgProbe(processService, workspace.workspaceDir), {
+      const resolution = await ensureRgPath(createRgProbe(processService, workspace.workspaceDir), {
         signal,
         allowCachedFallback: true,
         environment,
@@ -161,10 +168,10 @@ export class GrepTool implements IGrepTool {
       }
     } catch (error) {
       if (signal.aborted) {
-        return { isError: true, output: 'Grep aborted' };
+        return failedToolReturn('Grep aborted');
       }
       this.telemetry.track2('grep_tool_rg_fallback', { outcome: 'failed' });
-      return { isError: true, output: rgUnavailableMessage(error, environment) };
+      return failedToolReturn(rgUnavailableMessage(error, environment));
     }
 
     let runResult: RunRgResult;
@@ -175,7 +182,7 @@ export class GrepTool implements IGrepTool {
         signal,
       );
       if (firstRun.kind === 'aborted') {
-        return { isError: true, output: 'Grep aborted' };
+        return failedToolReturn('Grep aborted');
       }
       runResult = firstRun;
 
@@ -186,22 +193,19 @@ export class GrepTool implements IGrepTool {
           signal,
         );
         if (retryRun.kind === 'aborted') {
-          return { isError: true, output: 'Grep aborted' };
+          return failedToolReturn('Grep aborted');
         }
         runResult = retryRun;
       }
     } catch (error) {
-      return { isError: true, output: formatSpawnError(error, environment) };
+      return failedToolReturn(formatSpawnError(error, environment));
     }
 
     const { exitCode, stderrText, bufferTruncated, stderrTruncated, timedOut } = runResult;
     let { stdoutText } = runResult;
 
     if (exitCode !== 0 && exitCode !== 1 && !timedOut && !bufferTruncated) {
-      return {
-        isError: true,
-        output: formatRipgrepError(exitCode, stderrText, stderrTruncated),
-      };
+      return failedToolReturn(formatRipgrepError(exitCode, stderrText, stderrTruncated));
     }
 
     const mode = args.output_mode ?? 'files_with_matches';
@@ -209,13 +213,12 @@ export class GrepTool implements IGrepTool {
       stdoutText = omitIncompleteTrailingRecord(stdoutText, mode);
     }
     if (timedOut && stdoutText.trim() === '') {
-      return {
-        isError: true,
-        output: `Grep timed out after ${String(DEFAULT_TIMEOUT_MS / 1000)}s. Try a more specific path or pattern.`,
-      };
+      return failedToolReturn(
+        `Grep timed out after ${String(DEFAULT_TIMEOUT_MS / 1000)}s. Try a more specific path or pattern.`,
+      );
     }
     if (signal.aborted) {
-      return { isError: true, output: 'Grep aborted' };
+      return failedToolReturn('Grep aborted');
     }
 
     const rawLines = parseRipgrepOutput(stdoutText, mode);
@@ -230,7 +233,7 @@ export class GrepTool implements IGrepTool {
           : keptLines;
     } catch (error) {
       if (error instanceof GrepAbortedError) {
-        return { isError: true, output: 'Grep aborted' };
+        return failedToolReturn('Grep aborted');
       }
       throw error;
     }
@@ -304,29 +307,7 @@ export class GrepTool implements IGrepTool {
 
     const builder = new ToolOutputAccumulator();
     builder.write(combined);
-    return builder.ok();
-  }
-
-  private createRgProbe(processService: IHostProcessService, cwd: string): RgProbe {
-    return {
-      exec: async (args) => {
-        const [command, ...rest] = args;
-        if (command === undefined) return { exitCode: -1 };
-        const proc = await processService.spawn(command, rest, { cwd });
-        try {
-          proc.stdin.end();
-        } catch {
-        }
-        proc.stdout.resume();
-        proc.stderr.resume();
-        const exitCode = await proc.wait();
-        try {
-          void proc.dispose();
-        } catch {
-        }
-        return { exitCode };
-      },
-    };
+    return builder.toToolReturn(ctx);
   }
 
   private async sortFilesWithMatchesByMtime(
@@ -558,19 +539,6 @@ function formatDisplayLine(
     return relativizeIfUnder(filePath, workspaceDir, pathClass) + text.slice(filePath.length);
   }
   return text;
-}
-
-function relativizeIfUnder(candidate: string, base: string, pathClass: PathClass): string {
-  const normCandidate = normalize(candidate);
-  const normBase = normalize(base);
-  const comparableCandidate = pathClass === 'win32' ? normCandidate.toLowerCase() : normCandidate;
-  const comparableBase = pathClass === 'win32' ? normBase.toLowerCase() : normBase;
-  if (comparableCandidate === comparableBase) return '.';
-  const prefix = comparableBase.endsWith('/') ? comparableBase : comparableBase + '/';
-  if (comparableCandidate.startsWith(prefix)) {
-    return normCandidate.slice(prefix.length);
-  }
-  return normCandidate;
 }
 
 function omitIncompleteTrailingRecord(text: string, mode: GrepMode): string {

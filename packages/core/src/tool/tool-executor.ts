@@ -1,7 +1,6 @@
-import { randomBytes } from 'node:crypto';
-
 import type { ContentPart } from '#/llm/message';
-import { isPromiseLike } from '#/hook/result';
+import { generateTaskId, TaskControl } from '#/task/control';
+import { isPromiseLike } from '#/utils/promise';
 import { abortedToolOutput, isUserCancellation } from '#/utils/abort';
 import { clock } from '#/utils/clock';
 import { log, type LogContext } from '#/utils/log';
@@ -63,6 +62,7 @@ function deferred<T>(): Deferred<T> {
 
 interface CallControlHost<TContext> {
   readonly outputStore: ToolOutputStore;
+  readonly stopGraceMs?: number;
   readonly hook: ToolExecutorPolicy<TContext, any>['hook'];
   resolveTool(name: string): AnyTool<TContext> | undefined;
   renderError(call: ToolCall, error: ToolError): ContentPart[];
@@ -101,6 +101,7 @@ export class ToolExecutor<TContext = unknown> {
   execute(call: ToolCall, context: TContext): AnyHandler {
     const host: CallControlHost<TContext> = {
       outputStore: this.outputStore,
+      stopGraceMs: this.policy.stopGraceMs,
       hook: this.policy.hook,
       resolveTool: (name) => this.tools.get(name),
       renderError: (toolCall, error) => this.renderError(toolCall, error),
@@ -188,7 +189,7 @@ class CallControl<TContext> {
   private readonly context: TContext;
   private readonly host: CallControlHost<TContext>;
   private readonly store: ToolOutputStore;
-  private readonly abortController = new AbortController();
+  private readonly task: TaskControl;
   private readonly total: TimeSpan;
   private execution: TimeSpan | undefined;
   private log: ToolOutput | undefined;
@@ -198,9 +199,6 @@ class CallControl<TContext> {
   private settledResult: ToolResult | undefined;
   private structured: Record<string, unknown> = {};
   private stopping: ((reason: unknown) => void) | undefined;
-  private responseSettled = false;
-  private stopped: { readonly reason: unknown } | undefined;
-  private abandoned = false;
   private detachedAck: ToolDetachAck | undefined;
   private externalOutput: ExternalToolOutput | undefined;
   private detachAck: ((reason: unknown) => ToolAcknowledgement) | undefined;
@@ -216,7 +214,14 @@ class CallControl<TContext> {
     this.host = host;
     this.taskId = generateTaskId(call.name);
     this.store = host.outputStore;
-    this.signal = this.abortController.signal;
+    this.task = new TaskControl({
+      taskId: this.taskId,
+      stopGraceMs: host.stopGraceMs,
+      logContext: () => this.logContext('tool.stopping_failed'),
+      onChange: () => this.change(() => {}),
+    });
+    this.task.onAbandon(() => this.settleAbandoned());
+    this.signal = this.task.signal;
     this.total = new TimeSpan();
     this.view = {
       snapshot: () => this.snapshot(),
@@ -226,6 +231,18 @@ class CallControl<TContext> {
     this.abandonment = new Promise((resolve) => {
       this.release = resolve;
     });
+  }
+
+  private get responseSettled(): boolean {
+    return this.task.settled;
+  }
+
+  private get stopped(): { readonly reason: unknown } | undefined {
+    return this.task.stopped;
+  }
+
+  private get abandoned(): boolean {
+    return this.task.abandoned;
   }
 
   start(): AnyHandler {
@@ -241,6 +258,7 @@ class CallControl<TContext> {
         return completion;
       },
       detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
+      release: () => this.task.releaseResources(),
       snapshot: () => this.snapshot(),
       output: (maxPreviewBytes?: number) => this.output(maxPreviewBytes),
       fields: () => this.fields(),
@@ -292,7 +310,9 @@ class CallControl<TContext> {
             return fields();
           },
           result,
-          set: (fields) => this.update(fields),
+          set: (fields) => {
+            Object.assign(this.structured, fields);
+          },
         };
         const replaced = await this.host.hook?.afterExecute?.(hookContext);
         if (replaced !== undefined) result = reconcile(result, replaced, this.call.id);
@@ -310,6 +330,7 @@ class CallControl<TContext> {
           ...this.logContext('tool.failed'),
           reason: errorMessage(failure),
         }, 'tool execution failed');
+        this.seal();
         throw failure;
       }
       result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
@@ -363,21 +384,8 @@ class CallControl<TContext> {
           'resolve',
         ));
       }
-      const starting = await this.decide('starting', (ctx) => this.host.hook?.starting?.(ctx));
-      if (starting !== undefined && 'args' in starting) {
-        const rewritten = await this.prepare(tool);
-        if (rewritten !== undefined) return this.returned(rewritten);
-      }
-      if (starting !== undefined && 'skipPermitting' in starting) {
-        log.debug(this.logContext('tool.permitting_skipped'), 'tool event');
-      }
-      if (starting === undefined || !('skipPermitting' in starting)) {
-        const permitting = await this.decide('permitting', (ctx) => this.host.hook?.permitting?.(ctx));
-        if (permitting !== undefined && 'args' in permitting) {
-          const rewritten = await this.prepare(tool);
-          if (rewritten !== undefined) return this.returned(rewritten);
-        }
-      }
+      await this.decide('starting', (ctx) => this.host.hook?.starting?.(ctx));
+      await this.decide('permitting', (ctx) => this.host.hook?.permitting?.(ctx));
       this.enter('before-execute');
       await this.host.hook?.beforeExecute?.(this.decisionContext());
       this.signal.throwIfAborted();
@@ -515,6 +523,7 @@ class CallControl<TContext> {
       context: this.context,
       signal: this.signal,
       prepared: this.prepared,
+      defer: (release) => this.task.defer(release),
     };
   }
 
@@ -565,6 +574,7 @@ class CallControl<TContext> {
       this.currentPhase = 'execute';
       this.execution = new TimeSpan();
     });
+    this.task.start();
     log.info(this.logContext('tool.execute'), 'tool event');
   }
 
@@ -608,6 +618,8 @@ class CallControl<TContext> {
   }
 
   update(fields: object): void {
+    const entries = Object.entries(fields);
+    if (entries.every(([key, value]) => Object.is(this.structured[key], value))) return;
     this.change(() => {
       Object.assign(this.structured, fields);
     });
@@ -674,17 +686,12 @@ class CallControl<TContext> {
         ...this.view,
         reason,
         abandon: (result, durationMs) => this.abandon(result, durationMs),
+        defer: (release) => this.task.defer(release),
       });
     }
+    this.task.setStoppingHandler(this.stopping);
     if (!hadStopping && this.stopped !== undefined && this.stopping !== undefined) {
-      try {
-        this.stopping(this.stopped.reason);
-      } catch (error) {
-        log.warn({
-          ...this.logContext('tool.stopping_failed'),
-          reason: errorMessage(error),
-        }, 'tool event');
-      }
+      this.task.invokeStopping(this.stopped.reason);
     }
   }
 
@@ -694,7 +701,7 @@ class CallControl<TContext> {
   }
 
   seal(): void {
-    this.responseSettled = true;
+    this.task.seal();
     this.stopping = undefined;
     this.detachAck = undefined;
     this.execution?.end();
@@ -705,15 +712,16 @@ class CallControl<TContext> {
   }
 
   returned(value: ToolReturn, cause?: ToolError): ToolResult {
+    const stop = stopTurnPart(value);
     if (this.stopped !== undefined) {
       const outcome: ToolOutcome = {
         type: 'aborted',
         error: abortedError(this.call, this.currentPhase, 'stopped', this.stopped.reason),
       };
-      return { toolCallId: this.call.id, content: value.content, outcome, ...durationPart(value.durationMs) };
+      return { toolCallId: this.call.id, content: value.content, outcome, ...durationPart(value.durationMs), ...stop };
     }
     if (cause !== undefined) {
-      return { ...this.errorResult(cause, value.content), ...durationPart(value.durationMs) };
+      return { ...this.errorResult(cause, value.content), ...durationPart(value.durationMs), ...stop };
     }
     if (value.outcome === 'failed') {
       const error: ToolError = {
@@ -728,9 +736,16 @@ class CallControl<TContext> {
         content: value.content,
         outcome: { type: 'failed', error },
         ...durationPart(value.durationMs),
+        ...stop,
       };
     }
-    return { toolCallId: this.call.id, content: value.content, outcome: { type: 'success' }, ...durationPart(value.durationMs) };
+    return {
+      toolCallId: this.call.id,
+      content: value.content,
+      outcome: { type: 'success' },
+      ...durationPart(value.durationMs),
+      ...stop,
+    };
   }
 
   errorResult(error: ToolError, content: ContentPart[]): ToolResult {
@@ -755,45 +770,42 @@ class CallControl<TContext> {
 
   requestStop(reason?: unknown): void {
     if (this.stopped !== undefined || this.responseSettled) return;
-    this.change(() => {
-      this.stopped = { reason };
-    });
     log.info({
       ...this.logContext('tool.stopping'),
       reason: stopReasonText(reason),
     }, 'tool event');
-    this.abortController.abort(reason);
-    const stopping = this.stopping;
-    if (stopping === undefined) return;
-    try {
-      stopping(reason);
-    } catch (error) {
-      log.warn({
-        ...this.logContext('tool.stopping_failed'),
-        reason: errorMessage(error),
-      }, 'tool event');
-      return;
-    }
+    this.task.requestStop(reason);
   }
 
   private get frozen(): boolean {
     return this.abandoned || this.responseSettled || this.outcome !== undefined;
   }
 
+  private pendingAbandon: { readonly value?: ToolReturn; readonly durationMs?: number } | undefined;
+
   private abandon(value?: ToolReturn, durationMs?: number): void {
-    if (
-      this.stopped === undefined ||
-      this.stopping === undefined ||
-      this.abandoned ||
-      this.responseSettled
-    ) return;
-    this.abandoned = true;
+    if (this.stopped === undefined || this.abandoned || this.responseSettled) return;
+    this.pendingAbandon = { value, durationMs };
+    try {
+      this.task.abandon();
+    } finally {
+      this.pendingAbandon = undefined;
+    }
+  }
+
+  private settleAbandoned(): void {
+    const stopped = this.stopped;
+    if (stopped === undefined) return;
     log.warn({
       ...this.logContext('tool.abandoned'),
-      reason: stopReasonText(this.stopped.reason),
+      reason: stopReasonText(stopped.reason),
     }, 'tool event');
-    const error = abortedError(this.call, this.currentPhase, 'abandoned', this.stopped.reason);
-    const measured = durationMs ?? value?.durationMs;
+    const { value, durationMs } = this.pendingAbandon ?? {};
+    const error = abortedError(this.call, this.currentPhase, 'abandoned', stopped.reason);
+    const measured = durationMs ?? value?.durationMs ??
+      (this.pendingAbandon === undefined && this.execution !== undefined && !this.execution.ended
+        ? this.execution.snapshot().elapsedMs
+        : undefined);
     const result = value === undefined
       ? { ...this.errorResult(error, [{ type: 'text', text: error.reason }]), ...durationPart(measured) }
       : {
@@ -801,6 +813,7 @@ class CallControl<TContext> {
           content: value.content,
           outcome: { type: 'aborted', error } as ToolOutcome,
           ...durationPart(measured),
+          ...stopTurnPart(value),
         };
     this.release(result);
   }
@@ -831,6 +844,7 @@ class CallControl<TContext> {
       content: acknowledgement.content,
       brief: acknowledgement.brief,
     };
+    if (!this.task.detach()) return this.detachedAck;
     this.change(() => {
       this.detachedAck = detached;
     });
@@ -993,6 +1007,14 @@ function durationPart(durationMs: number | undefined): { readonly durationMs?: n
   return durationMs === undefined ? {} : { durationMs };
 }
 
+function stopTurnPart(value: ToolReturn): { readonly stopTurn?: true; readonly stopTurnReason?: string } {
+  if (value.stopTurn !== true) return {};
+  return {
+    stopTurn: true,
+    ...(value.stopTurnReason === undefined ? {} : { stopTurnReason: value.stopTurnReason }),
+  };
+}
+
 function describeAbort(call: ToolCall, reason: unknown): string {
   if (isUserCancellation(reason)) return abortedToolOutput(call.name, reason);
   if (typeof reason === 'string') return reason;
@@ -1002,22 +1024,6 @@ function describeAbort(call: ToolCall, reason: unknown): string {
 
 function assertToolName(name: string): void {
   if (name.trim() === '') throw new TypeError('tool name must be a non-empty string');
-}
-
-const TASK_ID_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
-
-function generateTaskId(name: string): string {
-  const prefix = name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  const bytes = randomBytes(8);
-  let suffix = '';
-  for (let index = 0; index < bytes.length; index += 1) {
-    suffix += TASK_ID_ALPHABET[bytes[index]! % TASK_ID_ALPHABET.length];
-  }
-  return `${prefix === '' ? 'task' : prefix}-${suffix}`;
 }
 
 function stopReasonText(reason: unknown): string | undefined {

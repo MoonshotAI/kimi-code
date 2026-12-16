@@ -6,16 +6,13 @@ import { abortable, isUserCancellation } from '#/_base/utils/abort';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   ApprovalResponse,
+  PermissionPolicyContext,
   PermissionPolicyResolution,
   PermissionPolicyResult,
+  ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { AgentEvent2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -31,7 +28,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-import { IAgentToolApprovalService } from './toolApproval';
+import { denyToolExecution, IAgentToolApprovalService } from './toolApproval';
 
 export interface PermissionApprovalRequestedPayload {
   readonly id?: string;
@@ -82,17 +79,18 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
 
   async resolvePermissionResolution(
     result: PermissionPolicyResolution,
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     origin: string,
-  ): Promise<BeforeExecuteDecision | undefined> {
+  ): Promise<ToolAuthorizationDecision | undefined> {
     switch (result.kind) {
       case 'approve':
         return result.executionMetadata === undefined
           ? undefined
-          : { executionMetadata: result.executionMetadata };
+          : { kind: 'approve', executionMetadata: result.executionMetadata };
       case 'deny':
         return {
-          veto: denyToolExecution(
+          kind: 'deny',
+          result: denyToolExecution(
             this.formatDenyMessage(
               result.message ?? `Tool "${context.toolCall.name}" was denied by permission policy.`,
             ),
@@ -101,15 +99,15 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       case 'ask':
         return this.requestToolApproval(context, result, origin);
       case 'result':
-        return { veto: result.result };
+        return { kind: 'deny', result: result.result };
     }
   }
 
   async requestToolApproval(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     result: Extract<PermissionPolicyResult, { kind: 'ask' }>,
     origin: string,
-  ): Promise<BeforeExecuteDecision | undefined> {
+  ): Promise<ToolAuthorizationDecision | undefined> {
     const name = context.toolCall.name;
     if (this.bootstrap.args.nonInteractive === true) {
       return this.resolvePermissionResolution(
@@ -235,7 +233,8 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
 
     if (response.decision === 'approved') return undefined;
     return {
-      veto: denyToolExecution(this.formatApprovalRejectionMessage(name, response)),
+      kind: 'deny',
+      result: denyToolExecution(this.formatApprovalRejectionMessage(name, response)),
     };
   }
 

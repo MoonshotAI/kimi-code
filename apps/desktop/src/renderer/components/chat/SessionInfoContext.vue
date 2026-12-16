@@ -23,6 +23,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   compact: [];
+  cancelCompact: [];
 }>();
 
 const { t } = useI18n();
@@ -62,6 +63,7 @@ const usageParts = computed(() =>
       :can-compact="canCompact"
       :compact-phase="compactPhase"
       @compact="emit('compact')"
+      @cancel-compact="emit('cancelCompact')"
     />
   </section>
 </template>

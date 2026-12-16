@@ -134,6 +134,20 @@ await test('finds the processes a mutation run leaked: marked with its checkout,
   assert.deepEqual(leakedProcesses(table, 'kimi-mutation-AbC123', 101), [104, 105]);
 });
 
+await test('keeps live workers below a renamed Stryker process, including through an unmarked launcher', () => {
+  const table = parseProcessTable([
+    '  102  101 node /tmp/kimi-mutation-case/checkout/worker.js',
+    '  103  101 node helper.js',
+    '  104  103 node /tmp/kimi-mutation-case/checkout/test.js',
+    '  101    1 stryker',
+    '  105    1 node /tmp/kimi-mutation-case/checkout/orphan.js',
+    '  106  105 node /tmp/kimi-mutation-case/checkout/orphan-child.js',
+    '  107  101 node unrelated.js',
+  ].join('\n'));
+  assert.deepEqual(leakedProcesses(table, 'kimi-mutation-case', 101), [105]);
+  assert.deepEqual(leakedProcesses(table.filter(entry => entry.pid !== 101), 'kimi-mutation-case', 101), [105]);
+});
+
 await test('runs each package in place with its own config and only the related tests', () => {
   const config = strykerConfig({ config: 'vitest.config.ts', mutate: ['src/a.ts:1-2'] }, '/reports/packages-kit', { vitestRunner: '/runner.js' });
   assert.equal(config.inPlace, true);
@@ -143,6 +157,20 @@ await test('runs each package in place with its own config and only the related 
   assert.equal(config.thresholds.break, null);
   assert.equal(config.jsonReporter.fileName, '/reports/packages-kit.json');
   assert.equal(strykerConfig({ config: 'vitest.config.ts', mutate: [] }, '/r', { vitestRunner: '/runner.js', includeStatic: true }).ignoreStatic, false);
+});
+
+await test('runs testkit with real process isolation so os.homedir sees the test home', () => {
+  const target = { config: 'vitest.config.ts', mutate: ['src/model/uploads.ts:52-52'] };
+  const opts = { vitestRunner: '/runner.js', packageDir: 'packages/testkit' };
+  const config = strykerConfig(target, '/reports/kit', opts);
+  assert.equal(config.testRunner, 'command');
+  assert.equal(config.commandRunner.command, 'pnpm exec vitest run --pool=forks --maxWorkers=1');
+  assert.equal(config.coverageAnalysis, 'off');
+  assert.equal(config.concurrency, 1);
+  assert.equal(config.ignoreStatic, false);
+  assert.equal(config.vitest, undefined);
+  assert.deepEqual(config.mutate, target.mutate);
+  assert.equal(strykerConfig(target, '/reports/other', { ...opts, packageDir: 'packages/app-client' }).testRunner, 'vitest');
 });
 
 await test('tells a package without related tests apart from a Stryker error', () => {

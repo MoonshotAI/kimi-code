@@ -7,6 +7,7 @@ import type {
   BackgroundTaskTerminatedEvent,
   CompactionCancelledEvent,
   CompactionCompletedEvent,
+  CompactionScheduleChangedEvent,
   CompactionStartedEvent,
   CronFiredEvent,
   ErrorEvent,
@@ -61,6 +62,7 @@ import {
   serializeToolResultOutput,
   stringValue,
 } from '../utils/event-payload';
+import { hasDetachableForegroundTaskFields } from '../utils/foreground-task';
 import {
   readGoalQueue,
   removeGoalQueueItem,
@@ -129,6 +131,8 @@ export interface SessionEventHost {
   refreshPluginCommands(session?: Session): Promise<void>;
   refreshEnvironmentSlot(): Promise<void>;
   updateActivityPane(): void;
+  updateQueueDisplay?(): void;
+  drainQueueIfIdle?(): void;
   track(event: string, props?: Record<string, unknown>): void;
   recordSessionActivity(): void;
   noteCompactionFinished(): void;
@@ -370,6 +374,7 @@ export class SessionEventHandler {
       case 'compaction.started': this.handleCompactionBegin(event); break;
       case 'compaction.completed': this.handleCompactionEnd(event, sendQueued); break;
       case 'compaction.blocked': break;
+      case 'compaction.schedule_changed': this.handleCompactionScheduleChanged(event, sendQueued); break;
       case 'compaction.cancelled': this.handleCompactionCancel(event, sendQueued); break;
       case 'subagent.spawned':
         this.host.surveyController.notifySubagentSpawned(event);
@@ -774,6 +779,7 @@ export class SessionEventHandler {
     if (event.fields['wait'] !== undefined && this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
+    this.syncForegroundTaskState(event);
     const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
     if (tc === undefined) return;
     if (event.output !== undefined) {
@@ -784,6 +790,24 @@ export class SessionEventHandler {
     if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(event.toolCallId) === status) return;
     this.toolStatuses.set(event.toolCallId, status);
     tc.appendProgress(status, { replace: event.fields['statusReplace'] === true });
+  }
+
+  private syncForegroundTaskState(event: ToolUpdatedEvent): void {
+    if (
+      hasDetachableForegroundTaskFields(event.fields) &&
+      event.status === 'running' &&
+      !event.detached
+    ) {
+      if (this.host.streamingUI.markForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+      return;
+    }
+    if (event.detached || event.status !== 'running') {
+      if (this.host.streamingUI.clearForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+    }
   }
 
   private handleToolResult(event: ToolResultEvent): void {
@@ -1231,6 +1255,25 @@ export class SessionEventHandler {
     });
   }
 
+  private handleCompactionScheduleChanged(
+    event: CompactionScheduleChangedEvent,
+    sendQueued: (item: QueuedMessage) => void,
+  ): void {
+    const hadScheduled = this.host.state.scheduledCompaction !== undefined;
+    this.host.state.scheduledCompaction = event.promptId === undefined
+      ? undefined
+      : {
+          promptId: event.promptId,
+          ...(event.instruction === undefined ? {} : { instruction: event.instruction }),
+        };
+    this.host.updateQueueDisplay?.();
+    this.host.state.ui.requestRender();
+    if (!hadScheduled || event.promptId !== undefined) return;
+    if (this.host.state.appState.isCompacting || this.host.streamingUI.hasActiveTurn()) return;
+    this.host.streamingUI.resumeContinuation(sendQueued);
+    this.host.drainQueueIfIdle?.();
+  }
+
   private handleCompactionBegin(event: CompactionStartedEvent): void {
     this.compactionFailed = false;
     this.host.lastCompactionTrigger = event.trigger;
@@ -1273,7 +1316,7 @@ export class SessionEventHandler {
       this.host.handlePromptPredictionIdle?.();
       return;
     }
-    if (!hasActiveTurn && !this.host.state.queuedMessageDispatchPending) {
+    if (!hasActiveTurn && this.host.state.scheduledCompaction === undefined && !this.host.state.queuedMessageDispatchPending) {
       const next = this.host.shiftQueuedMessage();
       if (next !== undefined) {
         this.host.state.queuedMessageDispatchPending = true;

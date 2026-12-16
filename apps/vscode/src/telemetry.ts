@@ -57,6 +57,7 @@ export function activateExtensionTelemetry(options: ExtensionTelemetryOptions): 
     resolveRegion,
     endpoint: () => KIMI_REGION_PROFILES[resolveRegion().region].telemetryEndpoint,
     getAccessToken: async () => (await auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+    getIdentity: () => auth.getTelemetryIdentity(KIMI_CODE_PROVIDER_NAME),
     onUnexpectedError: (error) => options.log(`Telemetry dropped a property: ${error.message}`),
   });
 

@@ -44,6 +44,7 @@ describe('button call-site guards', () => {
       expect(button.textContent).toContain('正在压缩…');
       const sfc = readSource('../src/composer/ContextSummaryBody.vue');
       expect(sfc).not.toMatch(/\.is-compacting\s*:deep\(\.ui-button__content\)\s*\{\s*opacity:\s*1;/);
+      expect(sfc).not.toMatch(/\.ctx-summary-btn\.is-(?:queued|compacting)[^{]*\{[^}]*(?:border-color|background|color)\s*:/);
     } finally {
       app.unmount();
       host.remove();

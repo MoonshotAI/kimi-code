@@ -296,6 +296,29 @@ Configuration errors fail loudly instead of falling back silently. Session creat
 - `default_model` is missing, is not a pool key, or a pool key does not resolve to a configured [`[models]`](#models) entry.
 :::
 
+## `model_overrides`
+
+`model_overrides` overrides request parameters for the active model across every request sent to it (chat turns, subagents, context compaction, and so on); unset fields keep their defaults. Writing the table as `[modelOverrides]` is equivalent.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `temperature` | `number` | — | Sampling temperature for every request |
+| `top_p` | `number` | — | Nucleus-sampling `top_p` for every request |
+| `thinking_keep` | `string` | — | Preserved-thinking policy for subsequent requests; overrides `[thinking] keep` |
+| `max_completion_tokens` | `integer` | — | Hard cap on completion tokens per request |
+| `stream` | `boolean` | `true` | Whether to stream model requests; set to `false` for non-streaming requests (each request waits for one complete response instead of incremental chunks) on the OpenAI, Anthropic, OpenAI Responses, and Google GenAI protocols |
+
+```toml
+[model_overrides]
+stream = false
+```
+
+Each field has a higher-priority environment-variable counterpart: `stream` maps to `KIMI_CODE_MODEL_STREAM`, and the rest map to `KIMI_MODEL_TEMPERATURE`, `KIMI_MODEL_TOP_P`, `KIMI_MODEL_THINKING_KEEP`, and `KIMI_MODEL_MAX_COMPLETION_TOKENS` — see [Environment variables](./env-vars.md#environment-switches).
+
+::: warning Note
+The official Anthropic SDK rejects non-streaming requests expected to run longer than 10 minutes (for example when `max_tokens` exceeds roughly `21333` or the model's non-streaming limit). When enabling `stream = false` for the Anthropic protocol, keep the output budget within the allowed range via the model's `max_output_size` or `max_completion_tokens`; for long thinking requests, also see `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS`.
+:::
+
 ## `thinking`
 
 `thinking` sets the global default behavior for Thinking mode.
@@ -326,9 +349,10 @@ Configuration errors fail loudly instead of falling back silently. Session creat
 | `max_steps_per_turn` | `integer` | — | Maximum steps per turn; unset or `0` means unlimited |
 | `max_attempts_per_step` | `integer` | `10` | Maximum total attempts for a failing step, including the initial attempt |
 | `reserved_context_size` | `integer` | — | Number of tokens reserved for model output; automatic compaction is triggered when the remaining context window falls below this value |
+| `compaction_trigger_ratio` | `number` | `0.85` | Context usage ratio that triggers automatic compaction; accepts values from `0.5` to `0.99` inclusive |
 | `compaction_max_attempts` | `integer` | `5` | Maximum total attempts for a failing compaction request, including the initial attempt |
 
-`max_steps_per_turn` can be overridden by the `KIMI_LOOP_MAX_STEPS_PER_TURN` environment variable, and `max_attempts_per_step` by `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP`; both take higher priority than the config file. The former `KIMI_LOOP_MAX_RETRIES_PER_STEP` variable is deprecated but still honored (with a startup warning) when the new one is unset.
+`max_steps_per_turn` can be overridden by the `KIMI_LOOP_MAX_STEPS_PER_TURN` environment variable, `max_attempts_per_step` by `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP`, and `compaction_trigger_ratio` by `KIMI_LOOP_COMPACTION_TRIGGER_RATIO`; all take higher priority than the config file. The former `KIMI_LOOP_MAX_RETRIES_PER_STEP` variable is deprecated but still honored (with a startup warning) when the new one is unset.
 
 Retries only apply to transient failures: connection errors, timeouts, HTTP 429 rate limits, and 5xx server errors. A 429 caused by an exhausted quota or insufficient account balance is not retried and fails immediately, since it cannot succeed until the account is recharged.
 
@@ -459,6 +483,8 @@ Name matching follows the same rules as the same-named fields in an agent file: 
 disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 ```
 
+`disabled` can also be set via the `KIMI_CODE_TOOLS_DISABLED` environment variable (comma-separated, same semantics); when set it replaces this field wholesale and is never written back to the config file — handy for containers and CI where editing config is inconvenient. See [Environment variables](./env-vars.md#environment-switches).
+
 ::: warning Note
 Like the `tools` / `disallowedTools` fields of an agent file, this section shapes the tools shown to the model and is enforced again before execution. [Permission rules](#permission) remain a separate control for operations that require approval.
 :::
@@ -482,12 +508,14 @@ Both values must be positive integers. A call's `max_chars` overrides the defaul
 
 ## `image`
 
-`image` controls how images are compressed before being sent to the model, across every ingestion point (pasted images, `ReadMediaFile` reads, images in MCP tool results, and so on).
+`image` controls how images are compressed before being sent to the model, across every ingestion point (pasted or attached images, `Read` / `ReadMediaFile` reads, images in MCP tool results, and so on). Images are stored losslessly when they enter the session and fitted once from the original when each model request is built for its delivery channel.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `max_edge_px` | `integer` | `2000` | Longest-edge ceiling in pixels; larger images scale down proportionally. Raising it preserves more detail at the cost of larger request bodies |
-| `read_byte_budget` | `integer` | `512000` (500 KB) | Per-image byte budget for images the model reads for itself (`ReadMediaFile` default reads) when they are sent to the model inline; larger images are compressed before sending. Images uploaded to the model as files (for example with Kimi models) do not count toward the request body, so they are exempt and bounded only by `max_edge_px`; `region` and `full_resolution` read-backs are exempt too |
+| `read_byte_budget` | `integer` | `512000` (500 KB) | Per-image byte budget when images are sent inline (base64-encoded in the request body); larger images are compressed before sending. Images uploaded to the model as files (for example with Kimi models) do not count toward the request body, so they are exempt and bounded only by `max_edge_px`; images read with `full_resolution` skip default fitting and are omitted with cropping guidance if they exceed the provider inline byte limit (or `read_byte_budget` when configured higher), or uploaded as-is when file upload is used |
+
+Images that cannot be re-encoded (such as GIF, animated WebP, or images the decoder cannot read) skip compression and are sent inline as-is up to the provider's inline byte limit, regardless of `read_byte_budget`.
 
 `max_edge_px` can be overridden by the `KIMI_IMAGE_MAX_EDGE_PX` environment variable and `read_byte_budget` by `KIMI_IMAGE_READ_BYTE_BUDGET`; both take higher priority than `config.toml`.
 

@@ -22,6 +22,8 @@ import { createDecorator, type ProvideHandle } from '#/_base/di/instantiation';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { TestInstantiationService } from '#/_base/di/test';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   type ConfigSchema,
@@ -46,6 +48,7 @@ import {
 import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
 import { IMAGE_SECTION } from '#/agent/media/configSection';
 import type { ImageConfig } from '#/agent/media/imageConfig';
+import { TOOLS_DISABLED_ENV, TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import {
   TOKEN_COUNTING_SECTION,
@@ -53,6 +56,7 @@ import {
   type TokenCountingConfig,
 } from '#/features/tokenCounting/agent/configSection';
 import {
+  LOOP_COMPACTION_TRIGGER_RATIO_ENV,
   LOOP_CONTROL_SECTION,
   LOOP_MAX_ATTEMPTS_PER_STEP_ENV,
   LOOP_MAX_RETRIES_PER_STEP_ENV,
@@ -79,8 +83,8 @@ import {
   resolveAgentTaskConfig,
   resolvePrintBackgroundMode,
   type AgentTaskConfig,
-} from '#/agent/task/configSection';
-import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
+} from '#/features/task/agent/configSection';
+import { applyPrintModeConfigDefaults } from '#/features/task/agent/printDefaults';
 import {
   DEFAULT_SUBAGENT_TIMEOUT_MS,
   resolveSubagentBinding,
@@ -94,7 +98,7 @@ import {
   type SecondaryModelConfig,
   type SubagentConfig,
   wrapSubagentModelError,
-} from '#/session/subagent/configSection';
+} from '#/features/subagent/session/configSection';
 import {
   DEFAULT_SWARM_TIMEOUT_MS,
   resolveSwarmTimeoutMs,
@@ -119,7 +123,7 @@ import {
   McpSectionSchema,
   mcpTunablesFromSection,
   type McpSection,
-} from '#/app/mcpConfig/configSection';
+} from '#/features/mcp/app/mcpConfig/configSection';
 import { MAX_STDIO_MESSAGE_BYTES } from '#/mcpCore/stdio-read-buffer';
 import { ILogService } from '#/_base/log/log';
 import { IHostClock } from '#/os/interface/hostClock';
@@ -144,6 +148,12 @@ const pinnedHostClock: IHostClock = {
   now: () => new Date(),
   timeZone: () => 'Asia/Shanghai',
 };
+
+function configContainer(): TestInstantiationService {
+  const ix = new TestInstantiationService();
+  ix.set(IManagedPolicyService, stubManagedPolicyService());
+  return ix;
+}
 
 describe('Agent config', () => {
   let ctx: TestAgentContext;
@@ -479,7 +489,7 @@ describe('ConfigService env overlay (live)', () => {
   it('re-applies env bindings on every get()', async () => {
     const env: Record<string, string> = { KIMI_DISABLE_CRON: '0' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -501,7 +511,7 @@ describe('ConfigService env overlay (live)', () => {
   it('re-validates an env-bound section only when its env values change', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -536,7 +546,7 @@ describe('ConfigService env overlay (live)', () => {
   it('drops a memoized env-bound value when its domain is re-registered by another section', async () => {
     const env: Record<string, string> = { REBOUND_DEMO_ENV: 'x' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -568,7 +578,7 @@ describe('ConfigService env overlay (live)', () => {
   it('applies a scalar section env binding and keeps it out of the file', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -593,7 +603,7 @@ describe('ConfigService env overlay (live)', () => {
   it('keeps the file value when a scalar section env value fails to parse', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -618,7 +628,7 @@ describe('ConfigService env overlay (live)', () => {
   it('keeps the Kimi effort force separate from the configured effort', async () => {
     const env: Record<string, string> = { KIMI_MODEL_THINKING_EFFORT: 'max' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -639,7 +649,7 @@ describe('ConfigService env overlay (live)', () => {
 
   it('strips the Kimi effort force before persisting thinking config', async () => {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg'));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -660,7 +670,7 @@ describe('ConfigService env overlay (live)', () => {
 
   it('deletes a scalar section on replace(undefined) — set(undefined) cannot', async () => {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg'));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -685,7 +695,7 @@ describe('ConfigService env overlay (live)', () => {
   it('marks the env-injected flat model ready in the auth legacy summary', async () => {
     const env: Record<string, string> = { KIMI_MODEL_NAME: 'kimi-for-coding' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -705,6 +715,42 @@ describe('ConfigService env overlay (live)', () => {
 
     disposables.dispose();
   });
+
+  it('overlays KIMI_CODE_MODEL_STREAM per field, warns on invalid values, and strips only env-bound fields on write', async () => {
+    const env: Record<string, string> = {
+      KIMI_CODE_MODEL_STREAM: '0',
+      KIMI_MODEL_TEMPERATURE: '0.7',
+    };
+    const disposables = new DisposableStore();
+    const ix = disposables.add(configContainer());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    const config = ix.get(IConfigService);
+    await config.ready;
+
+    await config.set('modelOverrides', { topP: 0.9, stream: true });
+    expect(config.get('modelOverrides')).toEqual({
+      temperature: 0.7,
+      topP: 0.9,
+      stream: false,
+    });
+    expect(config.inspect('modelOverrides').userValue).toEqual({ topP: 0.9 });
+
+    env['KIMI_CODE_MODEL_STREAM'] = 'maybe';
+    await config.reload();
+    expect(config.diagnostics().map((item) => item.message).join('\n')).toContain(
+      'KIMI_CODE_MODEL_STREAM must be a boolean',
+    );
+
+    await config.set('modelOverrides', { stream: false });
+    expect(config.inspect('modelOverrides').userValue).toEqual({ topP: 0.9, stream: false });
+
+    disposables.dispose();
+  });
 });
 
 describe('services config section env bindings', () => {
@@ -713,7 +759,7 @@ describe('services config section env bindings', () => {
     disposables: DisposableStore;
   } {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -859,6 +905,72 @@ describe('services config section env bindings', () => {
   });
 });
 
+describe('tools config section env bindings', () => {
+  function createConfig(env: Record<string, string>): {
+    config: IConfigService;
+    disposables: DisposableStore;
+  } {
+    const disposables = new DisposableStore();
+    const ix = disposables.add(configContainer());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    return { config: ix.get(IConfigService), disposables };
+  }
+
+  it('parses comma-separated KIMI_CODE_TOOLS_DISABLED and replaces [tools].disabled', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = createConfig(env);
+    await config.ready;
+    await config.set(TOOLS_SECTION, { disabled: ['Read'] });
+
+    env[TOOLS_DISABLED_ENV] = 'Agent, Bash ,mcp__github__*,';
+    expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual([
+      'Agent',
+      'Bash',
+      'mcp__github__*',
+    ]);
+
+    for (const blank of ['', '   ', ' , , ']) {
+      env[TOOLS_DISABLED_ENV] = blank;
+      expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual(['Read']);
+    }
+
+    delete env[TOOLS_DISABLED_ENV];
+    expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual(['Read']);
+
+    disposables.dispose();
+  });
+
+  it('strips env-derived disabled list before persisting a round-tripped effective value', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = createConfig(env);
+    await config.ready;
+    await config.set(TOOLS_SECTION, { enabled: ['Read', 'Bash'], disabled: ['Read'] });
+
+    env[TOOLS_DISABLED_ENV] = 'Agent,mcp__github__*';
+    const effective = config.get<ToolsConfig>(TOOLS_SECTION);
+    expect(effective?.disabled).toEqual(['Agent', 'mcp__github__*']);
+
+    await config.replace(TOOLS_SECTION, effective);
+    await config.set(TOOLS_SECTION, { enabled: ['Read'] });
+    expect(config.inspect<ToolsConfig>(TOOLS_SECTION).userValue).toEqual({
+      enabled: ['Read'],
+      disabled: ['Read'],
+    });
+    disposables.dispose();
+
+    const empty = createConfig({ [TOOLS_DISABLED_ENV]: 'Agent,mcp__github__*' });
+    await empty.config.ready;
+    await empty.config.set(TOOLS_SECTION, empty.config.get<ToolsConfig>(TOOLS_SECTION));
+    expect(empty.config.inspect<ToolsConfig>(TOOLS_SECTION).userValue).toBeUndefined();
+    empty.disposables.dispose();
+  });
+});
+
 describe('skill config sections', () => {
   it('registers defaults for extraSkillDirs and mergeAllAvailableSkills', () => {
     const registry = new ConfigRegistry();
@@ -916,7 +1028,7 @@ describe('image config section', () => {
   it('re-applies image env bindings on every get() and ignores invalid env', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -948,7 +1060,7 @@ describe('image config section', () => {
   it('restores env-owned fields to the raw value on set() while the env var is set', async () => {
     const env: Record<string, string> = { 'KIMI_IMAGE_MAX_EDGE_PX': '1500' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -999,7 +1111,7 @@ describe('tokenCounting config section', () => {
   it('re-applies the env override on every get() and ignores invalid values', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1054,7 +1166,7 @@ describe('loopControl config section', () => {
   it('re-applies loopControl env bindings on every get() and ignores invalid env', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1068,14 +1180,33 @@ describe('loopControl config section', () => {
 
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = 'abc';
     env[LOOP_MAX_ATTEMPTS_PER_STEP_ENV] = '-1';
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = 'abc';
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({});
 
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = '100';
     env[LOOP_MAX_ATTEMPTS_PER_STEP_ENV] = '3';
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.9';
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
       maxStepsPerTurn: 100,
       maxAttemptsPerStep: 3,
+      compactionTriggerRatio: 0.9,
     });
+
+    for (const invalid of ['', ' ', 'abc', 'NaN', 'Infinity', '-Infinity', '0.49', '1', '-0.5']) {
+      env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = invalid;
+      expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
+        maxStepsPerTurn: 100,
+        maxAttemptsPerStep: 3,
+      });
+      expect(config.diagnostics().filter((d) => d.domain === LOOP_CONTROL_SECTION)).toEqual([]);
+    }
+
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.5';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.5);
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.99';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.99);
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = ' 0.75 ';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.75);
 
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = '50';
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).maxStepsPerTurn).toBe(50);
@@ -1087,14 +1218,17 @@ describe('loopControl config section', () => {
     const env: Record<string, string> = {
       [LOOP_MAX_STEPS_PER_TURN_ENV]: '7',
       [LOOP_MAX_ATTEMPTS_PER_STEP_ENV]: '2',
+      [LOOP_COMPACTION_TRIGGER_RATIO_ENV]: '0.9',
     };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
       'config.toml',
-      new TextEncoder().encode('[loop_control]\nmax_steps_per_turn = 100\n'),
+      new TextEncoder().encode(
+        '[loop_control]\nmax_steps_per_turn = 100\ncompaction_trigger_ratio = 0.7\n',
+      ),
     );
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
@@ -1109,20 +1243,24 @@ describe('loopControl config section', () => {
       maxStepsPerTurn: 7,
       maxAttemptsPerStep: 2,
       reservedContextSize: 5000,
+      compactionTriggerRatio: 0.8,
     });
 
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
       maxStepsPerTurn: 7,
       maxAttemptsPerStep: 2,
       reservedContextSize: 5000,
+      compactionTriggerRatio: 0.9,
     });
     expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).userValue).toEqual({
       maxStepsPerTurn: 100,
       reservedContextSize: 5000,
+      compactionTriggerRatio: 0.7,
     });
     const onDisk = new TextDecoder().decode(await storage.read('', 'config.toml'));
     expect(onDisk).toContain('max_steps_per_turn = 100');
     expect(onDisk).toContain('reserved_context_size = 5000');
+    expect(onDisk).toContain('compaction_trigger_ratio = 0.7');
     expect(onDisk).not.toContain('max_attempts_per_step');
 
     disposables.dispose();
@@ -1131,7 +1269,7 @@ describe('loopControl config section', () => {
   it('persists env-bound fields normally when no env var is set', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1151,9 +1289,12 @@ describe('loopControl config section', () => {
   });
 
   it('does not strip a field whose env value fails to parse', async () => {
-    const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: 'abc' };
+    const env: Record<string, string> = {
+      [LOOP_MAX_STEPS_PER_TURN_ENV]: 'abc',
+      [LOOP_COMPACTION_TRIGGER_RATIO_ENV]: '1',
+    };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1163,11 +1304,15 @@ describe('loopControl config section', () => {
     const config = ix.get(IConfigService);
     await config.ready;
 
-    await config.set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 50 });
+    await config.set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 50, compactionTriggerRatio: 0.7 });
 
-    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).maxStepsPerTurn).toBe(50);
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
+      maxStepsPerTurn: 50,
+      compactionTriggerRatio: 0.7,
+    });
     expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).userValue).toEqual({
       maxStepsPerTurn: 50,
+      compactionTriggerRatio: 0.7,
     });
 
     disposables.dispose();
@@ -1176,12 +1321,14 @@ describe('loopControl config section', () => {
   it('recomputes env bindings from the env-free base when the env value degrades or is unset', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
       'config.toml',
-      new TextEncoder().encode('[loop_control]\nmax_steps_per_turn = 100\n'),
+      new TextEncoder().encode(
+        '[loop_control]\nmax_steps_per_turn = 100\ncompaction_trigger_ratio = 0.7\n',
+      ),
     );
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
@@ -1204,10 +1351,30 @@ describe('loopControl config section', () => {
     delete env[LOOP_MAX_STEPS_PER_TURN_ENV];
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).maxStepsPerTurn).toBe(100);
 
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.6';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.6);
+
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.99';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.99);
+
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '1';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.7);
+
+    delete env[LOOP_COMPACTION_TRIGGER_RATIO_ENV];
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.7);
+
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = '7';
-    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({ maxStepsPerTurn: 7 });
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.8';
+    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({
+      maxStepsPerTurn: 7,
+      compactionTriggerRatio: 0.8,
+    });
     delete env[LOOP_MAX_STEPS_PER_TURN_ENV];
-    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({ maxStepsPerTurn: 100 });
+    delete env[LOOP_COMPACTION_TRIGGER_RATIO_ENV];
+    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({
+      maxStepsPerTurn: 100,
+      compactionTriggerRatio: 0.7,
+    });
 
     disposables.dispose();
   });
@@ -1215,7 +1382,7 @@ describe('loopControl config section', () => {
   it('warns and ignores the deprecated max_steps_per_run key without rewriting the file', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: '7' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1252,7 +1419,7 @@ describe('loopControl config section', () => {
   it('preserves unknown on-disk fields across repeated stripped writes', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: '7' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1284,7 +1451,7 @@ describe('loopControl config section', () => {
   it('rejects the write when the env-masked on-disk value is invalid', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: '7' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1315,7 +1482,7 @@ describe('loopControl config section', () => {
 describe('config deprecations', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -1472,7 +1639,7 @@ describe('config deprecations', () => {
 
   it('emits onDidChangeDiagnostics on load and again when the warning clears', async () => {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1519,7 +1686,7 @@ describe('config deprecations', () => {
 describe('malformed models config entries', () => {
   async function createConfig(toml: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());
@@ -1611,7 +1778,7 @@ describe('malformed models config entries', () => {
 describe('invalid config section warnings', () => {
   async function createConfig(toml: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());
@@ -1721,7 +1888,7 @@ describe('invalid config section warnings', () => {
 describe('permission config section', () => {
   async function createConfig(storage: InMemoryStorageService, env: Record<string, string>) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, storage);
@@ -1801,7 +1968,7 @@ describe('task config section', () => {
   it('re-applies the keepAliveOnExit env binding on every get()', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1827,7 +1994,7 @@ describe('task config section', () => {
   it('preserves legacy task limits when the env binding creates a task overlay', async () => {
     const env: Record<string, string> = { [KEEP_ALIVE_ON_EXIT_ENV]: 'true' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1932,7 +2099,7 @@ describe('task config section', () => {
 
   async function createTaskConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2079,7 +2246,7 @@ describe('task config section', () => {
 describe('applyPrintModeConfigDefaults', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2250,7 +2417,7 @@ describe('applyPrintModeConfigDefaults', () => {
 describe('swarm config section', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2335,7 +2502,7 @@ describe('swarm config section', () => {
 describe('subagent config section', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2684,7 +2851,7 @@ describe('subagent config section', () => {
 describe('mcp config section', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2861,7 +3028,7 @@ describe('get() freshness for overlay-written domains', () => {
   it('recomputes overlay values on every get()', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -2893,7 +3060,7 @@ describe('nested env bindings', () => {
   it('does not mutate the env-free base when applying nested bindings', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -2988,7 +3155,7 @@ describe('config section collection fold (D12)', () => {
 
   function setupFold(env: Record<string, string>) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
@@ -3132,7 +3299,7 @@ describe('ConfigService replaceSections', () => {
 
   async function createSectionsConfig(toml = SEED_TOML) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());
@@ -3436,7 +3603,7 @@ describe('ConfigService replaceSections', () => {
 describe('ConfigService persistence guards', () => {
   async function createGuardedConfig(toml: string, env: NodeJS.ProcessEnv = {}) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());

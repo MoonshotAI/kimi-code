@@ -39,6 +39,7 @@ const emit = defineEmits<{
   open: [type: PanelLauncherType];
   showTabs: [];
   compact: [];
+  cancelCompact: [];
 }>();
 
 const { t } = useI18n();
@@ -162,6 +163,7 @@ watch(
         :can-compact="Boolean(sessionId) && hasMessages"
         :compact-phase="compactPhase"
         @compact="emit('compact')"
+        @cancel-compact="emit('cancelCompact')"
       />
       <SessionInfoTabs
         :tabs="tabs"

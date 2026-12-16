@@ -152,7 +152,7 @@ await test('a hand-written plugin marketplace catalog counts unless the file is 
   ].join('\n');
   const counts = countLegacyDoubles([
     { file: 'packages/kap-server/test/plugins.test.ts', text: stub },
-    { file: 'packages/agent-core-v2/test/app/plugin/manager.test.ts', text: stub },
+    { file: 'packages/agent-core-v2/test/features/plugin/app/manager.test.ts', text: stub },
     { file: 'apps/kimi-code/test/utils/plugin-marketplace.test.ts', text: stub },
     {
       file: 'apps/kimi-code/test/tui/commands/plugins-capability.test.ts',

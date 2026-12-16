@@ -4,6 +4,7 @@ export default {
   compactContext: 'Compact context',
   compactingContext: 'Compacting…',
   compactQueued: 'Queued',
+  cancelQueuedCompact: 'Cancel compaction scheduled after this turn',
   usedAmount: 'Used {n}',
   freeAmount: '{n} free',
   freeSpace: 'Free space',

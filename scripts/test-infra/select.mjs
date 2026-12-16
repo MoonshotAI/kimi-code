@@ -21,12 +21,13 @@ export function select(changed) {
   const paths = changed.filter(testInput);
   if (!paths.length) return null;
   const matches = pattern => paths.some(path => pattern.test(path));
-  const shared = matches(/^scripts\/test-infra\/|^\.github\/workflows\/test-infra\./);
+  const shared = matches(/^scripts\/vitest-ci-evidence\.mjs$|^scripts\/test-infra\/|^\.github\/workflows\/test-infra\./);
   const drivers = shared || matches(/^tests\/e2e\/|^packages\/testkit\/src\/(?:model|fixtures)\/|^scripts\/(?:checks\/)?e2e-|^\.github\/workflows\/e2e\.|(?:^|\/)playwright\./);
-  const fixtures = shared || matches(/^packages\/testkit\/|^packages\/agent-core-v2\/test\/(?:session|wire|harness)\/|^apps\/kimi-code\/test\/tui\/(?:kimi-tui-startup|signal-handlers|helpers)/);
+  const probes = shared || matches(/^tests\/e2e\/(?:probes\/|support\/|surfaces\/|playwright\.|self-test\/(?:expect-(?:sessions|tool|reply|transcript)|wait-idle)\.)|^packages\/testkit\/src\/fixtures\/(?:wait|timeouts)\./);
+  const fixtures = shared || matches(/^apps\/kimi-code\/test\/(?:cli\/(?:run-shell|login)\.test|helpers\/process\.)/) || matches(/^packages\/testkit\/|^packages\/agent-core-v2\/test\/(?:session|wire|harness)\/|^apps\/kimi-code\/test\/tui\/(?:kimi-tui-startup|signal-handlers|helpers)/);
   const model = shared || matches(/^packages\/testkit\/|^packages\/agent-core-v2\/test\/integration\/conversation\/randomSequences\//);
   const native = fixtures || matches(/^tests\/e2e\/surfaces\/|^\.github\/workflows\/unit-tests\./);
-  return { drivers, fixtures, model, native, matched: paths.length };
+  return { drivers, fixtures, model, native, probes, matched: paths.length };
 }
 
 export function pullRequestFiles(head, root = process.cwd()) {
@@ -40,7 +41,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const selected = select(pullRequestFiles(process.env.PR_HEAD_SHA));
   const output = selected ? JSON.stringify(selected) : '';
   const summary = selected
-    ? `Matched ${selected.matched} test inputs. Checks: report integrity${['drivers', 'fixtures', 'model', 'native'].filter(group => selected[group]).map(group => `, ${group}`).join('')}.`
+    ? `Matched ${selected.matched} test inputs. Checks: report integrity${['drivers', 'fixtures', 'model', 'native', 'probes'].filter(group => selected[group]).map(group => `, ${group}`).join('')}.`
     : 'No test input changed. No test infrastructure runner requested.';
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Test infrastructure\n\n${summary}\n`);
   appendFileSync(process.env.GITHUB_OUTPUT, `selection=${output}\n`);

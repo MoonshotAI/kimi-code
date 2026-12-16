@@ -30,12 +30,6 @@ import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { SessionMetadata } from '#/session/sessionMetadata/sessionMetadataService';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import { ISessionSubagentModelsValidationService } from '#/session/subagent/subagentModelsValidation';
-import { SessionSubagentModelsValidationService } from '#/session/subagent/subagentModelsValidationService';
-import { ISessionSubagentScopeCacheService } from '#/session/subagent/subagentScopeCache';
-import { SessionSubagentScopeCacheService } from '#/session/subagent/subagentScopeCacheService';
-import { SessionSubagentService } from '#/session/subagent/subagentService';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { SessionWorkspaceContextService } from '#/session/workspaceContext/workspaceContextService';
@@ -60,9 +54,6 @@ export function workspaceModule(): CompositionModule {
       add(ISessionMetadata, SessionMetadata, ScopeActivation.OnScopeCreated, 'sessionMetadata');
       add(ISessionSnapshotService, SessionSnapshotService, ScopeActivation.OnScopeCreated, 'sessionSnapshot');
       add(IAgentLifecycleService, AgentLifecycleService, ScopeActivation.OnScopeCreated, 'agentLifecycle');
-      add(ISessionSubagentService, SessionSubagentService, ScopeActivation.OnScopeCreated, 'subagent');
-      add(ISessionSubagentModelsValidationService, SessionSubagentModelsValidationService, ScopeActivation.OnScopeCreated, 'subagent');
-      add(ISessionSubagentScopeCacheService, SessionSubagentScopeCacheService, ScopeActivation.OnScopeCreated, 'subagent');
       add(ISessionWorkspaceContext, SessionWorkspaceContextService, ScopeActivation.OnScopeCreated, 'workspaceContext');
     },
     agent: (add) => {
