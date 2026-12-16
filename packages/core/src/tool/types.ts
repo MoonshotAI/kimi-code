@@ -44,6 +44,8 @@ export interface ToolResult {
   readonly content: ContentPart[];
   readonly outcome: ToolOutcome;
   readonly durationMs?: number;
+  readonly stopTurn?: boolean;
+  readonly stopTurnReason?: string;
 }
 
 export type ToolReturn =
@@ -55,6 +57,8 @@ export type ToolReturn =
       readonly reason: string;
       readonly data?: unknown;
       readonly durationMs?: number;
+      readonly stopTurn?: boolean;
+      readonly stopTurnReason?: string;
     };
 
 export interface ToolAcknowledgement {
@@ -149,6 +153,7 @@ export interface ToolPrepareContext<TArgs = unknown, TContext = unknown> {
 export interface ToolDecisionContext<TArgs = unknown, TContext = unknown, TPrepared = unknown>
   extends ToolPrepareContext<TArgs, TContext> {
   readonly prepared: TPrepared;
+  defer(release: () => void): void;
 }
 
 export interface ToolExecuteContext<
@@ -169,12 +174,13 @@ export interface ToolStoppingContext<TFields extends object = object, TPrepared 
   extends ToolView<TFields, TPrepared> {
   readonly reason: unknown;
   readonly abandon: (result?: ToolReturn, durationMs?: number) => void;
+  defer(release: () => void): void;
 }
 
 export interface AfterExecuteHookContext<TArgs = unknown, TContext = unknown, TPrepared = unknown>
   extends ToolDecisionContext<TArgs, TContext, TPrepared> {
   readonly fields: Readonly<Record<string, unknown>>;
-  result: ToolResult;
+  readonly result: ToolResult;
   set(fields: Record<string, unknown>): void;
 }
 
@@ -200,6 +206,7 @@ export interface ToolExecutionHandler<TFields extends object = object, TPrepared
   wait(timeoutMs?: number, signal?: AbortSignal): Promise<ToolResult>;
   stop(reason?: unknown): Promise<ToolResult>;
   detach(reason?: unknown, acknowledgement?: ToolAcknowledgement): ToolDetachAck | undefined;
+  release(): void;
   observe(listener: (event: ToolHandlerEvent<TFields, TPrepared>) => void): () => void;
 }
 
@@ -211,20 +218,30 @@ export type ToolExecutionEvent<TFields extends object = object, TPrepared = unkn
 
 export interface ToolExecutorHook<TContext = unknown, TPrepared = unknown> {
   validating?(
-    context: ToolPrepareContext<any, TContext>,
+    context: Readonly<ToolPrepareContext<any, TContext>>,
   ): ToolDecision | void | Promise<ToolDecision | void>;
   starting?(
-    context: ToolDecisionContext<any, TContext, TPrepared>,
+    context: Readonly<ToolDecisionContext<any, TContext, TPrepared>>,
   ): ToolStartingDecision | void | Promise<ToolStartingDecision | void>;
   permitting?(
-    context: ToolDecisionContext<any, TContext, TPrepared>,
-  ): ToolDecision | void | Promise<ToolDecision | void>;
-  beforeExecute?(context: ToolDecisionContext<any, TContext, TPrepared>): void | Promise<void>;
+    context: Readonly<ToolDecisionContext<any, TContext, TPrepared>>,
+  ): ToolCallRejection | void | Promise<ToolCallRejection | void>;
+  beforeExecute?(context: Readonly<ToolDecisionContext<any, TContext, TPrepared>>): void | Promise<void>;
   afterExecute?(
-    context: AfterExecuteHookContext<any, TContext, TPrepared>,
+    context: Readonly<AfterExecuteHookContext<any, TContext, TPrepared>>,
   ): ToolResult | void | Promise<ToolResult | void>;
-  observe?(event: ToolExecutionEvent<any, TPrepared, TContext>): void;
+  observe?(event: Readonly<ToolExecutionEvent<any, TPrepared, TContext>>): void;
 }
+
+export type ToolArgsRewriteHook<TContext = unknown> = NonNullable<ToolExecutorHook<TContext>['validating']>;
+
+export type ToolPermitHook<TContext = unknown, TPrepared = unknown> = (
+  context: Readonly<ToolDecisionContext<unknown, TContext, TPrepared>>,
+) => ToolCallRejection | void | Promise<ToolCallRejection | void>;
+
+export type ToolResultSettleHook<TContext = unknown, TPrepared = unknown> = NonNullable<
+  ToolExecutorHook<TContext, TPrepared>['afterExecute']
+>;
 
 export interface ToolCallRewrite {
   readonly args: unknown;
@@ -238,15 +255,11 @@ export interface ToolCallRejection {
 
 export type ToolDecision = ToolCallRewrite | ToolCallRejection;
 
-export interface ToolPermitSkip {
-  readonly skipPermitting: true;
-  readonly args?: unknown;
-}
-
-export type ToolStartingDecision = ToolDecision | ToolPermitSkip;
+export type ToolStartingDecision = ToolCallRejection;
 
 export interface ToolExecutorPolicy<TContext = unknown, TPrepared = unknown> {
   readonly outputStore?: ToolOutputStore;
+  readonly stopGraceMs?: number;
   readonly hook?: ToolExecutorHook<TContext, TPrepared>;
   readonly renderError?: (call: ToolCall, error: ToolError) => ContentPart[];
   readonly detached?: (

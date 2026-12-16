@@ -1,14 +1,13 @@
+import { Busboy } from '@fastify/busboy';
+
 import type { IncomingRequest } from '#/model/transport';
 
 export type UploadState = 'stored' | 'held' | 'aborted';
 
-export interface FileUpload {
+export interface FileUpload extends UploadFacts {
   readonly index: number;
   readonly id: string;
-  readonly filename: string;
-  readonly purpose: string;
   readonly contentType: string;
-  readonly fileContentType?: string;
   readonly rawBody: string;
   readonly state: UploadState;
 }
@@ -17,6 +16,7 @@ export interface UploadFacts {
   readonly filename: string;
   readonly purpose: string;
   readonly fileContentType?: string;
+  fileBytes(): Promise<Uint8Array>;
 }
 
 export function uploadFactsOf(incoming: IncomingRequest): UploadFacts {
@@ -24,7 +24,36 @@ export function uploadFactsOf(incoming: IncomingRequest): UploadFacts {
   const purpose = /name="purpose"\r?\n(?:[^\r\n]+\r?\n)*\r?\n([^\r\n]*)/.exec(body)?.[1] ?? '';
   const filename = /name="file";\s*filename="([^"]*)"/.exec(body)?.[1] ?? '';
   const fileContentType = /name="file";[^\r\n]*\r?\nContent-Type:\s*([^\r\n]+)/i.exec(body)?.[1];
-  return fileContentType === undefined ? { filename, purpose } : { filename, purpose, fileContentType };
+  const bytes = incoming.bytes;
+  const contentType = incoming.headers['content-type'] ?? '';
+  return {
+    filename, purpose,
+    ...(fileContentType === undefined ? {} : { fileContentType }),
+    fileBytes: () => readFilePart(bytes, contentType),
+  };
+}
+
+function readFilePart(bytes: Uint8Array, contentType: string): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const parser = new Busboy({ headers: { 'content-type': contentType } });
+    const chunks: Buffer[] = [];
+    let files = 0;
+    parser.on('error', reject);
+    parser.on('file', (field, stream) => {
+      stream.on('error', reject);
+      if (field !== 'file') {
+        stream.resume();
+        return;
+      }
+      files++;
+      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+    });
+    parser.on('finish', () => {
+      if (files !== 1) reject(new Error('Expected exactly one file part in the upload.'));
+      else resolve(new Uint8Array(Buffer.concat(chunks)));
+    });
+    parser.end(bytes);
+  });
 }
 
 export function fileObjectOf(upload: FileUpload): Record<string, unknown> {

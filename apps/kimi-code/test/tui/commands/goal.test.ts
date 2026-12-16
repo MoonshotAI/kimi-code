@@ -748,12 +748,11 @@ describe('handleGoalCommand', () => {
     expect(s.cancel).toHaveBeenCalledOnce();
   });
 
-  it('/goal resume calls resumeGoal and sends a resume input', async () => {
+  it('/goal resume resumes continuation through the session without sending a synthetic input', async () => {
     await handleGoalCommand(host, 'resume');
-    expect(session.resumeGoal).toHaveBeenCalledOnce();
+    expect(session.resumeGoal).toHaveBeenCalledWith({ continueIfPaused: true, continueIfBlocked: true });
     expect(host.track).toHaveBeenCalledWith('goal_resume');
-    expect(host.showStatus).not.toHaveBeenCalledWith('Goal resumed.');
-    expect(host.sendNormalUserInput).toHaveBeenCalledWith('Resume the active goal.');
+    expect(host.sendNormalUserInput).not.toHaveBeenCalled();
   });
 
   it('/goal cancel calls cancelGoal and does not send input', async () => {

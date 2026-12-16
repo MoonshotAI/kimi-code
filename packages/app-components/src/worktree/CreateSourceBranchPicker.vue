@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useIsMobile, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
-import { Icon, MenuItem, MenuSearch, StatusDot, Switch, menuNavigationIndex, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, MenuItem, MenuSearch, StatusDot, Switch, menuNavigationIndex } from '@moonshot-ai/app-ui';
 import CreatePicker from './CreatePicker.vue';
 
 const props = defineProps<{
@@ -155,10 +155,8 @@ function selectRow(row: BranchRow): void {
   if (isMobile.value) picker.value?.close();
 }
 
-const { isComposingKeyEvent } = useImeComposition();
-
 function onSearchKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Enter' || isComposingKeyEvent(event)) return;
+  if (event.key !== 'Enter' || isImeKeyEvent(event)) return;
   event.preventDefault();
   const row = rows.value[activeIndex.value];
   if (row !== undefined) selectRow(row);

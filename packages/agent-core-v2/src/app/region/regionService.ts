@@ -3,7 +3,7 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   type KimiRegion,
   type KimiRegionResolution,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';

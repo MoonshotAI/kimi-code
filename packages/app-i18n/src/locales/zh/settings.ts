@@ -355,7 +355,7 @@ export default {
   secondaryModelRuleHint: '有多个候选模型时，按任务类型指定子智能体使用的模型',
   secondaryModelRuleAdd: '添加',
   secondaryModelRuleEdit: '编辑',
-  secondaryModelRulePlaceholder: '例如：常规编码优先用低成本模型，复杂推理或交叉评审时用高阶模型',
+  secondaryModelRulePlaceholder: '常规编码优先用低成本模型，复杂推理或交叉评审时用高阶模型',
   secondaryModelRuleExpand: '展开全部',
   secondaryModelRuleCollapse: '收起',
   telemetry: '帮助改进 Kimi Code',

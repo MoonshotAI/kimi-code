@@ -15,7 +15,7 @@ import { evaluateCacheHint } from '../utils/cache-hint';
 import { rebaseInlineSkillActivations } from '../utils/inline-skill-tokens';
 import { formatErrorMessage } from '../utils/event-payload';
 import {
-  makeSessionExtractionResendable,
+  makeExtractionResendable,
   type ExtractionResult,
 } from '../utils/image-placeholder';
 
@@ -220,7 +220,7 @@ export class CacheHintController {
         return;
       }
       try {
-        extraction = await makeSessionExtractionResendable(extraction, session);
+        extraction = makeExtractionResendable(extraction);
       } catch (error) {
         this.host.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}. Paste the image again before retrying.`);
         this.restoreStashedInput(stash);

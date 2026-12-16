@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
-import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
   ClipboardMediaError,
@@ -33,6 +32,7 @@ import { resolveHostUserInput } from '../commands/resolve';
 import type { PendingExit, QueuedMessage } from '../types';
 import type { TUIState } from '../tui-state';
 import type { BtwPanelController } from './btw-panel';
+import type { StreamingUIController } from './streaming-ui';
 import type { SurveyController } from './survey-controller';
 import type { ModelMigrationController } from './model-migration';
 import type { WorktreeCreationController } from './worktree-creation';
@@ -47,6 +47,7 @@ export interface EditorKeyboardHost {
   handleUserInput(text: string, delivery?: FollowUpDelivery): void;
   readonly btwPanelController: BtwPanelController;
   readonly surveyController: SurveyController;
+  readonly streamingUI?: Pick<StreamingUIController, 'hasHeldContinuation'>;
   readonly modelMigration?: ModelMigrationController;
   readonly worktreeCreation?: Pick<WorktreeCreationController, 'busy' | 'cancel'>;
   readonly promptPredictionController?: import('./prompt-prediction').PromptPredictionController;
@@ -205,7 +206,7 @@ export class EditorKeyboardController {
         return;
       }
 
-      if (host.state.appState.isCompacting) {
+      if (host.state.appState.isCompacting || this.isWaitingForScheduledCompaction()) {
         this.clearPendingExit();
 
         if (this.clearEditorTextIfPresent()) return;
@@ -259,13 +260,18 @@ export class EditorKeyboardController {
         this.clearPendingUndoEsc();
         return;
       }
-      if (host.state.appState.isCompacting) {
+      if (host.state.appState.isCompacting || this.isWaitingForScheduledCompaction()) {
         this.cancelCurrentCompaction();
         this.clearPendingUndoEsc();
         return;
       }
       if (host.state.appState.streamingPhase !== 'idle') {
         this.cancelCurrentStream();
+        this.clearPendingUndoEsc();
+        return;
+      }
+      if (host.state.scheduledCompaction !== undefined) {
+        this.cancelCurrentCompaction();
         this.clearPendingUndoEsc();
         return;
       }
@@ -394,7 +400,7 @@ export class EditorKeyboardController {
 
     editor.onUpArrowEmpty = () => {
       if (host.btwPanelController.scroll('up')) return true;
-      if (host.state.appState.streamingPhase === 'idle' && !host.state.appState.isCompacting) return false;
+      if (host.state.appState.streamingPhase === 'idle' && !host.state.appState.isCompacting && host.state.scheduledCompaction === undefined) return false;
       const recalled = host.recallLastQueued();
       if (recalled !== undefined) {
         editor.setText(recalled.text);
@@ -509,6 +515,10 @@ export class EditorKeyboardController {
     void this.host.session?.cancel();
   }
 
+  private isWaitingForScheduledCompaction(): boolean {
+    return this.host.state.scheduledCompaction !== undefined && this.host.streamingUI?.hasHeldContinuation() === true;
+  }
+
   private cancelCurrentCompaction(): void {
     const session = this.host.session;
     if (session === undefined) return;
@@ -571,40 +581,17 @@ export class EditorKeyboardController {
 
   private async finishClipboardImagePaste(
     attachment: ImageAttachment,
-    originalBytes: Uint8Array,
-    originalMime: string,
-    originalWidth: number,
-    originalHeight: number,
+    bytes: Uint8Array,
+    mime: string,
+    width: number,
+    height: number,
   ): Promise<void> {
-    const compressed = await compressImageForModel(originalBytes, originalMime, {
-      maxEdge: this.host.harness?.imageLimits?.maxEdgePx(),
-      telemetry: {
-        client: {
-          track: (event, properties) =>
-            this.host.track(event, properties === undefined ? undefined : { ...properties }),
-        },
-        source: 'tui_paste',
-      },
-    });
-    const original = compressed.changed
-      ? {
-          bytes: originalBytes,
-          width: compressed.originalWidth,
-          height: compressed.originalHeight,
-          byteLength: originalBytes.length,
-          mime: originalMime,
-        }
-      : undefined;
-    const uploaded = await this.uploadImageToDaemonFileStore(
-      compressed.changed ? compressed.data : originalBytes,
-      compressed.changed ? compressed.mimeType : originalMime,
-    );
+    const uploaded = await this.uploadImageToDaemonFileStore(bytes, mime);
     const completed = this.imageStore.completeImage(attachment, {
-      bytes: compressed.changed ? compressed.data : originalBytes,
-      mime: compressed.changed ? compressed.mimeType : originalMime,
-      width: compressed.width || originalWidth,
-      height: compressed.height || originalHeight,
-      original,
+      bytes,
+      mime,
+      width,
+      height,
       fileId: uploaded?.id,
       fileExpiresAt: parseExpiry(uploaded),
     });

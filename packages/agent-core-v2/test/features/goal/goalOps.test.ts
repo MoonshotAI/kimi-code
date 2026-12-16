@@ -9,17 +9,19 @@ import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IConfigService } from '#/app/config/config';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { createReminderStub } from '../reminder/stubs';
 import { type IAgentGoalService } from '#/features/goal/goalService';
 import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
 import { GoalDeadlineSchedulerService } from '#/features/goal/goalDeadlineSchedulerService';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -49,7 +51,10 @@ function hookSlot(): { register: () => { dispose: () => void } } {
 function createLoopStub(): IAgentLoopService {
   return {
     _serviceBrand: undefined,
-    hooks: { onWillBeginStep: hookSlot(), onDidFinishStep: hookSlot() },
+    addLoopHook: () => noopDisposable(),
+    addLoopImplementer: () => noopDisposable(),
+    stepTools: () => [],
+    hooks: { onBeforeSubmitPrompt: hookSlot() },
   } as unknown as IAgentLoopService;
 }
 
@@ -66,7 +71,7 @@ function createToolExecutorStub(): IAgentToolExecutorService {
     onBeforeExecuteTool: Event.None,
     onWillExecuteTool: Event.None,
     hooks: { onDidExecuteTool: hookSlot() },
-    registerLegacyStarting: () => noopDisposable(),
+    registerHook: () => noopDisposable(),
   } as unknown as IAgentToolExecutorService;
 }
 
@@ -106,16 +111,23 @@ async function restoreGoalDispatcher(
 function buildHost(key: string): GoalHost {
   const ix = disposables.add(new TestInstantiationService());
   ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-  ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(ix);
   ix.set(IEventBus, new SyncDescriptor(EventBusService));
   ix.stub(IAgentLoopService, createLoopStub());
   ix.stub(IAgentLifecycleService, { onWillClose: Event.None } as IAgentLifecycleService);
   ix.stub(ISessionUsageService, {
     onDidRecord: Event.None,
   } as unknown as ISessionUsageService);
+  ix.stub(IAgentShellCommandService, {
+    hasForegroundCommand: () => false,
+    onDidFinishForegroundCommand: Event.None,
+  } as unknown as IAgentShellCommandService);
   ix.stub(IAgentReminderService, createReminderStub());
   ix.stub(ITelemetryService, createTelemetryStub());
   ix.stub(IAgentToolExecutorService, createToolExecutorStub());
+  ix.stub(IAgentPermissionGate, {
+    registerAuthorization: () => noopDisposable(),
+  } as unknown as IAgentPermissionGate);
   ix.stub(IConfigService, createConfigStub());
   ix.set(IGoalDeadlineScheduler, new SyncDescriptor(GoalDeadlineSchedulerService));
   registerTestAgentWire(ix, testWireScope(SCOPE, key), {

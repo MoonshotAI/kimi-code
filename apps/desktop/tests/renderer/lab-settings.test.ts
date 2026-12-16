@@ -13,8 +13,10 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 }));
 
 let app: App | null = null;
+let stopClient: () => void = () => {};
 
 afterEach(async () => {
+  stopClient();
   useConfirmDialog().settle(false);
   app?.unmount();
   app = null;
@@ -42,7 +44,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
     const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
     const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
@@ -58,6 +60,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     setKimiClientDeps({
       t: (key: string) => key,
     });
+    stopClient = startKimiClient();
 
     configStore().experimentalBeta = {
       profile: 'desktop',
@@ -399,7 +402,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
     const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
     const { default: SettingsDialog } = await import(
@@ -412,6 +415,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       getMeta: vi.fn().mockResolvedValue(null),
     } as never));
     setKimiClientDeps({ t: (key: string) => key });
+    stopClient = startKimiClient();
     configStore().experimentalBeta = {
       profile: 'desktop',
       enabled: false,

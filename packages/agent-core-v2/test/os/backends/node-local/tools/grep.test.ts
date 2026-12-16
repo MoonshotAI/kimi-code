@@ -5,12 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { createServices } from '#/_base/di/test';
-import type {
-  ExecutableTool,
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -26,10 +20,16 @@ import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemet
 import { IOAuthService } from '#/features/auth/auth';
 import type { PathClass } from '#/_base/execEnv/environmentProbe';
 import {
-  PathSecurityError,
   SENSITIVE_DOT_VARIANT_SUFFIXES,
   type WorkspaceConfig,
 } from '#/tool/path-access';
+import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  runNativeTool,
+  type NativeToolRunResult,
+  type TestNativeToolContext,
+} from '../../../../tools/fixtures/execute-tool';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem, type HostFileStat } from '#/os/interface/hostFileSystem';
 import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
@@ -270,39 +270,14 @@ function nullRecord(filePath: string, payload = ''): string {
   return `${filePath}\0${payload}`;
 }
 
-type TestExecutableToolContext<Input> = ExecutableToolContext & {
-  readonly args: Input;
-};
-
-async function executeTool<Input>(
-  tool: ExecutableTool<Input>,
-  testContext: TestExecutableToolContext<Input>,
-): Promise<ExecutableToolResult> {
-  const { args, ...executionContext } = testContext;
-  let execution: ToolExecution;
-  try {
-    const resolved = tool.resolveExecution(args);
-    execution = isPromiseLike(resolved) ? await resolved : resolved;
-  } catch (error) {
-    const output =
-      error instanceof PathSecurityError
-        ? error.message
-        : `Tool "${tool.name}" failed to resolve execution: ${
-            error instanceof Error ? error.message : String(error)
-          }`;
-    return { isError: true, output };
-  }
-  if (execution.isError === true) return execution;
-  return execution.execute(executionContext);
+async function executeTool<Input, TPrepared>(
+  tool: CoreExecutableTool<Input, AgentToolContext, AgentToolFields, TPrepared>,
+  testContext: TestNativeToolContext<Input>,
+): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, testContext);
 }
 
-function isPromiseLike(
-  value: ToolExecution | Promise<ToolExecution>,
-): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
-}
-
-function toolContentString(result: ExecutableToolResult): string {
+function toolContentString(result: NativeToolRunResult): string {
   const c = result.output;
   if (typeof c !== 'string') {
     throw new TypeError(`expected string content, got ${typeof c}`);
@@ -1275,7 +1250,7 @@ describe('GrepTool', () => {
     await vi.advanceTimersByTimeAsync(20_000);
     const result = await resultPromise;
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: true,
       output: 'Grep timed out after 20s. Try a more specific path or pattern.',
     });
@@ -1564,7 +1539,7 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }));
 
-    expect(result).toEqual({ isError: true, output: 'Failed to grep: ripgrep exited with code 2' });
+    expect(result).toMatchObject({ isError: true, output: 'Failed to grep: ripgrep exited with code 2' });
   });
 
   it('marks ripgrep stderr as truncated when error output exceeds the cap', async () => {
@@ -1587,7 +1562,7 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }));
 
-    expect(result).toEqual({ isError: true, output: 'rg unavailable: download failed' });
+    expect(result).toMatchObject({ isError: true, output: 'rg unavailable: download failed' });
     expect(exec).not.toHaveBeenCalled();
   });
 
@@ -1618,7 +1593,7 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }));
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: true,
       output: 'rg unavailable: spawn /mock/rg ENOENT',
     });
@@ -1630,19 +1605,20 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }));
 
-    expect(result).toEqual({ isError: true, output: 'permission denied' });
+    expect(result).toMatchObject({ isError: true, output: 'permission denied' });
   });
 
   it('aborts while resolving the ripgrep path without spawning', async () => {
     const controller = new AbortController();
     const exec = vi.fn();
     vi.mocked(ensureRgPath).mockImplementationOnce((_probe, { signal: locatorSignal } = {}) => {
-      expect(locatorSignal).toBe(controller.signal);
+      expect(locatorSignal?.aborted).toBe(false);
       return new Promise((_resolve, reject) => {
         queueMicrotask(() => {
           const error = new Error('Aborted');
           error.name = 'AbortError';
           controller.abort();
+          expect(locatorSignal?.aborted).toBe(true);
           reject(error);
         });
       });
@@ -1659,7 +1635,7 @@ describe('GrepTool', () => {
       }),
     ]);
 
-    expect(result).toEqual({ isError: true, output: 'Grep aborted' });
+    expect(result).toMatchObject({ isError: true, output: 'Grep aborted' });
     expect(exec).not.toHaveBeenCalled();
   });
 
@@ -2103,7 +2079,8 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }, controller.signal));
 
-    expect(result).toEqual({ isError: true, output: 'Grep aborted' });
+    expect(result).toMatchObject({ isError: true, output: 'Grep aborted' });
+    expect(result.result.outcome.type).toBe('aborted');
     expect(exec).toHaveBeenCalledTimes(1);
     expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
   });
@@ -2116,7 +2093,8 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }, controller.signal));
 
-    expect(result).toEqual({ isError: true, output: 'Aborted before search started' });
+    expect(result).toMatchObject({ isError: true, output: 'Tool "Grep" was aborted' });
+    expect(result.result.outcome.type).toBe('aborted');
     expect(exec).not.toHaveBeenCalled();
   });
 });

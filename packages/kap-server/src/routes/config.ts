@@ -2,7 +2,7 @@ import { IConfigRegistry, IConfigService, ITelemetryService, type Scope } from '
 import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { IKosongConfigService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/kosongConfig';
-import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelTelemetry';
+import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelTelemetry';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';

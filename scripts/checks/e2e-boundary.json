@@ -1,6 +1,12 @@
 {
   "exceptions": [
     {
+      "file": "tests/e2e/surfaces/web.ts",
+      "rule": "backdoor",
+      "pattern": "KIMI_CODE_CORS_ORIGINS",
+      "reason": "An isolated kimi web process serving a second Desktop client accepts only the same app://renderer origin as the embedded server. The token prompt, authentication checks and normal user operations stay enabled."
+    },
+    {
       "file": "tests/e2e/support/scenario.ts",
       "rule": "no-flake-masking",
       "pattern": ".skip(",
@@ -38,6 +44,16 @@
     }
   ],
   "testSwitches": [
+    {
+      "name": "KIMI_CODE_CORS_ORIGINS",
+      "files": ["tests/e2e/surfaces/web.ts"],
+      "reason": "Only the test-owned external server listens for Desktop on loopback. It admits the one renderer origin the embedded server normally admits."
+    },
+    {
+      "name": "KIMI_SERVER_URL",
+      "files": ["tests/e2e/surfaces/desktop.ts"],
+      "reason": "Selects the real external server printed by kimi web instead of starting a second embedded server. The URL contains no credentials. Desktop has its own empty home and the user must type the token."
+    },
     {
       "name": "KIMI_CODE_CLOCK_FILE",
       "files": [

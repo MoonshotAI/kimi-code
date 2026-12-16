@@ -604,27 +604,27 @@ describe('agent mcp / compaction routing', () => {
     expect(channel.calls).toHaveLength(1);
   });
 
-  it('compact issues a manual begin with the optional instruction', async () => {
+  it('compact submits a manual compaction with the optional instruction and promptId', async () => {
     const channel = new FakeChannel();
     const klient = createKlientFromChannel(channel);
     const agent = klient.session('s1').agent('main');
 
-    channel.result = true;
-    await expect(agent.compact()).resolves.toBe(true);
+    channel.result = { promptId: 'c_1', acceptedAs: 'compact' };
+    await expect(agent.compact()).resolves.toEqual({ promptId: 'c_1', acceptedAs: 'compact' });
     expect(channel.calls[0]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
       service: 'agentFullCompactionService',
-      method: 'begin',
-      args: [{ source: 'manual', instruction: undefined }],
+      method: 'submitManual',
+      args: [{ promptId: undefined, instruction: undefined }],
     });
 
-    channel.result = false;
-    await expect(agent.compact({ instruction: 'keep the plan' })).resolves.toBe(false);
+    channel.result = { promptId: 'c_2', acceptedAs: 'queue' };
+    await expect(agent.compact({ promptId: 'c_2', instruction: 'keep the plan' })).resolves.toEqual({ promptId: 'c_2', acceptedAs: 'queue' });
     expect(channel.calls[1]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
       service: 'agentFullCompactionService',
-      method: 'begin',
-      args: [{ source: 'manual', instruction: 'keep the plan' }],
+      method: 'submitManual',
+      args: [{ promptId: 'c_2', instruction: 'keep the plan' }],
     });
   });
 });

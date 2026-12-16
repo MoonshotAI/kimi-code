@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { nextTimeout } from '@moonshot-ai/testkit/vitest/timers';
 
-import type { InstallPluginInput, IPluginService } from '#/app/plugin/plugin';
-import type { IPluginMarketplaceService } from '#/app/plugin/marketplaceService';
-import type { ResolvedMarketplacePluginInstallOptions } from '#/app/plugin/pluginService';
+import type { InstallPluginInput, IPluginService } from '#/features/plugin/app/plugin';
+import type { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
+import type { ResolvedMarketplacePluginInstallOptions } from '#/features/plugin/app/pluginService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import type { CapabilityEntryContext } from '#/app/capability/entries/context';
 import {
