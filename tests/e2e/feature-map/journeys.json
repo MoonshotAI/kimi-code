@@ -106,6 +106,8 @@
         "K104",
         "L01",
         "L03",
+        "L04",
+        "L05",
         "L06"
       ],
       "dimensions": [
@@ -119,6 +121,8 @@
           "dimension": "restart",
           "scenarios": [
             "files/file-tool-cards-survive-restart.spec.ts",
+            "errors/reconnect-keeps-the-draft-and-reads-the-current-file.spec.ts",
+            "files/search-results-lead-to-the-same-file-after-restart.spec.ts",
             "changes/turn-change-cards-follow-restart-and-undo.spec.ts",
             "shell/command-card-survives-restart.spec.ts"
           ]
@@ -193,9 +197,15 @@
         {
           "dimension": "restart",
           "scenarios": [
+            "conversation/selected-reply-reaches-the-model-with-the-follow-up.spec.ts",
+            "errors/reconnect-keeps-the-draft-and-reads-the-current-file.spec.ts",
+            "conversation/edited-paste-replaces-the-original-text.spec.ts",
+            "startup/desktop-corrects-the-external-server-token-and-restarts.spec.ts",
             "conversation/continues-after-restart.spec.ts",
             "conversation/recalls-earlier-prompts-after-restart.spec.ts",
-            "sessions/search-after-a-restart-opens-the-matching-session.spec.ts"
+            "sessions/search-after-a-restart-opens-the-matching-session.spec.ts",
+            "sessions/fork-keeps-its-own-file-results-after-restart.spec.ts",
+            "sidebar/pinned-conversation-stays-separate-from-work-queued-in-another-session.spec.ts"
           ]
         },
         {
@@ -209,12 +219,15 @@
           "scenarios": [
             "turn/stopped-reply-stays-after-restart.spec.ts",
             "errors/failed-turn-stays-failed-after-restart.spec.ts",
+            "errors/reopened-retry-keeps-only-the-successful-answer.spec.ts",
             "conversation/quit-during-turn-keeps-the-prompt.spec.ts"
           ]
         },
         {
           "dimension": "two-clients",
           "scenarios": [
+            "sessions/desktop-imports-a-busy-cli-session-and-retries-once.spec.ts",
+            "sessions/cancelling-an-imported-session-send-restores-the-draft.spec.ts",
             "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts"
           ]
         },
@@ -259,13 +272,17 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "上千轮的长会话重开不在 E2E 里造：重开的耗时和复制次数由 51 号的引擎回放守卫看"
+          "scenarios": [
+            "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
           "scenarios": [
             "conversation/compact-builds-the-next-turn-from-the-summary.spec.ts",
-            "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts"
+            "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts",
+            "sessions/each-session-keeps-its-summary-and-later-replies.spec.ts",
+            "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts"
           ]
         },
         {
@@ -319,7 +336,8 @@
           "dimension": "restart",
           "scenarios": [
             "turn/stopped-reply-stays-after-restart.spec.ts",
-            "turn/stop-in-hook-then-steer-and-restart.spec.ts"
+            "turn/stop-in-hook-then-steer-and-restart.spec.ts",
+            "sidebar/pinned-conversation-stays-separate-from-work-queued-in-another-session.spec.ts"
           ]
         },
         {
@@ -327,6 +345,7 @@
           "scenarios": [
             "turn/steer-reaches-the-running-turn.spec.ts",
             "turn/queued-messages-run-in-order.spec.ts",
+            "turn/queued-message-can-steer-after-a-page-refresh.spec.ts",
             "turn/steered-message-ends-a-wait-for-a-background-command.spec.ts",
             "turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts"
           ]
@@ -341,12 +360,9 @@
         },
         {
           "dimension": "two-clients",
-          "lowerLayer": {
-            "reason": "第二个客户端停止回合、继续对话以及两个客户端同时发话的处理在 KAP 服务端。Web 的停止标记走已有的同一条回合事件路径。",
-            "tests": [
-              "tests/scenarios/two-clients.test.ts"
-            ]
-          }
+          "scenarios": [
+            "sessions/two-tabs-take-turns-queueing-messages.spec.ts"
+          ]
         },
         {
           "dimension": "windows-text",
@@ -582,7 +598,8 @@
         {
           "dimension": "cancel-undo-compact",
           "scenarios": [
-            "shell/stopping-the-turn-leaves-background-commands-running.spec.ts"
+            "shell/stopping-the-turn-leaves-background-commands-running.spec.ts",
+            "shell/stopping-one-background-command-keeps-the-other-failure-separate.spec.ts"
           ]
         }
       ]

@@ -2,11 +2,10 @@ name: CI
 
 on:
   pull_request:
-    branches-ignore:
-      - 'release/*'
   push:
     branches:
       - main
+      - 'release/*'
 
   workflow_dispatch:
 
@@ -111,8 +110,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
       # Keep the KAP server suite and every tests/scenarios case in these shards.
-      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/test/reconnect/**' --reporter=default --reporter=github-actions
+      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/test/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
+        id: vitest
+        env:
+          CI_TEST_EVIDENCE: ${{ runner.temp }}/ci-test-evidence.json
+      - name: Save test diagnostics on failure or rerun
+        if: always() && (steps.vitest.outcome == 'failure' || (github.run_attempt > 1 && steps.vitest.outcome == 'success'))
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/ci-test-evidence.json
+          retention-days: 14
+          if-no-files-found: warn
 
   # Suites the sharded root run above does not cover. They take seconds each,
   # so they share one runner instead of holding one each.

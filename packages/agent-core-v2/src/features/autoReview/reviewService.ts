@@ -10,7 +10,7 @@ import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissi
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import {
   IBashParserService,
   normalizeBashCommandName,
@@ -148,7 +148,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
   }
 
   async review(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     trigger: string,
   ): Promise<AutoReviewOutcome> {
     const startedAt = Date.now();
@@ -246,7 +246,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
   }
 
   private async takeSnapshot(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     signal: AbortSignal,
   ): Promise<ReviewSnapshot> {
     const history = this.loop.history();
@@ -270,7 +270,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
 
   private async readGitStatus(
     cwd: string,
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
   ): Promise<ReviewGitStatus | undefined> {
     const git = this.workdir?.current?.git;
     if (git === undefined) return undefined;

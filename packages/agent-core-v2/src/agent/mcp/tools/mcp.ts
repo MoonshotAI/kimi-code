@@ -3,8 +3,12 @@ import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes, toErrorMessage } from '#/errors';
 import { isAbortError } from '#/_base/utils/abort';
 
-import type { ExecutableTool, ExecutableToolContext } from '#/tool/toolContract';
-import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import {
+  applyToolUpdate,
+  failedToolReturn,
+} from '#/agent/toolExecutor/toolPrepared';
+import { mcpResultToToolReturn } from '#/agent/mcp/output';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
 import type { MCPClient, MCPToolResult } from '#/mcpCore/types';
@@ -37,45 +41,44 @@ export function createMcpTool(
   tool: KosongTool,
   client: MCPClient,
   options: McpToolOptions,
-): ExecutableTool {
+): AgentCoreTool {
   const callTool = (activeClient: MCPClient, args: unknown, signal: AbortSignal) =>
     activeClient.callTool(tool.name, (args ?? {}) as Record<string, unknown>, signal);
   return {
     name: qualifiedName,
     description: tool.description,
     parameters: tool.parameters,
-    resolveExecution: (args) => ({
-      approvalRule: qualifiedName,
-      execute: async (context) => {
-        if (options.isRemoved?.() === true) {
-          return {
-            output: mcpToolRemovedMessage(qualifiedName),
-            isError: true,
-          };
-        }
-        let result;
-        try {
-          result = await callTool(client, args, context.signal);
-        } catch (error) {
-          await throwIfUnauthorized(options, qualifiedName, error, client);
-          result = await retryAfterReconnect(
-            error,
-            client,
-            args,
-            context,
-            options,
-            callTool,
-            qualifiedName,
-          );
-        }
-        return mcpResultToExecutableOutput(result, qualifiedName, {
-          signal: context.signal,
-          attachmentStore: options.attachmentStore,
-          telemetry: options.telemetry,
-          providerType: options.providerType?.(),
-        });
-      },
+    prepare: () => ({
+      type: 'execute',
+      prepared: { approvalRule: qualifiedName },
     }),
+    execute: async (ctx) => {
+      const { args, signal } = ctx;
+      if (options.isRemoved?.() === true) {
+        return failedToolReturn(mcpToolRemovedMessage(qualifiedName));
+      }
+      let result;
+      try {
+        result = await callTool(client, args, signal);
+      } catch (error) {
+        await throwIfUnauthorized(options, qualifiedName, error, client);
+        result = await retryAfterReconnect(
+          error,
+          client,
+          args,
+          ctx,
+          options,
+          callTool,
+          qualifiedName,
+        );
+      }
+      return mcpResultToToolReturn(ctx, result, qualifiedName, {
+        signal,
+        attachmentStore: options.attachmentStore,
+        telemetry: options.telemetry,
+        providerType: options.providerType?.(),
+      });
+    },
   };
 }
 
@@ -100,7 +103,11 @@ async function retryAfterReconnect(
   error: unknown,
   client: MCPClient,
   args: unknown,
-  context: Pick<ExecutableToolContext, 'signal' | 'onUpdate'>,
+  context: {
+    readonly signal: AbortSignal;
+    set(fields: Record<string, unknown>): void;
+    write(text: string): unknown;
+  },
   options: McpToolOptions,
   callTool: (client: MCPClient, args: unknown, signal: AbortSignal) => Promise<MCPToolResult>,
   qualifiedName: string,
@@ -132,7 +139,7 @@ async function retryAfterReconnect(
     }
   }
 
-  context.onUpdate?.({ kind: 'status', text: 'MCP connection lost — reconnecting…' });
+  applyToolUpdate(context, { kind: 'status', text: 'MCP connection lost — reconnecting…' });
   let freshClient: MCPClient | undefined;
   try {
     freshClient = await reconnect(context.signal);

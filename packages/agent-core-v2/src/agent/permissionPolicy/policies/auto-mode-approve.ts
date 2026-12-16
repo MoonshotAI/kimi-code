@@ -1,14 +1,24 @@
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
-  PermissionMode,
   PermissionPolicy,
   PermissionPolicyContext,
+  PermissionPolicyEvaluationState,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 
 export class AutoModeApprovePermissionPolicyService implements PermissionPolicy {
   readonly name = 'auto-mode-approve';
 
-  evaluate(_context: PermissionPolicyContext, mode: PermissionMode): PermissionPolicyResult | undefined {
-    return mode === 'auto' ? { kind: 'approve', unconditional: true } : undefined;
+  constructor(
+    @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
+  ) {}
+
+  evaluate(
+    _context: PermissionPolicyContext,
+    state?: PermissionPolicyEvaluationState,
+  ): PermissionPolicyResult | undefined {
+    return (state?.mode ?? this.modeService.mode) === 'auto'
+      ? { kind: 'approve', unconditional: true }
+      : undefined;
   }
 }

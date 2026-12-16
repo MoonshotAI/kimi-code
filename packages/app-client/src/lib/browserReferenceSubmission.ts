@@ -56,6 +56,7 @@ export function composerDisplayText(snapshot: ComposerDocumentSnapshot): string 
   const text = doc.textBetween(0, doc.content.size, '\n', (node) => {
     if (node.type.name === 'browser_reference') return [node.attrs['label'], references.get(node.attrs['refId'] as string)?.comment].filter(Boolean).join(' · ');
     if (node.type.name === 'pasted_text') return node.attrs['text'] as string;
+    if (node.type.name === 'link') return node.attrs['label'] as string;
     if (node.type.name === 'quote') return [node.attrs['text'], node.attrs['comment']].filter(Boolean).join(' · ');
     if (node.type.name === 'attachment') inlineAttachments.add(node.attrs['attId'] as string);
     return node.attrs['name'] as string ?? '';

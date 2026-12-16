@@ -30,7 +30,7 @@ import { HistoryImageCacheKey } from './lib/historyImages';
 import { createMarkdownImageSizes, MarkdownImageSizesKey, pendingImageIndex, pendingImageSrc, type ImageSize } from './lib/imageSizes';
 import { copyCodeBlockFallback, copyTextToClipboard } from './lib/clipboard';
 import { markdownTableSources } from './lib/tableSource';
-import { createCodeScrollbars } from './lib/codeScrollbars';
+import { createCodeScrollbars, resolveCodeBlockViewport } from './lib/codeScrollbars';
 import { CODE_BLOCK_UNSAFE_CSS, diffWrapKeys, ensureCodeBlockToggles, ensureCodeCopyTooltip, pruneWrapKeys, toggleWrapIndex, type CodeBlockToggleLabels } from './lib/codeWrap';
 import { ensureCodeTooltip, hideCodeTooltipIfAnchorGone, hideCodeTooltipIfAnchorWithin } from './lib/codeTooltip';
 import { ensureLinkTooltip, syncLinkTooltipWithAnchor, hideLinkTooltipIfAnchorWithin } from './lib/linkTooltip';
@@ -126,9 +126,7 @@ function scrollSurfaces(): (HTMLElement | null)[] {
   const root = mdRef.value;
   if (!root) return [];
   return Array.from(historyNodes<HTMLElement>(root, '.code-block-container, .diff-pre, .table-node-wrapper, .node-content > pre[data-markstream-pre]'), (el) =>
-    el.classList.contains('code-block-container')
-      ? el.querySelector('diffs-container')?.shadowRoot?.querySelector<HTMLElement>('code[data-code]') ?? el.querySelector<HTMLElement>('pre')
-      : el,
+    el.classList.contains('code-block-container') ? resolveCodeBlockViewport(el) : el,
   );
 }
 

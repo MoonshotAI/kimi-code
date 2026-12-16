@@ -12,13 +12,14 @@ import { IMAGE_SECTION } from '#/agent/media/configSection';
 import type { ImageConfig } from '#/agent/media/imageConfig';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
-import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import { ConfigRegistry } from '#/app/config/configService';
 import { planConfigWriteback, type DomainUpdate } from '#/app/config/tomlWriteback';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
+import { registerTestConfigService } from './stubs';
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 
@@ -464,7 +465,7 @@ describe('ConfigService key-level writeback', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
-    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    registerTestConfigService(ix);
     const config = ix.get(IConfigService);
     await config.ready;
 

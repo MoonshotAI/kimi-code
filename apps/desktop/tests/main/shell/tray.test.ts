@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import type { MenuItemConstructorOptions } from 'electron';
@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   trackDesktopEvent: vi.fn(),
   setRuntimeLocale: vi.fn(),
   buildFromTemplate: vi.fn((template: unknown) => template),
+  traySetContextMenu: vi.fn(),
+  dockSetMenu: vi.fn(),
+  dockSetBadge: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -23,6 +26,7 @@ vi.mock('electron', () => ({
     isPackaged: true,
     getAppPath: () => '/app',
     getLocale: () => 'en-US',
+    dock: { setMenu: mocks.dockSetMenu, setBadge: mocks.dockSetBadge },
   },
   Menu: { buildFromTemplate: mocks.buildFromTemplate },
   nativeImage: {
@@ -31,7 +35,7 @@ vi.mock('electron', () => ({
   Tray: class extends EventEmitter {
     setTitle = vi.fn();
     setToolTip = vi.fn();
-    setContextMenu = vi.fn();
+    setContextMenu = mocks.traySetContextMenu;
     destroy = vi.fn();
   },
 }));
@@ -45,7 +49,7 @@ vi.mock('../../../src/main/diagnostics/track', () => ({
 Object.defineProperty(process, 'resourcesPath', { value: '/resources' });
 
 function attention(partial: Partial<TrayAttention> = {}): TrayAttention {
-  return { unread: 0, approvals: 0, questions: 0, items: [], ...partial };
+  return { unread: 0, approvals: 0, questions: 0, items: [], recentItems: [], ...partial };
 }
 
 describe('trayIconPath', () => {
@@ -75,7 +79,7 @@ describe('trayIconPath', () => {
 });
 
 describe('asTrayAttention', () => {
-  it('accepts a well-formed payload with attention items', () => {
+  it('accepts a well-formed payload with attention and recent items', () => {
     expect(
       asTrayAttention({
         unread: 3,
@@ -85,6 +89,7 @@ describe('asTrayAttention', () => {
           { sessionId: 's1', title: '设计新的打包方案', unread: true, approvals: 0, questions: 0 },
           { sessionId: 's2', title: '修复测试', unread: false, approvals: 2, questions: 0 },
         ],
+        recentItems: [{ sessionId: 's3', title: '整理文档', workspaceName: 'docs', updatedAt: '2026-12-13T09:00:00.000Z' }],
       }),
     ).toEqual({
       unread: 3,
@@ -94,6 +99,7 @@ describe('asTrayAttention', () => {
         { sessionId: 's1', title: '设计新的打包方案', unread: true, approvals: 0, questions: 0 },
         { sessionId: 's2', title: '修复测试', unread: false, approvals: 2, questions: 0 },
       ],
+      recentItems: [{ sessionId: 's3', title: '整理文档', workspaceName: 'docs', updatedAt: '2026-12-13T09:00:00.000Z' }],
     });
   });
 
@@ -106,12 +112,14 @@ describe('asTrayAttention', () => {
         items: [
           { sessionId: 's1', title: 't', unread: true, approvals: 1.9, questions: 0 },
         ],
+        recentItems: [],
       }),
     ).toEqual({
       unread: 2,
       approvals: 999,
       questions: 0,
       items: [{ sessionId: 's1', title: 't', unread: true, approvals: 1, questions: 0 }],
+      recentItems: [],
     });
   });
 
@@ -119,14 +127,16 @@ describe('asTrayAttention', () => {
     expect(asTrayAttention(null)).toBeNull();
     expect(asTrayAttention('3')).toBeNull();
     expect(asTrayAttention({ unread: 1, approvals: 0, questions: 0 })).toBeNull();
-    expect(asTrayAttention({ unread: 1, approvals: 0, questions: 0, items: 'x' })).toBeNull();
-    expect(asTrayAttention({ unread: 1, approvals: '2', questions: 0, items: [] })).toBeNull();
-    expect(asTrayAttention({ unread: -1, approvals: 0, questions: 0, items: [] })).toBeNull();
-    expect(asTrayAttention({ unread: Number.NaN, approvals: 0, questions: 0, items: [] })).toBeNull();
+    expect(asTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [] })).toBeNull();
+    expect(asTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [], recentItems: [{ sessionId: '' }] })).toBeNull();
+    expect(asTrayAttention({ unread: 1, approvals: 0, questions: 0, items: 'x', recentItems: [] })).toBeNull();
+    expect(asTrayAttention({ unread: 1, approvals: '2', questions: 0, items: [], recentItems: [] })).toBeNull();
+    expect(asTrayAttention({ unread: -1, approvals: 0, questions: 0, items: [], recentItems: [] })).toBeNull();
+    expect(asTrayAttention({ unread: Number.NaN, approvals: 0, questions: 0, items: [], recentItems: [] })).toBeNull();
   });
 
   it('drops payloads with malformed items', () => {
-    const base = { unread: 1, approvals: 0, questions: 0 };
+    const base = { unread: 1, approvals: 0, questions: 0, recentItems: [] };
     expect(asTrayAttention({ ...base, items: [{ title: 't', unread: true, approvals: 0, questions: 0 }] })).toBeNull();
     expect(
       asTrayAttention({ ...base, items: [{ sessionId: '', title: 't', unread: true, approvals: 0, questions: 0 }] }),
@@ -189,16 +199,16 @@ describe('trayAttentionSummary', () => {
 });
 
 describe('trayAttentionItemLabel', () => {
-  it('is the bare title for unread-only sessions', () => {
+  it('marks unread-only sessions explicitly', () => {
     expect(
       trayAttentionItemLabel({ sessionId: 's1', title: '设计新的打包方案', unread: true, approvals: 0, questions: 0 }, 'zh'),
-    ).toBe('设计新的打包方案');
+    ).toBe('设计新的打包方案 · 未读');
   });
 
-  it('appends the actionable kinds after the title (zh and en)', () => {
+  it('appends the attention kinds after the title (zh and en)', () => {
     const item = { sessionId: 's1', title: '评估计划', unread: true, approvals: 1, questions: 3 };
-    expect(trayAttentionItemLabel(item, 'zh')).toBe('评估计划 · 1 待批准 · 3 待回答');
-    expect(trayAttentionItemLabel(item, 'en')).toBe('评估计划 · 1 to approve · 3 to answer');
+    expect(trayAttentionItemLabel(item, 'zh')).toBe('评估计划 · 未读 · 1 待批准 · 3 待回答');
+    expect(trayAttentionItemLabel(item, 'en')).toBe('评估计划 · Unread · 1 to approve · 3 to answer');
     expect(
       trayAttentionItemLabel({ sessionId: 's1', title: '评估计划', unread: false, approvals: 2, questions: 0 }, 'zh'),
     ).toBe('评估计划 · 2 待批准');
@@ -207,17 +217,16 @@ describe('trayAttentionItemLabel', () => {
   it('collapses whitespace/newlines and truncates long titles', () => {
     expect(
       trayAttentionItemLabel({ sessionId: 's1', title: '  多行\n标题\t整理 ', unread: true, approvals: 0, questions: 0 }, 'zh'),
-    ).toBe('多行 标题 整理');
+    ).toBe('多行 标题 整理 · 未读');
     const title = '这是一个非常长的会话标题'.repeat(4);
     const long = trayAttentionItemLabel({ sessionId: 's1', title, unread: true, approvals: 0, questions: 0 }, 'zh');
-    expect(long).toBe(`${title.slice(0, 32)}…`);
-    expect(long.length).toBe(33);
+    expect(long).toBe(`${title.slice(0, 32)}… · 未读`);
   });
 
   it('falls back to a localized unnamed-session placeholder for an empty title', () => {
     const item = { sessionId: 's1', title: '   ', unread: true, approvals: 0, questions: 0 };
-    expect(trayAttentionItemLabel(item, 'zh')).toBe('未命名会话');
-    expect(trayAttentionItemLabel(item, 'en')).toBe('Untitled session');
+    expect(trayAttentionItemLabel(item, 'zh')).toBe('未命名会话 · 未读');
+    expect(trayAttentionItemLabel(item, 'en')).toBe('Untitled session · Unread');
   });
 });
 
@@ -227,12 +236,17 @@ describe('tray telemetry', () => {
     vi.clearAllMocks();
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   async function importTray(): Promise<typeof import('../../../src/main/shell/tray')> {
     return import('../../../src/main/shell/tray');
   }
 
   function fakeActions(): {
     showMainWindow: ReturnType<typeof vi.fn<() => void>>;
+    newChat: ReturnType<typeof vi.fn<() => void>>;
     openSession: ReturnType<typeof vi.fn<(sessionId: string) => void>>;
     reloadWindow: ReturnType<typeof vi.fn<() => void>>;
     exportDiagnostics: ReturnType<typeof vi.fn<(locale: 'en' | 'zh') => void>>;
@@ -242,6 +256,7 @@ describe('tray telemetry', () => {
   } {
     return {
       showMainWindow: vi.fn<() => void>(),
+      newChat: vi.fn<() => void>(),
       openSession: vi.fn<(sessionId: string) => void>(),
       reloadWindow: vi.fn<() => void>(),
       exportDiagnostics: vi.fn<(locale: 'en' | 'zh') => void>(),
@@ -252,7 +267,7 @@ describe('tray telemetry', () => {
   }
 
   function lastTemplate(): MenuItemConstructorOptions[] {
-    const template = mocks.buildFromTemplate.mock.calls.at(-1)?.[0];
+    const template = mocks.traySetContextMenu.mock.calls.at(-1)?.[0];
     expect(template, 'tray menu was (re)built').toBeDefined();
     return template as MenuItemConstructorOptions[];
   }
@@ -283,12 +298,68 @@ describe('tray telemetry', () => {
         items: [{ sessionId: 's1', title: 'Fix tests', unread: true, approvals: 0, questions: 0 }],
       }),
     );
-    clickItem(lastTemplate().find((item) => item.label === 'Fix tests'));
+    clickItem(lastTemplate().find((item) => item.label === 'Fix tests · Unread'));
     expect(actions.openSession).toHaveBeenCalledWith('s1');
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('tray_action', {
       action: 'open-session',
       pending_count: 3,
     });
+  });
+
+  it('builds tray and macOS Dock menus with unread, recent, and new-session actions, keeping the PR preview Dock menu intact', async () => {
+    const { setPrPreviewRuntimeContext } = await import('../../../src/main/release/pr-preview-runtime');
+    vi.stubGlobal('process', { ...process, platform: 'darwin', resourcesPath: process.resourcesPath });
+    const { createTray, setTrayAttention, setTrayLocale } = await importTray();
+    const actions = fakeActions();
+    const tray = createTray(actions)!;
+    setTrayLocale('zh');
+    setTrayAttention(
+      attention({
+        unread: 1,
+        items: [{ sessionId: 's1', title: '设计 Dock 菜单', unread: true, approvals: 0, questions: 0 }],
+        recentItems: [
+          { sessionId: 's2', title: '修复登录态过期', workspaceName: 'kimi-code', updatedAt: '2026-12-13T09:00:00.000Z' },
+          { sessionId: 's3', title: '整理发布说明', workspaceName: '', updatedAt: '2026-12-13T08:00:00.000Z' },
+        ],
+      }),
+    );
+
+    const trayTemplate = (tray.setContextMenu as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as MenuItemConstructorOptions[];
+    const trayLabels = trayTemplate.map((item) => item.label ?? item.type);
+    expect(trayLabels).toEqual([
+      '未读 / 待处理',
+      '设计 Dock 菜单 · 未读',
+      'separator',
+      '最近会话',
+      '修复登录态过期 · kimi-code',
+      '整理发布说明',
+      'separator',
+      '新建会话',
+      '打开 Kimi Code',
+      '重新加载界面',
+      'separator',
+      '导出诊断信息…',
+      '打开日志文件夹',
+      'separator',
+      '退出',
+      '强制退出',
+    ]);
+    clickItem(trayTemplate.find((item) => item.label === '修复登录态过期 · kimi-code'));
+    expect(actions.openSession).toHaveBeenCalledWith('s2');
+    clickItem(trayTemplate.find((item) => item.label === '新建会话'));
+    expect(actions.newChat).toHaveBeenCalledOnce();
+
+    const dockTemplate = mocks.dockSetMenu.mock.calls.at(-1)?.[0] as MenuItemConstructorOptions[];
+    expect(dockTemplate.map((item) => item.label ?? item.type)).toEqual(trayLabels.slice(0, 9));
+    expect(mocks.dockSetMenu).toHaveBeenCalledTimes(3);
+
+    setPrPreviewRuntimeContext({ active: { pr: 1 } } as never);
+    try {
+      setTrayAttention(attention());
+      expect(mocks.dockSetMenu).toHaveBeenCalledTimes(3);
+    } finally {
+      setPrPreviewRuntimeContext(undefined);
+    }
   });
 
   it('names the app explicitly in both locales', async () => {

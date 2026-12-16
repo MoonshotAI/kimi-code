@@ -4,7 +4,7 @@ import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import { DEFAULT_APPROVE_TOOLS } from '#/agent/permissionPolicy/policies/default-tool-approve';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import type { IBashParserService } from '#/app/bashParser/bashParser';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 
@@ -42,7 +42,7 @@ export function buildReviewMessages(
   instructions: string | undefined,
   instructionPaths: readonly string[] | undefined,
   cwd: string,
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   bashParser: IBashParserService,
   callDecisions?: ReviewCallDecisions,
   gitStatus?: ReviewGitStatus,

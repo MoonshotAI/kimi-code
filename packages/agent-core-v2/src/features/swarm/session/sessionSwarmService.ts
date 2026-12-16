@@ -27,6 +27,7 @@ import {
 import { type AgentRunHandle, ISessionSubagentService } from '#/session/subagent/subagent';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IAgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
 
 import {
   ISessionSwarmService,
@@ -101,8 +102,7 @@ export class SessionSwarmService implements ISessionSwarmService {
     });
     const caller = this.agentLifecycle.handleOf(callerAgentId);
     const members = new SwarmMemberTasks(
-      caller?.accessor.get(IEventDispatcher),
-      callerAgentId,
+      caller?.accessor.get(IAgentTaskLifecycleBridge),
       linkedTasks,
     );
     const terminalized = new Set<string>();

@@ -8,8 +8,10 @@ import {
   matchPermissionRule,
   type PermissionRuleMatch,
 } from '#/agent/permissionRules/matchesRule';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
-import type { PermissionPolicyResult } from '#/agent/permissionPolicy/types';
+import type {
+  PermissionPolicyContext,
+  PermissionPolicyResult,
+} from '#/agent/permissionPolicy/types';
 
 const USER_CONFIGURED_SCOPES = new Set<PermissionRuleScope>([
   'turn-override',
@@ -18,7 +20,7 @@ const USER_CONFIGURED_SCOPES = new Set<PermissionRuleScope>([
 ]);
 
 export function evaluateUserConfiguredRule(
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   decision: PermissionRuleDecision,
   rulesService: IAgentPermissionRulesService,
 ): PermissionPolicyResult | undefined {
@@ -40,7 +42,7 @@ function defaultPermissionRuleDenyMessage(tool: string, reason: string | undefin
 }
 
 function firstMatchingRule(
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   decision: PermissionRuleDecision,
   rulesService: IAgentPermissionRulesService,
   scopes: ReadonlySet<PermissionRuleScope>,

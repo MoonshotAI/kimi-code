@@ -5,11 +5,12 @@ import {
   normalizeBashCommandName,
 } from '#/app/bashParser/bashParser';
 import { IConfigService } from '#/app/config/config';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { isDangerousCommandGuardEnabled } from '#/agent/permissionRules/configSection';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type {
-  PermissionMode,
   PermissionPolicy,
+  PermissionPolicyContext,
+  PermissionPolicyEvaluationState,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 
@@ -123,10 +124,15 @@ export class DangerousCommandAskPermissionPolicyService implements PermissionPol
 
   constructor(
     @IBashParserService private readonly bashParser: IBashParserService,
+    @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
     @IConfigService private readonly config: IConfigService,
   ) {}
 
-  evaluate(context: ResolvedToolExecutionHookContext, mode: PermissionMode): PermissionPolicyResult | undefined {
+  evaluate(
+    context: PermissionPolicyContext,
+    state?: PermissionPolicyEvaluationState,
+  ): PermissionPolicyResult | undefined {
+    const mode = state?.mode ?? this.modeService.mode;
     if (!isDangerousCommandGuardEnabled(this.config)) return undefined;
     if (mode === 'auto') return undefined;
     if (context.toolCall.name !== 'Bash') return undefined;

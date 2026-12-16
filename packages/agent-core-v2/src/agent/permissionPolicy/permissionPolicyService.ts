@@ -1,7 +1,6 @@
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { AutoModeApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/auto-mode-approve';
 import { AutoModeAskUserQuestionDenyPermissionPolicyService } from '#/agent/permissionPolicy/policies/auto-mode-ask-user-question-deny';
@@ -23,7 +22,11 @@ import {
   type PermissionPolicyEvaluateOptions,
   type PermissionPolicyEvaluation,
 } from './permissionPolicy';
-import type { PermissionPolicy } from "./types";
+import type {
+  PermissionPolicy,
+  PermissionPolicyContext,
+  PermissionPolicyEvaluationState,
+} from './types';
 
 export class AgentPermissionPolicyService
   extends Service
@@ -59,16 +62,30 @@ export class AgentPermissionPolicyService
   }
 
   async evaluate(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     options?: PermissionPolicyEvaluateOptions,
   ): Promise<PermissionPolicyEvaluation | undefined> {
-    const skipDangerousCommandAsk =
-      this.bootstrap.args.nonInteractive === true &&
-      (options?.mode ?? this.modeService.mode) === 'yolo';
+    let fallbackReason: PermissionPolicyEvaluationState['fallbackReason'];
     for (const policy of this.policies) {
-      if (skipDangerousCommandAsk && policy.name === 'dangerous-command-ask') continue;
-      const result = await policy.evaluate(context, options?.mode ?? this.modeService.mode);
-      if (result !== undefined) return { policyName: policy.name, result };
+      const mode = options?.mode ?? this.modeService.mode;
+      if (
+        policy.name === 'dangerous-command-ask' &&
+        this.bootstrap.args.nonInteractive === true &&
+        mode === 'yolo'
+      ) {
+        continue;
+      }
+      const state: PermissionPolicyEvaluationState = {
+        mode,
+        ...(fallbackReason === undefined ? {} : { fallbackReason }),
+      };
+      const decision = await policy.evaluate(context, state);
+      if (decision === undefined) continue;
+      if (decision.kind === 'pass') {
+        if (decision.fallbackReason !== undefined) fallbackReason = decision.fallbackReason;
+        continue;
+      }
+      return { policyName: policy.name, result: decision };
     }
     return undefined;
   }

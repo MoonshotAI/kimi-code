@@ -1,4 +1,12 @@
+import type { AgentTaskInfo } from '#/agent/task/task';
 import { formatTaskWallTime } from '#/agent/task/wallTime';
+
+export function terminalReason(info: AgentTaskInfo): 'timed_out' | 'stopped' | 'failed' | undefined {
+  if (info.status === 'timed_out') return 'timed_out';
+  if (info.status === 'killed' && info.stopReason !== undefined) return 'stopped';
+  if (info.status === 'failed' && info.stopReason !== undefined) return 'failed';
+  return undefined;
+}
 
 function formatValue(value: unknown): string {
   return typeof value === 'string' ? value : String(value);

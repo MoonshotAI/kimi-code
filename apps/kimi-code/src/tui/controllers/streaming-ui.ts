@@ -108,6 +108,10 @@ export class StreamingUIController {
     return this._currentTurnId !== undefined;
   }
 
+  hasHeldContinuation(): boolean {
+    return this.heldContinuation !== undefined;
+  }
+
   appendThinkingDelta(delta: string): void {
     this._thinkingDraft += delta;
     this.pendingThinkingFlush = true;
@@ -553,6 +557,12 @@ export class StreamingUIController {
       return;
     }
 
+    if (state.scheduledCompaction !== undefined) {
+      this.heldContinuation = 'none';
+      this.host.setAppState({ streamingPhase: 'waiting' });
+      return;
+    }
+
     const next = this.host.shiftQueuedMessage();
     if (next !== undefined) {
       state.queuedMessageDispatchPending = true;
@@ -587,7 +597,7 @@ export class StreamingUIController {
     if (state.appState.loopLifecycleEvents !== true) return;
     if (this.endedTurnId !== undefined && turnId <= this.endedTurnId) return;
     this.endedTurnId = turnId;
-    if (state.appState.isCompacting) {
+    if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
       this.heldContinuation = continuation;
       return;
     }
@@ -601,7 +611,7 @@ export class StreamingUIController {
 
   resumeContinuation(sendQueued: (item: QueuedMessage) => void): void {
     const { state } = this.host;
-    if (state.appState.loopLifecycleEvents !== true) return;
+    if (state.appState.isCompacting || state.scheduledCompaction !== undefined) return;
     const held = this.heldContinuation;
     this.heldContinuation = undefined;
     if (state.queuedMessageDispatchPending) return;
@@ -609,6 +619,7 @@ export class StreamingUIController {
       this.settleContinuation(sendQueued, held);
       return;
     }
+    if (state.appState.loopLifecycleEvents !== true) return;
     const next = this.host.shiftQueuedMessage();
     if (next === undefined) return;
     this.dispatchQueuedAfterContinuation(sendQueued, next);
@@ -650,7 +661,7 @@ export class StreamingUIController {
     this.host.resetLivePane();
     setTimeout(() => {
       state.queuedMessageDispatchPending = false;
-      if (state.appState.isCompacting) {
+      if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
         state.queuedMessages.unshift(next);
         this.host.setAppState({ streamingPhase: 'waiting' });
         this.host.updateQueueDisplay();

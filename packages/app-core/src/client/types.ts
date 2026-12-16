@@ -339,8 +339,7 @@ export interface QueuedPromptView {
   attachmentCount: number;
   attachments?: TurnAttachment[];
   editText?: string;
-  kind?: 'prompt' | 'compact';
-  instruction?: string;
+  editable?: boolean;
 }
 
 export interface UIQuestion {

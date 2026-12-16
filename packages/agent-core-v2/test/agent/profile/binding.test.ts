@@ -34,7 +34,7 @@ import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMd
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { executeLegacyTool } from '../toolExecutor/execute';
+import { executeAgentTool } from '../toolExecutor/execute';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAtomicDocumentStore, type IAtomicDocumentStore as AtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -45,7 +45,11 @@ import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { IWireService } from '#/wire/wire';
-import type { ExecutableTool, ToolExecution, ToolResult, ToolSource } from '#/tool/toolContract';
+import type { ToolSource } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 
@@ -1581,14 +1585,14 @@ describe('AgentProfileService tool-pattern warnings', () => {
 
 });
 
-async function executeDirectToolCall(ctx: TestAgentContext, name: string): Promise<ToolResult> {
+async function executeDirectToolCall(ctx: TestAgentContext, name: string): Promise<AgentToolResultData> {
   const call: ToolCall = {
     type: 'function',
     id: `call_${name}`,
     name,
     arguments: '{}',
   };
-  const [result] = await executeLegacyTool(ctx.get(IAgentToolExecutorService), [call], {
+  const [result] = await executeAgentTool(ctx.get(IAgentToolExecutorService), [call], {
     signal: new AbortController().signal,
     turnId: 1,
   });
@@ -1596,7 +1600,7 @@ async function executeDirectToolCall(ctx: TestAgentContext, name: string): Promi
   return result.result;
 }
 
-class PolicyProbeTool implements ExecutableTool<Record<string, never>> {
+class PolicyProbeTool implements AgentCoreTool<Record<string, never>> {
   readonly description = 'Policy enforcement probe.';
   readonly parameters = { type: 'object', additionalProperties: false };
   calls = 0;
@@ -1606,14 +1610,13 @@ class PolicyProbeTool implements ExecutableTool<Record<string, never>> {
     readonly source?: ToolSource,
   ) {}
 
-  resolveExecution(): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { isError: false, output: 'executed' };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(ctx: { set(fields: { isError: boolean }): void }): ToolReturn {
+    this.calls += 1;
+    return okTextToolReturn(ctx, 'executed');
   }
 }
 
@@ -1649,6 +1652,7 @@ describe('agentsMdReminder seeding', () => {
       agentService(IAgentAgentsMdReminderService, {
         _serviceBrand: undefined,
         seedInjected,
+        settled: async () => {},
       }),
     );
     return ctx.get(IAgentLoopService);

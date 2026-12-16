@@ -1,6 +1,6 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import type { Message } from '@moonshot-ai/core/llm/message';
 
 import type { ReviewCallDecisions, ReviewText } from './context';
@@ -45,7 +45,7 @@ export interface IAutoReviewService {
   humanAuthorization(): readonly ReviewText[];
   callDecisions(): ReviewCallDecisions;
   review(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     trigger: string,
   ): Promise<AutoReviewOutcome>;
 }

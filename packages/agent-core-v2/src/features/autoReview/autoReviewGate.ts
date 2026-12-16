@@ -7,9 +7,9 @@ import type {
 import type {
   PermissionDecisionReason,
   PermissionMode,
+  PermissionPolicyContext,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type { IFlagService } from '#/app/flag/flag';
 import { isMcpToolName } from '#/tool/toolContract';
 
@@ -64,7 +64,7 @@ function canDelegateReview(ask: AskPolicyResult, mode: PermissionMode): boolean 
 }
 
 export function resolveAutoReview(
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   evaluation: PermissionPolicyEvaluation,
   baseAsk: AskPolicyResult,
   review: AutoReviewOutcome,
@@ -89,7 +89,7 @@ export function resolveAutoReview(
 }
 
 function denial(
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   review: Exclude<AutoReviewOutcome, { readonly decision: 'allow' }>,
   baseReason?: PermissionDecisionReason,
 ): Extract<PermissionPolicyResult, { kind: 'deny' }> {
@@ -119,7 +119,7 @@ function denial(
 }
 
 function fallbackAsk(
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   review: AutoReviewOutcome,
   baseAsk: AskPolicyResult,
 ): AskPolicyResult {

@@ -3,7 +3,7 @@ import { join, relative } from 'node:path';
 
 import { featureCoverage, featureCoverageMarkdown } from './e2e-feature-coverage.mjs';
 import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-history.mjs';
-import { checkExecution, executionMarkdown } from './test-infra/integrity.mjs';
+import { checkExecution, checkRepeats, executionMarkdown } from './test-infra/integrity.mjs';
 
 export const METRICS_SCHEMA = 1;
 export const GREEN_RATE_TARGET = 0.8;
@@ -27,7 +27,7 @@ function isFinder(name) {
 }
 
 export function greenNight(record) {
-  if (record.execution?.complete === false) return false;
+  if (record.execution?.complete === false || Object.values(record.execution?.groups ?? {}).some(group => group.failed > 0)) return false;
   return record.jobs.every(job => isFinder(job.name) || job.conclusion === 'success' || job.conclusion === 'skipped');
 }
 
@@ -102,6 +102,7 @@ function platformCases(results) {
 function unstableCases(nights) {
   const seen = new Map();
   for (const night of nights) {
+    if (night.execution?.complete === false) continue;
     for (const [key, { failed }] of caseOutcomes(caseResults(night.results, 'e2e'))) {
       const states = seen.get(key) ?? new Set();
       states.add(failed);
@@ -156,15 +157,23 @@ function unitMetrics(record) {
 }
 
 function missingServices(record) {
+  const owners = new Map();
   const totals = new Map();
   for (const result of record.results) {
     if (resultPart(result) !== 'unit') continue;
+    for (const { project, file, missingServices } of result.files ?? []) {
+      if (!Array.isArray(missingServices)) continue;
+      for (const key of missingServices) {
+        if (!owners.has(key)) owners.set(key, new Set());
+        owners.get(key).add(`${project}/${file}`.replaceAll(/[`|<>\r\n]/g, ' '));
+      }
+    }
     for (const [pair, count] of Object.entries(result.missingServices ?? {})) {
       if (!/^[\w.-]+ → [\w.-]+$/.test(pair) || !Number.isSafeInteger(count) || count <= 0) continue;
       totals.set(pair, (totals.get(pair) ?? 0) + count);
     }
   }
-  return [...totals].toSorted((a, b) => b[1] - a[1]);
+  return [...totals].toSorted((a, b) => b[1] - a[1]).map(([pair, count]) => [pair, count, [...(owners.get(pair) ?? [])].toSorted((a, b) => a.localeCompare(b))]);
 }
 
 function percent(value) {
@@ -172,30 +181,76 @@ function percent(value) {
   return `${(value * 100).toFixed(1).replace(/\.0$/, '')}%`;
 }
 
-function headline({ nights, green, streak, cases, unstable, problems, execution, coverageFailures, missingHistory }) {
-  const parts = [`近 ${nights} 晚全绿 ${green} 晚（目标 ${percent(GREEN_RATE_TARGET)}）`];
+function controlSummary(documents, commit, failures) {
+  const matches = documents.filter(doc => doc.source === 'unit-coverage-control' && doc.commit === commit && doc.platform === 'linux');
+  if (matches.length !== 1) return '同机对照缺失或无法核对';
+  const values = ['passed', 'failed', 'unknown', 'success'].map(key => {
+    const items = matches[0].metrics.filter(item => item.name === `unit.coverage.control_${key}`);
+    return items.length === 1 ? items[0].value : undefined;
+  });
+  const [passed, failed, unknown, success] = values;
+  if (!values.every(n => Number.isSafeInteger(n) && n >= 0) || passed + failed + unknown !== failures
+    || ![0, 1].includes(success) || (success && failed)) return '同机对照计数不一致';
+  const warning = success ? '' : '，对照命令未通过';
+  return `同机未插桩对照中 ${passed} 条通过，${failed} 条仍失败，${unknown} 条证据不足${warning}`;
+}
+
+function evidenceLines(execution, repeat, interrupted, brokenJobs) {
+  if (!execution) return [];
+  const { scenario, 'self-test': self, 'driver-test': driver } = execution.groups;
+  const status = (failed, ran, expected) => {
+    if (failed) return `首跑失败 ${failed} 条`;
+    return execution.complete && ran && ran === expected ? `${ran} 条通过` : `已核对 ${ran} 条，证据不足`;
+  };
+  const lines = [
+    `产品场景：${status(scenario.failed, scenario.ran, scenario.expected)}`,
+    `驱动检查：${status(self.failed + driver.failed, self.ran + driver.ran, self.expected + driver.expected)}`,
+    `执行完整性：常规${execution.complete ? '齐全' : '不完整'}${repeat ? repeat.problems.length ? '、额外重复不完整' : '、额外重复齐全' : ''}`,
+  ];
+  const finders = brokenJobs.filter(job => isFinder(job.name));
+  if (finders.length) lines.push(`探索、重复或性能异常 ${finders.length} 个作业`);
+  if (interrupted?.length) lines.push(`中断 ${interrupted.length} 片，${interrupted.filter(s => s.source).length} 片有可核对的进度，未补入通过率`);
+  return lines;
+}
+
+function headline({ evidence, nights, green, streak, cases, unstable, problems, execution, coverageFailures, control, missingHistory }) {
+  const parts = [`${execution ? '常规套件' : ''}近 ${nights} 晚全绿 ${green} 晚（目标 ${percent(GREEN_RATE_TARGET)}）`];
   if (streak > 0) parts.push(`已连红 ${streak} 晚`);
+  parts.push(...evidence);
   if (execution?.complete === false) parts.push('常规 E2E 结果不完整，暂停计算当晚通过率');
   else if (cases.length > 0) parts.push(`今晚 E2E 用例通过率 ${cases.map(([platform, counts]) => {
     const passed = counts.ran - counts.failed;
     return `${PLATFORMS[platform] ?? platform} ${percent(passed / counts.ran)}${execution ? `（${passed}/${counts.ran}）` : ''}`;
   }).join('、')}`);
   parts.push(`近 ${nights} 晚时红时绿的用例 ${unstable} 条`);
-  if (coverageFailures) parts.push(`插桩单测 ${coverageFailures} 条失败，见覆盖率对照`);
+  if (coverageFailures) parts.push(`插桩单测 ${coverageFailures} 条失败，${control}`);
   if (missingHistory) parts.push(`${missingHistory} 次历史记录缺失`);
   if (problems > 0) parts.push(`有 ${problems} 项数据没读全，见运行页摘要`);
   return `记分卡：${parts.join('；')}`;
 }
 
 export function scorecard({ record: original, history, metricDocuments = [], problems: readProblems = [], featureMap, catalog }) {
-  const execution = catalog || featureMap ? checkExecution(original, catalog) : original.execution;
+  const mismatch = featureMap?.commit !== undefined && featureMap.commit !== original.run.sha;
+  const map = mismatch ? undefined : featureMap;
+  const execution = catalog || featureMap ? checkExecution(original, catalog, map?.scenarios) : original.execution;
   const record = { ...original, execution };
   const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
-  const problems = [...readProblems, ...(execution?.problems ?? []), ...(featureMap?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  const problems = [...readProblems, ...(execution?.problems ?? []), ...(map?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  if (mismatch) problems.push('功能地图与运行的提交不一致，未计算旅程覆盖');
   const runCatalog = catalog?.commit === record.run.sha ? catalog : undefined;
   if (featureMap !== undefined && runCatalog === undefined) problems.push('用例目录缺失、无法读取或不属于这次运行的提交，旅程覆盖待核实');
-  const coverage = featureMap === undefined ? undefined : featureCoverage({
-    map: featureMap,
+  const repeatExecution = runCatalog?.repeat ? checkRepeats(record, runCatalog) : undefined;
+  if (repeatExecution) problems.push(...repeatExecution.problems);
+  if ((catalog?.reports && execution?.complete === false) || repeatExecution?.problems.length) {
+    record.results = original.results.filter(result => {
+      if (!Array.isArray(result.cases)) return true;
+      const part = resultPart(result);
+      if (part === 'repeat') return !repeatExecution?.problems.length;
+      return part !== 'e2e' || execution?.complete !== false;
+    });
+  }
+  const coverage = !map?.journeys ? undefined : featureCoverage({
+    map,
     catalog: runCatalog?.reports && !execution?.complete ? undefined : runCatalog,
     nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })),
   });
@@ -234,6 +289,8 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
     ...(coverage?.metrics ?? []),
     ...metricDocuments.flatMap(document => document.metrics.map(item => ({ ...item, labels: { platform: document.platform, ...item.labels, source: document.source } }))),
   ];
+  const evidence = evidenceLines(execution, repeatExecution, record.interruptedShards, brokenJobs);
+  const coverageFailures = metrics.find(item => item.name === 'unit.coverage.tests_failed')?.value;
   return {
     schema: METRICS_SCHEMA,
     source: 'nightly-scorecard',
@@ -242,12 +299,15 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
     run: { id: record.run.id, url: record.run.url, createdAt: record.run.createdAt },
     nights: nights.map(night => ({ id: night.run.id, sha: night.run.sha, createdAt: night.run.createdAt, green: night.missing === true ? null : greenNight(night) })),
     headline: headline({
-      nights: known.length, green, streak, cases, unstable: window.unstable, execution,
+      evidence, nights: known.length, green, streak, cases, unstable: window.unstable, execution,
       problems: problems.filter(problem => !/^前 \d+ 次定时运行里有 \d+ 次的记录没读到/.test(problem)).length,
       missingHistory: nights.length - known.length,
-      coverageFailures: metrics.find(item => item.name === 'unit.coverage.tests_failed')?.value,
+      coverageFailures,
+      control: coverageFailures ? controlSummary(metricDocuments, record.run.sha, coverageFailures) : undefined,
     }),
     ...(execution && { execution }),
+    ...(record.interruptedShards?.length && { interruptedShards: record.interruptedShards }),
+    ...(repeatExecution && { repeatExecution }),
     ...(unregistered.length && { missingServices: unregistered }),
     problems,
     metrics,
@@ -272,6 +332,7 @@ function labelText(labels) {
 
 export function scorecardMarkdown(card) {
   const headlineNames = new Set(['nightly.jobs.ran', 'nightly.jobs.failed', 'nightly.green', 'nightly.green_nights', 'nightly.green_rate', 'nightly.red_streak', 'e2e.cases.ran', 'e2e.cases.failed', 'e2e.cases.pass_rate', 'e2e.repeat.cases.ran', 'e2e.repeat.cases.failed', 'e2e.cases.unstable', 'e2e.cases.unstable_rate', 'nightly.failures', 'unit.files.ran', 'unit.tests.ran', 'unit.tests.failed', 'unit.coverage.tests_ran', 'unit.coverage.tests_failed']);
+  const versions = card.metrics.filter(item => item.name === 'artifacts.checks.ran' && item.labels.artifact === 'desktop');
   const own = card.metrics.filter(entry => headlineNames.has(entry.name));
   const others = card.metrics.filter(entry => !headlineNames.has(entry.name) && !COVERAGE_METRICS.has(entry.name));
   const counts = new Map();
@@ -281,12 +342,28 @@ export function scorecardMarkdown(card) {
     '',
     card.headline,
     '',
+    ...(card.execution ? ['常规套件的全绿统计沿用原口径。引擎随机探索、额外重复与性能检查单独报告。产品场景失败仍需区分产品、驱动和环境原因。', ''] : []),
     ...executionMarkdown(card.execution),
+    ...(card.interruptedShards?.length ? [
+      '### 中断分片的日志旁证', '',
+      '只计目录及本次尝试能核实的进度，不替代完整报告。未确认包括中断、意外跳过和未收到终态的用例。', '',
+      ...card.interruptedShards.map(item => `- ${item.job} · ${item.source
+        ? `适用 ${item.applicable}，通过 ${item.passed}，失败 ${item.failed}，未确认 ${item.unconfirmed}（已启动未完成 ${item.unfinished}，意外跳过 ${item.skipped}，无启动证据 ${item.noStartEvidence}）`
+        : '未取得可信进度'}`), '',
+    ] : []),
+    ...(card.repeatExecution ? [
+      `额外重复执行 ${card.repeatExecution.ran}/${card.repeatExecution.expected} 次，${card.repeatExecution.problems.length ? '证据不足' : '记录齐全'}。`, '',
+    ] : []),
+    ...(versions.length ? [
+      '### Desktop 安装验证版本', '',
+      ...versions.map(({ labels }) => `- ${labels.platform} · ${labels.version ?? '版本未知'}`),
+      ...(new Set(versions.map(item => item.labels.version)).size > 1 ? ['各系统安装的 canary 版本不同，请按平台核对结果。'] : []), '',
+    ] : []),
     ...(card.missingServices?.length ? [
       '### 常规单测的未注册依赖', '',
       '按消费者和依赖汇总各系统的日志行，保留原日志。可选依赖也会触发，次数不计为用例失败。', '',
-      '| 消费者 → 依赖 | 行数 |', '|---|---:|',
-      ...card.missingServices.map(([pair, count]) => `| ${pair} | ${count} |`), '',
+      '| 消费者 → 依赖 | 行数 | 涉及的测试文件 |', '|---|---:|---|',
+      ...card.missingServices.map(([pair, count, files = []]) => `| ${pair} | ${count} | ${files.join('、') || '未定位'} |`), '',
     ] : []),
     `前几晚：${card.nights.map(night => `${night.createdAt.slice(0, 10)} ${NIGHT_STATES[String(night.green)]}`).join('，')}`,
     '',

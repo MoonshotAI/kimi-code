@@ -1,6 +1,14 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  syntheticToolFailure,
+  type AgentToolPrepared,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
 import {
   buildDaemonFileUrl,
   isDaemonFileUrl,
@@ -11,12 +19,7 @@ import { attachmentFileSource, environmentFileSource, withAttachmentLocation, ty
 
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { acquireOrWhenReady, pinnedGeneration, withPinnedGenerationFs, type IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import {
-  ToolAccesses,
-  type AgentTool,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
 import { resolvePathAccessPath, type WorkspaceConfig } from '#/tool/path-access';
 import {
   MEDIA_SNIFF_BYTES,
@@ -115,7 +118,12 @@ function buildImageDecodeLimitError(finalBytes: number): string {
   );
 }
 
-export class ReadMediaFileTool implements AgentTool<ReadMediaFileInput> {
+export type ReadMediaFilePrepared = AgentToolPrepared & (
+  | { readonly mediaKind: 'attachment'; readonly source: FileReadSource }
+  | { readonly mediaKind: 'file'; readonly path: string; readonly expectedGeneration: string | undefined }
+);
+
+export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, ReadMediaFilePrepared> {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_MEDIA_FILE_TOOL_NAME;
   readonly description: string;
@@ -131,12 +139,29 @@ export class ReadMediaFileTool implements AgentTool<ReadMediaFileInput> {
     this.telemetry = telemetry;
   }
 
-  async resolveExecution(args: ReadMediaFileInput): Promise<ToolExecution> {
+  async prepare({ args }: ToolPrepareContext<ReadMediaFileInput>): Promise<ToolPreparation<ReadMediaFilePrepared>> {
     if (!args.path) {
-      return { isError: true, output: 'File path cannot be empty.' };
+      return syntheticToolFailure('File path cannot be empty.', {
+        approvalRule: this.name,
+        mediaKind: 'file',
+        path: '',
+        expectedGeneration: undefined,
+      });
     }
     if (isDaemonFileUrl(args.path)) {
-      return this.attachmentExecution(args);
+      const source = await attachmentFileSource(args.path, this.attachmentStore);
+      return {
+        type: 'execute',
+        prepared: {
+          accesses: ToolAccesses.readFile(source.localPath ?? args.path),
+          description: `Reading media: ${args.path}`,
+          display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
+          approvalRule: literalRulePattern(this.name, args.path),
+          matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
+          mediaKind: 'attachment',
+          source,
+        },
+      };
     }
     const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
     try {
@@ -155,44 +180,46 @@ export class ReadMediaFileTool implements AgentTool<ReadMediaFileInput> {
         operation: 'read',
       });
       return {
-        accesses: ToolAccesses.readFile(path),
-        description: `Reading media: ${args.path}`,
-        display: { kind: 'file_io', operation: 'read', path },
-        approvalRule: literalRulePattern(this.name, path),
-        matchesRule: (ruleArgs) =>
-          matchesPathRuleSubject(ruleArgs, path, {
-            cwd: this.workspace.workspaceDir,
-            pathClass: env.pathClass,
-            homeDir: env.homeDir,
-          }),
-        execute: ({ signal }) =>
-          withPinnedGenerationFs(this.environment, expectedGeneration, (fs) =>
-            readMediaFileContent(args, environmentFileSource(fs, path), this.attachmentStore, {
-              telemetry: this.telemetry,
-              signal,
+        type: 'execute',
+        prepared: {
+          accesses: ToolAccesses.readFile(path),
+          description: `Reading media: ${args.path}`,
+          display: { kind: 'file_io', operation: 'read', path },
+          approvalRule: literalRulePattern(this.name, path),
+          matchesRule: (ruleArgs) =>
+            matchesPathRuleSubject(ruleArgs, path, {
+              cwd: this.workspace.workspaceDir,
+              pathClass: env.pathClass,
+              homeDir: env.homeDir,
             }),
-          ),
+          mediaKind: 'file',
+          path,
+          expectedGeneration,
+        },
       };
     } finally {
       resolutionLease.dispose();
     }
   }
 
-  private async attachmentExecution(args: ReadMediaFileInput): Promise<ToolExecution> {
-    const source = await attachmentFileSource(args.path, this.attachmentStore);
-    return {
-      accesses: ToolAccesses.readFile(source.localPath ?? args.path),
-      description: `Reading media: ${args.path}`,
-      display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
-      approvalRule: literalRulePattern(this.name, args.path),
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
-      execute: async ({ signal }) => withAttachmentLocation(
-        await readMediaFileContent(args, source, this.attachmentStore, {
-          telemetry: this.telemetry,
-          signal,
-        }), source,
-      ),
-    };
+  async execute(
+    ctx: ToolExecuteContext<ReadMediaFileInput, AgentToolContext, AgentToolFields, ReadMediaFilePrepared>,
+  ): Promise<ToolReturn> {
+    const { args, prepared, signal } = ctx;
+    if (prepared.mediaKind === 'attachment') {
+      const result = await readMediaFileContent(ctx, args, prepared.source, this.attachmentStore, {
+        telemetry: this.telemetry,
+        signal,
+      });
+      return withAttachmentLocation(result, prepared.source);
+    }
+    const result = await withPinnedGenerationFs(this.environment, prepared.expectedGeneration, (fs) =>
+      readMediaFileContent(ctx, args, environmentFileSource(fs, prepared.path), this.attachmentStore, {
+        telemetry: this.telemetry,
+        signal,
+      }),
+    );
+    return 'isError' in result ? failedToolReturn(result.output) : result;
   }
 }
 
@@ -202,13 +229,14 @@ export interface ReadMediaFileContentOptions {
 }
 
 export async function readMediaFileContent(
+  ctx: { set(fields: Partial<AgentToolResultFields>): void },
   args: ReadMediaFileInput,
   source: FileReadSource,
   attachmentStore: ISessionMediaStore,
   options: ReadMediaFileContentOptions,
-): Promise<ExecutableToolResult> {
+): Promise<ToolReturn> {
   if (!args.path) {
-    return { isError: true, output: 'File path cannot be empty.' };
+    return failedToolReturn('File path cannot be empty.');
   }
   const { telemetry, signal } = options;
 
@@ -219,38 +247,28 @@ export async function readMediaFileContent(
     const fileType = detectFileType(safePath, header, 'media');
 
     if (fileType.kind === 'text') {
-      return {
-        isError: true,
-        output: `"${args.path}" is a text file. Use Read to read text files.`,
-      };
+      return failedToolReturn(`"${args.path}" is a text file. Use Read to read text files.`);
     }
     if (fileType.kind === 'unknown') {
-      return {
-        isError: true,
-        output:
-          `"${args.path}" is not a supported image or video file. ` +
+      return failedToolReturn(
+        `"${args.path}" is not a supported image or video file. ` +
           'Use Read for text files, or Bash or an MCP tool for other binary formats.',
-      };
+      );
     }
 
     const stat = await source.stat();
     if (stat.size === 0) {
-      return { isError: true, output: `"${args.path}" is empty.` };
+      return failedToolReturn(`"${args.path}" is empty.`);
     }
     if (stat.size > MAX_MEDIA_BYTES) {
-      return {
-        isError: true,
-        output:
-          `"${args.path}" is ${String(stat.size)} bytes, which exceeds the ` +
+      return failedToolReturn(
+        `"${args.path}" is ${String(stat.size)} bytes, which exceeds the ` +
           `maximum ${String(MAX_MEDIA_MEGABYTES)}MB for media files.`,
-      };
+      );
     }
 
     if (fileType.kind === 'video' && (args.region !== undefined || args.full_resolution === true)) {
-      return {
-        isError: true,
-        output: 'region and full_resolution apply only to image files.',
-      };
+      return failedToolReturn('region and full_resolution apply only to image files.');
     }
 
     if (
@@ -258,10 +276,7 @@ export async function readMediaFileContent(
       stat.size > MAX_IMAGE_DECODE_BYTES &&
       (args.region !== undefined || args.full_resolution === true)
     ) {
-      return {
-        isError: true,
-        output: buildImageDecodeLimitError(stat.size),
-      };
+      return failedToolReturn(buildImageDecodeLimitError(stat.size));
     }
 
     const data = Buffer.from(await source.readBytes());
@@ -278,7 +293,7 @@ export async function readMediaFileContent(
           telemetrySource: 'read_media',
         });
         if (!outcome.ok) {
-          return { isError: true, output: `Cannot read region from "${args.path}": ${outcome.error}` };
+          return failedToolReturn(`Cannot read region from "${args.path}": ${outcome.error}`);
         }
         mediaBytes = outcome.data;
         mediaMimeType = outcome.mimeType;
@@ -331,12 +346,12 @@ export async function readMediaFileContent(
     ];
 
     signal?.throwIfAborted();
-    return { output, note, isError: false };
+    ctx.set({ note, isError: false });
+    return { content: output };
   } catch (error) {
     if (signal?.aborted) throw error;
-    return {
-      isError: true,
-      output: `Failed to read ${args.path}: ${error instanceof Error ? error.message : String(error)}`,
-    };
+    return failedToolReturn(
+      `Failed to read ${args.path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }

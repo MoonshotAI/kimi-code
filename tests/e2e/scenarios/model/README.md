@@ -11,6 +11,7 @@
 | `edited-provider-keeps-then-replaces-its-key` | 在设置里只改服务商显示名，原密钥仍能对话。再替换密钥并重开，模型收到新密钥和之前的对话 | 扩展 #5981 的新增与删除场景，补 06 | 只在有编辑表单的 Desktop、Web 上运行。核对三次请求的模型和认证头，使用测试密钥。 |
 | `custom-headers-follow-the-selected-provider` | 修改配置并重启，切换服务商后两轮对话都带上该服务商的自定义请求头，切回后不再携带 | 扩展 #5981 的服务商请求验证，补 G21 | 契约见[配置文件](../../../../docs/zh/configuration/config-files.md)。两个服务商共用一个测试地址，用实际请求的模型和请求头区分。 |
 | `custom-provider-answers-until-deleted` | 在设置里加一个 OpenAI 兼容的服务商并选它的模型后，请求发到这个服务商、带用户填的密钥、不带设备 ID 和主机名这类身份头；重启后服务商、密钥和选中的模型都还在；删掉服务商后发消息，先要求选模型、什么也不发，选回默认模型后这条消息发给默认模型 | #5981，迁自旧 Desktop `settings-providers` | 契约：请求里的模型和 `Authorization`、不带身份头、删掉后不发请求。现状：只在 Desktop 和 Web 上有填表添加服务商的入口，选模型对话框的取消会把文字放回输入框。造景：服务商和模型的名字、密钥、上下文大小（要远大于 5 万：引擎给输出预留 5 万 token，太小的模型第二轮就会自动压缩） |
+| `editor-resume-keeps-the-configured-subagent-model` | ACP 编辑器接回会话后再派一个子任务，仍使用配置的子模型和思考强度，主会话模型不变 | 延伸 #3192 和 #3903 的子模型配置 | 契约。ACP 走 session/resume，不依赖设置面板。配置段的高强度应覆盖模型默认的低强度，结果交回主会话 |
 | `subagents-use-the-model-picked-for-them` | 用户在设置里把子 agent 的模型换成第二个模型后，主 agent 起的子 agent 的请求发给第二个模型，主 agent 的请求还用原来的模型；重启后再起子 agent，还是第二个模型 | #6091 | 契约：子 agent 请求里的模型名、主 agent 不受影响、重启后选择还在。现状：TUI 用 `/secondary-model`，Desktop 和 Web 在设置的 `Agent & Sessions` 页，选完模型还要选思考强度才提交。ACP 排除：编辑器只能选会话本身的模型。造景：第二个模型的名字和显示名、子 agent 的提示和回复 |
 | `switched-model-and-thinking-reach-the-request` | 切到第二个模型、把思考强度设为 low 后，下一次请求的模型名和 `thinking` 字段跟着变；切换前的请求是关闭思考 | #5623，迁自旧 Desktop journey | 契约：请求里的模型名和思考设置。造景：第二个模型的名字、窗口大小、支持的强度列表 |
 

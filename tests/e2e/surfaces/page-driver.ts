@@ -11,6 +11,7 @@ import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 const TRUST_DIALOG = 'Trust this project';
 
 const OFFLINE_RULES = 'MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
+export const SERVER_TOKEN_DIALOG = 'Server token required';
 export const OFFLINE_NAMES = `--host-resolver-rules=${OFFLINE_RULES}`;
 export const LAN_HOSTNAME = 'kimi-host.test';
 export const OFFLINE_NAMES_WITH_LAN_HOST = [`--host-resolver-rules=MAP ${LAN_HOSTNAME} 127.0.0.1, ${OFFLINE_RULES}`, '--proxy-server=direct://'];
@@ -130,6 +131,26 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void> {
     return this.window().rateReply(reply, rating, feedback);
+  }
+
+  quoteReply(word: string, text: string): Promise<void> {
+    return this.window().quoteReply(word, text);
+  }
+
+  cancelBusySend(): Promise<void> {
+    return this.window().cancelBusySend();
+  }
+
+  editPastedText(original: string, edited: string, preview: string): Promise<void> {
+    return this.window().editPastedText(original, edited, preview);
+  }
+
+  pasteSessionLink(title: string, text: string): Promise<void> {
+    return this.window().pasteSessionLink(title, text);
+  }
+
+  followSessionLink(title: string): Promise<void> {
+    return this.window().followSessionLink(title);
   }
 
   send(text: string): Promise<void> {
@@ -352,6 +373,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectSessions(titles);
   }
 
+  expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void> {
+    return this.window().expectSessionTarget(reply, sessionId, replyId);
+  }
+
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {
     return this.window().expectSessionBadge(title, badge);
   }
@@ -488,6 +513,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().idle();
   }
 
+  abstract stopServer(): Promise<void>;
+  abstract startServer(): Promise<void>;
+  abstract sendWithoutServer(text: string): Promise<void>;
+
   protected sendUnanswered(text: string): Promise<void> {
     return this.window().sendWithoutServer(text);
   }
@@ -512,6 +541,26 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected switchBrowserControl(enabled: boolean): Promise<void> {
     return this.window().setBrowserControl(enabled);
+  }
+
+  protected async enterServerToken(page: Page, token: string, corrected: boolean): Promise<void> {
+    const dialog = page.getByRole('dialog', { name: SERVER_TOKEN_DIALOG });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    if (corrected) {
+      await dialog.getByPlaceholder('Token').fill('incorrect-token');
+      await Promise.all([
+        page.waitForEvent('domcontentloaded', { timeout: TIMEOUTS.server }),
+        dialog.getByRole('button', { name: 'Connect' }).click(),
+      ]);
+      await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    }
+    await dialog.getByPlaceholder('Token').fill(token);
+    await dialog.getByRole('button', { name: 'Connect' }).click();
+    try {
+      await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+    } catch (error) {
+      throw new Error(`The window still asks for the server token after the user typed the token kimi web printed and pressed Connect.\n${await this.window().describe()}`, { cause: error });
+    }
   }
 
   protected async skipWelcome(page: Page): Promise<void> {

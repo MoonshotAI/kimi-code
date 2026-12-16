@@ -113,6 +113,7 @@ import {
     AgentTaskHistoryService,
     AgentTaskOutputService,
     AgentTaskRequestService,
+    AgentToolResultPipelineService,
     AgentUserToolService,
     BlobStoreService,
     bootstrapSeed,
@@ -132,6 +133,7 @@ import {
     IAgentTaskService,
     IAgentToolActivationService,
     IAgentToolRegistryService,
+    IAgentToolResultPipelineService,
     IAgentUserToolService,
     IAppendLogStore,
     IAppStateService,
@@ -194,11 +196,13 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
 import type { StateKey } from '#/state/state';
 import type {
-    ExecutableTool,
-    ExecutableToolResult,
+    AnyNativeExecutableTool,
     ToolInfo,
-    ExecutableToolOutput as ToolOutput,
 } from '#/tool/toolContract';
+import type {
+    AgentToolResultData,
+    ToolOutputContent as ToolOutput,
+} from '#/agent/toolExecutor/toolResult';
 import { sliceMainRecordsForFork, type PendingMainWork } from '#/wire/forkTurnSlice';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import { flattenChain } from '#/wire/tree/fork';
@@ -424,7 +428,7 @@ interface AgentRpcPassthroughAPI {
 
 type PromiseAgentAPI = PromisifyMethods<AgentRpcPassthroughAPI>;
 
-type TestToolResult = ExecutableToolResult & {
+type TestToolResult = AgentToolResultData & {
   readonly content?: unknown;
 };
 
@@ -1180,7 +1184,7 @@ export class AgentTestContext {
   private runtimeStarted = false;
   private readonly requestLog: SentRequestLog;
   private readonly forkStarts: number[] = [];
-  private readonly testTools = new Map<string, { readonly tool: ExecutableTool; readonly options?: ToolRegistrationOptions }>();
+  private readonly testTools = new Map<string, { readonly tool: AnyNativeExecutableTool; readonly options?: ToolRegistrationOptions }>();
   private testToolRegistry: IAgentToolRegistryService | undefined;
   private resumeCheckSkipReason: string | undefined;
   private expectedResumeBreak: string | undefined;
@@ -1328,6 +1332,7 @@ export class AgentTestContext {
       );
 
     const bootstrap = this.root.accessor.get(IBootstrapService);
+    const root = this.root;
     const workspaceId = 'test-workspace';
     const agentTelemetry = this.root.accessor
       .get(ITelemetryService)
@@ -1354,7 +1359,9 @@ export class AgentTestContext {
             reg.defineInstance(ISessionNotify, {
               _serviceBrand: undefined,
               ready: Promise.resolve(),
-              enabled: notifyUserAvailable(this.root.accessor.get(IFlagService), bootstrap),
+              get enabled() {
+                return notifyUserAvailable(root.accessor.get(IFlagService), bootstrap);
+              },
             });
             reg.defineInstance(ISessionSkillCatalogData, {
               _serviceBrand: undefined,
@@ -1489,6 +1496,10 @@ export class AgentTestContext {
               new SyncDescriptor(AgentExternalHooksService),
             );
             reg.defineDescriptor(
+              IAgentToolResultPipelineService,
+              new SyncDescriptor(AgentToolResultPipelineService),
+            );
+            reg.defineDescriptor(
               IAgentFullCompactionService,
               new SyncDescriptor(AgentFullCompactionService),
             );
@@ -1619,7 +1630,7 @@ export class AgentTestContext {
     return new Proxy(registry, {
       get: (target, property) => {
         if (property === 'register') {
-          return (tool: ExecutableTool, options?: ToolRegistrationOptions) => {
+          return (tool: AnyNativeExecutableTool, options?: ToolRegistrationOptions) => {
             const registration = target.register(tool, options);
             this.testTools.set(tool.name, { tool, options });
             return registration;
@@ -1829,7 +1840,7 @@ export class AgentTestContext {
       }
       case 'user_tool': {
         const payload = interaction.payload as UserToolInteractionPayload;
-        const response = this.createRpcPromise<ExecutableToolResult>();
+        const response = this.createRpcPromise<AgentToolResultData>();
         void response.then(
           (result) => {
             interactions.respond(interaction.id, result);
@@ -1863,6 +1874,7 @@ export class AgentTestContext {
     void this.get(IAgentToolActivationService).activate();
     this.get(IAgentToolDedupeService);
     this.get(IAgentExternalHooksService);
+    this.get(IAgentToolResultPipelineService);
     const tasks = this.get(IAgentTaskService);
     const permission = this.get(IAgentPermissionGate);
     const swarm = this.get(IAgentSwarmService);

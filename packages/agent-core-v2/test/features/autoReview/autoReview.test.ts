@@ -11,7 +11,7 @@ import { PermissionRecordApprovalResult } from '#/agent/permissionRules/permissi
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import { BashParserService } from '#/app/bashParser/bashParserService';
 import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { LifecycleScope } from '#/app/scopes';
@@ -77,16 +77,16 @@ const messageText = (messages: readonly Message[]): string =>
 
 function reviewContext(
   args: Record<string, unknown> = { command: 'echo hi' },
-  overrides: Partial<ResolvedToolExecutionHookContext> = {},
-): ResolvedToolExecutionHookContext {
+  overrides: Partial<PermissionPolicyContext> = {},
+): PermissionPolicyContext {
   const toolCall = toolCallFor('call_review', 'Bash', args);
   return {
+    origin: 'loop',
     turnId: 0,
     signal,
     toolCall,
-    toolCalls: [toolCall],
     args,
-    execution: { description: 'Approve Bash', approvalRule: 'Bash', execute: async () => ({ output: '' }) },
+    execution: { description: 'Approve Bash', approvalRule: 'Bash' },
     ...overrides,
   };
 }

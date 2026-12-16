@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -54,11 +54,13 @@ import { expect, test as base, type TestInfo } from '@playwright/test';
 import { startAcp } from '../surfaces/acp';
 import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf, userBinOf } from '../surfaces/environment';
+import { hostedClipboard } from '../surfaces/clipboard';
 import { startTui } from '../surfaces/tui';
-import { startWeb } from '../surfaces/web';
+import { startWeb, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
+import { checkPastedImage } from './pasted-image';
 import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
@@ -106,6 +108,9 @@ import {
   type Verb,
 } from './verbs';
 
+export { referencedSession } from './session-reference';
+export { feedbackArchive } from './feedback-archive';
+export { occupyImportedSession } from './imported-session';
 export { expect };
 export type { SecondTerminal };
 
@@ -145,6 +150,7 @@ export interface ScenarioGit {
 
 export interface ScenarioOptions {
   readonly browserSite?: true;
+  readonly ripgrep?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
@@ -162,6 +168,9 @@ export interface ScenarioOptions {
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
+  readonly clipboard?: true;
+  readonly windowsConsole?: true;
+  readonly windowsClipboard?: string;
   readonly serverToken?: NonNullable<SurfaceLaunch['serverToken']>;
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
@@ -260,7 +269,7 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'followSessionLink', 'fork']);
 
 const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
   trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
@@ -284,7 +293,7 @@ function stepOptions(params: Readonly<Record<string, unknown>>, location: Source
   return location === undefined ? { params } : { params, location };
 }
 
-type OtherClient = { readonly kind: 'tab'; readonly driver: SecondClientDriver } | { readonly kind: 'terminal'; readonly driver: SurfaceDriver<'tui'>; readonly conversation: Conversation };
+type OtherClient = { readonly kind: 'tab'; readonly driver: SecondClientDriver } | { readonly kind: 'terminal'; readonly driver: SurfaceDriver<'tui'>; conversation: Conversation };
 
 const OTHER_CLIENTS = {
   tab: { prefix: SECOND_CLIENT_PREFIX, action: 'secondClient', name: '另一个标签页', attachment: 'second-tab' },
@@ -344,7 +353,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'sendWhileInUse' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
+function promptCheck(verb: 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -553,8 +562,25 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     }
     if (feedback.text !== undefined) promptCheck('rateReply')(feedback.text);
   },
+  editPastedText: (original, edited, preview) => {
+    promptCheck('send')(original);
+    promptCheck('send')(edited);
+    promptCheck('send')(preview);
+    if (!edited.startsWith(preview)) throw new Error('editPastedText() expects a preview from the beginning of the saved text.');
+  },
+  pasteSessionLink: (title, text) => {
+    promptCheck('openSession')(title);
+    promptCheck('send')(text);
+  },
+  followSessionLink: promptCheck('openSession'),
+  quoteReply: (word, text) => {
+    promptCheck('send')(word);
+    promptCheck('send')(text);
+  },
   send: promptCheck('send'),
+  importCliSession: promptCheck('importCliSession'),
   sendWhileInUse: (text) => promptCheck('sendWhileInUse')(text),
+  pasteWindowsImage: promptCheck('pasteImage'),
   pasteImage: assertPastedImage,
   mention: (path, text) => {
     workspaceFileCheck('mention')(path);
@@ -696,14 +722,17 @@ class ScenarioSession {
   private kept: readonly RecordingStart[] = [];
   private readonly performed = new Set<Verb>();
   private readonly rebuilds: Rebuild[] = [];
+  private readonly pastedImages: { source: Uint8Array; index: number }[] = [];
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
   private sessionLoadLagMs: number | undefined;
   private serverToken: SurfaceLaunch['serverToken'];
+  private externalServer: DesktopServer | undefined;
   private withoutProject: true | undefined;
   private serverFolderTaken: true | undefined;
   private configuredModel: string | undefined;
+  private readonly configEdits = new Set<string>();
   private exceptPlatforms: readonly string[] = [];
   private options: ScenarioOptions = {};
   private readonly stepRequests: StepRequests[] = [];
@@ -737,6 +766,12 @@ class ScenarioSession {
       seedFiles(home.home, options.homeFiles ?? {}),
       seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
+    if (options.ripgrep) {
+      const { rgPath } = await import('@vscode/ripgrep');
+      const bin = userBinOf(home);
+      await mkdir(bin, { recursive: true });
+      await copyFile(rgPath, join(bin, basename(rgPath)));
+    }
     const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
@@ -774,6 +809,8 @@ class ScenarioSession {
           home,
           model,
           workspaceTrust: this.workspaceTrust,
+          ...(options.windowsConsole ? { windowsConsole: true as const } : {}),
+          ...(options.windowsClipboard ? { windowsClipboard: workspaceKey(options.windowsClipboard) } : {}),
           ...(options.args === undefined ? {} : { args: options.args }),
           ...(options.kimiCliSession === undefined ? {} : { kimiCliMigration: 'with-sessions' }),
           ...this.launchOptions(),
@@ -823,7 +860,9 @@ class ScenarioSession {
         base.step(
           CONFIG_TITLE,
           async () => {
+            const before = config;
             config = edit(config);
+            for (const section of changedConfigSections(before, config)) this.configEdits.add(section);
             this.configuredModel = configuredModelOf(config);
             await writeKimiConfig(home.dataDir, config, options.configFile);
           },
@@ -963,6 +1002,7 @@ class ScenarioSession {
     const { home, model } = this;
     if (home === undefined) return;
     let clean = false;
+    let externalFailure: Error | undefined;
     try {
       const passed = testInfo.status === testInfo.expectedStatus;
       if (!passed) {
@@ -998,6 +1038,13 @@ class ScenarioSession {
         }
         await this.attachRecordings(testInfo, clean);
       } finally {
+        try {
+          await this.externalServer?.close();
+        } catch (error) {
+          if (clean) externalFailure = error instanceof Error ? error : new Error(String(error));
+          clean = false;
+          this.diagnostics.error(error);
+        }
         await this.attachRecordData(testInfo);
       }
       if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
@@ -1009,6 +1056,7 @@ class ScenarioSession {
       if (clean) await home.remove();
       else testInfo.annotations.push({ type: 'test home', description: home.root });
     }
+    if (externalFailure) throw externalFailure;
   }
 
   private userActions(): Actions {
@@ -1094,14 +1142,31 @@ class ScenarioSession {
     if (target === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     const method: unknown = Reflect.get(target, verb);
     if (typeof method !== 'function') throw new Error(`The ${client?.kind === 'terminal' ? 'tui' : this.surface} driver does not implement ${verb}().`);
+    const copied = verb === 'pasteImage' ? String(args[0]) : verb === 'pasteWindowsImage' ? this.options.windowsClipboard : undefined;
+    const png = copied && /\.png$/i.test(copied) && this.home ? join(this.home.workspace, workspaceKey(copied)) : undefined;
+    const image = png && existsSync(png) && this.model ? { source: await readFile(png), index: this.model.requests('main').length } : undefined;
     await Reflect.apply(method, target, args);
+    if (image) this.pastedImages.push(image);
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
     if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
       conversation.title ??= prompt;
       conversation.lastPrompt = prompt;
     }
-    if (client?.kind === 'terminal') return;
+    if (client?.kind === 'terminal') {
+      if (verb === 'newSession') {
+        client.conversation = {};
+        this.conversations.push(client.conversation);
+      }
+      if (verb === 'openSession') {
+        const title = String(args[0]);
+        client.conversation = this.conversations.find(item => item.title === title) ?? { title };
+      }
+      return;
+    }
+    if (verb === 'editPastedText') this.conversation.lastPrompt = String(args[2]);
+    if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
+    if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
     if (verb === 'newSession' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
@@ -1114,14 +1179,26 @@ class ScenarioSession {
       this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }
-    if (verb === 'openSession' || verb === 'searchSession') {
-      const title = String(args[verb === 'openSession' ? 0 : 1]);
+    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'followSessionLink' || verb === 'searchSession') {
+      const title = String(args[verb === 'searchSession' ? 1 : 0]);
       this.conversation = this.conversations.find((conversation) => conversation.title === title) ?? { title };
     }
   }
 
   private async launch(launch: SurfaceLaunch): Promise<SurfaceDriver<Surface>> {
     try {
+      if (this.surface === 'desktop' && launch.serverToken) {
+        if (!this.externalServer) {
+          const web = await startWeb({ home: launch.home, model: launch.model, workspaceTrust: undefined }, this.diagnostics, true);
+          try {
+            this.externalServer = await web.forDesktop(launch.serverToken === 'corrected');
+          } catch (error) {
+            await web.kill();
+            throw error;
+          }
+        }
+        return await startDesktop(launch, this.externalServer);
+      }
       return await startSurface(this.surface, launch, this.diagnostics);
     } catch (error) {
       this.diagnostics.error(error);
@@ -1425,6 +1502,9 @@ class ScenarioSession {
         kimiAccount: options.kimiAccount ?? null,
         workspaceTrust: options.workspaceTrust ?? null,
         args: options.args ?? null,
+        kimiCliSession: options.kimiCliSession === undefined ? null : true,
+        serverToken: options.serverToken ?? null,
+        configEdits: [...this.configEdits],
       },
       disk,
       closing: this.closing,
@@ -1464,6 +1544,13 @@ class ScenarioSession {
         `The product sent main requests under ${keys.length} prompt cache keys (${keys.map((key) => JSON.stringify(key ?? null)).join(', ')}), but the scenario used ${this.conversations.length} session(s). ` +
           'A provider reuses a cached prefix only under the same key, so every request of a session must keep its key, also after a restart.',
       );
+    }
+    for (const { source, index } of this.pastedImages) {
+      try {
+        await checkPastedImage(source, model.requests('main')[index]?.view.messages, model);
+      } catch (error) {
+        problems.push(`Pasted image at main request ${index}: ${problemOf(error)}`);
+      }
     }
     problems.push(...this.rebuildProblems(model));
     const changes = directoryChanges(this.expectedWorkspace(baseline), await this.workTreeSnapshot(home.workspace));
@@ -1621,8 +1708,8 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
       throw new Error(`Scenario "${title}" passes ${owned.join(', ')}: the driver starts the product interactively and reopens it with --continue, so it owns these arguments.`);
     }
   }
-  if (options.serverToken !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web')) {
-    throw new Error(`Scenario "${title}" makes the user type the server token, which only the Web UI asks for when its address has none; limit the scenario to Web.`);
+  if (options.serverToken !== undefined && (!options.onlyOn?.length || options.onlyOn.some(surface => surface !== 'web' && surface !== 'desktop'))) {
+    throw new Error(`Scenario "${title}" makes the user type the server token, which requires Web or Desktop connected to an external server.`);
   }
   if (options.withoutProject !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web')) {
     throw new Error(`Scenario "${title}" starts without a project, which only the Web UI lets the user create from the page; Desktop creates one through the native folder picker. Limit the scenario to Web.`);
@@ -1686,6 +1773,7 @@ function notApplicableReason(options: ScenarioOptions, surface: Surface): string
 }
 
 function platformExclusion(options: ScenarioOptions): string | undefined {
+  if ((options.clipboard || (options.windowsClipboard && process.platform === 'win32')) && !hostedClipboard()) return 'Clipboard tests run only on disposable GitHub-hosted runners.';
   const reasons: Readonly<Partial<Record<string, string>>> = options.exceptPlatforms ?? {};
   return reasons[process.platform];
 }
@@ -1707,7 +1795,7 @@ function definedAt(): { type: string; description: string }[] {
   return [{ type: DEFINED_AT, description: `${path.slice(path.lastIndexOf('/tests/e2e/') + '/tests/e2e/'.length)}:${location.line}` }];
 }
 
-function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy, kind: CaseKind): void {
+function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy, kind: CaseKind, selfTestVerb?: Verb): void {
   assertScenarioOptions(title, options);
   test(title, { annotation: [...definedAt(), ...exclusions(options)] }, async ({ surface, variant, session }, testInfo) => {
     const reason = surface === undefined ? undefined : notApplicableReason(options, surface);
@@ -1716,7 +1804,8 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     testInfo.skip(platformReason !== undefined, `not applicable on ${process.platform}: ${String(platformReason)}`);
     const variantReason = variant === undefined ? undefined : options.exceptVariants?.[variant];
     testInfo.skip(variantReason !== undefined, `not applicable on ${String(variant)}: ${String(variantReason)}`);
-    const context = await session.start(options, frames, kind, testInfo);
+    const needsExternalServer = surface === 'desktop' && (selfTestVerb === 'stopServer' || selfTestVerb === 'startServer' || selfTestVerb === 'sendWithoutServer');
+    const context = await session.start(needsExternalServer ? { ...options, serverToken: 'typed' } : options, frames, kind, testInfo);
     if (options.browserSite === true) {
       await checkBrowserToolResults(context.model, testInfo.timeout, () => body(context));
     } else {
@@ -1763,7 +1852,7 @@ export function selfTest<V extends Verb>(verb: V, suite: SelfTestSuite<SurfacesO
     if (uncovered.length > 0) {
       throw new Error(`The ${verb} self-test has no ${kind} case on: ${uncovered.join(', ')}. Every user action needs both kinds on every surface where it exists.`);
     }
-    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure', 'self-test');
+    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure', 'self-test', verb);
   }
 }
 
@@ -1782,6 +1871,15 @@ export function selfTestCoverage(): void {
 
 function configuredModelOf(config: KimiConfig): string | undefined {
   return config.defaultModel === undefined ? undefined : config.models?.[config.defaultModel]?.model;
+}
+
+function changedConfigSections(before: KimiConfig, after: KimiConfig): string[] {
+  const changed = (left: object, right: object): string[] => {
+    const was = new Map(Object.entries(left));
+    const is = new Map(Object.entries(right));
+    return [...new Set([...was.keys(), ...is.keys()])].filter((key) => JSON.stringify(was.get(key)) !== JSON.stringify(is.get(key)));
+  };
+  return [...changed(before, after).filter((key) => key !== 'extra' && key !== 'raw'), ...changed(before.extra ?? {}, after.extra ?? {})];
 }
 
 async function installReleasedSession(home: TestHome, version: true | string): Promise<ReleasedSession> {

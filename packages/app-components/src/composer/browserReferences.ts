@@ -43,6 +43,16 @@ export function browserReferenceAnchor(element?: HTMLElement): BrowserCaptureRec
   return rect === undefined ? undefined : { x: Math.max(0, rect.x), y: Math.max(0, rect.y), width: rect.width, height: rect.height };
 }
 
+export function browserMentionReference(captureId: string, references: readonly BrowserReference[], id: string): BrowserReference {
+  const latest = references.findLast((entry) => entry.captureId === captureId);
+  return {
+    id,
+    captureId,
+    ...(latest?.comment === undefined ? {} : { comment: latest.comment }),
+    ...(latest?.includeScreenshot === undefined ? {} : { includeScreenshot: latest.includeScreenshot }),
+  };
+}
+
 export function restoreBrowserCaptureBookmark(editor: ComposerEditorApi, bookmark: string, signal: AbortSignal): boolean {
   if (signal.aborted || !editor.dom.isConnected) return false;
   if (!editor.restoreSelectionBookmark(bookmark)) {
