@@ -71,6 +71,17 @@ describe('Windows clipboard bitmaps', () => {
     expect(clipboard.getImageBinary).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    [0, 0], [2, 160], [10, 150], [26, 2], [28, 24], [46, 1], [66, 0x00ff0000],
+  ])('does not repair a bitmap with a different header field at %i', async (offset, value) => {
+    const bmp = dibV5(true);
+    if (offset === 26 || offset === 28) bmp.writeUInt16LE(value, offset);
+    else bmp.writeUInt32LE(value, offset);
+    const clipboard = fixture(bmp);
+    await readClipboardMedia({ platform: 'win32', clipboard });
+    expect(clipboard.getImageBinary).toHaveBeenCalledOnce();
+  });
+
   it('does not discard actual red, green and blue pixels in an ordinary bitmap', async () => {
     const bmp = dibV5(false);
     bmp.copy(bmp, 138, 54, 66);

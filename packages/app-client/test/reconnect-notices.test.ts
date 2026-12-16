@@ -45,3 +45,19 @@ it('keeps a single visible warning per connection error away from the composer d
   store.dismissWsError();
   expect(store.warnings).toEqual([{ title: 'Cannot connect', severity: 'error', message: 'The send failed.', position: 'bottom-right' }]);
 });
+
+it('does not suppress a connection error because a different notice has the same message', () => {
+  setKimiClientDeps({ t: key => key });
+  const store = warningsStore();
+  const message = 'WebSocket error';
+  store.pushWarning({ severity: 'info', title: 'warnings.wsTitle', message });
+  store.pushWarning({ severity: 'error', title: 'Other operation', message });
+  store.pushWsError(message);
+  expect(store.warnings).toHaveLength(3);
+  expect(store.warnings[2]).toMatchObject({
+    title: 'warnings.wsTitle', severity: 'error', message,
+    details: [{ label: 'warnings.details.message', value: message }],
+  });
+  store.pushWsError('');
+  expect(store.warnings[3]?.details).toEqual([]);
+});

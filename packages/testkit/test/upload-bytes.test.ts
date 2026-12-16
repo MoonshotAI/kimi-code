@@ -27,3 +27,26 @@ it('reads binary file bodies by upload ID even when the names, lengths and UTF-8
     await model.close();
   }
 });
+
+it('reads only the file field and refuses ambiguous or missing files', async () => {
+  const model = createFakeModel();
+  try {
+    for (const count of [1, 2, 0]) {
+      const form = new FormData();
+      form.set('purpose', 'assistants');
+      form.set('preview', new File(['preview'], 'same.bin'));
+      for (let i = 0; i < count; i++) form.append('file', new File(['chosen'], 'same.bin'));
+      const response = await model.fetch('http://testkit.invalid/v1/files', {
+        method: 'POST', headers: { authorization: 'Bearer sk-test' }, body: form,
+      });
+      expect(response.status).toBe(200);
+    }
+    const [chosen, duplicate, missing] = model.uploads();
+    expect(await chosen!.fileBytes()).toEqual(new TextEncoder().encode('chosen'));
+    await expect(duplicate!.fileBytes()).rejects.toThrow('exactly one file');
+    await expect(missing!.fileBytes()).rejects.toThrow('exactly one file');
+    model.verify();
+  } finally {
+    await model.close();
+  }
+});
