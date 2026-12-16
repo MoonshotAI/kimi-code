@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { buildWholeFileDiffLines, type ChatTurn } from '@moonshot-ai/app-core/client';
+import { buildWholeFileDiffLines, type ChatTurn, type QueuedPromptView } from '@moonshot-ai/app-core/client';
+import { draftStorageKey } from '@moonshot-ai/app-core/lib';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
@@ -75,7 +77,15 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
       });
     },
   },
-  ChatPane: { render: () => h('div', { class: 'chat' }) },
+  ChatPane: {
+    props: ['queued'],
+    emits: ['editQueued'],
+    setup(props: { queued?: QueuedPromptView[] }, { emit }: { emit: (event: 'editQueued', id: string) => void }) {
+      return () => h('div', { class: 'chat' }, props.queued?.map(item =>
+        h('button', { onClick: () => emit('editQueued', item.id) }, item.text),
+      ));
+    },
+  },
   Composer: { render: () => null },
   ConversationToc: { render: () => null },
   KimiMascotPeek: { render: () => null },
@@ -274,7 +284,11 @@ afterEach(() => {
   setViewportWidth(1024);
 });
 
-function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: number, path: string, phase: 'start' | 'end', sessionId?: string) => Promise<{ version: number; content: string }> }) {
+function mountShell(options: {
+  withPanelTabs?: boolean;
+  queued?: QueuedPromptView[];
+  fetchContent?: (turnId: number, path: string, phase: 'start' | 'end', sessionId?: string) => Promise<{ version: number; content: string }>;
+}) {
   host = document.createElement('div');
   document.body.append(host);
   let panel!: ReturnType<typeof usePanelTabs>;
@@ -299,6 +313,7 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
       return () => h('div', { class: 'harness', onTransitionend: motion.onTransitionEnd }, [
         h(ConversationPane, {
           sessionId: activeSessionId.value ?? undefined,
+          queued: options.queued,
           supportsReplyFeedback: false,
           status: client.status.value as never,
           rightPanelOpen: panel.panelVisible.value,
@@ -335,6 +350,32 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
 }
 
 describe('session switch panel transitions', () => {
+  it.each([true, false])('restores a queued edit only to its original session after switching (withdrawn: %s)', async (withdrawn) => {
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    const withdrawal = deferred<boolean>();
+    client.unqueue.mockReturnValueOnce(withdrawal.promise);
+    const { host } = mountShell({
+      queued: [
+        { id: 'first', text: 'first prompt', attachmentCount: 0 },
+        { id: 'second', text: 'expanded prompt', editText: 'original draft', attachmentCount: 0 },
+      ],
+    });
+    const edit = [...host.querySelectorAll<HTMLButtonElement>('.chat button')]
+      .find(button => button.textContent === 'expanded prompt');
+    if (!edit) throw new Error('Missing queued prompt');
+    edit.click();
+    expect(client.unqueue).toHaveBeenCalledExactlyOnceWith('second');
+    activeSessionId.value = 'session-b';
+    await nextTick();
+    expect(localStorage.getItem(draftStorageKey('session-a'))).toBeNull();
+
+    withdrawal.resolve(withdrawn);
+    await withdrawal.promise;
+    await nextTick();
+    expect(localStorage.getItem(draftStorageKey('session-a'))).toBe(withdrawn ? 'original draft' : null);
+    expect(localStorage.getItem(draftStorageKey('session-b'))).toBeNull();
+  });
+
   it('snaps session info across session switches and slides it with same-session panel toggles', async () => {
     const { panel, host } = mountShell({});
     panel.openFilesPanel();

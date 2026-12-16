@@ -469,6 +469,51 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(h.warningsStore().warnings).toContainEqual(told));
   });
 
+  it('moves and withdraws the selected local prompt even when another prompt has the same text', async () => {
+    const { client, submitPrompt } = await boot();
+    const abort = vi.fn(async () => ({ aborted: true }));
+    const move = vi.fn(async () => {});
+    clientApiMock['abortQueuedPrompt'] = abort;
+    clientApiMock['moveQueuedPrompt'] = move;
+
+    client.enqueue(client.createPromptEnvelope({ text: 'repeat' }), 'first draft');
+    client.enqueue(client.createPromptEnvelope({ text: 'middle' }), 'middle draft');
+    client.enqueue(client.createPromptEnvelope({ text: 'repeat' }), 'last draft');
+    const queue = () => client.queued.value.map(({ id, text, editText }) => ({ id, text, editText }));
+    const initial = queue();
+    expect(initial).toMatchObject([
+      { text: 'repeat', editText: 'first draft' },
+      { text: 'middle', editText: 'middle draft' },
+      { text: 'repeat', editText: 'last draft' },
+    ]);
+    const [first, middle, last] = initial;
+
+    await client.reorderQueue(last!.id, middle!.id);
+    expect(queue()).toEqual([first, last, middle]);
+    expect(await client.unqueue(last!.id)).toBe(true);
+    expect(queue()).toEqual([first, middle]);
+    expect(submitPrompt).not.toHaveBeenCalled();
+    expect(move).not.toHaveBeenCalled();
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it('withdraws only the selected server prompt when a local draft has the same text', async () => {
+    const h = await boot();
+    const abort = vi.fn(async () => ({ aborted: true }));
+    clientApiMock['abortQueuedPrompt'] = abort;
+    h.startTurn('s1', 0, 'p_running', 'work');
+    h.queue('s1', [{ promptId: 'p_remote', content: [{ type: 'text', text: 'same' }], createdAt: AT }]);
+    h.client.enqueue(h.client.createPromptEnvelope({ text: 'same' }), 'local draft');
+    expect(h.client.queued.value).toHaveLength(2);
+    expect(h.client.queued.value).toContainEqual(expect.objectContaining({ id: 'p_remote', text: 'same' }));
+    const draft = h.client.queued.value.find(item => item.editText === 'local draft');
+    expect(draft).toMatchObject({ text: 'same', editable: true });
+
+    expect(await h.client.unqueue('p_remote')).toBe(true);
+    expect(abort).toHaveBeenCalledExactlyOnceWith('s1', 'main', 'p_remote');
+    expect(h.client.queued.value).toEqual([draft]);
+  });
+
   it('mirrors a prompt queued on the server while the echoed turn runs until the server queue drains', async () => {
     const h = await boot();
     await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('ok');

@@ -78,7 +78,7 @@ function mountHeader() {
   }));
   app.provide(ssrContextKey, {});
   app.mount({ children: [], props: {} });
-  return { app, menu: mocks.registration! };
+  return { app, menu: mocks.registration!, activeSessionId: client.activeSessionId };
 }
 
 it('groups session actions and keeps copy items open', () => {
@@ -110,6 +110,40 @@ it('copies the session deep link from the menu', () => {
   menu.onSelect(item.id);
   expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('kimi-code://sessions/A');
   app.unmount();
+});
+
+it('copies the current session link and ignores old menu selections across A → B → A', async () => {
+  vi.mocked(copyTextToClipboard).mockResolvedValue(true);
+  const { app, menu, activeSessionId } = mountHeader();
+  const copyAction = () => {
+    const item = menu.items().find(item => item.kind === 'item' && item.label === 'header.copySessionLink');
+    if (item?.kind !== 'item') throw new Error('Missing copy link action');
+    return item.id;
+  };
+  try {
+    const originalA = copyAction();
+    activeSessionId.value = 'B';
+    await nextTick();
+    const fromB = copyAction();
+    menu.onSelect(originalA);
+    expect(copyTextToClipboard).not.toHaveBeenCalled();
+    menu.onSelect(fromB);
+    expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('kimi-code://sessions/B');
+
+    activeSessionId.value = 'A';
+    await nextTick();
+    const reopenedA = copyAction();
+    menu.onSelect(fromB);
+    menu.onSelect(originalA);
+    expect(copyTextToClipboard).toHaveBeenCalledTimes(1);
+    menu.onSelect(reopenedA);
+    expect(vi.mocked(copyTextToClipboard).mock.calls).toEqual([
+      ['kimi-code://sessions/B'],
+      ['kimi-code://sessions/A'],
+    ]);
+  } finally {
+    app.unmount();
+  }
 });
 
 it('leaves the session link out of the menu when this build cannot open session links', () => {
