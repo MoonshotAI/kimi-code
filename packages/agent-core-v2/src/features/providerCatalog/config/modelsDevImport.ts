@@ -7,6 +7,8 @@ export interface ModelsDevModelItem {
   readonly max_context_size: number;
   readonly capabilities?: readonly string[];
   readonly reasoning: boolean;
+  readonly max_output_size?: number;
+  readonly support_efforts?: readonly string[];
 }
 
 export interface ModelsDevProviderItem {

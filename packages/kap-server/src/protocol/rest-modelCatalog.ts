@@ -186,6 +186,8 @@ export const catalogModelItemSchema = z.object({
   max_context_size: z.number().int().min(1),
   capabilities: z.array(z.string()).optional(),
   reasoning: z.boolean(),
+  max_output_size: z.number().int().min(1).optional(),
+  support_efforts: z.array(z.string()).optional(),
 });
 export type CatalogModelItem = z.infer<typeof catalogModelItemSchema>;
 

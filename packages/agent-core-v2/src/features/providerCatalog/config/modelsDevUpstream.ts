@@ -130,6 +130,10 @@ function toModelItem(model: ModelsDevModel): ModelsDevModelItem {
     id: model.id,
     max_context_size: model.capability.max_context_tokens,
     reasoning: model.capability.thinking === true,
+    ...(model.maxOutputSize !== undefined && Number.isInteger(model.maxOutputSize)
+      ? { max_output_size: model.maxOutputSize }
+      : {}),
+    ...(model.supportEfforts !== undefined ? { support_efforts: [...model.supportEfforts] } : {}),
   };
 }
 

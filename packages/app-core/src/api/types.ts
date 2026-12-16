@@ -1057,6 +1057,8 @@ export interface AppCatalogModel {
   maxContextSize: number;
   capabilities?: string[];
   reasoning: boolean;
+  maxOutputSize?: number;
+  supportEfforts?: string[];
 }
 
 export interface AppCatalogProvider {

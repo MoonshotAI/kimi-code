@@ -364,6 +364,32 @@ describe('DaemonKimiWebApi.getCatalogProvider', () => {
     await expect(makeApi().getCatalogProvider('nope')).rejects.toMatchObject({ code: 40416 });
   });
 
+  it('maps thinking levels and max output when the directory lists them', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      envelope({
+        items: [
+          {
+            ...wireCatalogProvider,
+            models: [
+              {
+                id: 'think-1',
+                max_context_size: 262144,
+                reasoning: true,
+                max_output_size: 32768,
+                support_efforts: ['low', 'high'],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [provider] = await makeApi().listCatalogProviders();
+
+    expect(provider?.models[0]).toMatchObject({ maxOutputSize: 32768, supportEfforts: ['low', 'high'] });
+  });
+
   it('throws DaemonApiError carrying 50004 when the catalog is unavailable', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ code: 50004, msg: 'catalog unavailable', data: null, request_id: 'req_t' }), { status: 200 }),
