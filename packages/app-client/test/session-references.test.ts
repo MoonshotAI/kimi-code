@@ -16,7 +16,7 @@ import { serializeMention } from '@moonshot-ai/app-composer/model';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
-import { useKimiWebClient } from '../src/client/useKimiWebClient';
+import { startKimiClient, useKimiWebClient } from '../src/client/useKimiWebClient';
 import { buildPromptContent } from '../src/lib/browserReferenceSubmission';
 import {
   hasUnresolvedSessionReferences,
@@ -105,7 +105,10 @@ describe('sessionMentionCandidates', () => {
 });
 
 describe('session mentions lab switch', () => {
+  let stopClient: () => void = () => {};
+
   afterEach(() => {
+    stopClient();
     localStorage.clear();
     configStore().resetConfig();
     useSessionMentions().setSessionMentions(false);
@@ -160,6 +163,7 @@ describe('session mentions lab switch', () => {
       session('loaded', { clientKind: 'desktop', visibility: ['desktop', 'cli'] }),
       session('hidden-cli', { clientKind: 'cli', visibility: ['cli'] }),
     ]);
+    stopClient = startKimiClient();
     const client = useKimiWebClient();
     const signal = new AbortController().signal;
 

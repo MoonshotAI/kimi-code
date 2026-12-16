@@ -74,9 +74,9 @@ import {
 } from './ops/support';
 import DESCRIPTION from './exec.md?raw';
 import WORKER_DESCRIPTION from './worker-exec.md?raw';
+import { TOWER_EXEC_TOOL_NAME } from '../tower';
 import {
   ITowerExecTool,
-  TOWER_EXEC_TOOL_NAME,
   TowerExecToolInputSchema,
   type TowerExecToolInput,
 } from './exec';

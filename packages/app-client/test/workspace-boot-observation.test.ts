@@ -84,7 +84,8 @@ it('restarts same-session and same-workspace observations after boot', async () 
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
   const git = api.getGitStatus;
   const warnings = api.getSessionWarnings;
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const client = useKimiWebClient();
   await client.selectSession('same');
   await vi.waitFor(() => {
@@ -181,7 +182,8 @@ it('loads workspace skills only for a current trusted workspace', async () => {
     resetClientApi();
     resetKimiClientDeps();
   });
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const client = useKimiWebClient();
 
   await vi.waitFor(() => expect(api.getWorkspaceTrust).toHaveBeenCalledWith('ws1', expect.anything()));
