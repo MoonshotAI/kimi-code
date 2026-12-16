@@ -437,6 +437,13 @@ void test('native assets reach the CLI release draft before npm publish, and doc
   assert.equal(releaseSteps[changesetsIndex].with.createGithubReleases, 'false');
 });
 
+void test('CLI draft release uses the selected release commit when dispatch specifies a sha', () => {
+  const { jobs } = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8'));
+  const step = jobs['publish-native-assets'].steps.find((item) => item.run === 'node scripts/release.mjs prepare-cli');
+  assert.ok(step);
+  assert.equal(step.env.RELEASE_SHA, '${{ needs.candidate.outputs.sha }}');
+});
+
 void test('canary uploads native assets into a draft prerelease, publishes npm, then promotes it', () => {
   const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/canary-release.yml', import.meta.url)), 'utf8'));
   const steps = workflow.jobs.publish.steps;

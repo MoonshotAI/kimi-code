@@ -415,6 +415,7 @@ jobs:
       - name: Prepare draft CLI release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.candidate.outputs.sha }}
         run: node scripts/release.mjs prepare-cli
 
       - name: Download native artifacts
