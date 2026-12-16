@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { ConversationStatus, Session, WorkspaceGroup } from '../../src/renderer/types';
-import type { RcDevice } from '@moonshot-ai/app-core/lib';
+import type { MainView, RcDevice } from '@moonshot-ai/app-core/lib';
 
 vi.mock('@moonshot-ai/app-components', () => ({
   BottomSheet: defineComponent({
@@ -257,7 +257,11 @@ describe('MobileDevicesView device management tab', () => {
 });
 
 describe('Mobile session navigation and fixed project pagination', () => {
-  function mountShell(activeIdRef: { value: string }, extraGroups: WorkspaceGroup[] = []): void {
+  function mountShell(
+    activeIdRef: { value: string },
+    extraGroups: WorkspaceGroup[] = [],
+    mainViewRef: { value: MainView } = { value: 'chat' },
+  ): void {
     app = createApp({
       render: () =>
         h(MobileAppShell, {
@@ -266,6 +270,7 @@ describe('Mobile session navigation and fixed project pagination', () => {
           pinnedSessions: [],
           activeWorkspaceId: 'w1',
           activeId: activeIdRef.value,
+          mainView: mainViewRef.value,
           status: baseStatus,
           sessionTitle: '',
           addWorkspaces: async () => true,
@@ -378,5 +383,50 @@ describe('Mobile session navigation and fixed project pagination', () => {
     await nextTick();
 
     expect(host.querySelector('.ms-filter-head')).toBeNull();
+  });
+
+  it('opens the chat detail when external navigation selects another session from the list', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/?rc=1');
+    const activeIdRef = ref('sess-1');
+    mountShell(activeIdRef);
+    await nextTick();
+    expect(host.querySelector<HTMLElement>('.ms-chat-head')!.style.display).toBe('none');
+
+    activeIdRef.value = 'sess-from-notice';
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector<HTMLElement>('.ms-chat-head')!.style.display).not.toBe('none');
+    expect(window.location.pathname).toBe('/sessions/sess-from-notice');
+  });
+
+  it('opens a draft composer when external navigation creates a draft from the list', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/?rc=1');
+    const activeIdRef = ref('sess-1');
+    mountShell(activeIdRef);
+    await nextTick();
+
+    activeIdRef.value = '';
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector<HTMLElement>('.ms-chat-head')!.style.display).not.toBe('none');
+    expect(window.location.search).toContain('mView=chat');
+  });
+
+  it('stays on the session list after manually going back while mainView stays chat', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/sessions/sess-1?rc=1');
+    const activeIdRef = ref('sess-1');
+    mountShell(activeIdRef);
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.ms-chat-head .mch-back')!.click();
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector<HTMLElement>('.ms-chat-head')!.style.display).toBe('none');
   });
 });

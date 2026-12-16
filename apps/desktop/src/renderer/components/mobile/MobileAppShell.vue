@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode, Session, WorkspaceGroup } from '../../types';
 import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, type MainView } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
 import { useIsWideMobile } from '@moonshot-ai/app-client/composables';
 import { AddWorkspaceDialog, BottomSheet } from '@moonshot-ai/app-components';
@@ -26,6 +26,7 @@ const props = withDefaults(
     flatLoadingMore?: boolean;
     activeWorkspaceId: string | null;
     activeId: string;
+    mainView?: MainView;
     attentionBySession?: Record<string, number>;
     pinnedIds?: string[];
     status: ConversationStatus;
@@ -133,6 +134,21 @@ function onPopState(): void {
   activeTab.value = parsed.activeTab;
   narrowDetail.value = parsed.narrow;
 }
+
+watch(
+  () => [props.mainView, props.activeId] as const,
+  ([mainView, activeId], prev) => {
+    if (isWideMobile.value || narrowDetail.value !== null || mainView !== 'chat') return;
+    const prevActiveId = prev[1];
+    if (activeId && activeId !== prevActiveId) {
+      activeTab.value = 'sessions';
+      narrowDetail.value = { kind: 'chat', sessionId: activeId };
+    } else if (!activeId && prevActiveId) {
+      activeTab.value = 'sessions';
+      narrowDetail.value = { kind: 'chat' };
+    }
+  },
+);
 
 watch(
   [narrowDetail, activeTab, () => props.activeId],

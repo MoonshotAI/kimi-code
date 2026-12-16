@@ -2699,6 +2699,7 @@ function openPr(url: string): void {
       :flat-loading-more="flatSessionsLoadingMore"
       :active-workspace-id="activeWorkspaceId"
       :active-id="activeSessionId"
+      :main-view="mainView"
       :attention-by-session="attentionBySession"
       :pinned-ids="pinnedSessionIds"
       :status="status"
