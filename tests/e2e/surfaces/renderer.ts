@@ -3394,6 +3394,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`${JSON.stringify(text)} to leave the conversation and come back to the message input`, async () =>
       (await this.conversationSize()) === before && (await this.composerText()) === text && (await this.idle()) ? true : undefined,
     );
+    await this.wait('the restored draft and connection error to be visible without overlapping', async () => {
+      if ((await failures.count()) <= earlier) return undefined;
+      const [draft, error] = await Promise.all([this.composer().boundingBox(), failures.last().boundingBox()]);
+      if (!draft || !error) return undefined;
+      return error.y + error.height <= draft.y || draft.y + draft.height <= error.y ||
+        error.x + error.width <= draft.x || draft.x + draft.width <= error.x || undefined;
+    });
   }
 
   private async openSettings(verb: string, tab: string): Promise<Locator> {

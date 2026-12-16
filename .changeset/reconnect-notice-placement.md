@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Keep repeated connection errors from stacking over the message input while reconnecting.
+Keep connection errors and other notifications from covering the message input while reconnecting.
