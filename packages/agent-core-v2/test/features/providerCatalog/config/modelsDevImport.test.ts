@@ -601,6 +601,38 @@ describe('IModelsDevImportService', () => {
     expect(config.getAll()).toEqual(initial);
   });
 
+  it('migrates a legacy api.json source first so a re-import without a key reuses its key', async () => {
+    const seen: Array<string | null> = [];
+    setModelsDevUpstreamForTest({
+      fetchImpl: (async (_input: unknown, init?: { headers?: Record<string, string> }) => {
+        seen.push(new Headers(init?.headers).get('Authorization'));
+        return new Response(JSON.stringify(REGISTRY_DOC), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const { config, imports } = createHost({
+      providers: {
+        'acme-gpt': {
+          type: 'openai',
+          baseUrl: 'https://acme.example/v1',
+          apiKey: 'tok-legacy',
+          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'tok-legacy' },
+        },
+      },
+    });
+
+    await imports.importCustomRegistry({ url: REGISTRY_URL });
+
+    expect(seen).toEqual(['Bearer tok-legacy']);
+    expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue).toEqual({
+      'internal-example': { url: REGISTRY_URL, apiKey: 'tok-legacy' },
+    });
+    expect(config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.['acme-gpt']).toEqual({
+      type: 'openai',
+      baseUrl: 'https://acme.example/v1',
+      registry: 'internal-example',
+    });
+  });
+
   it('maps an unreachable registry to provider.registry_import_invalid', async () => {
     setModelsDevUpstreamForTest({ fetchImpl: fetchFail() });
     const { imports } = createHost();

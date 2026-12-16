@@ -33,6 +33,7 @@ import {
   THINKING_SECTION,
 } from './configSection';
 import { ModelsDevImportErrors } from './errors';
+import { migrateLegacyRegistrySources } from './registryMigration';
 import { IKosongConfigService } from './kosongConfig';
 import {
   IModelsDevImportService,
@@ -220,6 +221,7 @@ export class ModelsDevImportService implements IModelsDevImportService {
   ): Promise<ImportCustomRegistryResult> {
     const { url } = options;
     const config = await this.readyConfig();
+    await migrateLegacyRegistrySources(config);
     const initialRegistries =
       config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
     const initialRegistryId = findProviderRegistryId(initialRegistries, url);

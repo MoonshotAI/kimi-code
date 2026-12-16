@@ -242,6 +242,7 @@ export {
   customRegistryReplacementKeys,
   fetchCustomRegistry,
   findProviderRegistryId,
+  isReservedProviderId,
   providerRegistryEnvMissingMessage,
   providerRegistryIdOf,
   removeCustomRegistryEntries,

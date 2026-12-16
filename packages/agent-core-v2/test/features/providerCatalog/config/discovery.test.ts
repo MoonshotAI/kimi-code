@@ -13,7 +13,12 @@ import { ConfigRegistry } from '#/app/config/configService';
 import { IEventService } from '#/app/event/event';
 import { IProviderDiscoveryService, type RetiredModel } from '#/features/providerCatalog/config/discovery';
 import { ProviderDiscoveryService } from '#/features/providerCatalog/config/discoveryService';
-import { MODEL_CATALOG_SECTION } from '#/features/providerCatalog/config/configSection';
+import {
+  MODEL_CATALOG_SECTION,
+  MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
+  PROVIDERS_SECTION,
+} from '#/features/providerCatalog/config/configSection';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { KosongConfigService } from '#/features/providerCatalog/config/kosongConfigService';
 import { HostRequestHeadersAdapter } from '#/features/providerCatalog/config/hostRequestHeadersAdapter';
@@ -488,6 +493,56 @@ describe('refreshProviderModels write behavior', () => {
           headers: expect.objectContaining({ 'User-Agent': 'kimi-test/1.0' }),
         }),
       );
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('migrates legacy api.json sources before refreshing and fetches with the migrated key', async () => {
+    const fetchMock = vi.fn(
+      async (_input: unknown, init?: { headers?: Record<string, string> }) =>
+        new Response(
+          JSON.stringify({
+            acme: {
+              id: 'acme',
+              name: 'Acme',
+              api: 'https://acme.example.test/v1',
+              type: 'openai',
+              models: { m1: { id: 'm1', name: 'M1' } },
+            },
+          }),
+          {
+            status: new Headers(init?.headers).get('Authorization') === 'Bearer sk-rotated' ? 200 : 401,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { host, config, discovery } = await createHost({
+      providers: {
+        acme: {
+          type: 'openai',
+          baseUrl: 'https://acme.example.test/v1',
+          apiKey: 'sk-rotated',
+          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-revoked' },
+        },
+      },
+      models: {},
+    });
+    try {
+      const result = await discovery.refreshProviderModels({ scope: 'all' });
+
+      expect(result.failed).toEqual([]);
+      expect(config.get(PROVIDER_REGISTRIES_SECTION)).toEqual({
+        'registry-example-test': { url: 'https://registry.example.test/api.json', apiKey: 'sk-rotated' },
+      });
+      expect(config.get<Record<string, unknown>>(PROVIDERS_SECTION)?.['acme']).toEqual({
+        type: 'openai',
+        baseUrl: 'https://acme.example.test/v1',
+        registry: 'registry-example-test',
+      });
+      expect(config.get<Record<string, unknown>>(MODELS_SECTION)?.['acme/m1']).toMatchObject({ model: 'm1' });
     } finally {
       host.dispose();
     }
