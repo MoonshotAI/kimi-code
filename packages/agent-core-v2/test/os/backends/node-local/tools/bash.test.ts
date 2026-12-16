@@ -9,7 +9,7 @@ import {
   type AgentTaskOutputSnapshot,
   type AgentTaskStatus,
   AgentTaskPersistence,
-} from '#/agent/task/task';
+} from '#/features/task/agent/task';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { Event } from '#/_base/event';
 import type { IConfigService } from '#/app/config/config';
@@ -37,7 +37,7 @@ import {
   channelsByService,
   channelsByTool,
   createTaskChannel,
-} from '../../../../agent/task/stubs';
+} from '../../../../features/task/stubs';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import {
   isToolDetachAck,
@@ -48,8 +48,8 @@ import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
 import { settledToolNote, toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { prepareNativeTool } from '../../../../tools/fixtures/execute-tool';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { AgentTaskRequestService, AgentTaskService } from '#/agent/task/taskService';
-import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { AgentTaskRequestService, AgentTaskService } from '#/features/task/agent/taskService';
+import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 
 const posixEnv: IHostEnvironment = {
   _serviceBrand: undefined,

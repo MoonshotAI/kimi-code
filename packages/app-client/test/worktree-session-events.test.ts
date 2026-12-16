@@ -107,7 +107,8 @@ describe('useKimiWebClient worktree session', () => {
     fresh.initClientApi(createFakeKimiWebApi(api as KimiWebApi));
     setKimiClientDeps({ t: (key) => key });
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { useNewSessionEnvironment } = await import('../src/composables/useNewSessionEnvironment');
     const { promptStore } = await import('../src/stores/prompt');
     const { useWorkspaceViews } = await import('../src/composables/useWorkspaceViews');

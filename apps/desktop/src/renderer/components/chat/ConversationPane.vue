@@ -44,7 +44,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
 import { track } from '../../lib/track';
-import { useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
@@ -127,6 +127,7 @@ const screenshotProps = computed(() => ({
 }));
 
 const client = useKimiWebClient();
+const { respondQuestion, respondApproval } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
@@ -146,13 +147,16 @@ const pendingCompaction = client.pendingCompaction;
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
 const hasMoreMessages = client.hasMoreMessages;
 const loadingMore = client.loadingMoreMessages;
-const workspaces = client.workspacesView;
-const activeWorkspaceId = client.activeWorkspaceId;
+const {
+  workspacesView: workspaces,
+  activeWorkspaceId,
+  visibleWorkspace,
+  activePanelRoots: panelRoots,
+} = useWorkspaceViews();
 const draftEntry = client.draftEntry;
-const workspaceName = computed(() => client.visibleWorkspace.value?.name);
-const activeHostId = computed(() => client.visibleWorkspace.value?.hostId);
+const workspaceName = computed(() => visibleWorkspace.value?.name);
+const activeHostId = computed(() => visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
-const { activePanelRoots: panelRoots } = useWorkspaceViews();
 const sessionWorktree = client.activeSessionWorktree;
 const interruptible = computed(
   () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
@@ -160,7 +164,7 @@ const interruptible = computed(
 const turnError = computed(() => client.activeTurnError.value ?? null);
 const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
 const turnEnd = client.activeTurnEnd;
-const recentSessions = computed(() => client.recentSessionsForWorkspace(client.activeWorkspaceId.value));
+const recentSessions = computed(() => client.recentSessionsForWorkspace(activeWorkspaceId.value));
 
 const {
   trustDenied,
@@ -733,7 +737,7 @@ function handleCancelScheduledCompact(): void {
 
 function handleQuestionAnswer(qid: string, resp: QuestionResponse): void {
   followAfterUserAction();
-  void client.respondQuestion(qid, resp);
+  void respondQuestion(qid, resp);
 }
 
 function handleApproval(
@@ -741,7 +745,7 @@ function handleApproval(
   response: { decision: 'approved' | 'rejected' | 'cancelled'; scope?: 'session'; feedback?: string } | undefined,
 ): void {
   if (!id || !response) return;
-  void client.respondApproval(id, response);
+  void respondApproval(id, response);
 }
 
 const interruptedTurnId = computed<string | null>(() => {

@@ -277,8 +277,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().continue();
   }
 
-  expectTranscript(text: string): Promise<void> {
-    return this.window().expectTranscript(text);
+  expectTranscript(...args: Parameters<RendererSurface['expectTranscript']>): Promise<void> {
+    return this.window().expectTranscript(...args);
   }
 
   expectNotice(text: string): Promise<void> {

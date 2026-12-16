@@ -10,7 +10,7 @@ import { IInstantiationService } from '#/_base/di/instantiation';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
+import { AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
 import {
   type AgentToolContext,
   type AgentToolExecutionHandler,

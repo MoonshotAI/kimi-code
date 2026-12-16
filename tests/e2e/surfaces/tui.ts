@@ -27,6 +27,7 @@ import {
   PERMISSION_MODE_NAMES,
   PLAN_REVIEW_PENDING,
   QUESTION_PENDING,
+  UnexpectedTranscriptText,
   waitOutcome,
   wantedOutput,
   describeChanges,
@@ -381,7 +382,7 @@ const GOAL_KEEP_MODE = ['Start in Always Ask', 'Keep Ask When Needed and start']
 const GOAL_PAUSED = 'Goal paused. Use `/goal resume` to continue.';
 const GOAL_CANCELLED = 'Goal cancelled.';
 const GOAL_TURN_CANCELLED = ['Error: Goal cancelled', 'Error: Goal continuation cancelled'];
-const GOAL_RESUME_INPUT = 'Resume the active goal.';
+const GOAL_RESUMED = `${DONE_MARK} Goal resumed by the user.`;
 const GOAL_BADGE = /\[goal ● (active|paused|blocked) · /;
 const PLAN_ALREADY = 'Plan mode is already ';
 const PLAN_NOTICES = ['Plan mode: ', PLAN_ALREADY, 'Error: Failed to set plan mode'] as const;
@@ -1700,24 +1701,29 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     return { size: this.size, ...(this.models.length === 0 ? {} : { models: this.models }), ...(this.resumeCommand === undefined ? {} : { resumeCommand: this.resumeCommand }) };
   }
 
-  async expectTranscript(text: string): Promise<void> {
+  async expectTranscript(text: string, expectedCount: 0 | 1 = 1): Promise<void> {
+    if (expectedCount === 0) await this.idleScreen('expectTranscript()');
     if (this.fullscreen) {
       await this.inExpandedView(async (view) => {
         const counted = (screen: Screen): Screen | undefined => (transcriptCount(screen, text, view.isGroup) > 0 ? screen : undefined);
         const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, counted, async (shown) => counted(await view.whole(shown, showsConversationStart)));
         const shown = 'over' in settled ? settled.over : settled.found;
         const screen = this.turnOver(shown) ? await view.whole(shown, showsConversationStart) : shown;
-        this.checkTranscriptCount(text, screen, shown, view.isGroup);
+        this.checkTranscriptCount(text, expectedCount, screen, shown, view.isGroup);
       });
       return;
     }
     const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, (screen) => (transcriptCount(screen, text) > 0 ? screen : undefined));
     const screen = 'over' in settled ? settled.over : settled.found;
-    this.checkTranscriptCount(text, screen, screen, noGroups);
+    this.checkTranscriptCount(text, expectedCount, screen, screen, noGroups);
   }
 
-  private checkTranscriptCount(text: string, screen: Screen, shown: Screen, isGroup: IsGroup): void {
+  private checkTranscriptCount(text: string, expectedCount: 0 | 1, screen: Screen, shown: Screen, isGroup: IsGroup): void {
     const times = transcriptCount(screen, text, isGroup);
+    if (expectedCount === 0) {
+      if (times > 0) throw new UnexpectedTranscriptText(text, times, conversationEntries(screen));
+      return;
+    }
     if (times === 0) {
       throw this.failure(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation. It shows:\n${conversationEntries(screen)}`, shown);
     }
@@ -3164,11 +3170,10 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const failures = goalCommandFailures(before);
     this.write(paste(`${GOAL_COMMAND} ${action}`));
     this.write(KEYS.enter);
-    const evidence = action === 'resume' ? `the user message ${JSON.stringify(GOAL_RESUME_INPUT)} to appear in the transcript` : `the transcript to record ${JSON.stringify(action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED)}`;
+    const line = action === 'pause' ? GOAL_PAUSED : action === 'resume' ? GOAL_RESUMED : GOAL_CANCELLED;
+    const evidence = `the transcript to record ${JSON.stringify(line)}`;
     const outcome = await this.wait(evidence, (screen) => {
       if (goalCommandFailures(screen) > failures) return screen;
-      if (action === 'resume') return this.sentMessage(before, screen, GOAL_RESUME_INPUT) ? 'done' : undefined;
-      const line = action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED;
       return this.appeared(before, screen, (shown) => statusLines(shown, line)) ? 'done' : undefined;
     });
     if (outcome !== 'done') throw this.failure(`controlGoal() saw the CLI fail to ${action} the goal.`, outcome);

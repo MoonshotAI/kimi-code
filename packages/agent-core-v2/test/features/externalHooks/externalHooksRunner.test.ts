@@ -11,7 +11,7 @@ import type { ConfigSectionChangedEvent, IConfigService } from '#/app/config/con
 import type { HookExecutionError } from '#/features/externalHooks/app/externalHooksRunner';
 import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
 import type { HookDef } from '#/features/externalHooks/internal/types';
-import type { PluginReloadEvent } from '#/app/plugin/types';
+import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import {
   EMPTY_MANAGED_POLICY,
   type IManagedPolicyService,
