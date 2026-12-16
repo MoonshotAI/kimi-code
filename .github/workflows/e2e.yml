@@ -444,9 +444,7 @@ jobs:
           path: apps/kimi-code
       - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
       - name: Install a virtual display and the libraries Electron needs
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+        run: bash scripts/test-infra/install-desktop-deps.sh
       - name: Download the Electron binary before parallel cases start it
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Install the ffmpeg build Playwright records the Desktop videos with
@@ -723,7 +721,11 @@ jobs:
     needs: [gate, build]
     if: needs.gate.outputs.macos == 'true'
     runs-on: macos-15
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 80 || (matrix.shard == 1 && (matrix.surface == 'desktop' || matrix.surface == 'web') && 75 || 60) }}
+    timeout-minutes: >-
+      ${{ (github.event_name == 'schedule' || inputs.notify) && (matrix.surface == 'desktop' && matrix.shard == 1 && 100 || 80)
+          || (inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 80
+          || matrix.shard == 1 && (matrix.surface == 'desktop' || matrix.surface == 'web') && 75
+          || 60 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
@@ -1082,9 +1084,7 @@ jobs:
           path: apps/kimi-code
       - name: Install a virtual display and the libraries Electron needs
         if: ${{ matrix.name == 'desktop' }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+        run: bash scripts/test-infra/install-desktop-deps.sh
       - name: Download the Electron binary before parallel cases start it
         if: ${{ matrix.name == 'desktop' }}
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
