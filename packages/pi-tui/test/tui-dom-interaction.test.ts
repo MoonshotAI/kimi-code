@@ -161,12 +161,15 @@ function cellsOf(side: Side, row: number): VirtualTerminalCell[] {
 }
 
 function cursorOf(side: Side): { position: { x: number; y: number } | undefined; visible: boolean } {
-	const frame = side.terminal.writes.at(-1) ?? "";
-	const match = /(\x1b\[\d+;\d+H)?\x1b\[\?25([hl])\x1b\[\?2026l$/.exec(frame);
-	return {
-		position: match?.[1] === undefined ? undefined : side.terminal.getCursorPosition(),
-		visible: match?.[2] === "h",
-	};
+	for (let index = side.terminal.writes.length - 1; index >= 0; index--) {
+		const match = /(\x1b\[\d+;\d+H)?\x1b\[\?25([hl])\x1b\[\?2026l$/.exec(side.terminal.writes[index] ?? "");
+		if (!match) continue;
+		return {
+			position: match[1] === undefined ? undefined : side.terminal.getCursorPosition(),
+			visible: match[2] === "h",
+		};
+	}
+	return { position: undefined, visible: false };
 }
 
 function observe(side: Side): Record<string, unknown> {
