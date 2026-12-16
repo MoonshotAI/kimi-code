@@ -20,8 +20,8 @@ import {
   timedToolReturn,
   type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { resolveAgentTaskConfig } from '#/agent/task/configSection';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { resolveAgentTaskConfig } from '#/features/task/agent/configSection';
 import { IConfigService } from '#/app/config/config';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';

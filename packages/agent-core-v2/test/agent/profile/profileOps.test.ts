@@ -10,13 +10,13 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
 import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
-import { stubPluginService } from '../../app/plugin/stubs';
+import { stubPluginService } from '../../features/plugin/app/stubs';
 import { fakeEnvironment, stubAgentEnvironment } from '../../environment/stubs';
 import { Event } from '#/_base/event';
 import { IAgentProfileService } from '#/agent/profile/profile';

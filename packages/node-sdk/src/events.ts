@@ -16,7 +16,7 @@ export type { EnvironmentStatusChangedEvent } from '@moonshot-ai/agent-core-v2/a
 export type { SessionMetaUpdatedEvent } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 export type { GoalUpdatedEvent } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
 export type { SkillActivatedEvent } from '@moonshot-ai/agent-core-v2/features/skill/skillOps';
-export type { PluginCommandActivatedEvent } from '@moonshot-ai/agent-core-v2/agent/pluginCommand/pluginCommand';
+export type { PluginCommandActivatedEvent } from '@moonshot-ai/agent-core-v2/features/plugin/agent/pluginCommand/pluginCommand';
 export type { ErrorEvent, WarningEvent } from '@moonshot-ai/agent-core-v2/errors';
 export type { UsageStatus } from '@moonshot-ai/agent-core-v2/features/usage/agent/usage';
 
@@ -43,7 +43,7 @@ export type {
   ToolCallDeltaEvent,
   ToolUpdatedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-export type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/agent/mcp/tools/auth';
+export type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/tools/auth';
 
 export type { ToolCallRequest, ToolCallResponse } from '#/interaction';
 
@@ -54,7 +54,7 @@ export type {
 export type {
   ToolListUpdatedReason,
   McpServerStatusPayload,
-} from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
+} from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 
 export type { ApprovalRequest, ApprovalScope } from '#/interaction';
 export type { ApprovalDecision, ApprovalResponse } from '#/interaction';
@@ -77,7 +77,7 @@ export type {
   SubagentCompletedEvent,
   SubagentFailedEvent,
   SubagentCancelledEvent,
-} from '@moonshot-ai/agent-core-v2/session/subagent/mirrorAgentRun';
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/mirrorAgentRun';
 export type { SubagentSuspendedEvent } from '@moonshot-ai/agent-core-v2/features/swarm/session/sessionSwarmService';
 
 export type {
@@ -86,13 +86,13 @@ export type {
   CompactionScheduleChangedEvent,
   CompactionCancelledEvent,
   CompactionCompletedEvent,
-} from '@moonshot-ai/agent-core-v2/agent/fullCompaction/compactionOps';
-export type { CompactionResult } from '@moonshot-ai/agent-core-v2/agent/fullCompaction/types';
+} from '@moonshot-ai/agent-core-v2/features/compaction/compactionOps';
+export type { CompactionResult } from '@moonshot-ai/agent-core-v2/features/compaction/types';
 
 export type {
   BackgroundTaskStartedEvent,
   BackgroundTaskTerminatedEvent,
-} from '@moonshot-ai/agent-core-v2/agent/task/types';
+} from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 
 export type { CronFiredEvent } from '@moonshot-ai/agent-core-v2/features/cron/cronOps';
 

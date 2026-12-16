@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { IConfigService } from '#/app/config/config';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { DisposableStore } from '#/_base/di/lifecycle';
+import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { AgentPermissionModeService } from '#/agent/permissionMode/permissionModeService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
@@ -61,12 +63,15 @@ describe('SessionPermissionModeCoordinator', () => {
     } as unknown as IAgentReminderService);
     agentIx.stub(IAgentLoopService, {
       data: () => ({ profileName: options.profileName }),
+      beforeStart: () => toDisposable(() => {}),
     } as unknown as IAgentLoopService);
     agentIx.set(IAgentPermissionModeService, new SyncDescriptor(AgentPermissionModeService));
     if (options.withTower === true) {
       agentIx.stub(IAgentToolExecutorService, {
         registerHook: () => ({ dispose: () => {} }),
       } as unknown as IAgentToolExecutorService);
+      agentIx.set(IAgentToolPolicyService, { isToolActive: () => true } as unknown as IAgentToolPolicyService);
+      agentIx.set(IAgentToolRegistryService, { list: () => [] } as unknown as IAgentToolRegistryService);
       agentIx.stub(IFlagService, stubFlag(false));
       agentIx.set(IAgentTowerService, new SyncDescriptor(AgentTowerService));
       agentIx.get(IAgentTowerService);

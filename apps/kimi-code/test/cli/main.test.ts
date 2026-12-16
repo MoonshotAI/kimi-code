@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
-import { validateOptions } from '#/cli/options';
+import { OptionConflictError, validateOptions } from '#/cli/options';
 import type { CLIOptions } from '#/cli/options';
 import type * as OptionsModule from '#/cli/options';
 import { runPrompt } from '#/cli/run-prompt';
@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
     runForcedUpgradePreflight: vi.fn(async () => 'continue'),
     runShell: vi.fn(),
     runPrompt: vi.fn(),
+    resolvePromptInput: vi.fn(async (opts: CLIOptions) => opts),
     installCrashHandlers: vi.fn(),
     track: vi.fn(),
     setTelemetryContext: vi.fn(),
@@ -153,6 +154,7 @@ vi.mock('../../src/cli/run-shell', () => ({
 }));
 
 vi.mock('../../src/cli/run-prompt', () => ({
+  resolvePromptInput: mocks.resolvePromptInput,
   runPrompt: mocks.runPrompt,
 }));
 
@@ -254,6 +256,7 @@ describe('main entry command handling', () => {
     mocks.shutdownTelemetry.mockResolvedValue(undefined);
     mocks.handleUpgrade.mockResolvedValue(0);
     mocks.flushDiagnosticLogs.mockResolvedValue(undefined);
+    mocks.resolvePromptInput.mockImplementation(async (opts: CLIOptions) => opts);
   });
 
   it('runs update preflight before starting the shell', async () => {
@@ -279,9 +282,15 @@ describe('main entry command handling', () => {
   it('runs prompt mode without loading config or running update preflights', async () => {
     const opts: CLIOptions = {
       ...defaultOpts(),
-      prompt: 'explain the repo',
+      print: true,
+      prompt: undefined,
+      promptStdin: true,
     };
-    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'print' });
+    const resolvedOpts: CLIOptions = { ...opts, prompt: 'explain the repo\n', promptStdin: false };
+    mocks.validateOptions
+      .mockReturnValueOnce({ options: opts, uiMode: 'print' })
+      .mockReturnValueOnce({ options: resolvedOpts, uiMode: 'print' });
+    mocks.resolvePromptInput.mockResolvedValueOnce(resolvedOpts);
     mocks.runPrompt.mockResolvedValue(void 0);
 
     const exitCode = await runHandleMainCommand(opts);
@@ -290,8 +299,51 @@ describe('main entry command handling', () => {
     expect(mocks.harness.getConfig).not.toHaveBeenCalled();
     expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
     expect(runUpdatePreflight).not.toHaveBeenCalled();
-    expect(runPrompt).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
+    expect(mocks.resolvePromptInput).toHaveBeenCalledWith(opts);
+    expect(runPrompt).toHaveBeenCalledWith(resolvedOpts, '0.0.1-alpha.2');
     expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('validates resolved prompt input again and exits 1 when stdin or file content is empty', async () => {
+    const opts: CLIOptions = {
+      ...defaultOpts(),
+      print: true,
+      prompt: undefined,
+      promptStdin: true,
+    };
+    const resolvedOpts: CLIOptions = { ...opts, prompt: '  \n', promptStdin: false };
+    mocks.validateOptions
+      .mockReturnValueOnce({ options: opts, uiMode: 'print' })
+      .mockImplementationOnce(() => {
+        throw new OptionConflictError('Prompt cannot be empty.');
+      });
+    mocks.resolvePromptInput.mockResolvedValueOnce(resolvedOpts);
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+
+    try {
+      const exitCode = await runHandleMainCommand(opts);
+
+      expect(exitCode).toBe(1);
+      expect(mocks.resolvePromptInput).toHaveBeenCalledWith(opts);
+      expect(validateOptions).toHaveBeenNthCalledWith(2, resolvedOpts);
+      expect(stderrSpy).toHaveBeenCalledWith('error: Prompt cannot be empty.\n');
+      expect(runPrompt).not.toHaveBeenCalled();
+    } finally {
+      stderrSpy.mockRestore();
+    }
+  });
+
+  it('does not resolve prompt input in shell mode', async () => {
+    const opts = defaultOpts();
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
+    mocks.runUpdatePreflight.mockResolvedValue('continue');
+    mocks.runShell.mockResolvedValue(void 0);
+
+    const exitCode = await runHandleMainCommand(opts);
+
+    expect(exitCode).toBeNull();
+    expect(mocks.resolvePromptInput).not.toHaveBeenCalled();
+    expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
   });
 
   it('does not force-exit from the reusable handler in print mode', async () => {
@@ -361,6 +413,42 @@ describe('main entry command handling', () => {
       expect(exitSpy).not.toHaveBeenCalled();
     } finally {
       exitSpy.mockRestore();
+      process.exitCode = originalExitCode;
+    }
+  });
+
+  it('attributes prompt input read failures to run prompt when -p has no inline text', async () => {
+    const originalExitCode = process.exitCode;
+    const opts: CLIOptions = {
+      ...defaultOpts(),
+      print: true,
+      prompt: undefined,
+      promptFile: 'missing.txt',
+    };
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'print' });
+    mocks.resolvePromptInput.mockRejectedValueOnce(
+      new Error('Failed to read prompt file "missing.txt": ENOENT'),
+    );
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+
+    try {
+      main();
+      const programArgs = await waitForProgramArgs();
+      const mainAction = programArgs[1] as (opts: CLIOptions) => void;
+      mainAction(opts);
+
+      await waitForAssertion(() => {
+        expect(exitSpy).toHaveBeenCalledWith(1);
+      });
+      expect(stderrSpy).toHaveBeenCalledWith(
+        'error: failed to run prompt: Failed to read prompt file "missing.txt": ENOENT\n',
+      );
+      expect(process.exitCode).toBe(1);
+      expect(runPrompt).not.toHaveBeenCalled();
+    } finally {
+      exitSpy.mockRestore();
+      stderrSpy.mockRestore();
       process.exitCode = originalExitCode;
     }
   });

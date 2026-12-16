@@ -396,12 +396,12 @@ describe('ReadMediaFileTool', () => {
     const wideResult = await execute(tool, { path: '/workspace/wide.png' });
     const wideUrl = mediaUrl(outputParts(wideResult)[1]);
     expect(wideUrl).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
-    expect(Buffer.from((await store.get(wideUrl))!.bytes)).toEqual(wide);
+    expect(Buffer.from((await store.get(wideUrl))!.bytes).equals(wide)).toBe(true);
 
     const oversizedResult = await execute(tool, { path: '/workspace/oversized.png' });
     const oversizedUrl = mediaUrl(outputParts(oversizedResult)[1]);
     expect(oversizedUrl).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
-    expect(Buffer.from((await store.get(oversizedUrl))!.bytes)).toEqual(oversized);
+    expect(Buffer.from((await store.get(oversizedUrl))!.bytes).equals(oversized)).toBe(true);
   });
 
   it('stores default reads above the safe decode allocation without decoding at tool time', async () => {

@@ -17,7 +17,8 @@ import { promptStore } from '../stores/prompt';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import { t } from './deps';
-import type { ExtendedState } from './types';
+import { sessionShellStore } from '../stores/sessionShell';
+import { sessionsStore } from '../stores/sessions';
 
 type DraftEntry = 'newChat' | 'workspace';
 
@@ -65,7 +66,7 @@ export interface SessionRouteDeps {
   isCurrentNavigation: (navigation: number) => boolean;
 }
 
-export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDeps) {
+export function createSessionRoute(deps: SessionRouteDeps) {
   let router: Router | undefined;
   let binding: Promise<void> | undefined;
   let listening = false;
@@ -88,8 +89,8 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     r.beforeResolve(async (to) => {
       if (!listening) return true;
       const id = readSessionIdFromLocation({ pathname: stripRcDevicePrefix(to.path) });
-      if (id === undefined || rawState.sessions.some((s) => s.id === id)) return true;
-      if (goneSessions.delete(id)) return replaceWith(rawState.sessions[0]?.id);
+      if (id === undefined || sessionsStore().sessions.some((s) => s.id === id)) return true;
+      if (goneSessions.delete(id)) return replaceWith(sessionsStore().sessions[0]?.id);
       const step = stepNavigation;
       if (stepDelta) {
         const reverted = new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true }));
@@ -99,11 +100,11 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
       const outcome = await deps.fetchSessionIntoList(id);
       if (!deps.isCurrentNavigation(step) || outcome === 'ok') return true;
       warnLoadFailure(outcome);
-      if (outcome === 'not-found') return replaceWith(rawState.sessions[0]?.id);
-      const standalonePath = mainViewPath(rawState.mainView);
+      if (outcome === 'not-found') return replaceWith(sessionsStore().sessions[0]?.id);
+      const standalonePath = mainViewPath(sessionShellStore().mainView);
       return standalonePath !== undefined
         ? { ...replaceWith(undefined), path: standalonePath, state: undefined }
-        : replaceWith(rawState.activeSessionId);
+        : replaceWith(sessionsStore().activeSessionId);
     });
     r.afterEach((to, _from, failure) => {
       if (!listening || failure || !deps.isCurrentNavigation(stepNavigation)) return;
@@ -141,26 +142,26 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   function applyLocation(to: RouteLocationNormalized): void {
     const location = { pathname: stripRcDevicePrefix(to.path) };
     const view = mainViewFromLocation(location);
-    rawState.mainView = view;
+    sessionShellStore().mainView = view;
     if (view !== 'chat') return;
     const id = readSessionIdFromLocation(location);
     if (id === undefined) {
       restoreDraft();
       showDraft();
-    } else if (id !== rawState.activeSessionId) {
+    } else if (id !== sessionsStore().activeSessionId) {
       void deps.selectSession(id, { urlMode: 'none', skipTrack: true });
     }
   }
 
   function showDraft(): void {
     deps.setActiveSessionId(undefined);
-    rawState.sessionLoading = false;
+    sessionShellStore().sessionLoading = false;
     filesStore().clearFileDiff();
   }
 
   function openDraft(entry?: DraftEntry): void {
     if (entry !== undefined) promptStore().setDraftEntry(entry);
-    rawState.mainView = 'chat';
+    sessionShellStore().mainView = 'chat';
     showDraft();
     writeSessionUrl(undefined, 'push');
   }
@@ -171,7 +172,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   }
 
   async function leaveSession(): Promise<void> {
-    const next = rawState.sessions[0];
+    const next = sessionsStore().sessions[0];
     if (next) await deps.selectSession(next.id, { urlMode: 'replace', skipTrack: true });
     else leaveToDraft();
   }
@@ -214,21 +215,21 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   }
 
   function writeSessionUrl(sessionId: string | undefined, mode: SessionUrlMode): void {
-    if (rawState.mainView !== 'chat') return;
+    if (sessionShellStore().mainView !== 'chat') return;
     writeUrl(sessionUrl(sessionId), mode, sessionId === undefined ? currentDraftState() : undefined);
   }
 
   function openMainView(view: StandaloneMainView): void {
     const path = mainViewPath(view);
     if (path === undefined) return;
-    rawState.mainView = view;
+    sessionShellStore().mainView = view;
     writeUrl(path, 'push');
   }
 
   function closeMainView(opts?: { urlMode?: 'push' | 'replace' }): void {
-    if (rawState.mainView === 'chat') return;
-    rawState.mainView = 'chat';
-    writeSessionUrl(rawState.activeSessionId, opts?.urlMode ?? 'push');
+    if (sessionShellStore().mainView === 'chat') return;
+    sessionShellStore().mainView = 'chat';
+    writeSessionUrl(sessionsStore().activeSessionId, opts?.urlMode ?? 'push');
   }
 
   function openSessionAdmin(): void {
@@ -236,7 +237,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   }
 
   function closeSessionAdmin(opts?: { urlMode?: 'push' | 'replace' }): void {
-    if (rawState.mainView !== 'sessionAdmin') return;
+    if (sessionShellStore().mainView !== 'sessionAdmin') return;
     closeMainView(opts);
   }
 

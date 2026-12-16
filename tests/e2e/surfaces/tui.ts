@@ -27,6 +27,7 @@ import {
   PERMISSION_MODE_NAMES,
   PLAN_REVIEW_PENDING,
   QUESTION_PENDING,
+  UnexpectedTranscriptText,
   waitOutcome,
   wantedOutput,
   describeChanges,
@@ -64,6 +65,7 @@ import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Reco
 import { productEnv } from './environment';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
+import { windowsLauncher } from './windows-console';
 import { sessionMismatch } from './session-list';
 import { approveAuthorizationPage, authorizationPageTitle, loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { lagged } from './terminal-lag';
@@ -278,7 +280,7 @@ const TODO_CARD_HEAD = /^(?:(?:Used|Read) TodoList|Update todos(?: · .*)?)$/;
 const TODO_CARD_ROW = /^ [ │]+([○●✓]) (.+?)\s*$/;
 const TUI_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'completed', failed: 'failed', stopped: 'killed' };
 const MOVED_TO_BACKGROUND = 'to background. /tasks to view.';
-const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Command already finished.', 'Command is still starting'];
+const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Command already finished.', 'Command is still starting', 'Task is still starting', 'Task cannot be moved to background', 'Tasks cannot be moved to background'];
 const COMPACTION_DONE = 'Compaction complete';
 const COMPACTION_CANCELLED = 'Compaction cancelled';
 const NEW_SESSION_NOTICE = 'Started a new session (';
@@ -380,7 +382,7 @@ const GOAL_KEEP_MODE = ['Start in Always Ask', 'Keep Ask When Needed and start']
 const GOAL_PAUSED = 'Goal paused. Use `/goal resume` to continue.';
 const GOAL_CANCELLED = 'Goal cancelled.';
 const GOAL_TURN_CANCELLED = ['Error: Goal cancelled', 'Error: Goal continuation cancelled'];
-const GOAL_RESUME_INPUT = 'Resume the active goal.';
+const GOAL_RESUMED = `${DONE_MARK} Goal resumed by the user.`;
 const GOAL_BADGE = /\[goal ● (active|paused|blocked) · /;
 const PLAN_ALREADY = 'Plan mode is already ';
 const PLAN_NOTICES = ['Plan mode: ', PLAN_ALREADY, 'Error: Failed to set plan mode'] as const;
@@ -1699,24 +1701,29 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     return { size: this.size, ...(this.models.length === 0 ? {} : { models: this.models }), ...(this.resumeCommand === undefined ? {} : { resumeCommand: this.resumeCommand }) };
   }
 
-  async expectTranscript(text: string): Promise<void> {
+  async expectTranscript(text: string, expectedCount: 0 | 1 = 1): Promise<void> {
+    if (expectedCount === 0) await this.idleScreen('expectTranscript()');
     if (this.fullscreen) {
       await this.inExpandedView(async (view) => {
         const counted = (screen: Screen): Screen | undefined => (transcriptCount(screen, text, view.isGroup) > 0 ? screen : undefined);
         const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, counted, async (shown) => counted(await view.whole(shown, showsConversationStart)));
         const shown = 'over' in settled ? settled.over : settled.found;
         const screen = this.turnOver(shown) ? await view.whole(shown, showsConversationStart) : shown;
-        this.checkTranscriptCount(text, screen, shown, view.isGroup);
+        this.checkTranscriptCount(text, expectedCount, screen, shown, view.isGroup);
       });
       return;
     }
     const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, (screen) => (transcriptCount(screen, text) > 0 ? screen : undefined));
     const screen = 'over' in settled ? settled.over : settled.found;
-    this.checkTranscriptCount(text, screen, screen, noGroups);
+    this.checkTranscriptCount(text, expectedCount, screen, screen, noGroups);
   }
 
-  private checkTranscriptCount(text: string, screen: Screen, shown: Screen, isGroup: IsGroup): void {
+  private checkTranscriptCount(text: string, expectedCount: 0 | 1, screen: Screen, shown: Screen, isGroup: IsGroup): void {
     const times = transcriptCount(screen, text, isGroup);
+    if (expectedCount === 0) {
+      if (times > 0) throw new UnexpectedTranscriptText(text, times, conversationEntries(screen));
+      return;
+    }
     if (times === 0) {
       throw this.failure(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation. It shows:\n${conversationEntries(screen)}`, shown);
     }
@@ -2295,6 +2302,19 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     throw this.failure(`expectShellOutput() found no line ${JSON.stringify(line)} in the output of ${JSON.stringify(command)}: ${got}`, settled.over);
   }
 
+  async expectWindowsConsoleRestored(): Promise<void> {
+    if (!this.left) throw new Error('expectWindowsConsoleRestored() needs exit() first.');
+    const match = this.exitStatus?.exec(this.output);
+    if (!match) throw this.failure('The launcher did not report the CLI exit.', await this.read());
+    const line = this.output.slice(match.index).replaceAll(TERMINAL_ESCAPE, '');
+    const modes = /modes=(\d+),(\d+)\./.exec(line);
+    if (!modes || Number(modes[1]) === 0 || modes[1] !== modes[2]) {
+      throw this.failure(`Windows console input mode was not restored: ${line.slice(0, 96)}`, await this.read());
+    }
+    await this.terminal.flush();
+    if (this.terminal.isAlternateScreen()) throw this.failure('The CLI left the alternate screen open.', await this.read());
+  }
+
   async expectTerminalRestored(): Promise<void> {
     if (!this.left) throw new Error('expectTerminalRestored() reads the shell after the CLI has left; call exit() first.');
     const exitStatus = this.exitStatus;
@@ -2405,6 +2425,22 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       return this.sentMessage(screen, current, text) && latestUserMessage(current)?.startsWith(text) === true && latestTurn(current).length > 0 ? ('sent' as const) : undefined;
     });
     if (outcome === 'still') throw this.failure('retrySend() chose Retry, but the session was still in use: the terminal UI asked whether to take it over.', await this.read());
+    this.steered = [];
+  }
+
+  async pasteWindowsImage(text: string, width: number, height: number): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) throw this.failure('pasteWindowsImage() needs an idle product.', screen);
+    this.assertEmptyInput('pasteWindowsImage()', screen);
+    this.write(paste(`${text} `));
+    await this.wait('the question before Alt+V', current => composerText(current) === text ? true : undefined);
+    this.write('\x1bv');
+    const held = await this.wait('a pasted Windows image in the input', current => {
+      const now = composerText(current) ?? '';
+      return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
+    });
+    if (!held.endsWith(`(${width}×${height})]`)) throw this.failure(`The pasted image did not match ${width}×${height}: ${held}`, await this.read());
+    await this.enter(held, screen);
     this.steered = [];
   }
 
@@ -3134,11 +3170,10 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const failures = goalCommandFailures(before);
     this.write(paste(`${GOAL_COMMAND} ${action}`));
     this.write(KEYS.enter);
-    const evidence = action === 'resume' ? `the user message ${JSON.stringify(GOAL_RESUME_INPUT)} to appear in the transcript` : `the transcript to record ${JSON.stringify(action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED)}`;
+    const line = action === 'pause' ? GOAL_PAUSED : action === 'resume' ? GOAL_RESUMED : GOAL_CANCELLED;
+    const evidence = `the transcript to record ${JSON.stringify(line)}`;
     const outcome = await this.wait(evidence, (screen) => {
       if (goalCommandFailures(screen) > failures) return screen;
-      if (action === 'resume') return this.sentMessage(before, screen, GOAL_RESUME_INPUT) ? 'done' : undefined;
-      const line = action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED;
       return this.appeared(before, screen, (shown) => statusLines(shown, line)) ? 'done' : undefined;
     });
     if (outcome !== 'done') throw this.failure(`controlGoal() saw the CLI fail to ${action} the goal.`, outcome);
@@ -3992,7 +4027,7 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, mcpAuthorization, terminalLagMs, configuredModel, kimiCliMigration, secondTerminal, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, mcpAuthorization, terminalLagMs, configuredModel, kimiCliMigration, secondTerminal, windowsConsole, windowsClipboard, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
@@ -4030,7 +4065,13 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   let exitMarker: string | undefined;
   let pty: IPty;
   if (process.platform === 'win32') {
-    pty = spawn(process.execPath, args, options);
+    if (windowsConsole || windowsClipboard) {
+      exitMarker = `WIN_EXIT_${randomUUID()}=`;
+      const probe = await windowsLauncher(home, args, exitMarker, windowsClipboard);
+      pty = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probe], options);
+    } else {
+      pty = spawn(process.execPath, args, options);
+    }
   } else {
     exitMarker = `E2E_CLI_EXIT_${randomUUID()}=`;
     await writeFile(launcher, [[process.execPath, ...args].map(quote).join(' '), `printf '\\n${exitMarker}%s\\n' "$?"`, 'stty -a', ''].join('\n'));

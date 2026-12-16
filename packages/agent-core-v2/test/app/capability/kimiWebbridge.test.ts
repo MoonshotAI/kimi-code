@@ -7,12 +7,12 @@ import { Readable, Writable } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { InstallPluginInput, IPluginService } from '#/app/plugin/plugin';
+import type { InstallPluginInput, IPluginService } from '#/features/plugin/app/plugin';
 import type {
   IPluginMarketplaceService,
   MarketplacePluginInstall,
-} from '#/app/plugin/marketplaceService';
-import type { ResolvedMarketplacePluginInstallOptions } from '#/app/plugin/pluginService';
+} from '#/features/plugin/app/marketplaceService';
+import type { ResolvedMarketplacePluginInstallOptions } from '#/features/plugin/app/pluginService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import {
   __kimiWebbridgeInternals,

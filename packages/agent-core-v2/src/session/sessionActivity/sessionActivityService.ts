@@ -12,14 +12,14 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import type { TurnEndReason } from '#/agent/loop/turnEvents';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
   CompactionCancelled,
   CompactionCompleted,
   CompactionScheduleChanged,
   CompactionStarted,
-} from '#/agent/fullCompaction/compactionOps';
+} from '#/features/compaction/compactionOps';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {

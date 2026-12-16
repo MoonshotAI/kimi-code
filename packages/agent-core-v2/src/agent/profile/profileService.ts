@@ -19,7 +19,7 @@ import {
     modelPolicyViolation,
     type ManagedModelsPolicy,
 } from '#/app/managedPolicy/managedPolicy';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { Error2, ErrorCodes } from '#/errors';
 import { fromLlmModelSpec, UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
