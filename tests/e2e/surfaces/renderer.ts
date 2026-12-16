@@ -590,6 +590,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private inUse: { readonly text: string; readonly before: number } | undefined;
   private terminalReadable = false;
   private reports: BackgroundReports | undefined;
+  private continuation: {
+    readonly session: string | undefined;
+    readonly prompt: string;
+    readonly replies: readonly string[];
+    readonly stops: number;
+  } | undefined;
   private readonly kimi: RendererSignIn | undefined;
   private readonly opener: RendererBrowser | undefined;
 
@@ -1820,14 +1826,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async waitIdle(): Promise<void> {
+    const pending = this.continuation;
     let ask: Ask | undefined;
-    await this.settle('the turn to end', async () => {
+    const label = pending ? 'a new reply, failure or stop after Continue' : 'the turn to end';
+    await this.settle(label, async () => {
       ask = await this.askShown();
-      return ask !== undefined;
+      return ask !== undefined || (pending !== undefined && this.openSessionId() !== pending.session);
+    }, [], async () => {
+      if (!(await this.idle())) return false;
+      if (!pending) return true;
+      if ((await this.failureCards().count()) > 0 || (await this.stoppedMarks()) > pending.stops) return true;
+      const replies = await this.replyTexts();
+      return replies.length > pending.replies.length || replies.some(text => !pending.replies.includes(text));
     });
+    if (pending && (this.openSessionId() !== pending.session || (await this.latestPromptId()) !== pending.prompt)) {
+      throw new Error(`waitIdle() lost the original conversation after Continue.\n${await this.describe()}`);
+    }
     if (ask === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (ask === 'approval') throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${await this.describe()}`);
     if (ask === 'plan') throw new Error(`waitIdle() found the turn waiting: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
+    this.continuation = undefined;
   }
 
   async expectTool(expectation: ToolExpectation): Promise<void> {
@@ -1897,8 +1915,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const card = await failure.elementHandle({ timeout: TIMEOUTS.wait });
     const pressed = await failure.getByRole('button', { name: CONTINUE, exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
     if (card === null || pressed === null) throw new Error(`continue() lost the failed turn before it could press Continue.\n${await this.describe()}`);
+    const session = this.openSessionId();
+    const prompt = await this.latestPromptId();
+    if (!prompt) throw new Error(`continue() could not identify the failed turn.\n${await this.describe()}`);
+    const replies = await this.replyTexts();
+    const stops = await this.stoppedMarks();
     await pressed.click({ timeout: TIMEOUTS.wait });
     await card.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    this.continuation = { session, prompt, replies, stops };
   }
 
   async pinSession(): Promise<void> {
@@ -3970,6 +3994,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private turnItems(): Locator {
     return this.userRows().last().locator('xpath=following-sibling::*[@role="listitem"]');
+  }
+
+  private async latestPromptId(): Promise<string | undefined> {
+    const [id] = await attributesOf(this.userRows().last().locator('[data-turn-id]'), 'data-turn-id');
+    return id ?? undefined;
+  }
+
+  private async replyTexts(): Promise<string[]> {
+    return (await this.replies().allTextContents()).map(squashed).filter(Boolean);
   }
 
   private replies(): Locator {
