@@ -7,13 +7,15 @@ import {
 	CellCanvas,
 	detach,
 	type Element,
+	ensureExtras,
 	hooksSymbol,
 	insertChild,
+	invalidateLayout,
 	layoutSymbol,
 	type PaintContext,
 } from "../dom/element.ts";
 import { intrinsicWidth, naturalHeight } from "../dom/layout.ts";
-import { replaceTextWhileLayingOut, Span, TextBlock } from "../dom/text.ts";
+import { moveTextWhileLayingOut, replaceTextWhileLayingOut, Span, TextBlock } from "../dom/text.ts";
 import { visibleWidth } from "../utils.ts";
 
 type InlineNode = Span | string;
@@ -52,12 +54,56 @@ export function linesElement(lines: readonly string[]): TextBlock | BlankRows {
 	return block;
 }
 
-/** Shows `lines` in a block linesElement() made, or returns false when they show no text and need blank rows. */
-export function updateLinesElement(block: TextBlock, lines: readonly string[]): boolean {
-	const nodes = inlineNodesOf(lines);
-	if (!hasText(nodes)) return false;
-	replaceTextWhileLayingOut(block, nodes);
-	return true;
+/**
+ * Shows what `fresh` shows in `old` and returns old, or returns fresh where old is another kind of element. Old keeps
+ * each of its elements that fresh has one of the same kind in place of, with fresh's text and style, so text selected
+ * in them stays selected while their block streams in, as a browser keeps a selection in the nodes an update changes.
+ */
+export function keepElements(old: Element, fresh: Element): Element {
+	if (old.constructor !== fresh.constructor) return fresh;
+	if (old instanceof MarkdownTable && fresh instanceof MarkdownTable) return old.take(fresh) ? old : fresh;
+	if (old instanceof WidthSwitch && fresh instanceof WidthSwitch) return old.take(fresh) ? old : fresh;
+	if (old instanceof MarkdownQuote && fresh instanceof MarkdownQuote) old.take(fresh);
+	else if (old instanceof AnsiRule && fresh instanceof AnsiRule) old.take(fresh);
+	else if (old instanceof TextBlock && fresh instanceof TextBlock) {
+		takeStyle(old, fresh);
+		moveTextWhileLayingOut(fresh, old);
+	} else if (old instanceof Box && fresh instanceof Box) {
+		takeStyle(old, fresh);
+		keepChildren(old, fresh);
+	} else {
+		return fresh;
+	}
+	return old;
+}
+
+/** Makes the children of `fresh` the box's, keeping each of its own that fresh has one of the same kind in place of. */
+function keepChildren(box: Box, fresh: Box): void {
+	const own = box.children;
+	setChildren(
+		box,
+		fresh.children.map((child, index) => (index < own.length ? keepElements(own[index]!, child) : child)),
+	);
+}
+
+/** Gives the element the style and copy prefix of `fresh`, and marks it to be laid out again if its style changes. */
+function takeStyle(element: Element, fresh: Element): void {
+	const node = element[layoutSymbol];
+	const style = node.style;
+	const next = fresh[layoutSymbol].style;
+	const copyPrefix = fresh[layoutSymbol].extras?.copyPrefix;
+	if (copyPrefix !== node.extras?.copyPrefix) ensureExtras(node).copyPrefix = copyPrefix;
+	const keys = Object.keys(style);
+	if (
+		keys.length === Object.keys(next).length &&
+		keys.every((key) => Reflect.get(style, key) === Reflect.get(next, key))
+	) {
+		return;
+	}
+	for (const key of keys) Reflect.deleteProperty(style, key);
+	Object.assign(style, next);
+	node.firstDirtyChild = 0;
+	invalidateLayout(element);
 }
 
 /**
@@ -86,7 +132,7 @@ export function setChildren(box: Box, children: readonly Element[]): void {
 /** Paints a line of ANSI text, made for the width it is laid out at, on each of its rows. Nothing in it is text. */
 export class AnsiRule extends CellCanvas {
 	static override readonly reportsLayoutChanges = true;
-	private readonly lineAt: (width: number) => string;
+	private lineAt: (width: number) => string;
 	private parsedWidth = -1;
 	private parsed: ParsedLine | undefined;
 
@@ -94,6 +140,19 @@ export class AnsiRule extends CellCanvas {
 		super();
 		this.lineAt = lineAt;
 		this.style.userSelect = "none";
+	}
+
+	/** Paints the line of `fresh` from now on. */
+	take(fresh: AnsiRule): void {
+		this.lineAt = fresh.lineAt;
+		takeStyle(this, fresh);
+		this.redraw();
+	}
+
+	/** Measures and paints the line again, for a line that changes while the width it is laid out at stays. */
+	redraw(): void {
+		this.parsed = undefined;
+		invalidateLayout(this);
 	}
 
 	protected override measureWidth(width: number): number {
@@ -128,12 +187,31 @@ export class WidthSwitch extends Box {
 		},
 	};
 
-	private readonly choices: readonly (readonly [element: Element, minWidth: number])[];
+	private choices: readonly (readonly [element: Element, minWidth: number])[];
 
 	constructor(choices: readonly (readonly [element: Element, minWidth: number])[]) {
 		super();
 		this.choices = choices;
 		this.append(...choices.map(([element]) => element));
+	}
+
+	/**
+	 * Shows the choices of `fresh`, keeping each of these that fresh has one of the same kind in place of. Returns false,
+	 * and changes nothing, when fresh has another number of choices.
+	 */
+	take(fresh: WidthSwitch): boolean {
+		if (fresh.choices.length !== this.choices.length) return false;
+		this.choices = fresh.choices.map(
+			([element, minWidth], index) => [keepElements(this.choices[index]![0], element), minWidth] as const,
+		);
+		setChildren(
+			this,
+			this.choices.map(([element]) => element),
+		);
+		// The minimum widths may differ, which changes the choice a width shows.
+		this[layoutSymbol].firstDirtyChild = 0;
+		invalidateLayout(this);
+		return true;
 	}
 
 	private choose(width: number): Element {
@@ -171,17 +249,17 @@ export class MarkdownQuote extends Box {
 		this.content.append(...blocks);
 		this.append(this.content);
 	}
+
+	/** Shows the blocks of `fresh` in this quote's, keeping those of the same kind, with the color of fresh's bar. */
+	take(fresh: MarkdownQuote): void {
+		this[layoutSymbol].style.borderLeftColor = fresh[layoutSymbol].style.borderLeftColor;
+		keepElements(this.content, fresh.content);
+		invalidateLayout(this);
+	}
 }
 
 function quoteContentWidth(width: number): number {
 	return width >= BARRED_QUOTE_WIDTH ? width - 2 : width;
-}
-
-function bar(text: string, lineStyle: (line: string) => string): AnsiRule {
-	const rule = new AnsiRule(() => lineStyle(text));
-	rule.style.width = visibleWidth(text);
-	rule.style.flexShrink = 0;
-	return rule;
 }
 
 /**
@@ -199,8 +277,11 @@ export class MarkdownTable extends Box {
 			}
 		},
 	};
-	private readonly cells: TextBlock[][];
-	private readonly columnWidths: (width: number) => readonly number[] | undefined;
+	private readonly cells: (readonly TextBlock[])[] = [];
+	// The borders and bars, for take() to draw again in the column widths and style of the table it takes.
+	private readonly rules: AnsiRule[] = [];
+	private columnWidths: (width: number) => readonly number[] | undefined;
+	private lineStyle: (line: string) => string;
 
 	/**
 	 * `rows` holds the ANSI text of each cell, the header row first, and `lineStyle` styles each row's line of
@@ -213,31 +294,70 @@ export class MarkdownTable extends Box {
 	) {
 		super();
 		this.columnWidths = columnWidths;
-		this.cells = rows.map((row) =>
-			row.map((text) => {
-				const cell = new TextBlock();
-				cell.append(...inlineNodesOf([lineStyle(text)]));
-				cell.style.flexShrink = 0;
-				return cell;
-			}),
-		);
-		const border = (left: string, middle: string, right: string): AnsiRule =>
-			new AnsiRule((width) => {
-				const cells = (this.columnWidths(width) ?? []).map((cellWidth) => "─".repeat(cellWidth));
-				return lineStyle(`${left}─${cells.join(`─${middle}─`)}─${right}`);
-			});
-		this.append(border("┌", "┬", "┐"));
-		for (const [index, cells] of this.cells.entries()) {
-			if (index > 1) this.append(border("├", "┼", "┤"));
-			const row = new Box();
-			row.style.flexDirection = "row";
-			for (const [column, cell] of cells.entries()) row.append(bar(column === 0 ? "│ " : " │ ", lineStyle), cell);
-			row.append(bar(" │", lineStyle));
-			this.append(row);
-			// A separator always follows the header, even when the table has no rows under it.
-			if (index === 0) this.append(border("├", "┼", "┤"));
+		this.lineStyle = lineStyle;
+		this.append(this.border("┌", "┬", "┐"), this.border("└", "┴", "┘"));
+		for (const row of rows) {
+			this.addRow(
+				row.map((text) => {
+					const cell = new TextBlock();
+					cell.append(...inlineNodesOf([lineStyle(text)]));
+					cell.style.flexShrink = 0;
+					return cell;
+				}),
+			);
 		}
-		this.append(border("└", "┴", "┘"));
+	}
+
+	/**
+	 * Shows the cells of `fresh`, a table of the same columns, in this table's cells, and adds the rows that fresh has
+	 * after them. Returns false, and changes nothing, when fresh has other columns or fewer rows.
+	 */
+	take(fresh: MarkdownTable): boolean {
+		if (fresh.cells.length < this.cells.length || fresh.cells[0]?.length !== this.cells[0]?.length) return false;
+		this.columnWidths = fresh.columnWidths;
+		this.lineStyle = fresh.lineStyle;
+		for (const [index, cells] of fresh.cells.entries()) {
+			const own = this.cells[index];
+			if (!own) this.addRow(cells);
+			else for (const [column, cell] of cells.entries()) moveTextWhileLayingOut(cell, own[column]!);
+		}
+		// The column widths may differ, which moves every cell and changes every border, and the style every bar.
+		for (const rule of this.rules) rule.redraw();
+		this[layoutSymbol].firstDirtyChild = 0;
+		invalidateLayout(this);
+		return true;
+	}
+
+	private border(left: string, middle: string, right: string): AnsiRule {
+		const rule = new AnsiRule((width) => {
+			const cells = (this.columnWidths(width) ?? []).map((cellWidth) => "─".repeat(cellWidth));
+			return this.lineStyle(`${left}─${cells.join(`─${middle}─`)}─${right}`);
+		});
+		this.rules.push(rule);
+		return rule;
+	}
+
+	private bar(text: string): AnsiRule {
+		const rule = new AnsiRule(() => this.lineStyle(text));
+		rule.style.width = visibleWidth(text);
+		rule.style.flexShrink = 0;
+		this.rules.push(rule);
+		return rule;
+	}
+
+	/** Adds a row of the cells above the bottom border, with the border that separates it from the row above. */
+	private addRow(cells: readonly TextBlock[]): void {
+		const index = this.cells.length;
+		this.cells.push(cells);
+		const row = new Box();
+		row.style.flexDirection = "row";
+		for (const [column, cell] of cells.entries()) row.append(this.bar(column === 0 ? "│ " : " │ "), cell);
+		row.append(this.bar(" │"));
+		// A separator always follows the header, even when the table has no rows under it.
+		const added =
+			index === 0 ? [row, this.border("├", "┼", "┤")] : index === 1 ? [row] : [this.border("├", "┼", "┤"), row];
+		const bottom = this[layoutSymbol].children.length - 1;
+		for (const [offset, element] of added.entries()) insertChild(this, element, bottom + offset);
 	}
 
 	private heightAt(width: number): number {

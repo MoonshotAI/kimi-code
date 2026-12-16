@@ -401,6 +401,11 @@ export function replaceTextWhileLayingOut(container: TextBlock | Span, nodes: re
 	invalidateLayout(block);
 }
 
+/** Moves the children of `from` into `to`, in place of its own, as replaceTextWhileLayingOut() replaces them. */
+export function moveTextWhileLayingOut(from: TextBlock, to: TextBlock): void {
+	replaceTextWhileLayingOut(to, [...from[contentSymbol].nodes]);
+}
+
 function setTextContent(container: TextBlock | Span, text: string): void {
 	const list = container[contentSymbol].nodes;
 	if (text === "" ? list.length === 0 : list.length === 1 && list[0] === text) return;

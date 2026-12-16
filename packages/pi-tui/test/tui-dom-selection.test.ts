@@ -687,6 +687,77 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("keeps a drag's selection in a list, a table or a quote while more of it streams in", async () => {
+		const cases = [
+			["Intro.\n\n- first item\n- second item", "\n- [ ] third item", "second", "Intro.\n\n- first item\n- second"],
+			["Intro.\n\n| a | b |\n|---|---|\n| one | two |", "\n| a wider cell | four |", "one", "Intro.\n\na\tb\none"],
+			["Intro.\n\n> first line\n> second line", "\n> third line", "second", "Intro.\n\nfirst line\nsecond"],
+		] as const;
+		for (const [text, more, word, copied] of cases) {
+			const screen = new Screen(40, 12);
+			try {
+				const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
+				const lines = await screen.show(markdown[DOM_ELEMENT]());
+				const row = lines.findIndex((line) => line.includes(word));
+				const end: Cell = [visibleWidth(lines[row]!.slice(0, lines[row]!.indexOf(word))) + word.length - 1, row];
+				await screen.input(press([0, 0]), drag(end));
+				const highlighted = screen.highlighted();
+				for (let length = 1; length <= more.length; length++) {
+					markdown.setText(text + more.slice(0, length));
+					markdown[DOM_ELEMENT]();
+					await screen.tui.draw();
+					assert.deepStrictEqual(screen.highlighted(), highlighted, `after ${JSON.stringify(more.slice(0, length))}`);
+				}
+				await screen.input(release(end));
+				assert.strictEqual(screen.copied.at(-1), copied);
+			} finally {
+				screen.stop();
+			}
+		}
+	});
+
+	it("copies a list item that becomes a task while it streams in with its checkbox", async () => {
+		const screen = new Screen(40, 6);
+		try {
+			const text = "Intro.\n\n- first item\n- [ ] task item";
+			const markdown = new Markdown("Intro.\n\n- first item\n-", 0, 0, defaultMarkdownTheme);
+			await screen.show(markdown[DOM_ELEMENT]());
+			for (let length = "Intro.\n\n- first item\n-".length + 1; length <= text.length; length++) {
+				markdown.setText(text.slice(0, length));
+				markdown[DOM_ELEMENT]();
+				await screen.tui.draw();
+			}
+			assert.strictEqual(await screen.select([0, 0], [39, 3]), "Intro.\n\n- first item\n- [ ] task item");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a selection in a Markdown document when its theme changes", async () => {
+		const screen = new Screen(40, 8);
+		try {
+			const markdown = new Markdown("A paragraph of text.\n\n```js\nconst x = 1;\n```", 0, 0, defaultMarkdownTheme);
+			const lines = await screen.show(markdown[DOM_ELEMENT]());
+			const code = lines.findIndex((line) => line.includes("const x"));
+			const copied = await screen.select([2, 0], [lines[code]!.indexOf("x"), code]);
+			assert.strictEqual(copied, "paragraph of text.\n\nconst x");
+			const highlighted = screen.highlighted();
+			const one = lines[code]!.indexOf("1");
+			const unstyled = screen.tui.cell(one, code);
+			markdown.setTheme({
+				...defaultMarkdownTheme,
+				highlightCode: (source) => source.split("\n").map((line) => `\x1b[31m${line}\x1b[39m`),
+			});
+			markdown[DOM_ELEMENT]();
+			await screen.tui.draw();
+			assert.notDeepStrictEqual(screen.tui.cell(one, code), unstyled);
+			assert.deepStrictEqual(screen.highlighted(), highlighted);
+			assert.strictEqual(await screen.copy(), "paragraph of text.\n\nconst x");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("drops the selection when the text it ends in leaves the document", async () => {
 		const screen = new Screen(40, 6);
 		try {

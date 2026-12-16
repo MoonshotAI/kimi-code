@@ -12,11 +12,11 @@ import {
 	BlankRows,
 	CodeBlockElement,
 	inlineNodesOf,
+	keepElements,
 	linesElement,
 	MarkdownQuote,
 	MarkdownTable,
 	setChildren,
-	updateLinesElement,
 	WidthSwitch,
 } from "./markdown-elements.ts";
 
@@ -519,9 +519,6 @@ interface ElementContext {
 
 const TOP_LEVEL: ElementContext = { lineStyle: (line) => line };
 
-/** Blocks whose elements are built from their structure, which cannot show a new version of the block in place. */
-const STRUCTURED_BLOCKS: ReadonlySet<string> = new Set(["list", "blockquote", "table", "latexBlock", "hr"]);
-
 interface BlockElements extends HighlightedCode {
 	readonly raw: string;
 	readonly type: string;
@@ -557,9 +554,11 @@ export class Markdown implements DomComponent {
 	// elements do not model, so with either the tree shows the rendered lines instead.
 	private elementRoot?: Box;
 	private readonly elementsShowLines: boolean;
-	// The text and top-level blocks the element tree shows; the blocks are undefined until built and after invalidate().
+	// The text and top-level blocks the element tree shows; the blocks are undefined until built.
 	private elementText?: string;
 	private elementBlocks?: BlockElements[];
+	// Set by invalidate(): the next update shows every block again, in the elements it has, rather than reuse it as is.
+	private restyleElements = false;
 
 	constructor(
 		text: string,
@@ -583,12 +582,21 @@ export class Markdown implements DomComponent {
 		this.clearRenderCache();
 	}
 
+	/** Shows the text in `theme` from the next render on, in the elements it shows it in now where they can take it. */
+	setTheme(theme: MarkdownTheme): void {
+		this.theme = theme;
+		this.invalidate();
+	}
+
 	invalidate(): void {
 		this.clearRenderCache();
-		// The theme may have changed, which changes every styled line and the default style's prefix.
+		// The theme may have changed, which changes every styled line and the default style's prefix, and the code the
+		// element tree highlighted.
 		this.blocks = undefined;
 		this.defaultStylePrefix = undefined;
-		this.elementBlocks = undefined;
+		this.elementText = undefined;
+		this.restyleElements = true;
+		for (const block of this.elementBlocks ?? []) block.highlightedCode = undefined;
 	}
 
 	private clearRenderCache(): void {
@@ -696,7 +704,7 @@ export class Markdown implements DomComponent {
 		const text = this.text;
 		const hasText = text.trim() !== "";
 		const tokens = hasText ? this.tokensOf(text.replace(/\t/g, "   ")) : [];
-		const reuse = !hasText || Object.keys((tokens as TokensList).links).length === 0;
+		const reuse = !this.restyleElements && (!hasText || Object.keys((tokens as TokensList).links).length === 0);
 		const blocks = this.blockElementsOf(tokens, reuse);
 		const children: Element[] = [];
 		for (const [index, block] of blocks.entries()) {
@@ -717,12 +725,13 @@ export class Markdown implements DomComponent {
 		setChildren(root, children);
 		this.elementText = text;
 		this.elementBlocks = blocks;
+		this.restyleElements = false;
 	}
 
 	/**
 	 * The top-level blocks of the text. Each keeps the elements of a block with the same source from the last update,
-	 * when reference links do not make the same source render differently, or else updates the elements of the block
-	 * it replaces in place, or else builds new ones.
+	 * when reference links do not make the same source render differently, or else shows its new version in the
+	 * elements of the block it replaces, keeping those of the same kind, or else in new ones.
 	 */
 	private blockElementsOf(tokens: readonly Token[], reuse: boolean): BlockElements[] {
 		const previous = this.elementBlocks ?? [];
@@ -739,14 +748,10 @@ export class Markdown implements DomComponent {
 		return tokens.map((token, index) => {
 			const kept = reused[index];
 			if (kept) return kept;
+			const block = this.newBlockElements(token);
 			const replaced = previous[index];
-			if (replaced && !taken.has(replaced) && replaced.type === token.type) {
-				const code: HighlightedCode = {};
-				if (this.updateBlockElement(replaced.element, token, code)) {
-					return { ...replaced, raw: token.raw, highlightedCode: code.highlightedCode };
-				}
-			}
-			return this.newBlockElements(token);
+			if (!replaced || taken.has(replaced)) return block;
+			return { ...block, element: keepElements(replaced.element, block.element), blank: replaced.blank };
 		});
 	}
 
@@ -756,18 +761,6 @@ export class Markdown implements DomComponent {
 			? this.imageElement(token, code)
 			: this.withHighlightedCode(code, () => this.blockElement(token, TOP_LEVEL));
 		return { raw: token.raw, type: token.type, element, highlightedCode: code.highlightedCode };
-	}
-
-	/** Shows a new version of a top-level block in the elements of the old one, when they can take it. */
-	private updateBlockElement(element: Element, token: Token, code: HighlightedCode): boolean {
-		if (isImageLine(token.raw)) return false;
-		if (token.type === "code") {
-			if (!(element instanceof CodeBlockElement)) return false;
-			this.withHighlightedCode(code, () => this.updateCode(element, token as Tokens.Code, TOP_LEVEL));
-			return true;
-		}
-		if (STRUCTURED_BLOCKS.has(token.type) || !(element instanceof TextBlock)) return false;
-		return updateLinesElement(element, this.renderToken(token, 0));
 	}
 
 	/** The highlighted code the element tree keeps for each top-level block, by the block's source. */

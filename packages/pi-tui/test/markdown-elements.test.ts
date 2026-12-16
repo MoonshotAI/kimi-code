@@ -1,5 +1,6 @@
 import assert from "node:assert";
 import { after, describe, it } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { Chalk } from "chalk";
 import { Markdown, type MarkdownTheme } from "../src/components/markdown.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
@@ -10,6 +11,7 @@ import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { Box, CellCanvas, type Element, layoutSymbol } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { isTextSelectable, TextBlock } from "../src/dom/text.ts";
+import { renderLatex } from "../src/latex.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { defaultMarkdownTheme } from "./test-themes.ts";
 import { TestTui } from "./test-tui.ts";
@@ -247,6 +249,53 @@ const KNOWN_DEPARTURES = ["deep quote", "nested quote"]
 const STREAMED =
 	"# Report\n\nA paragraph with **bold** and `code`.\n\n- one\n- two\n  - nested\n\n```js\nconst x = 1;\nconst y = 2;\n```\n\n> quoted text\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\nTail paragraph.";
 
+/**
+ * A document whose blocks change shape as it streams in: items become tasks with wider markers, code gains blank
+ * lines, the table gains rows that widen its columns, and the formula grows wider than the narrow width.
+ */
+const STREAMED_STRUCTURES = [
+	"Intro paragraph.",
+	"",
+	...Array.from({ length: 11 }, (_, index) => `${index + 1}. item ${index + 1}`),
+	"   - nested under the eleventh",
+	"",
+	"     ```js",
+	"     const nested = 1;",
+	"     ```",
+	"",
+	"- [ ] task one",
+	"- [x] task two",
+	"",
+	"```",
+	"first code line",
+	"",
+	"third code line",
+	"```",
+	"",
+	"| name | value |",
+	"|------|-------|",
+	"| a | 1 |",
+	"| a much longer name | 22 |",
+	"| ccc | 333 |",
+	"",
+	"> quoted line one",
+	"> - quoted item",
+	">",
+	"> | q | r |",
+	"> |---|---|",
+	"> | 1 | 2 |",
+	">",
+	"> quoted line two",
+	"",
+	"$$",
+	String.raw`\sum_{i=0}^{n} \alpha_i + \frac{a}{b}`,
+	"$$",
+	"",
+	"---",
+	"",
+	"Tail paragraph.",
+].join("\n");
+
 function paintedText(buffer: CellBuffer): string {
 	return Array.from({ length: buffer.height }, (_, y) => buffer.rowText(y).trimEnd()).join("\n");
 }
@@ -313,6 +362,48 @@ describe("Markdown elements", () => {
 			if (paintedText(buffer) !== paintedText(whole)) mismatches.push(length);
 		}
 		assert.deepStrictEqual(mismatches, []);
+	});
+
+	it("paints a document whose lists, table and quote stream in as one built at once, styles included", () => {
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		const theme = appTheme(3);
+		const rows = 60;
+		const streamed = new Markdown("", 0, 0, theme, undefined, { renderLatex });
+		const document = new TuiDocument({ requestRender: () => {} });
+		document.root.append(streamed[DOM_ELEMENT]());
+		const mismatches: number[] = [];
+		for (let length = 1; length <= STREAMED_STRUCTURES.length; length++) {
+			// Now and then a width too narrow for the table or the formula shows its source instead.
+			const width = length % 7 === 0 ? 12 : 40;
+			const text = STREAMED_STRUCTURES.slice(0, length);
+			streamed.setText(text);
+			streamed[DOM_ELEMENT]();
+			layoutDocument(document, width, rows);
+			const buffer = new CellBuffer(width, rows);
+			paintDocument(document, buffer);
+			const whole = paintElements(new Markdown(text, 0, 0, theme, undefined, { renderLatex }), width, rows);
+			if (!isDeepStrictEqual(rowsOf(buffer), rowsOf(whole))) mismatches.push(length);
+		}
+		assert.deepStrictEqual(mismatches, []);
+	});
+
+	it("shows a document in a new theme as one built in that theme", () => {
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		const width = 40;
+		const rows = 60;
+		const markdown = new Markdown(STREAMED_STRUCTURES, 0, 0, appTheme(1), undefined, { renderLatex });
+		const document = new TuiDocument({ requestRender: () => {} });
+		document.root.append(markdown[DOM_ELEMENT]());
+		layoutDocument(document, width, rows);
+		paintDocument(document, new CellBuffer(width, rows));
+		markdown.setTheme(appTheme(3));
+		markdown[DOM_ELEMENT]();
+		layoutDocument(document, width, rows);
+		const buffer = new CellBuffer(width, rows);
+		paintDocument(document, buffer);
+		const rebuilt = new Markdown(STREAMED_STRUCTURES, 0, 0, appTheme(3), undefined, { renderLatex });
+		assert.deepStrictEqual(rowsOf(buffer), rowsOf(paintElements(rebuilt, width, rows)));
+		assert.deepStrictEqual(markdown.render(width), rebuilt.render(width));
 	});
 
 	it("keeps the elements of the blocks a streamed document has written, and lays out only the last one", () => {
