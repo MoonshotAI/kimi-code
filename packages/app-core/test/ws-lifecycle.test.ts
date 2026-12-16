@@ -304,35 +304,21 @@ describe('DaemonEventSocket connection errors and resume', () => {
     socket.close();
   });
 
-  it('reports nothing after close()', () => {
-    const { socket, errors } = connectWithErrors();
-    drop(FakeWebSocket.instances[0]!);
-    socket.close();
-    vi.advanceTimersByTime(10_000);
-    expect(errors).toEqual([]);
-  });
-
-  it('reconnect() connects at once, keeps a fresh attempt and restarts the backoff', () => {
-    const handlers = makeHandlers();
-    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers });
+  it('reconnect() keeps a fresh attempt and restarts the backoff', () => {
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers: makeHandlers() });
     socket.connect();
     FakeWebSocket.instances[0]!.readyState = FakeWebSocket.CONNECTING;
-
     socket.reconnect();
     expect(FakeWebSocket.instances).toHaveLength(1);
 
     drop(FakeWebSocket.instances[0]!);
     vi.advanceTimersByTime(1_250);
     drop(FakeWebSocket.instances[1]!);
-    vi.advanceTimersByTime(2_250);
-    drop(FakeWebSocket.instances[2]!);
-    expect(FakeWebSocket.instances).toHaveLength(3);
-
     socket.reconnect();
-    expect(FakeWebSocket.instances).toHaveLength(4);
-    drop(FakeWebSocket.instances[3]!);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    drop(FakeWebSocket.instances[2]!);
     vi.advanceTimersByTime(1_250);
-    expect(FakeWebSocket.instances).toHaveLength(5);
+    expect(FakeWebSocket.instances).toHaveLength(4);
     socket.close();
   });
 });

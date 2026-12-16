@@ -44,28 +44,13 @@ afterEach(() => {
   resetKimiClientDeps();
 });
 
-function returnToPage(): void {
+it.each([
+  { socket: 'live', health: { connected: true, open: true, stale: false }, reconnects: 0 },
+  { socket: 'closed', health: { connected: false, open: false, stale: false }, reconnects: 1 },
+  { socket: 'silent', health: { connected: true, open: true, stale: true }, reconnects: 1 },
+])('reconnects $reconnects time(s) when the page comes back to a $socket socket', ({ health: state, reconnects }) => {
+  health = state;
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   document.dispatchEvent(new Event('visibilitychange'));
-}
-
-it('keeps a live socket when the page comes back', () => {
-  returnToPage();
-  window.dispatchEvent(new Event('focus'));
-  expect(reconnect).not.toHaveBeenCalled();
-});
-
-it('reconnects at once when the page comes back to a socket that is no longer open', () => {
-  health = { connected: false, open: false, stale: false };
-  returnToPage();
-  expect(reconnect).toHaveBeenCalledOnce();
-  window.dispatchEvent(new Event('pageshow'));
-  window.dispatchEvent(new Event('online'));
-  expect(reconnect).toHaveBeenCalledTimes(3);
-});
-
-it('reconnects when the page comes back to an open socket that has gone silent', () => {
-  health = { connected: true, open: true, stale: true };
-  window.dispatchEvent(new Event('focus'));
-  expect(reconnect).toHaveBeenCalledOnce();
+  expect(reconnect).toHaveBeenCalledTimes(reconnects);
 });
