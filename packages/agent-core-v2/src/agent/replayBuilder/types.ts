@@ -1,5 +1,5 @@
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
-import type { AgentTaskInfo } from '#/agent/task/task';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
 import type { CompactionResult } from '#/features/compaction/types';
 import type { TurnEndReason } from '#/agent/loop/turnEvents';
 import type { AgentConfigData, AgentConfigUpdateData } from '#/agent/profile/profile';

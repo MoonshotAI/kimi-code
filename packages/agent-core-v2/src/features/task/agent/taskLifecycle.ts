@@ -9,7 +9,7 @@ import { agentTaskInfo } from './handler';
 import { TaskStarted, TaskTerminated } from './taskOps';
 import { createTaskCompletionEntry } from './taskOutput';
 import type { AgentTaskInfo } from './types';
-import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '../toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 
 export interface AgentTaskNotificationSink {
   notify(entry: UserMessage): void;

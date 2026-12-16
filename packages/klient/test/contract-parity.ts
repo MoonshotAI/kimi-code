@@ -150,7 +150,7 @@ import type {
   PromptAbortedEvent,
   PromptCompletedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
-import type { TaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
+import type { TaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import type {
   ToolCallDeltaEvent,
   ToolCallStartedEvent,

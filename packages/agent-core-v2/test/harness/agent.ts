@@ -41,7 +41,7 @@ import {
 import type { RunShellCommandInput, RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import type { AgentTaskInfo } from '#/agent/task/task';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';

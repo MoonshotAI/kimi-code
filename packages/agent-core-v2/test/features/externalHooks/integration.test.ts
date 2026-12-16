@@ -36,8 +36,8 @@ import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskStarted } from '#/agent/task/taskOps';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { TaskStarted } from '#/features/task/agent/taskOps';
 import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,
@@ -48,7 +48,7 @@ import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
 import { makeHookRunner } from './runner-stub';
-import type { AgentTaskInfo } from '#/agent/task/task';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
 import type { FullCompactionTask } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';

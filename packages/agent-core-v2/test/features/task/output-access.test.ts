@@ -10,13 +10,13 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ExternalFileBody } from '@moonshot-ai/core/tool/output-store';
 import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
-import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
-import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
+import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
+import { TaskOutputTool } from '#/features/task/tools/task-output/taskOutputTool';
 import {
   AgentTaskRequestService,
   AgentTaskService,
   type IAgentTaskHistoryService,
-} from '#/agent/task/taskService';
+} from '#/features/task/agent/taskService';
 import {
   createAgentTaskPersistence,
   createTaskChannel,

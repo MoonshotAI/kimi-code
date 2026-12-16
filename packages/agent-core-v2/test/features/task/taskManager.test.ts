@@ -7,8 +7,8 @@ import { join } from 'pathe';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
-import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
-import { AgentTaskService } from '#/agent/task/taskService';
+import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
+import { AgentTaskService } from '#/features/task/agent/taskService';
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';

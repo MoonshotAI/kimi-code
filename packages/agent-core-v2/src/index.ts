@@ -386,23 +386,23 @@ export * from '#/agent/toolPolicy/evaluate';
 export * from '#/agent/toolPolicy/toolPolicy';
 export * from '#/agent/toolPolicy/toolPolicyService';
 
-import '#/agent/task/configSection';
+import '#/features/task/agent/configSection';
 export {
   resolveAgentTaskConfig,
   resolvePrintBackgroundMode,
   type AgentTaskConfig,
   type PrintBackgroundMode,
-} from '#/agent/task/configSection';
-export * from '#/agent/task/printDefaults';
-export * from '#/agent/tools/task/task-list/task-list';
-export * from '#/agent/tools/task/task-output/task-output';
-export * from '#/agent/tools/task/task-stop/task-stop';
-export * from '#/agent/tools/task/task-wait/task-wait';
-export * from '#/agent/task/task';
-export * from '#/agent/task/taskLifecycle';
-export * from '#/agent/task/taskOps';
-export * from '#/agent/task/taskOutput';
-export * from '#/agent/task/taskService';
+} from '#/features/task/agent/configSection';
+export * from '#/features/task/agent/printDefaults';
+export * from '#/features/task/tools/task-list/task-list';
+export * from '#/features/task/tools/task-output/task-output';
+export * from '#/features/task/tools/task-stop/task-stop';
+export * from '#/features/task/tools/task-wait/task-wait';
+export * from '#/features/task/agent/task';
+export * from '#/features/task/agent/taskLifecycle';
+export * from '#/features/task/agent/taskOps';
+export * from '#/features/task/agent/taskOutput';
+export * from '#/features/task/agent/taskService';
 import '#/features/cron/configSection';
 export * from '#/features/cron/cronTask';
 export * from '#/features/cron/configSection';

@@ -92,7 +92,7 @@ export type { CompactionResult } from '@moonshot-ai/agent-core-v2/features/compa
 export type {
   BackgroundTaskStartedEvent,
   BackgroundTaskTerminatedEvent,
-} from '@moonshot-ai/agent-core-v2/agent/task/types';
+} from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 
 export type { CronFiredEvent } from '@moonshot-ai/agent-core-v2/features/cron/cronOps';
 

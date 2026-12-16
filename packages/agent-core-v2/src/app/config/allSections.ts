@@ -8,7 +8,7 @@ import '#/project/projectAgentProfileLoader/configSection';
 import '#/features/plan/configSection';
 import '#/features/cron/configSection';
 import '#/agent/permissionRules/configSection';
-import '#/agent/task/configSection';
+import '#/features/task/agent/configSection';
 import '#/agent/tools/os/read/configSection';
 import '#/persistence/configSection';
 import '#/features/providerCatalog/config/configSection';

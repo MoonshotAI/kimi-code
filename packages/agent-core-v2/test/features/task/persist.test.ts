@@ -5,8 +5,8 @@ import { dirname, join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { AgentTaskPersistence } from '#/agent/task/task';
-import type { AgentTaskSpillTarget } from '#/agent/task/persist';
+import { AgentTaskPersistence } from '#/features/task/agent/task';
+import type { AgentTaskSpillTarget } from '#/features/task/agent/persist';
 import { recordingAppendFs } from './stubs';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';

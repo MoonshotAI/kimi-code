@@ -7,11 +7,11 @@ import {
   okTextToolReturn,
   type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
-import { IAgentTaskHistoryService } from '#/agent/task/taskService';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { TERMINAL_STATUSES } from '#/agent/task/types';
-import { formatTaskWallTime } from '#/agent/task/wallTime';
-import { taskToolPreparation } from '#/agent/tools/task/taskPrepared';
+import { IAgentTaskHistoryService } from '#/features/task/agent/taskService';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import { TERMINAL_STATUSES } from '#/features/task/agent/types';
+import { formatTaskWallTime } from '#/features/task/agent/wallTime';
+import { taskToolPreparation } from '#/features/task/tools/taskPrepared';
 import { ITaskStopTool, TaskStopInputSchema, type TaskStopInput } from './task-stop';
 import TASK_STOP_DESCRIPTION from './task-stop.md?raw';
 

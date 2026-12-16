@@ -11,7 +11,7 @@ import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
+import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import { AgentEvent2 } from '#/app/event/event2';

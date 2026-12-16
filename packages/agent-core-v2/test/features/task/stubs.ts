@@ -5,8 +5,8 @@ import {
   AgentTaskPersistence,
   type AgentTaskInfo,
   IAgentTaskService,
-} from '#/agent/task/task';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
+} from '#/features/task/agent/task';
+import { TaskStarted, TaskTerminated } from '#/features/task/agent/taskOps';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import type { WireRecord } from '#/wire/record';
 import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
@@ -21,8 +21,8 @@ import { toolExecutorHook } from '../../harness/toolHooks';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { ToolExecutor as HandlerToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type { ToolExecutionHandler, ToolOutputStore, ToolPreparation } from '@moonshot-ai/core/tool/types';
-import { AgentTaskRequestService, AgentTaskService } from '#/agent/task/taskService';
-import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { AgentTaskRequestService, AgentTaskService } from '#/features/task/agent/taskService';
+import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {

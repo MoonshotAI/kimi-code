@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ToolCall, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { AgentTaskLifecycleBridge, type AgentTaskNotificationSink } from '#/agent/task/taskLifecycle';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
-import type { ProcessTaskInfo } from '#/agent/task/types';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import { AgentTaskLifecycleBridge, type AgentTaskNotificationSink } from '#/features/task/agent/taskLifecycle';
+import { TaskStarted, TaskTerminated } from '#/features/task/agent/taskOps';
+import type { ProcessTaskInfo } from '#/features/task/agent/types';
 import type { AgentToolExecutionHandler, AgentToolFields, IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolExecutionSnapshot, ToolResult } from '@moonshot-ai/core/tool/types';
 import type { AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';

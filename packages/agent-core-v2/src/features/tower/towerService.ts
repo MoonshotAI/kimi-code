@@ -23,8 +23,8 @@ import {
 } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import type { AgentTaskInfo } from '#/agent/task/types';
-import { TaskTerminatedNotice } from '#/agent/task/taskOps';
+import type { AgentTaskInfo } from '#/features/task/agent/types';
+import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { rejectToolCall } from '#/agent/toolExecutor/toolResult';

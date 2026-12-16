@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
-import { renderNotificationXml } from '#/agent/task/notificationXml';
-import { AgentTaskPersistence } from '#/agent/task/persist';
-import { restoreTaskCompletions } from '#/agent/task/completionRestore';
-import { agentTaskInfo, type AgentTaskFields } from '#/agent/task/handler';
+import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
+import { renderNotificationXml } from '#/features/task/agent/notificationXml';
+import { AgentTaskPersistence } from '#/features/task/agent/persist';
+import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
+import { agentTaskInfo, type AgentTaskFields } from '#/features/task/agent/handler';
 import {
   AgentTaskRequestService,
   AgentTaskService,
   type IAgentTaskHistoryService,
-} from '#/agent/task/taskService';
+} from '#/features/task/agent/taskService';
 import type { AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolExecutionStatus } from '@moonshot-ai/core/tool/types';
 import type { IWireService } from '#/wire/wire';

@@ -9,7 +9,7 @@
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
 # Index (34 sections · 2 overlay(s))
-#   background               src/agent/task/configSection.ts
+#   background               src/features/task/agent/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
 #   cron                     src/features/cron/configSection.ts
 #   database                 src/persistence/configSection.ts
@@ -36,7 +36,7 @@
 #   skills                   src/features/skill/catalog/configSection.ts
 #   subagent                 src/features/subagent/session/configSection.ts
 #   swarm                    src/features/swarm/configSection.ts
-#   task                     src/agent/task/configSection.ts
+#   task                     src/features/task/agent/configSection.ts
 #   thinking                 src/features/providerCatalog/config/configSection.ts
 #   tokenCounting            src/features/tokenCounting/agent/configSection.ts
 #   tools                    src/agent/toolPolicy/configSection.ts
@@ -48,7 +48,7 @@
 
 # ##########################################################################
 # background
-#   owner: src/agent/task/configSection.ts
+#   owner: src/features/task/agent/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -478,7 +478,7 @@ timeout_ms = 7200000
 
 # ##########################################################################
 # task
-#   owner: src/agent/task/configSection.ts
+#   owner: src/features/task/agent/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:

@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { say } from '@moonshot-ai/testkit/model';
 
-import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
+import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import {
   homeDirServices,
   openTestAgent,

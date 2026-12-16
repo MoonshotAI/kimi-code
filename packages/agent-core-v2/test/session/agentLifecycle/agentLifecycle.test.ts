@@ -60,7 +60,7 @@ import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { AgentToolDedupeService } from '#/agent/toolDedupe/toolDedupeService';

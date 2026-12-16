@@ -6,15 +6,15 @@ import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { IHostProcess } from '#/os/interface/hostProcess';
-import { type AgentTaskInfo, IAgentTaskService } from '#/agent/task/task';
+import { type AgentTaskInfo, IAgentTaskService } from '#/features/task/agent/task';
 import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { ErrorCodes } from '#/errors';
-import { ITaskStopTool } from '#/agent/tools/task/task-stop/task-stop';
-import { IAgentTaskOutputService, createTaskCompletionEntry, emptyOutputSnapshot } from '#/agent/task/taskOutput';
+import { ITaskStopTool } from '#/features/task/tools/task-stop/task-stop';
+import { IAgentTaskOutputService, createTaskCompletionEntry, emptyOutputSnapshot } from '#/features/task/agent/taskOutput';
 import { sessionOccupiedError } from '#/persistence/interface/sessionLock';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { interactions } from '#/human/interaction/facade';
@@ -31,7 +31,7 @@ import {
   type TestAgentContext,
   type TestAgentInput,
 } from '../../harness';
-import { submitPromptTurn } from '../loop/stubs';
+import { submitPromptTurn } from '../../agent/loop/stubs';
 import { runNativeTool as executeTool } from '../../tools/fixtures/execute-tool';
 import {
   restoreTaskHistory,

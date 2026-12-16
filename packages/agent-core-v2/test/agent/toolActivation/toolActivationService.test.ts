@@ -672,7 +672,7 @@ describe('AgentToolActivationService', () => {
     });
 
     it('feeds every built-in contribution through the App-scope assembly unchanged', async () => {
-      expect(builtinToolContributions).toHaveLength(10);
+      expect(builtinToolContributions).toHaveLength(6);
       contributions.push(...builtinToolContributions);
       profileData.activeToolNames = [];
       const { app, agent } = createScopeTree(

@@ -1,5 +1,5 @@
-import type { AgentTaskInfo } from '#/agent/task/task';
-import { formatTaskWallTime } from '#/agent/task/wallTime';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
+import { formatTaskWallTime } from '#/features/task/agent/wallTime';
 
 export function terminalReason(info: AgentTaskInfo): 'timed_out' | 'stopped' | 'failed' | undefined {
   if (info.status === 'timed_out') return 'timed_out';
