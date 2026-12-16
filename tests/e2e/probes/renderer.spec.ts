@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { readSidebar, RendererSurface } from '../surfaces/renderer';
+import { SecondTab } from '../surfaces/second-tab';
 
 function renderer(page: Page): RendererSurface {
   return new RendererSurface(page, '/project', async () => page, undefined, undefined);
@@ -47,6 +48,35 @@ function conversation(...turns: [string, string][]): string {
 test('a real empty sidebar can prove the list is empty', async ({ page }) => {
   await page.setContent('<aside><button>New Session</button></aside>');
   await renderer(page).expectSessions([]);
+});
+
+test('an empty draft proves absence even when the sidebar still shows the old question', async ({ page }) => {
+  const driver = renderer(page);
+  await page.setContent(`<aside>Earlier question</aside><div class="chat-scroll"><div class="empty-composer">${editor}</div></div>`);
+  await driver.expectTranscript('Earlier question', 0);
+  await expect(driver.expectTranscript('Earlier question')).rejects.toThrow(/^expectTranscript\(\) did not find/);
+});
+
+test('a visible editor alone cannot prove absence while the conversation is unavailable', async ({ page }) => {
+  await page.setContent(`<aside>Earlier question</aside><div class="chat-scroll">Loading</div>${editor}`);
+  await expect(renderer(page).expectTranscript('Earlier question', 0)).rejects.toThrow(/^expectTranscript\(\) could not read/);
+  await page.close();
+  await expect(renderer(page).expectTranscript('Earlier question', 0)).rejects.toThrow(/closed/i);
+});
+
+test('absence checks read earlier prompts and repeated replies, not the sidebar', async ({ page }) => {
+  const driver = renderer(page);
+  await page.setContent(`<aside>Elsewhere</aside>${conversation(['Earlier', reply('Same')], ['Later', reply('Same')])}`);
+  await driver.expectTranscript('Elsewhere', 0);
+  await expect(driver.expectTranscript('Earlier', 0)).rejects.toMatchObject({ text: 'Earlier', count: 1 });
+  await expect(driver.expectTranscript('Same', 0)).rejects.toMatchObject({ text: 'Same', count: 2 });
+});
+
+test('a second tab checks absence against its own transcript', async ({ page }) => {
+  const html = conversation(['In this tab', reply('Reply')]);
+  const tab = await SecondTab.open(page, `data:text/html,${encodeURIComponent(html)}`, '/project', 2);
+  await tab.expectTranscript('Elsewhere', 0);
+  await expect(tab.expectTranscript('In this tab', 0)).rejects.toMatchObject({ text: 'In this tab', count: 1 });
 });
 
 test('reply scope ends at the next prompt but transcript scope includes earlier turns', async ({ page }) => {
