@@ -123,6 +123,7 @@ export interface ConfigEffectiveOverlay {
     domain: string,
     value: unknown,
     rawSnake: Record<string, unknown>,
+    getEnv?: (name: string) => string | undefined,
   ): unknown;
 }
 
