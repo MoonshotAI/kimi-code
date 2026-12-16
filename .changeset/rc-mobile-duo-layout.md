@@ -1,5 +1,5 @@
 ---
-"kimi-code-app": minor
+"kimi-code-app": patch
 ---
 
-Redesign the Remote Control web UI for phones and iPhone Duo with bottom navigation tabs, grouped session lists, a single-line composer with model pill underneath, a card-based account and preferences sheet, and a three-column unfolded layout while keeping iPad and desktop on the desktop layout.
+Redesign the mobile browser layout for remote sessions with bottom navigation tabs, a single-line composer, and a three-column view on iPhone Duo.
