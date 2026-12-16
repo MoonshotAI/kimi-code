@@ -4808,16 +4808,18 @@ describe('state lock recovery and prepared writes', () => {
     expect(await lockExists(lockPath)).toBe(false);
   });
 
-  it.each(['win32', 'linux'] as const)('preserves persistent lock access errors on %s', async (platform) => {
+  it.each([
+    ['win32', 4],
+    ['linux', 1],
+  ] as const)('preserves persistent lock access errors on %s', async (platform, attempts) => {
     onPlatform(platform);
     const denied = Object.assign(new Error('permission denied'), { code: 'EPERM' });
     const openSpy = vi.mocked(open).mockClear().mockRejectedValue(denied);
-    const writer = new TowerStore(repo, { stateLockTimeoutMs: 50, stateLockPollMs: 1 });
+    const writer = new TowerStore(repo, { stateLockPollMs: 1 });
 
     await expect(writer.registerAgent(rosterEntry({ name: 'w1', kind: 'worker' }))).rejects.toBe(denied);
 
-    if (platform === 'linux') expect(openSpy).toHaveBeenCalledTimes(1);
-    expect(openSpy.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(openSpy).toHaveBeenCalledTimes(attempts);
     expect((await store.load()).roster.agents).toEqual([]);
   });
 
