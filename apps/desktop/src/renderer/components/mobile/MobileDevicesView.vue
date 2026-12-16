@@ -40,7 +40,7 @@ const currentOnline = computed(
 );
 
 const orderedDevices = computed<RcDevice[]>(() =>
-  [...devices.value].sort((a, b) => {
+  devices.value.toSorted((a, b) => {
     const ca = isCurrent(a.device_id) ? 1 : 0;
     const cb = isCurrent(b.device_id) ? 1 : 0;
     if (ca !== cb) return cb - ca;

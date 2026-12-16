@@ -3,8 +3,7 @@ import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { Session, WorkspaceGroup } from '../../src/renderer/types';
-import type { ConversationStatus } from '../../src/renderer/types';
+import type { ConversationStatus, Session, WorkspaceGroup } from '../../src/renderer/types';
 import type { RcDevice } from '@moonshot-ai/app-core/lib';
 
 vi.mock('@moonshot-ai/app-components', () => ({
@@ -99,7 +98,7 @@ function setupViewportForShell(initialWide: boolean) {
   return {
     setWide(matches: boolean) {
       mql.matches = matches;
-      for (const fn of [...wideMqlListeners]) fn({ matches });
+      for (const fn of wideMqlListeners) fn({ matches });
     },
   };
 }

@@ -28,19 +28,24 @@ describe('mobile shell route mapping', () => {
     });
   });
 
-  it('round-trips overlay pages and non-default root tabs', () => {
-    const cases: { narrow: NarrowDetail | null; tab: 'sessions' | 'projects' | 'devices' }[] = [
+  it('round-trips overlay pages', () => {
+    const cases: { narrow: NarrowDetail; tab: 'projects' | 'devices' }[] = [
       { narrow: { kind: 'projectSessions', workspaceId: 'w-1' }, tab: 'projects' },
       { narrow: { kind: 'deviceDetail', deviceId: 'dev-1' }, tab: 'devices' },
       { narrow: { kind: 'addProject' }, tab: 'projects' },
-      { narrow: null, tab: 'devices' },
-      { narrow: null, tab: 'projects' },
     ];
     for (const { narrow, tab } of cases) {
       const url = buildMobileUrl({ pathname: '/', search: '?rc=1' }, narrow, tab);
       const parsed = parseMobileLocation({ pathname: '/', search: url.slice(url.indexOf('?')) });
       expect(parsed.narrow).toEqual(narrow);
-      if (narrow === null) expect(parsed.activeTab).toBe(tab);
+    }
+  });
+
+  it('round-trips non-default root tabs on list root', () => {
+    for (const tab of ['devices', 'projects'] as const) {
+      const url = buildMobileUrl({ pathname: '/', search: '?rc=1' }, null, tab);
+      const parsed = parseMobileLocation({ pathname: '/', search: url.slice(url.indexOf('?')) });
+      expect(parsed).toEqual({ narrow: null, activeTab: tab });
     }
   });
 });

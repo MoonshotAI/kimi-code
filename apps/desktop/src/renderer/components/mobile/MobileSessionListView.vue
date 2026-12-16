@@ -97,7 +97,7 @@ const flatRows = computed<Session[]>(() => {
     const group = props.groups.find((g) => g.workspace.id === props.fixedWorkspaceId);
     return [...(group?.sessions ?? [])]
       .filter(matchesQuery)
-      .sort((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime());
+      .toSorted((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime());
   }
   const seen = new Set<string>();
   const merged: Session[] = [];
@@ -108,7 +108,7 @@ const flatRows = computed<Session[]>(() => {
   }
   return merged
     .filter(matchesQuery)
-    .sort((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime());
+    .toSorted((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime());
 });
 
 const sortedGroups = computed<WorkspaceGroup[]>(() => {
@@ -116,7 +116,7 @@ const sortedGroups = computed<WorkspaceGroup[]>(() => {
     g.sessions.length > 0 ? new Date(g.sessions[0]!.updatedAt ?? 0).getTime() : 0;
   return props.groups
     .map((g, index) => ({ g, index, ms: latestMs(g) }))
-    .sort((a, b) => b.ms - a.ms || a.index - b.index)
+    .toSorted((a, b) => b.ms - a.ms || a.index - b.index)
     .map((x) => x.g);
 });
 

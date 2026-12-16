@@ -1,5 +1,6 @@
 import { readSessionIdFromLocation, stripRcDevicePrefix } from '@moonshot-ai/app-core/lib';
-import type { MobileTabKey } from './MobileTabBar.vue';
+
+export type MobileTabKey = 'sessions' | 'projects' | 'devices';
 
 export type OverlayPage =
   | { kind: 'projectSessions'; workspaceId: string }
@@ -39,7 +40,7 @@ export function parseMobileLocation(loc: MobileRouteLocation): MobileRouteState 
   }
   const mView = params.get('mView');
   const mId = params.get('mId');
-  switch (mView) {
+  switch (mView ?? '') {
     case 'chat':
       return { narrow: { kind: 'chat' }, activeTab: 'sessions' };
     case 'project':

@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { PermissionMode } from '../../types';
-import type { Session, WorkspaceGroup } from '../../types';
-import type { ConversationStatus } from '../../types';
+import type { ConversationStatus, PermissionMode, Session, WorkspaceGroup } from '../../types';
 import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
 import type { RcDevice } from '@moonshot-ai/app-core/lib';
 import { copyTextToClipboard, deviceUrl, withRcQuery } from '@moonshot-ai/app-core/lib';
@@ -110,7 +108,7 @@ function writeMobileUrl(mode: 'push' | 'replace'): void {
   );
   const current = window.location.pathname + window.location.search + window.location.hash;
   if (current === target) return;
-  const state = { ...(window.history.state ?? {}) };
+  const state = { ...window.history.state };
   if (mode === 'push') window.history.pushState(state, '', target);
   else window.history.replaceState(state, '', target);
 }
