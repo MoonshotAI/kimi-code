@@ -137,6 +137,13 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   newSession: () => '用户新建一个会话',
   renameSession: (title) => `用户用 /title 将会话改名为${quote(title)}，再查询当前标题`,
   newWorktreeSession: () => '用户新建一个 worktree，并在里面开启新会话',
+  switchWorktree: (name) => `用户从 /worktree 切换到检出目录${quote(name)}`,
+  sendToBlockedWorktree: (text) => `用户发送${quote(text)}，看到创建工作树失败和可用处理方式`,
+  expectWorktreeWrite: (checkout, file) => `核对审批卡指向工作树 ${quote(checkout)} 下的 ${quote(file)}`,
+  resolveWorktreeFailure: (choice) => typeof choice === 'object'
+    ? `用户重开会话${quote(choice.session)}，从分支${quote(choice.branch)}重建工作树`
+    : `用户在创建失败后${choice === 'retry' ? '重试创建工作树' : '切回本地模式'}`,
+  refreshWorktrees: (sizes, total, open) => `用户刷新工作树磁盘用量，按会话核对 ${JSON.stringify(sizes)} MB，合计 ${total} MB${open === undefined ? '' : '，打开' + quote(open)}`,
   deleteWorktree: (choice, files) => `用户核对删除 worktree 会丢失 ${files} 个未提交文件，${choice === 'keep' ? '取消并保留' : '只删除 worktree，保留分支'}`,
   fork: () => '用户分叉当前会话，进入分叉出来的会话',
   deleteSession: (title) => `用户删除会话${quote(title)}`,

@@ -46,6 +46,7 @@ import {
   type GoalAction,
   type GoalState,
   type PlanModeState,
+  type WorktreeRecovery,
   type ToolExpectation,
   type ToolName,
   type ToolStatus,
@@ -146,6 +147,8 @@ const DELETE_WORKTREE = 'Delete Worktree';
 const WORKTREES_LOADING = 'Loading Worktrees…';
 const WORKTREES_LOAD_FAILED = 'Couldn’t load Worktrees.';
 const WORKTREES_REFRESH = 'Refresh';
+const WORKTREE_FAILED = 'Worktree creation failed';
+const USE_LOCAL = 'Use Local Mode';
 const WORKTREE_DRAFT = 'Environment: Worktree';
 const WORKTREE_PENDING_TURN = /^(?:Creating Worktree|Worktree created|Switched to Local Mode)$/;
 const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed changes)\./;
@@ -919,7 +922,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (worktree) await this.waitForWorktreeSetup(position);
   }
 
-  private async waitForWorktreeSetup(position: number): Promise<void> {
+  private async waitForWorktreeSetup(position: number, expected = 'Worktree created'): Promise<void> {
     const block = this.rowAt(position).locator('[data-worktree-create-block]');
     const checkout = block.locator('[data-step="create"][data-state="done"]');
     const outcome = block.getByRole('status').filter({ hasNotText: /^Creating Worktree$/ });
@@ -932,8 +935,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     } catch (cause) {
       throw new Error(`Waiting for ${phase} failed: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
-    if (status !== 'Worktree created') {
-      throw new Error(`The new session could not start in its worktree: ${status}\n${await this.describe()}`);
+    if (status !== expected) {
+      throw new Error(`Expected ${expected} from worktree setup, saw ${status}\n${await this.describe()}`);
     }
   }
 
@@ -2439,27 +2442,123 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     );
   }
 
+  async sendToBlockedWorktree(text: string): Promise<void> {
+    const verb = 'sendToBlockedWorktree()';
+    if (!(await this.idle()) || await this.conversationSize() !== 0 ||
+        !(await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible())) {
+      throw new Error(`${verb} needs a new Worktree draft.`);
+    }
+    await this.assertEmptyInput(verb);
+    await this.typeMessage(verb, text);
+    await this.pressSend();
+    const position = await this.wait('the pending worktree message', () => this.messageAfter(0, text));
+    await this.waitForWorktreeSetup(position, WORKTREE_FAILED);
+    const card = this.page.getByRole('group', { name: WORKTREE_FAILED, exact: true });
+    await this.wait('the failed checkout to offer a retry and local mode', async () =>
+      (await card.getByRole('button', { name: 'Retry', exact: true }).isVisible()) &&
+      (await card.getByRole('button', { name: USE_LOCAL, exact: true }).isVisible()) ? true : undefined,
+    );
+    this.steered = [];
+  }
+
+  async expectWorktreeWrite(checkout: string, file: string): Promise<void> {
+    const expected = join(checkout, file).replaceAll('\\', '/');
+    if (await this.pendingAsk('a write to the selected checkout') !== 'approval') {
+      throw new Error('expectWorktreeWrite() found no pending approval.');
+    }
+    const lines = (await this.approvalCard().innerText({ timeout: TIMEOUTS.wait })).split('\n').map((line) => line.trim());
+    if (APPROVAL_TITLES[lines[0]!] !== 'Write' || lines[1]?.replaceAll('\\', '/') !== expected) {
+      throw new Error(`expectWorktreeWrite() expected a write to ${expected}, saw ${lines.slice(0, 2).join(' ')}.`);
+    }
+  }
+
+  async resolveWorktreeFailure(choice: WorktreeRecovery): Promise<void> {
+    const verb = 'resolveWorktreeFailure()';
+    if (typeof choice === 'object') {
+      const target = await this.otherSessionTitled(verb, choice.session);
+      await this.press(verb, 'the session with a missing checkout', this.sessionRow(target).locator(SESSION_TITLE));
+      const missing = this.page.getByRole('group', { name: 'Worktree no longer exists', exact: true });
+      await this.wait('the missing worktree card for the selected conversation', async () =>
+        this.openSessionId() === target && (await missing.isVisible()) ? true : undefined,
+      );
+      const description = await missing.innerText({ timeout: TIMEOUTS.wait });
+      if (!description.includes(`from branch ${choice.branch} or `)) throw new Error(`${verb} was not offered branch ${choice.branch}: ${description}`);
+      await this.press(verb, 'Recreate Worktree', missing.getByRole('button', { name: 'Recreate Worktree', exact: true }));
+      await this.wait('the restored worktree and its message input', async () =>
+        !(await this.page.locator('[data-worktree-invalid]').isVisible()) && (await this.idle()) ? true : undefined,
+      );
+      await this.showOpenedSession(verb, choice.session, target);
+      return;
+    }
+    const card = this.page.getByRole('group', { name: WORKTREE_FAILED, exact: true });
+    if (!(await card.isVisible())) throw new Error(`${verb} found no failed Worktree creation to resolve.`);
+    const action = choice === 'retry' ? 'Retry' : USE_LOCAL;
+    await this.press(verb, action, card.getByRole('button', { name: action, exact: true }));
+    const outcome = choice === 'retry' ? 'Worktree created' : 'Switched to Local Mode';
+    const block = this.conversation().locator('[data-worktree-create-block]');
+    await this.wait(`the setup card to report ${outcome}`, async () =>
+      !(await card.isVisible()) && (await block.getByRole('status').innerText({ timeout: TIMEOUTS.wait })).trim() === outcome ? true : undefined,
+    );
+  }
+
+  async refreshWorktrees(sizesMB: Readonly<Record<string, number>>, total: number, open?: string): Promise<void> {
+    const verb = 'refreshWorktrees()';
+    const target = open === undefined ? undefined : await this.otherSessionTitled(verb, open);
+    const settings = await this.openSettings(verb, WORKTREE_SETTINGS);
+    try {
+      const listed = await this.refreshWorktreeRows(verb, settings);
+      const rows = settings.locator(WORKTREE_ROW);
+      if (listed.length !== Object.keys(sizesMB).length) {
+        throw new Error(`${verb} expected ${Object.keys(sizesMB).length} checkouts, saw ${JSON.stringify(listed)}.`);
+      }
+      const rowFor = (title: string) => rows.filter({ has: this.page.getByText(title, { exact: true }) });
+      for (const [title, size] of Object.entries(sizesMB)) {
+        const row = rowFor(title);
+        if (await row.count() !== 1 || !(await row.getByRole('button', { name: 'Open Session', exact: true }).isVisible())) {
+          throw new Error(`${verb} needs one linked checkout for ${JSON.stringify(title)}, saw ${JSON.stringify(listed)}.`);
+        }
+        const shown = await row.locator('.manage-row__details').innerText({ timeout: TIMEOUTS.wait });
+        if (shown.trim() !== `${size} MB`) throw new Error(`${verb} expected ${size} MB for ${JSON.stringify(title)}, saw ${shown}.`);
+      }
+      if (!(await settings.getByText(`Total: ${total} MB.`, { exact: true }).isVisible())) {
+        throw new Error(`${verb} expected a total of ${total} MB.\n${await this.describe()}`);
+      }
+      if (open !== undefined && target !== undefined) {
+        await this.press(verb, 'Open Session', rowFor(open).getByRole('button', { name: 'Open Session', exact: true }));
+        await this.showOpenedSession(verb, open, target);
+      }
+    } finally {
+      if (await settings.isVisible()) await this.closeSettings(verb, settings);
+    }
+  }
+
+  private async refreshWorktreeRows(verb: string, settings: Locator): Promise<string[]> {
+    const rows = settings.locator(WORKTREE_ROW);
+    const refresh = settings.getByRole('button', { name: WORKTREES_REFRESH, exact: true });
+    await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
+    await this.press(verb, WORKTREES_REFRESH, refresh);
+    const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
+      if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
+      if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
+      return { kind: 'listed' as const, shown: await rows.allTextContents() };
+    });
+    if (listed.kind === 'failed') throw new Error(`${verb} saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
+    return listed.shown;
+  }
+
   async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
     const settings = await this.openSettings('deleteWorktree()', WORKTREE_SETTINGS);
     const confirm = this.page.getByRole('dialog', { name: DELETE_WORKTREE, exact: true });
     try {
       const rows = settings.locator(WORKTREE_ROW);
-      const refresh = settings.getByRole('button', { name: WORKTREES_REFRESH, exact: true });
-      await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
-      await this.press('deleteWorktree()', WORKTREES_REFRESH, refresh);
-      const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
-        if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
-        if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
-        return { kind: 'listed' as const, shown: await rows.allTextContents() };
-      });
-      if (listed.kind === 'failed') throw new Error(`deleteWorktree() saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
-      if (listed.shown.length !== 1) {
-        throw new Error(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${listed.shown.length}: ${JSON.stringify(listed.shown)}.\n${await this.describe()}`);
+      const listed = await this.refreshWorktreeRows('deleteWorktree()', settings);
+      if (listed.length !== 1) {
+        throw new Error(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${listed.length}: ${JSON.stringify(listed)}.\n${await this.describe()}`);
       }
       const row = rows.first();
       const remove = row.getByRole('button', { name: 'Delete', exact: true });
       if ((await remove.getAttribute('aria-disabled')) === 'true') {
-        throw new Error(`deleteWorktree() found the Delete button of the worktree unavailable: ${listed.shown[0]}\n${await this.describe()}`);
+        throw new Error(`deleteWorktree() found the Delete button of the worktree unavailable: ${listed[0]}\n${await this.describe()}`);
       }
       await this.press('deleteWorktree()', 'Delete on the worktree row', remove);
       await this.wait(`the ${JSON.stringify(DELETE_WORKTREE)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));

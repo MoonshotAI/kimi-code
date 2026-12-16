@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
@@ -347,6 +347,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   newSession(): Promise<void> {
     return this.window().newSession();
+  }
+
+  sendToBlockedWorktree(text: string): Promise<void> {
+    return this.window().sendToBlockedWorktree(text);
+  }
+
+  expectWorktreeWrite(checkout: string, file: string): Promise<void> {
+    return this.window().expectWorktreeWrite(checkout, file);
+  }
+
+  resolveWorktreeFailure(choice: WorktreeRecovery): Promise<void> {
+    return this.window().resolveWorktreeFailure(choice);
+  }
+
+  refreshWorktrees(sizesMB: Readonly<Record<string, number>>, totalMB: number, open?: string): Promise<void> {
+    return this.window().refreshWorktrees(sizesMB, totalMB, open);
   }
 
   newWorktreeSession(): Promise<void> {

@@ -1925,10 +1925,54 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.wait('the new worktree session to be idle', (screen) => (this.turnOver(screen) ? true : undefined));
   }
 
+  async switchWorktree(name: string): Promise<void> {
+    const verb = 'switchWorktree()';
+    const before = await this.idleScreen(verb);
+    this.assertEmptyInput(verb, before);
+    const rows = await this.openWorktreePanel(verb, before);
+    try {
+      await this.selectCheckout(verb, name, rows);
+    } catch (error) {
+      await this.closeWorktreePanel();
+      throw error;
+    }
+    this.write(KEYS.enter);
+    const source = basename(this.workspace);
+    await this.wait(`the terminal to enter ${name}`, (screen) => {
+      if (screen.input !== 'editor' || worktreeLayer(screen.viewport) !== undefined) return undefined;
+      const notice = screen.viewport.map((line) => line.trim()).findLast((line) => /^(?:Back in |Now working in worktree )/.test(line));
+      const arrived = name === source
+        ? notice?.startsWith('Back in ') && notice.replaceAll('\\', '/').endsWith(`/${source}`)
+        : notice === `Now working in worktree ${name}`;
+      return arrived ? true : undefined;
+    });
+    this.turn = undefined;
+    this.queued = [];
+    this.recalled = undefined;
+    await this.wait('the selected checkout to be ready', (screen) => this.turnOver(screen) || undefined);
+  }
+
+  private async selectCheckout(verb: string, name: string, initial: readonly WorktreeRow[]): Promise<void> {
+    let rows = initial;
+    if (rows.filter((row) => row.name === name).length !== 1) {
+      throw this.failure(`${verb} needs one checkout named ${JSON.stringify(name)}, found ${JSON.stringify(rows.map((row) => row.name))}.`, await this.read());
+    }
+    for (let moves = 0; !rows.some((row) => row.name === name && row.selected); moves += 1) {
+      const from = rows.findIndex((row) => row.selected);
+      const to = rows.findIndex((row) => row.name === name);
+      if (from < 0 || to < 0 || moves >= initial.length) throw this.failure(`${verb} could not move the selection to ${name}.`, await this.read());
+      this.write(to > from ? KEYS.down : KEYS.up);
+      rows = await this.wait('the worktree selection to move', (screen) => {
+        const next = worktreePanel(screen.viewport)?.rows;
+        return next !== undefined && next.findIndex((row) => row.selected) !== from ? next : undefined;
+      });
+    }
+  }
+
   async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
     const before = await this.idleScreen('deleteWorktree()');
     this.assertEmptyInput('deleteWorktree()', before);
-    let rows = await this.openWorktreePanel('deleteWorktree()', before);
+    const rows = await this.openWorktreePanel('deleteWorktree()', before);
     try {
       const source = this.workspace.slice(Math.max(this.workspace.lastIndexOf('/'), this.workspace.lastIndexOf('\\')) + 1);
       const targets = rows.filter((row) => row.name !== source);
@@ -1936,15 +1980,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
         throw this.failure(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${targets.length}: ${JSON.stringify(rows.map((row) => row.name))}.`, await this.read());
       }
       const target = targets[0]!;
-      for (let moves = 0; !rows.some((row) => row.name === target.name && row.selected); moves += 1) {
-        const from = rows.findIndex((row) => row.selected);
-        if (from < 0 || moves >= rows.length) throw this.failure(`deleteWorktree() could not move the selection to ${target.name}.`, await this.read());
-        this.write(rows.findIndex((row) => row.name === target.name) > from ? KEYS.down : KEYS.up);
-        rows = await this.wait('the worktree selection to move', (screen) => {
-          const next = worktreePanel(screen.viewport)?.rows;
-          return next !== undefined && next.findIndex((row) => row.selected) !== from ? next : undefined;
-        });
-      }
+      await this.selectCheckout('deleteWorktree()', target.name, rows);
       this.write(KEYS.deleteWorktree);
       const asked = await this.wait(`the ${JSON.stringify(`Delete worktree ${target.name}?`)} confirmation, or a notice refusing it`, (screen) => {
         if (screen.viewport.some((line) => line.includes(`Delete worktree ${target.name}?`))) return { kind: 'asked' as const, screen };

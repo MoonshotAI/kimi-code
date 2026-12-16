@@ -257,6 +257,11 @@ export const VERBS = {
     absentBecause: { acp: 'ACP has no request that creates a worktree; an editor can only open a session in a folder that already is one.' },
     checksInterface: false,
   },
+  switchWorktree: { on: ['tui'], absentBecause: 'Only the terminal offers /worktree to start a session at an existing checkout.', checksInterface: true },
+  sendToBlockedWorktree: { on: ['desktop', 'web'], absentBecause: 'Only window clients hold the first message behind a worktree setup card.', checksInterface: true },
+  expectWorktreeWrite: { on: ['desktop', 'web'], absentBecause: 'Only the windows show the absolute target of the pending write during checkout recovery.', checksInterface: true },
+  resolveWorktreeFailure: { on: ['desktop', 'web'], absentBecause: 'Only the window clients show checkout failure and recreation cards.', checksInterface: true },
+  refreshWorktrees: { on: ['desktop', 'web'], absentBecause: 'Only window clients show checkout disk usage by session in Settings.', checksInterface: true },
   deleteWorktree: {
     on: ['tui', 'desktop', 'web'],
     absentBecause: { acp: 'ACP has no request that deletes a worktree.' },
@@ -589,6 +594,7 @@ export type BrowserControl = 'on' | 'off';
 export type PageDialogAnswerer = 'agent' | 'user';
 
 export type SitePermissionSetting = 'Ask' | 'Allow' | 'Block';
+export type WorktreeRecovery = 'retry' | 'local' | { readonly session: string; readonly branch: string };
 export type PlanModeState = 'on' | 'off';
 
 export type SwarmModeState = 'on' | 'off';
@@ -698,6 +704,11 @@ interface VerbSignatures {
   newSession(): Promise<void>;
   renameSession(title: string): Promise<void>;
   newWorktreeSession(): Promise<void>;
+  switchWorktree(name: string): Promise<void>;
+  sendToBlockedWorktree(text: string): Promise<void>;
+  expectWorktreeWrite(checkout: string, file: string): Promise<void>;
+  resolveWorktreeFailure(choice: WorktreeRecovery): Promise<void>;
+  refreshWorktrees(sizesMB: Readonly<Record<string, number>>, totalMB: number, open?: string): Promise<void>;
   deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void>;
   fork(): Promise<void>;
   deleteSession(title: string): Promise<void>;
