@@ -136,6 +136,23 @@ describe('DaemonKimiWebApi.addProvider', () => {
   });
 });
 
+describe('DaemonKimiWebApi.addProvider off effort', () => {
+  it('sends off_effort for a model that declares one', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(envelope(wireProvider, 201));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await makeApi().addProvider({
+      id: 'my-openai',
+      type: 'openai',
+      models: [{ model: 'gpt-4.1', maxContextSize: 1047576, supportEfforts: ['low', 'high'], offEffort: 'none' }],
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(init.body as string) as { models: Array<Record<string, unknown>> };
+    expect(body.models[0]).toMatchObject({ support_efforts: ['low', 'high'], off_effort: 'none' });
+  });
+});
+
 describe('DaemonKimiWebApi.updateProvider', () => {
   it('PUTs the snake_case replace body and maps { provider }', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
@@ -377,6 +394,7 @@ describe('DaemonKimiWebApi.getCatalogProvider', () => {
                 reasoning: true,
                 max_output_size: 32768,
                 support_efforts: ['low', 'high'],
+                off_effort: 'none',
               },
             ],
           },
@@ -387,7 +405,11 @@ describe('DaemonKimiWebApi.getCatalogProvider', () => {
 
     const [provider] = await makeApi().listCatalogProviders();
 
-    expect(provider?.models[0]).toMatchObject({ maxOutputSize: 32768, supportEfforts: ['low', 'high'] });
+    expect(provider?.models[0]).toMatchObject({
+      maxOutputSize: 32768,
+      supportEfforts: ['low', 'high'],
+      offEffort: 'none',
+    });
   });
 
   it('throws DaemonApiError carrying 50004 when the catalog is unavailable', async () => {

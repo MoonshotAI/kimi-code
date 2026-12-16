@@ -224,7 +224,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     expect(gateway['wire_type']).toBe('openai');
   });
 
-  it('lists thinking levels and max output for catalog models that declare them', async () => {
+  it('lists thinking levels, off effort, always-thinking and max output for catalog models that declare them', async () => {
     resetModelsDevUpstreamForTest();
     modelsDev = createModelCatalog();
     modelsDev.providers({
@@ -241,6 +241,14 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
             reasoning: true,
             reasoning_options: [{ type: 'effort', values: ['none', 'low', 'high', 'max'] }],
             modalities: { input: ['text', 'image', 'video'], output: ['text'] },
+          },
+          'always-1': {
+            id: 'always-1',
+            limit: { context: 200000 },
+            tool_call: true,
+            reasoning: true,
+            reasoning_options: [{ type: 'effort', values: ['low', 'high'] }],
+            modalities: { input: ['text'], output: ['text'] },
           },
           'plain-1': {
             id: 'plain-1',
@@ -260,11 +268,19 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     const thinker = body.data.items.find((item) => item['id'] === 'thinker') as Record<string, unknown>;
     const models = thinker['models'] as Array<Record<string, unknown>>;
     const think = models.find((model) => model['id'] === 'think-1');
-    expect(think).toMatchObject({ max_output_size: 32768, support_efforts: ['low', 'high', 'max'] });
+    expect(think).toMatchObject({
+      max_output_size: 32768,
+      support_efforts: ['low', 'high', 'max'],
+      off_effort: 'none',
+    });
     expect(think?.['capabilities']).toEqual(['image_in', 'video_in', 'thinking', 'tool_use']);
+    const always = models.find((model) => model['id'] === 'always-1');
+    expect(always?.['capabilities']).toEqual(['always_thinking', 'tool_use']);
+    expect(always).not.toHaveProperty('off_effort');
     const plain = models.find((model) => model['id'] === 'plain-1');
     expect(plain).not.toHaveProperty('max_output_size');
     expect(plain).not.toHaveProperty('support_efforts');
+    expect(plain).not.toHaveProperty('off_effort');
   });
 
   it('serves the second request from the in-memory cache', async () => {

@@ -511,3 +511,52 @@ describe('applyCatalogDefaults', () => {
     expect(row).not.toBe(before);
   });
 });
+
+describe('off effort and always-thinking', () => {
+  it('carries the catalog off effort into the row and the saved model', () => {
+    const row = catalogModelToRow(catalogModel({ offEffort: 'none' }));
+    expect(row.offEffort).toBe('none');
+    const input = buildAddProviderInput(validForm({ models: [row] }));
+    expect(input.models[0]).toMatchObject({ supportEfforts: ['low', 'high', 'max'], offEffort: 'none' });
+  });
+
+  it('reads the stored off effort back from config', () => {
+    const provider = { id: 'p', type: 'openai', models: [] } as unknown as Parameters<typeof providerModelRows>[0];
+    const rows = providerModelRows(provider, {
+      'p/m': { provider: 'p', model: 'm', maxContextSize: 1000, supportEfforts: ['low'], offEffort: 'none' },
+    });
+    expect(rows[0]?.offEffort).toBe('none');
+  });
+
+  it('fills the off effort with the levels and follows the catalog thinking tag on new rows', () => {
+    const toggle = applyCatalogDefaults(
+      { ...emptyModelRow(), model: 'kimi-k3' },
+      catalogModel({ offEffort: 'none' }),
+      { capabilities: true },
+    );
+    expect(toggle.offEffort).toBe('none');
+    expect(toggle.capabilities).toContain('thinking');
+
+    const always = applyCatalogDefaults(
+      { ...emptyModelRow(), model: 'kimi-k3' },
+      catalogModel({ capabilities: ['always_thinking', 'tool_use'] }),
+      { capabilities: true },
+    );
+    expect(always.capabilities).toEqual(['tool_use', 'always_thinking']);
+    expect(buildAddProviderInput(validForm({ models: [always] })).models[0]?.capabilities).toEqual([
+      'tool_use',
+      'always_thinking',
+    ]);
+  });
+
+  it('keeps an existing off effort and thinking tag on rows it must not retag', () => {
+    const before = modelRow({ supportEfforts: [], offEffort: 'minimal' });
+    const row = applyCatalogDefaults(
+      before,
+      catalogModel({ offEffort: 'none', capabilities: ['always_thinking'] }),
+      { capabilities: false },
+    );
+    expect(row.offEffort).toBe('minimal');
+    expect(row.capabilities).toEqual(['tool_use', 'thinking']);
+  });
+});

@@ -9,6 +9,7 @@ export interface ModelsDevModelItem {
   readonly reasoning: boolean;
   readonly max_output_size?: number;
   readonly support_efforts?: readonly string[];
+  readonly off_effort?: string;
 }
 
 export interface ModelsDevProviderItem {

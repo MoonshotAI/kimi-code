@@ -103,6 +103,7 @@ GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].id: str
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].max_context_size: integer minimum=1 maximum=9007199254740991
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].name: string optional
+GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].off_effort: string optional
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].reasoning: boolean
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].support_efforts: array optional
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].support_efforts[]: string
@@ -133,6 +134,7 @@ GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].id
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].max_context_size: integer minimum=1 maximum=9007199254740991
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].name: string optional
+GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].off_effort: string optional
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].reasoning: boolean
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].support_efforts: array optional
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].support_efforts[]: string
@@ -2639,6 +2641,7 @@ POST /api/v1/providers request.models[].display_name: string minLength=1 optiona
 POST /api/v1/providers request.models[].max_context_size: integer minimum=1 maximum=9007199254740991
 POST /api/v1/providers request.models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 POST /api/v1/providers request.models[].model: string minLength=1
+POST /api/v1/providers request.models[].off_effort: string minLength=1 optional
 POST /api/v1/providers request.models[].protocol: enum "anthropic"|"openai"|"openai_responses" optional
 POST /api/v1/providers request.models[].support_efforts: array optional
 POST /api/v1/providers request.models[].support_efforts[]: string minLength=1
@@ -4370,6 +4373,7 @@ PUT /api/v1/providers/{provider_id} request.models[].display_name: string minLen
 PUT /api/v1/providers/{provider_id} request.models[].max_context_size: integer minimum=1 maximum=9007199254740991
 PUT /api/v1/providers/{provider_id} request.models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 PUT /api/v1/providers/{provider_id} request.models[].model: string minLength=1
+PUT /api/v1/providers/{provider_id} request.models[].off_effort: string minLength=1 optional
 PUT /api/v1/providers/{provider_id} request.models[].protocol: enum "anthropic"|"openai"|"openai_responses" optional
 PUT /api/v1/providers/{provider_id} request.models[].support_efforts: array optional
 PUT /api/v1/providers/{provider_id} request.models[].support_efforts[]: string minLength=1

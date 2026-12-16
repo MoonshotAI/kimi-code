@@ -17,6 +17,7 @@ export interface ModelRow {
   displayName: string;
   capabilities: string[];
   supportEfforts: string[];
+  offEffort?: string;
   adaptiveThinking?: boolean;
   protocol?: ProviderModelProtocol;
   maxOutputSize?: number;
@@ -76,6 +77,7 @@ export function providerModelRows(
         : {}),
       ...(protocol !== undefined ? { protocol } : {}),
       ...(typeof record['maxOutputSize'] === 'number' ? { maxOutputSize: record['maxOutputSize'] } : {}),
+      ...(typeof record['offEffort'] === 'string' ? { offEffort: record['offEffort'] } : {}),
     });
   }
   return rows;
@@ -133,6 +135,7 @@ export function catalogModelToRow(model: AppCatalogModel): ModelRow {
     supportEfforts: [...(model.supportEfforts ?? [])],
     adaptiveThinking: true,
     ...(model.maxOutputSize !== undefined ? { maxOutputSize: model.maxOutputSize } : {}),
+    ...(model.offEffort !== undefined ? { offEffort: model.offEffort } : {}),
   };
 }
 
@@ -149,6 +152,18 @@ export function setManagedCapabilities(
     if (enabled.has(cap) && !next.includes(cap)) next.push(cap);
   }
   return next;
+}
+
+const THINKING_CAPABILITIES = ['thinking', 'always_thinking'] as const;
+
+function setThinkingCapability(capabilities: readonly string[], declared: ReadonlySet<string>): string[] {
+  const thinking = THINKING_CAPABILITIES.find((cap) => declared.has(cap));
+  if (thinking === undefined) return [...capabilities];
+  const others = new Set<string>(THINKING_CAPABILITIES.filter((cap) => cap !== thinking));
+  if (capabilities.includes(thinking) && !capabilities.some((cap) => others.has(cap))) {
+    return [...capabilities];
+  }
+  return [...capabilities.filter((cap) => !others.has(cap) && cap !== thinking), thinking];
 }
 
 export function normalizeEfforts(values: readonly string[]): string[] {
@@ -202,8 +217,12 @@ export function applyCatalogDefaults(
   if (row.supportEfforts.length === 0 && model.supportEfforts !== undefined) {
     next.supportEfforts = [...model.supportEfforts];
   }
+  if (row.offEffort === undefined && model.offEffort !== undefined) {
+    next.offEffort = model.offEffort;
+  }
   if (opts.capabilities) {
-    next.capabilities = setManagedCapabilities(row.capabilities, new Set(model.capabilities ?? []));
+    const declared = new Set(model.capabilities ?? []);
+    next.capabilities = setThinkingCapability(setManagedCapabilities(row.capabilities, declared), declared);
   }
   return next;
 }
@@ -251,6 +270,7 @@ function buildModels(rows: ModelRow[]): AddProviderModelInput[] {
       maxContextSize: Number(row.maxContextSize.trim()),
       ...(capabilities.length > 0 ? { capabilities } : {}),
       ...(row.supportEfforts.length > 0 ? { supportEfforts: [...row.supportEfforts] } : {}),
+      ...(row.offEffort !== undefined ? { offEffort: row.offEffort } : {}),
       ...(row.adaptiveThinking !== undefined ? { adaptiveThinking: row.adaptiveThinking } : {}),
       ...(row.protocol !== undefined ? { protocol: row.protocol } : {}),
       ...(row.maxOutputSize !== undefined ? { maxOutputSize: row.maxOutputSize } : {}),

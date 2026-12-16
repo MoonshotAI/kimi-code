@@ -2637,6 +2637,9 @@
                 "name": {
                   "type": "string"
                 },
+                "off_effort": {
+                  "type": "string"
+                },
                 "reasoning": {
                   "type": "boolean"
                 },
@@ -5554,6 +5557,10 @@
               "type": "integer"
             },
             "model": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "off_effort": {
               "minLength": 1,
               "type": "string"
             },
