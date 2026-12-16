@@ -8,7 +8,7 @@ import {
   type ManagedModelCapability,
   type ModelRow,
 } from '@moonshot-ai/app-core/lib';
-import { Banner, Button, Dialog, Field, Icon, Input, isImeKeyEvent, Switch } from '@moonshot-ai/app-ui';
+import { Banner, Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Switch } from '@moonshot-ai/app-ui';
 
 type ModelAdvancedPatch = Pick<
   ModelRow,
@@ -42,10 +42,9 @@ const model = ref('');
 const maxContextSize = ref('');
 const maxOutputSize = ref('');
 const efforts = ref<EffortDraft[]>([]);
-const newEffort = ref('');
 const enabled = ref<Set<string>>(new Set());
 const error = ref('');
-const newEffortInput = ref<InstanceType<typeof Input>>();
+const effortInputs = new Map<number, InstanceType<typeof Input>>();
 let effortSeq = 0;
 
 function effortDraft(value: string): EffortDraft {
@@ -62,49 +61,65 @@ watch(
     maxContextSize.value = row.maxContextSize;
     maxOutputSize.value = row.maxOutputSize === undefined ? '' : String(row.maxOutputSize);
     efforts.value = row.supportEfforts.map(effortDraft);
-    newEffort.value = '';
     enabled.value = new Set(row.capabilities);
     error.value = '';
   },
   { immediate: true },
 );
 
-function addEfforts(raw: string): void {
-  const existing = efforts.value.map((item) => item.value.trim().toLowerCase());
-  const added = normalizeEfforts([raw]).filter((value) => !existing.includes(value));
-  efforts.value = [...efforts.value, ...added.map(effortDraft)];
+function setEffortInput(id: number, el: unknown): void {
+  if (el === null) effortInputs.delete(id);
+  else effortInputs.set(id, el as InstanceType<typeof Input>);
 }
 
-watch(newEffort, (value) => {
-  if (!/[,，]/.test(value)) return;
-  addEfforts(value);
-  void nextTick(() => {
-    newEffort.value = '';
-  });
-});
+function focusEffort(id: number): void {
+  void nextTick(() => effortInputs.get(id)?.focus());
+}
 
-function onNewEffortEnter(event: KeyboardEvent): void {
-  if (isImeKeyEvent(event)) return;
-  event.preventDefault();
-  addEfforts(newEffort.value);
-  newEffort.value = '';
+function addEffort(): void {
+  const item = effortDraft('');
+  efforts.value = [...efforts.value, item];
+  focusEffort(item.id);
+}
+
+function splitEffort(id: number): void {
+  const index = efforts.value.findIndex((item) => item.id === id);
+  const item = efforts.value[index];
+  if (item === undefined) return;
+  const [first = '', ...rest] = item.value.split(/[,，]/);
+  const added = rest
+    .map((part, i) => ({ part: part.trim(), last: i === rest.length - 1 }))
+    .filter(({ part, last }) => part !== '' || last)
+    .map(({ part }) => effortDraft(part));
+  efforts.value = [
+    ...efforts.value.slice(0, index),
+    { ...item, value: first.trim() },
+    ...added,
+    ...efforts.value.slice(index + 1),
+  ];
+  const tail = added[added.length - 1];
+  if (tail !== undefined) focusEffort(tail.id);
+}
+
+function setEffortValue(item: EffortDraft, value: string): void {
+  item.value = value;
+  if (/[,，]/.test(value)) void nextTick(() => splitEffort(item.id));
 }
 
 function removeEffort(id: number): void {
   efforts.value = efforts.value.filter((item) => item.id !== id);
-  newEffortInput.value?.focus();
 }
 
 function onEffortBlur(item: EffortDraft): void {
-  item.value = item.value.trim().toLowerCase();
+  if (item.value.trim() === '') removeEffort(item.id);
+  else item.value = item.value.trim().toLowerCase();
 }
 
 function onEffortKeydown(event: KeyboardEvent, item: EffortDraft): void {
   if (isImeKeyEvent(event)) return;
   if (event.key === 'Enter') {
     event.preventDefault();
-    if (item.value.trim() === '') removeEffort(item.id);
-    else newEffortInput.value?.focus();
+    effortInputs.get(item.id)?.el?.blur();
   } else if (event.key === 'Backspace' && item.value === '') {
     event.preventDefault();
     removeEffort(item.id);
@@ -143,7 +158,7 @@ function confirm(): void {
     model: model.value.trim(),
     maxContextSize: size,
     maxOutputSize: output === '' ? undefined : Number(output),
-    supportEfforts: normalizeEfforts([...efforts.value.map((item) => item.value), newEffort.value]),
+    supportEfforts: normalizeEfforts(efforts.value.map((item) => item.value)),
     capabilities: setManagedCapabilities(row.capabilities, enabled.value),
   });
 }
@@ -194,11 +209,13 @@ function confirm(): void {
         <div class="pmad-efforts">
           <div v-for="(item, index) in efforts" :key="item.id" class="pmad-effort">
             <Input
-              v-model="item.value"
+              :ref="(el) => setEffortInput(item.id, el)"
+              :model-value="item.value"
               size="sm"
               :aria-label="t('providers.advanced.effortLabel', { index: index + 1 })"
               autocomplete="off"
               spellcheck="false"
+              @update:model-value="setEffortValue(item, $event)"
               @blur="onEffortBlur(item)"
               @keydown="onEffortKeydown($event, item)"
             />
@@ -213,17 +230,14 @@ function confirm(): void {
               <Icon name="close" size="sm" />
             </button>
           </div>
-          <div class="pmad-effort">
-            <Input
-              ref="newEffortInput"
-              v-model="newEffort"
-              size="sm"
-              :aria-label="t('providers.advanced.addEffort')"
-              autocomplete="off"
-              spellcheck="false"
-              @keydown.enter="onNewEffortEnter"
-            />
-          </div>
+          <IconButton
+            size="md"
+            :label="t('providers.advanced.addEffort')"
+            :tooltip="t('providers.advanced.addEffort')"
+            @click="addEffort"
+          >
+            <Icon name="plus" size="sm" />
+          </IconButton>
         </div>
       </Field>
       <Field :label="t('providers.advanced.capabilities')">

@@ -107,6 +107,18 @@ async function press(input: HTMLInputElement, key: string): Promise<void> {
   await nextTick();
 }
 
+function addEffortButton(): HTMLButtonElement {
+  const el = dialog().querySelector<HTMLButtonElement>('.pmad-efforts > button.ui-icon-button');
+  expect(el).not.toBeNull();
+  return el!;
+}
+
+async function clickAddEffort(): Promise<void> {
+  addEffortButton().click();
+  await nextTick();
+  await nextTick();
+}
+
 function switches(): HTMLButtonElement[] {
   return [...dialog().querySelectorAll<HTMLButtonElement>('.pmad-cap [role="switch"]')];
 }
@@ -136,34 +148,47 @@ describe('ProviderModelTable advanced settings', () => {
     mountTable([modelRow()], { locale: 'zh' });
     await openAdvanced();
     expect(dialogInputs().map((input) => input.value)).toEqual(['kimi-k3', '262144', '32768']);
-    expect(effortInputs().map((input) => input.value)).toEqual(['low', 'high', '']);
+    expect(effortInputs().map((input) => input.value)).toEqual(['low', 'high']);
+    expect(addEffortButton().getAttribute('aria-label')).toBe('添加思考等级');
     expect(dialog().querySelector('.pmad-efforts')?.classList.contains('ui-input')).toBe(false);
     const caps = [...dialog().querySelectorAll('.pmad-cap > span')].map((el) => el.textContent);
     expect(caps).toEqual(['读图能力', '读视频能力', '动态加载工具']);
     expect(switches().map((el) => el.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
   });
 
-  it('edits, adds and removes thinking levels and writes them back on confirm', async () => {
+  it('adds a level box from the plus button, edits and removes levels, and writes them back on confirm', async () => {
     const { rows, change } = mountTable([modelRow()]);
     await openAdvanced();
 
     await typeInto(effortInputs()[0]!, 'Minimal');
-    const adder = effortInputs()[2]!;
-    await typeInto(adder, 'medium');
-    await press(adder, 'Enter');
-    expect(effortInputs().map((input) => input.value)).toEqual(['Minimal', 'high', 'medium', '']);
+    expect(effortInputs()).toHaveLength(2);
 
+    await clickAddEffort();
+    expect(effortInputs().map((input) => input.value)).toEqual(['Minimal', 'high', '']);
+    expect(document.activeElement).toBe(effortInputs()[2]);
+    await typeInto(effortInputs()[2]!, ' Medium ');
+    await press(effortInputs()[2]!, 'Enter');
+    expect(effortInputs().map((input) => input.value)).toEqual(['Minimal', 'high', 'medium']);
+
+    await clickAddEffort();
     await typeInto(effortInputs()[3]!, 'max，xhigh,');
     await nextTick();
+    await nextTick();
     expect(effortInputs().map((input) => input.value)).toEqual(['Minimal', 'high', 'medium', 'max', 'xhigh', '']);
+    expect(document.activeElement).toBe(effortInputs()[5]);
 
     dialog().querySelectorAll<HTMLButtonElement>('.pmad-effort-remove')[1]!.click();
     await nextTick();
+    await press(effortInputs()[4]!, 'Backspace');
+    expect(effortInputs().map((input) => input.value)).toEqual(['Minimal', 'medium', 'max', 'xhigh']);
+
     const xhigh = effortInputs()[3]!;
     await typeInto(xhigh, '');
-    await press(xhigh, 'Backspace');
-    expect(effortInputs().map((input) => input.value)).toEqual(['Minimal', 'medium', 'max', '']);
+    xhigh.dispatchEvent(new FocusEvent('blur'));
+    await nextTick();
+    expect(effortInputs().map((input) => input.value)).toEqual(['Minimal', 'medium', 'max']);
 
+    await clickAddEffort();
     await typeInto(effortInputs()[3]!, 'ultra');
     await typeInto(dialogInputs()[2]!, '');
     switches()[0]!.click();
@@ -242,7 +267,7 @@ describe('ProviderModelTable catalog fill', () => {
     await typeInto(modelIdInput(0), 'think-1');
     await openAdvanced();
     expect(dialogInputs().map((input) => input.value)).toEqual(['think-1', '131072', '16384']);
-    expect(effortInputs().map((input) => input.value)).toEqual(['low', 'medium', 'high', '']);
+    expect(effortInputs().map((input) => input.value)).toEqual(['low', 'medium', 'high']);
   });
 
   it('leaves an unknown model id alone', async () => {
