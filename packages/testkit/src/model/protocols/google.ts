@@ -136,6 +136,8 @@ function modelOfPath(path: string): string | undefined {
 
 function promptPrefix(body: unknown, path: string): PromptPrefix {
   const record = asRecord(body);
+  const contents = asArray(record['contents']);
+  const callIds = new GoogleToolCallIds(contents);
   const declarations = asArray(record['tools']).flatMap((tool) => {
     const functions = asRecord(tool)['functionDeclarations'];
     return functions === undefined ? [tool] : asArray(functions);
@@ -149,13 +151,18 @@ function promptPrefix(body: unknown, path: string): PromptPrefix {
       }),
       ...(record['systemInstruction'] === undefined ? [] : [promptSegment('system', 'systemInstruction', record['systemInstruction'])]),
       ...declarations.map((declaration, index) => promptSegment('tools', `tools[${index}] ${stringOf(asRecord(declaration)['name'])}`, declaration)),
-      ...asArray(record['contents']).flatMap((raw, index) => {
+      ...contents.flatMap((raw, index) => {
         const content = asRecord(raw);
         const label = `contents[${index}] ${stringOf(content['role'])}`;
         const fromModel = content['role'] === 'model';
         return [
           promptSegment('messages', label, { ...content, parts: undefined }, fromModel),
-          ...asArray(content['parts']).map((part, position) => promptSegment('messages', `${label} parts[${position}]`, part, fromModel)),
+          ...asArray(content['parts']).map((part, position) => {
+            const entry = asRecord(part);
+            const id = callIds.forPart(entry);
+            const resultId = entry['functionResponse'] === undefined ? undefined : id;
+            return promptSegment('messages', `${label} parts[${position}]`, part, fromModel, resultId);
+          }),
         ];
       }),
     ],
@@ -180,16 +187,15 @@ function parseRequest(body: unknown, path: string): RequestView {
       if (part['functionCall'] !== undefined) {
         const functionCall = asRecord(part['functionCall']);
         const name = stringOf(functionCall['name']);
-        calls.push({ id: callIds.forCall(name, functionCall['id']), name, arguments: JSON.stringify(functionCall['args'] ?? {}) });
+        calls.push({ id: callIds.forPart(part)!, name, arguments: JSON.stringify(functionCall['args'] ?? {}) });
       } else if (part['functionResponse'] !== undefined) {
         if (role === 'user' && parts.length > 0) {
           contentMessages.push({ role, text: textOfParts(parts), parts, calls: [] });
           parts = [];
         }
         const response = asRecord(part['functionResponse']);
-        const name = stringOf(response['name']);
         const text = JSON.stringify(response['response'] ?? {});
-        contentMessages.push({ role: 'tool', text, parts: [{ type: 'text', text }], calls: [], callId: callIds.forResult(name, response['id']) });
+        contentMessages.push({ role: 'tool', text, parts: [{ type: 'text', text }], calls: [], callId: callIds.forPart(part) });
       } else if (part['thought'] === true) {
         reasoning.push(stringOf(part['text']));
       } else {
@@ -252,7 +258,17 @@ class GoogleToolCallIds {
     }
   }
 
-  forCall(name: string, wireId: unknown): string {
+  forPart(part: Record<string, unknown>): string | undefined {
+    if (part['functionCall'] !== undefined) {
+      const call = asRecord(part['functionCall']);
+      return this.forCall(stringOf(call['name']), call['id']);
+    }
+    if (part['functionResponse'] === undefined) return undefined;
+    const response = asRecord(part['functionResponse']);
+    return this.forResult(stringOf(response['name']), response['id']);
+  }
+
+  private forCall(name: string, wireId: unknown): string {
     if (typeof wireId === 'string') return wireId;
     const id = this.allocate(name);
     const pending = this.pendingByName.get(name) ?? [];
@@ -261,7 +277,7 @@ class GoogleToolCallIds {
     return id;
   }
 
-  forResult(name: string, wireId: unknown): string {
+  private forResult(name: string, wireId: unknown): string {
     return optionalString(wireId) ?? this.pendingByName.get(name)?.shift() ?? this.allocate(name);
   }
 
