@@ -251,7 +251,8 @@ const STREAMED =
 
 /**
  * A document whose blocks change shape as it streams in: items become tasks with wider markers, code gains blank
- * lines, the table gains rows that widen its columns, and the formula grows wider than the narrow width.
+ * lines, the table gains rows that widen its columns and loses the one that turns out to open the code under it, and
+ * the formula grows wider than the narrow width.
  */
 const STREAMED_STRUCTURES = [
 	"Intro paragraph.",
@@ -277,6 +278,9 @@ const STREAMED_STRUCTURES = [
 	"| a | 1 |",
 	"| a much longer name | 22 |",
 	"| ccc | 333 |",
+	"```",
+	"code right under the table",
+	"```",
 	"",
 	"> quoted line one",
 	"> - quoted item",

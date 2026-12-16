@@ -716,6 +716,34 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("keeps a word selected in a list that becomes loose, or in a table that a block after it ends, as more streams in", async () => {
+		const cases = [
+			["- first item\n- second item\n- third item", "\n\n- fourth item", "third"],
+			["| a | b |\n|---|---|\n| one | two |", "\n```js\nconst x = 1;\n```", "one"],
+			["| a | b |\n|---|---|\n| one | two |", "\n---\n\nTail.", "one"],
+		] as const;
+		for (const [text, more, word] of cases) {
+			const screen = new Screen(40, 12);
+			try {
+				const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
+				const lines = await screen.show(markdown[DOM_ELEMENT]());
+				const row = lines.findIndex((line) => line.includes(word));
+				const start = visibleWidth(lines[row]!.slice(0, lines[row]!.indexOf(word)));
+				assert.strictEqual(await screen.select([start, row], [start + word.length - 1, row]), word);
+				for (let length = 1; length <= more.length; length++) {
+					markdown.setText(text + more.slice(0, length));
+					markdown[DOM_ELEMENT]();
+					await screen.tui.draw();
+					const highlighted = screen.highlighted().filter((line) => line !== "");
+					assert.deepStrictEqual(highlighted, [word], `after ${JSON.stringify(more.slice(0, length))}`);
+				}
+				assert.strictEqual(await screen.copy(), word);
+			} finally {
+				screen.stop();
+			}
+		}
+	});
+
 	it("copies a list item that becomes a task while it streams in with its checkbox", async () => {
 		const screen = new Screen(40, 6);
 		try {

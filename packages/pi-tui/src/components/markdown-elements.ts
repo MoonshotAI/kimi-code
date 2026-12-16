@@ -56,8 +56,8 @@ export function linesElement(lines: readonly string[]): TextBlock | BlankRows {
 
 /**
  * Shows what `fresh` shows in `old` and returns old, or returns fresh where old is another kind of element. Old keeps
- * each of its elements that fresh has one of the same kind in place of, with fresh's text and style, so text selected
- * in them stays selected while their block streams in, as a browser keeps a selection in the nodes an update changes.
+ * each of its elements that fresh has one of the same kind for, with fresh's text and style, so text selected in them
+ * stays selected while their block streams in, as a browser keeps a selection in the nodes an update changes.
  */
 export function keepElements(old: Element, fresh: Element): Element {
 	if (old.constructor !== fresh.constructor) return fresh;
@@ -77,12 +77,27 @@ export function keepElements(old: Element, fresh: Element): Element {
 	return old;
 }
 
-/** Makes the children of `fresh` the box's, keeping each of its own that fresh has one of the same kind in place of. */
+/**
+ * Makes the children of `fresh` the box's, keeping for each the box's own child of the same kind that comes as many
+ * children of that kind in. Counting by kind keeps each item of a list that becomes loose, which puts blank rows
+ * between them.
+ */
 function keepChildren(box: Box, fresh: Box): void {
-	const own = box.children;
+	const own = new Map<unknown, Element[]>();
+	for (const child of box.children) {
+		const same = own.get(child.constructor);
+		if (same) same.push(child);
+		else own.set(child.constructor, [child]);
+	}
+	const counts = new Map<unknown, number>();
 	setChildren(
 		box,
-		fresh.children.map((child, index) => (index < own.length ? keepElements(own[index]!, child) : child)),
+		fresh.children.map((child) => {
+			const count = counts.get(child.constructor) ?? 0;
+			counts.set(child.constructor, count + 1);
+			const kept = own.get(child.constructor)?.[count];
+			return kept ? keepElements(kept, child) : child;
+		}),
 	);
 }
 
@@ -278,8 +293,6 @@ export class MarkdownTable extends Box {
 		},
 	};
 	private readonly cells: (readonly TextBlock[])[] = [];
-	// The borders and bars, for take() to draw again in the column widths and style of the table it takes.
-	private readonly rules: AnsiRule[] = [];
 	private columnWidths: (width: number) => readonly number[] | undefined;
 	private lineStyle: (line: string) => string;
 
@@ -309,39 +322,43 @@ export class MarkdownTable extends Box {
 	}
 
 	/**
-	 * Shows the cells of `fresh`, a table of the same columns, in this table's cells, and adds the rows that fresh has
-	 * after them. Returns false, and changes nothing, when fresh has other columns or fewer rows.
+	 * Shows the cells of `fresh`, a table of the same columns, in this table's cells, adding the rows that fresh has
+	 * after them and removing those it has not. Returns false, and changes nothing, when fresh has other columns.
 	 */
 	take(fresh: MarkdownTable): boolean {
-		if (fresh.cells.length < this.cells.length || fresh.cells[0]?.length !== this.cells[0]?.length) return false;
+		if (fresh.cells[0]?.length !== this.cells[0]?.length) return false;
 		this.columnWidths = fresh.columnWidths;
 		this.lineStyle = fresh.lineStyle;
+		// A line streamed under a table is a row of it until it turns out to start a block, such as "```".
+		while (this.cells.length > fresh.cells.length) this.removeLastRow();
 		for (const [index, cells] of fresh.cells.entries()) {
 			const own = this.cells[index];
 			if (!own) this.addRow(cells);
 			else for (const [column, cell] of cells.entries()) moveTextWhileLayingOut(cell, own[column]!);
 		}
 		// The column widths may differ, which moves every cell and changes every border, and the style every bar.
-		for (const rule of this.rules) rule.redraw();
+		for (const child of this[layoutSymbol].children) {
+			const rules = child instanceof AnsiRule ? [child] : child[layoutSymbol].children;
+			for (const rule of rules) {
+				if (rule instanceof AnsiRule) rule.redraw();
+			}
+		}
 		this[layoutSymbol].firstDirtyChild = 0;
 		invalidateLayout(this);
 		return true;
 	}
 
 	private border(left: string, middle: string, right: string): AnsiRule {
-		const rule = new AnsiRule((width) => {
+		return new AnsiRule((width) => {
 			const cells = (this.columnWidths(width) ?? []).map((cellWidth) => "─".repeat(cellWidth));
 			return this.lineStyle(`${left}─${cells.join(`─${middle}─`)}─${right}`);
 		});
-		this.rules.push(rule);
-		return rule;
 	}
 
 	private bar(text: string): AnsiRule {
 		const rule = new AnsiRule(() => this.lineStyle(text));
 		rule.style.width = visibleWidth(text);
 		rule.style.flexShrink = 0;
-		this.rules.push(rule);
 		return rule;
 	}
 
@@ -358,6 +375,15 @@ export class MarkdownTable extends Box {
 			index === 0 ? [row, this.border("├", "┼", "┤")] : index === 1 ? [row] : [this.border("├", "┼", "┤"), row];
 		const bottom = this[layoutSymbol].children.length - 1;
 		for (const [offset, element] of added.entries()) insertChild(this, element, bottom + offset);
+	}
+
+	/** Removes the last row, which is not the header, with the border above it unless that is the header's. */
+	private removeLastRow(): void {
+		const children = this[layoutSymbol].children;
+		const bottom = children.length - 1;
+		const removed = children.slice(this.cells.length === 2 ? bottom - 1 : bottom - 2, bottom);
+		for (const element of removed) detach(element);
+		this.cells.pop();
 	}
 
 	private heightAt(width: number): number {
