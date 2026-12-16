@@ -347,6 +347,30 @@ function offersTerminalSignIn(method: AuthMethod): method is TerminalAuthMethod 
   return 'type' in method && method.type === 'terminal';
 }
 
+export class EditorSessionUpdates {
+  private readonly sessions = new Map<string, SessionUpdate[]>();
+  private accepted = 0;
+
+  get count(): number {
+    return this.accepted;
+  }
+
+  record(sessionId: string, update: SessionUpdate): void {
+    const updates = this.sessions.get(sessionId);
+    if (updates === undefined) this.sessions.set(sessionId, [update]);
+    else updates.push(update);
+    this.accepted += 1;
+  }
+
+  forSession(sessionId: string): readonly SessionUpdate[] {
+    return this.sessions.get(sessionId) ?? [];
+  }
+
+  beginReplay(sessionId: string): void {
+    this.sessions.delete(sessionId);
+  }
+}
+
 class AcpDriver implements SurfaceDriver<'acp'> {
   private readonly proc: TestProcess;
   private readonly home: TestHome;
@@ -359,7 +383,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private readonly garbage: string[] = [];
   private readonly unhandled: string[] = [];
   private readonly outside: string[] = [];
-  private readonly updates: SessionUpdate[] = [];
+  private readonly notifications = new EditorSessionUpdates();
   private readonly permissions: PendingPermission[] = [];
   private readonly spawned = new Map<string, Terminal>();
   private readonly signInTerminals: TestProcess[] = [];
@@ -372,15 +396,12 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private receivedUpdates = 0;
   private sentPrompts = 0;
   private prompts: string[] = [];
-  private sessionStart = 0;
   private sessionId = '';
   private openedMode: string | undefined;
   private openedConfig: readonly SessionConfigOption[] = [];
   private modeBeforePlan: string | undefined;
   private restored = false;
   private reopens: { readonly list: boolean; readonly load: boolean; readonly resume: boolean; readonly fork: boolean; readonly delete: boolean } = { list: false, load: false, resume: false, fork: false, delete: false };
-  private readonly leftSessions = new Set<string>();
-  private leftSessionUpdates = 0;
   private turn: Turn | undefined;
   private readonly kimi: TerminalSignIn | undefined;
   private terminalAuth: TerminalAuthMethod | undefined;
@@ -404,8 +425,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     this.handled = new Set(bare ? SESSION_METHODS : [...SESSION_METHODS, ...EDITOR_CAPABILITY_METHODS]);
     const session = client({ name: EDITOR_NAME })
       .onNotification(methods.client.session.update, ({ params }) => {
-        if (this.leftSessions.has(params.sessionId)) this.leftSessionUpdates += 1;
-        else this.updates.push(params.update);
+        this.notifications.record(params.sessionId, params.update);
       })
       .onRequest(
         methods.client.session.requestPermission,
@@ -498,7 +518,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       `the agent to resume session ${sessionId}`,
       this.connection.agent.request(methods.agent.session.resume, { sessionId, cwd: this.home.workspace, mcpServers: this.mcpServers }),
     );
-    const replayed = this.updates.filter((update) => HISTORY_UPDATES.has(update.sessionUpdate));
+    const replayed = this.notifications.forSession(sessionId).filter((update) => HISTORY_UPDATES.has(update.sessionUpdate));
     if (replayed.length > 0) {
       throw new Error(
         `kimi acp sent ${replayed.length} history updates (${[...new Set(replayed.map((update) => update.sessionUpdate))].join(', ')}) before it answered session/resume; resuming must restore the session without replaying it, because the editor still shows the conversation.\n${this.describe()}`,
@@ -539,7 +559,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   private conversation(): string[] {
-    const updates = this.sessionUpdates();
+    const updates = this.updates;
     return [...userTextsOf(updates).map((text) => `user: ${text}`), ...this.prompts.map((text) => `user: ${text}`), ...repliesOf(updates).map((text) => `assistant: ${text}`)];
   }
 
@@ -704,7 +724,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private async switchMode(verb: string, modeId: string): Promise<void> {
     const mark = this.updates.length;
     await this.response(`the agent to switch the session to mode ${modeId}`, this.connection.agent.request(methods.agent.session.setMode, { sessionId: this.sessionId, modeId }));
-    await this.wait('the agent to send every session/update it announced', () => (this.handledUpdates() >= this.receivedUpdates ? true : undefined));
+    await this.wait('the agent to send every session/update it announced', () => (this.notifications.count >= this.receivedUpdates ? true : undefined));
     const reported = this.updates.slice(mark).some((update) => update.sessionUpdate === 'current_mode_update' && update.currentModeId === modeId);
     if (!reported) {
       throw new Error(`${verb} switched the session to mode ${modeId}, but the agent never reported it with current_mode_update.\n${this.describe()}`);
@@ -796,7 +816,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private async settledForSessions(verb: string): Promise<void> {
     const state = await this.wait('the turn to end', () => {
       if (this.permissions.length > 0) return 'waiting' as const;
-      return this.turnOver() && this.handledUpdates() >= this.receivedUpdates ? ('idle' as const) : undefined;
+      return this.turnOver() && this.notifications.count >= this.receivedUpdates ? ('idle' as const) : undefined;
     });
     if (state === 'waiting') throw new Error(`${verb} needs an idle product, but an approval or a question is pending.\n${this.describe()}`);
   }
@@ -819,15 +839,12 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   private async load(sessionId: string): Promise<void> {
-    this.leftSessions.add(this.sessionId);
-    this.leftSessions.delete(sessionId);
-    const start = this.updates.length;
+    this.notifications.beginReplay(sessionId);
     const loaded = await this.response(
       `the agent to load session ${sessionId}`,
       this.connection.agent.request(methods.agent.session.load, { sessionId, cwd: this.home.workspace, mcpServers: this.mcpServers }),
     );
     this.sessionId = sessionId;
-    this.sessionStart = start;
     this.restored = true;
     this.prompts = [];
     this.turn = undefined;
@@ -851,7 +868,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`newSession() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
-    await this.wait('the agent to send every session/update it announced', () => (this.handledUpdates() >= this.receivedUpdates ? true : undefined));
+    await this.wait('the agent to send every session/update it announced', () => (this.notifications.count >= this.receivedUpdates ? true : undefined));
     const session = await this.response(
       'the agent to create a new session',
       this.connection.agent.request(methods.agent.session.new, { cwd: this.home.workspace, mcpServers: this.mcpServers }),
@@ -859,12 +876,10 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (session.sessionId === this.sessionId) {
       throw new Error(`newSession() asked for a new session, but the agent answered with the current one, ${session.sessionId}.\n${this.describe()}`);
     }
-    this.leftSessions.add(this.sessionId);
     this.sessionId = session.sessionId;
     this.openedMode = session.modes?.currentModeId;
     this.openedConfig = session.configOptions ?? [];
     this.modeBeforePlan = undefined;
-    this.sessionStart = this.updates.length;
     this.restored = false;
     this.prompts = [];
     this.turn = undefined;
@@ -969,9 +984,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
 
   async openSession(title: string): Promise<void> {
     const target = await this.otherListedSession('openSession()', title);
-    this.leftSessions.add(this.sessionId);
-    this.leftSessions.delete(target.sessionId);
-    this.sessionStart = this.updates.length;
+    this.notifications.beginReplay(target.sessionId);
     this.sessionId = target.sessionId;
     this.restored = true;
     this.prompts = [];
@@ -982,8 +995,8 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     );
     this.openedMode = loaded.modes?.currentModeId;
     this.openedConfig = loaded.configOptions ?? [];
-    await this.wait('the agent to send every session/update it announced', () => (this.handledUpdates() >= this.receivedUpdates ? true : undefined));
-    if (!userTextsOf(this.sessionUpdates()).some((text) => text.trim() === firstPromptOf(title))) {
+    await this.wait('the agent to send every session/update it announced', () => (this.notifications.count >= this.receivedUpdates ? true : undefined));
+    if (!userTextsOf(this.updates).some((text) => text.trim() === firstPromptOf(title))) {
       throw new Error(`openSession() loaded session ${target.sessionId}, but its replay shows no user message ${JSON.stringify(title)}:\n${this.conversation().join('\n')}\n${this.describe()}`);
     }
   }
@@ -1007,7 +1020,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (!this.reopens.list || !this.reopens.load) {
       throw new Error(`kimi acp does not offer both session/list and session/load, so an editor cannot show its earlier sessions and reopen one.\n${this.describe()}`);
     }
-    await this.wait('the agent to send every session/update it announced', () => (this.handledUpdates() >= this.receivedUpdates ? true : undefined));
+    await this.wait('the agent to send every session/update it announced', () => (this.notifications.count >= this.receivedUpdates ? true : undefined));
     const listed = await this.response('the agent to list its sessions', this.connection.agent.request(methods.agent.session.list, {}));
     const titled = listed.sessions.filter((session) => session.title === title);
     const target = titled[0];
@@ -1083,7 +1096,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
 
   async waitForUsageUpdates(count: number): Promise<void> {
     const received = await this.wait(`the editor to receive ${count} usage updates for the session`, () => {
-      const updates = this.sessionUpdates().filter((update) => update.sessionUpdate === 'usage_update').length;
+      const updates = this.updates.filter((update) => update.sessionUpdate === 'usage_update').length;
       return updates >= count ? updates : undefined;
     });
     if (received !== count) {
@@ -1114,7 +1127,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   async expectTodos(todos: readonly TodoItem[]): Promise<void> {
     const wanted = todos.map(({ title, status }) => `${ACP_TODO_STATUS[status]} ${title}`);
     const shown = (): readonly string[] | undefined => {
-      const plan = this.sessionUpdates().findLast((update) => update.sessionUpdate === 'plan');
+      const plan = this.updates.findLast((update) => update.sessionUpdate === 'plan');
       return plan?.sessionUpdate === 'plan' ? plan.entries.map(({ status, content }) => `${status} ${content}`) : undefined;
     };
     const state = await this.wait(describeTodos(todos), () => {
@@ -1589,7 +1602,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
-    await this.wait('the agent to send every session/update it announced', () => (this.handledUpdates() >= this.receivedUpdates ? true : undefined));
+    await this.wait('the agent to send every session/update it announced', () => (this.notifications.count >= this.receivedUpdates ? true : undefined));
     const option = this.configOptions().find((candidate) => candidate.category === category);
     if (option === undefined) {
       throw new Error(`${verb} found no session config option of category ${category}: the agent offers ${JSON.stringify(this.configOptions().map((candidate) => candidate.id))}.\n${this.describe()}`);
@@ -1607,7 +1620,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (!set(answered.configOptions)) {
       throw new Error(`${verb} set ${option.id} to ${value}, but the agent answered with ${JSON.stringify(answered.configOptions)}.\n${this.describe()}`);
     }
-    await this.wait('the agent to send every session/update it announced', () => (this.handledUpdates() >= this.receivedUpdates ? true : undefined));
+    await this.wait('the agent to send every session/update it announced', () => (this.notifications.count >= this.receivedUpdates ? true : undefined));
     const reported = this.updates.slice(mark).some((update) => update.sessionUpdate === 'config_option_update' && set(update.configOptions));
     if (!reported) {
       throw new Error(`${verb} set ${option.id} to ${value}, but the agent never reported it with config_option_update.\n${this.describe()}`);
@@ -1615,33 +1628,29 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   private configOptions(): readonly SessionConfigOption[] {
-    const reported = this.sessionUpdates().findLast((update) => update.sessionUpdate === 'config_option_update');
+    const reported = this.updates.findLast((update) => update.sessionUpdate === 'config_option_update');
     return reported?.sessionUpdate === 'config_option_update' ? reported.configOptions : this.openedConfig;
   }
 
   private sessionMode(): string | undefined {
-    const reported = this.sessionUpdates().findLast((update) => update.sessionUpdate === 'current_mode_update');
+    const reported = this.updates.findLast((update) => update.sessionUpdate === 'current_mode_update');
     return reported?.sessionUpdate === 'current_mode_update' ? reported.currentModeId : this.openedMode;
   }
 
   private availableCommands(): readonly string[] | undefined {
-    const published = this.sessionUpdates().findLast((update) => update.sessionUpdate === 'available_commands_update');
+    const published = this.updates.findLast((update) => update.sessionUpdate === 'available_commands_update');
     return published?.sessionUpdate === 'available_commands_update' ? published.availableCommands.map((command) => command.name) : undefined;
   }
 
   private turnUpdates(): readonly SessionUpdate[] {
     if (this.turn !== undefined) return this.updates.slice(this.turn.updates);
-    const updates = this.sessionUpdates();
+    const updates = this.updates;
     const lastUserMessage = updates.findLastIndex((update) => update.sessionUpdate === 'user_message_chunk');
     return lastUserMessage < 0 ? [] : updates.slice(lastUserMessage + 1);
   }
 
-  private handledUpdates(): number {
-    return this.updates.length + this.leftSessionUpdates;
-  }
-
-  private sessionUpdates(): readonly SessionUpdate[] {
-    return this.updates.slice(this.sessionStart);
+  private get updates(): readonly SessionUpdate[] {
+    return this.notifications.forSession(this.sessionId);
   }
 
   private replayedTurn(): boolean {
@@ -1649,7 +1658,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   private turnOver(): boolean {
-    return this.turn === undefined || (this.turn.done && this.handledUpdates() >= this.receivedUpdates);
+    return this.turn === undefined || (this.turn.done && this.notifications.count >= this.receivedUpdates);
   }
 
   private assertPromptValid(): void {
@@ -1705,7 +1714,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
         { timeoutMs: TIMEOUTS.server },
       );
     } catch (cause) {
-      const unparsed = this.receivedUpdates - this.handledUpdates();
+      const unparsed = this.receivedUpdates - this.notifications.count;
       const schema =
         this.turn?.done === true && unparsed > 0
           ? `\n${unparsed} session/update notification(s) did not pass the SDK's schema, so the editor never saw the turn as finished.`
@@ -1751,7 +1760,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       `Replies in this turn: ${JSON.stringify(repliesOf(updates))}`,
       ...(rejection === undefined ? [] : [`session/prompt failed: ${reasonOf(rejection)}`]),
       `Pending approvals and questions: ${this.permissions.length}`,
-      `session/update notifications: ${this.receivedUpdates} received, ${this.updates.length} passed the SDK's schema`,
+      `session/update notifications: ${this.receivedUpdates} received, ${this.notifications.count} passed the SDK's schema`,
       `Last messages:\n${this.wire.slice(-RECENT_WIRE_LINES).join('\n')}`,
       `stderr:\n${this.proc.stderrTail() === '' ? '(empty)' : this.proc.stderrTail()}`,
     ].join('\n');
