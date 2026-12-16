@@ -81,6 +81,7 @@ function leadingText(blocks: readonly ContentBlock[]): string | undefined {
 }
 
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
+const COMPACTION_FAILED_CODE = 'compaction.failed';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
 const SESSION_STALE_CODE = 'session.stale';
 
@@ -160,6 +161,10 @@ export class AcpSession {
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
   private readMode: (() => AcpModeId | undefined) | undefined;
   private modeChangesInFlight = 0;
+  private profileChangesInFlight = 0;
+  private activeCompactionId: string | undefined;
+  private lastCancelledCompactionId: string | undefined;
+  private compactionSeq = 0;
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
@@ -189,6 +194,7 @@ export class AcpSession {
       | ReadonlyArray<AvailableCommand>
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
+    private readonly compactionUpdates = false,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -204,6 +210,18 @@ export class AcpSession {
     const events = this.agent.events;
     this.subscriptions.push(
       events.on('agent.status.updated', (event) => {
+        if (this.profileChangesInFlight === 0) {
+          const model = event['model'];
+          const thinking = event['thinkingEffort'];
+          const modelChanged = typeof model === 'string' && model.length > 0 && model !== this.currentModelId;
+          const thinkingChanged =
+            typeof thinking === 'string' && thinking.length > 0 && thinking !== this.currentThinkingLevel;
+          if (modelChanged || thinkingChanged) {
+            if (modelChanged) this.currentModelId = model;
+            if (thinkingChanged) this.currentThinkingLevel = thinking;
+            void this.emitConfigOptionUpdate();
+          }
+        }
         if (this.modeChangesInFlight > 0) return;
         if (typeof event['planMode'] !== 'boolean' && typeof event['permission'] !== 'string') return;
         const mode = this.readMode?.();
@@ -244,7 +262,10 @@ export class AcpSession {
         this.onCompactionCompleted(event);
       }),
       events.on('compaction.cancelled', () => {
-        this.emitLocalChunk('Compaction cancelled.');
+        this.onCompactionCancelled();
+      }),
+      events.on('error', (event) => {
+        if (event['code'] === COMPACTION_FAILED_CODE) this.onCompactionFailed(event.message);
       }),
       events.on('compaction.blocked', () => {
         this.emitLocalChunk(
@@ -327,6 +348,8 @@ export class AcpSession {
     }
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
+    this.activeCompactionId = undefined;
+    this.lastCancelledCompactionId = undefined;
     this.streamToolIds.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
@@ -779,6 +802,16 @@ export class AcpSession {
   }
 
   private onCompactionStarted(event: AgentEventPayloads['compaction.started']): void {
+    this.lastCancelledCompactionId = undefined;
+    if (this.compactionUpdates) {
+      const compactionId = `compaction-${++this.compactionSeq}`;
+      this.activeCompactionId = compactionId;
+      this.emit({
+        sessionId: this.sessionId,
+        update: { sessionUpdate: 'compaction_update', compactionId, status: 'in_progress' },
+      });
+      return;
+    }
     if (event.trigger !== 'auto') return;
     this.emitLocalChunk(
       event.instruction === undefined
@@ -788,7 +821,57 @@ export class AcpSession {
   }
 
   private onCompactionCompleted(event: AgentEventPayloads['compaction.completed']): void {
-    this.emitLocalChunk(formatCompactionCompleted(event.result));
+    const summaryText = formatCompactionCompleted(event.result);
+    if (this.compactionUpdates) {
+      const compactionId = this.activeCompactionId ?? `compaction-${++this.compactionSeq}`;
+      this.activeCompactionId = undefined;
+      this.lastCancelledCompactionId = undefined;
+      const retained = event.result.summary.trim();
+      this.emit({
+        sessionId: this.sessionId,
+        update: {
+          sessionUpdate: 'compaction_update',
+          compactionId,
+          status: 'completed',
+          summary: [{ type: 'text', text: retained.length > 0 ? retained : summaryText }],
+        },
+      });
+      return;
+    }
+    this.emitLocalChunk(summaryText);
+  }
+
+  private onCompactionCancelled(): void {
+    if (this.compactionUpdates) {
+      const compactionId = this.activeCompactionId;
+      this.activeCompactionId = undefined;
+      if (compactionId === undefined) return;
+      this.lastCancelledCompactionId = compactionId;
+      this.emit({
+        sessionId: this.sessionId,
+        update: { sessionUpdate: 'compaction_update', compactionId, status: 'cancelled', summary: null },
+      });
+      return;
+    }
+    this.emitLocalChunk('Compaction cancelled.');
+  }
+
+  private onCompactionFailed(message: string): void {
+    if (!this.compactionUpdates) return;
+    const compactionId = this.activeCompactionId ?? this.lastCancelledCompactionId;
+    this.activeCompactionId = undefined;
+    this.lastCancelledCompactionId = undefined;
+    if (compactionId === undefined) return;
+    this.emit({
+      sessionId: this.sessionId,
+      update: {
+        sessionUpdate: 'compaction_update',
+        compactionId,
+        status: 'failed',
+        summary: null,
+        error: message,
+      },
+    });
   }
 
   private emitLocalChunk(text: string): void {
@@ -918,13 +1001,18 @@ export class AcpSession {
     const suffix = ',thinking';
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
-    await this.agent.setModel(baseId);
-    this.currentModelId = baseId;
-    if (hasSuffix) {
-      const models = projectModelCatalog(await this.klient.global.kosong.listModels());
-      const level = models.find((model) => model.id === baseId)?.defaultThinkingEffort ?? 'on';
-      await this.agent.setThinking(level);
-      this.currentThinkingLevel = level;
+    this.profileChangesInFlight += 1;
+    try {
+      await this.agent.setModel(baseId);
+      this.currentModelId = baseId;
+      if (hasSuffix) {
+        const models = projectModelCatalog(await this.klient.global.kosong.listModels());
+        const level = models.find((model) => model.id === baseId)?.defaultThinkingEffort ?? 'on';
+        await this.agent.setThinking(level);
+        this.currentThinkingLevel = level;
+      }
+    } finally {
+      this.profileChangesInFlight -= 1;
     }
     await this.emitConfigOptionUpdate();
   }
@@ -950,8 +1038,13 @@ export class AcpSession {
     } else {
       return false;
     }
-    await this.agent.setThinking(level);
-    this.currentThinkingLevel = level;
+    this.profileChangesInFlight += 1;
+    try {
+      await this.agent.setThinking(level);
+      this.currentThinkingLevel = level;
+    } finally {
+      this.profileChangesInFlight -= 1;
+    }
     await this.emitConfigOptionUpdate();
     return true;
   }

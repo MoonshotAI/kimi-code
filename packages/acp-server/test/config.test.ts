@@ -565,6 +565,48 @@ maxContextSize = 200000
   );
 
   it(
+    'pushes config_option_update when the model or thinking changes outside ACP without duplicating ACP-initiated echoes',
+    async () => {
+      await boot({
+        fakeModel: true,
+        thinking: true,
+        supportEfforts: ['low', 'high'],
+        defaultEffort: 'low',
+        altThinking: true,
+        altSupportEfforts: ['medium', 'high'],
+        altDefaultEffort: 'medium',
+      });
+      const { sessionId } = await newSession();
+      const agent = client!.server.klient.session(sessionId).agent('main');
+      const initialModel = await agent.getModel();
+      const configUpdates = () =>
+        client!
+          .sessionUpdates()
+          .map((m) => (m.params as { update?: { sessionUpdate?: string; configOptions?: readonly ConfigOption[] } }).update)
+          .filter((u) => u?.sessionUpdate === 'config_option_update');
+
+      await client!.send('session/set_config_option', {
+        sessionId,
+        configId: 'model',
+        value: ALT_MODEL_ID,
+      });
+      expect(configUpdates()).toHaveLength(1);
+      expect(configUpdates()[0]?.configOptions?.find((o) => o.id === 'model')?.currentValue).toBe(ALT_MODEL_ID);
+
+      await agent.setThinking('high');
+      await expect.poll(() => configUpdates().length).toBe(2);
+      expect(configUpdates().at(-1)?.configOptions?.find((o) => o.id === 'thinking')?.currentValue).toBe('high');
+
+      await agent.setModel(initialModel);
+      await expect.poll(() => configUpdates().length).toBe(3);
+      const latest = configUpdates().at(-1)?.configOptions;
+      expect(latest?.find((o) => o.id === 'model')?.currentValue).toBe(initialModel);
+      expect(latest?.find((o) => o.id === 'thinking')?.currentValue).toBe('high');
+    },
+    30_000,
+  );
+
+  it(
     'a $/cancel_request notification is accepted without error',
     async () => {
       await boot();

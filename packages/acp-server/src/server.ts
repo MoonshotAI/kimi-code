@@ -432,6 +432,7 @@ export class AcpServer {
       this.resolveMainAgentBus,
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),
+      Boolean(this.clientCapabilities?.session?.compaction),
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
