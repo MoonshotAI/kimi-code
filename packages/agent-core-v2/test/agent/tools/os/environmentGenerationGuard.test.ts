@@ -32,7 +32,7 @@ import { WriteTool } from '#/agent/tools/os/write/writeTool';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
 import { stubConfigService } from '../../../app/config/stubs';
-import { stubToolResultTruncationService } from '../../toolResultTruncation/stubs';
+import { stubBootstrap } from '../../../app/bootstrap/stubs';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { stubWorkspaceContext } from '../../../session/workspaceContext/stub-workspace-context';
 import {
@@ -220,7 +220,7 @@ function toolCases(): readonly ToolCase[] {
             service,
             workspace,
             skillCatalog,
-            stubToolResultTruncationService(),
+            stubBootstrap(),
             stubConfigService(),
             profile,
             toolPolicy,

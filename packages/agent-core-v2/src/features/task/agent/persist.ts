@@ -179,6 +179,13 @@ export class AgentTaskPersistence {
     });
   }
 
+  async writeTaskOutput(taskId: string, text: string): Promise<string> {
+    return this.serializeOutput(taskId, async () => {
+      await this.bytes.write(this.taskOutputScope(taskId), OUTPUT_LOG_KEY, textEncoder.encode(text), { atomic: true });
+      return this.taskOutputFileAt(taskId, this.primaryRoot());
+    });
+  }
+
   async taskOutputSizeBytes(taskId: string): Promise<number> {
     await this.flushTaskOutput(taskId);
     if (existsSync(this.taskOutputPhysicalFile(taskId))) {

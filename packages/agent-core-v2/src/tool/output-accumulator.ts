@@ -1,4 +1,4 @@
-import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import {
   failedToolReturn,

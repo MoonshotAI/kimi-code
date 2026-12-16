@@ -255,6 +255,13 @@ export function createTaskChannel(
       output.append(chunk);
       await output.flush();
     },
+    writeTaskOutput: async (taskId, text) => {
+      if (persistence !== undefined) return persistence.writeTaskOutput(taskId, text);
+      const output = store.open(taskId);
+      output.append(text);
+      await output.flush();
+      return `/tmp/${taskId}/output.log`;
+    },
     readTaskOutputSnapshot: async (taskId, maxPreviewBytes) => {
       if (persistence !== undefined) return persistence.readTaskOutputSnapshot(taskId, maxPreviewBytes);
       const output = handlers.get(taskId)?.output(maxPreviewBytes);

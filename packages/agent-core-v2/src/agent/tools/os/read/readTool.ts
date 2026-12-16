@@ -30,6 +30,7 @@ import {
   type CharWeights,
 } from '@moonshot-ai/core/llm/context-usage';
 import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import { unboundedResult, type ToolResultLimiter } from '@moonshot-ai/core/tool/result-limit';
 import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
@@ -58,7 +59,8 @@ import {
   type ReadInput,
 } from './read';
 import { resolveReadLimits } from './configSection';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { isWireJournalPath } from '#/wire/record';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { readMediaFileContent } from '#/agent/tools/read-media-file/readMediaFileTool';
@@ -272,6 +274,7 @@ function readToolReturn(
 export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_TOOL_NAME;
+  readonly resultLimiter: ToolResultLimiter = unboundedResult;
   get description(): string {
     const limits = resolveReadLimits(this.config);
     if (this.mediaMerged()) return mergedReadDescription(limits);
@@ -287,7 +290,7 @@ export class ReadTool implements IReadTool {
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionSkillCatalog private readonly skillCatalog: ISessionSkillCatalog,
-    @IAgentToolResultTruncationService private readonly resultTruncation: IAgentToolResultTruncationService,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IConfigService private readonly config: IConfigService,
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
@@ -372,7 +375,6 @@ export class ReadTool implements IReadTool {
     ctx: ToolExecuteContext<ReadInput, AgentToolContext, AgentToolFields, ReadPrepared>,
   ): Promise<ToolReturn> {
     const { args, prepared, signal } = ctx;
-    ctx.set({ spillExempt: true });
     if (prepared.readKind === 'attachment') {
       const result = await this.readSource(ctx, prepared.source, args, false, signal);
       return withAttachmentLocation(result, prepared.source);
@@ -390,7 +392,7 @@ export class ReadTool implements IReadTool {
     }
     const { path, expectedGeneration } = prepared;
     const result = await withPinnedGenerationFs(this.environment, expectedGeneration, (fs) => {
-      const eventLog = this.resultTruncation.isWireJournalPath(path);
+      const eventLog = isWireJournalPath(path, this.bootstrap.sessionsDir);
       return this.readSource(ctx, environmentFileSource(fs, path), args, eventLog, signal);
     });
     return 'isError' in result ? failedToolReturn(result.output) : result;
@@ -405,7 +407,7 @@ export class ReadTool implements IReadTool {
       isTaskOutputFilePath(normalized, environmentPath.join(this.session.sessionDir, 'agents', this.agent.agentId), environmentPath) ||
       (this.agent.agentId === 'main' && isTaskOutputFilePath(normalized, this.session.sessionDir, environmentPath))
     );
-    if (!taskOutput && !this.resultTruncation.isSpillFilePath(normalized)) return undefined;
+    if (!taskOutput) return undefined;
     return { fs: this.hostFs, path: normalized, environmentPath: { ...environmentPath, separator: environmentPath.sep, delimiter: environmentPath.delimiter }, pathClass: this.hostEnvironment.pathClass };
   }
 

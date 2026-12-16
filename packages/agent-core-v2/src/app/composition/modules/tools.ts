@@ -12,8 +12,6 @@ import { BuiltinToolAssemblyService, IBuiltinToolAssemblyService } from '#/agent
 import type { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
-import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { AgentUserToolService } from '#/agent/userTool/userToolService';
 import type { CompositionModule } from '#/app/composition/module';
@@ -33,7 +31,6 @@ export function toolRuntimeModule(tools: readonly AgentToolContribution[]): Comp
       add(IAgentToolDedupeService, AgentToolDedupeService, ScopeActivation.OnScopeCreated, 'toolDedupe');
       add(IAgentToolExecutorService, AgentToolExecutorService, ScopeActivation.OnScopeCreated, 'toolExecutor');
       add(IAgentToolResultPipelineService, AgentToolResultPipelineService, ScopeActivation.OnScopeCreated, 'toolResultPipeline');
-      add(IAgentToolResultTruncationService, ToolResultTruncationService, ScopeActivation.OnScopeCreated, 'toolResultTruncation');
       add(IAgentToolActivationService, AgentToolActivationService, ScopeActivation.OnScopeCreated, 'toolActivation');
       add(IAgentToolRegistryService, AgentToolRegistryService, ScopeActivation.OnScopeCreated, 'toolRegistry');
       add(IAgentUserToolService, AgentUserToolService, ScopeActivation.OnScopeCreated, 'userTool');

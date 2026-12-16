@@ -2,6 +2,7 @@ import type { Message } from '#/wire/message';
 import type { ContextMessageTiming, PromptOrigin } from '#/agent/contextMemory/types';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { basename, normalize } from 'pathe';
 
 import {
   assertWireReaderVersion,
@@ -22,6 +23,11 @@ export type PersistentContextMessage = Message & {
 };
 
 export const AGENT_WIRE_RECORD_KEY = 'wire.jsonl';
+
+export function isWireJournalPath(path: string, sessionsDir: string): boolean {
+  const normalized = normalize(path);
+  return normalized.startsWith(`${normalize(sessionsDir)}/`) && basename(normalized) === AGENT_WIRE_RECORD_KEY;
+}
 
 export type SyncPartsTransformer = (parts: readonly unknown[]) => readonly unknown[];
 
