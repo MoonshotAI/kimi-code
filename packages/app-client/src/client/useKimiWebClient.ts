@@ -218,7 +218,6 @@ import type {
   ChatTurn,
   ConnectionState,
   ConversationStatus,
-  DiffViewLine,
   PermissionMode,
   QueuedPromptView,
   Session,
@@ -344,7 +343,7 @@ const {
   revealWorkspaceFile,
   resolveImageUrl,
 } = useWorkspaceFiles();
-const { readFileContent, loadFileDiff } = useFileDiffs();
+const { readFileContent } = useFileDiffs();
 const {
   ensureWorkspaceTrust: requestWorkspaceTrust,
   trustWorkspace: grantWorkspaceTrust,
@@ -2253,8 +2252,6 @@ const status = computed<ConversationStatus>(() => {
   };
 });
 
-const fileDiff = computed<DiffViewLine[]>(() => filesStore().fileDiffLines);
-
 const sessionCost = computed<number>(() => {
   const activeSession = sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId);
   return activeSession?.usage.totalCostUsd ?? 0;
@@ -3578,15 +3575,6 @@ export function useKimiWebClient() {
     status,
     unavailableModelBySession: computed(() => sessionRuntimeStore().unavailableModelBySession),
     sessionCost,
-    fileDiff,
-    selectedDiffPath: computed(() => filesStore().selectedDiffPath),
-    selectedDiffRoot: computed(() => filesStore().selectedDiffRoot),
-    fileDiffLoading: computed(() => filesStore().fileDiffLoading),
-    fileDiffLoadedSeq: computed(() => filesStore().fileDiffLoadedSeq),
-    fileDiffLoadStartedSeq: computed(() => filesStore().fileDiffLoadStartedSeq),
-    fileDiffRefreshing: computed(() => filesStore().fileDiffRefreshing),
-    fileDiffTexts: computed(() => filesStore().fileDiffTexts),
-    fileDiffEmptyFile: computed(() => filesStore().fileDiffEmptyFile),
     changes,
     gitInfo,
     pendingApprovals,
@@ -3840,9 +3828,6 @@ export function useKimiWebClient() {
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
     searchFiles,
-    loadGitStatus,
-    loadFileDiff,
-    clearFileDiff: filesStore().clearFileDiff,
 
     readFileContent,
     readHostFileContent,

@@ -186,12 +186,6 @@ function panelCtx(): PanelAdapterCtx {
       })),
       changes: ref([]),
       gitInfo: ref(null),
-      fileDiff: ref([]),
-      fileDiffTexts: ref(null),
-      fileDiffEmptyFile: ref(false),
-      selectedDiffPath: ref(null),
-      fileDiffLoading: ref(false),
-      fileDiffRefreshing: ref(false),
     },
     filePreview: {
       previewFile: ref(null),
