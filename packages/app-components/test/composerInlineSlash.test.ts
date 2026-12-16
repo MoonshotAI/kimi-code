@@ -640,3 +640,27 @@ describe('Composer inline slash menu', () => {
     sheetInput!.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
   });
 });
+
+describe('mobile Add menu slash and mention sheets', () => {
+  it.each(['命令', '提及'])('does not auto-focus the search input when opened from %s in the Add menu', async (label) => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
+    await nextTick();
+    const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes(label));
+    expect(entry).toBeDefined();
+    entry!.click();
+    await nextTick();
+    await nextTick();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+
+    const sheetInput = document.querySelector<HTMLInputElement>('.sheet-root input');
+    expect(sheetInput).not.toBeNull();
+    expect(document.activeElement).not.toBe(sheetInput);
+    expect(inputEl().contains(document.activeElement)).toBe(false);
+  });
+});

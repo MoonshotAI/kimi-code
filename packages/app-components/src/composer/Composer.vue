@@ -1079,11 +1079,24 @@ const mentionSheetQuery = computed<string>({
 });
 const slashSearchRef = ref<InstanceType<typeof Input> | null>(null);
 const mentionSearchRef = ref<InstanceType<typeof Input> | null>(null);
+let skipNextMobileMenuSearchFocus = false;
 watch(slashOpen, (open) => {
-  if (open && isMobile.value) void nextTick(() => slashSearchRef.value?.focus());
+  if (open && isMobile.value) {
+    if (skipNextMobileMenuSearchFocus) {
+      skipNextMobileMenuSearchFocus = false;
+    } else {
+      void nextTick(() => slashSearchRef.value?.focus());
+    }
+  }
 });
 watch(mentionOpen, (open) => {
-  if (open && isMobile.value) void nextTick(() => mentionSearchRef.value?.focus());
+  if (open && isMobile.value) {
+    if (skipNextMobileMenuSearchFocus) {
+      skipNextMobileMenuSearchFocus = false;
+    } else {
+      void nextTick(() => mentionSearchRef.value?.focus());
+    }
+  }
 });
 function onSlashSheetClose(): void {
   closeSlashMenu();
@@ -2643,6 +2656,7 @@ function onConfigureScreenshotShortcut(): void {
 
 function primeComposerToken(token: '/' | '@'): void {
   closeAddMenu();
+  skipNextMobileMenuSearchFocus = true;
   const ed = editor;
   if (!ed) {
     text.value = token;
@@ -2658,14 +2672,9 @@ function primeComposerToken(token: '/' | '@'): void {
   const end = ed.selectionEnd ?? start;
   const before = start > 0 ? text.value[start - 1] : undefined;
   const prefix = before !== undefined && !/\s/.test(before) ? ' ' : '';
-  ed.replaceTextRange({ start, end }, `${prefix}${token}`);
+  ed.replaceTextRange({ start, end }, `${prefix}${token}`, { focus: false });
   void nextTick(() => {
-    if (isMobile.value) {
-      if (token === '/') slashSearchRef.value?.focus();
-      else mentionSearchRef.value?.focus();
-      return;
-    }
-    ed.focus();
+    if (!isMobile.value) ed.focus();
   });
 }
 function onAddSlashMenu(): void {
