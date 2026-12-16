@@ -4,8 +4,8 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  height: calc(52px + max(var(--safe-top, 0px), 12px));
-  padding: max(var(--safe-top, 0px), 12px) var(--space-3) 0 var(--space-2);
+  height: calc(44px + max(var(--safe-top, 0px), 6px));
+  padding: max(var(--safe-top, 0px), 6px) var(--space-3) 0 var(--space-2);
   box-sizing: border-box;
   background: var(--color-bg);
   border-bottom: var(--p-hairline) solid var(--color-line);

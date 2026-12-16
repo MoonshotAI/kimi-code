@@ -1076,7 +1076,7 @@ body.m-disable-zoom {
 
 .app.mobile > .con {
   position: absolute;
-  top: calc(52px + max(var(--safe-top, 0px), 12px));
+  top: calc(44px + max(var(--safe-top, 0px), 6px));
   left: 0;
   right: 0;
   bottom: 0;
