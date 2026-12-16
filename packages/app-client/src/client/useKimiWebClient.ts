@@ -275,24 +275,26 @@ function onUnreadStorageChange(event: StorageEvent): void {
   }
 }
 
-function recoverStaleConnection(): void {
+function recoverConnection(): void {
   const conn = getEventConn();
-  if (conn !== null && conn.health().stale) {
-    traceKeyEvent('ws:stale-reconnect', {
-      sessionId: sessionsStore().activeSessionId,
-      status: 'stale',
-    });
-    traceClientEvent('ws: stale socket on focus, reconnecting', {
-      activeSessionId: sessionsStore().activeSessionId,
-    });
-    conn.reconnect();
-  }
+  if (conn === null) return;
+  const { open, stale } = conn.health();
+  if (open && !stale) return;
+  traceKeyEvent('ws:stale-reconnect', {
+    sessionId: sessionsStore().activeSessionId,
+    status: stale ? 'stale' : 'closed',
+  });
+  traceClientEvent('ws: page resumed without a live socket, reconnecting', {
+    activeSessionId: sessionsStore().activeSessionId,
+    stale,
+  });
+  conn.reconnect();
 }
 
 function onDocumentVisibilityChange(): void {
   if (document.visibilityState !== 'visible') return;
   clearActiveUnread();
-  recoverStaleConnection();
+  recoverConnection();
 }
 
 function listenToPageEvents(): () => void {
@@ -300,15 +302,17 @@ function listenToPageEvents(): () => void {
   const hasDocument = typeof document !== 'undefined';
   if (hasWindow) {
     window.addEventListener('storage', onUnreadStorageChange);
-    window.addEventListener('focus', recoverStaleConnection);
-    window.addEventListener('online', recoverStaleConnection);
+    window.addEventListener('focus', recoverConnection);
+    window.addEventListener('online', recoverConnection);
+    window.addEventListener('pageshow', recoverConnection);
   }
   if (hasDocument) document.addEventListener('visibilitychange', onDocumentVisibilityChange);
   return () => {
     if (hasWindow) {
       window.removeEventListener('storage', onUnreadStorageChange);
-      window.removeEventListener('focus', recoverStaleConnection);
-      window.removeEventListener('online', recoverStaleConnection);
+      window.removeEventListener('focus', recoverConnection);
+      window.removeEventListener('online', recoverConnection);
+      window.removeEventListener('pageshow', recoverConnection);
     }
     if (hasDocument) document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
   };
