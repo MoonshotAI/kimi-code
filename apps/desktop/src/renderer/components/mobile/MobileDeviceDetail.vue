@@ -106,7 +106,7 @@ const actionError = ref('');
 
 async function requestDangerAction(): Promise<void> {
   const d = device.value;
-  if (!d || dangerBusy.value) return;
+  if (!d || dangerBusy.value || isCurrent(d)) return;
   actionError.value = '';
   const offline = d.status === 'offline';
   try {
@@ -219,8 +219,9 @@ function formatTime(iso: string): string {
                 </Button>
               </div>
             </div>
-            <div class="mdd-sep" />
+            <div v-if="!isCurrent(device)" class="mdd-sep" />
             <button
+              v-if="!isCurrent(device)"
               type="button"
               class="mdd-action-row danger"
               :disabled="dangerBusy"
