@@ -735,7 +735,7 @@ jobs:
           - { surface: desktop, shard: 2, shards: 3 }
           - { surface: desktop, shard: 3, shards: 3 }
           - { surface: web, shard: 1, shards: 2, extraProjects: '--project=web-insecure' }
-          - { surface: web, shard: 2, shards: 2, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 2, shards: 2, extraProjects: '--project=web-insecure', savePnpmStore: true }
           - { surface: tui, shard: 1, shards: 1 }
           - { surface: acp, shard: 1, shards: 1 }
     steps:
@@ -744,8 +744,25 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          cache: pnpm
+          package-manager-cache: false
+      - name: Locate the pnpm store shared with setup-node
+        id: pnpm-store
+        run: |
+          store=$(pnpm store path --silent)
+          arch=$(node -p 'process.arch')
+          printf 'path=%s\narch=%s\n' "$store" "$arch" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: pnpm-cache
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: node-cache-${{ runner.os }}-${{ steps.pnpm-store.outputs.arch }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile
+      - name: Save the store once before the scenarios start
+        if: matrix.savePnpmStore && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli

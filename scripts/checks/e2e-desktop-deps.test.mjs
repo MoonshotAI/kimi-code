@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 
 function install(missing = '', failAt = '') {
@@ -33,7 +34,11 @@ await test('a missing Desktop dependency triggers one update and installation wi
     assert.equal(result.status, 0, result.stderr);
     const calls = result.stdout.trim().split('\n');
     assert.equal(calls.length, 2);
-    assert.match(calls[0], /^apt-get .*update$/);
+    for (const call of calls) {
+      assert.ok(call.includes('-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources '));
+      assert.ok(call.includes('-o Dir::Etc::sourceparts=- '));
+    }
+    assert.match(calls[0], /^apt-get .*--no-list-cleanup update$/);
     assert.match(calls[1], /^apt-get .*install .*--no-upgrade /);
     assert.ok(calls[1].split(' ').includes(name));
   }
@@ -44,4 +49,17 @@ await test('Desktop setup propagates apt failures and stops when update fails', 
   assert.equal(update.status, 100);
   assert.doesNotMatch(update.stdout, / install /);
   assert.equal(install('xvfb', 'install').status, 100);
+});
+
+await test('Ubuntu can resolve the package indexes without the Microsoft feed', {
+  skip: !existsSync('/etc/apt/sources.list.d/ubuntu.sources'),
+}, () => {
+  const result = install('xvfb');
+  assert.equal(result.status, 0, result.stderr);
+  const [command, ...args] = result.stdout.split('\n')[0].split(' ');
+  assert.equal(command, 'apt-get');
+  assert.equal(args.at(-1), 'update');
+  const indexes = execFileSync('apt-get', ['--print-uris', ...args], { encoding: 'utf8' });
+  assert.match(indexes, /\/InRelease/);
+  assert.doesNotMatch(indexes, /packages\.microsoft\.com/);
 });
