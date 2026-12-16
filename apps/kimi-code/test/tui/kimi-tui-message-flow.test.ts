@@ -2816,7 +2816,7 @@ describe('KimiTUI message flow', () => {
     expect(driver.state.editor.getText()).toBe(expectedText);
     expect(suggestFilesStream).toHaveBeenCalledWith(workDir, expect.objectContaining({
       query: 'cold-start-needle',
-      additionalDirs: [extraDir],
+      additionalDirs: [extraDir.replaceAll('\\', '/')],
     }));
     expect(driver.state.appState.sessionId).toBe('');
     expect(harness.createSession).not.toHaveBeenCalled();
