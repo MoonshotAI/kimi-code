@@ -5134,6 +5134,35 @@ kapTest(':wait reports a finished turn only after the session wrote it to disk, 
   expect(wire.split('\n').filter((line) => line !== '').map((line) => (JSON.parse(line) as { type: string }).type)).toContain('turn.ended');
 });
 
+kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_000 }, async ({ kap, model }) => {
+  model.script(
+    httpError(400, { message: 'synthetic upstream error' }),
+    say('resumed after injection failure'),
+  );
+  const session = await kap.createSession();
+  const socket = await kap.connect();
+  await socket.subscribe(session.id);
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const wakeMark = socket.mark();
+  loop.notify({
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text: '1 new tower inbox message' }],
+      origin: { kind: 'injection', variant: 'tower_inbox' },
+    },
+  });
+  await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id, { after: wakeMark });
+  expect((await kap.turns(session.id)).at(-1)).toMatchObject({ status: 'ended', outcome: 'failed', items: [] });
+
+  const continueMark = socket.mark();
+  const continued = await kap.rest.post<{ readonly continued: boolean }>(`/api/v1/sessions/${session.id}:continue`, {});
+  expect(continued).toEqual({ continued: true });
+  await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id, { after: continueMark });
+  expect((await kap.turns(session.id)).at(-1)).toMatchObject({ status: 'ended', outcome: 'completed' });
+});
+
 kapTest('loads a persisted subagent only when the Agent tool resumes it after a restart', { timeout: 30_000 }, async ({ kap, model }) => {
   model.script(agent({ prompt: 'remember the token', description: 'child' }), say('noted'));
   model.lane('subagent').script(say('remembered'));
