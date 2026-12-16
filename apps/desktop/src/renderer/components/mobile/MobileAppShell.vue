@@ -28,6 +28,7 @@ const props = withDefaults(
     activeId: string;
     mainView?: MainView;
     attentionBySession?: Record<string, number>;
+    unreadBySession?: Record<string, boolean>;
     pinnedIds?: string[];
     pinnedEntries?: PinnedEntry[];
     status: ConversationStatus;
@@ -45,6 +46,7 @@ const props = withDefaults(
     flatHasMore: false,
     flatLoadingMore: false,
     attentionBySession: () => ({}),
+    unreadBySession: () => ({}),
     pinnedIds: () => [],
     pinnedEntries: () => [],
     workspaceName: '',
@@ -69,6 +71,7 @@ const emit = defineEmits<{
   openSettings: [];
   setPermission: [mode: PermissionMode];
   togglePin: [id: string];
+  toggleUnread: [id: string];
   togglePinWorkspace: [workspaceId: string];
   fork: [];
   openSideChat: [];
@@ -455,6 +458,7 @@ const listSharedProps = computed(() => ({
   activeWorkspaceId: props.activeWorkspaceId,
   activeId: props.activeId,
   attentionBySession: props.attentionBySession,
+  unreadBySession: props.unreadBySession,
   onSelect: onPickSession,
   onCreateInWorkspace: onCreateInWorkspace,
   onMenuProject: openProjectMenu,
@@ -462,6 +466,7 @@ const listSharedProps = computed(() => ({
   onArchive: (id: string) => emit('archiveSession', id),
   onDelete: (id: string) => emit('deleteSession', id),
   onTogglePin: (id: string) => emit('togglePin', id),
+  onToggleUnread: (id: string) => emit('toggleUnread', id),
   onLoadMore: (id: string) => emit('loadMore', id),
   onEnsureFlatSessions: () => emit('ensureFlatSessions'),
   onLoadMoreFlatSessions: () => emit('loadMoreFlatSessions'),

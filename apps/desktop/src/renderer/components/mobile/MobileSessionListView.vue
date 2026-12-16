@@ -25,6 +25,7 @@ const props = withDefaults(
     activeWorkspaceId?: string | null;
     activeId?: string;
     attentionBySession?: Record<string, number>;
+    unreadBySession?: Record<string, boolean>;
     fixedWorkspaceId?: string | null;
     showSearch?: boolean;
     showModeSwitch?: boolean;
@@ -40,6 +41,7 @@ const props = withDefaults(
     activeWorkspaceId: null,
     activeId: '',
     attentionBySession: () => ({}),
+    unreadBySession: () => ({}),
     fixedWorkspaceId: null,
     showSearch: true,
     showModeSwitch: true,
@@ -55,6 +57,7 @@ const emit = defineEmits<{
   archive: [id: string];
   delete: [id: string];
   togglePin: [id: string];
+  toggleUnread: [id: string];
   loadMore: [workspaceId: string];
   ensureFlatSessions: [];
   loadMoreFlatSessions: [];
@@ -221,6 +224,15 @@ function togglePinFromSheet(): void {
   closeSessionSheet();
 }
 
+const sheetUnread = computed(() => sheetSession.value !== null && (props.unreadBySession[sheetSession.value.id] ?? false));
+
+function toggleUnreadFromSheet(): void {
+  const s = sheetSession.value;
+  if (!s) return;
+  emit('toggleUnread', s.id);
+  closeSessionSheet();
+}
+
 function startSheetRename(): void {
   if (!sheetSession.value) return;
   renameInput.value = sheetSession.value.title;
@@ -294,6 +306,7 @@ function deleteFromSheet(id: string): void {
               :active-id="activeId"
               :collapsed="isCollapsed(item.group.workspace.id)"
               :attention-by-session="attentionBySession"
+              :unread-by-session="unreadBySession"
               @toggle="toggleCollapse(item.group.workspace.id)"
               @create-in-workspace="(id) => emit('createInWorkspace', id)"
               @menu-project="(id) => emit('menuProject', id)"
@@ -308,6 +321,7 @@ function deleteFromSheet(id: string): void {
                 :active="item.session.id === activeId"
                 :show-project="true"
                 :attention-count="attentionBySession[item.session.id] ?? 0"
+                :unread="unreadBySession[item.session.id] ?? false"
                 @select="(id) => emit('select', id)"
                 @menu="openSessionSheet"
               />
@@ -329,6 +343,7 @@ function deleteFromSheet(id: string): void {
           :active-id="activeId"
           :collapsed="isCollapsed(group.workspace.id)"
           :attention-by-session="attentionBySession"
+          :unread-by-session="unreadBySession"
           @toggle="toggleCollapse(group.workspace.id)"
           @create-in-workspace="(id) => emit('createInWorkspace', id)"
           @menu-project="(id) => emit('menuProject', id)"
@@ -357,6 +372,7 @@ function deleteFromSheet(id: string): void {
             :active="s.id === activeId"
             :show-project="!isFixedProject"
             :attention-count="attentionBySession[s.id] ?? 0"
+            :unread="unreadBySession[s.id] ?? false"
             @select="(id) => emit('select', id)"
             @menu="openSessionSheet"
           />
@@ -396,6 +412,10 @@ function deleteFromSheet(id: string): void {
           <button type="button" class="m-sheet-row" @click="togglePinFromSheet">
             <Icon :name="sheetPinned ? 'unpin' : 'pin'" size="sm" />
             <span>{{ sheetPinned ? t('sidebar.unpin') : t('sidebar.pin') }}</span>
+          </button>
+          <button type="button" class="m-sheet-row" @click="toggleUnreadFromSheet">
+            <Icon name="mail" size="sm" />
+            <span>{{ sheetUnread ? t('sidebar.markRead') : t('sidebar.markUnread') }}</span>
           </button>
           <button type="button" class="m-sheet-row" @click="startSheetRename">
             <Icon name="pencil" size="sm" />

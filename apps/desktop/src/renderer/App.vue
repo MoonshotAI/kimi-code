@@ -357,6 +357,11 @@ function togglePinFromHeader(id: string): void {
   togglePinSession(id);
 }
 
+function toggleSessionUnread(id: string): void {
+  if (client.unreadBySession.value[id]) sessionViewsStore().clearUnread(id);
+  else sessionViewsStore().markManualUnread(id);
+}
+
   const activeDisplayStatus = computed<SessionDisplayStatus>(() => {
   const id = client.activeSessionId.value;
   const session = client.sessions.value.find((s) => s.id === id);
@@ -2703,6 +2708,7 @@ function openPr(url: string): void {
       :active-id="activeSessionId"
       :main-view="mainView"
       :attention-by-session="attentionBySession"
+      :unread-by-session="client.unreadBySession.value"
       :pinned-ids="pinnedSessionIds"
       :status="status"
       :session-title="activeSessionTitle"
@@ -2730,6 +2736,7 @@ function openPr(url: string): void {
       @set-permission="setPermission($event)"
       @toggle-pin="togglePinFromHeader($event)"
       @toggle-pin-workspace="togglePinWorkspace"
+      @toggle-unread="toggleSessionUnread"
       @fork="void client.forkSession()"
       @open-side-chat="toggleBtwPanel"
     />

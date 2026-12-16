@@ -777,3 +777,139 @@ describe('Mobile session list pinned section and pin menus', () => {
     expect(onTogglePinWorkspace).toHaveBeenCalledWith('w1');
   });
 });
+
+describe('Mobile session list mark unread', () => {
+  function mountList(props: Record<string, unknown>): void {
+    app = createApp({
+      render: () =>
+        h(MobileSessionListView, {
+          groups: [],
+          flatSessions: [],
+          pinnedSessions: [],
+          ...props,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+  }
+
+  it('shows an unread dot on unread rows and mark-unread in the row menu', async () => {
+    const sUnread = { ...makeSession('u1', 'Unread Chat', '2026-12-16T12:00:00.000Z'), busy: false };
+    const sRead = makeSession('r1', 'Read Chat', '2026-12-16T11:00:00.000Z');
+    const onToggleUnread = vi.fn();
+    mountList({
+      groups: [makeGroup('w1', 'Project A', [sUnread, sRead])],
+      flatSessions: [sUnread, sRead],
+      unreadBySession: { u1: true },
+      onToggleUnread,
+    });
+
+    const items = host.querySelectorAll('.msl-scroll > .slist .s-item');
+    expect(items).toHaveLength(2);
+    expect(items[0]!.querySelector('.s-unread-dot')).not.toBeNull();
+    expect(items[0]!.querySelector('.s-time')).toBeNull();
+    expect(items[1]!.querySelector('.s-unread-dot')).toBeNull();
+    expect(items[1]!.querySelector('.s-time')).not.toBeNull();
+
+    items[1]!.querySelector<HTMLButtonElement>('.s-more')!.click();
+    await nextTick();
+
+    const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('.msl-sheet-menu .m-sheet-row'));
+    expect(rows[1]?.textContent?.trim()).toBe('标记为未读');
+    rows[1]!.click();
+    await nextTick();
+
+    expect(onToggleUnread).toHaveBeenCalledTimes(1);
+    expect(onToggleUnread).toHaveBeenCalledWith('r1');
+    expect(document.querySelector('.msl-sheet-menu')).toBeNull();
+  });
+
+  it('shows mark-read in menu for an unread session rendered inside MobileSessionGroup', async () => {
+    const s1 = makeSession('s1', 'Group Chat', '2026-12-16T10:00:00.000Z');
+    const group = makeGroup('w1', 'Project A', [s1]);
+    const onToggleUnread = vi.fn();
+    mountList({
+      groups: [group],
+      flatSessions: [s1],
+      unreadBySession: { s1: true },
+      onToggleUnread,
+    });
+
+    host.querySelectorAll<HTMLButtonElement>('.msl-seg .ui-seg__item')[1]!.click();
+    await nextTick();
+
+    const groupRow = host.querySelector('.grp-body .s-item');
+    expect(groupRow).not.toBeNull();
+    expect(groupRow!.querySelector('.s-unread-dot')).not.toBeNull();
+
+    groupRow!.querySelector<HTMLButtonElement>('.s-more')!.click();
+    await nextTick();
+
+    const markRead = Array.from(document.querySelectorAll<HTMLButtonElement>('.msl-sheet-menu .m-sheet-row')).find(
+      (btn) => btn.textContent?.trim() === '标记为已读',
+    );
+    expect(markRead).toBeTruthy();
+    markRead!.click();
+    await nextTick();
+    expect(onToggleUnread).toHaveBeenCalledWith('s1');
+  });
+
+  it('keeps busy spinner and approval badge priority above the unread dot', () => {
+    const sBusy = { ...makeSession('b1', 'Busy Chat', '2026-12-16T12:00:00.000Z'), busy: true };
+    const sApproval = { ...makeSession('a1', 'Approval Chat', '2026-12-16T11:00:00.000Z'), pendingInteraction: 'approval' };
+    mountList({
+      groups: [],
+      flatSessions: [sBusy, sApproval],
+      unreadBySession: { b1: true, a1: true },
+    });
+
+    const items = host.querySelectorAll('.msl-scroll > .slist .s-item');
+    expect(items[0]!.querySelector('.tag-run')).not.toBeNull();
+    expect(items[0]!.querySelector('.s-unread-dot')).toBeNull();
+    expect(items[1]!.querySelector('.tag-warn')).not.toBeNull();
+    expect(items[1]!.querySelector('.s-unread-dot')).toBeNull();
+  });
+
+  it('wires unreadBySession and toggleUnread between MobileAppShell and the list', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/?rc=1');
+    const s1 = makeSession('s1', 'Session One', '2026-12-16T10:00:00.000Z');
+    const onToggleUnread = vi.fn();
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          groups: [makeGroup('w1', 'Project A', [s1])],
+          flatSessions: [s1],
+          pinnedSessions: [],
+          unreadBySession: { s1: true },
+          onToggleUnread,
+          activeWorkspaceId: 'w1',
+          activeId: '',
+          mainView: 'chat',
+          status: baseStatus,
+          sessionTitle: '',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+    await nextTick();
+
+    expect(host.querySelector('.ms-sidebar .msl .s-unread-dot')).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('.ms-sidebar .msl .s-more')!.click();
+    await nextTick();
+
+    const markRead = Array.from(document.querySelectorAll<HTMLButtonElement>('.msl-sheet-menu .m-sheet-row')).find(
+      (btn) => btn.textContent?.trim() === '标记为已读',
+    );
+    expect(markRead).toBeTruthy();
+    markRead!.click();
+    await nextTick();
+    expect(onToggleUnread).toHaveBeenCalledWith('s1');
+  });
+});

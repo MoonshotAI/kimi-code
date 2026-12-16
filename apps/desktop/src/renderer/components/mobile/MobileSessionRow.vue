@@ -9,11 +9,13 @@ withDefaults(
     active?: boolean;
     showProject?: boolean;
     attentionCount?: number;
+    unread?: boolean;
   }>(),
   {
     active: false,
     showProject: true,
     attentionCount: 0,
+    unread: false,
   },
 );
 
@@ -36,6 +38,7 @@ const { t } = useI18n();
         <span class="s-title">{{ session.title }}</span>
         <span v-if="session.pendingInteraction === 'approval' || attentionCount > 0" class="tag-warn">{{ t('mobile.approvalLabel') }}</span>
         <span v-else-if="session.busy" class="tag-run" :aria-label="t('mobile.runningLabel')" :title="t('mobile.runningLabel')"><i class="mini-spin" aria-hidden="true" /></span>
+        <span v-else-if="unread" class="s-unread" aria-hidden="true"><i class="s-unread-dot" /></span>
         <span v-else class="s-time">{{ session.time }}</span>
       </span>
       <span v-if="showProject || session.lastPrompt?.trim()" class="s-sub">
@@ -136,6 +139,21 @@ const { t } = useI18n();
   font-size: var(--text-xs);
   color: var(--color-text-faint);
   font-variant-numeric: tabular-nums;
+}
+.s-unread {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.s-unread-dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
 }
 .s-sub {
   display: flex;
