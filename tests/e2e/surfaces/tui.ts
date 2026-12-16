@@ -62,7 +62,7 @@ import {
 } from '../support/verbs';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
-import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
+import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { windowsLauncher } from './windows-console';
 import { sessionMismatch } from './session-list';
@@ -378,10 +378,12 @@ const GOAL_COMMAND = '/goal';
 const GOAL_START_TITLES = ['Start a goal with approvals on?', 'Start a goal in Ask When Needed mode?'];
 const GOAL_START_CHOICES = ['Switch to Never Ask and start', 'Switch to Ask When Needed and start', 'Keep Ask When Needed and start', 'Start in Always Ask', 'Do not start'];
 const GOAL_KEEP_MODE = ['Start in Always Ask', 'Keep Ask When Needed and start'];
-const GOAL_PAUSED = 'Goal paused. Use `/goal resume` to continue.';
-const GOAL_CANCELLED = 'Goal cancelled.';
+const GOAL_NOTICE: Record<GoalAction, string> = {
+  pause: 'Goal paused. Use `/goal resume` to continue.',
+  resume: `${DONE_MARK} Goal resumed by the user.`,
+  cancel: 'Goal cancelled.',
+};
 const GOAL_TURN_CANCELLED = ['Error: Goal cancelled', 'Error: Goal continuation cancelled'];
-const GOAL_RESUME_INPUT = 'Resume the active goal.';
 const GOAL_BADGE = /\[goal ● (active|paused|blocked) · /;
 const PLAN_ALREADY = 'Plan mode is already ';
 const PLAN_NOTICES = ['Plan mode: ', PLAN_ALREADY, 'Error: Failed to set plan mode'] as const;
@@ -837,14 +839,12 @@ function taskBrowser(screen: Screen): TaskBrowser | undefined {
   const header = lines.find((line) => line.trimStart().startsWith(TASK_BROWSER));
   if (header === undefined) return undefined;
   const total = Number(/(\d+) total/.exec(header)?.[1] ?? 0);
-  const details = lines.map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '');
-  const field = (name: string): string | undefined => details.find((text) => text.startsWith(`${name}:`))?.slice(name.length + 1).trim();
   const preview = lines.findIndex((line) => line.includes(TASK_PREVIEW));
   const below = preview < 0 ? [] : lines.slice(preview + 1);
   const end = below.findIndex((line) => line.includes('└'));
   const output = (end < 0 ? below : below.slice(0, end)).map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '').filter((text) => text !== '');
   const hasPrevious = hasTaskAbove(lines.slice(lines.indexOf(header) + 1));
-  return { total, hasPrevious, id: field('Task ID'), status: field('Status'), description: field('Description'), output };
+  return { total, hasPrevious, ...taskDetails(preview < 0 ? lines : lines.slice(0, preview)), output };
 }
 
 type ForkOutcome = { readonly kind: 'forked'; readonly id: string } | { readonly kind: 'failed'; readonly screen: Screen };
@@ -2667,12 +2667,14 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       const reason = browser.description === description ? `it is ${browser.status ?? 'without a status'}` : 'the task browser does not list it';
       throw this.failure(`stopTask() needs a running task described as ${JSON.stringify(description)}, but ${reason}.`, shown);
     }
+    const id = browser.id;
+    if (id === undefined) throw this.failure(`stopTask() found no task ID for ${JSON.stringify(description)}.`, await this.read());
     this.write(KEYS.stopTask);
-    await this.wait('the task browser to ask for confirmation', (current) => (current.viewport.some((line) => line.includes(`Stop ${browser.id ?? ''}?`)) ? true : undefined));
+    await this.wait('the task browser to ask for confirmation', (current) => (current.viewport.some((line) => line.includes(`Stop ${id}?`)) ? true : undefined));
     this.write(KEYS.confirmStop);
     const stopped = await this.wait(`the task browser to show ${JSON.stringify(description)} stopped`, (current) => {
       const now = taskBrowser(current);
-      return now !== undefined && now.description === description && now.status !== TUI_TASK_STATUS.running ? current : undefined;
+      return now?.id === id && now.status !== undefined && now.status !== TUI_TASK_STATUS.running ? current : undefined;
     });
     this.write(KEYS.escape);
     await this.wait('the task browser to close', (current) => (current.input === 'editor' && taskBrowser(current) === undefined ? true : undefined));
@@ -3155,7 +3157,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     if (current === 'none') throw this.failure(`controlGoal() found no goal to ${action}: the footer shows none.`, before);
     this.assertEmptyInput('controlGoal()', before);
     if (action === 'resume') {
-      if (!this.turnOver(before)) throw this.failure('controlGoal() resumes a goal only on an idle product: the CLI runs /goal resume only when no turn runs.', before);
+      if (!this.turnOver(before)) throw this.failure('controlGoal() expects the product to be idle before resuming a goal.', before);
       this.prompted = true;
       this.turn = { since: before };
       this.queued = [];
@@ -3164,11 +3166,9 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const failures = goalCommandFailures(before);
     this.write(paste(`${GOAL_COMMAND} ${action}`));
     this.write(KEYS.enter);
-    const evidence = action === 'resume' ? `the user message ${JSON.stringify(GOAL_RESUME_INPUT)} to appear in the transcript` : `the transcript to record ${JSON.stringify(action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED)}`;
-    const outcome = await this.wait(evidence, (screen) => {
+    const line = GOAL_NOTICE[action];
+    const outcome = await this.wait(`the transcript to record ${JSON.stringify(line)}`, (screen) => {
       if (goalCommandFailures(screen) > failures) return screen;
-      if (action === 'resume') return this.sentMessage(before, screen, GOAL_RESUME_INPUT) ? 'done' : undefined;
-      const line = action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED;
       return this.appeared(before, screen, (shown) => statusLines(shown, line)) ? 'done' : undefined;
     });
     if (outcome !== 'done') throw this.failure(`controlGoal() saw the CLI fail to ${action} the goal.`, outcome);
