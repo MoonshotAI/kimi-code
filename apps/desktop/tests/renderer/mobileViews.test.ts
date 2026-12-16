@@ -502,3 +502,44 @@ describe('Mobile chat header more menu actions', () => {
     expect(window.location.pathname).toBe('/sessions/s-forked');
   });
 });
+
+describe('Mobile shell browser back to root list', () => {
+  it('stays on the session list on popstate even when route sync clears activeId, without opening a draft', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/sessions/sess-1?rc=1');
+    const activeIdRef = ref('sess-1');
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          groups: [],
+          flatSessions: [],
+          pinnedSessions: [],
+          activeWorkspaceId: 'w1',
+          activeId: activeIdRef.value,
+          mainView: 'chat',
+          status: baseStatus,
+          sessionTitle: 'Session One',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+    await nextTick();
+
+    window.history.replaceState(null, '', '/?rc=1');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await nextTick();
+    expect(host.querySelector<HTMLElement>('.ms-chat-head')!.style.display).toBe('none');
+
+    activeIdRef.value = '';
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector<HTMLElement>('.ms-chat-head')!.style.display).toBe('none');
+    expect(window.location.search).not.toContain('mView=chat');
+  });
+});

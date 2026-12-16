@@ -100,6 +100,7 @@ function onMultiTouchMove(event: TouchEvent): void {
 }
 
 let skipNextUrlSync = false;
+let restoringHistory = false;
 
 function targetNarrowForUrl(): NarrowDetail | null {
   if (isWideMobile.value) {
@@ -129,6 +130,10 @@ function writeMobileUrl(mode: 'push' | 'replace'): void {
 function onPopState(): void {
   if (typeof window === 'undefined') return;
   skipNextUrlSync = true;
+  restoringHistory = true;
+  setTimeout(() => {
+    restoringHistory = false;
+  }, 0);
   const parsed = parseMobileLocation({
     pathname: window.location.pathname,
     search: window.location.search,
@@ -148,7 +153,7 @@ watch(
     if (activeId && activeId !== prevActiveId) {
       activeTab.value = 'sessions';
       narrowDetail.value = { kind: 'chat', sessionId: activeId };
-    } else if (!activeId && prevActiveId) {
+    } else if (!activeId && prevActiveId && !restoringHistory) {
       activeTab.value = 'sessions';
       narrowDetail.value = { kind: 'chat' };
     }
