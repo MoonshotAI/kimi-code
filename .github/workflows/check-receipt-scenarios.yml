@@ -33,6 +33,20 @@ jobs:
         run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" bash "$RUNNER_TEMP/record.sh"
         env:
           TESTKIT_CLI_BUILD: dist
+      - name: Diagnose the GTK default action with a literal path
+        if: failure()
+        env:
+          TESTKIT_CLI_BUILD: dist
+        run: |
+          sed -i 's/alt+o/Return/g' packages/testkit/src/fixtures/linux-folder-dialog.ts
+          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" bash "$RUNNER_TEMP/record.sh"
+      - name: Diagnose the native folder dialog with an explicit directory separator
+        if: failure()
+        env:
+          TESTKIT_CLI_BUILD: dist
+        run: |
+          sed -i "s/'--', folder);/'--', folder + '\/');/" packages/testkit/src/fixtures/linux-folder-dialog.ts
+          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" bash "$RUNNER_TEMP/record.sh"
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { until } from '#/fixtures/wait';
@@ -34,12 +33,12 @@ export async function answerLinuxFolderDialog(pid: number, folder: string | unde
   } else {
     await input('key', 'ctrl+l');
     await input('key', 'ctrl+a');
-    await input('type', '--delay', '3', pathToFileURL(folder).href);
-    await input('key', 'Return');
+    await input('type', '--delay', '5', '--', folder);
+    await input('key', 'alt+o');
   }
   await until('the native Add folder dialog to close', async () => {
     if ((await find()) === undefined) return true;
-    if (folder !== undefined) await input('key', 'Return');
+    if (folder !== undefined) await input('key', 'alt+o');
     return undefined;
   }, { intervalMs: 350 });
 }
