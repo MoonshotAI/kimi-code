@@ -1329,4 +1329,7 @@ body.m-duo-wide .global-preview.mobile.expanded {
   right: 0;
   width: auto;
 }
+.app.mobile .tp .tp-body .hl-code {
+  font-size: calc(var(--md-b1) - 2px);
+}
 </style>
