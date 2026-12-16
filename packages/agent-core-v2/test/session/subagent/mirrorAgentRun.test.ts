@@ -7,7 +7,6 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import type { Event2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { createHooks } from '#/hooks';
 import { APIProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
@@ -23,7 +22,7 @@ import {
   ISessionSubagentService,
   type AgentRunCompletion,
   type AgentRunHandle,
-  type AgentTaskHooks,
+  type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
 } from '#/session/subagent/subagent';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -32,13 +31,17 @@ interface MirrorFixture {
   readonly requester: IAgentScopeHandle;
   readonly dispatched: Event2[];
   readonly stopped: AgentTaskStopHookContext[];
-  readonly startHook: ReturnType<typeof createHooks<AgentTaskHooks, keyof AgentTaskHooks>>['onWillStartAgentTask'];
+  readonly onWillStartAgentTask: ISessionSubagentService['onWillStartAgentTask'];
 }
 
 function createMirrorFixture(contextTokens?: number): MirrorFixture {
   const dispatched: Event2[] = [];
   const stopped: AgentTaskStopHookContext[] = [];
-  const hooks = createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']);
+  const startListeners = new Set<(context: AgentTaskStartHookContext) => void | Promise<void>>();
+  const onWillStartAgentTask: ISessionSubagentService['onWillStartAgentTask'] = (listener) => {
+    startListeners.add(listener);
+    return { dispose: () => { startListeners.delete(listener); } };
+  };
   const child = {
     accessor: {
       get: (id: unknown) => {
@@ -61,7 +64,10 @@ function createMirrorFixture(contextTokens?: number): MirrorFixture {
     [
       ISessionSubagentService,
       {
-        hooks,
+        onWillStartAgentTask,
+        runWillStartAgentTask: async (context: AgentTaskStartHookContext) => {
+          await Promise.all([...startListeners].map(async (listener) => listener(context)));
+        },
         onDidStopAgentTask: Event.None,
         notifyAgentTaskStopped: (context: AgentTaskStopHookContext) => {
           stopped.push(context);
@@ -86,7 +92,7 @@ function createMirrorFixture(contextTokens?: number): MirrorFixture {
     },
     dispatched,
     stopped,
-    startHook: hooks.onWillStartAgentTask,
+    onWillStartAgentTask,
   };
 }
 
@@ -149,7 +155,7 @@ describe('mirrorAgentRun', () => {
     const completion = new Promise<AgentRunCompletion>((_resolve, reject) => {
       controller.signal.addEventListener('abort', () => reject(controller.signal.reason as Error), { once: true });
     });
-    fixture.startHook.register('block', () => {
+    fixture.onWillStartAgentTask(() => {
       throw blocked;
     });
     const options: MirrorAgentRunOptions = {
@@ -194,7 +200,7 @@ describe('mirrorAgentRun', () => {
     const fixture = createMirrorFixture();
     const controller = new AbortController();
     const gate = createControlledPromise<void>();
-    fixture.startHook.register('gate', () => gate);
+    fixture.onWillStartAgentTask(() => gate);
     const reason = userCancellationReason();
     const completion = new Promise<AgentRunCompletion>((_resolve, reject) => {
       controller.signal.addEventListener('abort', () => reject(controller.signal.reason as Error), { once: true });

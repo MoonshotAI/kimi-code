@@ -586,8 +586,12 @@ export interface AppMessage {
 
 export type ThinkingLevel = 'off' | 'on' | (string & {});
 
+export type PromptDelivery = 'queue' | 'steer';
+export type PromptAcceptance = 'turn' | 'steer' | 'queue';
+
 export interface PromptSubmission {
-  promptId?: string;
+  promptId: string;
+  delivery?: PromptDelivery;
   content: AppMessageContent[];
   metadata?: Record<string, unknown>;
   agentId?: string;
@@ -606,6 +610,16 @@ export interface PromptSubmitResult {
   userMessageId: string;
   origin?: unknown;
   status?: 'running' | 'queued' | 'failed';
+  acceptedAs: PromptAcceptance;
+  turnId?: string;
+}
+
+export interface AppQueuedInput {
+  promptId: string;
+  content: AppMessageContent[];
+  skills?: AppSkillRef[];
+  clientMetadata?: Record<string, unknown>;
+  createdAt: string;
 }
 
 export type ApprovalDecision = 'approved' | 'rejected' | 'cancelled';
@@ -738,10 +752,16 @@ export type AppSessionRatingReport =
   | { op: 'shown' | 'abandon'; appearanceId: string }
   | { op: 'respond'; appearanceId: string; response: AppSessionRatingResponse | 'dismissed' };
 
+export interface PendingCompaction {
+  promptId: string;
+  instruction?: string;
+}
+
 export interface AppAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   compactingStartedAt?: number;
+  pendingCompaction?: PendingCompaction;
   model?: string;
   thinking?: string;
   permissionMode?: 'manual' | 'yolo' | 'auto';
@@ -836,6 +856,22 @@ export interface TurnFileHistoryContent {
 
 export type FsKind = 'file' | 'directory' | 'symlink';
 
+export interface SuggestFilesResult {
+  items: Array<{
+    path: string;
+    name: string;
+    kind: FsKind;
+    score: number;
+    matchPositions: number[];
+  }>;
+  truncated: boolean;
+}
+
+export interface SuggestFilesOptions {
+  signal?: AbortSignal;
+  onPreview?: (result: SuggestFilesResult) => void;
+}
+
 export interface FsEntry {
   path: string;
   name: string;
@@ -905,6 +941,12 @@ export interface KimiEventHandlers {
   onAgentUsage?(sessionId: string, agentId: string, usage: AppAgentUsage): void;
   onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null): void;
   onAgentTodos?(sessionId: string, agentId: string, todos: readonly AppTodoItem[]): void;
+  onAgentQueue?(
+    sessionId: string,
+    agentId: string,
+    inputs: readonly AppQueuedInput[],
+    canceledPromptIds?: readonly string[],
+  ): void;
   onTaskOutput?(sessionId: string, agentId: string, taskId: string, offset: number, text: string): void;
   onTaskOutputFailed?(sessionId: string, agentId: string, taskId: string): void;
 }
@@ -1333,6 +1375,7 @@ export type CreateFeedbackInput =
     source: 'user_menu' | 'sidebar' | 'command' | 'menu';
     category: 'bug' | 'suggestion' | 'other';
     content: string;
+    contact?: string;
     session_id?: string;
     client?: 'desktop' | 'web';
     upload_session?: boolean;
@@ -1341,7 +1384,7 @@ export type CreateFeedbackInput =
   | { kind: 'turn'; session_id: string; turn_id: string; reply_id: string; rating: 'up' | 'down'; client?: 'desktop' | 'web' };
 
 export type UpdateFeedbackInput =
-  | { kind: 'details'; reasons: string[]; content?: string; upload_session?: boolean }
+  | { kind: 'details'; reasons: string[]; content?: string; contact?: string; upload_session?: boolean }
   | { kind: 'cancel' };
 
 export interface FeedbackAttachmentInput {
@@ -1470,12 +1513,13 @@ export interface KimiWebApi {
     options?: { desktop?: boolean },
   ): Promise<{ blob: Blob; fileName: string }>;
   submitPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult>;
-  steerPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult>;
   steerPrompts(sessionId: string, promptIds: string[]): Promise<{ steered: boolean; promptIds: string[] }>;
   abortPrompt(sessionId: string, promptId: string): Promise<{ aborted: boolean }>;
+  abortQueuedPrompt(sessionId: string, agentId: string, promptId: string): Promise<{ aborted: boolean }>;
+  moveQueuedPrompt(sessionId: string, agentId: string, promptId: string, beforePromptId?: string): Promise<void>;
   cancelSession(sessionId: string, options?: { agentId?: string; includeBackground?: boolean }): Promise<{ cancelled: boolean }>;
   continueSession(sessionId: string): Promise<{ continued: true }>;
-  compactSession(sessionId: string, instruction?: string): Promise<void>;
+  compactSession(sessionId: string, instruction?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }>;
   undoSession(sessionId: string, turnId: string, agentId?: string): Promise<readonly string[]>;
   generateSessionTitle(
     sessionId: string,
@@ -1512,9 +1556,9 @@ export interface KimiWebApi {
   listDirectory(sessionId: string, input: { path?: string; depth?: number; includeGitStatus?: boolean; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
   listWorkspaceDirectory(workspace: string, input: { path?: string; depth?: number; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
   readFile(sessionId: string, input: { path: string; offset?: number; length?: number; allowExternalSymlinks?: boolean }): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; size: number; truncated: boolean; etag: string; mime: string; languageId?: string; lineCount?: number; isBinary: boolean }>;
-  searchFiles(workspace: string, input: { query: string; limit?: number }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
-  suggestFiles(workspace: string, input: { query: string; limit?: number; showHidden?: boolean }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
-  suggestFilesAtRoots(roots: readonly string[], input: { query: string; limit?: number; showHidden?: boolean }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
+  searchFiles(workspace: string, input: { query: string; limit?: number }, opts?: { signal?: AbortSignal }): Promise<SuggestFilesResult>;
+  suggestFiles(workspace: string, input: { query: string; limit?: number; showHidden?: boolean }, opts?: SuggestFilesOptions): Promise<SuggestFilesResult>;
+  suggestFilesAtRoots(roots: readonly string[], input: { query: string; limit?: number; showHidden?: boolean }, opts?: SuggestFilesOptions): Promise<SuggestFilesResult>;
   grepFiles(sessionId: string, input: { pattern: string; regex?: boolean; caseSensitive?: boolean }): Promise<{ files: Array<{ path: string; matches: Array<{ line: number; col: number; text: string; before: string[]; after: string[] }> }>; filesScanned: number; truncated: boolean; elapsedMs: number }>;
   getGitStatus(sessionId: string, input?: GitStatusQuery, options?: ReadRequestOptions): Promise<GitStatusEntry>;
   getPullRequest(sessionId: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<PullRequestResult>;
@@ -1599,6 +1643,7 @@ export interface KimiWebApi {
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
   getUiPreferences(): Promise<AppUiPreferences>;
+  getUrlMetadata(url: string): Promise<UrlMetadataResult>;
   patchUiPreferences(
     ops: readonly UiPreferenceOperation[],
     clientId: string,
@@ -1618,6 +1663,12 @@ export interface KimiWebApi {
     itemId: string,
     agentId?: string,
   ): Promise<SessionContextItemDetail>;
+}
+
+export interface UrlMetadataResult {
+  url: string;
+  title: string | null;
+  siteName: string | null;
 }
 
 export type OAuthRegion = 'mainland-cn' | 'global';

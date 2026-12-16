@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -51,6 +53,40 @@ function token(accessToken: string): TokenInfo {
   };
 }
 
+function jwt(claims: Record<string, unknown>): string {
+  const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${encode({ alg: 'ES256', typ: 'JWT' })}.${encode(claims)}.signature`;
+}
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function workspacesResponse(current: 'personal' | 'business' | 'none'): Response {
+  return jsonResponse({
+    workspaces: [
+      { type: 'personal', current: current === 'personal', user: { nickname: 'Ada' } },
+      {
+        type: 'business',
+        current: current === 'business',
+        business: { id: 'biz_1', name: 'Acme', status: 'STATUS_ACTIVE' },
+        roles: ['Member'],
+      },
+    ],
+  });
+}
+
+const tempHomes: string[] = [];
+
+function tempHome(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'kimi-token-identity-'));
+  tempHomes.push(dir);
+  return dir;
+}
+
 const TEST_IDENTITY = {
   productName: 'kimi-code-cli',
   version: '0.0.0-test',
@@ -59,6 +95,7 @@ const TEST_IDENTITY = {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  for (const dir of tempHomes.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 function managedModelsResponse(): Response {
@@ -302,6 +339,131 @@ describe('KimiOAuthToolkit', () => {
     });
 
     await expect(toolkit.getCachedAccessToken()).resolves.toBeUndefined();
+  });
+
+  it('derives user_id from the access token and caches business_id by that workspace-scoped id', async () => {
+    const homeDir = tempHome();
+    const storage = new MemoryTokenStorage();
+    storage.tokens.set('kimi-code', { ...token(jwt({ user_id: 'u_biz_1' })), expiresAt: 5 });
+    let now = 100;
+    let workspaceLookups = 0;
+    const fetchImpl = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = fetchInputUrl(input);
+      if (url.endsWith('/workspaces')) {
+        workspaceLookups += 1;
+        return workspacesResponse('business');
+      }
+      if (url.endsWith('/api/oauth/token')) {
+        const body = typeof init?.body === 'string' ? init.body : '';
+        const userId = !body.includes('workspace_switch')
+          ? 'u_biz_1'
+          : body.includes('biz_2')
+            ? 'u_biz_2'
+            : 'u_personal';
+        return jsonResponse({
+          access_token: jwt({ user_id: userId, iat: now }),
+          refresh_token: 'refresh-2',
+          expires_in: 3600,
+          token_type: 'Bearer',
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const createToolkit = (): KimiOAuthToolkit =>
+      new KimiOAuthToolkit({
+        homeDir,
+        identity: TEST_IDENTITY,
+        storage,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        now: () => now,
+      });
+    const toolkit = createToolkit();
+
+    try {
+      await expect(toolkit.getCachedIdentity()).resolves.toEqual({
+        userId: 'u_biz_1',
+        businessId: undefined,
+      });
+      await expect(toolkit.ensureIdentity()).resolves.toEqual({
+        userId: 'u_biz_1',
+        businessId: 'biz_1',
+      });
+      await expect(createToolkit().getCachedIdentity()).resolves.toEqual({
+        userId: 'u_biz_1',
+        businessId: 'biz_1',
+      });
+
+      now = 20_000;
+      await toolkit.ensureFresh();
+      await expect(toolkit.ensureIdentity()).resolves.toEqual({
+        userId: 'u_biz_1',
+        businessId: 'biz_1',
+      });
+      expect(workspaceLookups).toBe(1);
+
+      await toolkit.switchWorkspace({ kind: 'personal' });
+      await expect(toolkit.getCachedIdentity()).resolves.toEqual({
+        userId: 'u_personal',
+        businessId: '',
+      });
+      await toolkit.switchWorkspace({ kind: 'business', businessId: 'biz_2' });
+      const lookupsAfterSwitch = workspaceLookups;
+      await expect(toolkit.ensureIdentity()).resolves.toEqual({
+        userId: 'u_biz_2',
+        businessId: 'biz_2',
+      });
+      expect(workspaceLookups).toBe(lookupsAfterSwitch);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shares one business_id lookup per user id and reports whichever token is current when it lands', async () => {
+    const homeDir = tempHome();
+    const storage = new MemoryTokenStorage();
+    storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_1' })));
+    let workspaces: () => Promise<Response> = async () => new Response('boom', { status: 500 });
+    let workspaceLookups = 0;
+    const fetchImpl = vi.fn(async (input: unknown) => {
+      if (!fetchInputUrl(input).endsWith('/workspaces')) {
+        return new Response('not found', { status: 404 });
+      }
+      workspaceLookups += 1;
+      return workspaces();
+    });
+    const toolkit = new KimiOAuthToolkit({
+      homeDir,
+      identity: TEST_IDENTITY,
+      storage,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(toolkit.ensureIdentity()).resolves.toEqual({ userId: 'u_1', businessId: undefined });
+    await expect(toolkit.ensureIdentity()).resolves.toEqual({ userId: 'u_1', businessId: undefined });
+    expect(workspaceLookups).toBe(1);
+
+    storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_2' })));
+    workspaces = async () => workspacesResponse('none');
+    await expect(toolkit.ensureIdentity()).resolves.toEqual({ userId: 'u_2', businessId: undefined });
+
+    storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_3' })));
+    let releaseWorkspaces!: (response: Response) => void;
+    workspaces = () =>
+      new Promise((resolve) => {
+        releaseWorkspaces = resolve;
+      });
+    const lookup = toolkit.ensureIdentity();
+    await vi.waitFor(() => expect(workspaceLookups).toBe(3));
+    await toolkit.logout();
+    releaseWorkspaces(workspacesResponse('business'));
+    await expect(lookup).resolves.toBeNull();
+    storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_3' })));
+    await expect(toolkit.getCachedIdentity()).resolves.toEqual({ userId: 'u_3', businessId: 'biz_1' });
+
+    storage.tokens.set('kimi-code', token('opaque-access-token'));
+    await expect(toolkit.ensureIdentity()).resolves.toEqual({});
+    expect(workspaceLookups).toBe(3);
   });
 
   it('provisions managed config after login when an adapter is configured', async () => {

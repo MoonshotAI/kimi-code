@@ -13,6 +13,7 @@ import {
   FAKE_PROVIDER_DEFAULTS,
   fakeModelConfig,
   held,
+  reply,
   say,
   write,
   type FakeModel,
@@ -1337,7 +1338,7 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
 
   async function boot(
     clientCapabilities: Record<string, unknown>,
-    defaults?: Pick<KimiConfig, 'defaultPermissionMode'>,
+    defaults?: Pick<KimiConfig, 'defaultPermissionMode' | 'hooks'>,
   ): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-terminal-'));
     model = createFakeModel();
@@ -1448,6 +1449,62 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
       );
       expect(created).toBeGreaterThanOrEqual(0);
       expect(announced).toBeGreaterThan(created);
+
+      const t = terminals[0]!;
+      const updates = toolCallUpdates(c);
+      const attached = updates.find((u) => u.content?.[0]?.type === 'terminal');
+      expect(attached?.content?.[0]?.terminalId).toBe(t.id);
+      const completed = updates.find((u) => u.status === 'completed');
+      expect(completed?.content).toEqual([{ type: 'terminal', terminalId: t.id }]);
+    } finally {
+      heldLaunch.mockRestore();
+    }
+  }, 30_000);
+
+  it('attaches the terminal of a Stop hook continuation that runs Bash before the editor prompt learns its turn', async () => {
+    let releaseLaunch!: () => void;
+    const launchHeld = new Promise<void>((resolve) => {
+      releaseLaunch = resolve;
+    });
+    const sessions = AcpSession.prototype as unknown as {
+      driveLaunch(this: AcpSession, launch: Promise<unknown>): Promise<unknown>;
+    };
+    const driveLaunch = sessions.driveLaunch;
+    const heldLaunch = vi.spyOn(sessions, 'driveLaunch').mockImplementation(function (this: AcpSession, launch) {
+      return driveLaunch.call(
+        this,
+        launch.then(async (launched) => {
+          await launchHeld;
+          return launched;
+        }),
+      );
+    });
+    try {
+      const decision = JSON.stringify({
+        hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'Also list the files.' },
+      });
+      const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
+      const c = await boot({ terminal: true }, { defaultPermissionMode: 'yolo', hooks: [{ event: 'Stop', command: stopHook }] });
+      const terminals = fakeTerminalClient(c, 'parser.ts\n');
+      c.onRequest('terminal/wait_for_exit', async () => {
+        releaseLaunch();
+        await c.waitForSessionUpdate('tool_call', 10_000);
+        return { exitCode: 0, signal: null };
+      });
+      model!.script(say('The parser reads tokens.'));
+      model!.script(reply(say(' Listing the files.'), call('Bash', { command: 'ls' }, { id: 'call_1' })));
+      model!.script(say(' I touched parser.ts.'));
+
+      const { stopReason } = await runPrompt(c);
+      expect(stopReason).toBe('end_turn');
+      const agentText = () =>
+        c
+          .sessionUpdates()
+          .map((m) => (m.params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update)
+          .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+          .map((u) => u?.content?.text ?? '')
+          .join('');
+      await expect.poll(agentText).toBe('The parser reads tokens. Listing the files. I touched parser.ts.');
 
       const t = terminals[0]!;
       const updates = toolCallUpdates(c);

@@ -1,4 +1,4 @@
-import { flushTelemetry, setTelemetryContext, track, withTelemetryContext } from '@moonshot-ai/kimi-telemetry';
+import { flushTelemetry, setTelemetryContext, setTelemetryIdentity, track, withTelemetryContext } from '@moonshot-ai/kimi-telemetry';
 import {
   createKimiHarness,
   type KimiHarness,
@@ -94,6 +94,7 @@ function createDefaultSessionListDeps(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    setIdentity: setTelemetryIdentity,
     flush: () => flushTelemetry(),
   };
   const getHarness = (): KimiHarness => {

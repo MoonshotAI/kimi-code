@@ -984,17 +984,21 @@ describe('loop terminal outcome convergence', () => {
     expect(convergeTurnOutcome(actorAborted, { filtered: true, terminal: terminalFailed })).toBe(actorAborted);
   });
 
-  it('converges step.starting and step.stopping turnOutcome at the turn boundary while preserving step.ended', async () => {
+  it('converges step.starting and step.stopping blocking failures at the turn boundary while preserving step.ended', async () => {
     const startingError = new Error('before step failed');
+    const startingHooks = createLoopHookRegistry();
+    startingHooks.addLoopHook({
+      point: 'step.starting',
+      id: 'step',
+      onFailure: 'block',
+      hook: () => {
+        throw startingError;
+      },
+    });
     const startingLoop = createLoop({
       requester: fullRequester(() => done('unreached')),
       executor,
-      hook: {
-        'step.starting': () => ({
-          blocked: { by: 'step', reason: 'step_hook_failed', message: startingError.message },
-          turnOutcome: { type: 'failed', error: startingError },
-        }),
-      },
+      hook: startingHooks.hook,
     });
     const startingEvents: LoopEmitted[] = [];
     startingLoop.subscribe((event) => startingEvents.push(event));
@@ -1003,26 +1007,29 @@ describe('loop terminal outcome convergence', () => {
       error: startingError,
     });
     expect(startingEvents.find((event) => event.type === 'step.ended')).toMatchObject({
-      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'step_hook_failed' } },
+      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'hook_failed' } },
     });
     expect(startingEvents.find((event) => event.type === 'turn.ended')).toMatchObject({
       outcome: { type: 'failed', error: startingError },
     });
     await startingLoop.close();
 
-    const abortReason = new Error('after step aborted');
+    const abortReason = Object.assign(new Error('after step aborted'), { name: 'AbortError' });
+    const stoppingHooks = createLoopHookRegistry();
+    stoppingHooks.addLoopHook({
+      point: 'step.stopping',
+      id: 'afterStep',
+      onFailure: 'block',
+      hook: () => {
+        throw abortReason;
+      },
+    });
     const stoppingLoop = createLoop({
       requester: fullRequester(() => done('partial', {
         finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
       })),
       executor,
-      hook: {
-        'step.stopping': () => ({
-          type: 'done',
-          cause: { by: 'afterStep', reason: 'step_hook_failed' },
-          turnOutcome: { type: 'aborted', reason: abortReason },
-        }),
-      },
+      hook: stoppingHooks.hook,
     });
     const stoppingEvents: LoopEmitted[] = [];
     stoppingLoop.subscribe((event) => stoppingEvents.push(event));

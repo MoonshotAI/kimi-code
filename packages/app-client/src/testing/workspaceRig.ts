@@ -1,21 +1,13 @@
-import type { ComputedRef } from 'vue';
 import type { AppSession } from '@moonshot-ai/app-core/api';
-import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import { t } from '../client/deps';
 import { getDraftPromotion } from '../client/draftPromotion';
 import { createWorkspaceBoot } from '../client/boot';
 import { createSessionRoute } from '../client/sessionRoute';
 import { createSessionSelection } from '../client/sessionSelection';
 import { createSessionActions } from '../client/sessionActions';
-import { usePromptPipeline } from '../client/usePromptPipeline';
-import type { ChatGateVerdict } from '../lib/chatGate';
+import { usePromptPipeline, type PromptPipelineDeps } from '../client/usePromptPipeline';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
-import type {
-  PersistSessionProfilePatch,
-  UseModelProviderState,
-} from '../client/useModelProviderState';
-import type { UseSideChat } from '../client/useSideChat';
 import { useGoalActions } from '../composables/useGoalActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
@@ -27,33 +19,16 @@ import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { warningsStore } from '../stores/warnings';
 
-export interface WorkspaceRigDeps {
-  sideChat: UseSideChat;
-  modelProvider: UseModelProviderState;
-  activity: ComputedRef<ActivityState>;
+export interface WorkspaceRigDeps extends Omit<PromptPipelineDeps, 'selectSession' | 'watchDraftEntry'> {
   updateSession: (id: string, update: (session: AppSession) => AppSession) => void;
-  upsertSessionSorted: (session: AppSession) => void;
   appendSession: (session: AppSession) => void;
   unpinSessions: (ids: string[]) => void;
   setActiveSessionId: (id: string | undefined) => void;
-  nextOptimisticMsgId: () => string;
   mainUndoTarget: (sessionId: string, turnId?: string) => { turnId: string; text: string } | null;
-  isMainTurnRunning?: (sessionId: string) => boolean;
-  hasUnechoedPrompt?: (sessionId: string) => boolean;
-  isCompacting?: (sessionId: string) => boolean;
-  isMainWaitForWaiting?: (sessionId: string) => boolean;
-  promptIdToAbort?: (sessionId: string) => string | undefined;
   connectEventsIfNeeded?: () => void;
   hasLoadedMessages: (sessionId: string) => boolean;
   whenMainConversationLoaded?: (sessionId: string) => Promise<void>;
   markSessionStatusSettled: (sessionId: string) => void;
-  persistSessionProfile: (
-    patch: PersistSessionProfilePatch,
-    sessionId?: string,
-    preserveDraftThinking?: boolean,
-  ) => Promise<boolean>;
-  whenSessionProfileSettled: (sid: string) => Promise<boolean>;
-  mapSendAuthFailure?: (err: unknown, sid?: string) => Promise<ChatGateVerdict | null>;
 }
 
 export function createWorkspaceRig(deps: WorkspaceRigDeps) {
@@ -83,6 +58,7 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     mapSendAuthFailure: deps.mapSendAuthFailure,
     isMainTurnRunning: deps.isMainTurnRunning,
     hasUnechoedPrompt: deps.hasUnechoedPrompt,
+    transcriptHasPrompt: deps.transcriptHasPrompt,
     isCompacting: deps.isCompacting,
     isMainWaitForWaiting: deps.isMainWaitForWaiting,
     promptIdToAbort: deps.promptIdToAbort,
@@ -96,9 +72,7 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     selectSession: sessionSelection.selectSession,
     upsertSessionSorted: deps.upsertSessionSorted,
     promptBacklog: promptPipeline.promptBacklog,
-    isCompactionRunning: (sessionId) =>
-      promptStore().isCompactFlushHeld(sessionId) || deps.isCompacting?.(sessionId) === true,
-    flushQueue: promptPipeline.flushQueueHead,
+    isCompactionRunning: (sessionId) => deps.isCompacting?.(sessionId) === true,
   });
   const workspaceBoot = createWorkspaceBoot({
     connectEventsIfNeeded: deps.connectEventsIfNeeded,
@@ -160,7 +134,6 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
     wouldSteerPrompt: promptPipeline.wouldSteerPrompt,
     steerPrompt: promptPipeline.steerPrompt,
-    steerPromptDirect: promptPipeline.steerPromptDirect,
     steerQueued: promptPipeline.steerQueued,
     resumeQueueIfIdle: promptPipeline.resumeQueueIfIdle,
     uploadImage: promptPipeline.uploadImage,

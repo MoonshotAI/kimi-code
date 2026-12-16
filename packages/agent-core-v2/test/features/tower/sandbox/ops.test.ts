@@ -32,7 +32,8 @@ import {
 } from '#/features/tower/protocol/index';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import type { ExecutableTool } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import type { AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 
 import { TowerMergeOp, TowerRebaseOp } from '#/features/tower/sandbox/ops/integration';
 import { TowerCompleteOp, TowerReviewOp, TowerSendOp } from '#/features/tower/sandbox/ops/messaging';
@@ -43,7 +44,7 @@ import { readTowerWorkerTranscript } from '#/features/tower/sandbox/ops/transcri
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { callerName, TOWER_MODE_USER_ENABLED_ONLY } from '#/features/tower/sandbox/ops/support';
 
-import { executeTool } from '../../../tools/fixtures/execute-tool';
+import { runNativeTool } from '../../../tools/fixtures/execute-tool';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 
@@ -210,8 +211,8 @@ afterEach(async () => {
   await rm(repo, { recursive: true, force: true });
 });
 
-async function run<Input>(tool: ExecutableTool<Input>, args: Input) {
-  return executeTool(tool, { turnId: 0, toolCallId: 'call_1', args, signal });
+async function run<Input, TPrepared = AgentToolPrepared>(tool: AgentCoreTool<Input, TPrepared>, args: Input) {
+  return runNativeTool(tool, { turnId: 0, toolCallId: 'call_1', args, signal });
 }
 
 async function initViaTool() {
@@ -2653,9 +2654,9 @@ describe('tool registration', () => {
 
   it('rejects orchestration ops at execution time for non-main agents', async () => {
     currentAgentId = 'agent-w1';
-    const cases: readonly (readonly [ExecutableTool<never>, unknown])[] = [
+    const cases: readonly (readonly [AgentCoreTool<never>, unknown])[] = [
       [ix.createInstance(TowerInitOp), {}],
-      [ix.createInstance(TowerPlanOp), { missions: [] }],
+      [ix.createInstance(TowerPlanOp), { missions: [{ title: 'M1', scope: ['src/**'] }] }],
       [ix.createInstance(TowerMergeOp), { branch: 'tower/x' }],
       [ix.createInstance(TowerRebaseOp), { mission: 'M1' }],
       [ix.createInstance(TowerTeardownOp), {}],

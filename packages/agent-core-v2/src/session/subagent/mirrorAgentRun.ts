@@ -245,7 +245,7 @@ export async function mirrorAgentRun(
       let startFailed = false;
       let startError: unknown;
       try {
-        await subagents?.hooks.onWillStartAgentTask.run({
+        await subagents?.runWillStartAgentTask({
           agentName: options.profileName,
           prompt: options.prompt,
           signal: options.signal,

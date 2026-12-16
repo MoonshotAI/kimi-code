@@ -23,7 +23,8 @@ import {
 } from '#/mcpCore/oauth/service';
 import { mcpOAuthStoreKey, type McpOAuthStore } from '#/mcpCore/oauth/store';
 
-import { createMemoryMcpOAuthStore, executeTool, ManualMcpOAuthScheduler, UNREACHABLE_SERVER_ORIGIN } from '../stubs';
+import { startNativeTool } from '../../tools/fixtures/execute-tool';
+import { createMemoryMcpOAuthStore, ManualMcpOAuthScheduler, UNREACHABLE_SERVER_ORIGIN } from '../stubs';
 
 const SERVER_NAME = 'notion';
 const SERVER_URL = `${UNREACHABLE_SERVER_ORIGIN}/mcp`;
@@ -1061,18 +1062,23 @@ describe('McpOAuthService interactive flow serialization', () => {
       oauthService: fixture.service,
       reconnect,
     });
-    const result = executeTool(tool, {
+    const handler = startNativeTool(tool, {
       turnId: 1,
       toolCallId: 'auth-call',
       args: {},
       signal,
-      onUpdate: (update) => {
-        const authorization = update.fields?.[MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE];
-        if (authorization !== undefined) {
-          resolveWaitId((authorization as { waitId: string }).waitId);
-        }
-      },
     });
+    handler.observe((event) => {
+      if (event.type !== 'change') return;
+      const authorization = event.snapshot.fields[MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE];
+      if (authorization !== undefined) {
+        resolveWaitId((authorization as { waitId: string }).waitId);
+      }
+    });
+    const result = handler.wait().then((final) => ({
+      isError: final.outcome.type !== 'success',
+      output: final.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
+    }));
     const waitId = await ready;
     expect(waitId).toEqual(expect.any(String));
     const second = await fixture.service.beginAuthorization(SERVER_NAME, SERVER_URL);

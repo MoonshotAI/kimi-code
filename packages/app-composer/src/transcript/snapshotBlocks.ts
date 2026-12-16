@@ -1,4 +1,5 @@
 import type { ComposerDocumentSnapshot, ComposerTextBlock, InlineSegment, MentionAttrs, AttachmentAttrs, BrowserReferenceAttrs, PastedTextAttrs } from '../model';
+import type { LinkAttrs } from '../features/link/url';
 
 export type ComposerRenderBlock =
   | Extract<ComposerTextBlock, { type: 'quote' | 'sep' }>
@@ -20,6 +21,7 @@ export function snapshotRenderBlocks(snapshot: ComposerDocumentSnapshot): Compos
       else if (node.type === 'attachment') segments.push({ type: 'attachment', attrs: node.attrs as unknown as AttachmentAttrs, rawDest: '' });
       else if (node.type === 'browser_reference') segments.push({ type: 'browser-reference', attrs: node.attrs as unknown as BrowserReferenceAttrs, rawDest: '' });
       else if (node.type === 'pasted_text') segments.push({ type: 'pasted-text', attrs: node.attrs as unknown as PastedTextAttrs, rawDest: '' });
+      else if (node.type === 'link') segments.push({ type: 'link', attrs: node.attrs as unknown as LinkAttrs, rawDest: '' });
       else if (node.type === 'quote') {
         flush();
         blocks.push({ type: 'quote', text: node.attrs?.['text'] as string, comment: node.attrs?.['comment'] as string | undefined, source: node.attrs?.['source'] as string | undefined });

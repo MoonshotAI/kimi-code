@@ -13,7 +13,6 @@ import {
   IAgentPermissionModeService,
   IAgentStateService,
   IHostFileSystem,
-  ISessionContext,
   ISessionManager,
   IAppendLogStore,
   IEventBus,
@@ -29,8 +28,7 @@ import {
   type ClientKind,
   type Scope,
   type ScopeSeed,
-  IImageLimitsService,
-  sessionMediaOriginalsDir,
+  ISessionMediaStore,
 } from '@moonshot-ai/agent-core-v2';
 import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
@@ -43,7 +41,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus' | 'imageLimits'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus' | 'resolveMediaStore'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -130,13 +128,8 @@ export async function runAcpServerWithStream(
       const permission = main.accessor.get(IAgentPermissionModeService).mode;
       return permission === 'manual' ? DEFAULT_MODE_ID : permission;
     },
-    resolveOriginalsDir: (sessionId) => {
-      const handle = getLiveSessionById(core.accessor, sessionId);
-      return handle === undefined
-        ? undefined
-        : sessionMediaOriginalsDir(handle.accessor.get(ISessionContext).sessionDir);
-    },
-    imageLimits: core.accessor.get(IImageLimitsService),
+    resolveMediaStore: (sessionId) =>
+      getLiveSessionById(core.accessor, sessionId)?.accessor.get(ISessionMediaStore),
     resolveMainAgentBus: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IEventBus);

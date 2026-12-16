@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { BashPrepared } from './bashTool';
 
 export const DEFAULT_TIMEOUT_S = 60;
 export const MAX_TIMEOUT_S = 5 * 60;
@@ -73,5 +74,5 @@ export const BashOutputSchema = z.object({
 export type BashInput = z.infer<typeof BashInputSchema>;
 export type BashOutput = z.infer<typeof BashOutputSchema>;
 
-export interface IBashTool extends AgentTool<BashInput> { readonly _serviceBrand: undefined }
+export interface IBashTool extends NativeAgentTool<BashInput, BashPrepared> { readonly _serviceBrand: undefined }
 export const IBashTool = createDecorator<IBashTool>('bashTool');
