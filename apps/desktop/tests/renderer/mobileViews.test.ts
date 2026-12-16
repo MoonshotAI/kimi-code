@@ -176,6 +176,45 @@ describe('MobileAppShell list/detail and wide/narrow transitions', () => {
     expect(document.body.classList.contains('m-duo-wide')).toBe(false);
     expect(host.querySelector('.ms-chrome')?.classList.contains('ms-chrome--wide')).toBe(false);
   });
+
+  it('shows the permission switch in the chat header and emits setPermission when a mode is picked', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/sessions/s-perm?rc=1');
+    const onSetPermission = vi.fn();
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          groups: [],
+          flatSessions: [],
+          pinnedSessions: [],
+          activeWorkspaceId: null,
+          activeId: 's-perm',
+          status: { ...baseStatus, permission: 'auto' },
+          sessionTitle: '会话',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+          onSetPermission,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+    await nextTick();
+
+    const permBtn = host.querySelector<HTMLButtonElement>('.ms-chat-head .mch-perm-btn');
+    expect(permBtn).not.toBeNull();
+    expect(permBtn!.classList.contains('perm-auto')).toBe(true);
+
+    permBtn!.click();
+    await nextTick();
+
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('.fake-sheet .mch-perm-row')];
+    expect(rows.length).toBe(3);
+    rows[0]!.click();
+    expect(onSetPermission).toHaveBeenCalledWith('manual');
+  });
 });
 
 describe('MobileDevicesView device management tab', () => {

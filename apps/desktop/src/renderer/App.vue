@@ -2724,6 +2724,7 @@ function openPr(url: string): void {
       @ensure-flat-sessions="void ensureFlatSessions()"
       @load-more-flat-sessions="void loadMoreFlatSessions()"
       @open-settings="showMobileSettings = true"
+      @set-permission="setPermission($event)"
       @toggle-pin="togglePinFromHeader($event)"
     />
 
