@@ -158,6 +158,17 @@ const runningSendLabel = computed(() => {
   return runningSendMode.value === 'queue' ? t('settings.runningSendQueue') : t('settings.runningSendSteer');
 });
 
+const fontScaleOptions = computed(() => [
+  { value: 'small', label: t('settings.uiFontSizeSmall') },
+  { value: 'medium', label: t('settings.uiFontSizeMedium') },
+  { value: 'large', label: t('settings.uiFontSizeLarge') },
+  { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
+]);
+
+const fontTargets = computed<FontTarget[]>(() =>
+  desktopBridge ? ['ui', 'transcript', 'code', 'terminal'] : ['ui', 'transcript', 'code'],
+);
+
 const homeUsagePct = ref<string | null>(null);
 let usageSeq = 0;
 
@@ -496,20 +507,12 @@ function onLogout(): void {
             <SegmentedControl
               class="pref-full-seg"
               :model-value="fontScale"
-              :options="[
-                { value: 'small', label: t('settings.uiFontSizeSmall') },
-                { value: 'medium', label: t('settings.uiFontSizeMedium') },
-                { value: 'large', label: t('settings.uiFontSizeLarge') },
-                { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
-              ]"
+              :options="fontScaleOptions"
               :aria-label="t('settings.uiFontSize')"
               @update:model-value="emit('setFontScale', $event as FontScale)"
             />
           </div>
-          <FontSettingsRow target="ui" @open="fontPage.open" />
-          <FontSettingsRow target="transcript" @open="fontPage.open" />
-          <FontSettingsRow target="code" @open="fontPage.open" />
-          <FontSettingsRow v-if="desktopBridge" target="terminal" @open="fontPage.open" />
+          <FontSettingsRow v-for="t in fontTargets" :key="t" :target="t" @open="fontPage.open" />
         </div>
       </div>
 

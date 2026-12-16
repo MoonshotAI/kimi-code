@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session, WorkspaceGroup } from '../../types';
 import {
@@ -10,6 +10,7 @@ import {
 import { SESSIONS_EXPAND_BATCH } from '@moonshot-ai/app-client/client';
 import { BottomSheet } from '@moonshot-ai/app-components';
 import { Button, Icon, Input, SegmentedControl } from '@moonshot-ai/app-ui';
+import MobileSessionRow from './MobileSessionRow.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -181,14 +182,6 @@ function onCollapse(id: string): void {
   visibleLimits.value = limits;
 }
 
-function isApproval(s: Session): boolean {
-  return s.pendingInteraction === 'approval' || (props.attentionBySession[s.id] ?? 0) > 0;
-}
-
-function previewOf(s: Session): string {
-  return s.lastPrompt?.trim() || '';
-}
-
 const sheetSession = ref<Session | null>(null);
 const sheetMode = ref<'menu' | 'rename'>('menu');
 const renameInput = ref('');
@@ -217,47 +210,15 @@ function submitSheetRename(): void {
   closeSessionSheet();
 }
 
-const LONG_PRESS_MS = 480;
-let pressTimer: ReturnType<typeof setTimeout> | undefined;
-let suppressClick = false;
-let startX = 0;
-let startY = 0;
-
-function clearPressTimer(): void {
-  if (pressTimer !== undefined) {
-    clearTimeout(pressTimer);
-    pressTimer = undefined;
-  }
+function archiveFromSheet(id: string): void {
+  emit('archive', id);
+  closeSessionSheet();
 }
 
-function onRowPointerDown(s: Session, e: PointerEvent): void {
-  suppressClick = false;
-  if (e.button !== 0) return;
-  clearPressTimer();
-  startX = e.clientX;
-  startY = e.clientY;
-  pressTimer = setTimeout(() => {
-    pressTimer = undefined;
-    suppressClick = true;
-    openSessionSheet(s);
-  }, LONG_PRESS_MS);
+function deleteFromSheet(id: string): void {
+  emit('delete', id);
+  closeSessionSheet();
 }
-
-function onRowPointerMove(e: PointerEvent): void {
-  if (pressTimer === undefined) return;
-  if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) clearPressTimer();
-}
-
-function onRowClick(s: Session): void {
-  clearPressTimer();
-  if (suppressClick) {
-    suppressClick = false;
-    return;
-  }
-  emit('select', s.id);
-}
-
-onUnmounted(clearPressTimer);
 </script>
 
 <template>
@@ -268,7 +229,7 @@ onUnmounted(clearPressTimer);
         <input
           v-model="searchQuery"
           type="search"
-          class="msl-search-input"
+          class="m-search-input"
           :placeholder="t('mobile.searchSessions')"
           :aria-label="t('mobile.searchSessions')"
         />
@@ -314,31 +275,16 @@ onUnmounted(clearPressTimer);
 
           <div v-show="!isCollapsed(group.workspace.id)" class="grp-body">
             <div v-if="items.length === 0" class="mempty small">{{ t('sidebar.noSessions') }}</div>
-            <template v-for="s in visibleSessions(group, items)" :key="s.id">
-              <div class="s-item" :class="{ cur: s.id === activeId }">
-                <button
-                  type="button"
-                  class="s-row-btn"
-                  @click="onRowClick(s)"
-                  @pointerdown="onRowPointerDown(s, $event)"
-                  @pointerup="clearPressTimer"
-                  @pointerleave="clearPressTimer"
-                  @pointercancel="clearPressTimer"
-                  @pointermove="onRowPointerMove"
-                  @contextmenu.prevent
-                >
-                  <span class="s-top">
-                    <span class="s-title">{{ s.title }}</span>
-                    <span v-if="isApproval(s)" class="tag-warn">{{ t('mobile.approvalLabel') }}</span>
-                    <span v-else-if="s.busy" class="tag-run"><i class="mini-spin" aria-hidden="true" />{{ t('mobile.runningLabel') }}</span>
-                    <span v-else class="s-time">{{ s.time }}</span>
-                  </span>
-                  <span v-if="previewOf(s)" class="s-sub">
-                    <span class="s-prev">{{ previewOf(s) }}</span>
-                  </span>
-                </button>
-              </div>
-            </template>
+            <MobileSessionRow
+              v-for="s in visibleSessions(group, items)"
+              :key="s.id"
+              :session="s"
+              :active="s.id === activeId"
+              :show-project="false"
+              :attention-count="attentionBySession[s.id] ?? 0"
+              @select="(id) => emit('select', id)"
+              @long-press="openSessionSheet"
+            />
             <div v-if="canExpand(group, items) || canCollapse(group)" class="mshow-more-row">
               <button
                 v-if="canExpand(group, items)"
@@ -373,35 +319,16 @@ onUnmounted(clearPressTimer);
           }}
         </div>
         <div class="slist" :class="{ 'slist--plain': isFixedProject }">
-          <div
+          <MobileSessionRow
             v-for="s in flatRows"
             :key="s.id"
-            class="s-item"
-            :class="{ cur: s.id === activeId }"
-          >
-            <button
-              type="button"
-              class="s-row-btn"
-              @click="onRowClick(s)"
-              @pointerdown="onRowPointerDown(s, $event)"
-              @pointerup="clearPressTimer"
-              @pointerleave="clearPressTimer"
-              @pointercancel="clearPressTimer"
-              @pointermove="onRowPointerMove"
-              @contextmenu.prevent
-            >
-              <span class="s-top">
-                <span class="s-title">{{ s.title }}</span>
-                <span v-if="isApproval(s)" class="tag-warn">{{ t('mobile.approvalLabel') }}</span>
-                <span v-else-if="s.busy" class="tag-run"><i class="mini-spin" aria-hidden="true" />{{ t('mobile.runningLabel') }}</span>
-                <span v-else class="s-time">{{ s.time }}</span>
-              </span>
-              <span v-if="!isFixedProject || previewOf(s)" class="s-sub">
-                <span v-if="!isFixedProject" class="srow-sub">{{ s.workspaceName ?? s.cwdLabel ?? '-' }}</span>
-                <span v-if="previewOf(s)" class="s-prev">{{ previewOf(s) }}</span>
-              </span>
-            </button>
-          </div>
+            :session="s"
+            :active="s.id === activeId"
+            :show-project="!isFixedProject"
+            :attention-count="attentionBySession[s.id] ?? 0"
+            @select="(id) => emit('select', id)"
+            @long-press="openSessionSheet"
+          />
         </div>
         <div v-if="!isFixedProject && flatHasMore" class="mshow-more-row">
           <button
@@ -425,22 +352,18 @@ onUnmounted(clearPressTimer);
         @back="sheetMode = 'menu'"
       >
         <div v-if="sheetMode === 'menu'" class="msl-sheet-menu">
-          <button type="button" class="msl-menu-row" @click="startSheetRename">
+          <button type="button" class="m-sheet-row" @click="startSheetRename">
             <Icon name="pencil" size="sm" />
             <span>{{ t('sidebar.rename') }}</span>
           </button>
-          <button
-            type="button"
-            class="msl-menu-row"
-            @click="sheetSession && emit('archive', sheetSession.id); closeSessionSheet()"
-          >
+          <button type="button" class="m-sheet-row" @click="sheetSession && archiveFromSheet(sheetSession.id)">
             <Icon name="archive" size="sm" />
             <span>{{ t('sidebar.archive') }}</span>
           </button>
           <button
             type="button"
-            class="msl-menu-row danger"
-            @click="sheetSession && emit('delete', sheetSession.id); closeSessionSheet()"
+            class="m-sheet-row is-danger"
+            @click="sheetSession && deleteFromSheet(sheetSession.id)"
           >
             <Icon name="trash" size="sm" />
             <span>{{ t('sidebar.delete') }}</span>
@@ -456,6 +379,8 @@ onUnmounted(clearPressTimer);
     </Teleport>
   </div>
 </template>
+
+<style scoped src="./mobile-shared.css"></style>
 
 <style scoped>
 .msl {
@@ -484,22 +409,6 @@ onUnmounted(clearPressTimer);
 }
 .msl-search-icon {
   flex: none;
-  color: var(--color-text-faint);
-}
-.msl-search-input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  outline: none;
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  color: var(--color-text);
-}
-.msl-search-input::-webkit-search-cancel-button {
-  display: none;
-}
-.msl-search-input::placeholder {
   color: var(--color-text-faint);
 }
 .msl-seg {
@@ -597,123 +506,6 @@ onUnmounted(clearPressTimer);
   padding: 0 20px 0 52px;
 }
 
-.s-item {
-  border-bottom: var(--p-hairline) solid var(--color-line);
-}
-.s-item:last-child {
-  border-bottom-color: transparent;
-}
-.s-item.cur {
-  background: var(--color-accent-soft);
-  border-radius: var(--radius-lg);
-  border-bottom-color: transparent;
-  margin: 2px -8px;
-}
-.s-row-btn {
-  display: block;
-  width: 100%;
-  padding: 11px 0;
-  background: none;
-  border: none;
-  text-align: left;
-  cursor: pointer;
-  font-family: var(--font-ui);
-  user-select: none;
-  -webkit-touch-callout: none;
-  box-sizing: border-box;
-}
-.s-item.cur .s-row-btn {
-  padding-left: 10px;
-  padding-right: 10px;
-}
-.s-top {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.s-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.s-item.cur .s-title {
-  color: var(--color-accent-hover);
-}
-.s-time {
-  flex: none;
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-  font-variant-numeric: tabular-nums;
-}
-.s-sub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
-  min-width: 0;
-}
-.srow-sub {
-  flex: none;
-  max-width: 110px;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--color-surface-sunken);
-  color: var(--color-text-muted);
-  font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.s-item.cur .srow-sub {
-  background: var(--color-bg);
-}
-.s-prev {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tag-warn {
-  flex: none;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-warning);
-  background: var(--color-warning-soft);
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  line-height: 15px;
-}
-.tag-run {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--color-accent);
-}
-.mini-spin {
-  width: 11px;
-  height: 11px;
-  border-radius: var(--radius-full);
-  border: 1.5px solid var(--color-accent-bd);
-  border-top-color: var(--color-accent);
-  animation: mslSpin 0.85s linear infinite;
-}
-@keyframes mslSpin {
-  to { transform: rotate(360deg); }
-}
-
 .mshow-more-row {
   display: flex;
   align-items: center;
@@ -733,7 +525,6 @@ onUnmounted(clearPressTimer);
   background: var(--color-hover);
 }
 
-/* Compact left column on wide foldable */
 .msl--compact .msl-controls {
   padding: 0 var(--space-3) var(--space-2);
 }
@@ -751,24 +542,6 @@ onUnmounted(clearPressTimer);
   display: flex;
   flex-direction: column;
   padding: 0 var(--space-3) var(--space-3);
-}
-.msl-menu-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 50px;
-  padding: 0 var(--space-3);
-  border: none;
-  border-radius: var(--radius-lg);
-  background: transparent;
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  cursor: pointer;
-  text-align: left;
-}
-.msl-menu-row.danger {
-  color: var(--color-danger);
 }
 .msl-sheet-rename {
   display: flex;

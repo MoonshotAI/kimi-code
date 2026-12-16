@@ -419,7 +419,7 @@ defineExpose({ openAddProject });
     </div>
 
     <section v-if="activeOverlay" class="ms-cover">
-      <header class="ms-cover-bar">
+      <header class="m-nav-bar">
         <button type="button" class="ms-cover-back" :aria-label="t('mobile.back')" @click="closeOverlay">
           <Icon name="chevron-left" size="lg" />
         </button>
@@ -484,7 +484,7 @@ defineExpose({ openAddProject });
             v-for="d in switchableDevices"
             :key="d.device_id"
             type="button"
-            class="ms-switch-row"
+            class="m-sheet-row"
             @click="switchToDevice(d)"
           >
             <Icon name="device-desktop" size="md" />
@@ -496,6 +496,8 @@ defineExpose({ openAddProject });
     </Teleport>
   </div>
 </template>
+
+<style scoped src="./mobile-shared.css"></style>
 
 <style scoped>
 .ms-chrome {
@@ -723,17 +725,6 @@ defineExpose({ openAddProject });
   display: flex;
   flex-direction: column;
 }
-.ms-cover-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: calc(52px + var(--safe-top, 0px));
-  padding: var(--safe-top, 0px) var(--space-3) 0 var(--space-2);
-  box-sizing: border-box;
-  background: var(--color-bg);
-  border-bottom: var(--p-hairline) solid var(--color-line);
-}
 .ms-cover-back {
   flex: none;
   width: 40px;
@@ -785,20 +776,6 @@ defineExpose({ openAddProject });
   display: flex;
   flex-direction: column;
   padding: 0 var(--space-3) var(--space-3);
-}
-.ms-switch-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 50px;
-  padding: 0 var(--space-3);
-  border: none;
-  border-radius: var(--radius-lg);
-  background: transparent;
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  cursor: pointer;
-  text-align: left;
 }
 .ms-switch-name {
   flex: 1;

@@ -69,7 +69,7 @@ function submitRename(): void {
 </script>
 
 <template>
-  <header class="mch" :class="{ 'mch--no-back': !showBack }">
+  <header class="m-nav-bar">
     <div class="mch-left">
       <IconButton
         v-if="showBack"
@@ -142,21 +142,21 @@ function submitRename(): void {
         @update:model-value="menuOpen = $event"
       >
         <div class="mch-menu-list">
-          <button type="button" class="mch-menu-row" @click="menuOpen = false; emit('togglePin')">
+          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('togglePin')">
             <Icon name="pin" size="sm" />
             <span>{{ pinned ? t('sidebar.unpin') : t('sidebar.pin') }}</span>
           </button>
-          <button type="button" class="mch-menu-row" @click="startRename">
+          <button type="button" class="m-sheet-row" @click="startRename">
             <Icon name="pencil" size="sm" />
             <span>{{ t('sidebar.rename') }}</span>
           </button>
-          <button type="button" class="mch-menu-row" @click="menuOpen = false; emit('archive')">
+          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('archive')">
             <Icon name="archive" size="sm" />
             <span>{{ t('sidebar.archive') }}</span>
           </button>
           <button
             type="button"
-            class="mch-menu-row danger"
+            class="m-sheet-row is-danger"
             @click="menuOpen = false; emit('deleteSession')"
           >
             <Icon name="trash" size="sm" />
@@ -182,17 +182,6 @@ function submitRename(): void {
 </template>
 
 <style scoped>
-.mch {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  height: calc(52px + var(--safe-top, 0px));
-  padding: var(--safe-top, 0px) var(--space-3) 0 var(--space-2);
-  box-sizing: border-box;
-  background: var(--color-bg);
-  border-bottom: var(--p-hairline) solid var(--color-line);
-}
 .mch-left {
   display: flex;
   align-items: center;
@@ -291,24 +280,6 @@ function submitRename(): void {
   display: flex;
   flex-direction: column;
   padding: 0 var(--space-3) var(--space-3);
-}
-.mch-menu-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 52px;
-  padding: 0 var(--space-3);
-  border: none;
-  border-radius: var(--radius-lg);
-  background: transparent;
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  color: var(--color-text);
-  cursor: pointer;
-  text-align: left;
-}
-.mch-menu-row.danger {
-  color: var(--color-danger);
 }
 .mch-rename-body {
   display: flex;

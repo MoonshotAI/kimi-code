@@ -6,6 +6,7 @@ import { deviceUrl, readDeviceIdFromLocation, withRcQuery } from '@moonshot-ai/a
 import { BottomSheet } from '@moonshot-ai/app-components';
 import { Button, Icon, Spinner } from '@moonshot-ai/app-ui';
 import type { RemoteControlController } from '../../composables/useRemoteControl';
+import { formatDevicePlatform } from './devicePlatform';
 
 const props = defineProps<{
   controller: RemoteControlController;
@@ -56,13 +57,6 @@ function switchToDevice(device: RcDevice): void {
   window.location.assign(withRcQuery(deviceUrl(device.device_id), window.location.search));
 }
 
-function platformName(raw: string): string {
-  const v = raw.trim().toLowerCase();
-  if (v === 'darwin' || v.includes('mac')) return 'macOS';
-  if (v.includes('win')) return 'Windows';
-  if (v.includes('linux') || v.includes('ubuntu') || v.includes('debian')) return 'Linux';
-  return raw.trim() || '—';
-}
 
 </script>
 
@@ -130,8 +124,8 @@ function platformName(raw: string): string {
                   <Icon name="device-desktop" size="md" />
                 </span>
                 <span class="mdv-row-main">
-                  <span class="mdv-row-title" :class="{ dim: d.status !== 'online' }">{{ d.alias }}</span>
-                  <span class="mdv-row-sub">{{ platformName(d.platform) }} · {{ d.status === 'online' ? t('remoteControl.online') : t('remoteControl.offline') }}</span>
+                  <span class="mdv-row-title m-ellipsis" :class="{ dim: d.status !== 'online' }">{{ d.alias }}</span>
+                  <span class="mdv-row-sub">{{ formatDevicePlatform(d.platform) }} · {{ d.status === 'online' ? t('remoteControl.online') : t('remoteControl.offline') }}</span>
                 </span>
                 <span v-if="isCurrent(d.device_id)" class="mdv-cur-tag">{{ t('mobile.currentDeviceTag') }}</span>
                 <Icon class="mdv-row-chev" name="chevron-right" size="sm" aria-hidden="true" />
@@ -169,6 +163,8 @@ function platformName(raw: string): string {
     </Teleport>
   </div>
 </template>
+
+<style scoped src="./mobile-shared.css"></style>
 
 <style scoped>
 .mdv {
@@ -321,9 +317,6 @@ function platformName(raw: string): string {
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
   color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .mdv-row-title.dim {
   color: var(--color-text-muted);

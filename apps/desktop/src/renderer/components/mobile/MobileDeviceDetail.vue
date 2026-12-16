@@ -7,6 +7,7 @@ import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { Button, Icon, Input, Spinner } from '@moonshot-ai/app-ui';
 import { remoteControlErrorText, type RemoteControlController } from '../../composables/useRemoteControl';
 import { createRemoteControlQrDataUrl } from '../../lib/remoteControlQr';
+import { formatDevicePlatform } from './devicePlatform';
 
 const props = defineProps<{
   controller: RemoteControlController;
@@ -139,14 +140,6 @@ function switchHere(): void {
   window.location.assign(withRcQuery(deviceUrl(d.device_id), window.location.search));
 }
 
-function platformName(raw: string): string {
-  const v = raw.trim().toLowerCase();
-  if (v === 'darwin' || v.includes('mac')) return 'macOS';
-  if (v.includes('win')) return 'Windows';
-  if (v.includes('linux') || v.includes('ubuntu') || v.includes('debian')) return 'Linux';
-  return raw.trim() || '—';
-}
-
 function formatTime(iso: string): string {
   if (!iso) return '—';
   const date = new Date(iso);
@@ -174,7 +167,7 @@ function formatTime(iso: string): string {
 
         <section class="mdd-sec">
           <div class="mdd-card mdd-info">
-            <div class="mdd-kv"><span class="mdd-k">{{ t('mobile.systemPlatformLabel') }}</span><span class="mdd-v">{{ platformName(device.platform) }}</span></div>
+            <div class="mdd-kv"><span class="mdd-k">{{ t('mobile.systemPlatformLabel') }}</span><span class="mdd-v">{{ formatDevicePlatform(device.platform) }}</span></div>
             <div class="mdd-kv"><span class="mdd-k">{{ t('mobile.clientVersionLabel') }}</span><span class="mdd-v">{{ device.client_version || '—' }}</span></div>
             <div class="mdd-kv"><span class="mdd-k">{{ t('mobile.lastConnectedLabel') }}</span><span class="mdd-v">{{ formatTime(device.last_remote_access_at || device.updated_at) }}</span></div>
           </div>

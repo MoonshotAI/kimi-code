@@ -36,7 +36,7 @@ function sessionCountOf(g: WorkspaceGroup): number {
         <input
           v-model="query"
           type="search"
-          class="mpv-search-input"
+          class="m-search-input"
           :placeholder="t('mobile.searchProjects')"
           :aria-label="t('mobile.searchProjects')"
         />
@@ -68,6 +68,8 @@ function sessionCountOf(g: WorkspaceGroup): number {
   </div>
 </template>
 
+<style scoped src="./mobile-shared.css"></style>
+
 <style scoped>
 .mpv {
   display: flex;
@@ -92,22 +94,6 @@ function sessionCountOf(g: WorkspaceGroup): number {
 }
 .mpv-search-icon {
   flex: none;
-  color: var(--color-text-faint);
-}
-.mpv-search-input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  outline: none;
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  color: var(--color-text);
-}
-.mpv-search-input::-webkit-search-cancel-button {
-  display: none;
-}
-.mpv-search-input::placeholder {
   color: var(--color-text-faint);
 }
 .mpv-scroll {
