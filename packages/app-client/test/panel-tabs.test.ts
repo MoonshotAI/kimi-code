@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { destroyPanelBtwTab } from '../src/panel/panelPersistence';
 import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs } from '../src/composables';
 import { sideChatDrafts } from '../src/client/sideChatDrafts';
+import { initClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { showOnlyWorkspace } from '../src/testing/workspaceViews';
 import type {
   BrowserTabPayload,
@@ -16,7 +18,10 @@ import type { ChatTurn, TurnFileChange } from '@moonshot-ai/app-core/client';
 
 const t = (key: string) => key;
 
-beforeEach(() => showOnlyWorkspace(null));
+beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
+  showOnlyWorkspace(null);
+});
 
 const editChange: TurnFileChange = {
   path: '/repo/src/a.ts',
