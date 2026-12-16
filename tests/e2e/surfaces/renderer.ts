@@ -15,6 +15,7 @@ import {
   namesFile,
   PERMISSION_MODE_NAMES,
   QUESTION_PENDING,
+  UnexpectedTranscriptText,
   waitOutcome,
   wantedOutput,
   changedLinesOf,
@@ -1921,10 +1922,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async expectTranscript(text: string): Promise<void> {
+  async expectTranscript(text: string, expectedCount: 0 | 1 = 1): Promise<void> {
+    const session = this.openSessionId();
+    if (expectedCount === 0 && !(await this.idle())) {
+      throw new Error(`expectTranscript() needs an idle product to check absence.\n${await this.describe()}`);
+    }
     await this.settleConversation(`${JSON.stringify(text)} in the conversation`, async () => occurrences(await this.shownTranscript(), text) > 0);
-    const transcript = (await this.holdsWholeConversation()) ? await this.shownTranscript() : await this.wholeConversation('expectTranscript()');
+    const view = expectedCount === 0
+      ? await this.readView()
+      : await this.wait('the conversation to show which messages it has rendered', () => this.readView());
+    if (view === undefined) throw new Error(`expectTranscript() could not read the conversation.\n${await this.describe()}`);
+    const whole = view.earlier === 'none' && view.count === (view.last?.size ?? 0);
+    const transcript = whole ? await this.shownTranscript() : await this.wholeConversation('expectTranscript()');
     const times = occurrences(transcript, text);
+    if (expectedCount === 0) {
+      if (this.openSessionId() !== session || !(await this.idle())) {
+        throw new Error(`expectTranscript() lost the settled conversation while checking absence.\n${await this.describe()}`);
+      }
+      if (times > 0) throw new UnexpectedTranscriptText(text, times, await this.describe());
+      return;
+    }
     if (times === 0) {
       throw new Error(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation.\n${await this.describe()}`);
     }
@@ -2319,7 +2336,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`newSession() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     await this.press('newSession()', `the ${NEW_SESSION} button`, this.newSessionButton().first());
-    await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.composer().isVisible()) ? true : undefined));
+    await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.emptyConversationReady()) ? true : undefined));
   }
 
   async newWorktreeSession(): Promise<void> {
@@ -3838,9 +3855,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return (await this.earlierButton().count()) > 0 ? 'button' : 'none';
   }
 
-  private async holdsWholeConversation(): Promise<boolean> {
-    const view = await this.wait('the conversation to show which messages it has rendered', () => this.readView());
-    return view.earlier === 'none' && view.count === (view.last?.size ?? 0);
+  private async emptyConversationReady(): Promise<boolean> {
+    if (!(await this.composer().isVisible())) return false;
+    const draft = this.page.locator(`${SCROLLER} .empty-composer`).filter({ has: this.composer() });
+    return (await draft.isVisible()) || (await this.page.locator(`${SCROLLER} .chat-empty`).isVisible());
   }
 
   private async scrollerBox(verb: string): Promise<NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>> {
@@ -3854,7 +3872,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const count = await rows.count();
     const earlier = await this.earlierPages();
     if (count === 0) {
-      if ((await this.page.locator(`${SCROLLER} .chat-empty`).count()) === 0) return undefined;
+      if (!(await this.emptyConversationReady())) return undefined;
       return { count, earlier };
     }
     const sightings = await sightingsOf(rows);
