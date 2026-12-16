@@ -1287,10 +1287,10 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
       status: connected ? 'connected' : 'disconnected',
     });
     if (connected) {
-      agentStatesStore().forgetProfileRevisions((sessionId) => {
-        const listed = sessionsStore().sessions.some((row) => row.id === sessionId);
-        return (listed ? chatHostId(sessionId) : undefined) === hostId;
-      });
+      const sessions = sessionsStore().sessions;
+      const onThisHost = (sessionId: string) =>
+        (sessions.some(row => row.id === sessionId) ? chatHostId(sessionId) : undefined) === hostId;
+      agentStatesStore().forgetProfileRevisions(onThisHost);
       const disconnectedAt = connectionStore().markConnected();
       if (disconnectedAt !== null) {
         warningsStore().forgetConfigWarnings();
@@ -1298,7 +1298,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
           duration_ms: Math.min(Date.now() - disconnectedAt, 86_400_000),
         });
       }
-      promptStore().awaitQueueSnapshots();
+      promptStore().awaitQueueSnapshots(onThisHost);
       warningsStore().dismissWsError();
       void configStore().refreshServerMeta();
       void uiPreferencesStore().refresh();
@@ -1384,8 +1384,8 @@ export function connectEventsIfNeeded(): void {
       onAgentTodos: (sessionId, agentId, todos) => {
         agentStatesStore().setTodos(sessionId, agentId, todos);
       },
-      onAgentQueue: (sessionId, agentId, inputs, canceledPromptIds) => {
-        if (agentId === MAIN_AGENT_ID) promptStore().setQueue(sessionId, inputs, canceledPromptIds);
+      onAgentQueue: (sessionId, agentId, inputs, canceledPromptIds, stream) => {
+        if (agentId === MAIN_AGENT_ID) promptStore().setQueue(sessionId, inputs, canceledPromptIds, stream);
       },
       onTaskOutput: taskOutputStream.receive,
       onTaskOutputFailed: taskOutputStream.fail,

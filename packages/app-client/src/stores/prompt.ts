@@ -19,7 +19,7 @@ export function movedQueue(
 
 export const usePromptStore = defineStore('kimi.prompt', () => {
   const queueBySession = ref<Record<string, readonly AppQueuedInput[]>>({});
-  const confirmedQueueBySession = new Map<string, readonly AppQueuedInput[]>();
+  const confirmedQueueBySession = new Map<string, { inputs: readonly AppQueuedInput[]; stream?: AbortSignal }>();
   const pendingSubmissions = new Map<string, Set<{ promptId?: string }>>();
   const queueSnapshotWaiters = new Map<string, Set<string>>();
   const pendingCompactionBySession = ref<Record<string, PendingCompaction>>({});
@@ -48,17 +48,22 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
 
   function restoreConfirmedQueue(sid: string): void {
     const confirmed = confirmedQueueBySession.get(sid);
-    if (confirmed !== undefined) showQueue(sid, confirmed);
+    if (confirmed !== undefined) showQueue(sid, confirmed.inputs);
   }
 
   function confirmQueueMove(sid: string, promptId: string, beforePromptId: string | undefined): void {
-    const moved = movedQueue(confirmedQueueBySession.get(sid) ?? [], promptId, beforePromptId);
-    if (moved !== undefined) confirmedQueueBySession.set(sid, moved);
+    const confirmed = confirmedQueueBySession.get(sid);
+    if (!confirmed) return;
+    const moved = movedQueue(confirmed.inputs, promptId, beforePromptId);
+    if (moved !== undefined) confirmed.inputs = moved;
   }
 
-  function awaitQueueSnapshots(): void {
-    queueSnapshotWaiters.clear();
+  function awaitQueueSnapshots(matches: (sid: string) => boolean = () => true): void {
+    for (const sid of queueSnapshotWaiters.keys()) {
+      if (matches(sid)) queueSnapshotWaiters.delete(sid);
+    }
     for (const [sid, messages] of Object.entries(optimisticMessagesBySession.value)) {
+      if (!matches(sid)) continue;
       const accepted = messages.flatMap((message) =>
         message.metadata?.['kimiWeb.queued'] === true ? [message.metadata['kimiWeb.promptId'] as string] : [],
       );
@@ -66,13 +71,13 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     }
   }
 
-  function setQueue(sid: string, inputs: readonly AppQueuedInput[], canceledPromptIds: readonly string[] = []): void {
+  function setQueue(sid: string, inputs: readonly AppQueuedInput[], canceledPromptIds: readonly string[] = [], stream?: AbortSignal): void {
     const withdrawn = queueSnapshotWaiters.get(sid);
     queueSnapshotWaiters.delete(sid);
     const previous = queueBySession.value[sid] ?? [];
     if (inputs.length === 0) clearQueue(sid);
     else {
-      confirmedQueueBySession.set(sid, inputs);
+      confirmedQueueBySession.set(sid, { inputs, stream });
       showQueue(sid, inputs);
     }
     const current = optimisticMessagesBySession.value[sid];
@@ -100,7 +105,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
 
   function dropQueueEntry(sid: string, promptId: string): void {
     const confirmed = confirmedQueueBySession.get(sid);
-    if (confirmed !== undefined) confirmedQueueBySession.set(sid, confirmed.filter((entry) => entry.promptId !== promptId));
+    if (confirmed !== undefined) confirmed.inputs = confirmed.inputs.filter((entry) => entry.promptId !== promptId);
     const shown = queueBySession.value[sid];
     if (shown !== undefined) showQueue(sid, shown.filter((entry) => entry.promptId !== promptId));
   }
@@ -238,11 +243,21 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     };
   }
 
+  function hasCurrentQueue(sid: string): boolean {
+    const confirmed = confirmedQueueBySession.get(sid);
+    return confirmed !== undefined && !confirmed.stream?.aborted && !queueSnapshotWaiters.has(sid);
+  }
+
+  function queueEvidence(sid: string, promptId: string): 'current' | 'stale' | undefined {
+    if (!confirmedQueueBySession.get(sid)?.inputs.some(entry => entry.promptId === promptId)) return undefined;
+    return hasCurrentQueue(sid) ? 'current' : 'stale';
+  }
+
   function serverHasQueuedPendingSubmissions(sid: string): boolean {
     const pending = pendingSubmissions.get(sid);
     const confirmed = confirmedQueueBySession.get(sid);
-    if (!pending?.size || !confirmed?.length || queueSnapshotWaiters.has(sid)) return false;
-    const ids = new Set(confirmed.map(input => input.promptId));
+    if (!pending?.size || !confirmed?.inputs.length || !hasCurrentQueue(sid)) return false;
+    const ids = new Set(confirmed.inputs.map(input => input.promptId));
     for (const { promptId } of pending) {
       if (promptId === undefined || !ids.has(promptId)) return false;
     }
@@ -382,6 +397,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
 
   function forgetPromptState(sid: string): void {
     queueFlushFailures.delete(sid);
+    queueSnapshotWaiters.delete(sid);
     unsettledCompactionSessions.delete(sid);
     releaseHeldFirstPrompt(sid);
     settleContinueTurnStart(sid);
@@ -441,6 +457,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     hasUnsettledCompaction,
     setInFlight,
     beginSubmission,
+    queueEvidence,
     serverHasQueuedPendingSubmissions,
     addOptimisticMessage,
     setOptimisticMessages,

@@ -2361,6 +2361,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection {
     const wsUrl = buildWsUrl(this.opts.origin);
+    let queueStream = new AbortController();
 
     const socket = new DaemonEventSocket({
       wsUrl,
@@ -2380,6 +2381,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
 
       onConnectionState: (connected: boolean) => {
+        if (!connected) queueStream.abort();
+        else if (queueStream.signal.aborted) queueStream = new AbortController();
         handlers.onConnectionChange(connected);
       },
 
@@ -2422,7 +2425,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
             handlers.onAgentTodos?.(sessionId, agentId, frame.items);
             return;
           case 'queue':
-            handlers.onAgentQueue?.(sessionId, agentId, frame.inputs.map(toAppQueuedInput), frame.canceled_prompt_ids);
+            handlers.onAgentQueue?.(sessionId, agentId, frame.inputs.map(toAppQueuedInput), frame.canceled_prompt_ids, queueStream.signal);
             return;
         }
       },
@@ -2468,6 +2471,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
         socket.reconnect();
       },
       close(): void {
+        queueStream.abort();
         socket.close();
       },
     };

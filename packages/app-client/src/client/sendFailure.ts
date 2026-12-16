@@ -32,8 +32,8 @@ export function isPromptOutcomeUnknown(err: unknown): boolean {
     'reason' in err.details && err.details.reason === 'prompt_outcome_unknown';
 }
 
-function failureCopy(err: unknown): { title?: string; message?: string } {
-  if (isPromptOutcomeUnknown(err)) {
+function failureCopy(err: unknown, unknownOutcome: boolean): { title?: string; message?: string } {
+  if (unknownOutcome) {
     return { title: t('warnings.promptOutcomeUnknownTitle'), message: t('warnings.promptOutcomeUnknown') };
   }
   if (isDefaultModelMissing(err)) {
@@ -47,11 +47,11 @@ function failureCopy(err: unknown): { title?: string; message?: string } {
 
 export function createSendFailureNotifier(
   deps: SendFailureNotifierDeps,
-): (operation: string, err: unknown, sid: string) => void {
-  return (operation, err, sid) => {
+): (operation: string, err: unknown, sid: string, unknownOutcome?: boolean) => void {
+  return (operation, err, sid, unknownOutcome = isPromptOutcomeUnknown(err)) => {
     if (notifySessionOccupied(err)) return;
     if (notifySessionStale(err, 'send')) return;
-    deps.pushOperationFailure(operation, err, { sessionId: sid, ...failureCopy(err) });
+    deps.pushOperationFailure(operation, err, { sessionId: sid, ...failureCopy(err, unknownOutcome) });
     if (deps.mapSendAuthFailure !== undefined) void deps.mapSendAuthFailure(err, sid);
   };
 }

@@ -2,6 +2,7 @@ import { getClientApi } from './api';
 import { toRaw, type ComputedRef } from 'vue';
 import {
   isDaemonApiError,
+  isDaemonNetworkError,
   isSessionOccupiedError,
   WORKTREE_UNSUPPORTED_CODE,
   type AppMessage,
@@ -592,10 +593,6 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     };
   }
 
-  function queuedOnServer(sid: string, promptId: string): boolean {
-    return (promptStore().queueBySession[sid] ?? []).some((entry) => entry.promptId === promptId);
-  }
-
   async function submitPromptInternal(
     sid: string,
     prompt: PromptEnvelope,
@@ -718,10 +715,13 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
         outcome = 'ok';
         return outcome;
       }
-      if (isPromptOutcomeUnknown(err)) {
+      const evidence = opts?.throughWorktreeHold ? undefined : promptStore().queueEvidence(sid, promptId);
+      const lostSteer = delivery === 'steer' && opts?.deliveryAttempt !== undefined && isDaemonNetworkError(err);
+      const unknown = isPromptOutcomeUnknown(err) || evidence === 'stale' || (lostSteer && evidence !== 'current');
+      if (unknown) {
         if (opts?.deliveryAttempt) opts.deliveryAttempt.unconfirmed = true;
         promptStore().dropQueueEntry(sid, promptId);
-      } else if (!opts?.throughWorktreeHold && queuedOnServer(sid, promptId)) {
+      } else if (evidence === 'current') {
         promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
         outcome = 'queued';
         return outcome;
@@ -729,7 +729,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
       const withdrawn = withdraw();
       if (withdrawn === 'ok') return withdrawn;
       const dismissedOccupied = opts?.recoverConflicts === true && isSessionOccupiedError(err);
-      if (!dismissedOccupied) pushSendFailure(delivery === 'steer' ? 'steer' : 'sendPrompt', err, sid);
+      if (!dismissedOccupied) pushSendFailure(delivery === 'steer' ? 'steer' : 'sendPrompt', err, sid, unknown);
       return withdrawn;
     } finally {
       unsentPrompts.delete(promptId);
@@ -842,12 +842,18 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     const localIndex = localEntries.findIndex((entry) => entry.id === promptId);
     if (localIndex >= 0) {
       const entry = localEntries[localIndex]!;
+      if (queueHeld(sid)) {
+        if (worktreeBlocksSend(sid)) return 'rejected';
+        promptStore().moveQueued(sid, localIndex, localEntries.length - 1);
+        return 'ok';
+      }
       promptStore().removeQueuedAt(sid, localIndex);
-      const outcome = queueHeld(sid)
-        ? await steerPrompt(queuedPromptEnvelope(entry), entry.editText, sid)
-        : await submitPromptInternal(sid, queuedPromptEnvelope(entry), { delivery: 'steer', editText: entry.editText });
+      const deliveryAttempt = { promptId: newPromptId(), unconfirmed: false };
+      const outcome = await submitPromptInternal(sid, queuedPromptEnvelope(entry), {
+        delivery: 'steer', editText: entry.editText, deliveryAttempt,
+      });
       if (outcome === 'rejected' && sessionsStore().sessions.some((s) => s.id === sid)) {
-        promptStore().restoreQueueEntry(sid, entry, localIndex);
+        promptStore().restoreQueueEntry(sid, deliveryAttempt.unconfirmed ? { ...entry, deliveryAttempt } : entry, localIndex);
       }
       return outcome === 'rejected' ? 'rejected' : 'ok';
     }
@@ -934,7 +940,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
 
   function resumeAfterExhaustedHeadChanged(
     sid: string,
-    previousHead: { id?: string; text: string } | undefined,
+    previousHead: QueuedPrompt | undefined,
     nextHead: { id?: string; text: string } | undefined,
   ): void {
     if (previousHead === undefined) return;
@@ -942,7 +948,8 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     const nextKey = nextHead === undefined ? undefined : (nextHead.id ?? nextHead.text);
     if (previousKey === nextKey) return;
     const failures = promptStore().queueFlushFailureFor(sid);
-    if (failures?.key !== previousKey || failures.count < MAX_QUEUE_FLUSH_FAILURES) return;
+    const exhausted = failures?.key === previousKey && failures.count >= MAX_QUEUE_FLUSH_FAILURES;
+    if (!exhausted && !previousHead.deliveryAttempt?.unconfirmed) return;
     promptStore().clearQueueFlushFailure(sid);
     resumeQueueIfIdle(sid);
   }

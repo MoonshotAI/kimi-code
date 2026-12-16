@@ -946,6 +946,7 @@ export interface KimiEventHandlers {
     agentId: string,
     inputs: readonly AppQueuedInput[],
     canceledPromptIds?: readonly string[],
+    stream?: AbortSignal,
   ): void;
   onTaskOutput?(sessionId: string, agentId: string, taskId: string, offset: number, text: string): void;
   onTaskOutputFailed?(sessionId: string, agentId: string, taskId: string): void;
