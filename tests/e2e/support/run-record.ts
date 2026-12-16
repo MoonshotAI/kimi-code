@@ -154,6 +154,7 @@ export interface RunRecord {
   readonly model: readonly RecordRequest[];
   readonly setup: Readonly<Record<string, unknown>> | null;
   readonly disk: readonly DiskChange[] | null;
+  readonly desktopShutdown?: RecordData['desktopShutdown'];
   readonly closing: { readonly ran: boolean; readonly problems: readonly string[] } | null;
   readonly failure: RecordFailure | null;
   readonly media: readonly MediaFile[];
@@ -386,6 +387,7 @@ export function buildRecord(input: RecordInput): RunRecord {
     setup: data?.setup ?? null,
     disk: data?.disk ?? null,
     closing: data?.closing ?? null,
+    ...(data?.desktopShutdown ? { desktopShutdown: data.desktopShutdown } : {}),
     failure: failureOf(input, steps, failureFrame, timelines),
     media: input.media,
     logs: timelines.map(({ name, sha256, lines, timed, steps: spans }) => ({ name, sha256, lines, timed, steps: spans })),
@@ -408,6 +410,13 @@ export function recordProblems(record: RunRecord): string[] {
   }
   for (const step of record.steps) {
     if (step.endMs < step.startMs) problems.push(`step ${step.index} ends before it starts`);
+  }
+  if (record.attempt.status === 'passed') {
+    for (const shutdown of record.desktopShutdown ?? []) {
+      if (shutdown.exitCode !== 0 || shutdown.exitMs === null) problems.push(`Desktop launch ${shutdown.launch} has no clean exit`);
+      if (shutdown.context === 'rejected') problems.push(`Desktop launch ${shutdown.launch} reported a rejected close`);
+      if (shutdown.context === 'pending' && shutdown.pipesReleasedMs === null) problems.push(`Desktop launch ${shutdown.launch} has no verified close or pipe release`);
+    }
   }
   if (FAILED.has(record.attempt.status) && record.failure === null) problems.push('the attempt failed but the record has no failure');
   if (record.failure?.step !== null && record.failure !== null && !record.steps.some((step) => step.index === record.failure?.step)) {
@@ -462,6 +471,16 @@ export function renderMarkdown(record: RunRecord): string {
     const message = failure.message.length > LONGEST_MESSAGE ? `${failure.message.slice(0, LONGEST_MESSAGE)}\n…（完整报错在 JSON 记录的 failure.message 里）` : failure.message;
     lines.push('', '```', message, '```');
     if (failure.log.length > 0) lines.push('', '失败前后的产品日志：', '', '```', ...failure.log, '```');
+  }
+  const ms = (value: number | null) => value === null ? '未观测到' : `${value} ms`;
+  for (const shutdown of record.desktopShutdown ?? []) {
+    const context = shutdown.context === 'pending'
+      ? `观察至 ${ms(shutdown.observedMs)} 仍未完成`
+      : `${shutdown.context === 'fulfilled' ? '完成' : '拒绝'}于 ${ms(shutdown.contextMs)}`;
+    lines.push('', `## Desktop 第 ${shutdown.launch} 次启动后的关闭（从请求退出开始计时）`, '',
+      `- 进程退出 ${ms(shutdown.exitMs)}，退出码 ${shutdown.exitCode ?? '—'}，信号 ${shutdown.signal ?? '—'}`,
+      `- 子进程 close 事件 ${ms(shutdown.processCloseMs)}，兜底释放管道 ${ms(shutdown.pipesReleasedMs)}`,
+      `- Playwright 关闭${context}`);
   }
   if (record.closing !== null && record.closing.problems.length > 0) {
     lines.push('', '## 收尾检查发现的问题', '', ...record.closing.problems.map((problem) => `- ${cell(problem)}`));
