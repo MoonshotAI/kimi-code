@@ -516,6 +516,13 @@ const LEGACY_SEQUENCE_KEY_IDS: Record<string, KeyId> = {
 	"\x1bn": "alt+down",
 } as const;
 
+const LEGACY_KEY_SEQUENCE_SET = new Set<string>([
+	...Object.values(LEGACY_KEY_SEQUENCES).flat(),
+	...Object.values(LEGACY_SHIFT_SEQUENCES).flat(),
+	...Object.values(LEGACY_CTRL_SEQUENCES).flat(),
+	...Object.keys(LEGACY_SEQUENCE_KEY_IDS),
+]);
+
 type LegacyModifierKey = keyof typeof LEGACY_SHIFT_SEQUENCES;
 
 const matchesLegacySequence = (data: string, sequences: readonly string[]): boolean => sequences.includes(data);
@@ -1512,4 +1519,38 @@ function decodeModifyOtherKeysPrintable(data: string): string | undefined {
 
 export function decodePrintableKey(data: string): string | undefined {
 	return decodeKittyPrintable(data) ?? decodeModifyOtherKeysPrintable(data);
+}
+
+const COMPLETE_CSI_PATTERN = /^\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]$/;
+const COMPLETE_SS3_PATTERN = /^\x1bO[\x20-\x7e]$/;
+const PASTE_MARKER_PATTERN = /^\x1b\[20[01]~$/;
+const TILDE_KEY_PATTERN = /^\x1b\[\d+(?:;\d+)*(?::\d+)?~$/;
+const LEGACY_ALT_KEY_PATTERN = /^\x1b[^\x1b]$/u;
+
+/** Whether a complete input sequence is a keyboard or paste event rather than a terminal control report. */
+export function isKeyboardInputSequence(data: string): boolean {
+	if (data.length === 0 || data === "\x1b") return false;
+	const pasteStart = data.indexOf("\x1b[200~");
+	if (pasteStart !== -1 && data.indexOf("\x1b[201~", pasteStart + 6) !== -1) return true;
+	if (!data.startsWith("\x1b")) {
+		if (data.length === 1) {
+			const code = data.charCodeAt(0);
+			if (code < 0x20 || code === 0x7f) return true;
+		}
+		return !/[\u0000-\u001f\u007f-\u009f]/.test(data);
+	}
+	if (LEGACY_KEY_SEQUENCE_SET.has(data)) return true;
+	if (/^\x1b[\]P_\\]/.test(data)) return false;
+	if (data.startsWith("\x1b[") && (!COMPLETE_CSI_PATTERN.test(data) || PASTE_MARKER_PATTERN.test(data))) {
+		return false;
+	}
+	if (data.startsWith("\x1bO") && !COMPLETE_SS3_PATTERN.test(data)) return false;
+	if (isKeyRelease(data)) return false;
+	return (
+		parseKey(data) !== undefined ||
+		decodePrintableKey(data) !== undefined ||
+		KITTY_CSI_U_REGEX.test(data) ||
+		TILDE_KEY_PATTERN.test(data) ||
+		LEGACY_ALT_KEY_PATTERN.test(data)
+	);
 }
