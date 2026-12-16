@@ -33,7 +33,11 @@ export async function answerLinuxFolderDialog(pid: number, folder: string | unde
   } else {
     await input('key', 'ctrl+l');
     await input('key', 'ctrl+a');
-    await input('type', '--delay', '5', '--', folder);
+    for (const part of folder.match(/[ -~]+|[^ -~]/gu) ?? []) {
+      const code = part.codePointAt(0)!;
+      if (code >= 32 && code <= 126) await input('type', '--delay', '5', '--', part);
+      else await input('key', 'ctrl+shift+u', ...code.toString(16).split(''), 'space');
+    }
     await input('key', 'alt+o');
   }
   await until('the native Add folder dialog to close', async () => {

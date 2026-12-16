@@ -2550,8 +2550,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if (await group.count()) throw new Error('Cancel added a project.');
       return;
     }
+    const selected = dialog.getByText(name, { exact: true });
     await this.wait(`the native selection to populate the project with ${name}`, async () =>
-      await dialog.getByText(name, { exact: true }).isVisible() && await create.isEnabled() ? true : undefined);
+      await selected.isVisible() && await create.isEnabled() ? true : undefined);
+    const expected = join(this.workspace, name);
+    const path = await selected.getAttribute('aria-label', { timeout: TIMEOUTS.wait });
+    if (path !== expected) throw new Error(`${verb} selected ${JSON.stringify(path)}, expected ${JSON.stringify(expected)}.`);
     await this.press(verb, 'Create', create);
     await this.wait(`the selected project ${name} to appear in the sidebar`, async () =>
       (await group.count()) === 1 && !(await dialog.isVisible()) ? true : undefined);
