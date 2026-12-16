@@ -13,6 +13,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 
 import ProviderForm from '../src/settings/ProviderForm.vue';
+import ProvidersPanel from '../src/settings/ProvidersPanel.vue';
 
 const REGISTRY = { id: 'corp', url: 'https://llm.corp.example.test/api.json', excluded: [] as string[] };
 
@@ -48,6 +49,10 @@ function makeClient(providers: AppProvider[]) {
     deleteProviderRegistry: vi.fn(async () => true),
     importCustomRegistry: vi.fn(async () => ({ providers: [], modelsImported: 0 })),
     notify: vi.fn(),
+    managedProviderStatus: ref('unauthenticated'),
+    loadProviders: vi.fn(async () => {}),
+    loadModels: vi.fn(async () => {}),
+    loadConfig: vi.fn(async () => {}),
   };
 }
 
@@ -61,12 +66,14 @@ afterEach(() => {
   host = null;
 });
 
-async function mount(editing: AppProvider, all: AppProvider[]) {
+async function mount(editing: AppProvider | 'panel', all: AppProvider[]) {
   const fake = makeClient(all);
   client.current = fake;
   host = document.createElement('div');
   document.body.append(host);
-  app = createApp({ render: () => h(ProviderForm, { mode: 'edit', provider: editing }) });
+  app = createApp({
+    render: () => (editing === 'panel' ? h(ProvidersPanel) : h(ProviderForm, { mode: 'edit', provider: editing })),
+  });
   app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
   app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
@@ -146,5 +153,23 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
     expect(root.textContent).not.toContain('api.json');
     expect(buttons().some((b) => b.textContent?.trim() === 'Remove api.json source')).toBe(false);
     expect(buttons().some((b) => b.textContent?.trim() === 'Fetch model list')).toBe(true);
+  });
+
+  it('drops the hidden-providers notice once restoring brings them back', async () => {
+    const corpA = provider('corp-a', { registry: { ...REGISTRY, excluded: ['corp-b'] } });
+    const { root, fake, buttons, button } = await mount('panel', [corpA]);
+    fake.importCustomRegistry.mockImplementation(async () => {
+      fake.providers.value = [provider('corp-a'), provider('corp-b')];
+      return { providers: [], modelsImported: 0 };
+    });
+
+    buttons().find((b) => b.textContent?.includes('corp-a'))!.click();
+    await nextTick();
+    expect(root.textContent).toContain('1 hidden providers: corp-b');
+    button('Restore all').click();
+    await nextTick();
+    await nextTick();
+    expect(root.textContent).not.toContain('hidden providers');
+    expect(root.textContent).toContain('Applies to all 2 providers of this source: corp-a and corp-b');
   });
 });

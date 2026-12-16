@@ -47,7 +47,11 @@ const managedModelCount = computed(() => {
   return p === undefined ? 0 : providerModelRows(p, client.config.value?.models).length;
 });
 
-const editingProvider = computed(() => (view.value.kind === 'edit' ? view.value.provider : undefined));
+const editingProvider = computed(() => {
+  if (view.value.kind !== 'edit') return undefined;
+  const id = view.value.provider.id;
+  return client.providers.value.find((p) => p.id === id) ?? view.value.provider;
+});
 
 function modelCountFor(p: AppProvider): number {
   return providerModelRows(p, client.config.value?.models).length;
