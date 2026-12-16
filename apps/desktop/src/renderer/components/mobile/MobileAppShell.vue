@@ -1052,15 +1052,15 @@ body.m-duo-wide .app.mobile > .con {
   width: min(220px, 54vw);
 }
 
-.app.mobile .con.mobile .composer {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
   padding: 6px 12px calc(10px + var(--safe-bottom, 0px)) 12px;
   background: transparent;
 }
-.app.mobile .con.mobile .composer.empty-composer {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer.empty-composer {
   width: 100%;
   max-width: 100%;
 }
-.app.mobile .con.mobile .composer-card {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) 40px;
   grid-template-rows: auto auto auto;
@@ -1074,10 +1074,10 @@ body.m-duo-wide .app.mobile > .con {
   border-radius: 0;
   box-shadow: none;
 }
-.app.mobile .con.mobile .composer-card::after {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card::after {
   display: none;
 }
-.app.mobile .con.mobile .composer-card::before {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card::before {
   content: "";
   position: static;
   grid-column: 1 / -1;
@@ -1096,16 +1096,16 @@ body.m-duo-wide .app.mobile > .con {
   z-index: 0;
   pointer-events: none;
 }
-.app.mobile .con.mobile .composer-card .toolbar,
-.app.mobile .con.mobile .composer-card .toolbar-left,
-.app.mobile .con.mobile .composer-card .toolbar-right,
-.app.mobile .con.mobile .composer-card .toolbar .ui-tip {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .toolbar,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .toolbar-left,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .toolbar-right,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .toolbar .ui-tip {
   display: contents;
 }
-.app.mobile .con.mobile .composer-card .perm-pill {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .perm-pill {
   display: none;
 }
-.app.mobile .con.mobile .composer-card .composer-attach {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .composer-attach {
   grid-column: 1;
   grid-row: 2;
   position: relative;
@@ -1123,7 +1123,7 @@ body.m-duo-wide .app.mobile > .con {
   box-shadow: none;
   color: var(--color-text);
 }
-.app.mobile .con.mobile .composer-card .cin-wrap {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .cin-wrap {
   grid-column: 2;
   grid-row: 2;
   position: relative;
@@ -1138,27 +1138,27 @@ body.m-duo-wide .app.mobile > .con {
   background: transparent;
   border: none;
 }
-.app.mobile .con.mobile .composer-card .input-row {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .input-row {
   width: 100%;
   flex: 1;
   margin: 0;
   align-items: center;
 }
-.app.mobile .con.mobile .composer-card .ph {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .ph {
   min-height: 24px;
   margin: 0;
   padding: 0;
   font-size: 16px;
   line-height: 24px;
 }
-.app.mobile .con.mobile .composer-card .ph .ProseMirror {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .ph .ProseMirror {
   min-height: 24px;
 }
-.app.mobile .con.mobile .composer-card .expand-btn {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .expand-btn {
   display: none;
 }
-.app.mobile .con.mobile .composer-card .send,
-.app.mobile .con.mobile .composer-card .stop {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .send,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .stop {
   grid-column: 3;
   grid-row: 2;
   position: relative;
@@ -1173,31 +1173,31 @@ body.m-duo-wide .app.mobile > .con {
   padding: 0;
   border-radius: var(--radius-full);
 }
-.app.mobile .con.mobile .composer-card:has(.stop):has(.ph[data-empty='true']) .send {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:has(.stop):has(.ph[data-empty='true']) .send {
   display: none;
 }
-.app.mobile .con.mobile .composer-card:has(.stop):has(.ph:not([data-empty='true'])) .stop {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:has(.stop):has(.ph:not([data-empty='true'])) .stop {
   display: none;
 }
-.app.mobile .con.mobile .composer-card .stop {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .stop {
   background: var(--color-send-bg);
   color: var(--color-send-icon);
   border: none;
   box-shadow: var(--shadow-send);
 }
-.app.mobile .con.mobile .composer-card .stop:hover,
-.app.mobile .con.mobile .composer-card .stop.is-armed {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .stop:hover,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .stop.is-armed {
   background: var(--color-send-bg-hover);
   color: var(--color-send-icon);
 }
-.app.mobile .con.mobile .composer-card .stop svg {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .stop svg {
   width: 26px;
   height: 26px;
 }
-.app.mobile .con.mobile .composer-card .stop-esc {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .stop-esc {
   display: none;
 }
-.app.mobile .con.mobile .composer-card .model-pill {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .model-pill {
   grid-column: 1 / 3;
   grid-row: 3;
   position: relative;
@@ -1209,11 +1209,11 @@ body.m-duo-wide .app.mobile > .con {
   height: 30px;
   margin: 4px 0 0 8px;
 }
-.app.mobile .con.mobile .composer-card .model-pill .mp-name {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .model-pill .mp-name {
   flex: 0 1 auto;
   min-width: 0;
 }
-.app.mobile .con.mobile .composer-card .ctx-group {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .ctx-group {
   grid-column: 3;
   grid-row: 3;
   position: relative;
@@ -1222,7 +1222,7 @@ body.m-duo-wide .app.mobile > .con {
   align-self: center;
   margin-top: 4px;
 }
-.app.mobile .con.mobile .composer-card .composer-media-rail {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .composer-media-rail {
   grid-column: 1 / -1;
   grid-row: 1;
   position: relative;
@@ -1230,12 +1230,18 @@ body.m-duo-wide .app.mobile > .con {
   margin: 0;
   padding: var(--space-2) var(--space-2) 0;
 }
-.app.mobile .con.mobile .composer-card .swarm-chip,
-.app.mobile .con.mobile .composer-card .tower-chip {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .swarm-chip,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .tower-chip {
   grid-column: 1 / -1;
   grid-row: 4;
   justify-self: start;
   margin: 4px 0 0 6px;
+}
+.app.mobile .global-preview.mobile .sc-composer .ph,
+.app.mobile .global-preview.mobile .sc-composer .ph .ProseMirror {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 
