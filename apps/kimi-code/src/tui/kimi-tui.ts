@@ -242,7 +242,7 @@ import {
 } from './utils/steer-delivery';
 import { combineSteerInput } from './utils/steer-input';
 import { startupTrace } from '#/utils/startup-trace';
-import { REPLAY_FETCH_TURN_LIMIT } from './utils/message-replay';
+import { isTerminalBackgroundTask, REPLAY_FETCH_TURN_LIMIT } from './utils/message-replay';
 import { hasPatchChanges } from './utils/object-patch';
 import {
   beginScreenTakeover,
@@ -5057,30 +5057,72 @@ export class KimiTUI {
 
     const targets = pickForegroundTasks(tasks);
     if (targets.length === 0) {
+      const starting = this.streamingUI.startingForegroundTaskKind();
+      if (starting !== undefined) {
+        this.showDetachHint(
+          starting === 'Agent'
+            ? 'Task is still starting — try again.'
+            : 'Command is still starting — try again.',
+        );
+        return;
+      }
       this.showDetachHint('No foreground task running.');
       return;
     }
 
     let detached = 0;
     let alreadyFinished = 0;
+    let notDetached = 0;
+    const missing: string[] = [];
     for (const target of targets) {
       try {
         const info = await session.detachBackgroundTask(target.taskId);
-        if (info === undefined) alreadyFinished++;
-        else detached++;
+        if (info === undefined) {
+          missing.push(target.taskId);
+        } else if (info.detached === true) {
+          detached++;
+        } else if (isTerminalBackgroundTask(info)) {
+          alreadyFinished++;
+        } else {
+          notDetached++;
+        }
       } catch (error) {
         this.showError(`Failed to detach ${target.taskId}: ${formatErrorMessage(error)}`);
       }
     }
+    if (missing.length > 0) {
+      try {
+        const latest = await session.listBackgroundTasks();
+        const byId = new Map(latest.map((task) => [task.taskId, task]));
+        for (const taskId of missing) {
+          const task = byId.get(taskId);
+          if (task !== undefined && !isTerminalBackgroundTask(task) && task.detached !== true) {
+            notDetached++;
+          } else {
+            alreadyFinished++;
+          }
+        }
+      } catch (error) {
+        this.showError(`Failed to list tasks: ${formatErrorMessage(error)}`);
+        return;
+      }
+    }
 
     let hint: string;
-    if (detached === 0 && alreadyFinished > 0) {
-      hint = alreadyFinished === 1 ? 'Task already finished.' : 'Tasks already finished.';
-    } else if (detached === targets.length) {
+    if (detached === targets.length) {
       hint =
         detached === 1 ? 'Moved 1 task to background.' : `Moved ${detached} tasks to background.`;
-    } else {
+    } else if (detached > 0) {
       hint = `Moved ${detached} of ${targets.length} tasks to background.`;
+    } else if (notDetached > 0) {
+      hint =
+        notDetached === 1
+          ? 'Task cannot be moved to background.'
+          : 'Tasks cannot be moved to background.';
+    } else if (alreadyFinished > 0) {
+      hint = alreadyFinished === 1 ? 'Task already finished.' : 'Tasks already finished.';
+    } else {
+      return;
     }
     if (detached > 0) hint = `${hint} /tasks to view.`;
     this.showDetachHint(hint);
