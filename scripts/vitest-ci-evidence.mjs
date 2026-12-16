@@ -39,7 +39,7 @@ export function sample(read = readFileSync, free = diskSpace) {
   };
 }
 
-export function outcomes(modules) {
+export function outcomes(modules, onDuplicate = () => {}) {
   const seen = new Map();
   const timings = {};
   for (const module of modules) {
@@ -47,8 +47,14 @@ export function outcomes(modules) {
     for (const test of module.children.allTests()) {
       const title = `${project ? `[${project}] ` : ''}${module.relativeModuleId} > ${test.fullName}`;
       const id = caseId(title);
+      if (seen.has(id)) {
+        if (seen.get(id) !== null) onDuplicate(module.relativeModuleId);
+        seen.set(id, null);
+        delete timings[id];
+        continue;
+      }
       const state = test.result().state;
-      seen.set(id, seen.has(id) ? null : state);
+      seen.set(id, state);
       if (state === 'failed') {
         const timing = test.diagnostic();
         if (timing) timings[id] = [timing.startTime, Math.ceil(timing.duration)];
@@ -106,8 +112,13 @@ export default class CiEvidence {
     clearInterval(this.timer);
     if (!this.file) return;
     try {
-      const results = { ...outcomes(modules), reason, unhandled: errors.length };
+      const duplicates = new Map();
+      const cases = outcomes(modules, file => duplicates.set(file, (duplicates.get(file) ?? 0) + 1));
+      const results = { ...cases, reason, unhandled: errors.length };
       this.record(results);
+      for (const [file, count] of duplicates) {
+        console.warn(`CI diagnostics excluded ${count} repeated case ID(s) in ${JSON.stringify(file)}. Give each test a distinct name.`);
+      }
       if (this.file) {
         console.log(`CI diagnostics: ${this.samples.length} samples, ${results.passed.length} passed, ${results.failed.length} failed, ${results.ambiguous} ambiguous case IDs`);
       }

@@ -4,6 +4,13 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const makeMenu = vi.hoisted(() => (items: { options: Record<string, unknown> }[] = []) => ({
+  items,
+  append(item: { options: Record<string, unknown> }) {
+    items.push(item);
+  },
+}));
+
 const { appMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
   appMock: {
     isPackaged: true,
@@ -20,7 +27,7 @@ const { appMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
   ipcMainMock: { on: vi.fn() },
   menuMock: {
     setApplicationMenu: vi.fn(),
-    buildFromTemplate: vi.fn(() => ({ items: [] })),
+    buildFromTemplate: vi.fn(() => makeMenu()),
   },
 }));
 
@@ -373,18 +380,12 @@ describe('bootActivePrPreview', () => {
     vi.resetModules();
     const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
-    const makeMenu = (items: { options: Record<string, unknown> }[] = []) => ({
-      items,
-      append(item: { options: Record<string, unknown> }) {
-        items.push(item);
-      },
-    });
     const setDockMenu = vi.fn();
     const dock = { setMenu: setDockMenu };
     vi.doMock('electron', () => ({
       app: { ...appMock, dock },
       ipcMain: ipcMainMock,
-      Menu: { ...menuMock, buildFromTemplate: vi.fn(() => makeMenu()) },
+      Menu: menuMock,
       MenuItem: class {
         constructor(public options: Record<string, unknown>) {}
       },
