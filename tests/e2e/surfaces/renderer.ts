@@ -2531,6 +2531,32 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the sidebar to drop the project ${JSON.stringify(name)}`, async () => ((await group.count()) === 0 ? true : undefined));
   }
 
+  async pickProjectFolder(name: string, action: 'cancel' | 'select', answer: () => Promise<void>): Promise<void> {
+    const verb = 'pickProjectFolder()';
+    const group = this.projectGroup(name);
+    if (await group.count()) throw new Error(`${verb} found the project already in the sidebar: ${name}`);
+    await this.press(verb, NEW_PROJECT, this.sidebar().getByRole('button', { name: NEW_PROJECT, exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: NEW_PROJECT_DIALOG });
+    const folders = dialog.getByRole('button', { name: ADD_FOLDERS, exact: true });
+    const create = dialog.getByRole('button', { name: 'Create', exact: true });
+    await this.press(verb, ADD_FOLDERS, folders);
+    await answer();
+    if (action === 'cancel') {
+      await this.wait('the empty folder chooser button to become available again', async () =>
+        await folders.isVisible() && await folders.isEnabled() && await create.isDisabled() ? true : undefined);
+      if (await this.page.getByRole('dialog', { name: ADD_PROJECT_DIALOG }).isVisible()) throw new Error('Cancel opened the web folder picker.');
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
+      await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+      if (await group.count()) throw new Error('Cancel added a project.');
+      return;
+    }
+    await this.wait(`the native selection to populate the project with ${name}`, async () =>
+      await dialog.getByText(name, { exact: true }).isVisible() && await create.isEnabled() ? true : undefined);
+    await this.press(verb, 'Create', create);
+    await this.wait(`the selected project ${name} to appear in the sidebar`, async () =>
+      (await group.count()) === 1 && !(await dialog.isVisible()) ? true : undefined);
+  }
+
   async addWorkspace(): Promise<void> {
     const name = this.workspaceName();
     if ((await this.projectGroup(name).count()) > 0) throw new Error(`addWorkspace() found the project ${JSON.stringify(name)} already in the sidebar; remove it first.\n${await this.describe()}`);

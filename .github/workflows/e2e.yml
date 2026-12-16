@@ -446,7 +446,7 @@ jobs:
       - name: Install a virtual display and the libraries Electron needs
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+          sudo apt-get install -y --no-upgrade xvfb xdotool libgtk-3-0 libgbm1 libasound2t64
       - name: Download the Electron binary before parallel cases start it
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Install the ffmpeg build Playwright records the Desktop videos with
@@ -1084,7 +1084,7 @@ jobs:
         if: ${{ matrix.name == 'desktop' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+          sudo apt-get install -y --no-upgrade xvfb xdotool libgtk-3-0 libgbm1 libasound2t64
       - name: Download the Electron binary before parallel cases start it
         if: ${{ matrix.name == 'desktop' }}
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"

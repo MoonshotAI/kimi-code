@@ -126,7 +126,7 @@ const ONLY_THE_APP_SHOWS_SUBAGENTS = {
   acp: 'ACP has no request that lists the background agents or opens the conversation of one.',
 };
 const ONLY_THE_APP_DRAWS_THE_SWARM_CARD = {
-  tui: 'The driver does not drive Swarm in the terminal UI yet: /swarm asks its own start question, and the members show in an animated progress grid rather than as rows with a status.',
+  tui: 'The terminal UI shows a numbered progress grid during a swarm.',
   acp: 'ACP has no request that turns Swarm mode on, and an editor sees AgentSwarm as one tool call without a row per member.',
 };
 const ONLY_THE_APP_KEEPS_A_TASK_OPEN = {
@@ -207,7 +207,8 @@ export const VERBS = {
   openTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: false },
   expectTaskPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: true },
   expectSubagents: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
-  setSwarmMode: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: false },
+  setSwarmMode: { on: ['tui', 'desktop', 'web'], absentBecause: { acp: ONLY_THE_APP_DRAWS_THE_SWARM_CARD.acp }, checksInterface: false },
+  expectSwarmProgress: { on: ['tui'], absentBecause: { desktop: 'Desktop shows a Swarm card.', web: 'Web shows a Swarm card.', acp: ONLY_THE_APP_DRAWS_THE_SWARM_CARD.acp }, checksInterface: true },
   expectSwarm: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: true },
   expectSubagentConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
@@ -266,6 +267,12 @@ export const VERBS = {
   expectSessionTarget: { on: ['desktop', 'web'], absentBecause: 'The window exposes the current session and identifies the rendered reply the user selected.', checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
   removeWorkspace: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: false },
+  pickProjectFolder: {
+    on: ['desktop'],
+    absentBecause: 'Only Desktop opens the system folder chooser when adding a project.',
+    unavailableOn: { darwin: 'The native chooser driver uses Linux X11.', win32: 'The native chooser driver uses Linux X11.' },
+    checksInterface: true,
+  },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
@@ -633,6 +640,7 @@ interface VerbSignatures {
   expectTaskPanel(expectation: TaskPanelExpectation): Promise<void>;
   expectSubagents(agents: readonly SubagentExpectation[]): Promise<void>;
   setSwarmMode(state: SwarmModeState): Promise<void>;
+  expectSwarmProgress(description: string, cells: readonly string[]): Promise<void>;
   expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void>;
   expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void>;
   expectComposerLayout(): Promise<void>;
@@ -683,6 +691,7 @@ interface VerbSignatures {
   expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
   removeWorkspace(): Promise<void>;
+  pickProjectFolder(name: string, action: 'cancel' | 'select'): Promise<void>;
   addWorkspace(): Promise<void>;
   compact(): Promise<void>;
   resize(size: WindowSize): Promise<void>;

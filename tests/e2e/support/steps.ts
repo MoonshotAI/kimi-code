@@ -81,7 +81,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     agents.length === 0
       ? '检查输入框上方没有后台子 agent 的按钮'
       : `打开后台子 agent 列表，检查只有${agents.map(({ description, status }) => `${quote(description)}${TASK_STATUS_WORDS[status]}`).join('、')}`,
-  setSwarmMode: (state) => (state === 'on' ? '用户在输入框的 Add 菜单里打开 Swarm 模式' : '用户关掉输入框上的 Swarm 模式'),
+  setSwarmMode: (state) => (state === 'on' ? '用户打开 Swarm 模式' : '用户关掉 Swarm 模式'),
+  expectSwarmProgress: (description, cells) => `检查终端 Swarm 进度表${quote(description)}，各成员依次显示${cells.map(quote).join('、')}`,
   expectSwarm: (description, members) =>
     `检查 Swarm 卡片${quote(description)}：成员依次${members.map((status) => SWARM_MEMBER_WORDS[status]).join('、')}，完成计数 ${members.filter((status) => status === 'finished').length} / ${members.length}`,
   expectSubagentConversation: (description, { from, replies }) =>
@@ -141,6 +142,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectSessionTarget: (reply, sessionId, replyId) => `核对回答${quote(reply)}所属会话 ${sessionId}${replyId === undefined ? '' : ` 和回复标识 ${replyId}`}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,
   removeWorkspace: () => '用户把工作区从侧栏的项目里移除',
+  pickProjectFolder: (name, action) => action === 'cancel' ? '用户取消系统目录选择，检查新项目仍为空' : `用户在系统目录选择器中选中${quote(name)}并创建项目`,
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,
   compact: () => '用户手动压缩上下文（/compact）',

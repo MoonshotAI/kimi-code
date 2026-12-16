@@ -136,6 +136,7 @@ export {
   type NewerReleaseSession,
   type ReleasedCorpus,
 } from '#/fixtures/released-corpus';
+export { answerLinuxFolderDialog } from '#/fixtures/linux-folder-dialog';
 export { repoPath } from '#/fixtures/repo';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';

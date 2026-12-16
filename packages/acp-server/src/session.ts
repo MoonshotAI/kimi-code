@@ -257,6 +257,9 @@ export class AcpSession {
       throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
     }
     this.subscriptions.push(
+      onCoreLoopEvent(bus, 'turn.started', (event) => {
+        if (event.trigger === 'notify') this.agentStartedTurnId = event.turnId;
+      }),
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onStreamPart(event);

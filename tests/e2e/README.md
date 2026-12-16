@@ -76,6 +76,8 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 
 ## 维护
 
+Linux Desktop 的原生目录场景需要 X11 和 `xdotool`。在独立显示器下执行，例如 `xvfb-run -a pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop native-folder-picker pick-project-folder`。测试只向该次 Electron 进程的 Add 窗口发送按键。
+
 - 新增、删除场景，或者改了它的断言、来源、排除的面，在同一个改动里更新所在目录的 README：用例表的第一列是去掉 `.spec.ts` 的文件名。
 - 新开业务目录时建一份 README，并在上面的目录表里加一行。
 - 「来源」只写 GitHub 上的 PR 或 issue 编号。

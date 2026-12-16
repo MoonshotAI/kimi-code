@@ -3,7 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { answerLinuxFolderDialog, ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { _electron, errors, type ElectronApplication, type Frame, type Page } from '@playwright/test';
 
 import { recordMode } from '../support/replay';
@@ -68,6 +68,13 @@ class DesktopDriver extends PageDriver {
     this.child.once('exit', (code, signal) => {
       this.exit = { code, signal };
     });
+  }
+
+  async pickProjectFolder(name: string, action: 'cancel' | 'select'): Promise<void> {
+    const pid = this.child.pid;
+    if (!pid || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]*$/.test(name)) throw new Error('pickProjectFolder() needs one local folder name.');
+    const folder = action === 'select' ? join(this.workspace, name) : undefined;
+    await this.window().pickProjectFolder(name, action, () => answerLinuxFolderDialog(pid, folder));
   }
 
   async ready(): Promise<void> {

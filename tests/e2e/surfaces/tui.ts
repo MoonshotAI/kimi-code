@@ -50,6 +50,7 @@ import {
   type KimiAccount,
   type SignInEnding,
   type PlanModeState,
+  type SwarmModeState,
   type Reopen,
   type ReopenState,
   type SurfaceDriver,
@@ -376,8 +377,8 @@ const ALREADY_LOGGED_IN = 'Already logged in.';
 const PLAN_SET: Readonly<Record<PlanModeState, string>> = { on: 'Plan mode: ON', off: 'Plan mode: OFF' };
 const GOAL_COMMAND = '/goal';
 const GOAL_START_TITLES = ['Start a goal with approvals on?', 'Start a goal in Ask When Needed mode?'];
-const GOAL_START_CHOICES = ['Switch to Never Ask and start', 'Switch to Ask When Needed and start', 'Keep Ask When Needed and start', 'Start in Always Ask', 'Do not start'];
-const GOAL_KEEP_MODE = ['Start in Always Ask', 'Keep Ask When Needed and start'];
+const START_PERMISSION_CHOICES = ['Switch to Never Ask and start', 'Switch to Ask When Needed and start', 'Keep Ask When Needed and start', 'Start in Always Ask', 'Do not start'];
+const KEEP_PERMISSION_MODE = ['Start in Always Ask', 'Keep Ask When Needed and start'];
 const GOAL_PAUSED = 'Goal paused. Use `/goal resume` to continue.';
 const GOAL_CANCELLED = 'Goal cancelled.';
 const GOAL_TURN_CANCELLED = ['Error: Goal cancelled', 'Error: Goal continuation cancelled'];
@@ -751,14 +752,14 @@ function goalCommandFailures(screen: Screen): number {
   return commandFailures(screen) - GOAL_TURN_CANCELLED.reduce((count, line) => count + rowsShowing(screen, line, true), 0);
 }
 
-function goalStartChoices(screen: Screen): { readonly labels: readonly string[]; readonly cursor: string | undefined } | undefined {
+function startPermissionChoices(screen: Screen, titles: readonly string[]): { readonly labels: readonly string[]; readonly cursor: string | undefined } | undefined {
   const lines = screen.viewport.map((row) => row.replace(/^\s*│/, '').replace(/│\s*$/, '').trim());
-  const title = lines.findLastIndex((line) => GOAL_START_TITLES.includes(line));
+  const title = lines.findLastIndex((line) => titles.includes(line));
   if (title < 0) return undefined;
   const items = lines.slice(title + 1).flatMap((line) => {
     const cursor = line.startsWith(`${USER_MARK} `);
     const label = cursor ? line.slice(USER_MARK.length + 1).trim() : line;
-    return GOAL_START_CHOICES.includes(label) ? [{ label, cursor }] : [];
+    return START_PERMISSION_CHOICES.includes(label) ? [{ label, cursor }] : [];
   });
   if (items.length === 0) return undefined;
   return { labels: items.map((item) => item.label), cursor: items.find((item) => item.cursor)?.label };
@@ -3113,6 +3114,64 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
+  async expectSwarmProgress(description: string, cells: readonly string[]): Promise<void> {
+    const label = `the active Agent Swarm grid for ${JSON.stringify(description)} to show ${JSON.stringify(cells)}`;
+    const result = await this.wait(label, screen => {
+      if (this.turnOver(screen)) return 'idle' as const;
+      const title = screen.viewport.findLastIndex(row => row.trimStart().startsWith('\u2500 Agent Swarm \u2500 '));
+      if (title < 0) return undefined;
+      if (!screen.viewport[title]?.trimStart().startsWith(`\u2500 Agent Swarm \u2500 ${description} \u2500 `)) return 'other' as const;
+      const members = screen.viewport.slice(title + 1).flatMap(row =>
+        [...row.matchAll(/(?:^|\s)(\d{3}) \[[^\]]+\]\s*(.*?)(?=\s+\d{3} \[|$)/gu)]);
+      return members.length === cells.length && cells.length > 0 && members.every((match, i) =>
+        Number(match[1]) === i + 1 && match[2]?.trim() === cells[i]) ? 'matched' as const : undefined;
+    });
+    if (result === 'idle') throw this.failure('expectSwarmProgress() needs a running swarm.', await this.read());
+    if (result === 'other') throw this.failure(`expectSwarmProgress() found another swarm while waiting for ${label}.`, await this.read());
+  }
+
+  async setSwarmMode(state: SwarmModeState): Promise<void> {
+    const before = await this.readPainted();
+    if (!this.turnOver(before)) throw this.failure('setSwarmMode() needs an idle terminal.', before);
+    this.assertEmptyInput('setSwarmMode()', before);
+    const titles = ['Start a swarm task with approvals on?'];
+    const marker = state === 'on' ? 'Swarm activated' : 'Swarm deactivated';
+    const already = `Swarm mode is already ${state}.`;
+    const marked = (screen: Screen) => this.appeared(before, screen, shown =>
+      shown.transcript.filter(line => line.trim() === `● ${marker}`).length);
+    this.write(paste(`/swarm ${state}`));
+    this.write(KEYS.enter);
+    const choices = await this.wait(`the terminal to switch Swarm mode ${state}`, screen => {
+      if (this.appeared(before, screen, shown => rowsReading(shown, already))) return 'already' as const;
+      if (marked(screen)) return false;
+      return startPermissionChoices(screen, titles);
+    });
+    if (choices === 'already') throw this.failure(already, await this.read());
+    if (choices) {
+      await this.keepPermissionMode(choices, titles, 'setSwarmMode()');
+      await this.wait(marker, screen => marked(screen) ? true : undefined);
+    }
+  }
+
+  private async keepPermissionMode(
+    initial: NonNullable<ReturnType<typeof startPermissionChoices>>,
+    titles: readonly string[],
+    verb: string,
+  ): Promise<void> {
+    let choices = initial;
+    const keep = choices.labels.find((label) => KEEP_PERMISSION_MODE.includes(label));
+    if (keep === undefined) throw this.failure(`${verb} found no choice to start in the current permission mode; the CLI offers ${choices.labels.map((label) => JSON.stringify(label)).join(', ')}.`, await this.read());
+    while (choices.cursor !== keep) {
+      const from = choices.cursor;
+      this.write(choices.labels.indexOf(keep) > choices.labels.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      choices = await this.wait('the start prompt to move its cursor', (screen) => {
+        const moved = startPermissionChoices(screen, titles);
+        return moved !== undefined && moved.cursor !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+  }
+
   async startGoal(objective: string): Promise<void> {
     const before = await this.read();
     if (!this.turnOver(before)) throw this.failure('startGoal() needs an idle product: the CLI starts a goal only when no turn runs, no message is queued and no approval is pending.', before);
@@ -3128,24 +3187,13 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(KEYS.enter);
     const outcome = await this.wait(`the goal ${JSON.stringify(objective)} to start, or the CLI to ask before starting it`, (screen) => {
       if (commandFailures(screen) > failures) return { kind: 'failed' as const, screen };
-      const choices = goalStartChoices(screen);
+      const choices = startPermissionChoices(screen, GOAL_START_TITLES);
       if (choices !== undefined) return { kind: 'asked' as const, choices };
       return this.sentMessage(before, screen, objective) ? { kind: 'started' as const } : undefined;
     });
     if (outcome.kind === 'failed') throw this.failure(`startGoal() saw the CLI refuse to start the goal ${JSON.stringify(objective)}.`, outcome.screen);
     if (outcome.kind === 'started') return;
-    let choices = outcome.choices;
-    const keep = choices.labels.find((label) => GOAL_KEEP_MODE.includes(label));
-    if (keep === undefined) throw this.failure(`startGoal() found no choice that starts the goal in the current permission mode; the CLI offers ${choices.labels.map((label) => JSON.stringify(label)).join(', ')}.`, await this.read());
-    while (choices.cursor !== keep) {
-      const from = choices.cursor;
-      this.write(choices.labels.indexOf(keep) > choices.labels.indexOf(from ?? '') ? KEYS.down : KEYS.up);
-      choices = await this.wait('the goal start prompt to move its cursor', (screen) => {
-        const moved = goalStartChoices(screen);
-        return moved !== undefined && moved.cursor !== from ? moved : undefined;
-      });
-    }
-    this.write(KEYS.enter);
+    await this.keepPermissionMode(outcome.choices, GOAL_START_TITLES, 'startGoal()');
     await this.wait(`the user message ${JSON.stringify(objective)} to appear in the transcript`, (screen) => (this.sentMessage(before, screen, objective) ? true : undefined));
   }
 
