@@ -3,6 +3,19 @@ import { createRequire } from 'node:module';
 
 const workflow = new URL('../../.github/workflows/e2e.yml', import.meta.url);
 
+function projectsOf(args) {
+  return [...args.matchAll(/--project=([\w-]+)/g)].map(match => match[1]);
+}
+
+export function repeatPlan(day) {
+  const { parse } = createRequire(import.meta.url)('yaml');
+  const { repeat } = parse(readFileSync(workflow, 'utf8')).jobs;
+  return {
+    day,
+    reports: repeat.strategy.matrix.include.map(row => ({ source: `e2e-results-${row.artifact}`, projects: projectsOf(row.projects) })),
+  };
+}
+
 export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
   const { parse } = createRequire(import.meta.url)('yaml');
   const { jobs } = parse(yaml);
@@ -12,7 +25,6 @@ export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8')
     if (!projects.length || plan.some(report => report.source === source)) throw new Error(`Invalid E2E plan for ${source}`);
     plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null });
   }
-  const projectsOf = args => [...args.matchAll(/--project=([\w-]+)/g)].map(match => match[1]);
   for (const { artifact, projects } of jobs.tui.strategy.matrix.include) add('linux', artifact, projectsOf(projects));
   for (const job of ['acp', 'desktop', 'web']) {
     const suite = jobs[job].steps.find(step => step.id === 'suite');
@@ -27,6 +39,15 @@ export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8')
     }
   }
   return plan;
+}
+
+export function scenarioInventoryProblems(cases, scenarios) {
+  const listed = new Set(scenarios.map(item => `scenarios/${item.file}`));
+  const discovered = new Set(cases.filter(item => item.kind === 'scenario').map(item => item.file));
+  return [
+    ...[...listed].filter(file => !discovered.has(file)).map(file => `功能地图已登记但目录未发现 ${file}`),
+    ...[...discovered].filter(file => !listed.has(file)).map(file => `目录已发现但功能地图未登记 ${file}`),
+  ];
 }
 
 export function expectedCases(catalog) {

@@ -11,23 +11,25 @@ import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageSe
 import type { WireRecord } from '#/wire/record';
 import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { TestAgentContext } from '../../harness';
-import { IAgentToolExecutorService, type AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentToolContext, type AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { BashInput } from '#/agent/tools/os/bash/bash';
 import type { SubagentToolInput } from '#/agent/tools/agent/agent';
 import { toolExecutorHook } from '../../harness/toolHooks';
-import {
-  memoryOutputStore,
-  ToolExecutor as HandlerToolExecutor,
-  type LegacyToolAgentContext,
-  type ToolExecutionHandler,
-  type ToolOutputStore,
-} from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
+import { ToolExecutor as HandlerToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionHandler, ToolOutputStore, ToolPreparation } from '@moonshot-ai/core/tool/types';
 import { AgentTaskRequestService, AgentTaskService } from '#/agent/task/taskService';
 import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { LegacyExecutableToolAdapter } from '#/tool/executor/legacy-adapter';
-import type { ExecutableToolContext, ExecutableToolResult, RunnableToolExecution } from '#/tool/toolContract';
+import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import {
+  stubNativeTool,
+  type StubNativeToolDefinition,
+  type StubNativeToolPrepared,
+} from '../../tools/fixtures/execute-tool';
 
 let bashTaskSequence = 0;
 let agentTaskSequence = 0;
@@ -75,8 +77,10 @@ function fixtureCalls(ctx: TestAgentContext): FixtureCalls {
   if (existing !== undefined) return existing;
   const calls: FixtureCalls = { permitted: new Set(), created: new Map() };
   fixtureCallsByContext.set(ctx, calls);
+  ctx.get(IAgentPermissionGate).registerAuthorization((context) =>
+    calls.permitted.has(context.call.id) ? { kind: 'approve', final: true } : undefined,
+  );
   ctx.get(IAgentToolExecutorService).registerHook({
-    starting: (context) => calls.permitted.has(context.call.id) ? { skipPermitting: true } : undefined,
     observe: (event) => {
       if (event.type === 'created') calls.created.get(event.call.id)?.(event.handler);
     },
@@ -182,7 +186,7 @@ export interface TaskChannel {
   readonly service: IAgentTaskService;
   readonly toolExecutor: IAgentToolExecutorService;
   readonly history: ConstructorParameters<typeof AgentTaskRequestService>[1];
-  readonly raw: HandlerToolExecutor<LegacyToolAgentContext>;
+  readonly raw: HandlerToolExecutor<AgentToolContext>;
   readonly outputs: IAgentTaskOutputService;
   readonly handlers: Map<string, ToolExecutionHandler>;
   readonly tasks: Map<string, ToolExecutionHandler>;
@@ -204,7 +208,7 @@ export function createTaskChannel(
   const store: ToolOutputStore = persistence ?? memoryOutputStore();
   const handlers = new Map<string, ToolExecutionHandler>();
   const hooks: AgentToolHook[] = [];
-  const raw = new HandlerToolExecutor<LegacyToolAgentContext>([], {
+  const raw = new HandlerToolExecutor<AgentToolContext>([], {
     outputStore: store,
     get hook() {
       return toolExecutorHook(hooks);
@@ -235,7 +239,6 @@ export function createTaskChannel(
         },
       };
     },
-    registerLegacyStarting: () => ({ dispose: () => {} }),
     recordDupType: () => {},
   } as unknown as IAgentToolExecutorService;
   const outputs: IAgentTaskOutputService = {
@@ -323,7 +326,7 @@ export function createTaskChannel(
 export interface ControlledTaskOptions {
   readonly description?: string;
   readonly output?: string | readonly string[];
-  readonly completion?: Promise<string | ExecutableToolResult>;
+  readonly completion?: Promise<string | AgentToolResultData>;
   readonly detached?: boolean;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
@@ -333,7 +336,7 @@ let controlledTaskSequence = 0;
 
 export interface ControlledTask {
   readonly handler: ToolExecutionHandler;
-  readonly resolve: (value: string | ExecutableToolResult) => void;
+  readonly resolve: (value: string | AgentToolResultData) => void;
   readonly reject: (error: unknown) => void;
   readonly write: (chunk: string) => void;
 }
@@ -348,117 +351,103 @@ function controlledTaskDefinition(
   options: ControlledTaskOptions,
   toolCallId: string,
   controller: AbortController,
-  completion: Promise<string | ExecutableToolResult>,
-  output: ControlledOutput,
-) {
-  return {
-    name: CONTROLLED_TASK_TOOL,
-    description: 'Controlled task',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
-    resolveExecution: () => controlledTaskExecution(options, toolCallId, controller, completion, output),
-  };
-}
-
-function controlledTaskExecution(
-  options: ControlledTaskOptions,
-  toolCallId: string,
-  controller: AbortController,
-  completion: Promise<string | ExecutableToolResult>,
+  completion: Promise<string | AgentToolResultData>,
   output: ControlledOutput,
   onStarted?: (taskId: string) => void,
-): RunnableToolExecution {
+): ControlledCall {
   const description = options.description ?? 'controlled task';
-  return {
+  const prepared: StubNativeToolPrepared = {
     approvalRule: CONTROLLED_TASK_TOOL,
-    stopping: ({ reason }: { readonly reason: unknown }) => {
+    stop: ({ reason }) => {
       controller.abort(reason);
     },
-    execute: async (ctx: ExecutableToolContext) => {
-      output.write = (chunk) => ctx.write?.(chunk);
-      ctx.set?.({
+  };
+  const run: StubNativeToolDefinition<unknown>['execute'] = async (ctx) => {
+    output.write = (chunk) => ctx.write(chunk);
+    ctx.set({
+      task: {
+        kind: 'question',
+        description,
+        questionCount: 1,
+        toolCallId,
+        timeoutMs: options.timeoutMs,
+      },
+    });
+    onStarted?.(ctx.taskId);
+    if (options.detached !== false) {
+      const text = `task_id: ${ctx.taskId}`;
+      ctx.onDetach(() => ({ content: [{ type: 'text', text }] }));
+      ctx.detach(text);
+    }
+    for (const chunk of options.output === undefined
+      ? []
+      : typeof options.output === 'string'
+        ? [options.output]
+        : options.output) {
+      ctx.write(chunk);
+    }
+    let timedOut = false;
+    const timeout = options.timeoutMs === undefined ? undefined : setTimeout(() => {
+      timedOut = true;
+      controller.abort('Timed out');
+    }, options.timeoutMs);
+    timeout?.unref?.();
+    const onAbort = (): void => controller.abort(ctx.signal.reason);
+    if (ctx.signal.aborted) onAbort();
+    else ctx.signal.addEventListener('abort', onAbort, { once: true });
+    const onExternalAbort = (): void => controller.abort(options.signal?.reason);
+    if (options.signal?.aborted === true) onExternalAbort();
+    else options.signal?.addEventListener('abort', onExternalAbort, { once: true });
+    try {
+      const result = await raceWithAbort(completion, controller.signal);
+      const normalized = typeof result === 'string' ? { output: result } : result;
+      const text = typeof normalized.output === 'string'
+        ? normalized.output
+        : JSON.stringify(normalized.output);
+      if (text.length > 0) ctx.write(text);
+      ctx.set({
         task: {
           kind: 'question',
           description,
           questionCount: 1,
           toolCallId,
           timeoutMs: options.timeoutMs,
+          timedOut: timedOut || undefined,
+          stopReason: normalized.isError === true ? text : undefined,
         },
       });
-      onStarted?.(ctx.taskId ?? ctx.toolCallId);
-      if (options.detached !== false) {
-        const text = `task_id: ${ctx.taskId ?? ctx.toolCallId}`;
-        ctx.onDetach?.(() => ({ content: [{ type: 'text', text }] }));
-        ctx.detach?.(text);
-      }
-      for (const chunk of options.output === undefined
-        ? []
-        : typeof options.output === 'string'
-          ? [options.output]
-          : options.output) {
-        ctx.write?.(chunk);
-      }
-      let timedOut = false;
-      const timeout = options.timeoutMs === undefined ? undefined : setTimeout(() => {
-        timedOut = true;
-        controller.abort('Timed out');
-      }, options.timeoutMs);
-      timeout?.unref?.();
-      const onAbort = (): void => controller.abort(ctx.signal.reason);
-      if (ctx.signal.aborted) onAbort();
-      else ctx.signal.addEventListener('abort', onAbort, { once: true });
-      const onExternalAbort = (): void => controller.abort(options.signal?.reason);
-      if (options.signal?.aborted === true) onExternalAbort();
-      else options.signal?.addEventListener('abort', onExternalAbort, { once: true });
-      try {
-        const result = await raceWithAbort(completion, controller.signal);
-        const normalized = typeof result === 'string' ? { output: result } : result;
-        const text = typeof normalized.output === 'string'
-          ? normalized.output
-          : JSON.stringify(normalized.output);
-        if (text.length > 0) ctx.write?.(text);
-        ctx.set?.({
-          task: {
-            kind: 'question',
-            description,
-            questionCount: 1,
-            toolCallId,
-            timeoutMs: options.timeoutMs,
-            timedOut: timedOut || undefined,
-            stopReason: normalized.isError === true ? text : undefined,
-          },
-        });
-        return normalized;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        ctx.set?.({
-          task: {
-            kind: 'question',
-            description,
-            questionCount: 1,
-            toolCallId,
-            timeoutMs: options.timeoutMs,
-            timedOut: timedOut || undefined,
-            stopReason: message,
-          },
-        });
-        return { output: message, isError: true };
-      } finally {
-        if (timeout !== undefined) clearTimeout(timeout);
-        ctx.signal.removeEventListener('abort', onAbort);
-        options.signal?.removeEventListener('abort', onExternalAbort);
-      }
-    },
+      return normalized;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ctx.set({
+        task: {
+          kind: 'question',
+          description,
+          questionCount: 1,
+          toolCallId,
+          timeoutMs: options.timeoutMs,
+          timedOut: timedOut || undefined,
+          stopReason: message,
+        },
+      });
+      return { output: message, isError: true };
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      ctx.signal.removeEventListener('abort', onAbort);
+      options.signal?.removeEventListener('abort', onExternalAbort);
+    }
   };
+  return { prepared, run };
 }
 
 function controlledCompletion(options: ControlledTaskOptions): {
-  readonly promise: Promise<string | ExecutableToolResult>;
-  readonly resolve: (value: string | ExecutableToolResult) => void;
+  readonly promise: Promise<string | AgentToolResultData>;
+  readonly resolve: (value: string | AgentToolResultData) => void;
   readonly reject: (error: unknown) => void;
 } {
-  let resolve: (value: string | ExecutableToolResult) => void = () => {};
+  let resolve: (value: string | AgentToolResultData) => void = () => {};
   let reject: (error: unknown) => void = () => {};
-  const promise = options.completion ?? new Promise<string | ExecutableToolResult>((res, rej) => {
+  const promise = options.completion ?? new Promise<string | AgentToolResultData>((res, rej) => {
     resolve = res;
     reject = rej;
   });
@@ -477,8 +466,14 @@ export async function startControlledTask(
       throw new Error('controlled task output is not initialized');
     },
   };
-  const tool = new LegacyExecutableToolAdapter(controlledTaskDefinition(options, toolCallId, controller, completion.promise, output));
-  channel.raw.addExecute(tool);
+  const call = controlledTaskDefinition(options, toolCallId, controller, completion.promise, output);
+  channel.raw.addExecute(stubNativeTool({
+    name: CONTROLLED_TASK_TOOL,
+    description: 'Controlled task',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    prepared: call.prepared,
+    execute: call.run,
+  }));
   const handler = channel.raw.execute({
     type: 'function',
     id: toolCallId,
@@ -499,7 +494,8 @@ export async function startControlledTask(
 }
 
 interface ControlledCall {
-  readonly execution: RunnableToolExecution;
+  readonly prepared: StubNativeToolPrepared;
+  readonly run: StubNativeToolDefinition<unknown>['execute'];
 }
 
 const controlledCalls = new WeakMap<TestAgentContext, Map<string, ControlledCall>>();
@@ -510,7 +506,7 @@ export function installControlledTask(ctx: TestAgentContext): void {
   const calls = new Map<string, ControlledCall>();
   controlledCalls.set(ctx, calls);
   fixtureCalls(ctx);
-  ctx.get(IAgentToolRegistryService).register({
+  ctx.get(IAgentToolRegistryService).register(stubNativeTool<{ key: string }>({
     name: CONTROLLED_TASK_TOOL,
     description: 'Controlled task',
     parameters: {
@@ -519,9 +515,21 @@ export function installControlledTask(ctx: TestAgentContext): void {
       required: ['key'],
       additionalProperties: false,
     },
-    resolveExecution: ({ key }: { readonly key: string }) =>
-      calls.get(key)?.execution ?? { output: `unknown controlled task ${key}`, isError: true },
-  });
+    prepare: ({ args }): ToolPreparation<StubNativeToolPrepared> => {
+      const call = calls.get(args.key);
+      if (call !== undefined) return { type: 'execute', prepared: call.prepared };
+      return {
+        type: 'synthetic',
+        prepared: { approvalRule: CONTROLLED_TASK_TOOL },
+        result: failedToolReturn(`unknown controlled task ${args.key}`),
+      };
+    },
+    execute: (ctx) => {
+      const call = calls.get(ctx.args.key);
+      if (call === undefined) return { output: `unknown controlled task ${ctx.args.key}`, isError: true };
+      return call.run(ctx as unknown as Parameters<StubNativeToolDefinition<unknown>['execute']>[0]);
+    },
+  }));
   ensureActiveTools(ctx, [CONTROLLED_TASK_TOOL, ...TASK_TOOLS]);
 }
 
@@ -544,11 +552,11 @@ export async function startControlledTaskInLoop(
   const handlerStarted = new Promise<{ readonly handler: ToolExecutionHandler }>((resolve) => {
     started = resolve;
   });
-  const execution = controlledTaskExecution(options, toolCallId, controller, completion.promise, output, (taskId) => {
+  const controlled = controlledTaskDefinition(options, toolCallId, controller, completion.promise, output, (taskId) => {
     const handler = ctx.get(IAgentToolExecutorService).handler(taskId);
     if (handler !== undefined) started({ handler });
   });
-  controlledCalls.get(ctx)!.set(toolCallId, { execution });
+  controlledCalls.get(ctx)!.set(toolCallId, controlled);
   fixtureCalls(ctx).permitted.add(toolCallId);
   model.script(call(CONTROLLED_TASK_TOOL, { key: toolCallId }, { id: toolCallId }), say('controlled task started'));
   await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start controlled task' }] });

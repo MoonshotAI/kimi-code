@@ -1,3 +1,7 @@
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { AgentToolPolicyService } from '#/agent/toolPolicy/toolPolicyService';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
+import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
 import { ScopeActivation, type IAgentScopeHandle, type ScopedServiceAdder } from '#/_base/di/scope';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentMcpService } from '#/agent/mcp/mcp';
@@ -107,10 +111,11 @@ import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
+import { stubToolExecutorEvents } from '../../agent/toolExecutor/stubs';
 import { ScopedAppendLogStore } from '../scopedAppendLogStore';
 import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
 
-import { AgentEnvironmentService, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { AgentEnvironmentService, IAgentEnvironmentService, IAgentEnvironmentOverlay } from '#/agent/environmentBinding/agentEnvironment';
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
@@ -189,6 +194,7 @@ function scopeCacheTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentPermissionModeService, AgentPermissionModeService, ScopeActivation.OnScopeCreated, 'permissionMode');
   add(IAgentProfileService, AgentProfileService, ScopeActivation.OnScopeCreated, 'profile');
   add(IAgentStateService, AgentStateService, ScopeActivation.OnScopeCreated, 'state');
+  add(IAgentToolPolicyService, AgentToolPolicyService, ScopeActivation.OnDemand, 'toolPolicy');
   add(IAgentToolActivationService, AgentToolActivationService, ScopeActivation.OnScopeCreated, 'toolActivation');
   add(IEventBus, AgentEventBusView, ScopeActivation.OnScopeCreated, 'eventView');
   add(IEventDispatcher, EventDispatcherService, ScopeActivation.OnScopeCreated, 'state');
@@ -263,6 +269,8 @@ describe('SessionSubagentScopeCacheService', () => {
     ix = disposables.add(new TestInstantiationService());
     ix.setScopedServices({ [LifecycleScope.Agent]: scopeCacheTestAgentServices });
     ix.set(ISessionStateService, new SessionStateService());
+    ix.stub(IAgentEnvironmentOverlay, { decorate: lease => lease });
+    ix.set(ISessionSnapshotService, new SyncDescriptor(SessionSnapshotService));
     ix.set(ISessionPermissionModeCoordinator, disposables.add(new SessionPermissionModeCoordinator()));
     ix.set(IAgentStateService, new AgentStateService());
     ix.set(ISessionEventBus, new SyncDescriptor(EventBusService));
@@ -383,24 +391,15 @@ describe('SessionSubagentScopeCacheService', () => {
     ix.stub(IAgentMediaToolsRegistrar, {
       _serviceBrand: undefined,
     } as IAgentMediaToolsRegistrar);
-    ix.stub(IAgentToolExecutorService, {
-      _serviceBrand: undefined,
-      handlers: () => [],
-      onBeforeExecuteTool: () => ({ dispose: () => {} }),
-      onWillExecuteTool: () => ({ dispose: () => {} }),
-      hooks: {
-        onDidExecuteTool: {
-          register: () => ({ dispose: () => {} }),
-        },
-      },
-    } as unknown as IAgentToolExecutorService);
+    ix.set(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix.stub(IAgentLoopService, {
       _serviceBrand: undefined,
+      addLoopHook: () => ({ dispose: () => {} }),
+      addLoopImplementer: () => ({ dispose: () => {} }),
+      stepTools: () => [],
       hooks: {
-        onWillBeginStep: { register: () => ({ dispose: () => {} }) },
-        onDidFinishStep: { register: () => ({ dispose: () => {} }) },
+        onBeforeSubmitPrompt: { register: () => ({ dispose: () => {} }) },
       },
-      registerLoopErrorHandler: () => ({ dispose: () => {} }),
       ready: async () => {},
       snapshot: () => ({
         state: 'idle',
@@ -517,6 +516,7 @@ describe('SessionSubagentScopeCacheService', () => {
     ix.stub(IAgentFullCompactionService, {
       _serviceBrand: undefined,
       compacting: null,
+      cancel: () => false,
     } as unknown as IAgentFullCompactionService);
     ix.fiberHost.addCollectionRecord(
       ScopeUnits(LifecycleScope.Agent),
@@ -603,7 +603,7 @@ describe('SessionSubagentScopeCacheService', () => {
     cacheService('1');
     const svc = ix.get(IAgentLifecycleService);
     ix.stub(IAgentToolExecutorService, {
-      _serviceBrand: undefined,
+      ...stubToolExecutorEvents().executor,
       handlers: () => [{ snapshot: () => ({ status: 'running' }) }],
     } as unknown as IAgentToolExecutorService);
     await svc.create({ agentId: 'agent-1' });
@@ -714,7 +714,7 @@ describe('SessionSubagentScopeCacheService', () => {
     const stopAll = createControlledPromise<never[]>();
     let stopAllCalls = 0;
     ix.stub(IAgentToolExecutorService, {
-      _serviceBrand: undefined,
+      ...stubToolExecutorEvents().executor,
       handlers: () => [{
         snapshot: () => ({ status: 'success' }),
         stop: () => (stopAllCalls++ === 0 ? stopAll : Promise.resolve([])),
@@ -744,7 +744,7 @@ describe('SessionSubagentScopeCacheService', () => {
     const stopAll = createControlledPromise<never[]>();
     let stopAllCalls = 0;
     ix.stub(IAgentToolExecutorService, {
-      _serviceBrand: undefined,
+      ...stubToolExecutorEvents().executor,
       handlers: () => [{
         snapshot: () => ({ status: 'success' }),
         stop: () => (stopAllCalls++ === 0 ? stopAll : Promise.resolve([])),
@@ -773,7 +773,7 @@ describe('SessionSubagentScopeCacheService', () => {
     const stopAll = createControlledPromise<never[]>();
     let stopAllCalls = 0;
     ix.stub(IAgentToolExecutorService, {
-      _serviceBrand: undefined,
+      ...stubToolExecutorEvents().executor,
       handlers: () => [{
         snapshot: () => ({ status: 'success' }),
         stop: () => (stopAllCalls++ === 0 ? stopAll : Promise.resolve([])),

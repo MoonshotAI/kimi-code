@@ -5,7 +5,7 @@ name: Unit test coverage
 # 带 --project 过滤时又不补没被加载的文件，所以只能整套跑一次。
 # 覆盖率只看缺口和趋势，不设目标、不挡 PR；这里的测试结果也不算数（插桩让计时敏感的测试变慢，
 # 单测通不通过以 CI 为准），没通过的条数照样记进指标。没写出覆盖率摘要时作业才变红。
-# 上传两份：nightly-metrics-unit-coverage（指标，通知作业汇总进每晚记分卡）；
+# 首跑上传 nightly-metrics-unit-coverage（指标，通知作业汇总进每晚记分卡）和
 # unit-coverage-report（json-summary 报告和「一行都没执行过的文件」清单，保留 30 天）。
 on:
   workflow_call:
@@ -58,4 +58,13 @@ jobs:
         if: ${{ !cancelled() && steps.instrumented.outcome == 'failure' }}
         continue-on-error: true
         timeout-minutes: 6
+        env:
+          UNIT_COVERAGE_CONTROL_METRICS: ${{ runner.temp }}/control-metrics.json
         run: node scripts/unit-coverage-control.mjs
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.instrumented.outcome == 'failure' }}
+        with:
+          name: nightly-metrics-unit-coverage-control
+          path: ${{ runner.temp }}/control-metrics.json
+          if-no-files-found: warn
+          retention-days: 7

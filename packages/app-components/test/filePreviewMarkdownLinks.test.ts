@@ -12,7 +12,7 @@ vi.mock('@moonshot-ai/app-markdown', async () => {
   const { OpenMarkdownImageKey } = await import('@moonshot-ai/app-core/contracts');
   return {
     Markdown: {
-      props: ['openFile'],
+      props: ['text', 'resolveMentionPath', 'openFile'],
       setup: () => ({ openImage: inject(OpenMarkdownImageKey, undefined) }),
       template:
         '<button class="nested-link" @click="openFile({ path: \'~/rules.md\' })">rules</button>' +

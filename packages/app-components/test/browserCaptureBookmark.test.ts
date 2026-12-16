@@ -1,7 +1,7 @@
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
-import { removedBrowserCaptureBindings, restoreBrowserCaptureBookmark } from '../src/composer/browserReferences';
+import { browserMentionReference, removedBrowserCaptureBindings, restoreBrowserCaptureBookmark } from '../src/composer/browserReferences';
 
 function editor(restored: boolean, connected = true) {
   const methods = { dom: { isConnected: connected }, restoreSelectionBookmark: vi.fn(() => restored), getText: () => 'Existing text', setSelectionRange: vi.fn() };
@@ -31,6 +31,25 @@ describe('browser capture insertion bookmark', () => {
     const gone = editor(false, false);
     expect(restoreBrowserCaptureBookmark(gone.api, 'bookmark', new AbortController().signal)).toBe(false);
     expect(gone.methods.setSelectionRange).not.toHaveBeenCalled();
+  });
+});
+
+describe('browser mention re-insertion', () => {
+  it('carries the latest comment and screenshot preference for the same capture', () => {
+    const references = [
+      { id: 'ref-1', captureId: 'cap-1', comment: 'First note', includeScreenshot: true },
+      { id: 'ref-2', captureId: 'cap-2', comment: 'Other capture', includeScreenshot: true },
+      { id: 'ref-3', captureId: 'cap-1', comment: 'Latest note', includeScreenshot: false },
+    ];
+    expect(browserMentionReference('cap-1', references, 'ref-new')).toEqual({
+      id: 'ref-new', captureId: 'cap-1', comment: 'Latest note', includeScreenshot: false,
+    });
+  });
+
+  it('inserts a blank reference when the capture has no prior reference', () => {
+    expect(browserMentionReference('cap-new', [{ id: 'ref-1', captureId: 'cap-1', comment: 'Unrelated' }], 'ref-new')).toEqual({
+      id: 'ref-new', captureId: 'cap-new',
+    });
   });
 });
 

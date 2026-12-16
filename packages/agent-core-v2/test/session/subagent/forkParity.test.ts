@@ -1,4 +1,6 @@
 import { appendContext, compactContext } from '../../agent/contextMemory/stubs';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
 
 import { userCancellationReason } from '#/_base/utils/abort';
@@ -10,6 +12,7 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { AgentLoopService } from '#/agent/loop/loopService';
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentTaskService } from '#/agent/task/task';
@@ -271,30 +274,40 @@ describe('subagent task reminders and btw request parity', () => {
     're-injects after compaction, including inside the next step hook chain=%s',
     async (insideStep) => {
       await createSubagentTestCtx();
+      if (insideStep) {
+        const addLoopHook = AgentLoopService.prototype.addLoopHook;
+        const spy = vi.spyOn(AgentLoopService.prototype, 'addLoopHook').mockImplementation(function (this: AgentLoopService, registration) {
+          if (registration.point !== 'step.starting' || registration.id !== 'context-injector') {
+            return addLoopHook.call(this, registration);
+          }
+          spy.mockRestore();
+          const loop = this as unknown as IAgentLoopService;
+          addLoopHook.call(this, {
+            id: 'test-compaction',
+            point: 'step.starting',
+            hook: () => {
+              compactContext(loop, {
+                summary: 'The child still needs to finish the task.',
+                compactedCount: loop.history().length,
+                tokensBefore: 1000,
+              });
+            },
+          });
+          return addLoopHook.call(this, registration);
+        });
+      }
       const child = await createDirectChild();
       const context = child.accessor.get(IAgentLoopService);
       await runPrompt(child);
       expect(taskReminders(context.history())).toHaveLength(1);
-      const compact = (): void => {
+      if (!insideStep) {
         compactContext(context,{
           summary: 'The child still needs to finish the task.',
           compactedCount: context.history().length,
           tokensBefore: 1000,
         });
-        expect(taskReminders(context.history())).toHaveLength(0);
-      };
-      if (insideStep) {
-        child.accessor.get(IAgentLoopService).hooks.onWillBeginStep.register(
-          'test-compaction',
-          async (_step, next) => {
-            compact();
-            await next();
-          },
-          { after: 'context-injector' },
-        );
-      } else {
-        compact();
       }
+      expect(taskReminders(context.history())).toHaveLength(insideStep ? 1 : 0);
 
       await runPrompt(child, 'finish the task');
 
@@ -329,12 +342,14 @@ describe('subagent task reminders and btw request parity', () => {
     let waitForEnabled = false;
     await createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
     const child = await createDirectChild();
-    waitForEnabled = true;
-    expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeUndefined();
+    expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeDefined();
+    expect(child.accessor.get(IAgentToolPolicyService).isToolSupported('WaitFor')).toBe(false);
 
     await runPrompt(child);
 
     expect(taskReminders(model().request(0).view.messages)).toHaveLength(0);
+    waitForEnabled = true;
+    expect(child.accessor.get(IAgentToolPolicyService).isToolSupported('WaitFor')).toBe(true);
     await child.accessor.get(IAgentToolActivationService).activate();
     await runPrompt(child);
     expect(taskReminders(model().request(1).view.messages)).toHaveLength(1);
@@ -348,21 +363,14 @@ describe('subagent task reminders and btw request parity', () => {
     });
 
     const loop = child.accessor.get(IAgentLoopService);
-    const entries = Reflect.get(loop.hooks.onWillBeginStep, 'entries') as readonly {
-      readonly id: string;
-      readonly handler: (
-        context: { turnId: number; step: number; firstStepOfTurn: boolean; signal: AbortSignal },
-        next: () => Promise<void>,
-      ) => void | Promise<void>;
-    }[];
-    const injector = entries.find((entry) => entry.id === 'context-injector');
+    const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+    const injector = registry.list().find((entry) => entry.id === 'context-injector');
     if (injector === undefined) throw new Error('expected context-injector hook');
-    await injector.handler({
-      turnId: 0,
-      step: 0,
-      firstStepOfTurn: false,
-      signal: new AbortController().signal,
-    }, async () => {});
+    await runStepStarting(
+      registry.hook,
+      { turnId: 0, step: 2, messages: loop.rawHistory(), profile: {} },
+      new AbortController().signal,
+    );
     loop.flushReminders();
 
     expect(list).toHaveBeenCalled();

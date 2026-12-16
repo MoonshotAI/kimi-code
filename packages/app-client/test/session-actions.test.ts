@@ -26,7 +26,7 @@ const apiMock = {
   reloadSession: vi.fn(async () => ({ id: 's1', cwd: '/workspace' } as AppSession)),
   undoSession: vi.fn(async () => ({})),
   getSession: vi.fn(async () => ({ id: 's1', lastTurnReason: 'complete' })),
-  compactSession: vi.fn(async () => ({})),
+  compactSession: vi.fn(async () => ({ acceptedAs: 'compact' as const, promptId: 'p_compact_1' })),
   exportSession: vi.fn(async () => ({ blob: new Blob(['x']), fileName: 's1.jsonl' })),
   getSessionWarnings: vi.fn(async () => []),
 };
@@ -38,7 +38,6 @@ const deps = {
   upsertSessionSorted: vi.fn(),
   promptBacklog: vi.fn((): 'busy' | 'lined-up' | 'clear' => 'clear'),
   isCompactionRunning: vi.fn(() => false),
-  flushQueue: vi.fn(),
 };
 
 function occupiedError(): DaemonApiError {
@@ -60,12 +59,13 @@ beforeEach(() => {
   trackMock.mockClear();
   setProductTracker({ track: trackMock });
   useConfirmDialog().settle(false);
-  deps.promptBacklog.mockReturnValue('clear');
   deps.isCompactionRunning.mockReturnValue(false);
+  deps.promptBacklog.mockReturnValue('clear');
   sessionsStore().setSessions([{ id: 's1', cwd: '/workspace' } as AppSession]);
   sessionsStore().setActiveSessionId('s1');
   warningsStore().resetWarnings();
   promptStore().queuedBySession = {};
+  promptStore().pendingCompactionBySession = {};
   initClientApi(createFakeKimiWebApi(apiMock as never));
   setKimiClientDeps({ t: (key) => key });
 });
@@ -121,6 +121,7 @@ describe('sessionActions compact', () => {
     await vi.waitFor(() =>
       expect(apiMock.compactSession).toHaveBeenCalledWith('s1', 'shorter'),
     );
+    expect(promptStore().pendingCompactionBySession['s1']).toBeUndefined();
   });
 
   it('retries compact in place with the original instruction after the occupied dialog is confirmed', async () => {
@@ -147,38 +148,36 @@ describe('sessionActions compact', () => {
     expect(warningsStore().warnings).toHaveLength(0);
   });
 
-  it('enqueues behind the backlog while busy and kicks the flush only when lined up', () => {
+  it('schedules /compact on the server while busy, dedupes bare repeats, and updates the instruction', async () => {
     deps.promptBacklog.mockReturnValue('busy');
+    apiMock.compactSession.mockResolvedValue({ acceptedAs: 'queue', promptId: 'p_q1' });
     const actions = createSessionActions(deps);
     expect(actions.compact('shorter')).toBe('queued');
-    expect(deps.flushQueue).not.toHaveBeenCalled();
-    expect(apiMock.compactSession).not.toHaveBeenCalled();
-    const queued = promptStore().queuedBySession['s1'] ?? [];
-    expect(queued).toHaveLength(1);
-    expect(queued[0]!.kind).toBe('compact');
-    expect(queued[0]!.instruction).toBe('shorter');
-
-    promptStore().queuedBySession = {};
-    deps.promptBacklog.mockReturnValue('lined-up');
-    expect(actions.compact()).toBe('queued');
-    expect(deps.flushQueue).toHaveBeenCalledWith('s1');
-  });
-
-  it('rejects a second compact while one is already queued', () => {
-    deps.promptBacklog.mockReturnValue('busy');
-    const actions = createSessionActions(deps);
-    expect(actions.compact()).toBe('queued');
-    expect(actions.compact()).toBe('duplicate');
-    expect(promptStore().queuedBySession['s1']).toHaveLength(1);
-  });
-
-  it('rejects outright while a compaction is running', () => {
-    deps.isCompactionRunning.mockReturnValue(true);
-    deps.promptBacklog.mockReturnValue('busy');
-    const result = createSessionActions(deps).compact();
-    expect(result).toBe('compacting');
+    await vi.waitFor(() => expect(promptStore().pendingCompactionBySession['s1']).toEqual({ promptId: 'p_q1', instruction: 'shorter' }));
+    expect(apiMock.compactSession).toHaveBeenNthCalledWith(1, 's1', 'shorter');
     expect(promptStore().queuedBySession['s1'] ?? []).toHaveLength(0);
+    expect(warningsStore().warnings).toEqual([]);
+
+    expect(actions.compact()).toBe('duplicate');
+    expect(apiMock.compactSession).toHaveBeenCalledTimes(1);
+
+    expect(actions.compact('focus on tools')).toBe('queued');
+    await vi.waitFor(() => expect(promptStore().pendingCompactionBySession['s1']).toEqual({ promptId: 'p_q1', instruction: 'focus on tools' }));
+    expect(apiMock.compactSession).toHaveBeenNthCalledWith(2, 's1', 'focus on tools');
+    expect(warningsStore().warnings).toEqual([]);
+  });
+
+  it('returns compacting without sending while a compaction is already running', () => {
+    deps.isCompactionRunning.mockReturnValue(true);
+    expect(createSessionActions(deps).compact()).toBe('compacting');
     expect(apiMock.compactSession).not.toHaveBeenCalled();
+  });
+
+  it('shows the busy warning when the server reports 40910', async () => {
+    apiMock.compactSession.mockRejectedValueOnce(new DaemonApiError({ code: 40910, msg: 'busy', requestId: 'r' }));
+    expect(createSessionActions(deps).compact()).toBe('sent');
+    await vi.waitFor(() => expect(warningsStore().warnings).toHaveLength(1));
+    expect(warningsStore().warnings[0]?.title).toBe('commands.compactQueue.busy');
   });
 
   it('returns undefined without an active session', () => {

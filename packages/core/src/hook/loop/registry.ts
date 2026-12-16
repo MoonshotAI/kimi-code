@@ -2,7 +2,6 @@ import type { Message } from '#/llm/message';
 import type {
   HookPoint,
   LoopHooks,
-  StepStoppingVerdict,
   ToolBatchStartingDecision,
 } from '#/loop/contract/hook';
 import type { QueuedItem } from '#/loop/contract/inbox';
@@ -15,17 +14,17 @@ import {
   isStepStoppingVerdict,
   isToolBatchStartingDecision,
   isTurnStartingVerdict,
-  type HookRun,
 } from '#/hook/loop/run';
 import {
   createHookRegistry,
   type HookChainControl,
   type HookChains,
+  type HookFailure,
+  type HookImplementerRegistrar,
   type HookItem,
   type HookRegistrar,
   type HookRegistry,
 } from '#/hook/registry';
-import { wrapHookChainResult, type HookFailure } from '#/hook/result';
 
 interface ItemRun<D> {
   decision?: D;
@@ -35,16 +34,9 @@ interface ItemRun<D> {
 
 function itemFailure(item: HookItem, control: HookChainControl, error: unknown): ItemRun<never> {
   const blocking = item.onFailure === 'block';
-  return {
-    failure: {
-      hookId: item.id,
-      error,
-      paused: !blocking,
-      blocking,
-      suspend: blocking ? undefined : () => { control.suspend(item); },
-    },
-    blocked: blocking ? hookFailureCause(item.point as HookPoint, error, item.id) : undefined,
-  };
+  const cause = blocking ? hookFailureCause(item.point as HookPoint, error, item.id) : undefined;
+  const failure = control.fail(item, error, cause);
+  return { failure, blocked: cause };
 }
 
 function itemDecision<D>(
@@ -80,109 +72,72 @@ function signed(cause: Cause, item: HookItem): Cause {
   return cause.by === undefined ? { ...cause, by: item.id } : cause;
 }
 
-async function runFirst<D extends { readonly cause: Cause }, R>(
+async function runFirst<D extends { readonly cause: Cause }>(
   items: readonly HookItem[],
   args: readonly unknown[],
   control: HookChainControl,
   isValid: (value: unknown) => value is D,
-  map: (run: HookRun<D>) => R,
-): Promise<R> {
-  const failures: HookFailure[] = [];
+  blocked: (cause: Cause) => D | undefined,
+): Promise<D | undefined> {
   for (const item of items) {
     const run = await runItem(item, control, args, isValid);
-    if (run.failure !== undefined) failures.push(run.failure);
-    if (run.decision !== undefined) {
-      return map({ decision: { ...run.decision, cause: signed(run.decision.cause, item) }, failures });
-    }
-    if (run.blocked !== undefined) return map({ blocked: run.blocked, failures });
+    if (run.decision !== undefined) return { ...run.decision, cause: signed(run.decision.cause, item) };
+    if (run.blocked !== undefined) return blocked(run.blocked);
   }
-  return map({ failures });
-}
-
-function firstResult<D extends { readonly cause: Cause }>(
-  run: HookRun<D>,
-  blocked: (cause: Cause) => D,
-): D {
-  if (run.decision !== undefined) return wrapHookChainResult({ decision: run.decision, failures: run.failures });
-  if (run.blocked !== undefined) return wrapHookChainResult({ decision: blocked(run.blocked), failures: run.failures });
-  return wrapHookChainResult({ failures: run.failures });
+  return undefined;
 }
 
 const chains: HookChains<LoopHooks> = {
   'turn.starting': (items, [event, signal], control) =>
-    runFirst(items, [event, signal], control, isTurnStartingVerdict, (run) =>
-      firstResult(run, (cause) => ({ type: 'blocked' as const, cause }))),
+    runFirst(items, [event, signal], control, isTurnStartingVerdict, (cause) => ({ type: 'blocked' as const, cause })),
   'message.appending': async (items, [event, signal], control) => {
-    const failures: HookFailure[] = [];
     let message: Message = event.item.message;
     for (const item of items) {
       const current = { ...event, item: { ...event.item, message } as QueuedItem };
       const run = await runItem(item, control, [current, signal], isMessageAppendingDecision);
-      if (run.failure !== undefined) failures.push(run.failure);
       message = run.decision?.message ?? message;
       const decided = run.decision?.blocked;
       const blocked = decided === undefined ? run.blocked : signed(decided, item);
-      if (blocked !== undefined) {
-        return wrapHookChainResult({ decision: { message, blocked }, failures });
-      }
+      if (blocked !== undefined) return { message, blocked };
     }
-    return message === event.item.message && failures.length === 0
-      ? undefined
-      : wrapHookChainResult({ decision: { message }, failures });
+    return message === event.item.message ? undefined : { message };
   },
   'step.starting': async (items, [event, signal], control) => {
-    const failures: HookFailure[] = [];
     for (const item of items) {
       const run = await runItem(item, control, [event, signal], isStepStartingDecision);
-      if (run.failure !== undefined) failures.push(run.failure);
       const decided = run.decision?.blocked;
       const blocked = decided === undefined ? run.blocked : signed(decided, item);
-      if (blocked !== undefined) {
-        const turnOutcome = run.decision?.turnOutcome;
-        return wrapHookChainResult({
-          decision: { blocked, ...(turnOutcome === undefined ? {} : { turnOutcome }) },
-          failures,
-        });
-      }
+      if (blocked !== undefined) return { blocked };
     }
-    return wrapHookChainResult({ failures });
+    return undefined;
   },
-  'tool.batch-starting': async (items, [event, signal], control) => {
-    const failures: HookFailure[] = [];
+  'tool.batch-starting': async (items, [event, signal], control): Promise<ToolBatchStartingDecision | undefined> => {
     for (const item of items) {
       const run = await runItem(item, control, [event, signal], isToolBatchStartingDecision);
-      if (run.failure !== undefined) failures.push(run.failure);
       if (run.decision !== undefined) {
-        return wrapHookChainResult({
-          decision: { blocked: signed(run.decision.blocked, item), result: run.decision.result },
-          failures,
-        });
+        return {
+          blocked: signed(run.decision.blocked, item),
+          ...(run.decision.result === undefined ? {} : { result: run.decision.result }),
+        };
       }
-      if (run.blocked !== undefined) {
-        return wrapHookChainResult<ToolBatchStartingDecision>({ decision: { blocked: run.blocked }, failures });
-      }
+      if (run.blocked !== undefined) return { blocked: run.blocked };
     }
-    return wrapHookChainResult({ failures });
+    return undefined;
   },
   'step.stopping': (items, [event, signal], control) =>
-    runFirst(items, [event, signal], control, isStepStoppingVerdict, (run) => {
-      if (run.decision !== undefined) {
-        return wrapHookChainResult({ decision: run.decision, failures: run.failures });
-      }
-      return wrapHookChainResult<StepStoppingVerdict | void>({ blocked: run.blocked, failures: run.failures });
-    }),
+    runFirst(items, [event, signal], control, isStepStoppingVerdict, () => undefined),
   'step.continuing': (items, [event, signal], control) =>
-    runFirst(items, [event, signal], control, isStepContinuingVerdict, (run) =>
-      firstResult(run, (cause) => ({ type: 'blocked' as const, cause }))),
+    runFirst(items, [event, signal], control, isStepContinuingVerdict, (cause) => ({ type: 'blocked' as const, cause })),
 };
 
-export type LoopHookRegistry = Omit<HookRegistry<LoopHooks>, 'add'> & {
+export type LoopHookRegistry = Omit<HookRegistry<LoopHooks>, 'add' | 'addImplementer'> & {
   readonly hook: LoopHooks;
   readonly addLoopHook: HookRegistrar<LoopHooks, string>;
+  readonly addLoopImplementer: HookImplementerRegistrar<LoopHooks, string>;
 };
 
 export function createLoopHookRegistry(): LoopHookRegistry {
   const { hook, registry } = createHookRegistry(chains);
-  const { add, ...rest } = registry;
-  return { ...rest, hook, addLoopHook: add };
+  const { add, addImplementer, ...rest } = registry;
+  return { ...rest, hook, addLoopHook: add, addLoopImplementer: addImplementer };
 }

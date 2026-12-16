@@ -1,6 +1,6 @@
 import { Service } from '#/_base/di/service';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
-import { toDisposable } from '#/_base/di/lifecycle';
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
 export { abortedToolOutput } from '#/_base/utils/abort';
@@ -9,30 +9,40 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { isConcurrencySafe, type ExecutableTool } from '#/tool/toolContract';
-import { BeforeToolExecuteEmitter } from './beforeToolExecuteEvent';
-import { legacyExecutionContext, legacyStartingDecision } from './legacyHooks';
-import { createToolExecutorHookRegistry } from '@moonshot-ai/core/hook/tool-executor/registry';
-import { createControlledPromise } from '@antfu/utils';
+import { isConcurrencySafe, type AnyNativeExecutableTool } from '#/tool/toolContract';
 import {
-  LegacyExecutableToolAdapter,
-  legacyToolDurationMs,
-  ToolExecutor,
-  type LegacyToolAgentContext,
-  type LegacyToolPreparation,
-  type ToolExecutionEvent,
-} from '#/tool/executor';
+  createToolExecutorHookRegistry,
+  type ToolExecutorHookMap,
+  type ToolExecutorHookRegistry,
+} from '@moonshot-ai/core/hook/tool-executor/registry';
+import type { HookImplementerRegistration } from '@moonshot-ai/core/hook/registry';
+import { createControlledPromise } from '@antfu/utils';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionEvent, ToolExecutorHook } from '@moonshot-ai/core/tool/types';
 
 import {
   IAgentToolExecutorService,
+  type AgentToolArgsRewriteHook,
+  type AgentToolContext,
   type AgentToolExecutionHandler,
   type AgentToolExecutor,
+  type AgentToolFields,
   type AgentToolHook,
+  type AgentToolPermitHook,
+  type AgentToolResultSettleHook,
   type ToolCallDupType,
 } from './toolExecutor';
 import { ToolCallStarted, ToolUpdated, ToolResultEvent } from './toolExecutorEvents';
+import { splitSettledToolContent } from './toolResult';
+import {
+  isSyntheticToolResult,
+  progressToolFields,
+  settledToolNote,
+  telemetryToolDurationMs,
+  toolExecutionMetadata,
+  type AgentToolPreparation,
+} from './toolPrepared';
 import { ToolScheduler } from './toolScheduler';
 
 export const toolExecutorToolCallDupTypesKey = defineState<Map<string, ToolCallDupType>>(
@@ -43,11 +53,6 @@ export const toolExecutorDupTypeTurnIdKey = defineState<number | undefined>(
   'toolExecutor.dupTypeTurnId',
   () => undefined as number | undefined,
 );
-
-interface AdapterEntry {
-  readonly tool: ExecutableTool;
-  readonly adapter: LegacyExecutableToolAdapter;
-}
 
 interface LeaseTicket {
   readonly taskId: string;
@@ -70,12 +75,11 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   declare readonly _serviceBrand: undefined;
   readonly executor: AgentToolExecutor;
 
-  private readonly hooks: AgentToolHook[] = [];
-  private readonly legacyStarting = new BeforeToolExecuteEmitter();
-  private readonly adapters = new Map<string, AdapterEntry>();
+  private readonly hookRegistry: ToolExecutorHookRegistry<AgentToolContext, AgentToolPreparation>;
+  private hookSeq = 0;
+  private readonly tools = new Map<string, AnyNativeExecutableTool>();
   private readonly batches = new Map<string, SchedulerBatch>();
   private readonly batchByTask = new Map<string, string>();
-  private readonly leases = new Map<string, () => void>();
   private readonly tickets = new Map<string, LeaseTicket>();
   private readonly liveHandlers = new Map<string, AgentToolExecutionHandler>();
   private readonly taskIdsByCall = new Map<string, string[]>();
@@ -84,7 +88,6 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
 
   constructor(
     @IAgentToolRegistryService private readonly registry: IAgentToolRegistryService,
-    @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -102,18 +105,13 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         }
       },
     };
-    const legacyHook: AgentToolHook = {
-      starting: async (context) => {
-        const decision = await this.legacyStarting.fireBeforeExecute(legacyExecutionContext(context));
-        return legacyStartingDecision(context, decision);
-      },
-    };
     const internalHook: AgentToolHook = {
       beforeExecute: async (context) => {
-        if (context.prepared.kind !== 'execute') return;
+        const execution = toolExecutionMetadata(context.prepared, context.call.name);
+        if (execution === undefined) return;
         const ticket = this.tickets.get(context.taskId);
         if (ticket === undefined) return;
-        ticket.concurrencySafe = isConcurrencySafe(context.prepared.execution);
+        ticket.concurrencySafe = isConcurrencySafe(execution);
         ticket.signal = context.signal;
         ticket.ready = true;
         if (context.signal.aborted) {
@@ -125,40 +123,46 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         }
         const release = await ticket.leased;
         this.tickets.delete(context.taskId);
-        this.leases.set(context.taskId, release);
-        context.prepared.onExecuted = () => {
-          this.leases.get(context.taskId)?.();
-          this.leases.delete(context.taskId);
-        };
+        context.defer(release);
       },
       observe: (event) => this.observe(event),
     };
-    const hooks = this.hooks;
+    this.hookRegistry = createToolExecutorHookRegistry<AgentToolContext, AgentToolPreparation>();
+    this.mountHook('toolExecutor:reset', resetHook);
+    const participants = this.hookRegistry.hook;
+    const persistentHook: ToolExecutorHook<AgentToolContext, AgentToolPreparation> = {
+      validating: (context) => participants.validating?.(context),
+      starting: (context) => participants.starting?.(context),
+      permitting: (context) => participants.permitting?.(context),
+      beforeExecute: async (context) => {
+        await participants.beforeExecute?.(context);
+        await internalHook.beforeExecute?.(context);
+      },
+      afterExecute: (context) => participants.afterExecute?.(context),
+      observe: (event) => {
+        participants.observe?.(event);
+        internalHook.observe?.(event);
+      },
+    };
     this.executor = new ToolExecutor([], {
       outputStore: this.taskOutputs,
-      get hook() {
-        const registry = createToolExecutorHookRegistry<LegacyToolAgentContext, LegacyToolPreparation>();
-        for (const hook of [resetHook, legacyHook, ...hooks, internalHook]) {
-          if (hook.validating !== undefined) registry.addToolHook({ point: 'validating', hook: hook.validating.bind(hook) });
-          if (hook.starting !== undefined) registry.addToolHook({ point: 'starting', hook: hook.starting.bind(hook) });
-          if (hook.permitting !== undefined) registry.addToolHook({ point: 'permitting', hook: hook.permitting.bind(hook) });
-          if (hook.beforeExecute !== undefined) {
-            registry.addToolHook({ point: 'beforeExecute', hook: hook.beforeExecute.bind(hook) });
-          }
-          if (hook.afterExecute !== undefined) {
-            registry.addToolHook({ point: 'afterExecute', hook: hook.afterExecute.bind(hook) });
-          }
-          if (hook.observe !== undefined) registry.addToolHook({ point: 'observe', hook: hook.observe.bind(hook) });
-        }
-        return registry.hook;
-      },
+      hook: persistentHook,
     });
     for (const reference of registry.listReferences()) {
       const tool = registry.resolve(reference.name);
       if (tool !== undefined) this.registerTool(tool);
     }
-    this._register(this.legacyStarting);
     this._register(registry.onDidChange((change) => this.registryChanged(change)));
+  }
+
+  private mountHook(id: string, hook: AgentToolHook): void {
+    const registry = this.hookRegistry;
+    if (hook.validating !== undefined) registry.addToolHook({ id, point: 'validating', hook: hook.validating.bind(hook) });
+    if (hook.starting !== undefined) registry.addToolHook({ id, point: 'starting', hook: hook.starting.bind(hook) });
+    if (hook.beforeExecute !== undefined) {
+      registry.addToolHook({ id, point: 'beforeExecute', hook: hook.beforeExecute.bind(hook) });
+    }
+    if (hook.observe !== undefined) registry.addToolHook({ id, point: 'observe', hook: hook.observe.bind(hook) });
   }
 
   private get toolCallDupTypes(): Map<string, ToolCallDupType> {
@@ -173,16 +177,36 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     this.states.set(toolExecutorDupTypeTurnIdKey, value);
   }
 
-  registerHook(hook: AgentToolHook) {
-    this.hooks.push(hook);
+  registerHook(hook: AgentToolHook): IDisposable {
+    const id = `toolExecutor:hook:${++this.hookSeq}`;
+    this.mountHook(id, hook);
     return toDisposable(() => {
-      const index = this.hooks.indexOf(hook);
-      if (index >= 0) this.hooks.splice(index, 1);
+      this.hookRegistry.remove(id);
     });
   }
 
-  registerLegacyStarting(listener: Parameters<BeforeToolExecuteEmitter['event']>[0]) {
-    return this.legacyStarting.event(listener);
+  registerArgumentRewriter(hook: AgentToolArgsRewriteHook): IDisposable {
+    return this.mountImplementer({ point: 'validating', hook });
+  }
+
+  registerPermitting(hook: AgentToolPermitHook): IDisposable {
+    return this.mountImplementer({ point: 'permitting', hook });
+  }
+
+  registerResultSettler(hook: AgentToolResultSettleHook): IDisposable {
+    return this.mountImplementer({ point: 'afterExecute', hook });
+  }
+
+  private mountImplementer(
+    registration: HookImplementerRegistration<
+      ToolExecutorHookMap<AgentToolContext, AgentToolPreparation>
+    >,
+  ): IDisposable {
+    const id = `toolExecutor:implementer:${++this.hookSeq}`;
+    this.hookRegistry.addToolImplementer({ ...registration, id });
+    return toDisposable(() => {
+      this.hookRegistry.remove(id);
+    });
   }
 
   handlers(): readonly AgentToolExecutionHandler[] {
@@ -210,8 +234,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       if (remaining.length === 0) this.taskIdsByCall.delete(callId);
       else this.taskIdsByCall.set(callId, remaining);
     }
-    this.leases.get(taskId)?.();
-    this.leases.delete(taskId);
+    handler.release();
     this.settleTicket(taskId);
     const key = this.batchByTask.get(taskId);
     this.batchByTask.delete(taskId);
@@ -270,27 +293,25 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     this.toolCallDupTypes.set(toolCallId, dupType);
   }
 
-  private registerTool(tool: ExecutableTool): void {
-    const adapter = new LegacyExecutableToolAdapter(
-      tool,
-      (input) => this.truncation.truncateForModel(input),
-    );
-    this.adapters.set(tool.name, { tool, adapter });
-    this.executor.addExecute(adapter);
+  private registerTool(tool: AnyNativeExecutableTool): void {
+    this.tools.set(tool.name, tool);
+    this.executor.addExecute(tool);
   }
 
   private registryChanged(change: ToolRegistryChange): void {
-    const current = this.adapters.get(change.tool.name);
+    const current = this.tools.get(change.tool.name);
     if (change.type === 'unregistered') {
-      if (current?.tool !== change.tool) return;
-      this.executor.removeExecute(current.adapter);
-      this.adapters.delete(change.tool.name);
+      if (current !== change.tool) return;
+      this.executor.removeExecute(current);
+      this.tools.delete(change.tool.name);
       return;
     }
     this.registerTool(change.tool);
   }
 
-  private observe(event: ToolExecutionEvent<any, any, any>): void {
+  private observe(
+    event: ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>,
+  ): void {
     const { handler } = event;
     if (event.type === 'created') {
       this.liveHandlers.set(handler.taskId, handler);
@@ -311,10 +332,6 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     this.announce(event);
     if (!this.announced.has(handler)) return;
     const snapshot = handler.snapshot();
-    if (event.type === 'change' && snapshot.detached) {
-      this.leases.get(handler.taskId)?.();
-      this.leases.delete(handler.taskId);
-    }
     void this.dispatcher.dispatch(new ToolUpdated({
       agentId: this.scopeContext.agentId,
       origin: event.context.origin,
@@ -323,7 +340,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       taskId: handler.taskId,
       status: snapshot.status,
       detached: snapshot.detached,
-      fields: snapshot.fields,
+      fields: progressToolFields(snapshot.fields),
       output: event.type === 'output' ? { offset: event.offset, text: event.text } : undefined,
     }));
     if (event.type === 'output') return;
@@ -331,24 +348,27 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     if (status !== 'success' && status !== 'failed' && status !== 'aborted') return;
     if (this.completed.has(handler)) return;
     this.completed.add(handler);
-    this.leases.get(handler.taskId)?.();
-    this.leases.delete(handler.taskId);
     this.settleTicket(handler.taskId);
-    const result = this.resultOf(event);
+    const settled = snapshot.result;
+    const output = settled === undefined
+      ? snapshot.error?.reason ?? ''
+      : splitSettledToolContent(settled, settledToolNote(snapshot)).output;
     const outcome = snapshot.error?.outcome ?? 'success';
     void this.dispatcher.dispatch(new ToolResultEvent({
       agentId: this.scopeContext.agentId,
       origin: event.context.origin,
       turnId: event.context.turnId,
       toolCallId: event.call.id,
-      output: result?.output ?? this.finalContent(event),
+      output,
       isError: outcome === 'success' ? undefined : true,
-      synthetic: snapshot.prepared?.kind === 'synthetic' ? true : undefined,
+      synthetic: settled !== undefined && isSyntheticToolResult(snapshot, settled) ? true : undefined,
     }));
     this.track(event, outcome);
   }
 
-  private announce(event: ToolExecutionEvent<any, any, any>): void {
+  private announce(
+    event: ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>,
+  ): void {
     if (this.announced.has(event.handler)) return;
     const snapshot = event.handler.snapshot();
     const ready = snapshot.phase === 'execute' ||
@@ -358,6 +378,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     if (!ready) return;
     this.announced.add(event.handler);
     const prepared = snapshot.prepared;
+    const execution = prepared === undefined ? undefined : toolExecutionMetadata(prepared, event.call.name);
     void this.dispatcher.dispatch(new ToolCallStarted({
       agentId: this.scopeContext.agentId,
       origin: event.context.origin,
@@ -365,34 +386,22 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       toolCallId: event.call.id,
       name: event.call.name,
       args: snapshot.args,
-      description: prepared?.kind === 'execute' ? prepared.description : undefined,
-      display: prepared?.kind === 'execute' ? prepared.display : undefined,
+      description: execution?.description,
+      display: execution?.display,
     }));
   }
 
-  private resultOf(event: ToolExecutionEvent<any, any, any>) {
-    const prepared = event.handler.snapshot().prepared;
-    if (prepared?.kind === 'execute') return prepared.result;
-    return prepared?.kind === 'synthetic' ? prepared.result : undefined;
-  }
-
-  private finalContent(event: ToolExecutionEvent<any, any, any>): string {
-    const snapshot = event.handler.snapshot();
-    const content = snapshot.result?.content;
-    if (content !== undefined && content.every((part) => part.type === 'text')) {
-      return content.map((part) => part.type === 'text' ? part.text : '').join('');
-    }
-    return snapshot.error?.reason ?? '';
-  }
-
-  private track(event: ToolExecutionEvent<any, any, any>, outcome: 'success' | 'failed' | 'aborted'): void {
+  private track(
+    event: ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>,
+    outcome: 'success' | 'failed' | 'aborted',
+  ): void {
     const snapshot = event.handler.snapshot();
     const properties: ToolCallEvent = {
       turn_id: event.context.turnId,
       tool_call_id: event.call.id,
       tool_name: event.call.name,
       outcome: outcome === 'success' ? 'success' : 'error',
-      duration_ms: legacyToolDurationMs(snapshot),
+      duration_ms: telemetryToolDurationMs(snapshot),
       dup_type: this.toolCallDupTypes.get(event.call.id) ?? 'normal',
       request_id: event.context.trace?.requestId,
     };

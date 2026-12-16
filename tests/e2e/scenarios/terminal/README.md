@@ -8,6 +8,7 @@ TUI 跑在用户自己的终端里。用户退出之后，终端要回到正常�
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `windows-console-input-is-restored-after-exit` | 在 Windows 做完一轮对话后用 `/exit` 退出，外层终端输入模式恢复且离开备用屏 | #6424 | 契约。造景：在 ConPTY 中由同一 PowerShell 进程在启动前、退出后读控制台模式 |
 | `restores-terminal-modes-on-exit` | 用户退出后，终端回到正常模式，shell 能正常输入 | #5373 | 契约 |
 | `command-output-cannot-switch-the-terminal-screen` | 命令打印切到备用屏幕的序列时，TUI 的画面不被切走，退出后终端也正常 | #5582；守 #2919、#2863（命令输出把终端切到备用屏幕，退出后切不回来） | 契约 |
 
