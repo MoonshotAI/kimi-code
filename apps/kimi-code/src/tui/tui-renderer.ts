@@ -55,6 +55,7 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
     const fullscreenOptions: TuiDomScreenOptions = {
       openUrl,
       refocusMouseGuardMs: CLICK_GUARD_MS,
+      mouseTrackingAfterTerminalStart: true,
       copyOnSelect: options.copyOnSelect,
       wheelScrollLines: options.wheelScrollLines,
       onRightClickPaste: () => {

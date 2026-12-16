@@ -12,7 +12,6 @@ const ENABLE_AUTOWRAP = "\x1b[?7h";
 const ENABLE_BUTTON_MOTION_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1004h\x1b[?1006h";
 const ENABLE_ALL_MOTION_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h";
 const DISABLE_MOUSE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
-export const WINDOWS_MOUSE_RETRY_DELAYS_MS = [50, 200] as const;
 
 function mouseTrackingSequence(): string {
 	const term = process.env['TERM']?.toLowerCase() ?? "";
@@ -36,24 +35,26 @@ function printedLine(line: string, width: number): string {
 
 export class AltScreenModes {
 	private readonly mouse: boolean;
+	private readonly deferMouseTracking: boolean;
 	private entered = false;
 
-	constructor(mouse: boolean) {
+	constructor(mouse: boolean, deferMouseTracking = false) {
 		this.mouse = mouse;
+		this.deferMouseTracking = deferMouseTracking;
 	}
 
 	get active(): boolean {
 		return this.entered;
 	}
 
-	enter(): string {
-		this.entered = true;
-		return `${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}\x1b[2J\x1b[H\x1b[?25l`;
+	get mouseTracking(): string {
+		return this.mouse ? mouseTrackingSequence() : "";
 	}
 
-	enableMouse(): string {
-		if (!this.entered || !this.mouse) return "";
-		return mouseTrackingSequence();
+	enter(): string {
+		this.entered = true;
+		const mouseSequence = this.deferMouseTracking ? "" : this.mouseTracking;
+		return `${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}${mouseSequence}\x1b[2J\x1b[H\x1b[?25l`;
 	}
 
 	restore(cleanup: string): string | undefined {

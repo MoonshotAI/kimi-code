@@ -130,13 +130,7 @@ describe("TuiDomScreen lifecycle", () => {
 			assert.deepStrictEqual(dom, alt);
 			const [start, stop] = dom;
 			assert.ok(start?.[0]?.startsWith("\x1b[?1049h\x1b[?7l"));
-			const startEventIndex = start?.indexOf("<start>") ?? -1;
-			const mouseEventIndex =
-				start?.findIndex((event) =>
-					event.includes(environment.TMUX === undefined ? "\x1b[?1003h" : "\x1b[?1002h"),
-				) ?? -1;
-			assert.ok(startEventIndex >= 0);
-			assert.ok(mouseEventIndex > startEventIndex);
+			assert.strictEqual(start?.[0]?.includes("\x1b[?1003h"), environment.TMUX === undefined);
 			assert.ok(stop?.at(-1)?.includes("\r\x1b[2K\x1b[1mthird\x1b[22m"));
 		});
 	}

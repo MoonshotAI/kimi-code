@@ -1,9 +1,4 @@
-import {
-	AltScreenModes,
-	BEGIN_SYNCHRONIZED_OUTPUT,
-	END_SYNCHRONIZED_OUTPUT,
-	WINDOWS_MOUSE_RETRY_DELAYS_MS,
-} from "./alt-screen-modes.ts";
+import { AltScreenModes, BEGIN_SYNCHRONIZED_OUTPUT, END_SYNCHRONIZED_OUTPUT } from "./alt-screen-modes.ts";
 import {
 	AltScreenSearchComponent,
 	AltScreenSearchIndex,
@@ -80,6 +75,11 @@ const MAX_CACHED_OFFSCREEN_KITTY_TRANSMISSION_BYTES = 32 * 1024 * 1024;
 const MAX_CACHED_OFFSCREEN_KITTY_DECODED_BYTES = 64 * 1024 * 1024;
 const DOUBLE_CLICK_INTERVAL_MS = 500;
 const COPY_ERROR_FLASH_DURATION_MS = 5000;
+// Pre-1.22 Windows ConPTY (OpenConsole) flushes SetConsoleMode transitions on an
+// asynchronous RenderThread, which can swallow or overwrite mouse-tracking modes
+// written right after setRawMode(true). Re-asserting idempotently at 50ms and 200ms
+// covers both normal (~16ms frame) and loaded startup windows.
+const WINDOWS_MOUSE_TRACKING_REASSERT_DELAYS_MS = [50, 200] as const;
 // Regular mode delegates double-click selection to the terminal emulator. Fullscreen owns mouse selection,
 // so it uses iTerm2's default "characters considered part of a word" set:
 // https://github.com/gnachman/iTerm2/blob/7f4ff739721f95d0b93003d8701c4523a7edf261/sources/Settings/iTermPreferences.m#L743
@@ -185,6 +185,12 @@ export interface TuiAltScreenOptions {
 	wheelScrollLines?: WheelScrollLines;
 	/** Capture mouse events for viewport scrolling and application-owned text selection. */
 	mouse?: boolean;
+	/**
+	 * Write mouse-tracking modes after the terminal starts instead of before it (default: false).
+	 * On Windows, also idempotently re-asserts mouse tracking after startup to outlast pre-1.22 ConPTY's
+	 * asynchronous console-mode flush.
+	 */
+	mouseTrackingAfterTerminalStart?: boolean;
 	/** Ignore mouse-button gestures for this long after terminal focus is reported as regained. */
 	refocusMouseGuardMs?: number;
 	/** Style a non-current transcript search match. */
@@ -241,7 +247,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private selectionInitialRange?: SelectionRange;
 	private lastClick?: ClickTarget;
 	private selectionDragPointer?: { x: number; y: number };
-	private readonly mouseRetryTimers = new Set<ReturnType<typeof setTimeout>>();
 	private selectionAutoScrollDirection: -1 | 0 | 1 = 0;
 	private selectionAutoScrollTimer?: NodeJS.Timeout;
 	private selectionPressActive = false;
@@ -264,6 +269,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	};
 	private refocusMouseGuardUntil?: number;
 	private readonly wheelScroll: WheelScrollAccelerator;
+	private readonly mouseTrackingAfterTerminalStart: boolean;
+	private readonly mouseTrackingReassertTimers = new Set<NodeJS.Timeout>();
 	private readonly refocusMouseGuardMs: number;
 	private readonly searchMatchStyle: (text: string) => string;
 	private readonly searchCurrentMatchStyle: (text: string) => string;
@@ -291,7 +298,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.implicitScrollView = new ScrollView(this.implicitDocument, { follow: "end", primary: true });
 		this.flashes = new AltScreenFlashContainer(() => this.requestRender());
 		this.wheelScroll = new WheelScrollAccelerator(options.wheelScrollLines ?? 1);
-		this.modes = new AltScreenModes(options.mouse ?? true);
+		this.mouseTrackingAfterTerminalStart = options.mouseTrackingAfterTerminalStart ?? false;
+		this.modes = new AltScreenModes(options.mouse ?? true, this.mouseTrackingAfterTerminalStart);
 		this.refocusMouseGuardMs = Math.max(0, options.refocusMouseGuardMs ?? 0);
 		this.searchMatchStyle = options.searchMatchStyle ?? ((text) => `\x1b[4m${text}\x1b[24m`);
 		this.searchCurrentMatchStyle = options.searchCurrentMatchStyle ?? ((text) => `\x1b[1;7m${text}\x1b[22;27m`);
@@ -381,7 +389,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override beforeTerminalStart(): void {
-		this.clearMouseRetryTimers();
+		this.clearMouseTrackingReassertTimers();
 		this.stopSelectionAutoScroll();
 		this.selectionPressActive = false;
 		this.stopScrollbarHover();
@@ -409,33 +417,38 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override afterTerminalStart(): void {
-		if (!this.enableMouseTracking() || process.platform !== "win32") return;
-		for (const delayMs of WINDOWS_MOUSE_RETRY_DELAYS_MS) {
-			let timer: ReturnType<typeof setTimeout>;
+		super.afterTerminalStart();
+		this.clearMouseTrackingReassertTimers();
+		if (this.stopped || !this.mouseTrackingAfterTerminalStart || !this.modes.active) return;
+		const mouseSequence = this.modes.mouseTracking;
+		if (!mouseSequence) return;
+		this.terminal.write(mouseSequence);
+		this.scheduleWindowsMouseTrackingReassert();
+	}
+
+	private clearMouseTrackingReassertTimers(): void {
+		for (const timer of this.mouseTrackingReassertTimers) clearTimeout(timer);
+		this.mouseTrackingReassertTimers.clear();
+	}
+
+	private scheduleWindowsMouseTrackingReassert(): void {
+		this.clearMouseTrackingReassertTimers();
+		if (process.platform !== "win32" || !this.mouseTrackingAfterTerminalStart) return;
+		for (const delayMs of WINDOWS_MOUSE_TRACKING_REASSERT_DELAYS_MS) {
+			let timer: NodeJS.Timeout | undefined;
 			timer = setTimeout(() => {
-				this.mouseRetryTimers.delete(timer);
-				this.enableMouseTracking();
+				if (timer !== undefined) this.mouseTrackingReassertTimers.delete(timer);
+				if (this.stopped || !this.modes.active || !this.mouseTrackingAfterTerminalStart) return;
+				const mouseSequence = this.modes.mouseTracking;
+				if (mouseSequence) this.terminal.write(mouseSequence);
 			}, delayMs);
 			timer.unref?.();
-			this.mouseRetryTimers.add(timer);
+			this.mouseTrackingReassertTimers.add(timer);
 		}
 	}
 
-	private enableMouseTracking(): boolean {
-		if (this.stopped || !this.modes.active) return false;
-		const sequence = this.modes.enableMouse();
-		if (!sequence) return false;
-		this.terminal.write(sequence);
-		return true;
-	}
-
-	private clearMouseRetryTimers(): void {
-		for (const timer of this.mouseRetryTimers) clearTimeout(timer);
-		this.mouseRetryTimers.clear();
-	}
-
 	protected override beforeTerminalStop(_options: TuiStopOptions): void {
-		this.clearMouseRetryTimers();
+		this.clearMouseTrackingReassertTimers();
 		this.closeSearch();
 		this.stopSelectionAutoScroll();
 		this.selectionPressActive = false;
@@ -450,6 +463,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override afterTerminalStop(options: TuiStopOptions): void {
+		this.clearMouseTrackingReassertTimers();
 		const output = this.modes.leave(options.preserveScreen === true, this.terminal.columns, (width) =>
 			this.resolveFakeCursors(this.render(width)),
 		);
@@ -462,6 +476,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override getExitRestorePrefix(): string {
+		this.clearMouseTrackingReassertTimers();
 		return this.modes.exitRestorePrefix(super.getExitRestorePrefix());
 	}
 

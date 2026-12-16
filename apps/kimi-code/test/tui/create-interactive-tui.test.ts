@@ -65,13 +65,20 @@ describe('createInteractiveTui', () => {
     expect(Object.keys(options ?? {}).toSorted()).toEqual([
       'copyOnSelect',
       'copySelection',
+      'mouseTrackingAfterTerminalStart',
       'onRightClickPaste',
       'openUrl',
       'refocusMouseGuardMs',
       'scrollToEndIndicator',
       'wheelScrollLines',
     ]);
-    expect(options).toMatchObject({ openUrl, refocusMouseGuardMs: CLICK_GUARD_MS, copyOnSelect: false, wheelScrollLines: 'auto' });
+    expect(options).toMatchObject({
+      openUrl,
+      refocusMouseGuardMs: CLICK_GUARD_MS,
+      mouseTrackingAfterTerminalStart: true,
+      copyOnSelect: false,
+      wheelScrollLines: 'auto',
+    });
     expect(options?.scrollToEndIndicator?.()).toContain('↓ Jump to bottom');
     await expect(options?.copySelection?.('selected text')).resolves.toBe('Copied via terminal');
     expect(clipboardText.copyTextToClipboard).toHaveBeenLastCalledWith('selected text');

@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import type { Terminal } from "../src/terminal.ts";
-import { TuiAltScreen } from "../src/tui-alt-screen.ts";
+import { TuiAltScreen, type TuiAltScreenOptions } from "../src/tui-alt-screen.ts";
 import type { TuiBase } from "../src/tui.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
@@ -25,9 +25,9 @@ class RecordingTerminal extends VirtualTerminal {
 	}
 }
 
-const renderers: Array<[string, (terminal: Terminal) => TuiBase]> = [
-	["TuiAltScreen", (terminal) => new TuiAltScreen(terminal)],
-	["TuiDomScreen", (terminal) => new TuiDomScreen(terminal)],
+const renderers: Array<[string, (terminal: Terminal, options?: TuiAltScreenOptions) => TuiBase]> = [
+	["TuiAltScreen", (terminal, options) => new TuiAltScreen(terminal, undefined, undefined, options)],
+	["TuiDomScreen", (terminal, options) => new TuiDomScreen(terminal, options)],
 ];
 
 function withPlatform<T>(platform: NodeJS.Platform, run: () => T): T {
@@ -50,27 +50,65 @@ function mouseEnableWrites(terminal: RecordingTerminal): string[] {
 		.map((event) => event.data);
 }
 
+function indexes(terminal: RecordingTerminal) {
+	return {
+		start: terminal.events.findIndex((event) => event.type === "start"),
+		altScreen: terminal.events.findIndex(
+			(event) => event.type === "write" && event.data.includes("\x1b[?1049h"),
+		),
+		mouse: terminal.events.findIndex(
+			(event) => event.type === "write" && event.data.includes("\x1b[?1000h"),
+		),
+	};
+}
+
 describe("fullscreen mouse tracking startup", () => {
 	for (const [name, create] of renderers) {
-		it(`${name} enables mouse tracking after terminal start`, () => {
+		it(`${name} keeps pre-start mouse tracking by default`, (context) => {
+			const terminal = new RecordingTerminal();
+			const tui = create(terminal);
+			context.mock.timers.enable({ apis: ["setTimeout"] });
+			try {
+				withPlatform("win32", () => {
+					tui.start();
+					const { start, altScreen, mouse } = indexes(terminal);
+					assert.ok(start >= 0);
+					assert.strictEqual(altScreen, mouse);
+					assert.ok(mouse < start);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 1);
+					context.mock.timers.tick(1000);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 1);
+					tui.stop();
+				});
+			} finally {
+				context.mock.timers.reset();
+			}
+		});
+
+		it(`${name} enables mouse tracking after terminal start when opted in`, () => {
 			withPlatform("darwin", () => {
 				const terminal = new RecordingTerminal();
-				const tui = create(terminal);
+				const tui = create(terminal, { mouseTrackingAfterTerminalStart: true });
 				tui.start();
-				const startIndex = terminal.events.findIndex((event) => event.type === "start");
-				const mouseIndex = terminal.events.findIndex(
-					(event) => event.type === "write" && event.data.includes("\x1b[?1000h"),
-				);
-				assert.ok(startIndex >= 0);
-				assert.ok(mouseIndex > startIndex);
+				const { start, altScreen, mouse } = indexes(terminal);
+				assert.ok(start >= 0);
+				assert.ok(altScreen >= 0 && altScreen < start);
+				assert.ok(mouse > start);
 				assert.strictEqual(mouseEnableWrites(terminal).length, 1);
+				tui.stop();
+
+				terminal.events.length = 0;
+				tui.start();
+				const restarted = indexes(terminal);
+				assert.ok(restarted.altScreen >= 0 && restarted.altScreen < restarted.start);
+				assert.ok(restarted.mouse > restarted.start);
 				tui.stop();
 			});
 		});
 
-		it(`${name} retries mouse tracking at 50ms and 200ms on Windows`, (context) => {
+		it(`${name} retries mouse tracking at 50ms and 200ms on Windows when opted in`, (context) => {
 			const terminal = new RecordingTerminal();
-			const tui = create(terminal);
+			const tui = create(terminal, { mouseTrackingAfterTerminalStart: true });
 			context.mock.timers.enable({ apis: ["setTimeout"] });
 			try {
 				withPlatform("win32", () => {
@@ -93,23 +131,59 @@ describe("fullscreen mouse tracking startup", () => {
 			}
 		});
 
-		it(`${name} cancels pending Windows mouse retries on stop`, (context) => {
+		it(`${name} cancels pending Windows mouse retries on stop and restart`, (context) => {
 			const terminal = new RecordingTerminal();
-			const tui = create(terminal);
+			const tui = create(terminal, { mouseTrackingAfterTerminalStart: true });
 			context.mock.timers.enable({ apis: ["setTimeout"] });
 			try {
 				withPlatform("win32", () => {
 					tui.start();
-					tui.stop();
-					const writesAtStop = terminal.events.length;
+					context.mock.timers.tick(30);
+					tui.stop({ preserveScreen: true });
+					terminal.events.length = 0;
 					context.mock.timers.tick(1000);
-					assert.strictEqual(terminal.events.length, writesAtStop);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 0);
+
+					terminal.events.length = 0;
+					tui.start();
+					context.mock.timers.tick(50);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 2);
+					tui.stop();
+					terminal.events.length = 0;
+					context.mock.timers.tick(1000);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 0);
+
+					terminal.events.length = 0;
+					tui.start();
+					context.mock.timers.tick(25);
+					terminal.events.length = 0;
+					tui.start();
 					assert.strictEqual(mouseEnableWrites(terminal).length, 1);
-					assert.ok(
-						terminal.events.some(
-							(event) => event.type === "write" && event.data.includes("\x1b[?1006l"),
-						),
-					);
+					context.mock.timers.tick(25);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 1);
+					context.mock.timers.tick(25);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 2);
+					context.mock.timers.tick(150);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 3);
+					context.mock.timers.tick(1000);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 3);
+					tui.stop();
+				});
+			} finally {
+				context.mock.timers.reset();
+			}
+		});
+
+		it(`${name} writes no mouse tracking when mouse is disabled`, (context) => {
+			const terminal = new RecordingTerminal();
+			const tui = create(terminal, { mouse: false, mouseTrackingAfterTerminalStart: true });
+			context.mock.timers.enable({ apis: ["setTimeout"] });
+			try {
+				withPlatform("win32", () => {
+					tui.start();
+					context.mock.timers.tick(1000);
+					assert.strictEqual(mouseEnableWrites(terminal).length, 0);
+					tui.stop();
 				});
 			} finally {
 				context.mock.timers.reset();
