@@ -1213,6 +1213,12 @@ body.m-duo-wide .app.mobile > .con {
   flex: 0 1 auto;
   min-width: 0;
 }
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .model-pill,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .model-pill .mp-name,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .model-pill .think-suffix,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .model-pill .cv {
+  color: var(--color-text-muted);
+}
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .ctx-group {
   grid-column: 3;
   grid-row: 3;
