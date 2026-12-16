@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
-import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
+import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import {
   askUserQuestion,
@@ -293,6 +293,69 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     } finally {
       releaseSteer();
       heldPrepare.mockRestore();
+    }
+  }, 30_000);
+
+  it('adopts the fallback turn when the engine finishes right before notifyClient checks status', async () => {
+    const c = await boot();
+    model!.script(say('first answer'), say('follow-up answer'));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const session = getLiveSessionById(c.server.core.accessor, created.sessionId)!;
+    const loop = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+    const originalNotifyClient = loop.notifyClient.bind(loop);
+    let steerEntered!: () => void;
+    const steerEnteredSeen = new Promise<void>((resolve) => {
+      steerEntered = resolve;
+    });
+    let releaseSteer!: () => void;
+    const steerGate = new Promise<void>((resolve) => {
+      releaseSteer = resolve;
+    });
+    const heldNotify = vi.spyOn(loop, 'notifyClient').mockImplementation(async (input) => {
+      steerEntered();
+      await steerGate;
+      return originalNotifyClient(input);
+    });
+
+    try {
+      let promptSettled = false;
+      const promptPromise = c
+        .send('session/prompt', {
+          sessionId: created.sessionId,
+          prompt: [{ type: 'text', text: 'finish first' }],
+        })
+        .then((res) => {
+          promptSettled = true;
+          return res as { stopReason: string };
+        });
+      const steerPromise = c.send('_session/steering', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'right as it finished' }],
+      });
+      await steerEnteredSeen;
+      await loop.settled();
+      expect(loop.snapshot().state).toBe('idle');
+      releaseSteer();
+
+      expect(await steerPromise).toEqual({ outcome: 'injected' });
+      expect(promptSettled).toBe(false);
+      expect(await promptPromise).toEqual({ stopReason: 'end_turn' });
+      expect(model!.requests()).toHaveLength(2);
+      expect(model!.requests()[1]?.rawBody.match(/right as it finished/g)).toHaveLength(1);
+      const agentText = () =>
+        c
+          .sessionUpdates()
+          .map((m) => (m.params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update)
+          .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+          .map((u) => u?.content?.text ?? '')
+          .join('');
+      await expect.poll(agentText).toContain('first answer');
+      await expect.poll(agentText).toContain('follow-up answer');
+    } finally {
+      releaseSteer();
+      heldNotify.mockRestore();
     }
   }, 30_000);
 

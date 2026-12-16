@@ -53,10 +53,6 @@ export const promptWithSkillsResultSchema = z.object({
 
 export const steerResultSchema = promptWithSkillsResultSchema;
 
-export const steerOptionsSchema = z.object({
-  rejectIfIdle: z.boolean().optional(),
-});
-
 /** Entry constructed by `AgentFacade.steer` before crossing the wire. */
 export const steerEntrySchema = z.object({
   role: z.literal('user'),

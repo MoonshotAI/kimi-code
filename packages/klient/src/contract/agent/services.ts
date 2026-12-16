@@ -18,7 +18,6 @@ import {
   shellCommandResultSchema,
   steerResultSchema,
   steerEntrySchema,
-  steerOptionsSchema,
   usageStatusSchema,
 } from './schemas.js';
 
@@ -36,7 +35,7 @@ export const agentLoopContract = {
     output: maybe(promptLaunchResultSchema),
   },
   notifyClient: {
-    input: z.tuple([steerEntrySchema, steerOptionsSchema.optional()]),
+    input: z.tuple([steerEntrySchema]),
     output: steerResultSchema,
   },
   cancelFromUser: { input: z.tuple([z.number().optional()]), output: noResult },

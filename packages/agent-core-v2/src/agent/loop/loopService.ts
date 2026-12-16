@@ -114,7 +114,6 @@ import {
   type LoopDetachedTask,
   type LoopStepTool,
   type LoopNotify,
-  type LoopNotifyClientOptions,
   type LoopNotifyMessage,
   type LoopNotifyHandle,
   type LoopRequestContent,
@@ -1000,32 +999,16 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.launchResult(id);
   }
 
-  async notifyClient(input: LoopNotifyMessage, options?: LoopNotifyClientOptions): Promise<SteerResult> {
-    const text = promptMetadataTextFromContentParts(input.content);
-    const rejectIfIdle = options?.rejectIfIdle === true;
-    if (!rejectIfIdle) {
-      await this.updatePromptMetadata(text);
-    }
-    const steerable = this.loop.state.status === 'running';
-    if (rejectIfIdle && !steerable) {
-      throw new Error2(ErrorCodes.TURN_NOT_ACTIVE, 'no active turn to steer');
-    }
+  async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
     this.telemetry.track2('input_steer', { parts: input.content.length });
+    await this.updatePromptMetadata(promptMetadataTextFromContentParts(input.content));
+    const steerable = this.loop.state.status === 'running';
     const { id, acceptedAs } = steerable ? this.sendNow(input) : this.submit(input);
-    const metadataUpdate = rejectIfIdle
-      ? this.updatePromptMetadata(text).catch((error: unknown) => {
-          this.logger.warn('failed to update metadata for an accepted steer', { error });
-        })
-      : undefined;
     const initial = this.promptSnapshot(id)!;
     if (acceptedAs === 'queue') {
-      await metadataUpdate;
       return { prompt_id: id, created_at: initial.createdAt, state: 'queued', steered: false };
     }
-    const [{ snapshot, turn }] = await Promise.all([
-      this.waitPrompt(id, 'launched-or-completed'),
-      metadataUpdate,
-    ]);
+    const { snapshot, turn } = await this.waitPrompt(id, 'launched-or-completed');
     if (turn === undefined) {
       if (snapshot.state === 'blocked') {
         return { prompt_id: id, created_at: snapshot.createdAt, state: 'blocked', steered: false };

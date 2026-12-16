@@ -832,4 +832,157 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     h2.agentEvent('turn.ended', { turnId: 11, reason: 'completed', continuation: 'none' });
     await expect(p).resolves.toEqual({ stopReason: 'end_turn' });
   });
+
+  test('adopts or cancels engine idle-fallback steers and cleans up steered turns on failure', async () => {
+    type SteerResultStub = {
+      turn_id?: number;
+      steered: boolean;
+      state: 'running' | 'queued' | 'blocked';
+      prompt_id: string;
+      created_at: string;
+    };
+    const createHarness = async () => {
+      const updates: SessionNotification[] = [];
+      const agentListeners = new Map<string, (event: unknown) => void>();
+      const busListeners: Array<(envelope: { event: unknown }) => void> = [];
+      const unsubscribed = { dispose: () => {} };
+      const launchResolvers: Array<(launched: { turn_id: number }) => void> = [];
+      const steerResolvers: Array<(result: SteerResultStub) => void> = [];
+      const steerPromptIds: string[] = [];
+      const cancels: unknown[] = [];
+      const agent = {
+        events: {
+          on: (name: string, listener: (event: unknown) => void) => {
+            agentListeners.set(name, listener);
+            return unsubscribed;
+          },
+        },
+        prompt: () =>
+          new Promise<{ turn_id: number }>((resolve) => {
+            launchResolvers.push(resolve);
+          }),
+        steer: (input: { promptId: string }) =>
+          new Promise<SteerResultStub>((resolve) => {
+            steerPromptIds.push(input.promptId);
+            steerResolvers.push(resolve);
+          }),
+        cancel: async (target?: unknown) => {
+          cancels.push(target);
+        },
+        getModel: async () => 'k2',
+        getThinking: async () => 'off',
+      };
+      const handle = {
+        agent: () => agent,
+        events: { on: () => unsubscribed },
+        interactions: { list: async () => [] },
+        skills: { list: async () => [] },
+      };
+      const session = new AcpSession(
+        { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
+        { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        'session-test',
+        { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+        false,
+        undefined,
+        () => ({
+          subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
+            busListeners.push(listener);
+            return unsubscribed;
+          },
+        }) as unknown as ReturnType<SessionArgs[6]>,
+      );
+      await session.init();
+      return {
+        session,
+        steerResolvers,
+        steerPromptIds,
+        cancels,
+        startPrompt: async (turnId: number) => {
+          const answer = session.prompt([{ type: 'text', text: `Prompt ${turnId}` }]);
+          await vi.waitFor(() => expect(launchResolvers.length).toBeGreaterThan(0));
+          launchResolvers.shift()!({ turn_id: turnId });
+          agentListeners.get('turn.started')?.({ turnId, origin: { kind: 'user' } });
+          return { answer };
+        },
+        say: (turnId: number, text: string) => {
+          for (const listener of busListeners) {
+            listener({ event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } } });
+          }
+        },
+        agentEvent: (name: string, event: unknown) => agentListeners.get(name)?.(event),
+        agentText: () =>
+          updates
+            .filter(({ update }) => update.sessionUpdate === 'agent_message_chunk')
+            .map(({ update }) => (update as { content: { text: string } }).content.text)
+            .join(''),
+      };
+    };
+
+    const h1 = await createHarness();
+    const { answer: p1Answer } = await h1.startPrompt(1);
+    let p1Settled = false;
+    const p1 = p1Answer.then((res) => {
+      p1Settled = true;
+      return res;
+    });
+    const s1 = h1.session.steer([{ type: 'text', text: 'Fallback adopt' }]);
+    await vi.waitFor(() => expect(h1.steerPromptIds).toHaveLength(1));
+    h1.agentEvent('turn.ended', { turnId: 1, reason: 'completed', continuation: 'none' });
+    expect(p1Settled).toBe(false);
+    h1.steerResolvers[0]!({ turn_id: 2, steered: false, state: 'running', prompt_id: h1.steerPromptIds[0]!, created_at: '' });
+    await expect(s1).resolves.toEqual({ outcome: 'injected' });
+    expect(h1.cancels).toHaveLength(0);
+    h1.agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' }, promptId: h1.steerPromptIds[0] });
+    h1.say(2, 'Adopted reply');
+    h1.agentEvent('turn.ended', { turnId: 2, reason: 'completed', continuation: 'none' });
+    await expect(p1).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(h1.agentText()).toBe('Adopted reply');
+
+    const h2 = await createHarness();
+    const { answer: p2 } = await h2.startPrompt(10);
+    const p2Rejected = expect(p2).rejects.toMatchObject({ message: 'boom', data: { code: 'internal' } });
+    const s2 = h2.session.steer([{ type: 'text', text: 'Fallback too late' }]);
+    await vi.waitFor(() => expect(h2.steerPromptIds).toHaveLength(1));
+    h2.agentEvent('turn.ended', {
+      turnId: 10,
+      reason: 'failed',
+      error: { code: 'internal', message: 'boom' },
+      continuation: 'none',
+    });
+    await p2Rejected;
+    h2.steerResolvers[0]!({ turn_id: 11, steered: false, state: 'running', prompt_id: h2.steerPromptIds[0]!, created_at: '' });
+    await expect(s2).resolves.toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
+    expect(h2.cancels).toContainEqual({ turnId: 11 });
+
+    const h3 = await createHarness();
+    const { answer: p3 } = await h3.startPrompt(20);
+    const s3 = h3.session.steer([{ type: 'text', text: 'Fallback queued' }]);
+    await vi.waitFor(() => expect(h3.steerPromptIds).toHaveLength(1));
+    h3.agentEvent('turn.ended', { turnId: 20, reason: 'completed', continuation: 'none' });
+    h3.steerResolvers[0]!({ steered: false, state: 'queued', prompt_id: h3.steerPromptIds[0]!, created_at: '' });
+    await expect(s3).resolves.toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
+    await expect(p3).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(h3.cancels).toContainEqual({ promptId: h3.steerPromptIds[0] });
+
+    const h4 = await createHarness();
+    const { answer: p4 } = await h4.startPrompt(30);
+    const p4Rejected = expect(p4).rejects.toMatchObject({
+      message: 'limit reached',
+      data: { code: 'loop.max_steps_exceeded' },
+    });
+    const s4 = h4.session.steer([{ type: 'text', text: 'Steer before failure' }]);
+    await vi.waitFor(() => expect(h4.steerPromptIds).toHaveLength(1));
+    h4.agentEvent('turn.started', { turnId: 31, origin: { kind: 'user' }, promptId: h4.steerPromptIds[0] });
+    h4.agentEvent('turn.ended', {
+      turnId: 30,
+      reason: 'failed',
+      error: { code: 'loop.max_steps_exceeded', message: 'limit reached' },
+      continuation: 'turn',
+    });
+    await p4Rejected;
+    expect(h4.cancels).toContainEqual({ turnId: 31 });
+    h4.steerResolvers[0]!({ turn_id: 31, steered: true, state: 'running', prompt_id: h4.steerPromptIds[0]!, created_at: '' });
+    await expect(s4).resolves.toEqual({ outcome: 'injected' });
+  });
 });

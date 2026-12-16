@@ -84,7 +84,6 @@ function leadingText(blocks: readonly ContentBlock[]): string | undefined {
 }
 
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
-const TURN_NOT_ACTIVE_CODE = 'turn.not_active';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
 const SESSION_STALE_CODE = 'session.stale';
 
@@ -481,29 +480,25 @@ export class AcpSession {
     const promptId = `acp-steer-${randomUUID()}`;
     targetDriver.steeredPromptIds.add(promptId);
     try {
-      const result = await this.agent.steer({ input: content, promptId, rejectIfIdle: true });
-      if (result.steered === false) {
-        targetDriver.steeredPromptIds.delete(promptId);
-        this.settleAbandonedSteerDriver(targetDriver);
-        return promptRequired;
-      }
-      if (result.turn_id !== undefined) {
+      const result = await this.agent.steer({ input: content, promptId });
+      if (
+        result.turn_id !== undefined &&
+        (result.steered === true || (result.state === 'running' && this.isSteerableDriver(targetDriver)))
+      ) {
         this.attachSteeredTurn(targetDriver, result.turn_id, promptId);
-      } else {
-        targetDriver.steeredPromptIds.delete(promptId);
-        this.settleAbandonedSteerDriver(targetDriver);
+        return { outcome: 'injected' };
       }
-      return { outcome: 'injected' };
+      targetDriver.steeredPromptIds.delete(promptId);
+      if (result.turn_id !== undefined) {
+        void this.agent.cancel({ turnId: result.turn_id }).catch(() => {});
+      } else if (result.state === 'queued') {
+        void this.agent.cancel({ promptId }).catch(() => {});
+      }
+      this.settleAbandonedSteerDriver(targetDriver);
+      return promptRequired;
     } catch (error) {
       targetDriver.steeredPromptIds.delete(promptId);
       this.settleAbandonedSteerDriver(targetDriver);
-      const code = (error as { readonly code?: unknown } | null | undefined)?.code;
-      const detailsCode = error instanceof RPCError
-        ? (error.details as { readonly code?: unknown } | undefined)?.code
-        : undefined;
-      if (code === TURN_NOT_ACTIVE_CODE || detailsCode === TURN_NOT_ACTIVE_CODE) {
-        return promptRequired;
-      }
       throw mapPromptLaunchError(error, this.sessionId);
     }
   }
@@ -640,7 +635,11 @@ export class AcpSession {
 
   private attachSteeredTurn(driver: TurnDriver, turnId: number, promptId: string): void {
     if (!driver.steeredPromptIds.delete(promptId)) return;
-    if (driver.settled || this.driver !== driver) return;
+    if (driver.settled || this.driver !== driver || driver.cancelRequested === true) {
+      void this.agent.cancel({ turnId }).catch(() => {});
+      this.settleAbandonedSteerDriver(driver);
+      return;
+    }
     if (driver.turnId === turnId) return;
     if (driver.turnId === undefined || driver.awaitingSteer) {
       this.assignDriverTurn(driver, turnId);
@@ -945,7 +944,7 @@ export class AcpSession {
         ? { stopReason: 'cancelled' }
         : answerForTurnEnd(event.reason, error);
     if (
-      event.continuation === 'turn' &&
+      event.reason === 'completed' &&
       driver.cancelRequested !== true &&
       (driver.steeredPromptIds.size > 0 || driver.pendingSteeredTurnIds.size > 0)
     ) {
@@ -967,6 +966,13 @@ export class AcpSession {
     answer: TurnEndAnswer,
     error: TurnEndError | undefined,
   ): void {
+    for (const promptId of driver.steeredPromptIds) {
+      void this.agent.cancel({ promptId }).catch(() => {});
+    }
+    for (const turnId of driver.pendingSteeredTurnIds) {
+      void this.agent.cancel({ turnId }).catch(() => {});
+    }
+    driver.pendingSteeredTurnIds.clear();
     if ('error' in answer) {
       log.warn('acp: turn failed', {
         sessionId: this.sessionId,
