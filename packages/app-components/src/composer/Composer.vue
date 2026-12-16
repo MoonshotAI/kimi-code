@@ -295,11 +295,23 @@ const promptPredictionSuggestion = computed(() => {
   return suggestion;
 });
 const promptPredictionText = computed(() => promptPredictionSuggestion.value?.text);
-const promptPredictionPlaceholderActive = computed(() => promptPredictionIdle.value || promptPredictionText.value !== undefined);
-const promptPredictionPlaceholder = computed(() => promptPredictionText.value ?? placeholder.value);
+const promptPredictionPlaceholderActive = computed(
+  () => !isMobile.value && (promptPredictionIdle.value || promptPredictionText.value !== undefined),
+);
+const promptPredictionPlaceholder = computed(() =>
+  (!isMobile.value ? promptPredictionText.value : undefined) ?? placeholder.value,
+);
 const promptPredictionActionAvailable = computed(() => promptPredictionIdle.value);
+const mobilePredictionDismissedId = ref<string | null>(null);
+const mobilePredictionText = computed(() => {
+  if (!isMobile.value) return undefined;
+  const suggestion = promptPredictionSuggestion.value;
+  if (suggestion === undefined || suggestion.predictionId === mobilePredictionDismissedId.value) return undefined;
+  return suggestion.text;
+});
 const promptPredictionA11yId = useId();
 const promptPredictionA11yText = computed(() => {
+  if (isMobile.value) return '';
   const prediction = promptPredictionText.value;
   return prediction === undefined ? '' : t('composer.promptPredictionHint', { prediction });
 });
@@ -2092,6 +2104,18 @@ function acceptPromptPrediction(key: 'tab' | 'right'): boolean {
   return prediction !== null || (client.promptPredictionPending?.value ?? null) !== null;
 }
 
+function dismissMobilePrediction(): void {
+  const suggestion = promptPredictionSuggestion.value;
+  if (suggestion !== undefined) mobilePredictionDismissedId.value = suggestion.predictionId;
+}
+
+function applyMobilePrediction(): void {
+  const suggestion = promptPredictionSuggestion.value;
+  if (!isMobile.value || suggestion === undefined) return;
+  mobilePredictionDismissedId.value = suggestion.predictionId;
+  acceptPromptPrediction('tab');
+}
+
 function handleKeydown(e: KeyboardEvent): boolean {
   if (isComposingKeyEvent(e)) return false;
 
@@ -3524,6 +3548,18 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         <Icon name="close" size="sm" />
       </IconButton>
     </div>
+    <button
+      v-if="mobilePredictionText !== undefined"
+      type="button"
+      class="m-pred-chip"
+      :aria-label="t('composer.promptPredictionChipLabel', { prediction: mobilePredictionText })"
+      @mousedown.prevent
+      @click="applyMobilePrediction"
+    >
+      <Icon name="sparkling" size="md" class="m-pred-spark" aria-hidden="true" />
+      <span class="m-pred-text">{{ mobilePredictionText }}</span>
+      <Icon name="key-tab" size="md" class="m-pred-tab" aria-hidden="true" />
+    </button>
     <div class="composer-card" :class="{ 'labels-collapsed': toolbarLabelsCollapsed, 'has-media': activeMediaEntries.length > 0 }">
       <ComposerMediaRail
         v-if="activeMediaEntries.length > 0"
@@ -3594,6 +3630,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             class="ph"
             :data-empty="text.length === 0"
             :data-wm="workMode ? 'true' : 'false'"
+            @focusin="dismissMobilePrediction"
           ></div>
           <span :id="commandArgumentDescriptionId" class="composer-sr-only" role="status">{{ commandArgumentDescription }}</span>
           <span :id="promptPredictionA11yId" class="composer-sr-only" role="status">{{ promptPredictionA11yText }}</span>
@@ -4104,6 +4141,46 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   padding: var(--space-4) var(--space-6);
 }
 
+.m-pred-chip {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  gap: var(--space-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--color-text);
+  background: var(--color-surface-raised);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+.m-pred-chip:active {
+  background: var(--color-surface);
+}
+.m-pred-spark {
+  flex: none;
+  color: var(--color-accent);
+}
+.m-pred-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+.m-pred-tab {
+  flex: none;
+  color: var(--color-text-muted);
+}
 .composer-tip {
   display: flex;
   align-items: center;

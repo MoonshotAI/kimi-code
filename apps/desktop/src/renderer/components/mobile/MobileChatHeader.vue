@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { PermissionMode } from '../../types';
 import { BottomSheet } from '@moonshot-ai/app-components';
 import { Button, Icon, IconButton, Input } from '@moonshot-ai/app-ui';
 
@@ -9,14 +8,12 @@ const props = withDefaults(
   defineProps<{
     title: string;
     subtitle?: string;
-    permission?: PermissionMode;
     showBack?: boolean;
     canManageSession?: boolean;
     pinned?: boolean;
   }>(),
   {
     subtitle: '',
-    permission: 'manual',
     showBack: true,
     canManageSession: false,
     pinned: false,
@@ -25,7 +22,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   back: [];
-  setPermission: [mode: PermissionMode];
   rename: [title: string];
   togglePin: [];
   archive: [];
@@ -34,25 +30,9 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const PERM_OPTIONS: { mode: PermissionMode; icon: string; labelKey: string; descKey: string }[] = [
-  { mode: 'manual', icon: 'hand', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
-  { mode: 'yolo', icon: 'shield-question', labelKey: 'status.permissionYolo', descKey: 'status.permissionYoloDesc' },
-  { mode: 'auto', icon: 'full-access', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
-];
-
-const permIcon = computed(
-  () => PERM_OPTIONS.find((p) => p.mode === props.permission)?.icon ?? 'hand',
-);
-
-const permOpen = ref(false);
 const menuOpen = ref(false);
 const renameOpen = ref(false);
 const renameValue = ref('');
-
-function choosePerm(mode: PermissionMode): void {
-  emit('setPermission', mode);
-  permOpen.value = false;
-}
 
 function startRename(): void {
   menuOpen.value = false;
@@ -90,16 +70,6 @@ function submitRename(): void {
 
     <div class="mch-right">
       <IconButton
-        class="mch-perm-btn"
-        :class="`perm-${permission}`"
-        size="md"
-        :label="t('status.statusPermission')"
-        :aria-label="t('status.statusPermission')"
-        @click="permOpen = true"
-      >
-        <Icon :name="permIcon" size="md" />
-      </IconButton>
-      <IconButton
         v-if="canManageSession"
         class="mch-more-btn"
         size="md"
@@ -112,30 +82,6 @@ function submitRename(): void {
     </div>
 
     <Teleport to="body">
-      <BottomSheet
-        :model-value="permOpen"
-        :title="t('status.statusPermission')"
-        @update:model-value="permOpen = $event"
-      >
-        <div class="mch-perm-list">
-          <button
-            v-for="opt in PERM_OPTIONS"
-            :key="opt.mode"
-            type="button"
-            class="mch-perm-row"
-            :class="{ on: permission === opt.mode }"
-            @click="choosePerm(opt.mode)"
-          >
-            <span class="mch-perm-ic" :class="`perm-${opt.mode}`"><Icon :name="opt.icon" size="md" /></span>
-            <span class="mch-perm-info">
-              <span class="mch-perm-label">{{ t(opt.labelKey) }}</span>
-              <span class="mch-perm-desc">{{ t(opt.descKey) }}</span>
-            </span>
-            <Icon v-if="permission === opt.mode" class="mch-perm-check" name="check" size="md" />
-          </button>
-        </div>
-      </BottomSheet>
-
       <BottomSheet
         :model-value="menuOpen"
         :title="t('sidebar.options')"
@@ -225,63 +171,6 @@ function submitRename(): void {
   align-items: center;
   gap: var(--space-1);
   flex: none;
-}
-.perm-manual {
-  color: var(--color-text-muted);
-}
-.perm-yolo {
-  color: var(--color-warning);
-}
-.perm-auto {
-  color: var(--color-danger);
-}
-.mch-perm-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4) var(--space-3);
-}
-.mch-perm-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: 64px;
-  padding: var(--space-3);
-  border: var(--p-hairline) solid transparent;
-  border-radius: var(--radius-xl);
-  background: var(--color-surface-sunken);
-  text-align: left;
-  cursor: pointer;
-  font-family: var(--font-ui);
-}
-.mch-perm-row.on {
-  border-color: var(--color-accent-bd);
-  background: var(--color-accent-soft);
-}
-.mch-perm-ic {
-  flex: none;
-}
-.mch-perm-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.mch-perm-label {
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-.mch-perm-desc {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  line-height: 1.45;
-}
-.mch-perm-check {
-  flex: none;
-  color: var(--color-accent);
 }
 .mch-menu-list {
   display: flex;

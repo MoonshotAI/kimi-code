@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { ConversationStatus, PermissionMode, Session, WorkspaceGroup } from '../../types';
+import type { ConversationStatus, Session, WorkspaceGroup } from '../../types';
 import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
 import type { RcDevice } from '@moonshot-ai/app-core/lib';
 import { copyTextToClipboard, deviceUrl, withRcQuery } from '@moonshot-ai/app-core/lib';
@@ -65,7 +65,6 @@ const emit = defineEmits<{
   ensureFlatSessions: [];
   loadMoreFlatSessions: [];
   openSettings: [];
-  setPermission: [mode: PermissionMode];
   togglePin: [id: string];
 }>();
 
@@ -557,13 +556,11 @@ defineExpose({ openAddProject });
       <MobileChatHeader
         :title="chatHeaderTitle"
         :subtitle="chatHeaderSubtitle"
-        :permission="status.permission"
         :show-back="!isWideMobile"
         :can-manage-session="Boolean(activeId)"
         :pinned="pinnedIds.includes(activeId)"
         @back="backToList()"
         @toggle-pin="emit('togglePin', activeId)"
-        @set-permission="(m) => emit('setPermission', m)"
         @rename="(title) => emit('renameSession', activeId, title)"
         @archive="emit('archiveSession', activeId); backToList()"
         @delete-session="emit('deleteSession', activeId); backToList()"
