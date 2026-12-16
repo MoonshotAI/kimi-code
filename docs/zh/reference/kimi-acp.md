@@ -23,9 +23,9 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 能力 | 取值 | 说明 |
 | --- | --- | --- |
 | `loadSession` | `true` | 支持 `session/load` 续接已有会话，加载时会同步回放历史 |
-| `promptCapabilities.image` | `true` | 支持 ACP `image` 内容块（base64 + mimeType） |
+| `promptCapabilities.image` | `true` | 支持 ACP `image` 内容块（`data` base64 或 `uri`，支持 `file://`、`http(s)://` 及 Zed `zed:` 路径链接） |
 | `promptCapabilities.audio` | `false` | 暂不支持音频 prompt |
-| `promptCapabilities.embeddedContext` | `true` | 客户端可发送 `resource`/`resource_link` 嵌入式资源块，文本内容会以 `<resource uri="...">...</resource>` 形式注入 prompt；blob 资源被丢弃并写 warn |
+| `promptCapabilities.embeddedContext` | `true` | 客户端可发送 `resource`/`resource_link` 嵌入式资源块；文本内容以 `<resource uri="...">...</resource>` 形式注入 prompt，`blob` 资源中的图片按图片输入处理、文本类（如 `text/*`、`application/json`）解码后注入，其余二进制类型丢弃并写 warn |
 | `sessionCapabilities.list` | `{}` | 支持 `session/list` 枚举当前用户的会话 |
 | `sessionCapabilities.resume` | `{}` | 支持 `session/resume` 重新挂接会话，不回放历史 |
 | `sessionCapabilities.close` | `{}` | 支持 `session/close` 拆除存活中的会话 |

@@ -1,5 +1,11 @@
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 import type { McpServer } from '@agentclientprotocol/sdk';
 import type { ContentPart, ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -84,6 +90,32 @@ describe('acpBlocksToContentParts', () => {
       { type: 'text', text: '<resource uri="memory://note/1">remember this</resource>' },
     ]);
   });
+
+  it('accepts image uri blocks and image or text-like blob resources, and rejects empty images', () => {
+    const png = solidPngBase64(2, 2);
+    const json = Buffer.from('{"a":1}', 'utf8').toString('base64');
+    const parts = acpBlocksToContentParts([
+      { type: 'image', data: '', uri: 'file:///tmp/pic.png', mimeType: 'image/png' },
+      { type: 'image', uri: 'zed://agent?path=/tmp/zed.png', mimeType: 'image/png' },
+      { type: 'resource', resource: { uri: 'memory://img/1', mimeType: 'image/png', blob: png } },
+      { type: 'resource', resource: { uri: 'memory://doc/1', mimeType: 'application/json', blob: json } },
+      { type: 'resource', resource: { uri: 'memory://bin/1', mimeType: 'application/pdf', blob: png } },
+    ] as never);
+
+    expect(parts).toEqual([
+      { type: 'image_url', imageUrl: { url: 'file:///tmp/pic.png', name: 'file:///tmp/pic.png' } },
+      {
+        type: 'image_url',
+        imageUrl: { url: pathToFileURL('/tmp/zed.png').href, name: 'zed://agent?path=/tmp/zed.png' },
+      },
+      { type: 'image_url', imageUrl: { url: `data:image/png;base64,${png}`, name: 'memory://img/1' } },
+      { type: 'text', text: '<resource uri="memory://doc/1">{"a":1}</resource>' },
+    ]);
+
+    expect(() =>
+      acpBlocksToContentParts([{ type: 'image', data: '', mimeType: 'image/png' }] as never),
+    ).toThrow(expect.objectContaining({ code: -32602 }));
+  });
 });
 
 describe('materializePromptImageParts', () => {
@@ -118,5 +150,29 @@ describe('materializePromptImageParts', () => {
     expect(put.mock.calls[0]![0]).toMatchObject({ mimeType: 'image/png', filename: 'image.png' });
     expect(Buffer.from(put.mock.calls[0]![0].bytes)).toEqual(original);
     expect(put.mock.calls[1]![0]).toMatchObject({ mimeType: 'image/heic' });
+  });
+
+  it('reads file-uri images from disk into the media store or a data URL, and rejects missing files', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'acp-convert-'));
+    try {
+      const filePath = join(dir, 'photo.png');
+      const bytes = solidPng(4, 4);
+      await writeFile(filePath, bytes);
+      const uri = pathToFileURL(filePath).href;
+
+      const asData = await materializePromptImageParts([imagePart(uri)], undefined);
+      expect(asData).toEqual([imagePart(`data:image/png;base64,${bytes.toString('base64')}`)]);
+
+      const put = vi.fn(async () => 'kimi-file://f_file');
+      const out = await materializePromptImageParts([imagePart(uri)], { put } as unknown as ISessionMediaStore);
+      expect(out).toEqual([imagePart('kimi-file://f_file')]);
+      expect(put).toHaveBeenCalledWith({ bytes, mimeType: 'image/png', filename: 'photo.png' });
+
+      await expect(
+        materializePromptImageParts([imagePart(pathToFileURL(join(dir, 'missing.png')).href)], undefined),
+      ).rejects.toThrow(expect.objectContaining({ code: -32602 }));
+    } finally {
+      await removeDirectory(dir);
+    }
   });
 });

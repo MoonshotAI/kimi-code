@@ -1,8 +1,13 @@
-import type { ContentBlock, McpServer, ToolCallContent } from '@agentclientprotocol/sdk';
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { RequestError, type ContentBlock, type McpServer, type ToolCallContent } from '@agentclientprotocol/sdk';
 import {
   mediaExtensionForMime,
   normalizeImageMime,
   parseImageDataUrl,
+  resolveEffectiveImageMime,
   type ContentPart,
   type ISessionMediaStore,
   type McpServerConfig,
@@ -21,8 +26,25 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
       continue;
     }
     if (block.type === 'image') {
-      const url = `data:${block.mimeType};base64,${block.data}`;
-      out.push({ type: 'image_url', imageUrl: { url } });
+      const { data, uri, mimeType } = block as {
+        data?: string | null;
+        uri?: string | null;
+        mimeType?: string;
+      };
+      const declaredMime = typeof mimeType === 'string' && mimeType.length > 0 ? mimeType : 'image/png';
+      const source =
+        typeof data === 'string' && data.length > 0
+          ? `data:${declaredMime};base64,${data}`
+          : typeof uri === 'string' && uri.length > 0
+            ? resolveImageUri(uri)
+            : undefined;
+      if (source === undefined) {
+        throw RequestError.invalidParams({ field: 'prompt' }, 'image content block requires data or uri');
+      }
+      out.push({
+        type: 'image_url',
+        imageUrl: { url: source, ...(typeof uri === 'string' && uri.length > 0 ? { name: uri } : {}) },
+      });
       continue;
     }
     if (block.type === 'audio') {
@@ -50,6 +72,19 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
         out.push({ type: 'text', text });
         continue;
       }
+      const mimeType = resource.mimeType ?? '';
+      if (mimeType.startsWith('image/')) {
+        out.push({
+          type: 'image_url',
+          imageUrl: { url: `data:${mimeType};base64,${resource.blob}`, name: resource.uri },
+        });
+        continue;
+      }
+      if (isTextLikeMime(mimeType)) {
+        const text = Buffer.from(resource.blob, 'base64').toString('utf8');
+        out.push({ type: 'text', text: `<resource uri="${escapeXmlAttr(resource.uri)}">${text}</resource>` });
+        continue;
+      }
       log.warn('acp: dropping blob embedded resource', {
         uri: resource.uri,
         mimeType: resource.mimeType,
@@ -67,10 +102,13 @@ export async function materializePromptImageParts(
   parts: readonly ContentPart[],
   mediaStore: ISessionMediaStore | undefined,
 ): Promise<ContentPart[]> {
-  if (mediaStore === undefined) return [...parts];
   const out: ContentPart[] = [];
   for (const part of parts) {
-    if (part.type === 'image_url') {
+    if (part.type === 'image_url' && part.imageUrl.url.startsWith('file:')) {
+      out.push(await materializeFileImagePart(part, mediaStore));
+      continue;
+    }
+    if (mediaStore !== undefined && part.type === 'image_url') {
       const parsed = parseImageDataUrl(part.imageUrl.url);
       if (parsed !== null) {
         const mimeType = normalizeImageMime(parsed.mimeType);
@@ -89,6 +127,64 @@ export async function materializePromptImageParts(
     out.push(part);
   }
   return out;
+}
+
+async function materializeFileImagePart(
+  part: Extract<ContentPart, { type: 'image_url' }>,
+  mediaStore: ISessionMediaStore | undefined,
+): Promise<ContentPart> {
+  const uri = part.imageUrl.url;
+  let path: string;
+  let bytes: Buffer;
+  try {
+    path = fileURLToPath(uri);
+    bytes = await readFile(path);
+  } catch (error) {
+    throw RequestError.invalidParams(
+      { uri },
+      `failed to read image file: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const filename = basename(path) || 'image.png';
+  const mimeType = resolveEffectiveImageMime('image/png', bytes);
+  if (mediaStore !== undefined) {
+    try {
+      const url = await mediaStore.put({ bytes, mimeType, filename });
+      return { type: 'image_url', imageUrl: { ...part.imageUrl, url } };
+    } catch {
+    }
+  }
+  return {
+    type: 'image_url',
+    imageUrl: { ...part.imageUrl, url: `data:${mimeType};base64,${bytes.toString('base64')}` },
+  };
+}
+
+function resolveImageUri(uri: string): string {
+  if (!URL.canParse(uri)) return uri;
+  const url = new URL(uri);
+  if (url.protocol === 'zed:') {
+    const path = url.searchParams.get('path');
+    if (path !== null && path.length > 0) return pathToFileURL(path).href;
+  }
+  return uri;
+}
+
+function isTextLikeMime(mimeType: string): boolean {
+  const base = mimeType.split(';', 1)[0]!.trim().toLowerCase();
+  if (base === '' || base.startsWith('text/')) return true;
+  return (
+    base === 'application/json' ||
+    base.endsWith('+json') ||
+    base === 'application/xml' ||
+    base.endsWith('+xml') ||
+    base === 'application/javascript' ||
+    base === 'application/typescript' ||
+    base === 'application/x-yaml' ||
+    base === 'application/yaml' ||
+    base === 'application/toml' ||
+    base === 'application/x-sh'
+  );
 }
 
 export function acpMcpServersToConfigRecord(

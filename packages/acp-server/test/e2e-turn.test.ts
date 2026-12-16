@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
@@ -477,6 +478,43 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       .find((data) => data !== undefined);
     const png = Buffer.from(sent ?? '', 'base64');
     expect({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) }).toEqual({ width: 1200, height: 600 });
+  }, 30_000);
+
+  it('accepts file-uri images and blob embedded resources in session/prompt', async () => {
+    const c = await boot({}, true);
+    model!.script(say('seen'));
+    const imagePath = join(homeDir!, 'attached.png');
+    await writeFile(imagePath, Buffer.from(solidPngBase64(8, 8), 'base64'));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const result = (await c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [
+        { type: 'image', data: '', uri: pathToFileURL(imagePath).href, mimeType: 'image/png' },
+        {
+          type: 'resource',
+          resource: {
+            uri: 'file:///notes.json',
+            mimeType: 'application/json',
+            blob: Buffer.from('{"keep":42}', 'utf8').toString('base64'),
+          },
+        },
+        { type: 'text', text: 'inspect the attachment' },
+      ],
+    })) as { stopReason: string };
+
+    expect(result.stopReason).toBe('end_turn');
+    const rawBody = model!.requests()[0]!.rawBody;
+    expect(rawBody).toContain('data:image/png;base64,');
+    expect(rawBody).toContain('{\\"keep\\":42}');
+
+    await expect(
+      c.send('session/prompt', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'image', data: '', mimeType: 'image/png' }],
+      }),
+    ).rejects.toThrow(/-32602/);
   }, 30_000);
 
   it('streams tool-call args deltas: lazy pending CREATE → cumulative update → started upgrade → completed', async () => {

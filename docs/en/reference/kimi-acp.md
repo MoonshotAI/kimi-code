@@ -23,9 +23,9 @@ The table below lists the capabilities declared by the ACP server. The `agentCap
 | Capability | Value | Description |
 | --- | --- | --- |
 | `loadSession` | `true` | Supports `session/load` to resume an existing session, replaying history on load |
-| `promptCapabilities.image` | `true` | Supports ACP `image` content blocks (base64 + mimeType) |
+| `promptCapabilities.image` | `true` | Supports ACP `image` content blocks via base64 `data` or `uri` (`file://`, `http(s)://`, and Zed `zed:` path links) |
 | `promptCapabilities.audio` | `false` | Audio prompts not yet supported |
-| `promptCapabilities.embeddedContext` | `true` | Client may send `resource`/`resource_link` embedded resource blocks; text content is injected into the prompt as `<resource uri="...">...</resource>`; blob resources are dropped with a warn |
+| `promptCapabilities.embeddedContext` | `true` | Client may send `resource`/`resource_link` embedded resource blocks; text content is injected into the prompt as `<resource uri="...">...</resource>`; `blob` resources are handled as image input for `image/*` and decoded as text for text-like MIME types (such as `text/*` and `application/json`), while other binary types are dropped with a warn |
 | `sessionCapabilities.list` | `{}` | Supports `session/list` to enumerate the current user's sessions |
 | `sessionCapabilities.resume` | `{}` | Supports `session/resume` to reattach to a session without history replay |
 | `sessionCapabilities.close` | `{}` | Supports `session/close` to tear down a live session |
