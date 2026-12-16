@@ -1,11 +1,9 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
-import {
-  ToolAccesses,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
@@ -28,36 +26,37 @@ export class WebSearchTool implements IWebSearchTool {
     @IAgentLoopService private readonly loop: IAgentLoopService,
   ) {}
 
-  resolveExecution(args: WebSearchInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<WebSearchInput>): ToolPreparation<AgentToolPrepared> {
     const preview = args.query.length > 40 ? `${args.query.slice(0, 40)}…` : args.query;
     return {
-      accesses: ToolAccesses.none(),
-      description: `Searching: ${preview}`,
-      display: { kind: 'search', query: args.query },
-      approvalRule: literalRulePattern(this.name, args.query),
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.query),
-      execute: (ctx) => this.execution(args, ctx),
+      type: 'execute',
+      prepared: {
+        accesses: ToolAccesses.none(),
+        description: `Searching: ${preview}`,
+        display: { kind: 'search', query: args.query },
+        approvalRule: literalRulePattern(this.name, args.query),
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.query),
+      },
     };
   }
 
-  private async execution(
-    args: WebSearchInput,
-    { toolCallId, signal }: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
+  async execute(
+    ctx: ToolExecuteContext<WebSearchInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, call, signal } = ctx;
     const provider = this.providerService.getWebSearchProvider(this.loop.getModel());
     if (provider === undefined) {
-      return {
-        isError: true,
-        output: 'Web search is no longer configured; the provider was removed after this session started.',
-      };
+      return failedToolReturn(
+        'Web search is no longer configured; the provider was removed after this session started.',
+      );
     }
     try {
-      const results = await provider.search(args.query, { toolCallId, signal });
+      const results = await provider.search(args.query, { toolCallId: call.id, signal });
       const builder = new ToolOutputAccumulator();
 
       if (results.length === 0) {
         builder.write('No search results found.');
-        return builder.ok();
+        return builder.toToolReturn(ctx);
       }
 
       let first = true;
@@ -76,13 +75,10 @@ export class WebSearchTool implements IWebSearchTool {
         'When you rely on a result in your answer, cite it inline as a markdown link, e.g. [title](url).',
       );
 
-      return builder.ok();
+      return builder.toToolReturn(ctx);
     } catch (error) {
       if (signal.aborted) throw error;
-      return {
-        isError: true,
-        output: classifySearchError(error),
-      };
+      return failedToolReturn(classifySearchError(error));
     }
   }
 }
@@ -111,4 +107,3 @@ function classifySearchError(error: unknown): string {
   }
   return `Search failed: ${message}`;
 }
-

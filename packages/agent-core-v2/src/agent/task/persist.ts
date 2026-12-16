@@ -6,8 +6,8 @@ import type { EnvironmentPath } from '#/environment/environment';
 import { BugIndicatingError } from '#/errors';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { ExternalFileBody, FileBody } from '#/tool/executor/output-store';
-import type { ToolOutput } from '#/tool/executor/types';
+import { ExternalFileBody, FileBody } from '@moonshot-ai/core/tool/output-store';
+import type { ToolOutput } from '@moonshot-ai/core/tool/types';
 
 const VALID_TASK_ID: RegExp = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-z]{8}$/;
 

@@ -71,13 +71,21 @@ export function promptLogoutProviderSelection(
 
 export interface FeedbackPromptResult {
   readonly value: string;
+  readonly contact?: string;
 }
 
 export function promptFeedbackInput(host: SlashCommandHost): Promise<FeedbackPromptResult | undefined> {
   return new Promise((resolve) => {
     const dialog = new FeedbackInputDialogComponent(host.state.ui, (result: FeedbackInputDialogResult) => {
       host.restoreEditor();
-      resolve(result.kind === 'ok' ? { value: result.value } : undefined);
+      resolve(
+        result.kind === 'ok'
+          ? {
+              value: result.value,
+              ...(result.contact === undefined ? {} : { contact: result.contact }),
+            }
+          : undefined,
+      );
     });
     host.mountEditorReplacement(dialog);
   });

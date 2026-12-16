@@ -19,7 +19,7 @@ function escaped(text) {
   return text.replaceAll(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
 }
 
-function pathPattern(path, separator) {
+export function pathPattern(path, separator = String.raw`[\\/]`) {
   return path.split('/').map(escaped).join(separator);
 }
 
@@ -30,7 +30,7 @@ export function titleGrep({ projectName, file, title }) {
 export function playwrightArgs({ failure, repeats, timeout, output }) {
   return [
     'test',
-    `${pathPattern(failure.file, String.raw`[\\/]`)}$`,
+    `${pathPattern(failure.file)}$`,
     `--project=${failure.projectName}`,
     `--grep=${titleGrep(failure)}`,
     `--repeat-each=${repeats}`,

@@ -1,7 +1,7 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import { type IDisposable } from '#/_base/di/lifecycle';
 import type {
-  ExecutableTool,
+  AnyNativeExecutableTool,
   ToolDisclosure,
   ToolInfo,
   ToolSource,
@@ -21,17 +21,17 @@ export interface ToolRegistration extends IDisposable {}
 
 export interface ToolRegistryChange {
   readonly type: 'registered' | 'unregistered';
-  readonly tool: ExecutableTool;
+  readonly tool: AnyNativeExecutableTool;
 }
 
 export interface IAgentToolRegistryService {
   readonly _serviceBrand: undefined;
 
-  register(tool: ExecutableTool, options?: ToolRegistrationOptions): ToolRegistration;
+  register(tool: AnyNativeExecutableTool, options?: ToolRegistrationOptions): ToolRegistration;
   unregister(name: string): boolean;
   list(): readonly ToolInfo[];
   listReferences(): readonly ToolReference[];
-  resolve(name: string): ExecutableTool | undefined;
+  resolve(name: string): AnyNativeExecutableTool | undefined;
   reserve(name: string): IDisposable;
   isReserved(name: string): boolean;
   onDidChange(listener: (change: ToolRegistryChange) => void): IDisposable;

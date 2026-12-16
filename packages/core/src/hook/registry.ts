@@ -1,4 +1,19 @@
-import { isPromiseLike } from './result';
+import { isPromiseLike } from '#/utils/promise';
+
+export class BugIndicatingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BugIndicatingError';
+  }
+}
+
+export interface HookFailure {
+  readonly hookId?: string;
+  readonly error: unknown;
+  readonly paused: boolean;
+  readonly blocking: boolean;
+  readonly suspend?: () => void;
+}
 
 export type HookFunction = (...args: never[]) => unknown;
 export type HookFailurePolicy = 'pause' | 'block';
@@ -44,9 +59,26 @@ export type HookRegistration<H extends { [P in keyof H]: HookFunction }> = {
   [P in keyof H]: BlockingHookRegistration<H, P> | NonBlockingHookRegistration<H, P>;
 }[keyof H];
 
+export type ImplementerHookRegistration<
+  H extends { [P in keyof H]: HookFunction },
+  P extends keyof H,
+> = HookRegistrationOptions & {
+  readonly point: P;
+  readonly hook: H[P];
+};
+
+export type HookImplementerRegistration<H extends { [P in keyof H]: HookFunction }> = {
+  [P in keyof H]: ImplementerHookRegistration<H, P>;
+}[keyof H];
+
 export interface HookRegistrar<H extends { [P in keyof H]: HookFunction }, R> {
   <P extends keyof H>(registration: BlockingHookRegistration<H, P>): R;
   <P extends keyof H>(registration: NonBlockingHookRegistration<H, P>): R;
+  (registration: HookRegistration<H>): R;
+}
+
+export interface HookImplementerRegistrar<H extends { [P in keyof H]: HookFunction }, R> {
+  <P extends keyof H>(registration: ImplementerHookRegistration<H, P>): R;
 }
 
 export interface HookItem<F extends HookFunction = HookFunction> {
@@ -55,6 +87,7 @@ export interface HookItem<F extends HookFunction = HookFunction> {
   readonly hook: F;
   readonly onFailure: HookFailurePolicy;
   readonly mode: HookMode;
+  readonly implementer?: boolean;
   paused: boolean;
 }
 
@@ -86,6 +119,7 @@ export interface HookChainControl {
   invokeSync(item: HookItem, args: readonly unknown[]): unknown;
   notify(item: HookItem, args: readonly unknown[]): void;
   suspend(item: HookItem): void;
+  fail(item: HookItem, error: unknown, blocked?: unknown): HookFailure;
 }
 
 export type HookChains<H extends { [P in keyof H]: HookFunction }> = {
@@ -98,6 +132,7 @@ export type HookChains<H extends { [P in keyof H]: HookFunction }> = {
 
 export interface HookRegistry<H extends { [P in keyof H]: HookFunction }> {
   readonly add: HookRegistrar<H, string>;
+  readonly addImplementer: HookImplementerRegistrar<H, string>;
   pause(id: string): boolean;
   resume(id: string): boolean;
   remove(id: string): boolean;
@@ -108,6 +143,33 @@ export interface HookRegistry<H extends { [P in keyof H]: HookFunction }> {
 export interface HookRegistryHandle<H extends { [P in keyof H]: HookFunction }> {
   readonly hook: H;
   readonly registry: HookRegistry<H>;
+}
+
+export interface HookChainExecution<D> {
+  readonly result: D;
+  readonly failures: readonly HookFailure[];
+  readonly blocked?: unknown;
+}
+
+interface HookExecutionFrame {
+  readonly failures: HookFailure[];
+  blocked?: unknown;
+}
+
+const chainExecution = Symbol('hook.chainExecution');
+
+type ChainExecutable<F extends HookFunction> = F & {
+  [chainExecution](args: Parameters<F>): HookChainExecution<ReturnType<F>>;
+};
+
+export function invokeHookChain<F extends HookFunction>(
+  hook: F,
+  args: Parameters<F>,
+): HookChainExecution<ReturnType<F>> {
+  const candidate = hook as unknown as Partial<ChainExecutable<F>>;
+  const execute = candidate[chainExecution];
+  if (typeof execute === 'function') return execute(args);
+  return { result: hook(...args) as ReturnType<F>, failures: [] };
 }
 
 export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
@@ -127,6 +189,23 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
     }
   };
 
+  const activeImplementer = (point: string, excludeId?: string): HookItem | undefined => {
+    for (const [id, group] of groups) {
+      if (id === excludeId) continue;
+      const found = group.find((item) => item.point === point && item.implementer === true && !item.paused);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+
+  const assertImplementerAvailable = (point: string, excludeId?: string): void => {
+    const existing = activeImplementer(point, excludeId);
+    if (existing === undefined) return;
+    throw new BugIndicatingError(
+      `hook point "${point}" already has an active implementer ("${existing.id}"); pause or remove it before registering another`,
+    );
+  };
+
   const setPaused = (
     id: string,
     point: string | undefined,
@@ -135,6 +214,13 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
   ): boolean => {
     const group = groups.get(id);
     if (group === undefined) return false;
+    if (!paused) {
+      for (const item of group) {
+        if (point !== undefined && item.point !== point) continue;
+        if (!item.paused || item.implementer !== true) continue;
+        assertImplementerAvailable(item.point, id);
+      }
+    }
     let changed = false;
     for (const item of group) {
       if (point !== undefined && item.point !== point) continue;
@@ -143,8 +229,8 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
       changed = true;
       emit(
         paused
-          ? { type: 'hook.paused', hookId: id, point: item.point, reason }
-          : { type: 'hook.resumed', hookId: id, point: item.point },
+          ? { type: 'hook.paused', hookId: item.id, point: item.point, reason }
+          : { type: 'hook.resumed', hookId: item.id, point: item.point },
       );
     }
     return changed;
@@ -168,7 +254,7 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
     return hook(...args);
   };
 
-  const control: HookChainControl = {
+  const createControl = (frame: HookExecutionFrame): HookChainControl => ({
     invoke(item, args) {
       return invokeHook(item, args);
     },
@@ -192,44 +278,69 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
     suspend(item) {
       setPaused(item.id, item.point, true, 'failed');
     },
-  };
+    fail(item, error, blocked) {
+      const blocking = item.mode === 'blocking' && item.onFailure === 'block';
+      const failure: HookFailure = {
+        hookId: item.id,
+        error,
+        paused: !blocking,
+        blocking,
+        suspend: blocking ? undefined : () => { setPaused(item.id, item.point, true, 'failed'); },
+      };
+      frame.failures.push(failure);
+      if (blocking) {
+        frame.blocked = blocked;
+        return failure;
+      }
+      setPaused(item.id, item.point, true, 'failed');
+      return failure;
+    },
+  });
 
-  const add = ((registration: {
-    readonly point: keyof H;
-    readonly hook: HookFunction;
-    readonly id?: string;
-    readonly onFailure?: HookFailurePolicy;
-    readonly blocking?: boolean;
-  }): string => {
-    seq += 1;
-    const { point, hook } = registration;
-    const id = registration.id ?? `${String(point)}#${seq}`;
-    if (groups.get(id)?.some((item) => item.point === String(point)) === true) {
-      throw new Error(`hook ${id} already exists for ${String(point)}`);
+  const insert = (
+    registration: {
+      readonly point: keyof H;
+      readonly hook: HookFunction;
+      readonly id?: string;
+      readonly onFailure?: HookFailurePolicy;
+      readonly blocking?: boolean;
+    },
+    implementer: boolean,
+  ): string => {
+    const point = String(registration.point);
+    if (implementer) assertImplementerAvailable(point);
+    if (registration.id !== undefined && groups.get(registration.id)?.some((item) => item.point === point) === true) {
+      throw new Error(`hook ${registration.id} already exists for ${point}`);
     }
-    const mode: HookMode = registration.blocking === false ? 'nonblocking' : 'blocking';
+    seq += 1;
+    const id = registration.id ?? `${point}#${seq}`;
+    const mode: HookMode = !implementer && registration.blocking === false ? 'nonblocking' : 'blocking';
     const item: HookItem = {
       id,
-      point: String(point),
-      hook,
+      point,
+      hook: registration.hook,
       onFailure: mode === 'nonblocking' ? 'pause' : registration.onFailure ?? 'pause',
       mode,
+      implementer,
       paused: false,
     };
     groups.set(id, [...groups.get(id) ?? [], item]);
-    emit({ type: 'hook.added', hookId: id, point: item.point, mode });
+    emit({ type: 'hook.added', hookId: id, point, mode });
     return id;
-  }) as HookRegistrar<H, string>;
+  };
 
   const registry: HookRegistry<H> = {
-    add,
+    add: ((registration: Parameters<HookRegistrar<H, string>>[0]) =>
+      insert(registration, false)) as HookRegistrar<H, string>,
+    addImplementer: ((registration: ImplementerHookRegistration<H, keyof H>) =>
+      insert(registration, true)) as HookImplementerRegistrar<H, string>,
     pause: (id) => setPaused(id, undefined, true, 'manual'),
     resume: (id) => setPaused(id, undefined, false, 'manual'),
     remove(id) {
       const group = groups.get(id);
       if (group === undefined) return false;
       groups.delete(id);
-      for (const item of group) emit({ type: 'hook.removed', hookId: id, point: item.point, mode: item.mode });
+      for (const item of group) emit({ type: 'hook.removed', hookId: item.id, point: item.point, mode: item.mode });
       return true;
     },
     list: () => [...groups.values()].flatMap((group) => group.map(({ id, point, onFailure, paused, mode }) => ({
@@ -249,8 +360,10 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
 
   const hook = {} as H;
   for (const point of Object.keys(chains)) {
-    hook[point as keyof H] = ((...args: unknown[]) => {
+    const execute = (...args: unknown[]): HookChainExecution<unknown> => {
       const items = [...groups.values()].flatMap((group) => group.filter((item) => item.point === point && !item.paused));
+      const frame: HookExecutionFrame = { failures: [] };
+      const control = createControl(frame);
       for (const item of items) {
         if (item.mode === 'nonblocking') control.notify(item, args);
       }
@@ -260,8 +373,17 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
         args: unknown[],
         control: HookChainControl,
       ) => unknown;
-      return chain(blocking, args, control);
-    }) as unknown as H[keyof H];
+      return {
+        result: chain(blocking, args, control),
+        failures: frame.failures,
+        get blocked() {
+          return frame.blocked;
+        },
+      };
+    };
+    const pointHook = ((...args: unknown[]) => execute(...args).result) as unknown as ChainExecutable<HookFunction>;
+    pointHook[chainExecution] = (args) => execute(...args);
+    hook[point as keyof H] = pointHook as unknown as H[keyof H];
   }
 
   return { hook, registry };

@@ -74,6 +74,7 @@ import {
 import { editorServedFile, type WireEvent } from './acp-evidence';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
+import { sessionMismatch } from './session-list';
 import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -277,23 +278,12 @@ function entriesOf(updates: readonly SessionUpdate[]): Entry[] {
 const WAIT_STATUS = 'wait_status: ';
 const ACP_WAIT_STATUS: { readonly [O in WaitOutcome]: string } = { finished: 'completed', interrupted: 'interrupted', 'timed out': 'timed_out' };
 
-function repliesOf(updates: readonly SessionUpdate[]): string[] {
+export function repliesOf(updates: readonly SessionUpdate[]): string[] {
   return entriesOf(updates).flatMap((entry) => (entry.kind === 'reply' ? [entry.text] : []));
 }
 
-function userTextsOf(updates: readonly SessionUpdate[]): string[] {
-  const texts: string[] = [];
-  let open = false;
-  for (const update of updates) {
-    if (update.sessionUpdate === 'user_message_chunk') {
-      const text = update.content.type === 'text' ? update.content.text : '';
-      texts.push(`${open ? (texts.pop() ?? '') : ''}${text}`);
-      open = true;
-    } else {
-      open = false;
-    }
-  }
-  return texts;
+export function userTextsOf(updates: readonly SessionUpdate[]): string[] {
+  return updates.flatMap((update) => update.sessionUpdate === 'user_message_chunk' && update.content.type === 'text' ? [update.content.text] : []);
 }
 
 function approvalTexts(toolCall: ToolCallUpdate): string[] {
@@ -788,9 +778,9 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   async expectSessions(titles: readonly string[]): Promise<void> {
     await this.settledForSessions('expectSessions()');
     const sessions = await this.listedSessions('expectSessions()');
-    const listed = sessions.map((session) => session.title ?? '').toSorted();
-    const wanted = titles.toSorted();
-    if (JSON.stringify(listed) !== JSON.stringify(wanted)) {
+    const mismatch = sessionMismatch(titles, sessions.map((session) => session.title ?? ''));
+    if (mismatch !== undefined) {
+      const { wanted, listed } = mismatch;
       throw new Error(`expectSessions() wanted session/list to return ${JSON.stringify(wanted)}, but it returns ${JSON.stringify(listed)}.\n${this.describe()}`);
     }
   }
