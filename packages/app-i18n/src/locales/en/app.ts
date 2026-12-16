@@ -31,6 +31,8 @@ export default {
     'Sessions are still in progress and will be interrupted. Remote Control is also running — quitting the app will stop it',
   quitConfirmQuit: 'Quit',
   quitConfirmCancel: 'Cancel',
+  restartConfirmTitle: 'Restart Kimi Code?',
+  restartConfirmAction: 'Restart',
   updateRestartTitle: 'Restart and update Kimi Code?',
   updateRestartMessage: 'Sessions are still in progress on this machine and will be interrupted by the restart.',
   updateRestartMessageSessions: 'These sessions are still in progress and will be interrupted by the restart:',

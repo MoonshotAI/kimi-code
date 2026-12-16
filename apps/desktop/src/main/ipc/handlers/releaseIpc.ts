@@ -17,7 +17,8 @@ import {
   getPrPreviewState,
   startPrPreview,
 } from '../../release/pr-preview';
-import { shouldBlockQuit } from '../../app/quit-confirm';
+import { getPrPreviewRuntimeContext } from '../../release/pr-preview-runtime';
+import { shouldBlockRelaunch } from '../../app/quit-confirm';
 import { getMainWindow, sendToRenderer } from '../../window/window-registry';
 import { getRemoteControlRestoreState, setRemoteControlPreviousEnabled, setRemoteControlRestoreEnabled } from '../../app/ui-state';
 import { stableSettingsPrecheck, stableUserDataDir, writeImportMarker } from '../../release/stable-settings-import';
@@ -37,6 +38,15 @@ import { IPC } from '../ipc-channels';
 import { isMainRendererSender } from '../sender';
 
 export function registerReleaseIpc(): void {
+  const exitActivePrPreview = (): ReturnType<typeof exitPrPreview> =>
+    exitPrPreview({
+      shouldBlockRelaunch: () => shouldBlockRelaunch(getMainWindow()),
+    });
+  const previewRuntime = getPrPreviewRuntimeContext();
+  if (previewRuntime !== null) {
+    previewRuntime.requestExit = exitActivePrPreview;
+  }
+
   ipcMain.handle(IPC.updateGetStatus, () => getUpdateStatus());
   ipcMain.handle(IPC.updateCheck, () => requestUpdateCheck());
   ipcMain.handle(IPC.updateDownload, () => requestUpdateDownload());
@@ -87,7 +97,7 @@ export function registerReleaseIpc(): void {
       const needsRelaunch =
         parsed.enabled !== currentState.appliedEnabled ||
         !areRuntimeEnvironmentOverridesEqual(nextResolved, currentState.appliedOverrides);
-      if (needsRelaunch && (await shouldBlockQuit(getMainWindow(), { interceptWindowClose: false }))) {
+      if (needsRelaunch && (await shouldBlockRelaunch(getMainWindow()))) {
         return { status: 'cancelled' };
       }
       writeRuntimeEnvironment(parsed);
@@ -136,7 +146,7 @@ export function registerReleaseIpc(): void {
     }
     return startPrPreview(input, {
       onProgress: (progress) => sendToRenderer(IPC.prPreviewProgress, progress),
-      shouldBlockRelaunch: () => shouldBlockQuit(getMainWindow(), { interceptWindowClose: false }),
+      shouldBlockRelaunch: () => shouldBlockRelaunch(getMainWindow()),
     });
   });
   ipcMain.handle(IPC.prPreviewCancel, (event) => {
@@ -145,9 +155,7 @@ export function registerReleaseIpc(): void {
   });
   ipcMain.handle(IPC.prPreviewExit, (event) => {
     if (!prPreviewAllowed(event)) return { status: 'unavailable' as const };
-    return exitPrPreview({
-      shouldBlockRelaunch: () => shouldBlockQuit(getMainWindow(), { interceptWindowClose: false }),
-    });
+    return exitActivePrPreview();
   });
   ipcMain.handle(IPC.prPreviewDismissRollback, (event) => {
     if (!prPreviewAllowed(event)) return;
@@ -156,7 +164,7 @@ export function registerReleaseIpc(): void {
   ipcMain.handle(IPC.canaryImportStableSettings, async () => {
     const precheck = stableSettingsPrecheck(app.getVersion(), process.platform, app.getPath('appData'));
     if (precheck !== 'ok') return { status: precheck };
-    if (await shouldBlockQuit(getMainWindow(), { interceptWindowClose: false })) {
+    if (await shouldBlockRelaunch(getMainWindow())) {
       return { status: 'cancelled' };
     }
     try {
