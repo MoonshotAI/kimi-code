@@ -28,6 +28,8 @@ const emit = defineEmits<{
   setPermission: [mode: PermissionMode];
   rename: [title: string];
   togglePin: [];
+  fork: [];
+  openSideChat: [];
   archive: [];
   deleteSession: [];
 }>();
@@ -149,6 +151,14 @@ function submitRename(): void {
           <button type="button" class="m-sheet-row" @click="startRename">
             <Icon name="pencil" size="sm" />
             <span>{{ t('sidebar.rename') }}</span>
+          </button>
+          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('fork')">
+            <Icon name="git-fork" size="sm" />
+            <span>{{ t('header.forkSession') }}</span>
+          </button>
+          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('openSideChat')">
+            <Icon name="side-chat" size="sm" />
+            <span>{{ t('sideChat.title') }}</span>
           </button>
           <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('archive')">
             <Icon name="archive" size="sm" />

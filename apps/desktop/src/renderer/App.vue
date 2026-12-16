@@ -2727,6 +2727,8 @@ function openPr(url: string): void {
       @open-settings="showMobileSettings = true"
       @set-permission="setPermission($event)"
       @toggle-pin="togglePinFromHeader($event)"
+      @fork="void client.forkSession()"
+      @open-side-chat="toggleBtwPanel"
     />
 
     <ConversationPane

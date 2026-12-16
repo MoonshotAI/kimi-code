@@ -430,3 +430,75 @@ describe('Mobile session navigation and fixed project pagination', () => {
     expect(host.querySelector<HTMLElement>('.ms-chat-head')!.style.display).toBe('none');
   });
 });
+
+describe('Mobile chat header more menu actions', () => {
+  function mountDetail(activeIdRef: { value: string }, onFork: () => void, onOpenSideChat: () => void): void {
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          groups: [],
+          flatSessions: [],
+          pinnedSessions: [],
+          activeWorkspaceId: 'w1',
+          activeId: activeIdRef.value,
+          mainView: 'chat',
+          status: baseStatus,
+          sessionTitle: 'Session One',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+          onFork,
+          onOpenSideChat,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+  }
+
+  function findMenuRow(label: string): HTMLButtonElement {
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('.fake-sheet .mch-menu-list .m-sheet-row')];
+    const row = rows.find((el) => el.textContent?.trim() === label);
+    if (!row) throw new Error(`menu row not found: ${label}; got ${rows.map((el) => el.textContent?.trim()).join(', ')}`);
+    return row;
+  }
+
+  it('lists Fork session and Side Chat in the detail more menu and emits the matching actions', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/sessions/s1?rc=1');
+    const onFork = vi.fn();
+    const onOpenSideChat = vi.fn();
+    mountDetail(ref('s1'), onFork, onOpenSideChat);
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.ms-chat-head .mch-more-btn')!.click();
+    await nextTick();
+    findMenuRow('分叉会话').click();
+    await nextTick();
+    expect(onFork).toHaveBeenCalledTimes(1);
+    expect(onOpenSideChat).not.toHaveBeenCalled();
+    expect(document.querySelector('.fake-sheet .mch-menu-list')).toBeNull();
+
+    host.querySelector<HTMLButtonElement>('.ms-chat-head .mch-more-btn')!.click();
+    await nextTick();
+    findMenuRow('侧边聊天').click();
+    await nextTick();
+    expect(onOpenSideChat).toHaveBeenCalledTimes(1);
+    expect(onFork).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates the detail URL to the newly active session after a fork switches sessions', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/sessions/s-old?rc=1');
+    const activeIdRef = ref('s-old');
+    mountDetail(activeIdRef, vi.fn(), vi.fn());
+    await nextTick();
+
+    activeIdRef.value = 's-forked';
+    await nextTick();
+    await nextTick();
+
+    expect(window.location.pathname).toBe('/sessions/s-forked');
+  });
+});

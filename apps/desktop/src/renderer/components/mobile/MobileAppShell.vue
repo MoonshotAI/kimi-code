@@ -67,6 +67,8 @@ const emit = defineEmits<{
   openSettings: [];
   setPermission: [mode: PermissionMode];
   togglePin: [id: string];
+  fork: [];
+  openSideChat: [];
 }>();
 
 const { t } = useI18n();
@@ -138,6 +140,9 @@ function onPopState(): void {
 watch(
   () => [props.mainView, props.activeId] as const,
   ([mainView, activeId], prev) => {
+    if (narrowDetail.value?.kind === 'chat' && activeId && narrowDetail.value.sessionId !== activeId) {
+      narrowDetail.value = { kind: 'chat', sessionId: activeId };
+    }
     if (isWideMobile.value || narrowDetail.value !== null || mainView !== 'chat') return;
     const prevActiveId = prev[1];
     if (activeId && activeId !== prevActiveId) {
@@ -573,6 +578,8 @@ defineExpose({ openAddProject });
         @back="backToList()"
         @set-permission="(m) => emit('setPermission', m)"
         @toggle-pin="emit('togglePin', activeId)"
+        @fork="emit('fork')"
+        @open-side-chat="emit('openSideChat')"
         @rename="(title) => emit('renameSession', activeId, title)"
         @archive="emit('archiveSession', activeId); backToList()"
         @delete-session="emit('deleteSession', activeId); backToList()"
