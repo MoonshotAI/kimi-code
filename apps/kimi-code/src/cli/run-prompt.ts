@@ -1,4 +1,40 @@
+import { readFile } from 'node:fs/promises';
+import type { Readable } from 'node:stream';
+
 import type { CLIOptions } from './options';
+
+export async function readStdinText(stdin: Readable = process.stdin): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stdin as AsyncIterable<Buffer | string>) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export async function resolvePromptInput(opts: CLIOptions): Promise<CLIOptions> {
+  if (opts.promptStdin === true) {
+    let prompt: string;
+    try {
+      prompt = await readStdinText();
+    } catch (error) {
+      throw new Error(
+        `Failed to read prompt from stdin: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    return { ...opts, prompt, promptStdin: false };
+  }
+  const path = opts.promptFile;
+  if (path === undefined) return opts;
+  try {
+    return { ...opts, prompt: await readFile(path, 'utf8'), promptFile: undefined };
+  } catch (error) {
+    throw new Error(
+      `Failed to read prompt file "${path}": ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
 
 export async function raceWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
   let timedOut = false;
@@ -32,7 +68,7 @@ export interface PromptRunIO {
 }
 
 export interface PromptProcess {
-  once(signal: NodeJS.Signals, listener: () => Promise<void>): unknown;
+  on(signal: NodeJS.Signals, listener: () => Promise<void>): unknown;
   off(signal: NodeJS.Signals, listener: () => Promise<void>): unknown;
   exit(code?: number): never | void;
 }
@@ -65,25 +101,25 @@ export function installPromptTerminationCleanup(
   cleanup: () => Promise<void>,
 ): () => void {
   let terminating = false;
-  const exitAfterCleanup = async (signal: NodeJS.Signals): Promise<void> => {
-    if (terminating) return;
-    terminating = true;
-    try {
-      await cleanup();
-    } finally {
-      promptProcess.exit(signalExitCode(signal));
-    }
-  };
-  const onSigint = () => exitAfterCleanup('SIGINT');
-  const onSigterm = () => exitAfterCleanup('SIGTERM');
-  const onSighup = () => exitAfterCleanup('SIGHUP');
-  promptProcess.once('SIGINT', onSigint);
-  promptProcess.once('SIGTERM', onSigterm);
-  promptProcess.once('SIGHUP', onSighup);
+  const handlers = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((signal) => {
+    const exitCode = signalExitCode(signal);
+    const handler = async (): Promise<void> => {
+      if (terminating) {
+        promptProcess.exit(exitCode);
+        return;
+      }
+      terminating = true;
+      try {
+        await cleanup();
+      } finally {
+        promptProcess.exit(exitCode);
+      }
+    };
+    promptProcess.on(signal, handler);
+    return [signal, handler] as const;
+  });
   return () => {
-    promptProcess.off('SIGINT', onSigint);
-    promptProcess.off('SIGTERM', onSigterm);
-    promptProcess.off('SIGHUP', onSighup);
+    for (const [signal, handler] of handlers) promptProcess.off(signal, handler);
   };
 }
 

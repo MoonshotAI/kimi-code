@@ -151,7 +151,6 @@ describe('pruneDiagnosticFiles', () => {
 describe('scheduleDiagnosticPruning', () => {
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllEnvs();
   });
 
   it('also prunes the crash root remembered before KIMI_CODE_HOME moved', async () => {

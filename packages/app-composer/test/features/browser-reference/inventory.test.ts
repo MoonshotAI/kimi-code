@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorState } from 'prosemirror-state';
 import { Slice } from 'prosemirror-model';
 import { closeHistory, undo, redo } from 'prosemirror-history';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { composerSchema, docToText, textToDoc } from '../../../src/model';
 import { composerPlugins } from '../../../src/runtime/plugins';
+import { createComposerEditor } from '../../../src/runtime/createEditor';
+import type { ComposerDocumentSnapshot } from '../../../src/model/snapshot';
+import type { ComposerEditorApi } from '../../../src/runtime/contracts';
 import { attachmentInventory } from '../../../src/features/attachment/inventory';
 import { activeBrowserReferenceIds, browserReferenceInventory, insertBrowserReferenceTransaction, updateBrowserReferenceTransaction } from '../../../src/features/browser-reference/inventory';
 import { browserTargetName } from '../../../src/features/browser-reference/name';
@@ -20,7 +24,7 @@ const capture: BrowserCapture = {
 };
 
 function initialState(): EditorState {
-  return EditorState.create({ schema: composerSchema, doc: textToDoc(''), plugins: composerPlugins() });
+  return EditorState.create({ schema: composerSchema, doc: textToDoc(''), plugins: composerPlugins([], () => undefined) });
 }
 
 function removeReference(state: EditorState, id: string): EditorState {
@@ -137,12 +141,60 @@ describe('browser reference editor inventory', () => {
   });
 
   it('replaces only the requested @ token and refuses to reuse or mutate identities', () => {
-    let state = EditorState.create({ doc: textToDoc('before @save after'), plugins: composerPlugins() });
+    let state = EditorState.create({ doc: textToDoc('before @save after'), plugins: composerPlugins([], () => undefined) });
     state = state.apply(insertBrowserReferenceTransaction(state, capture, { id: 'ref-a', captureId: capture.id }, { start: 7, end: 12 }));
     expect(docToText(state.doc)).toMatch(/^before \[按钮：保存\].* after$/);
     expect(() => insertBrowserReferenceTransaction(state, capture, { id: 'ref-a', captureId: capture.id })).toThrow('identity');
     expect(() => insertBrowserReferenceTransaction(state, { ...capture, label: 'changed' }, { id: 'ref-b', captureId: capture.id })).toThrow('immutable');
     expect(browserReferenceInventory(state).captures.get(capture.id)?.label).toBe('按钮：保存');
+  });
+});
+
+describe('browser reference pill reopen and edit round-trip', () => {
+  const editors: ComposerEditorApi[] = [];
+  afterEach(() => {
+    for (const editor of editors.splice(0)) editor.destroy();
+    document.body.replaceChildren();
+  });
+
+  it('opens from the pill anchor and reflects saved edits and undo/redo in the pill and snapshot', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const onOpen = vi.fn();
+    const snapshots: ComposerDocumentSnapshot[] = [];
+    const image: AttachmentEntry = { attId: 'screenshot', key: 'blob:screenshot', kind: 'image', name: 'capture.png', uploading: false, refCount: 0, fileId: 'file-example' };
+    const editor = createComposerEditor(host, {
+      initialText: '',
+      onChange: () => {},
+      handleKeyDown: () => false,
+      onBrowserReferenceOpen: onOpen,
+      onSnapshotChange: (snapshot) => snapshots.push(snapshot),
+      attachments: { getEntries: () => [image] },
+    });
+    editors.push(editor);
+    editor.insertBrowserReference(capture, { id: 'ref-a', captureId: capture.id, comment: 'Original comment', includeScreenshot: true });
+
+    const pill = host.querySelector<HTMLElement>('.browser-reference-pill[role="button"]')!;
+    expect(pill).not.toBeNull();
+    expect(pill.querySelector('.quote-pill-comment')?.textContent).toBe('Original comment');
+    pill.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith('ref-a', pill);
+
+    editor.updateBrowserReference('ref-a', 'Updated comment', false);
+    expect(pill.querySelector('.quote-pill-comment')?.textContent).toBe('Updated comment');
+    expect(pill.getAttribute('aria-label')).toContain('Updated comment');
+    expect(snapshots.at(-1)?.browserReferences).toEqual([{ id: 'ref-a', captureId: capture.id, comment: 'Updated comment', includeScreenshot: false }]);
+    expect(snapshots.at(-1)?.attachmentOrder).toEqual([]);
+
+    const mod = /mac|iphone|ipad|ipod/i.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+    editor.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ...mod, bubbles: true, cancelable: true }));
+    expect(pill.querySelector('.quote-pill-comment')?.textContent).toBe('Original comment');
+    expect(snapshots.at(-1)?.browserReferences?.[0]).toMatchObject({ comment: 'Original comment', includeScreenshot: true });
+    expect(snapshots.at(-1)?.attachmentOrder).toEqual(['screenshot']);
+
+    editor.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ...mod, shiftKey: true, bubbles: true, cancelable: true }));
+    expect(pill.querySelector('.quote-pill-comment')?.textContent).toBe('Updated comment');
+    expect(snapshots.at(-1)?.browserReferences?.[0]).toMatchObject({ comment: 'Updated comment', includeScreenshot: false });
   });
 });
 
@@ -152,7 +204,7 @@ it('retains the native binding when a pasted capture conflicts with a local reco
   const copied = buildComposerClipboardCopy(Slice.maxOpen(source.doc.content), () => undefined, browserReferenceInventory(source))!;
   let destination = initialState();
   destination = destination.apply(insertBrowserReferenceTransaction(destination, { ...capture, label: 'Existing label' }, { id: 'existing-ref', captureId: capture.id }));
-  const paste = buildAttachmentClipboardPaste(destination, copied.flavor);
+  const paste = buildAttachmentClipboardPaste(destination, copied.flavor, { entries: [], upsert: () => {} });
   expect(paste).not.toBeNull();
   destination = destination.apply(paste!);
   const remapped = [...browserReferenceInventory(destination).captures.values()].find((entry) => entry.id !== capture.id);

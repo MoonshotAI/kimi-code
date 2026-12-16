@@ -56,8 +56,8 @@ describe('sent message selection clipboard', () => {
     expect(payload.browserCaptures).toEqual([capture]);
     expect(payload.attachments).toHaveLength(1);
     expect(payload.attachments[0]?.fileId).toBe('shot-file');
-    const empty = EditorState.create({ schema: composerSchema, doc: textToDoc(''), plugins: composerPlugins() });
-    const restored = empty.apply(buildAttachmentClipboardPaste(empty, copy.flavor)!);
+    const empty = EditorState.create({ schema: composerSchema, doc: textToDoc(''), plugins: composerPlugins([], () => undefined) });
+    const restored = empty.apply(buildAttachmentClipboardPaste(empty, copy.flavor, { entries: [], upsert: () => {} })!);
     const references = [...browserReferenceInventory(restored).references.values()];
     expect(references).toHaveLength(1);
     expect(references[0]?.id).not.toBe('br_second');

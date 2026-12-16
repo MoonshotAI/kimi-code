@@ -105,6 +105,7 @@ export interface DefineRouteOptions<
   operationId?: string;
   consumes?: string[];
   hide?: boolean;
+  deprecated?: boolean;
 }
 
 export interface RouteDefinition<
@@ -141,6 +142,18 @@ export interface GetRouteHost {
 
 export interface PostRouteHost {
   post: RouteMethod<{ id: string; body: unknown; params: unknown; headers: Record<string, unknown> }>;
+}
+
+export interface PutRouteHost {
+  put: RouteMethod<{ id: string; body: unknown; params: unknown; headers: Record<string, unknown> }>;
+}
+
+export interface PatchRouteHost {
+  patch: RouteMethod<{ id: string; body: unknown; params: unknown }>;
+}
+
+export interface DeleteRouteHost {
+  delete: RouteMethod<{ id: string; params: unknown }>;
 }
 
 export function defineRoute<
@@ -217,6 +230,9 @@ export function defineRoute<
   }
   if (options.hide === true) {
     schema['hide'] = true;
+  }
+  if (options.deprecated === true) {
+    schema['deprecated'] = true;
   }
 
   return {

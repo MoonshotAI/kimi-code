@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import type { SessionAdminBatchDirection, SessionAdminStatusFilter } from '@moonshot-ai/app-client/client';
 import FilterSelect from './FilterSelect.vue';
 import MultiSelectMenu from './MultiSelectMenu.vue';
@@ -12,6 +13,7 @@ import SessionAdminPagination from './SessionAdminPagination.vue';
 
 const { t } = useI18n();
 const client = useKimiWebClient();
+const { workspacesView } = useWorkspaceViews();
 
 defineProps<{
   batchRunning: SessionAdminBatchDirection | null;
@@ -28,7 +30,7 @@ const loading = computed(() => client.sessionAdminLoading.value);
 const page = computed(() => client.sessionAdminPage.value);
 const pageSize = computed(() => client.sessionAdminPageSize.value);
 const workspaces = computed(() =>
-  client.workspacesView.value.map((w) => ({ id: w.id, name: w.name })),
+  workspacesView.value.map((w) => ({ id: w.id, name: w.name })),
 );
 
 type TimePreset = 'all' | '3d' | '7d' | '30d';
@@ -164,10 +166,10 @@ const timeOptions = computed(() => [
             :aria-label="t('admin.filterTime')"
           />
           <div class="sa-f-actions">
-            <Button variant="primary" size="sm" @click="applyQuery">
+            <Button variant="primary" @click="applyQuery">
               {{ t('admin.query') }}
             </Button>
-            <Button variant="ghost" size="sm" @click="resetQuery">
+            <Button variant="secondary" @click="resetQuery">
               {{ t('admin.reset') }}
             </Button>
           </div>
@@ -177,7 +179,7 @@ const timeOptions = computed(() => [
           :items="items"
           :total="total"
           :loading="loading"
-          :workspaces="client.workspacesView.value"
+          :workspaces="workspacesView"
           :batch-running="batchRunning"
           @archive-sessions="emit('archiveSessions', $event)"
           @restore-sessions="emit('restoreSessions', $event)"

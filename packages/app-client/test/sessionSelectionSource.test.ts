@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createSessionSelection } from '../src/client/sessionSelection';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
+import { sessionShellStore } from '../src/stores/sessionShell';
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
 
@@ -50,13 +52,13 @@ function createWorkspaceState(
   getSession: (sessionId: string) => Promise<AppSession>,
   whenMainConversationLoaded?: (sessionId: string) => Promise<void>,
 ) {
-  const state = { sessionLoading: false };
-  initClientApi({
+  sessionShellStore().sessionLoading = false;
+  initClientApi(createFakeKimiWebApi({
     getSession,
     getGitStatus: vi.fn().mockRejectedValue(new Error('not needed')),
     getSessionGoal: vi.fn(async () => null),
     getSessionWarnings: vi.fn(async () => []),
-  } as never);
+  } as never));
 
   const selection = createSessionSelection({
     modelProvider: { skillsBySession: ref({}), loadSkillsForSession: vi.fn() } as never,
@@ -67,13 +69,9 @@ function createWorkspaceState(
     whenMainConversationLoaded,
     markSessionStatusSettled: vi.fn(),
     writeSessionUrl: vi.fn(),
-    setMainView: vi.fn(),
-    setSessionLoading: (loading) => {
-      state.sessionLoading = loading;
-    },
   });
 
-  return { ...selection, state };
+  return selection;
 }
 
 describe('session selection source', () => {
@@ -117,7 +115,39 @@ describe('session selection source', () => {
     expect(trackMock).toHaveBeenCalledWith('session_created', {
       kind: 'resumed',
       source: 'notification',
+      is_worktree: false,
     });
+  });
+
+  it('marks resumed worktree sessions with is_worktree and product origin', async () => {
+    const worktreeSession: AppSession = {
+      ...session('wt-session'),
+      worktree: {
+        path: '/home/me/.kimi-code/worktrees/wd/wt-session',
+        branch: 'kimi/wt-session',
+        setup: {
+          status: 'ready',
+          purpose: 'create',
+          request: { sourceBranch: 'main' },
+          steps: [],
+          commandsRan: 1,
+          startedAt: '2026-01-01T00:00:00.000Z',
+          endedAt: '2026-01-01T00:00:01.000Z',
+        },
+      },
+    };
+    const workspace = createWorkspaceState(async () => worktreeSession);
+
+    await workspace.selectSession('wt-session', { urlMode: 'none', source: 'sidebar' });
+
+    expect(trackMock).toHaveBeenCalledWith('session_created', {
+      kind: 'resumed',
+      source: 'sidebar',
+      is_worktree: true,
+      worktree_origin: 'product',
+    });
+    expect(JSON.stringify(trackMock.mock.calls)).not.toContain('/home/me');
+    expect(JSON.stringify(trackMock.mock.calls)).not.toContain('kimi/wt-session');
   });
 
   describe.each(['before', 'after'] as const)('baseline settles %s a failed navigation', (order) => {
@@ -130,7 +160,7 @@ describe('session selection source', () => {
       );
       await workspace.selectSession('a', { urlMode: 'none' });
       expect(sessionsStore().activeSessionId).toBe('a');
-      expect(workspace.state.sessionLoading).toBe(true);
+      expect(sessionShellStore().sessionLoading).toBe(true);
 
       const selectB = workspace.selectSession('b', { urlMode: 'none' });
       if (order === 'before') {
@@ -143,11 +173,11 @@ describe('session selection source', () => {
       await selectB;
       expect(sessionsStore().activeSessionId).toBe('a');
       if (order === 'after') {
-        expect(workspace.state.sessionLoading).toBe(true);
+        expect(sessionShellStore().sessionLoading).toBe(true);
         baseline.resolve();
         await Promise.resolve();
       }
-      expect(workspace.state.sessionLoading).toBe(false);
+      expect(sessionShellStore().sessionLoading).toBe(false);
     });
   });
 
@@ -166,18 +196,18 @@ describe('session selection source', () => {
     await workspace.selectSession('a', { urlMode: 'none' });
     expect(baseline.mock.calls.map(([id]) => id)).toEqual(['a', 'b', 'a']);
     expect(sessionsStore().activeSessionId).toBe('a');
-    expect(workspace.state.sessionLoading).toBe(true);
+    expect(sessionShellStore().sessionLoading).toBe(true);
 
     if (outcome === 'resolve') oldA.resolve();
     else oldA.reject(new Error('Old baseline failed'));
     await Promise.resolve();
-    expect(workspace.state.sessionLoading).toBe(true);
+    expect(sessionShellStore().sessionLoading).toBe(true);
     b.resolve();
     await Promise.resolve();
-    expect(workspace.state.sessionLoading).toBe(true);
+    expect(sessionShellStore().sessionLoading).toBe(true);
     currentA.resolve();
     await Promise.resolve();
-    expect(workspace.state.sessionLoading).toBe(false);
+    expect(sessionShellStore().sessionLoading).toBe(false);
   });
 
   it('skips an already aborted session fetch even if the API ignores cancellation', async () => {
@@ -215,7 +245,11 @@ describe('session selection source', () => {
     expect(getSession).toHaveBeenCalledWith('linked', undefined);
     expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['linked']);
     expect(sessionsStore().activeSessionId).toBe('linked');
-    expect(trackMock).toHaveBeenCalledWith('session_created', { kind: 'resumed', source: 'deep_link' });
+    expect(trackMock).toHaveBeenCalledWith('session_created', {
+      kind: 'resumed',
+      source: 'deep_link',
+      is_worktree: false,
+    });
     expect(warningsStore().warnings).toEqual([]);
   });
 

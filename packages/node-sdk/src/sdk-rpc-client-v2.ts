@@ -139,14 +139,16 @@ import { workDirToPin } from '@moonshot-ai/agent-core-v2/session/workspaceContex
 import { ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { IEventDispatcher } from '@moonshot-ai/agent-core-v2/state/eventDispatcher';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/handler';
+import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
+import { AgentStatusUpdated } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageEvents';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2/features/tower/towerRateLimit';
-import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/tools/status/statusReader';
-import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
+import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
+import { loadMcpServers } from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
-import { IWorktreeService } from '@moonshot-ai/agent-core-v2/app/worktree/worktree';
-import { fsSuggestRequestSchema } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
+import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
@@ -184,7 +186,10 @@ import {
   type HostUiCapability,
   IAgentTowerService,
   IBootstrapService,
+  visibilityClientKind,
+  type Page,
   IConfigService,
+  IOAuthService,
   IEventService,
   IFeedbackService,
   IFlagService,
@@ -221,6 +226,7 @@ import {
   programForSession,
   environmentEntryInfo,
   snapshotAgentEnvironmentBinding,
+  sessionWorktreeProperties,
   reloadProgramForSession,
   resumeSessionById,
   sessionDirOf,
@@ -252,6 +258,8 @@ import {
   type SessionSummary as V2SessionSummary,
   type ProjectInstance,
   type ProjectInstanceLease,
+  type ClientKind,
+  IImageLimitsService,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -264,11 +272,12 @@ import {
 } from '@moonshot-ai/klient';
 import { RegistryImportError } from '#/catalog';
 import { createKlient } from '@moonshot-ai/klient/memory';
-import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
+import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-account';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 
-import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
-import { KimiAuthFacade } from '#/auth';
+import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
+import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
+import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
 import type { AgentContextData } from '#/context';
 import { ErrorCodes, isKimiErrorCode, KimiError, type KimiErrorCode } from '#/errors';
@@ -280,6 +289,7 @@ import {
   SDKRpcClientBase,
   type ActivatePluginCommandRpcInput,
   type ActivateSkillRpcInput,
+  type CancelRpcInput,
   type ConfigSectionChange,
   type ImportContextRpcInput,
   type MoveSessionRpcInput,
@@ -308,6 +318,7 @@ import type {
   CapabilityInstallOptions,
   CapabilityStatus,
   CompactOptions,
+  CompactResult,
   ConfigDiagnostics,
   CreateGoalInput,
   EditGoalObjectiveInput,
@@ -332,6 +343,7 @@ import type {
   ListSessionsOptions,
   McpManagedServerInfo,
   McpServerConfig,
+  ResumeGoalInput,
   McpServerInfo,
   McpServerLocator,
   McpStartupMetrics,
@@ -361,6 +373,8 @@ import type {
   GitStatusSummary,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   TelemetryClient,
   Unsubscribe,
   UploadFileOptions,
@@ -397,7 +411,15 @@ import type {
   WorktreeListing,
   WorktreeRemovalCheck,
 } from '#/worktree';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { z } from 'zod';
+
+const suggestFilesInputSchema = z.object({
+  query: z.string(),
+  limit: z.number().int().min(1).max(200).optional(),
+  followGitignore: z.boolean().optional(),
+  additionalDirs: z.array(z.string()).max(32).optional(),
+});
 
 export interface SDKRpcClientV2Options {
   readonly homeDir?: string;
@@ -418,6 +440,7 @@ export interface SDKRpcClientV2Options {
   readonly uiMode?: string;
   /** UI surfaces this host renders; forwarded as `BootstrapInput.args.uiCapabilities`. */
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly clientKind?: ClientKind;
 }
 
 /**
@@ -523,11 +546,15 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     });
     ensureKimiHome(this.homeDir);
     this.telemetry = options.telemetry ?? noopTelemetryClient;
+    let notifyIdentityChanged: (change: KimiAuthIdentityChange) => void = () => {};
     this.auth = new KimiAuthFacade({
       homeDir: this.homeDir,
       configPath: this.configPath,
+      configStore: engineAuthConfigStore(this.configPath, () => this.app.accessor.get(IConfigService)),
       identity: this.identity,
       onRefresh: options.onOAuthRefresh,
+      onIdentityChanged: (change) => notifyIdentityChanged(change),
+      telemetry: this.telemetry,
     });
 
     const identity = assertKimiHostIdentity(this.identity);
@@ -542,11 +569,24 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           agentFiles: options.agentFiles,
           nonInteractive: options.nonInteractive,
           uiCapabilities: options.uiCapabilities,
+          clientKind: options.clientKind,
         },
       },
       [...logSeed(resolveLoggingConfig({ homeDir: this.homeDir, env: process.env }))],
     );
     this.app = app;
+    notifyIdentityChanged = (change) => {
+      const oauth = app.accessor.get(IOAuthService);
+      const notify = () => oauth.notifyIdentityChanged({
+        provider: change.providerName,
+        kind: change.kind,
+      });
+      if (change.kind === 'logged_out') {
+        notify();
+        return;
+      }
+      void app.accessor.get(IConfigService).reload().catch(() => undefined).then(notify);
+    };
     this.remoteEnvironmentProvider = app.accessor
       .get(IEnvironmentService)
       .addProvider(
@@ -798,12 +838,20 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * workspace instance's local fs or a live session's own working directory.
    */
   override async suggestFiles(workDir: string, input: SuggestFilesInput): Promise<SuggestFilesResult | undefined> {
-    const parsed = fsSuggestRequestSchema.safeParse({
-      query: input.query,
-      limit: input.limit ?? 50,
-      follow_gitignore: input.followGitignore ?? true,
-      show_hidden: false,
-    });
+    let final: SuggestFilesResult | undefined;
+    for await (const event of this.suggestFilesStream(workDir, input)) {
+      if (event.phase === 'final') {
+        final = { items: event.items, truncated: event.truncated };
+      }
+    }
+    return final;
+  }
+
+  override async *suggestFilesStream(
+    workDir: string,
+    input: SuggestFilesStreamInput,
+  ): AsyncGenerator<SuggestFilesStreamEvent> {
+    const parsed = suggestFilesInputSchema.safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const where = issue !== undefined && issue.path.length > 0 ? `${String(issue.path[0])}: ` : '';
@@ -812,9 +860,20 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         `suggestFiles ${where}${issue?.message ?? 'invalid input'}`,
       );
     }
-    const suggest = async (fs: { suggest(input: typeof parsed.data): Promise<{ items: readonly { path: string; name: string; kind: 'file' | 'directory' | 'symlink'; match_positions: readonly number[] }[]; truncated: boolean }> }) => {
-      const result = await fs.suggest(parsed.data);
-      return {
+    const request: FsSuggestRequest = {
+      query: parsed.data.query,
+      limit: parsed.data.limit ?? 50,
+      follow_gitignore: parsed.data.followGitignore ?? true,
+      show_hidden: false,
+    };
+    const signal = input.signal;
+    const streamFs = async function* (
+      fs: {
+        suggest(req: FsSuggestRequest, signal?: AbortSignal): Promise<FsSuggestResponse>;
+        suggestStream?(req: FsSuggestRequest, signal?: AbortSignal): AsyncIterable<FsSuggestStreamEvent>;
+      },
+    ): AsyncGenerator<SuggestFilesStreamEvent> {
+      const toResult = (result: FsSuggestResponse): SuggestFilesResult => ({
         items: result.items.map((item) => ({
           path: item.path,
           name: item.name,
@@ -822,12 +881,53 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           matchPositions: item.match_positions,
         })),
         truncated: result.truncated,
-      };
+      });
+      if (fs.suggestStream === undefined) {
+        const result = await fs.suggest(request, signal);
+        if (!signal?.aborted) yield { phase: 'final', ...toResult(result) };
+        return;
+      }
+      for await (const event of fs.suggestStream(request, signal)) {
+        if (signal?.aborted) return;
+        yield { phase: event.phase, ...toResult(event.response) };
+      }
     };
+
     if (input.sessionId !== undefined) {
-      return suggest(this.requireLiveSession(input.sessionId).accessor.get(ISessionWorkdir).fs);
+      yield* streamFs(this.requireLiveSession(input.sessionId).accessor.get(ISessionWorkdir).fs);
+      return;
     }
-    return this.withWorkdir('suggestFiles', workDir, ({ workdir }) => suggest(workdir.fs));
+
+    const dir = normalizeRequiredWorkDir('suggestFilesStream', workDir);
+    await assertUsableWorkDir(this.engineAccessor.get(IHostFileSystem), dir);
+    const lease = await this.engineAccessor.get(IProjectInstanceManager).acquire({ cwd: dir });
+    try {
+      const { instance } = lease;
+      const pinned = workDirToPin(dir, instance.root);
+      const workdir = await instance.program.acquireWorkdir('local', pinned ?? instance.root, pinned === undefined);
+      try {
+        const extraDirs = parsed.data.additionalDirs ?? [];
+        if (extraDirs.length === 0) {
+          yield* streamFs(workdir.fs);
+          return;
+        }
+        await workdir.dirs.ready;
+        const resolvedExtraDirs = await workdir.localConfig.resolveAdditionalDirs(dir, extraDirs);
+        const scopedFs = new ProjectFsService(
+          { workspaceId: instance.id, cwd: dir },
+          { primary: dir, additionalDirs: [...new Set([...workdir.dirs.additionalDirs, ...resolvedExtraDirs])] },
+          workdir.hostFs,
+          this.engineAccessor.get(IEnvironmentService),
+          this.engineAccessor.get(ITelemetryService),
+          instance.program.git,
+        );
+        yield* streamFs(scopedFs);
+      } finally {
+        workdir.dispose();
+      }
+    } finally {
+      lease.dispose();
+    }
   }
 
   /**
@@ -884,7 +984,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   override async removeWorktree(input: RemoveWorktreeInput): Promise<void> {
     await this.configReady;
-    return withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
+    await withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
   }
 
   /**
@@ -1060,6 +1160,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     };
   }
 
+  override onConfigDiagnosticsChanged(
+    listener: (diagnostics: ConfigDiagnostics) => void,
+  ): Unsubscribe {
+    const subscription = this.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+      listener(diagnosticsToConfigDiagnostics(diagnostics));
+    });
+    return () => {
+      subscription.dispose();
+    };
+  }
+
   /**
    * A v1 patch is one deep-merge over the whole document; v2 deep-merges
    * per domain with the same plain-object-recursive / array-replace
@@ -1214,9 +1325,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * v2 stays live.
    */
   override async listPluginCommands(
-    input: SessionIdRpcInput,
+    _input: SessionIdRpcInput,
   ): Promise<readonly PluginCommandDef[]> {
-    void input;
     return this.listPluginCommandsGlobal();
   }
 
@@ -1593,37 +1703,40 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         }
       }),
     );
+    const viewKind = visibilityClientKind(this.engineAccessor.get(IBootstrapService).clientKind);
+    const visibility = input.sessionId === undefined ? viewKind : undefined;
     const toSummaries = (items: readonly V2SessionSummary[]): SessionSummary[] =>
       items.flatMap((item) => this.mapIndexSummary(item, workspacesById) ?? []);
-    if (workDir !== undefined && input.sessionId === undefined) {
-      const projectSessions = this.engineAccessor.get(IProjectSessions);
-      const query = {
-        includeArchived: input.includeArchived,
-        limit: input.limit,
-        before: input.before,
-      };
-      const page =
-        input.scope === 'project'
-          ? await projectSessions.listForProject(workDir, query)
-          : await projectSessions.listForWorkdir(workDir, query);
-      return { items: toSummaries(page.items), nextCursor: page.nextCursor };
-    }
+    const fetchPage = (
+      limit: number | undefined,
+      before: string | undefined,
+    ): Promise<Page<V2SessionSummary>> => {
+      const query = { includeArchived: input.includeArchived, limit, before, visibility };
+      if (workDir !== undefined && input.sessionId === undefined) {
+        const projectSessions = this.engineAccessor.get(IProjectSessions);
+        return input.scope === 'project'
+          ? projectSessions.listForProject(workDir, query)
+          : projectSessions.listForWorkdir(workDir, query);
+      }
+      return this.klient.global.sessions.list({
+        sessionId: input.sessionId,
+        ...query,
+      });
+    };
     const collected: SessionSummary[] = [];
     let before = input.before;
     for (;;) {
       const remaining = input.limit === undefined ? undefined : input.limit - collected.length;
       if (remaining !== undefined && remaining <= 0) break;
-      const page = await this.klient.global.sessions.list({
-        sessionId: input.sessionId,
-        includeArchived: input.includeArchived,
-        limit: remaining,
-        before,
-      });
+      const page = await fetchPage(remaining, before);
       if (page.items.length === 0) return { items: collected, nextCursor: undefined };
       collected.push(...toSummaries(page.items));
-      if (page.nextCursor === undefined) return { items: collected, nextCursor: undefined };
       before = page.nextCursor;
+      if (before === undefined) return { items: collected, nextCursor: undefined };
       if (input.limit === undefined) return { items: collected, nextCursor: before };
+      if (collected.length >= input.limit) {
+        return { items: collected, nextCursor: collected.at(-1)!.id };
+      }
     }
     return { items: collected, nextCursor: before };
   }
@@ -1639,7 +1752,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     item: V2SessionSummary,
     workspacesById: ReadonlyMap<string, { readonly root: string }>,
   ): SessionSummary | undefined {
-    const projectRoot = workspacesById.get(item.workspaceId)?.root;
+    const projectRoot = workspacesById.get(item.projectId)?.root;
     const workDir = item.cwd ?? projectRoot;
     if (workDir === undefined) return undefined;
     const liveHandle = getLiveSessionById(this.engineAccessor, item.id);
@@ -1656,7 +1769,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       projectWorkDir: projectRoot === undefined ? undefined : normalizeWorkDir(projectRoot),
       sessionDir: sessionDirOf(
         bootstrapService.homeDir,
-        projectPersistenceScope(bootstrapService.scope('sessions'), item.workspaceId),
+        projectPersistenceScope(bootstrapService.scope('sessions'), item.projectId),
         item.id,
       ),
     });
@@ -1904,7 +2017,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         if (summary === undefined) return undefined;
         const sessionDir = sessionDirOf(
           bootstrap.homeDir,
-          projectPersistenceScope(bootstrap.scope('sessions'), summary.workspaceId),
+          projectPersistenceScope(bootstrap.scope('sessions'), summary.projectId),
           sessionId,
         );
         return foldAgentWireReplay(
@@ -1941,10 +2054,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
               { details: { sessionId } },
             );
           }
-          if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+          const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+          if (compaction.compacting !== null || compaction.pendingManual !== null) {
             throw new KimiError(
               ErrorCodes.TURN_AGENT_BUSY,
-              `Session "${sessionId}" cannot be reloaded while compaction is running`,
+              `Session "${sessionId}" cannot be reloaded while compaction is scheduled or running`,
               { details: { sessionId } },
             );
           }
@@ -2366,36 +2480,41 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * run: v1's cancel cascades from the agent's turn to every foreground
    * subagent run of the session, and /init is the one session-level run v2
    * keeps off the agent turn lane — its abort controller lives in
-   * `ISessionInitService` (a silent no-op when no init is running).
+   * `ISessionInitService` (a silent no-op when no init is running). With a
+   * `promptId` only that prompt is cancelled: its turn when it is running,
+   * otherwise the prompt itself before its turn starts; /init is left alone.
    */
-  override async cancel(input: SessionIdRpcInput): Promise<void> {
+  override async cancel(input: CancelRpcInput): Promise<void> {
     const session = this.requireLiveSession(input.sessionId);
+    if (input.promptId !== undefined) {
+      const agent = await this.agentFacade(input.sessionId);
+      return agent.cancel({ promptId: input.promptId });
+    }
     session.accessor.get(ISessionInitService).cancelInit();
     const agent = await this.agentFacade(input.sessionId);
     return agent.cancel();
   }
 
   /**
-   * Through the agent scope (`IAgentFullCompactionService.begin`) — no klient
-   * facade exists. Same semantics as v1's `beginCompaction`: a manual
-   * compaction launches the summarizer immediately in the background, is a
-   * silent no-op while one is already running, and rejects with
-   * `compaction.unable` on an empty history or an active turn.
+   * Through the agent scope (`IAgentFullCompactionService.submitManual`):
+   * starts immediately when idle, or schedules a turn-boundary compaction
+   * after the active turn while holding queued prompts until it finishes.
    */
-  override async compact(input: SessionIdRpcInput & CompactOptions): Promise<void> {
-    await this.withStaleReload(input.sessionId, async () => {
+  override async compact(input: SessionIdRpcInput & CompactOptions): Promise<CompactResult> {
+    return this.withStaleReload(input.sessionId, async () => {
       const agent = await this.agentScope(input.sessionId);
-      agent.accessor.get(IAgentFullCompactionService).begin({
-        source: 'manual',
+      const ack = agent.accessor.get(IAgentFullCompactionService).submitManual({
+        ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
         instruction: input.instruction,
       });
+      return { promptId: ack.promptId, acceptedAs: ack.acceptedAs };
     });
   }
 
   /**
    * Through the agent scope (`IAgentFullCompactionService.cancel`) — no
-   * klient facade exists. Aborts the in-flight compaction; a no-op when idle,
-   * like v1.
+   * klient facade exists. Cancels a scheduled turn-boundary compaction or
+   * aborts the in-flight compaction; a no-op when idle, like v1.
    */
   override async cancelCompaction(input: SessionIdRpcInput): Promise<void> {
     const agent = await this.agentScope(input.sessionId);
@@ -2446,11 +2565,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     if (loop.history().length === 0) return;
     const accepted = loop.replaceHistory([], 'clear', () => {
       void agent.accessor.get(IEventDispatcher).dispatch(new ContextClear({ agentId: agentContextOf(agent).agentId }));
-      agent.accessor.get(ISessionTokenCountingService).rebase(agentContextOf(agent), {
-        length: 0,
-        tokens: 0,
-        measured: true,
-      });
+      void agent.accessor.get(IEventDispatcher).dispatch(
+        new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId, contextTokens: 0 }),
+      );
     });
     if (!accepted) throw new KimiError(ErrorCodes.INTERNAL, 'Loop rejected cleared history');
   }
@@ -2486,9 +2603,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       capability.max_input_tokens ?? capability.max_context_tokens,
     );
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     loop.remind(historyEntryFromContext(message));
     loop.flushReminders();
+    await agent.accessor.get(IEventDispatcher).dispatch(
+      new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId }),
+    );
   }
 
   /**
@@ -2638,7 +2758,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   override async getSessionWarnings(input: SessionIdRpcInput) {
     const agent = await this.agentScope(input.sessionId);
-    let warning = agent.accessor.get(IAgentLoopService).getAgentsMdWarning();
+    const loop = agent.accessor.get(IAgentLoopService);
+    let warning = loop.getAgentsMdWarning();
     if (warning === undefined) {
       const session = this.requireLiveSession(input.sessionId);
       const prepared = await prepareSystemPromptContext(
@@ -2652,9 +2773,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       );
       warning = prepared.agentsMdWarning;
     }
-    return warning === undefined
-      ? []
-      : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }];
+    return [
+      ...(warning === undefined
+        ? []
+        : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }]),
+      ...loop.getManagedFallbackWarnings().map((message) => ({
+        code: 'managed-policy-fallback',
+        message,
+        severity: 'warning' as const,
+      })),
+    ];
   }
 
   /**
@@ -2781,9 +2909,13 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return agent.accessor.get(IAgentGoalService).pauseGoal();
   }
 
-  override async resumeGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {
+  override async resumeGoal(input: SessionIdRpcInput & ResumeGoalInput): Promise<GoalSnapshot> {
     const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).resumeGoal();
+    return agent.accessor.get(IAgentGoalService).resumeGoal({
+      reason: input.reason,
+      continueIfPaused: input.continueIfPaused,
+      continueIfBlocked: input.continueIfBlocked,
+    });
   }
 
   override async cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {
@@ -3293,12 +3425,19 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     telemetry: rpc.telemetry,
     ensureConfigFile: () => rpc.ensureConfigFile(),
     onClose: () => rpc.close(),
-    imageLimits: undefined,
+    imageLimits: rpc.engineAccessor.get(IImageLimitsService),
     sessionStartedProperties: options.sessionStartedProperties,
-    sessionStartedDynamicProperties: () => ({
-      experimental_flags: rpc.enabledExperimentalFlags(),
-      experimental_beta: rpc.experimentalBetaEnabled(),
-    }),
+    sessionStartedDynamicProperties: async ({ sessionId }) => {
+      const session = getLiveSessionById(rpc.engineAccessor, sessionId);
+      const worktrees = rpc.engineAccessor.get(IWorktreeService);
+      return {
+        experimental_flags: rpc.enabledExperimentalFlags(),
+        experimental_beta: rpc.experimentalBetaEnabled(),
+        ...(session === undefined
+          ? {}
+          : await sessionWorktreeProperties(session, (cwd) => worktrees.resolveCheckout(cwd))),
+      };
+    },
   });
 }
 

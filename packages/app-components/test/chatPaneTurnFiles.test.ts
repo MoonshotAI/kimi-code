@@ -24,7 +24,6 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       resolveImageUrl: (src: string) => src,
       skills: vue.ref([]),
       notify: vi.fn(),
-      detachTask: vi.fn(),
       unqueue: vi.fn(),
     }),
     getClientApi: () => ({}),
@@ -90,7 +89,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 it('reserves the turn diff card while changes load and fills it in place', async () => {

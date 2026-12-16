@@ -10,8 +10,9 @@ import { isMacosDesktop, sessionLinksSupported } from '@moonshot-ai/app-core/lib
 import { OpenInMenu } from '@moonshot-ai/app-components';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { Icon, IconButton, Menu, MenuItem, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, Tooltip } from '@moonshot-ai/app-ui';
+import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
 
 const { t } = useI18n();
@@ -20,14 +21,15 @@ const { sidebarTabs } = useSidebarTabs();
 const sessionLinkCopyable = sessionLinksSupported();
 
 const client = useKimiWebClient();
-const sessionViews = sessionViewsStore();
 
 const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
-  sessionInfoDisabled?: boolean;
+  debugContextEnabled?: boolean;
+  debugContextActive?: boolean;
 }>(), {
   sessionInfoEnabled: true,
-  sessionInfoDisabled: false,
+  debugContextEnabled: false,
+  debugContextActive: false,
 });
 
 const emit = defineEmits<{
@@ -35,18 +37,18 @@ const emit = defineEmits<{
   copyFinalSummary: [onCopied: (ok: boolean) => void];
   togglePin: [id: string];
   toggleSessionInfo: [];
+  toggleDebugContext: [];
 }>();
 
 const sessionId = computed(() => client.activeSessionId.value);
-const workspaceName = computed(() => client.visibleWorkspace.value?.name);
-const panelRoot = computed(() => workspacesStore().activePanelRoot);
-const sessionTitle = computed(() => sessionViews.activeSessionTitle);
+const { visibleWorkspace, activePanelRoot: panelRoot, isLocalWorkspace } = useWorkspaceViews();
+const workspaceName = computed(() => visibleWorkspace.value?.name);
+const { activeSessionTitle: sessionTitle, activeSessionPinned: pinned } = useSessionViews();
 const archived = client.activeSessionArchived;
-const pinned = computed(() => sessionViews.activeSessionPinned);
-const sessionInfoTooltip = computed(() => {
-  if (props.sessionInfoDisabled) return t('header.sessionInfoWideTable');
-  return props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo');
-});
+const sessionInfoTooltip = computed(() =>
+  props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
+);
+const debugContextShortcutKeys = computed(() => resolvedBindingKeys('toggleDebugContext'));
 
 const menuOpen = ref(false);
 const kebabRef = ref<InstanceType<typeof IconButton> | null>(null);
@@ -86,6 +88,17 @@ const nativeMenu = registerBrowserOverlayMenu({
       ...(archived.value && sidebarTabs.value ? [{ kind: 'item' as const, id: 'restore', label: t('header.reopenSession'), icon: 'undo' }] : []),
       ...(!archived.value ? [{ kind: 'item' as const, id: 'archive', label: t(sidebarTabs.value ? 'header.markSessionDone' : 'header.archiveSession'), icon: sidebarTabs.value ? 'state-done' : 'archive' }] : []),
     ] : []),
+    ...(props.debugContextEnabled ? [
+      { kind: 'separator' as const },
+      {
+        kind: 'item' as const,
+        id: 'toggle-debug-context',
+        label: t('header.debugContextMenu'),
+        icon: 'microscope',
+        selected: props.debugContextActive,
+        shortcut: debugContextShortcutKeys.value,
+      },
+    ] : []),
     ];
     return items.map(item => item.kind === 'item' ? { ...item, id: `${menuContext}:${item.id}` } : item);
   },
@@ -97,6 +110,7 @@ const nativeMenu = registerBrowserOverlayMenu({
       'copy-all': onCopyAll, 'copy-summary': onCopyFinalSummary, 'copy-id': copySessionId, 'copy-link': copySessionLink,
       pin: togglePin, rename: () => { void startRename(); }, fork: forkSession,
       export: exportSession, reload: reloadSession, restore: startRestore, archive: startArchive,
+      'toggle-debug-context': onToggleDebugContext,
     };
     actions[action]?.();
   },
@@ -106,6 +120,10 @@ watch(nativeMenu.open, value => {
   menuOpen.value = value;
   if (!value) resetCopyFeedback();
 });
+watch(
+  () => [props.debugContextEnabled, props.debugContextActive] as const,
+  () => { if (menuOpen.value) nativeMenu.refresh(); },
+);
 watch([sessionId, panelRoot], () => { menuContext = randomUUID(); closeMenu(); }, { flush: 'sync' });
 
 function onDocClick(e: MouseEvent): void {
@@ -228,17 +246,21 @@ function copySessionLink(): void {
   void copyTextToClipboard(sessionLink(sessionId.value)).then(copyFeedback('link'));
 }
 
+function onToggleDebugContext(): void {
+  closeMenu();
+  emit('toggleDebugContext');
+}
+
 const renaming = ref(false);
 const renameValue = ref('');
 const renameInputRef = ref<HTMLInputElement | null>(null);
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 async function startRename(): Promise<void> {
   closeMenu();
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'rename' });
   renaming.value = true;
-  renameValue.value = sessionViews.activeSessionTitle;
+  renameValue.value = sessionTitle.value;
   await nextTick();
   try {
     renameInputRef.value?.focus();
@@ -250,13 +272,13 @@ async function startRename(): Promise<void> {
 
 function commitRename(): void {
   const newTitle = renameValue.value.trim();
-  if (newTitle && sessionId.value && newTitle !== sessionViews.activeSessionTitle.trim()) {
+  if (newTitle && sessionId.value && newTitle !== sessionTitle.value.trim()) {
     void client.renameSession(sessionId.value, newTitle);
   }
   renaming.value = false;
 }
 function onRenameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   commitRename();
 }
 
@@ -323,8 +345,6 @@ const isDev = import.meta.env.DEV;
         type="text"
         @keydown.enter.stop="onRenameEnter"
         @keydown.esc.stop="cancelRename"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
         @blur="commitRename"
         @click.stop
       />
@@ -405,6 +425,21 @@ const isDev = import.meta.env.DEV;
             {{ sidebarTabs ? t('header.markSessionDone') : t('header.archiveSession') }}
           </MenuItem>
         </template>
+        <template v-if="debugContextEnabled">
+          <MenuItem separator />
+          <MenuItem
+            role="menuitemradio"
+            :aria-checked="debugContextActive"
+            :active="debugContextActive"
+            data-debug-context-toggle
+            @click="onToggleDebugContext"
+          >
+            <Icon name="microscope" size="sm" />
+            <span class="ch-menu-grow">{{ t('header.debugContextMenu') }}</span>
+            <Icon v-if="debugContextActive" class="ch-menu-check" name="check" size="sm" />
+            <Kbd v-if="debugContextShortcutKeys.length" :keys="debugContextShortcutKeys" />
+          </MenuItem>
+        </template>
       </Menu>
     </Transition>
 
@@ -412,7 +447,10 @@ const isDev = import.meta.env.DEV;
 
     <!-- Open workspace in editor/terminal; the pill self-hides on an empty
          service catalog (the no-bridge degradation). -->
-    <OpenInMenu v-if="panelRoot && workspacesStore().isLocalWorkspace" :work-dir="panelRoot" />
+    <OpenInMenu
+      v-if="panelRoot && isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
+      :work-dir="panelRoot"
+    />
 
     <IconButton
       class="ch-session-info"
@@ -420,7 +458,6 @@ const isDev = import.meta.env.DEV;
       :label="sessionInfoTooltip"
       :tooltip="sessionInfoTooltip"
       :aria-pressed="sessionInfoEnabled"
-      :disabled="sessionInfoDisabled"
       @click="emit('toggleSessionInfo')"
     >
       <Icon name="session-info" size="sm" />
@@ -453,20 +490,17 @@ const isDev = import.meta.env.DEV;
 .chat-header.macos-desktop input {
   -webkit-app-region: no-drag;
 }
-:global(.app:not(.mobile) .chat-header) {
-  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-}
 :global(.app.sidebar-collapsed .chat-header) {
-  padding-left: 78px;
+  padding-left: var(--header-collapsed-clearance);
 }
 :global(.app.sidebar-collapsed.custom-titlebar .chat-header) {
   padding-left: var(--space-4);
 }
 :global(.app.sidebar-collapsed.macos-desktop .chat-header) {
-  padding-left: 146px;
+  padding-left: var(--header-collapsed-clearance-macos);
 }
 :global(.app.fullscreen.sidebar-collapsed.macos-desktop .chat-header) {
-  padding-left: 78px;
+  padding-left: var(--header-collapsed-clearance);
 }
 .ch-id { display: flex; align-items: center; gap: 6px; min-width: 0; flex: none; max-width: 46%; }
 .ch-ws { color: var(--color-text-muted); font-size: var(--text-base); font-weight: var(--weight-medium); flex: none; }
@@ -497,6 +531,8 @@ const isDev = import.meta.env.DEV;
 .chat-header .ch-session-info :deep(svg) { width: var(--p-ic-md); height: var(--p-ic-md); }
 .ch-session-info.open { background: var(--color-well); color: var(--color-text); }
 .ch-spacer { flex: 1; min-width: 0; }
+.ch-menu-grow { flex: 1; min-width: 0; }
+.ch-menu-check { color: var(--color-accent); }
 
 @container (max-width: 720px) {
   .ch-ws,

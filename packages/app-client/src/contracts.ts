@@ -17,6 +17,18 @@ export interface ProductTracker {
   track(event: string, payload?: Record<string, unknown>): void;
 }
 
+export interface OperationFailureOptions {
+  title?: string;
+  message?: string;
+  sessionId?: string;
+}
+
+export type OperationFailureReporter = (
+  operation: string,
+  err: unknown,
+  opts?: OperationFailureOptions,
+) => void;
+
 export const noopProductTracker: ProductTracker = {
   track: () => {},
 };
@@ -160,6 +172,7 @@ export type SessionCreatedSource =
   | 'notification'
   | 'search'
   | 'slash_command'
+  | 'mention'
   | 'deep_link';
 
 let sessionIntentConsumer: ((fallback: SessionCreatedSource) => SessionCreatedSource) | null = null;

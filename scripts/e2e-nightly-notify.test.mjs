@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { failureCard, githubClient, jobReport, notify, readResults, send, signature, triageUser, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
+import { ARTIFACT_JOB, COVERAGE_JOB, failureCard, githubClient, jobReport, notify, readResults, send, signature, triageUser, UNIT_JOBS, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
+import { unknownNight } from './nightly-history.mjs';
 
 const run = {
   id: 42,
@@ -24,7 +25,7 @@ function job(name, conclusion, steps = [], labels = ['ubuntu-latest']) {
 }
 
 const noHistory = {
-  lastPassingRun: async () => undefined,
+  recentRuns: async () => [],
   commitsBetween: async () => {
     throw new Error('no base run, so no commits to compare');
   },
@@ -75,13 +76,15 @@ await test('reports a failed build and the jobs it left unrun, even without any 
   const jobs = [job('Decide whether E2E runs', 'success'), job('Build (optional)', 'failure', [['Run pnpm run build', 'failure']]), job('TUI (optional)', 'skipped'), job('ACP (optional)', 'skipped'), notifyJob];
   const card = failureCard({ run, jobs, results: [] });
   assert.equal(card.header.template, 'red');
-  assert.equal(card.header.title.content, '每晚 E2E 没通过 · 2026-11-27');
+  assert.equal(card.header.title.content, '每晚测试没通过 · 2026-11-27');
   assert.deepEqual(texts(card), [
     'main@d5263af02 · 定时运行',
+    'hr',
+    '**【E2E】**',
     '**没通过的作业（1 个）**',
     '· Build (optional)：失败，在「Run pnpm run build」这一步\n另有 2 个作业被跳过，没有运行',
     'hr',
-    '每个面的报告和失败附件在运行页的 Artifacts 里',
+    '各作业的报告和失败附件在运行页的 Artifacts 里',
     'https://github.com/example/repo/actions/runs/42',
   ]);
 });
@@ -97,8 +100,10 @@ await test('groups failed cases by platform, project and shard, and marks cases 
       results('linux', null, []),
     ],
   });
-  assert.deepEqual(texts(card).slice(0, 5), [
+  assert.deepEqual(texts(card).slice(0, 7), [
     'main@d5263af02 · 手动运行',
+    'hr',
+    '**【E2E】**',
     '**没通过的作业（2 个）**',
     '· Web (optional, 2/2)：失败，在「Run the scenarios」这一步\n· Windows tui (optional)：失败，在「Run the scenarios」这一步',
     '**没通过的用例（3 条）**',
@@ -115,16 +120,16 @@ await test('groups failed cases by platform, project and shard, and marks cases 
 await test('keeps the card small: lists at most fifteen cases, counts the rest, and shortens long notes', () => {
   const many = Array.from({ length: 18 }, (_, index) => failure('Desktop', `case ${String(index + 1).padStart(2, '0')}`, 'failed', 'x'.repeat(300)));
   const card = failureCard({ run, jobs: [job('Desktop (optional, 1/2)', 'failure'), notifyJob], results: [results('linux', { current: 1, total: 2 }, many)] });
-  const lines = texts(card)[4].split('\n');
+  const lines = texts(card)[6].split('\n');
   assert.equal(lines.length, 1 + 15 + 1);
   assert.equal(lines[1], `· [没有复跑] case 01：${'x'.repeat(120)}…`);
   assert.equal(lines.at(-1), '……另有 3 条没列出，完整的结果在运行页的摘要里');
-  assert.equal(texts(card)[3], '**没通过的用例（18 条）**');
+  assert.equal(texts(card)[5], '**没通过的用例（18 条）**');
 });
 
 await test('reports errors that belong to no case, such as a scenario file that does not load', () => {
   const card = failureCard({ run, jobs: [job('ACP (optional)', 'failure'), notifyJob], results: [results('linux', null, [], ['SyntaxError: Unexpected token in scenarios/broken.spec.ts'])] });
-  assert.deepEqual(texts(card).slice(3, 5), ['**用例以外的错误**', 'Linux · 用例以外的错误\n· SyntaxError: Unexpected token in scenarios/broken.spec.ts']);
+  assert.deepEqual(texts(card).slice(5, 7), ['**用例以外的错误**', 'Linux · 用例以外的错误\n· SyntaxError: Unexpected token in scenarios/broken.spec.ts']);
 });
 
 await test('ends the card with the triage name after a plain @ and asks them to find the PR behind the failure', () => {
@@ -133,7 +138,7 @@ await test('ends the card with the triage name after a plain @ and asks them to 
   assert.equal(last.text.tag, 'lark_md');
   assert.equal(
     last.text.content,
-    '@triage-bot 看到这条消息后，请立刻打开这次 E2E 运行 [https://github.com/example/repo/actions/runs/42](https://github.com/example/repo/actions/runs/42)，分析报错的根因是哪个 PR 引入的，然后 @ 提这个 PR 的人，让对方去修。',
+    '@triage-bot 看到这条消息后，请立刻打开这次运行 [https://github.com/example/repo/actions/runs/42](https://github.com/example/repo/actions/runs/42)，分析报错的根因是哪个 PR 引入的，然后 @ 提这个 PR 的人，让对方去修。',
   );
   assert.equal(failureCard({ run, jobs: [job('Build (optional)', 'failure'), notifyJob], results: [] }).elements.at(-1).tag, 'action');
 });
@@ -188,8 +193,8 @@ await test('lists a results file it cannot read or that has another shape instea
     assert.match(read[0].unreadable, /^e2e-results-acp[\\/]e2e-results\.json：/);
     assert.match(read[1].unreadable, /^e2e-results-tui[\\/]e2e-results\.json：不是 run-summary 写出的结果格式$/);
     const card = failureCard({ run, jobs: greenJobs, results: read });
-    assert.equal(texts(card)[1], '**用例以外的错误**');
-    assert.match(texts(card)[2], /^结果文件没读全，有些用例没有列出\n· e2e-results-acp/);
+    assert.deepEqual(texts(card).slice(1, 4), ['hr', '**【E2E】**3 个作业全部通过', 'hr']);
+    assert.match(texts(card)[4], /^结果文件没读全，有些用例没有列出\n· e2e-results-acp/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -249,7 +254,7 @@ await test('posts only when something failed, reading the jobs of the run\'s lat
   const missing = join(tmpdir(), 'e2e-nightly-notify-missing-folder');
   const asked = [];
   const green = {
-    lastPassingRun: async () => {
+    recentRuns: async () => {
       throw new Error('a passing run needs no candidate commits');
     },
     run: async () => run,
@@ -264,7 +269,7 @@ await test('posts only when something failed, reading the jobs of the run\'s lat
   const red = { ...noHistory, run: async () => run, jobs: async () => [job('Build (optional)', 'failure'), notifyJob] };
   assert.equal(await notify({ runId: '42', resultsDir: missing, triage: 'triage-bot', github: red, post }), 'posted');
   assert.equal(posted.length, 1);
-  assert.equal(posted[0].header.title.content, '每晚 E2E 没通过 · 2026-11-27');
+  assert.equal(posted[0].header.title.content, '每晚测试没通过 · 2026-11-27');
   assert.match(posted[0].elements.at(-1).text.content, /^@triage-bot /);
 });
 
@@ -277,7 +282,7 @@ await test('still posts a card, then fails, when it cannot read the run from Git
     /HTTP 502/,
   );
   assert.deepEqual(posted, [unknownOutcomeCard({ runUrl, reason: 'GET repos/example/repo/actions/runs/42/attempts/1/jobs failed with HTTP 502: Bad Gateway', triage: 'triage-bot' })]);
-  assert.equal(posted[0].header.title.content, '每晚 E2E：没能读到结果');
+  assert.equal(posted[0].header.title.content, '每晚测试：没能读到结果');
   assert.deepEqual(texts(posted[0]).slice(0, 1), ['通知作业没能读到这次运行的结果，不知道有没有作业没通过。\n原因：GET repos/example/repo/actions/runs/42/attempts/1/jobs failed with HTTP 502: Bad Gateway']);
   assert.equal(texts(posted[0]).at(-2), runUrl);
   assert.match(posted[0].elements.at(-1).text.content, /^@triage-bot /);
@@ -288,11 +293,13 @@ await test('marks a test card about an earlier run so nobody takes it for tonigh
   const red = { ...noHistory, run: async () => ({ ...run, event: 'push' }), jobs: async () => [job('Desktop (optional, 2/2)', 'failure'), notifyJob] };
   const missing = join(tmpdir(), 'e2e-nightly-notify-missing-folder');
   await notify({ runId: '42', resultsDir: missing, triage: 'triage-bot', rehearsal: true, github: red, post: async card => posted.push(card) });
-  assert.equal(posted[0].header.title.content, '【测试】每晚 E2E 没通过 · 2026-11-27');
-  assert.equal(texts(posted[0])[0], 'main@d5263af02 · 合并后运行');
+  assert.equal(posted[0].header.title.content, '【测试】每晚测试没通过 · 2026-11-27');
+  const [where, scorecardLine] = texts(posted[0])[0].split('\n');
+  assert.equal(where, 'main@d5263af02 · 合并后运行');
+  assert.equal(scorecardLine, '记分卡：近 1 晚全绿 0 晚（目标 80%）；已连红 1 晚；近 1 晚时红时绿的用例 0 条');
   assert.match(posted[0].elements.at(-1).text.content, /^@triage-bot 看到这条消息后/);
-  assert.equal(unknownOutcomeCard({ runUrl: run.html_url, reason: 'x', rehearsal: true }).header.title.content, '【测试】每晚 E2E：没能读到结果');
-  assert.equal(failureCard({ run, jobs: [job('Build (optional)', 'failure')], results: [] }).header.title.content, '每晚 E2E 没通过 · 2026-11-27');
+  assert.equal(unknownOutcomeCard({ runUrl: run.html_url, reason: 'x', rehearsal: true }).header.title.content, '【测试】每晚测试：没能读到结果');
+  assert.equal(failureCard({ run, jobs: [job('Build (optional)', 'failure')], results: [] }).header.title.content, '每晚测试没通过 · 2026-11-27');
 });
 
 await test('still lists the failed jobs, and says the cases are missing, when downloading the results failed', async () => {
@@ -300,10 +307,14 @@ await test('still lists the failed jobs, and says the cases are missing, when do
   const red = { ...noHistory, run: async () => run, jobs: async () => [job('Web (optional, 1/2)', 'failure', [['Run the scenarios', 'failure']]), notifyJob] };
   const missing = join(tmpdir(), 'e2e-nightly-notify-missing-folder');
   assert.equal(await notify({ runId: '42', resultsDir: missing, resultsDownloadFailed: true, github: red, post: async card => posted.push(card) }), 'posted');
-  assert.deepEqual(texts(posted[0]).slice(1, 5), [
+  assert.deepEqual(texts(posted[0]).slice(1, 9), [
+    'hr',
+    '**【E2E】**',
     '**没通过的作业（1 个）**',
     '· Web (optional, 1/2)：失败，在「Run the scenarios」这一步',
-    '**用例以外的错误**',
+    '**上次通过以来的提交**',
+    'Web (optional, 1/2)：最近 14 次每晚运行和上次全绿的合并后运行里都没有通过的记录，列不出候选提交',
+    'hr',
     '结果文件没读全，有些用例没有列出\n· 下载 e2e-results-* artifact 失败',
   ]);
 });
@@ -335,8 +346,8 @@ await test('tags each failed case with how often its reruns on the same commit r
       results('darwin', null, [failure('ACP', 'from a job that did not rerun', 'failed', '')]),
     ],
   });
-  assert.equal(texts(card)[3], '**没通过的用例（8 条）**');
-  assert.deepEqual(texts(card)[4].split('\n'), [
+  assert.equal(texts(card)[5], '**没通过的用例（8 条）**');
+  assert.deepEqual(texts(card)[6].split('\n'), [
     '同一提交上复跑的结果（只用来判断能不能稳定复现，作业照样算失败）：每次都复现 1 条，时有时无 2 条，复跑都通过 1 条，没有复跑 4 条',
     'Linux · ACP',
     '· [复现 5/5] fails every time：x',
@@ -352,151 +363,494 @@ await test('tags each failed case with how often its reruns on the same commit r
   ]);
 });
 
+const [UNIT_JOB] = UNIT_JOBS;
+const UNIT = `${UNIT_JOB} / shard 3/6`;
+
 function commit(index, subject = `fix: change number ${index} (#${5600 + index})`) {
   return { sha: `${String(index).padStart(2, '0')}${'c'.repeat(38)}`, subject };
 }
 
-const base = { sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', url: 'https://github.com/example/repo/actions/runs/40', event: 'push' };
-
-function sectionOf(card) {
-  const start = texts(card).findIndex(text => text.startsWith('**上次全绿以来的提交'));
-  return texts(card).slice(start, texts(card).indexOf('hr'));
+function commits(from, to) {
+  return Array.from({ length: to - from + 1 }, (_, index) => commit(from + index));
 }
 
-await test('lists the commits since the last run on main that passed, with their pull request numbers, and links to the whole range', () => {
-  const commits = [commit(1), commit(2, 'chore: pushed straight to main'), commit(3, `feat: ${'y'.repeat(200)} (#5700)`), ...Array.from({ length: 22 }, (_, index) => commit(index + 4))];
-  const card = failureCard({ run, jobs: [job('TUI (optional)', 'failure'), notifyJob], results: [], candidates: { notOnPush: [], base, status: 'ahead', total: 25, commits } });
-  const [title, since, list] = sectionOf(card);
-  assert.equal(title, '**上次全绿以来的提交（25 个）**');
-  assert.equal(since, '从上次全绿的[合并后运行 · a1b2c3d4e](https://github.com/example/repo/actions/runs/40)算起');
+function baseRun(id, event, createdAt, sha = `${id}${'b'.repeat(38)}`) {
+  return { id, attempt: 1, sha, url: `https://github.com/example/repo/actions/runs/${id}`, event, createdAt };
+}
+
+function since(names, base, total) {
+  return `${names}：从上次通过的[${base.event === 'push' ? '合并后运行' : '定时运行'} · ${base.sha.slice(0, 9)}](${base.url})算起 ${total} 个提交，[查看全部](https://github.com/example/repo/compare/${base.sha}...${run.head_sha})`;
+}
+
+function listed(...indexes) {
+  return indexes.map(index => `· #${5600 + index} fix: change number ${index}`);
+}
+
+function sectionsOf(card) {
+  const all = texts(card);
+  return all.flatMap((text, index) => (text === '**上次通过以来的提交**' ? [all.slice(index, all.indexOf('hr', index))] : []));
+}
+
+await test('lists the commits since the failed job last passed, with their pull request numbers, and links to the whole range', () => {
+  const range = [commit(1), commit(2, 'chore: pushed straight to main'), commit(3, `feat: ${'y'.repeat(200)} (#5700)`), ...commits(4, 25)];
+  const base = baseRun(40, 'push', '2026-11-26T10:00:00Z', 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678');
+  const card = failureCard({ run, jobs: [job('TUI (optional)', 'failure'), notifyJob], results: [], candidates: { groups: [{ jobs: ['TUI (optional)'], base, status: 'ahead', total: 25, commits: range }] } });
+  const [[title, from, list]] = sectionsOf(card);
+  assert.equal(title, '**上次通过以来的提交**');
+  assert.equal(from, since('TUI (optional)', base, 25));
+  assert.match(from, /^TUI \(optional\)：从上次通过的\[合并后运行 · a1b2c3d4e\]\(https:\/\/github\.com\/example\/repo\/actions\/runs\/40\)算起 25 个提交，\[查看全部\]/);
   const lines = list.split('\n');
   assert.equal(lines.length, 21);
   assert.deepEqual(lines.slice(0, 4), ['· #5601 fix: change number 1', `· 02ccccccc chore: pushed straight to main`, `· #5700 feat: ${'y'.repeat(114)}…`, '· #5604 fix: change number 4']);
   assert.equal(lines.at(-2), '· #5620 fix: change number 20');
-  assert.equal(lines.at(-1), '……另有 5 个提交，完整的列表点「查看这些提交」');
-  assert.deepEqual(card.elements.find(element => element.tag === 'action').actions.map(action => [action.text.content, action.url]), [
-    ['查看这次运行', run.html_url],
-    ['查看这些提交', `https://github.com/example/repo/compare/${base.sha}...${run.head_sha}`],
+  assert.equal(lines.at(-1), '……另有 5 个提交，完整的列表点「查看全部」');
+  assert.deepEqual(card.elements.find(element => element.tag === 'action').actions.map(action => [action.text.content, action.url]), [['查看这次运行', run.html_url]]);
+});
+
+await test('groups the jobs that last passed in the same run, newest run first, without repeating commits within a part', () => {
+  const push = baseRun(43, 'push', '2026-11-26T09:00:00Z');
+  const night = baseRun(41, 'schedule', '2026-11-25T20:07:00Z');
+  const jobs = [job('TUI (optional)', 'failure'), job('Windows web (optional, 1/4)', 'failure', [], ['windows-latest']), job(UNIT, 'failure', [], ['windows-latest']), notifyJob];
+  const groups = [
+    { jobs: ['TUI (optional)'], base: push, status: 'ahead', total: 2, commits: commits(1, 2) },
+    { jobs: ['Windows web (optional, 1/4)', UNIT], base: night, status: 'ahead', total: 5, commits: commits(1, 5) },
+  ];
+  const card = failureCard({ run, jobs, results: [], candidates: { groups } });
+  assert.deepEqual(sectionsOf(card), [
+    [
+      '**上次通过以来的提交**',
+      since('TUI (optional)', push, 2),
+      listed(1, 2).join('\n'),
+      since('Windows web (optional, 1/4)', night, 5),
+      ['上面已列出的 2 个不再重复', ...listed(3, 4, 5)].join('\n'),
+    ],
+    ['**上次通过以来的提交**', since(UNIT, night, 5), listed(1, 2, 3, 4, 5).join('\n')],
   ]);
 });
 
-await test('says when the range starts at the last nightly run because a job failed on a platform pushes to main do not run, and lists a short range whole', () => {
-  for (const { notOnPush, jobs, reason } of [
-    { notOnPush: ['Windows'], jobs: [job('Windows tui (optional)', 'failure', [], ['windows-latest'])], reason: '有 Windows 作业没通过，合并后运行不跑 Windows' },
-    { notOnPush: ['macOS'], jobs: [job('macOS desktop (optional)', 'failure', [], ['macos-15'])], reason: '有 macOS 作业没通过，合并后运行不跑 macOS' },
-    {
-      notOnPush: ['Windows', 'macOS'],
-      jobs: [job('Windows tui (optional)', 'failure', [], ['windows-latest']), job('macOS desktop (optional)', 'failure', [], ['macos-15'])],
-      reason: '有 Windows、macOS 作业没通过，合并后运行不跑 Windows、macOS',
-    },
-  ]) {
-    const card = failureCard({
-      run,
-      jobs: [...jobs, notifyJob],
-      results: [],
-      candidates: { notOnPush, base: { ...base, event: 'schedule' }, status: 'ahead', total: 2, commits: [commit(1), commit(2)] },
-    });
-    assert.deepEqual(sectionOf(card), [
-      '**上次全绿以来的提交（2 个）**',
-      `从上次全绿的[定时运行 · a1b2c3d4e](https://github.com/example/repo/actions/runs/40)算起。${reason}，所以只看每晚运行`,
-      '· #5601 fix: change number 1\n· #5602 fix: change number 2',
-    ]);
-  }
+await test('lists at most twenty commits in a part and counts the rest of each range', () => {
+  const push = baseRun(43, 'push', '2026-11-26T09:00:00Z');
+  const night = baseRun(41, 'schedule', '2026-11-25T20:07:00Z');
+  const groups = [
+    { jobs: ['TUI (optional)'], base: push, status: 'ahead', total: 15, commits: commits(1, 15) },
+    { jobs: ['ACP (optional)'], base: night, status: 'ahead', total: 30, commits: commits(1, 30) },
+  ];
+  const [section] = sectionsOf(failureCard({ run, jobs: [job('TUI (optional)', 'failure'), job('ACP (optional)', 'failure'), notifyJob], results: [], candidates: { groups } }));
+  assert.equal(section[2].split('\n').length, 15);
+  assert.deepEqual(section[4].split('\n'), ['上面已列出的 15 个不再重复', ...listed(16, 17, 18, 19, 20), '……另有 10 个提交，完整的列表点「查看全部」']);
 });
 
 await test('says so instead of listing commits when there is no range to show', () => {
   const jobs = [job('TUI (optional)', 'failure'), notifyJob];
-  const section = candidates => sectionOf(failureCard({ run, jobs, results: [], candidates }));
-  assert.deepEqual(section({ notOnPush: [], base, status: 'identical', total: 0, commits: [] }), [
-    '**上次全绿以来的提交**',
-    '上次全绿的[合并后运行 · a1b2c3d4e](https://github.com/example/repo/actions/runs/40)测的就是这个提交，之后没有新提交。',
+  const base = baseRun(40, 'push', '2026-11-26T10:00:00Z', 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678');
+  const section = candidates => sectionsOf(failureCard({ run, jobs, results: [], candidates }))[0];
+  const one = rest => ({ groups: [{ jobs: ['TUI (optional)'], ...rest }] });
+  assert.deepEqual(section(one({ base, status: 'identical', total: 0, commits: [] })), [
+    '**上次通过以来的提交**',
+    'TUI (optional)：上次通过的[合并后运行 · a1b2c3d4e](https://github.com/example/repo/actions/runs/40)测的就是这个提交，之后没有新提交。',
   ]);
   for (const status of ['behind', 'diverged']) {
-    assert.deepEqual(section({ notOnPush: [], base, status, total: 3, commits: [] }), [
-      '**上次全绿以来的提交**',
-      '上次全绿的[合并后运行 · a1b2c3d4e](https://github.com/example/repo/actions/runs/40)不在这个提交之前，列不出候选提交。',
+    assert.deepEqual(section(one({ base, status, total: 3, commits: [] })), [
+      '**上次通过以来的提交**',
+      'TUI (optional)：上次通过的[合并后运行 · a1b2c3d4e](https://github.com/example/repo/actions/runs/40)不在这个提交之前，列不出候选提交。',
     ]);
   }
-  assert.deepEqual(section({ notOnPush: [] }), ['**上次全绿以来的提交**', 'main 上找不到更早的全绿运行，列不出候选提交']);
-  assert.deepEqual(section({ notOnPush: ['Windows'] }), ['**上次全绿以来的提交**', 'main 上找不到更早的全绿每晚运行，列不出候选提交']);
-  assert.deepEqual(section({ notOnPush: ['macOS'] }), ['**上次全绿以来的提交**', 'main 上找不到更早的全绿每晚运行，列不出候选提交']);
-  assert.deepEqual(section({ notOnPush: [], error: 'GET repos/example/repo/compare/a...b failed with HTTP 404: Not Found' }), [
-    '**上次全绿以来的提交**',
+  assert.deepEqual(section(one({})), ['**上次通过以来的提交**', 'TUI (optional)：最近 14 次每晚运行和上次全绿的合并后运行里都没有通过的记录，列不出候选提交']);
+  assert.deepEqual(section({ error: 'GET repos/example/repo/compare/a...b failed with HTTP 404: Not Found' }), [
+    '**上次通过以来的提交**',
     '没能读到候选提交：GET repos/example/repo/compare/a...b failed with HTTP 404: Not Found',
   ]);
-  const card = failureCard({ run, jobs, results: [], candidates: { notOnPush: [], base, status: 'identical', total: 0, commits: [] } });
-  assert.equal(card.elements.find(element => element.tag === 'action').actions.length, 1);
 });
 
-await test('asks for the last passing push or nightly run before this one, or only nightly runs when a Windows or macOS job failed, names those platforms, and lists the commits since', async () => {
-  const fromPush = '从上次全绿的[合并后运行 · a1b2c3d4e](https://github.com/example/repo/actions/runs/40)算起';
-  const fromNightly = platforms => `从上次全绿的[定时运行 · a1b2c3d4e](https://github.com/example/repo/actions/runs/40)算起。有 ${platforms} 作业没通过，合并后运行不跑 ${platforms}，所以只看每晚运行`;
-  for (const { jobs, events, since } of [
-    {
-      jobs: [job('Desktop (optional, 1/2)', 'failure'), job('Windows web (optional, 1/2)', 'success', [], ['windows-latest']), job('macOS web (optional, 1/2)', 'success', [], ['macos-15'])],
-      events: ['push', 'schedule'],
-      since: fromPush,
-    },
-    { jobs: [job('Desktop (optional, 1/2)', 'success'), job('Windows web (optional, 1/2)', 'cancelled', [], ['windows-latest'])], events: ['schedule'], since: fromNightly('Windows') },
-    { jobs: [job('Desktop (optional, 1/2)', 'success'), job('macOS desktop (optional)', 'failure', [], ['macos-15'])], events: ['schedule'], since: fromNightly('macOS') },
-    {
-      jobs: [job('macOS desktop (optional)', 'failure', [], ['macos-15']), job('Windows tui (optional)', 'failure', [], ['windows-latest'])],
-      events: ['schedule'],
-      since: fromNightly('Windows、macOS'),
-    },
-    { jobs: [job('Desktop (optional, 1/2)', 'failure'), job('macOS tui (optional)', 'skipped', [], ['macos-15'])], events: ['push', 'schedule'], since: fromPush },
-  ]) {
-    const asked = [];
-    const posted = [];
-    const github = {
-      run: async () => run,
-      jobs: async () => [...jobs, notifyJob],
-      lastPassingRun: async options => {
-        asked.push(['last-pass', options]);
-        return { ...base, event: options.events.length === 1 ? 'schedule' : 'push' };
-      },
-      commitsBetween: async (from, to) => {
-        asked.push(['commits', from, to]);
-        return { status: 'ahead', total: 1, commits: [commit(1)] };
-      },
-    };
-    assert.equal(await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) }), 'posted');
-    assert.deepEqual(asked, [
-      ['last-pass', { workflow: 427, events, currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z' }],
-      ['commits', base.sha, run.head_sha],
-    ]);
-    assert.deepEqual(sectionOf(posted[0]).slice(0, 2), ['**上次全绿以来的提交（1 个）**', since]);
+await test('puts the unit test jobs of every system and the coverage run, and their cases in a part of their own after E2E, and says when the other part passed', () => {
+  const coverage = `${COVERAGE_JOB} / Linux`;
+  const jobs = [
+    job('Decide whether E2E runs', 'success'),
+    job('TUI (optional)', 'success'),
+    job(UNIT, 'failure', [['Run tests', 'failure']], ['windows-latest']),
+    job(`${UNIT_JOB} / shard 1/6`, 'success', [], ['windows-latest']),
+    ...UNIT_JOBS.slice(1).map(name => job(`${name} / shard 1/2`, 'success')),
+    job(coverage, 'failure', [['Summarize coverage per package and list the files no test ever loaded', 'failure']]),
+    notifyJob,
+  ];
+  const unit = {
+    suite: 'unit',
+    platform: 'win32',
+    shard: { current: 3, total: 6 },
+    status: 'failed',
+    errors: ['agent-core-v2 test/broken.test.ts：Error: import broke'],
+    failures: [{ project: 'agent-core-v2', file: 'test/a.test.ts', title: 'test/a.test.ts > keeps the path', status: 'failed', note: 'AssertionError: expected 1 to be 2' }],
+  };
+  const card = failureCard({ run, jobs, results: [results('linux', null, []), unit] });
+  assert.deepEqual(texts(card), [
+    'main@d5263af02 · 定时运行',
+    'hr',
+    '**【E2E】**2 个作业全部通过',
+    'hr',
+    '**【单元测试】**',
+    '**没通过的作业（2 个）**',
+    [`· ${UNIT}：失败，在「Run tests」这一步`, `· ${coverage}：失败，在「Summarize coverage per package and list the files no test ever loaded」这一步`].join('\n'),
+    '**没通过的用例（1 条）**',
+    [
+      'Windows · agent-core-v2（第 3/6 片）',
+      '· [没有复跑] test/a.test.ts > keeps the path：AssertionError: expected 1 to be 2',
+      'Windows · 用例以外的错误（第 3/6 片）',
+      '· agent-core-v2 test/broken.test.ts：Error: import broke',
+    ].join('\n'),
+    'hr',
+    '各作业的报告和失败附件在运行页的 Artifacts 里',
+    run.html_url,
+  ]);
+});
+
+await test('puts the release artifact jobs and every result they wrote in a part of their own after the unit tests', () => {
+  const artifactJob = `${ARTIFACT_JOB} (Windows) / checks`;
+  const jobs = [...greenJobs.slice(0, 3), job(`${UNIT_JOB} / shard 1/6`, 'success', [], ['windows-latest']), job(`${ARTIFACT_JOB} (Linux) / checks`, 'success'), job(artifactJob, 'failure', [['Install the newest Desktop canary and check that it starts and quits', 'failure']], ['windows-latest']), notifyJob];
+  const desktop = { suite: 'artifacts', platform: 'win32', shard: null, status: 'failed', artifact: { kind: 'desktop' }, errors: [], failures: [{ project: 'desktop-packaged', file: 'kimi-code-desktop@1.7.0-canary.20261208135902-08327d6', title: 'reaches ui-ready', status: 'failed', note: 'timed out: no startup step was logged' }] };
+  const scenarios = { ...results('win32', null, [failure('tui', 'shows the reply')]), suite: 'e2e', source: 'e2e-results-artifacts-windows' };
+  const card = failureCard({ run, jobs, results: [results('linux', null, []), desktop, scenarios] });
+  assert.deepEqual(texts(card), [
+    'main@d5263af02 · 定时运行',
+    'hr',
+    '**【E2E】**3 个作业全部通过',
+    'hr',
+    '**【单元测试】**1 个作业全部通过',
+    'hr',
+    '**【发布产物】**',
+    '**没通过的作业（1 个）**',
+    `· ${artifactJob}：失败，在「Install the newest Desktop canary and check that it starts and quits」这一步`,
+    '**没通过的用例（2 条）**',
+    [
+      'Windows · desktop-packaged',
+      '· [没有复跑] reaches ui-ready：timed out: no startup step was logged',
+      'Windows · tui',
+      '· [没有复跑] shows the reply：expect(received).toBe(expected)',
+    ].join('\n'),
+    'hr',
+    '各作业的报告和失败附件在运行页的 Artifacts 里',
+    run.html_url,
+  ]);
+});
+
+await test('reads results from a release artifacts folder as release artifact results', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-nightly-notify-'));
+  try {
+    mkdirSync(join(dir, 'e2e-results-artifacts-linux'));
+    mkdirSync(join(dir, 'e2e-results-tui'));
+    writeFileSync(join(dir, 'e2e-results-artifacts-linux', 'e2e.json'), JSON.stringify(results('linux', null, [failure('tui', 'installed')])));
+    writeFileSync(join(dir, 'e2e-results-tui', 'e2e-results.json'), JSON.stringify(results('linux', null, [failure('tui', 'repository')])));
+    const card = failureCard({ run, jobs: greenJobs, results: readResults(dir) });
+    const shown = texts(card);
+    assert.ok(shown.indexOf('**【E2E】**') < shown.findIndex(text => text.includes('repository')));
+    assert.ok(shown.indexOf('**【发布产物】**') < shown.findIndex(text => text.includes('installed')));
+    assert.ok(shown.findIndex(text => text.includes('repository')) < shown.indexOf('**【发布产物】**'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
-await test('still posts the failures when the candidate commits cannot be read, and says why', async () => {
+await test('names the latest LTS Node where its release artifact job ran a case, so a case failing in both Linux jobs does not read as listed twice', () => {
+  const step = 'Run a set of scenarios on the installed CLI over the TUI, ACP and the Web interface';
+  const nvmrc = `${ARTIFACT_JOB} (Linux) / checks`;
+  const lts = `${ARTIFACT_JOB} (Linux, latest LTS Node) / checks`;
+  const jobs = [...greenJobs.slice(0, 3), job(nvmrc, 'failure', [[step, 'failure']]), job(lts, 'failure', [[step, 'failure']]), notifyJob];
+  const scenarios = source => ({ ...results('linux', null, [failure('tui', 'shows the reply')]), source });
+  const card = failureCard({ run, jobs, results: [scenarios('e2e-results-artifacts-linux-node-lts'), scenarios('e2e-results-artifacts-linux')] });
+  assert.deepEqual(texts(card), [
+    'main@d5263af02 · 定时运行',
+    'hr',
+    '**【E2E】**3 个作业全部通过',
+    'hr',
+    '**【发布产物】**',
+    '**没通过的作业（2 个）**',
+    [`· ${nvmrc}：失败，在「${step}」这一步`, `· ${lts}：失败，在「${step}」这一步`].join('\n'),
+    '**没通过的用例（2 条）**',
+    ['Linux · tui', '· [没有复跑] shows the reply：expect(received).toBe(expected)', 'Linux（最新 LTS Node）· tui', '· [没有复跑] shows the reply：expect(received).toBe(expected)'].join('\n'),
+    'hr',
+    '各作业的报告和失败附件在运行页的 Artifacts 里',
+    run.html_url,
+  ]);
+});
+
+await test('matches the names the E2E workflow gives the jobs that call the unit tests, the coverage run and the release artifact checks', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8');
+  const names = [...workflow.matchAll(/\n {4}name: (.+)\n/g)].map(([, name]) => name);
+  for (const name of [...UNIT_JOBS, COVERAGE_JOB]) assert.ok(names.includes(name), `no E2E job is named ${name}`);
+  assert.deepEqual(names.filter(name => name.startsWith(ARTIFACT_JOB)), [`${ARTIFACT_JOB} (\${{ matrix.label }})`, `${ARTIFACT_JOB} (macOS)`]);
+  assert.match(workflow, /\n {10}- \{ id: linux-node-lts, /);
+  const artifacts = readFileSync(new URL('../.github/workflows/release-artifacts.yml', import.meta.url), 'utf8');
+  assert.match(artifacts, /\n {10}name: e2e-results-artifacts-\$\{\{ inputs\.id \}\}\n/);
+});
+
+function history({ runs, jobsOf, asked }) {
+  return {
+    run: async () => run,
+    jobs: async (runId, attempt) => {
+      if (runId === '42') return jobsOf[42];
+      asked.push(['jobs', runId, attempt]);
+      return jobsOf[runId];
+    },
+    recentRuns: async options => {
+      asked.push(['runs', options]);
+      return runs[options.event];
+    },
+    commitsBetween: async (from, to) => {
+      asked.push(['commits', from, to]);
+      return { status: 'ahead', total: 1, commits: [commit(Number(from.slice(0, 2)))] };
+    },
+  };
+}
+
+await test('finds, for each failed job, the newest earlier run on main it passed in, from the last passing push run and the last fourteen nightly runs, and stops once every job has one', async () => {
+  const push = baseRun(45, 'push', '2026-11-26T12:00:00Z');
+  const nights = [baseRun(41, 'schedule', '2026-11-25T20:07:00Z'), baseRun(39, 'schedule', '2026-11-24T20:07:00Z'), baseRun(37, 'schedule', '2026-11-23T20:07:00Z')];
+  const asked = [];
+  const github = history({
+    asked,
+    runs: { push: [push], schedule: nights },
+    jobsOf: {
+      42: [job('TUI (optional)', 'failure'), job('Windows web (optional, 1/4)', 'failure', [], ['windows-latest']), job(UNIT, 'failure', [], ['windows-latest']), job('macOS tui (optional)', 'failure', [], ['macos-15']), job('Desktop (optional, 1/2)', 'success'), notifyJob],
+      45: [job('TUI (optional)', 'success'), job('Windows web (optional, 1/4)', 'skipped'), job('macOS tui (optional)', 'skipped')],
+      41: [job('TUI (optional)', 'failure'), job('Windows web (optional, 1/4)', 'failure'), job(UNIT, 'success'), job('macOS tui (optional)', 'failure')],
+      39: [job('Windows web (optional, 1/4)', 'success'), job(UNIT, 'success'), job('macOS tui (optional)', 'success')],
+    },
+  });
+  const posted = [];
+  assert.equal(await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) }), 'posted');
+  const window = { workflow: 427, currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z' };
+  assert.deepEqual(asked, [
+    ['runs', { ...window, event: 'push', status: 'success', most: 1 }],
+    ['runs', { ...window, event: 'schedule', most: 14 }],
+    ['jobs', 45, 1],
+    ['jobs', 41, 1],
+    ['jobs', 39, 1],
+    ['commits', push.sha, run.head_sha],
+    ['commits', nights[0].sha, run.head_sha],
+    ['commits', nights[1].sha, run.head_sha],
+  ]);
+  assert.deepEqual(sectionsOf(posted[0]), [
+    ['**上次通过以来的提交**', since('TUI (optional)', push, 1), listed(45).join('\n'), since('Windows web (optional, 1/4)、macOS tui (optional)', nights[1], 1), listed(39).join('\n')],
+    ['**上次通过以来的提交**', since(UNIT, nights[0], 1), listed(41).join('\n')],
+  ]);
+});
+
+await test('looks through every listed run before saying a job has not passed in any of them', async () => {
+  const asked = [];
+  const github = history({
+    asked,
+    runs: { push: [], schedule: [baseRun(41, 'schedule', '2026-11-25T20:07:00Z'), baseRun(39, 'schedule', '2026-11-24T20:07:00Z')] },
+    jobsOf: { 42: [job('TUI fullscreen (optional)', 'failure'), notifyJob], 41: [job('TUI fullscreen (optional)', 'failure')], 39: [job('TUI fullscreen (optional)', 'cancelled')] },
+  });
+  const posted = [];
+  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) });
+  assert.deepEqual(asked.slice(2), [['jobs', 41, 1], ['jobs', 39, 1]]);
+  assert.deepEqual(sectionsOf(posted[0]), [['**上次通过以来的提交**', 'TUI fullscreen (optional)：最近 14 次每晚运行和上次全绿的合并后运行里都没有通过的记录，列不出候选提交']]);
+});
+
+await test('still posts the failures of both parts when the candidate commits cannot be read, and says why in each', async () => {
   const posted = [];
   const github = {
     run: async () => run,
-    jobs: async () => [job('ACP (optional)', 'failure'), notifyJob],
-    lastPassingRun: async () => {
+    jobs: async () => [job('ACP (optional)', 'failure'), job(UNIT, 'failure', [], ['windows-latest']), notifyJob],
+    recentRuns: async () => {
       throw new Error('GET repos/example/repo/actions/workflows/427/runs failed with HTTP 502: Bad Gateway');
     },
   };
   assert.equal(await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) }), 'posted');
-  assert.equal(posted[0].header.title.content, '每晚 E2E 没通过 · 2026-11-27');
-  assert.deepEqual(sectionOf(posted[0]), ['**上次全绿以来的提交**', '没能读到候选提交：GET repos/example/repo/actions/workflows/427/runs failed with HTTP 502: Bad Gateway']);
+  assert.equal(posted[0].header.title.content, '每晚测试没通过 · 2026-11-27');
+  const unreadable = ['**上次通过以来的提交**', '没能读到候选提交：GET repos/example/repo/actions/workflows/427/runs failed with HTTP 502: Bad Gateway'];
+  assert.deepEqual(sectionsOf(posted[0]), [unreadable, unreadable]);
 });
 
-await test('reads the last passing run and the commits since it through the same GitHub client', async () => {
+await test('reads the recent runs and the commits since a base through the same GitHub client', async () => {
   const calls = [];
   const fetchImpl = async url => {
     calls.push(url);
     const body = url.includes('/compare/')
       ? { status: 'ahead', total_commits: 1, commits: [{ sha: 'c1', commit: { message: 'fix: one (#1)\n\nbody' } }] }
-      : { workflow_runs: [{ id: 41, event: 'schedule', head_sha: 'aaa', html_url: 'run-41' }] };
+      : { workflow_runs: [{ id: 41, run_attempt: 2, event: 'schedule', head_sha: 'aaa', html_url: 'run-41', created_at: '2026-11-25T20:07:00Z' }] };
     return new Response(JSON.stringify(body), { status: 200 });
   };
   const github = githubClient({ token: 'YOUR_TOKEN', repo: 'example/repo', apiUrl: 'https://api.example.test', fetchImpl });
-  assert.deepEqual(await github.lastPassingRun({ workflow: 427, events: ['schedule'], currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z' }), { sha: 'aaa', url: 'run-41', event: 'schedule' });
+  assert.deepEqual(await github.recentRuns({ workflow: 427, event: 'schedule', currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z', most: 14 }), [
+    { id: 41, attempt: 2, sha: 'aaa', url: 'run-41', event: 'schedule', createdAt: '2026-11-25T20:07:00Z' },
+  ]);
   assert.deepEqual(await github.commitsBetween('aaa', 'bbb'), { status: 'ahead', total: 1, commits: [{ sha: 'c1', subject: 'fix: one (#1)' }] });
   assert.deepEqual(calls, [
-    `https://api.example.test/repos/example/repo/actions/workflows/427/runs?branch=main&status=success&per_page=20&event=schedule&created=${encodeURIComponent('<2026-11-26T20:07:29Z')}`,
+    `https://api.example.test/repos/example/repo/actions/workflows/427/runs?branch=main&event=schedule&per_page=15&created=${encodeURIComponent('<2026-11-26T20:07:29Z')}`,
     'https://api.example.test/repos/example/repo/compare/aaa...bbb',
+  ]);
+});
+
+await test('keeps apart the jobs that last passed in different runs of the same commit, so each links to the run it passed in', async () => {
+  const sha = `41${'b'.repeat(38)}`;
+  const nights = [baseRun(41, 'schedule', '2026-11-25T20:07:00Z', sha), baseRun(39, 'schedule', '2026-11-24T20:07:00Z', sha)];
+  const github = history({
+    asked: [],
+    runs: { push: [], schedule: nights },
+    jobsOf: {
+      42: [job('TUI (optional)', 'failure'), job('ACP (optional)', 'failure'), notifyJob],
+      41: [job('TUI (optional)', 'success'), job('ACP (optional)', 'failure')],
+      39: [job('ACP (optional)', 'success')],
+    },
+  });
+  const posted = [];
+  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) });
+  assert.deepEqual(sectionsOf(posted[0]), [
+    ['**上次通过以来的提交**', since('TUI (optional)', nights[0], 1), listed(41).join('\n'), since('ACP (optional)', nights[1], 1), '上面已列出的 1 个不再重复'],
+  ]);
+});
+
+await test('points to the shard logs for the Windows unit cases the card leaves out, as those jobs write no run summary', () => {
+  const failures = Array.from({ length: 16 }, (_, index) => ({ project: 'core', file: 'test/a.test.ts', title: `test/a.test.ts > case ${index}`, status: 'failed', note: '' }));
+  const unit = { suite: 'unit', platform: 'win32', shard: { current: 1, total: 6 }, status: 'failed', errors: [], failures };
+  const all = texts(failureCard({ run, jobs: [job(UNIT, 'failure', [], ['windows-latest']), notifyJob], results: [unit] }));
+  const list = all[all.indexOf('**没通过的用例（16 条）**') + 1].split('\n');
+  assert.equal(list.length, 17);
+  assert.equal(list.at(-1), '……另有 1 条没列出，完整的结果在各片作业的日志里');
+});
+
+function caseEntry(title, status, projectName = 'web') {
+  return { projectName, file: 'scenarios/conversation/example.spec.ts', title, repeat: 0, status, duration: 1000 };
+}
+
+function trackedResults(platform, cases, extra = {}) {
+  const failures = cases
+    .filter(entry => entry.status === 'failed' || entry.status === 'timedOut')
+    .map(entry => ({ project: 'Web', projectName: entry.projectName, file: entry.file, title: entry.title, status: entry.status, note: 'expect(received).toBe(expected)' }));
+  return { schema: 2, platform, shard: null, repeatEach: 1, status: failures.length === 0 ? 'passed' : 'failed', errors: [], failures, cases, ...extra };
+}
+
+function record(id, day, results, jobs = [{ name: 'Web (optional, 1/4)', conclusion: 'success' }]) {
+  return { schema: 1, run: { id, attempt: 1, sha: `sha${id}`, event: 'schedule', createdAt: `2026-11-2${day}T20:07:00Z`, url: `https://github.com/example/repo/actions/runs/${id}` }, jobs, results };
+}
+
+await test('marks each failed case as new, red several nights in a row or flaky, against the records of earlier nights', () => {
+  const tonight = trackedResults('linux', [caseEntry('fresh', 'failed'), caseEntry('stuck', 'failed'), caseEntry('wobbly', 'timedOut'), caseEntry('fine', 'passed')]);
+  const history = [
+    record(41, 5, [trackedResults('linux', [caseEntry('fresh', 'passed'), caseEntry('stuck', 'failed'), caseEntry('wobbly', 'passed')])]),
+    record(40, 4, [trackedResults('linux', [caseEntry('fresh', 'passed'), caseEntry('stuck', 'failed'), caseEntry('wobbly', 'failed')])]),
+    record(39, 3, [trackedResults('linux', [caseEntry('fresh', 'passed'), caseEntry('stuck', 'passed'), caseEntry('wobbly', 'passed')])]),
+  ];
+  const card = failureCard({ run, jobs: [job('Web (optional, 1/4)', 'failure')], results: [tonight], history });
+  const listed = texts(card).find(text => text.includes('fresh'));
+  assert.ok(listed, JSON.stringify(texts(card)));
+  const lines = listed.split('\n');
+  assert.equal(lines[0], '跨夜比较（对照前 3 晚的记录）：新出现 1 条，连红 1 条，偶发 1 条');
+  assert.deepEqual(lines.slice(1), [
+    'Linux · Web',
+    '· [近 4 晚里新出现][没有复跑] fresh：expect(received).toBe(expected)',
+    '· [连红 3 晚][没有复跑] stuck：expect(received).toBe(expected)',
+    '· [偶发：近 4 晚红 2 晚][没有复跑] wobbly（超时）：expect(received).toBe(expected)',
+  ]);
+});
+
+function lostNight(id, day) {
+  return unknownNight({ id, attempt: 1, sha: `sha${id}`, event: 'schedule', createdAt: `2026-11-2${day}T20:07:00Z`, url: `https://github.com/example/repo/actions/runs/${id}` });
+}
+
+await test('says when the night before could not be read, and does not count a red streak across it', () => {
+  const tonight = trackedResults('linux', [caseEntry('stuck', 'failed'), caseEntry('again', 'failed')]);
+  const history = [
+    lostNight(41, 5),
+    record(40, 4, [trackedResults('linux', [caseEntry('stuck', 'failed'), caseEntry('again', 'passed')])]),
+    record(39, 3, [trackedResults('linux', [caseEntry('stuck', 'failed'), caseEntry('again', 'passed')])]),
+  ];
+  const card = failureCard({ run, jobs: [job('Web (optional, 1/4)', 'failure')], results: [tonight], history });
+  const listed = texts(card).find(text => text.includes('stuck'));
+  assert.deepEqual(listed.split('\n'), [
+    '跨夜比较（对照前 2 晚的记录，另有 1 晚没读到）：中间缺记录 2 条',
+    'Linux · Web',
+    '· [中间缺记录；再往前它跑过的 2 晚里红过 2 晚][没有复跑] stuck：expect(received).toBe(expected)',
+    '· [中间缺记录；再往前它跑过的 2 晚里红过 0 晚][没有复跑] again：expect(received).toBe(expected)',
+  ]);
+});
+
+await test('leaves the failed cases unmarked when there are no records of earlier nights, or none of them could be read', () => {
+  const tonight = trackedResults('linux', [caseEntry('fresh', 'failed')]);
+  for (const history of [[], [lostNight(41, 5), lostNight(40, 4)]]) {
+    const card = failureCard({ run, jobs: [job('Web (optional, 1/4)', 'failure')], results: [tonight], history });
+    const listed = texts(card).find(text => text.includes('fresh'));
+    assert.deepEqual(listed.split('\n'), ['Linux · Web', '· [没有复跑] fresh：expect(received).toBe(expected)']);
+  }
+});
+
+await test('lists the cases the repeat jobs found in a part of their own, with how many repeats failed and no candidate commits', () => {
+  const repeated = trackedResults('linux', [caseEntry('racy', 'failed')], {
+    repeatEach: 3,
+    failures: [{ project: 'Web', projectName: 'web', file: 'scenarios/conversation/example.spec.ts', title: 'racy', status: 'failed', note: 'boom', repeats: { failed: 1, passed: 2, total: 3 } }],
+  });
+  const jobs = [job('Repeat cases three times (optional, web)', 'failure'), job('Web (optional, 1/4)', 'success')];
+  const candidates = { groups: [{ jobs: ['Repeat cases three times (optional, web)'], base: undefined }] };
+  const card = failureCard({ run, jobs, results: [repeated], candidates });
+  const all = texts(card);
+  const part = all.findIndex(text => text.startsWith('**【每条用例重复跑三遍'));
+  assert.ok(part > 0, JSON.stringify(all));
+  assert.equal(all[part - 1], 'hr');
+  assert.ok(all.some(text => text === '**【E2E】**1 个作业全部通过'), JSON.stringify(all));
+  const listed = all.find(text => text.includes('racy'));
+  assert.deepEqual(listed.split('\n'), ['同一提交上复跑的结果（只用来判断能不能稳定复现，作业照样算失败）：时有时无 1 条', 'Linux · Web，每条 3 遍', '· [重复 3 遍红 1 遍] racy：boom']);
+  assert.ok(!all.some(text => text === '**上次通过以来的提交**'), JSON.stringify(all));
+});
+
+await test('writes tonight\'s record and scorecard before deciding whether to post, and still posts when the earlier records cannot be read', async () => {
+  const resultsDir = mkdtempSync(join(tmpdir(), 'e2e-nightly-notify-'));
+  try {
+    mkdirSync(join(resultsDir, 'e2e-results-web-1'));
+    writeFileSync(join(resultsDir, 'e2e-results-web-1', 'e2e-results.json'), JSON.stringify(trackedResults('linux', [caseEntry('fresh', 'failed')])));
+    const written = [];
+    const posted = [];
+    const red = { ...noHistory, run: async () => run, jobs: async () => [job('Web (optional, 1/4)', 'failure'), notifyJob] };
+    const outcome = await notify({
+      runId: '42',
+      resultsDir,
+      github: red,
+      post: async card => posted.push(card),
+      loadHistory: async () => {
+        throw new Error('gh: HTTP 403');
+      },
+      write: report => written.push(report),
+    });
+    assert.equal(outcome, 'posted');
+    assert.equal(written.length, 1);
+    assert.deepEqual(written[0].record.jobs, [{ name: 'Web (optional, 1/4)', conclusion: 'failure' }]);
+    assert.deepEqual(written[0].scorecard.problems, ['没能读到前几晚的记录：gh: HTTP 403']);
+    assert.equal(texts(posted[0])[0].split('\n')[1], written[0].scorecard.headline);
+
+    const quiet = [];
+    const passing = await notify({ runId: '42', resultsDir: join(resultsDir, 'missing'), github: { ...noHistory, run: async () => run, jobs: async () => greenJobs }, post: async card => quiet.push(card), write: report => written.push(report) });
+    assert.equal(passing, 'passed');
+    assert.deepEqual(quiet, []);
+    assert.equal(written.length, 2);
+    assert.equal(written[1].scorecard.metrics.find(item => item.name === 'nightly.green').value, 1);
+  } finally {
+    rmSync(resultsDir, { recursive: true, force: true });
+  }
+});
+
+await test('lists the performance job and the limits it crossed in a part of their own, with the commits since it last passed', () => {
+  const perf = {
+    schema: 2,
+    suite: 'perf',
+    platform: 'linux',
+    shard: null,
+    status: 'failed',
+    errors: [],
+    failures: [{ project: 'scenarios-perf', file: 'startup.perf.ts', title: 'startup.perf.ts > startup against the last release > starts web', status: 'failed', note: 'AssertionError: web took 1.4 times as long as 2.9.1' }],
+    files: [{ project: 'scenarios-perf', file: 'startup.perf.ts', passed: 3, failed: 1, skipped: 0 }],
+  };
+  const jobs = [job('Web (optional, 1/4)', 'success'), job('Performance (optional)', 'failure', [['Compare startup with the release and measure a long session', 'failure']]), notifyJob];
+  const candidates = { groups: [{ jobs: ['Performance (optional)'], base: undefined }] };
+  const all = texts(failureCard({ run, jobs, results: [perf], candidates }));
+  assert.deepEqual(all.slice(2, 11), [
+    '**【E2E】**1 个作业全部通过',
+    'hr',
+    '**【性能（和上一个发布版比、长会话）】**',
+    '**没通过的作业（1 个）**',
+    '· Performance (optional)：失败，在「Compare startup with the release and measure a long session」这一步',
+    '**没通过的用例（1 条）**',
+    ['Linux · scenarios-perf', '· [没有复跑] startup.perf.ts > startup against the last release > starts web：AssertionError: web took 1.4 times as long as 2.9.1'].join('\n'),
+    '**上次通过以来的提交**',
+    'Performance (optional)：最近 14 次每晚运行和上次全绿的合并后运行里都没有通过的记录，列不出候选提交',
   ]);
 });

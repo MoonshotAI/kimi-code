@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
-import { OpenFileLinkKey } from '@moonshot-ai/app-core/contracts';
+import { OpenFileLinkKey, OpenSessionLinkKey } from '@moonshot-ai/app-core/contracts';
 import type { TurnAttachment } from '@moonshot-ai/app-core/client/types';
 import { mentionActionLine, mentionActionPath, mentionActionSuffix, pastedTextLineCount, pastedTextPillLabel, quotePillLabel, splitInlineSegments, splitQuoteBlocks, unescapeLinkDest, type AttachmentAttrs, type ComposerTextBlock, type InlineSegment, type MentionAttrs } from '../model';
 import { COMPOSER_CLIPBOARD_MIME, stashComposerFlavor } from '../features/attachment/clipboard';
@@ -16,6 +16,7 @@ import type { ComposerDocumentSnapshot } from '../model/snapshot';
 import { snapshotRenderBlocks } from './snapshotBlocks';
 import { truncateMentionName } from '../features/mention/pill';
 import { setBrowserReferenceTooltip } from '../features/browser-reference/tooltip';
+import { linkIconSvg } from '../features/link/pill';
 
 const props = withDefaults(
   defineProps<{
@@ -89,7 +90,8 @@ function sepTouchesQuote(index: number): boolean {
 }
 
 function interactiveAttrs(attrs: MentionAttrs): { tabindex?: number; role?: string } {
-  if (!props.interactive || attrs.kind === 'folder' || attrs.kind === 'session') return {};
+  if (!props.interactive || attrs.kind === 'folder') return {};
+  if (attrs.kind === 'session') return resolveOpenSessionLink?.() === undefined ? {} : { tabindex: 0, role: 'button' };
   if (attrs.kind === 'skill') return { tabindex: 0, role: 'button' };
   return props.openFile ? { tabindex: 0, role: 'button' } : {};
 }
@@ -135,9 +137,18 @@ function actionPathFor(segment: InlineSegment): string | undefined {
 }
 
 const openFileLink = inject(OpenFileLinkKey, undefined);
+const resolveOpenSessionLink = inject(OpenSessionLinkKey, undefined);
 
 function onPillClick(segment: InlineSegment, event: Event): void {
-  if (segment.type !== 'mention' || !props.interactive || segment.attrs.kind !== 'file' || !props.openFile) return;
+  if (segment.type !== 'mention' || !props.interactive) return;
+  const openSession = segment.attrs.kind === 'session' ? resolveOpenSessionLink?.() : undefined;
+  if (openSession !== undefined) {
+    event.preventDefault();
+    event.stopPropagation();
+    openSession(segment.attrs.path);
+    return;
+  }
+  if (segment.attrs.kind !== 'file' || !props.openFile) return;
   event.preventDefault();
   event.stopPropagation();
   const snapshotAction = segment.rawDest === '' ? snapshotFileAction(segment.attrs) : null;
@@ -151,6 +162,18 @@ function onPillClick(segment: InlineSegment, event: Event): void {
 function onPillKeydown(segment: InlineSegment, event: KeyboardEvent): void {
   if (event.key !== 'Enter' && event.key !== ' ') return;
   onPillClick(segment, event);
+}
+
+function onLinkClick(href: string, event: Event): void {
+  if (!props.interactive) return;
+  event.preventDefault();
+  event.stopPropagation();
+  window.open(href, '_blank', 'noopener');
+}
+
+function onLinkKeydown(href: string, event: KeyboardEvent): void {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  onLinkClick(href, event);
 }
 
 function onCopy(event: ClipboardEvent): void {
@@ -196,6 +219,18 @@ function onCopy(event: ClipboardEvent): void {
     @click="onPillClick(segment, $event)"
     @keydown="onPillKeydown(segment, $event)"
   ><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg(segment.attrs.kind, segment.attrs.path, segment.attrs.name)" /><span class="mention-pill-name">{{ truncateMentionName(segment.attrs.name) }}</span></span><span
+    v-else-if="segment.type === 'link'"
+    class="mention-pill link-pill"
+    :data-link-href="segment.attrs.href"
+    :data-link-label="segment.attrs.label"
+    :data-link-kind="segment.attrs.kind"
+    :data-link-custom-label="segment.attrs.customLabel ? 'true' : undefined"
+    :aria-label="`${segment.attrs.label} (${segment.attrs.href})`"
+    :role="interactive ? 'link' : undefined"
+    :tabindex="interactive ? 0 : undefined"
+    @click="onLinkClick(segment.attrs.href, $event)"
+    @keydown="onLinkKeydown(segment.attrs.href, $event)"
+  ><span class="mention-pill-icon" aria-hidden="true" v-html="linkIconSvg(segment.attrs.kind)" /><span class="mention-pill-name">{{ segment.attrs.label }}</span></span><span
     v-else-if="segment.type === 'browser-reference'"
     :ref="(element) => bindBrowserTooltip(element, segment.attrs.refId, segment.attrs.label)"
     class="quote-pill browser-reference-pill"

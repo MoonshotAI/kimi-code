@@ -23,6 +23,8 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 1. **命令行选项**（`-m`、`--plan`、`--yolo` 等）：仅对本次启动生效
 2. **用户配置文件**（`~/.kimi-code/config.toml`）：保存长期偏好
 
+当企业 IT 管理员部署了[组织受管策略](./config-files.md#组织受管策略)时，受管 `config.toml` 中的配置值和 `policy.toml` 中的约束优先于命令行选项和用户配置文件。
+
 少数环境变量明确覆盖特定配置字段，例如 `KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT` 的优先级高于 `[background].keep_alive_on_exit`。这类例外在[环境变量](./env-vars.md)和[配置文件](./config-files.md)对应字段里都有标注。
 
 ::: warning
@@ -58,7 +60,7 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 
 ## 命令行选项
 
-启动时传入的选项优先级最高，只对本次启动生效：
+启动时传入的选项覆盖本次会话的用户配置文件（受[组织受管策略](./config-files.md#组织受管策略)限制时除外）：
 
 | 选项 | 作用 |
 | --- | --- |
@@ -68,13 +70,16 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 | `--auto` | 以 auto 权限模式启动：Agent 不会向用户提问，只有 Plan 模式下的计划会等你审阅 |
 | `--plan` | 以 Plan 模式启动 |
 | `-m, --model <model>` | 指定本次使用的模型别名 |
-| `-p, --prompt <prompt>` | 非交互模式：执行单条提示词后退出 |
+| `-p, --prompt [prompt]` | 非交互模式：执行单条提示词（行内文本、`--stdin` 或 `--file`）后退出 |
+| `--stdin` | 从标准输入读取提示词直到 EOF（须配合 `-p`） |
+| `--file <file-path>` | 从 UTF-8 文本文件读取提示词（须配合 `-p`） |
 | `--output-format <format>` | `-p` 模式的输出格式：`text` 或 `stream-json` |
 | `--skills-dir <dir>` | 替换自动发现的 Skills 目录（可重复，仅本次生效） |
 
 互斥规则（违反时启动报错）：
 
 - `--output-format` 只能配合 `-p` 使用
+- `--stdin` 和 `--file` 必须配合 `-p` 使用，且不能与行内提示词或彼此同时使用
 - `--prompt` 不能同时用 `--yolo` 或 `--plan`
 - `--continue` 和 `--session` 不能同时用
 - 非 prompt 模式下，`--yolo` 和 `--plan` 不能配合 `--continue` 或 `--session`

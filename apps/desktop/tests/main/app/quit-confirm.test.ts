@@ -4,6 +4,7 @@ import type { BrowserWindow } from 'electron';
 const mocks = vi.hoisted(() => {
   const goneListeners: Array<() => void> = [];
   const closeInterceptors: Array<() => boolean> = [];
+  const unresponsiveListeners: Array<() => void> = [];
   return {
     embeddedServerOrigin: vi.fn((): string | null => 'http://127.0.0.1:54321'),
     desktopServerSecret: vi.fn((): string => 'launch-secret'),
@@ -12,6 +13,15 @@ const mocks = vi.hoisted(() => {
     logWarn: vi.fn(),
     getLocale: vi.fn(() => 'zh-CN'),
     isRendererReady: vi.fn(() => false),
+    isRendererUnresponsive: vi.fn(() => false),
+    rendererUnresponsiveListeners: unresponsiveListeners,
+    onRendererUnresponsive: vi.fn((listener: () => void) => {
+      unresponsiveListeners.push(listener);
+      return () => {
+        const index = unresponsiveListeners.indexOf(listener);
+        if (index >= 0) unresponsiveListeners.splice(index, 1);
+      };
+    }),
     isQuitConfirmSkipped: vi.fn(() => false),
     sendToRenderer: vi.fn(),
     showMainWindow: vi.fn(),
@@ -65,6 +75,8 @@ vi.mock('../../../src/main/window/window-registry', () => ({
 }));
 vi.mock('../../../src/main/window/main-window', () => ({
   isRendererReady: mocks.isRendererReady,
+  isRendererUnresponsive: mocks.isRendererUnresponsive,
+  onRendererUnresponsive: mocks.onRendererUnresponsive,
   showMainWindow: mocks.showMainWindow,
 }));
 
@@ -72,22 +84,28 @@ import {
   busySessionsUrl,
   confirmUpdateRestart,
   hasBusySession,
+  parseRemoteControlEnabled,
   quitConfirmStrings,
-  remoteControlEnabled,
   remoteControlStatusUrl,
   resolveQuitConfirmResponse,
   setQuitConfirmLocale,
   shouldBlockQuit,
+  shouldBlockRelaunch,
 } from '../../../src/main/app/quit-confirm';
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 
 const QUIT_DETAILS = { purpose: 'quit', sessionTitles: [] };
 
-function fakeWindow(visible: boolean): BrowserWindow {
+function fakeWindow(visible: boolean): BrowserWindow & { setAlwaysOnTop: ReturnType<typeof vi.fn> } {
+  let alwaysOnTop = false;
   return {
     isDestroyed: () => false,
     isVisible: () => visible,
-  } as unknown as BrowserWindow;
+    isAlwaysOnTop: () => alwaysOnTop,
+    setAlwaysOnTop: vi.fn((flag: boolean) => {
+      alwaysOnTop = flag;
+    }),
+  } as unknown as BrowserWindow & { setAlwaysOnTop: ReturnType<typeof vi.fn> };
 }
 
 function envelope(items: unknown[]): unknown {
@@ -131,11 +149,12 @@ function stubDeferredSessionsFetch(): { resolvers: Array<(payload: unknown) => v
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.unstubAllGlobals();
   mocks.embeddedServerOrigin.mockReturnValue('http://127.0.0.1:54321');
   mocks.desktopServerSecret.mockReturnValue('launch-secret');
   mocks.getLocale.mockReturnValue('zh-CN');
   mocks.isRendererReady.mockReturnValue(false);
+  mocks.isRendererUnresponsive.mockReturnValue(false);
+  mocks.rendererUnresponsiveListeners.length = 0;
   mocks.isQuitConfirmSkipped.mockReturnValue(false);
   setQuitConfirmLocale('en');
 });
@@ -158,19 +177,19 @@ describe('hasBusySession', () => {
   });
 });
 
-describe('remoteControlEnabled', () => {
+describe('parseRemoteControlEnabled', () => {
   it('returns true only when the status payload says enabled', () => {
-    expect(remoteControlEnabled(rcEnvelope(true))).toBe(true);
-    expect(remoteControlEnabled(rcEnvelope(false))).toBe(false);
-    expect(remoteControlEnabled(null)).toBe(false);
-    expect(remoteControlEnabled({ data: null })).toBe(false);
-    expect(remoteControlEnabled({ data: { enabled: 'yes' } })).toBe(false);
+    expect(parseRemoteControlEnabled(rcEnvelope(true))).toBe(true);
+    expect(parseRemoteControlEnabled(rcEnvelope(false))).toBe(false);
+    expect(parseRemoteControlEnabled(null)).toBeUndefined();
+    expect(parseRemoteControlEnabled({ data: null })).toBeUndefined();
+    expect(parseRemoteControlEnabled({ data: { enabled: 'yes' } })).toBeUndefined();
   });
 
   it('returns true while this process is still starting the tunnel', () => {
-    expect(remoteControlEnabled({ code: 0, data: { enabled: false, state: 'starting' } })).toBe(true);
-    expect(remoteControlEnabled({ code: 0, data: { enabled: false, state: 'stopping' } })).toBe(false);
-    expect(remoteControlEnabled({ code: 0, data: { enabled: false, state: 'off' } })).toBe(false);
+    expect(parseRemoteControlEnabled({ code: 0, data: { enabled: false, state: 'starting' } })).toBe(true);
+    expect(parseRemoteControlEnabled({ code: 0, data: { enabled: false, state: 'stopping' } })).toBe(false);
+    expect(parseRemoteControlEnabled({ code: 0, data: { enabled: false, state: 'off' } })).toBe(false);
   });
 });
 
@@ -624,6 +643,47 @@ describe('shouldBlockQuit', () => {
       expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirmCancel, requestId);
     });
 
+    it('skips the renderer prompt and shows a windowless dialog when the renderer is already unresponsive', async () => {
+      mocks.isRendererReady.mockReturnValue(true);
+      mocks.isRendererUnresponsive.mockReturnValue(true);
+      busyFetch();
+      mocks.showMessageBox.mockResolvedValue({ response: 1 });
+      expect(await shouldBlockQuit(fakeWindow(true))).toBe(false);
+      expect(mocks.sendToRenderer).not.toHaveBeenCalled();
+      expect(mocks.showMessageBox).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: 'warning' }),
+      );
+    });
+
+    it('falls back to the native dialog when the renderer becomes unresponsive while the prompt is pending', async () => {
+      mocks.isRendererReady.mockReturnValue(true);
+      busyFetch();
+      mocks.showMessageBox.mockResolvedValue({ response: 1 });
+      const pending = shouldBlockQuit(fakeWindow(true));
+      await vi.waitFor(() => expect(mocks.sendToRenderer).toHaveBeenCalledOnce());
+      const requestId = mocks.sendToRenderer.mock.calls[0]![1] as number;
+      mocks.isRendererUnresponsive.mockReturnValue(true);
+      for (const listener of mocks.rendererUnresponsiveListeners) listener();
+      expect(await pending).toBe(false);
+      expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirmCancel, requestId);
+      expect(mocks.showMessageBox).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: 'warning' }),
+      );
+    });
+
+    it('keeps the native fallback dialog in front of a responsive window and restores always-on-top', async () => {
+      mocks.isRendererReady.mockReturnValue(false);
+      busyFetch();
+      const win = fakeWindow(true);
+      mocks.showMessageBox.mockImplementation(async () => {
+        expect(win.setAlwaysOnTop).toHaveBeenLastCalledWith(true);
+        return { response: 1, checkboxChecked: false };
+      });
+      expect(await shouldBlockQuit(win)).toBe(false);
+      expect(mocks.showMainWindow).toHaveBeenCalledOnce();
+      expect(win.setAlwaysOnTop.mock.calls).toEqual([[true], [false]]);
+    });
+
     it('ignores a response carrying a stale request id', async () => {
       mocks.isRendererReady.mockReturnValue(true);
       busyFetch();
@@ -806,5 +866,45 @@ describe('confirmUpdateRestart', () => {
       expect(await pending).toEqual({ proceed: true, continueSessionIds: ['s1'] });
       expect(mocks.showMessageBox).toHaveBeenCalledOnce();
     });
+  });
+});
+
+describe('shouldBlockRelaunch', () => {
+  const running = (id: string, title: string): unknown => ({ id, title, activity: 'turn' });
+
+  it('sends restart purpose with running session titles in-app and blocks only on cancel', async () => {
+    mocks.isRendererReady.mockReturnValue(true);
+    stubQuitFetch([running('s1', 'Fix login bug')]);
+    const pending = shouldBlockRelaunch(fakeWindow(true));
+    await vi.waitFor(() =>
+      expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirm, expect.any(Number), ['busy'], {
+        purpose: 'restart',
+        sessionTitles: ['Fix login bug'],
+      }),
+    );
+    const requestId = mocks.sendToRenderer.mock.calls[0]![1] as number;
+    resolveQuitConfirmResponse('cancel', requestId);
+    expect(await pending).toBe(true);
+    expect(mocks.showMessageBox).not.toHaveBeenCalled();
+
+    const confirmed = shouldBlockRelaunch(fakeWindow(true));
+    await vi.waitFor(() => expect(mocks.sendToRenderer).toHaveBeenCalledTimes(2));
+    const secondId = mocks.sendToRenderer.mock.calls[1]![1] as number;
+    resolveQuitConfirmResponse('quit', secondId, true);
+    expect(await confirmed).toBe(false);
+  });
+
+  it('uses restart title and buttons without a continue checkbox in the native fallback', async () => {
+    setQuitConfirmLocale('zh');
+    stubQuitFetch([running('s1', '获取并初始化 fullscreen PR')]);
+    mocks.showMessageBox.mockResolvedValue({ response: 0, checkboxChecked: false });
+    expect(await shouldBlockRelaunch(fakeWindow(true))).toBe(true);
+    const options = mocks.showMessageBox.mock.calls[0]![1] as Record<string, unknown>;
+    expect(options).toMatchObject({
+      message: '重启 Kimi Code？',
+      detail: '以下会话正在进行，重启会中断它们：\n• 获取并初始化 fullscreen PR',
+      buttons: ['取消', '重启'],
+    });
+    expect(options['checkboxLabel']).toBeUndefined();
   });
 });

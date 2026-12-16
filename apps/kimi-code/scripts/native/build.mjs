@@ -7,6 +7,7 @@ import { runSeaBlobStep } from './02-sea-blob.mjs';
 import { runSignStep } from './04-sign.mjs';
 import { runVerifyStep } from './05-verify.mjs';
 import { run } from './exec.mjs';
+import { nativeNodeVersionProblem } from './node-version.mjs';
 import { appRoot, nativeIntermediatesDir } from './paths.mjs';
 import { BUILT_IN_CATALOG_ENV } from '../built-in-catalog.mjs';
 
@@ -22,17 +23,11 @@ if (!['local', 'release'].includes(profile)) {
   process.exit(1);
 }
 
-function ensureNodeVersion() {
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  if (major < 24 || (major === 24 && minor < 15)) {
-    console.error(
-      `Kimi Code native SEA build requires Node.js >=24.15.0, current ${process.versions.node}.`,
-    );
-    process.exit(1);
-  }
+const nodeVersionProblem = nativeNodeVersionProblem(process.versions.node);
+if (nodeVersionProblem !== undefined) {
+  console.error(nodeVersionProblem);
+  process.exit(1);
 }
-
-ensureNodeVersion();
 console.log(`==> Native build (profile=${profile})`);
 
 if (profile === 'release' && process.env[BUILT_IN_CATALOG_ENV] === undefined) {

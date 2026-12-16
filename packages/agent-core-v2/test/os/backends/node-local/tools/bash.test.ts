@@ -9,7 +9,7 @@ import {
   type AgentTaskOutputSnapshot,
   type AgentTaskStatus,
   AgentTaskPersistence,
-} from '#/agent/task/task';
+} from '#/features/task/agent/task';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { Event } from '#/_base/event';
 import type { IConfigService } from '#/app/config/config';
@@ -24,30 +24,32 @@ import { type ISessionContext, makeSessionContext } from '#/session/sessionConte
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
+import { BashParserService } from '#/app/bashParser/bashParserService';
+import { isConcurrencySafe } from '#/tool/toolContract';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import {
   workspaceContextAdditionalDirsKey,
   workspaceContextWorkDirKey,
 } from '#/session/workspaceContext/workspaceContextService';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   channelsByService,
   channelsByTool,
   createTaskChannel,
-} from '../../../../agent/task/stubs';
+} from '../../../../features/task/stubs';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import {
   isToolDetachAck,
-  LegacyExecutableToolAdapter,
-  type LegacyToolAgentContext,
-  memoryOutputStore,
   ToolExecutor as HandlerToolExecutor,
-  type ToolExecutionHandler,
-  type ToolOutputStore,
-} from '#/tool/executor';
+} from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionHandler, ToolOutputStore } from '@moonshot-ai/core/tool/types';
+import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
+import { settledToolNote, toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
+import { prepareNativeTool } from '../../../../tools/fixtures/execute-tool';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { AgentTaskRequestService, AgentTaskService } from '#/agent/task/taskService';
-import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { AgentTaskRequestService, AgentTaskService } from '#/features/task/agent/taskService';
+import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 
 const posixEnv: IHostEnvironment = {
   _serviceBrand: undefined,
@@ -330,15 +332,14 @@ const TERMINAL_STATUSES: ReadonlySet<AgentTaskStatus> = new Set([
 function context(
   args: BashInput,
   signal = new AbortController().signal,
-  onForegroundTaskStart?: (taskId: string) => void,
 ) {
-  return { turnId: 0, toolCallId: 'call_bash', args, signal, onForegroundTaskStart };
+  return { turnId: 0, toolCallId: 'call_bash', args, signal };
 }
 
 async function executeTool(
   tool: BashTool,
   ctx: ReturnType<typeof context>,
-): Promise<ExecutableToolResult & { readonly brief?: string }> {
+): Promise<AgentToolResultData & { readonly brief?: string }> {
   const channel = channelsByTool.get(tool)!;
   const handler = channel.raw.execute({
     type: 'function',
@@ -348,7 +349,6 @@ async function executeTool(
   }, {
     origin: 'loop',
     turnId: ctx.turnId,
-    onForegroundTaskStart: ctx.onForegroundTaskStart,
   });
   channel.handlers.set(handler.taskId, handler);
   const onAbort = (): void => {
@@ -366,17 +366,22 @@ async function executeTool(
       };
     }
     const final = await handler.wait();
-    const prepared = handler.snapshot().prepared;
-    const legacy = prepared?.kind === 'execute' || prepared?.kind === 'synthetic'
-      ? prepared.result
-      : undefined;
+    const snapshot = handler.snapshot();
+    const fields = snapshot.fields;
+    const { output, note } = splitSettledToolContent(final, settledToolNote(snapshot));
     const content = final.content.every((part) => part.type === 'text')
       ? final.content.map((part) => part.type === 'text' ? part.text : '').join('')
       : final.content;
     return {
-      ...legacy,
-      output: final.outcome.type === 'success' ? legacy?.output ?? content : content,
-      isError: final.outcome.type === 'success' ? legacy?.isError : true,
+      ...(fields['brief'] === undefined ? {} : { brief: fields['brief'] }),
+      ...(fields['spill'] === undefined ? {} : { spill: fields['spill'] }),
+      ...(fields['spillExempt'] === undefined ? {} : { spillExempt: fields['spillExempt'] }),
+      ...(fields['truncated'] === undefined ? {} : { truncated: fields['truncated'] }),
+      ...(final.stopTurn === undefined ? {} : { stopTurn: final.stopTurn }),
+      ...(final.stopTurnReason === undefined ? {} : { stopTurnReason: final.stopTurnReason }),
+      ...(note === undefined ? {} : { note }),
+      output: final.outcome.type === 'success' ? output : content,
+      isError: final.outcome.type === 'success' ? fields['isError'] : true,
     };
   } finally {
     ctx.signal.removeEventListener('abort', onAbort);
@@ -425,7 +430,7 @@ function bashTool(
   );
   const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
   const tool = new BashTool(environment, ctx, stubWorkspaceContext(ctx.cwd), channel.toolExecutor, channel.outputs, toolPolicy, config);
-  channel.raw.addExecute(new LegacyExecutableToolAdapter(tool));
+  channel.raw.addExecute(tool);
   channelsByTool.set(tool, channel);
   return tool;
 }
@@ -445,6 +450,71 @@ describe('BashTool', () => {
     expect(taskId).toMatch(/^bash-[0-9a-z]{8}$/);
     expect(result.output).toContain(`task_id: ${taskId}`);
     await expect(service.wait(taskId!)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  describe('concurrency safety', () => {
+    async function classifiedSafety(command: string, env: IHostEnvironment = createTestEnv()): Promise<boolean> {
+      const channel = createTaskChannel();
+      const backend = Object.assign(
+        new FakeEnvironment(
+          { environmentId: 'local', generation: 'test' },
+          { capabilities: ['process'], pathClass: env.pathClass },
+        ),
+        { host: env },
+      );
+      const ctx = createTestCtx();
+      const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
+      const tool = new BashTool(
+        environment,
+        ctx,
+        stubWorkspaceContext(ctx.cwd),
+        channel.toolExecutor,
+        channel.outputs,
+        stubToolPolicy(),
+        stubConfig(),
+        new BashParserService(),
+      );
+      const preparation = await prepareNativeTool(tool, { command });
+      if (preparation === undefined) throw new Error('expected runnable preparation');
+      return isConcurrencySafe(preparation.prepared);
+    }
+
+    it.for([
+      'ls',
+      'ls -la src',
+      'cat package.json',
+      'sed -n "1,5p" package.json',
+      'git status',
+      'git diff --stat',
+      'ls && cat package.json',
+    ])('marks AST-proven read-only command %j as concurrency-safe', async (command) => {
+      await expect(classifiedSafety(command)).resolves.toBe(true);
+    });
+
+    it.for([
+      'npm test',
+      'node script.js',
+      'echo hi > out.txt',
+      'cat a.txt > b.txt',
+      'rm -f a.txt',
+      'ls &',
+      'cat $(whoami)',
+      'git commit -m "wip"',
+    ])('marks non-read-only command %j as an exclusive barrier', async (command) => {
+      await expect(classifiedSafety(command)).resolves.toBe(false);
+    });
+
+    it('falls back to exclusive when no bash parser is provided', async () => {
+      const { runner } = createTestRunner(processWithOutput());
+      const preparation = await prepareNativeTool(bashTool(runner), { command: 'ls' });
+      if (preparation === undefined) throw new Error('expected runnable preparation');
+      expect(isConcurrencySafe(preparation.prepared)).toBe(false);
+    });
+
+    it('treats risky Windows UNC path arguments as exclusive on win32 only', async () => {
+      await expect(classifiedSafety('cat //server/share/a.txt', windowsBashEnv)).resolves.toBe(false);
+      await expect(classifiedSafety('cat //server/share/a.txt', createTestEnv())).resolves.toBe(true);
+    });
   });
 
   it('exposes current metadata and schema', () => {
@@ -554,22 +624,12 @@ describe('BashTool', () => {
     const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
     const tool = bashTool(runner);
     vi.stubEnv('GIT_TERMINAL_PROMPT', '1');
-    try {
-      await executeTool(tool, context({ command: 'git status', timeout: 60 }));
-      expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '1' });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await executeTool(tool, context({ command: 'git status', timeout: 60 }));
+    expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '1' });
     exec.mockClear();
-    const previous = process.env['GIT_TERMINAL_PROMPT'];
-    delete process.env['GIT_TERMINAL_PROMPT'];
-    try {
-      await executeTool(tool, context({ command: 'git status', timeout: 60 }));
-      expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0' });
-    } finally {
-      if (previous === undefined) delete process.env['GIT_TERMINAL_PROMPT'];
-      else process.env['GIT_TERMINAL_PROMPT'] = previous;
-    }
+    vi.stubEnv('GIT_TERMINAL_PROMPT', undefined);
+    await executeTool(tool, context({ command: 'git status', timeout: 60 }));
+    expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0' });
   });
 
   it('uses args.cwd when provided', async () => {
@@ -638,7 +698,7 @@ describe('BashTool', () => {
       stubToolPolicy(),
       stubConfig(),
     );
-    channel.raw.addExecute(new LegacyExecutableToolAdapter(tool));
+    channel.raw.addExecute(tool);
     channelsByTool.set(tool, channel);
 
     await executeTool(tool, context({ command: 'pwd', timeout: 60 }));
@@ -896,6 +956,37 @@ describe('BashTool', () => {
     expect(result.output).toContain('Interrupted by user');
   });
 
+  it('kills a command that was still starting when the user stopped it before reporting the stop', async () => {
+    let resolveWait: (code: number) => void = () => {};
+    const waitPromise = new Promise<number>((resolve) => {
+      resolveWait = resolve;
+    });
+    const proc = processWithOutput({
+      wait: async () => waitPromise,
+      kill: async () => {
+        resolveWait(143);
+      },
+    });
+    let finishStarting: (started: IHostProcess) => void = () => {};
+    const { runner, exec } = createTestRunner(vi.fn(() => new Promise<IHostProcess>((resolve) => {
+      finishStarting = resolve;
+    })));
+    const controller = new AbortController();
+    const tool = bashTool(runner);
+
+    const running = executeTool(tool, context({ command: 'sleep 20' }, controller.signal));
+    await vi.waitFor(() => {
+      expect(exec).toHaveBeenCalled();
+    });
+    controller.abort();
+    finishStarting(proc);
+    const result = await running;
+
+    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(result).toMatchObject({ isError: true });
+    expect(result.output).toContain('Interrupted by user');
+  });
+
   it('caps retained output and reports the true total via spill when stdout exceeds the retention cap', async () => {
     const huge = Buffer.alloc(10 * 1024 * 1024 + 1, 'x');
     const { runner } = createTestRunner(processWithOutput({ stdout: huge }));
@@ -1031,19 +1122,14 @@ describe('BashTool', () => {
   });
 
   it('does not inject GIT_SSH_COMMAND into the spawn environment', async () => {
-    const previous = process.env['GIT_SSH_COMMAND'];
-    delete process.env['GIT_SSH_COMMAND'];
-    try {
-      const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
-      const tool = bashTool(runner);
+    vi.stubEnv('GIT_SSH_COMMAND', undefined);
+    const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
+    const tool = bashTool(runner);
 
-      await executeTool(tool, context({ command: 'true', timeout: 60 }));
+    await executeTool(tool, context({ command: 'true', timeout: 60 }));
 
-      const env = exec.mock.calls[0]?.[2]?.env as Record<string, string>;
-      expect(Object.prototype.hasOwnProperty.call(env, 'GIT_SSH_COMMAND')).toBe(false);
-    } finally {
-      if (previous !== undefined) process.env['GIT_SSH_COMMAND'] = previous;
-    }
+    const env = exec.mock.calls[0]?.[2]?.env as Record<string, string>;
+    expect(Object.prototype.hasOwnProperty.call(env, 'GIT_SSH_COMMAND')).toBe(false);
   });
 
   it('rewrites nul-redirect on Windows so the spawned argv has /dev/null', async () => {
@@ -1141,9 +1227,8 @@ describe('BashTool display cwd', () => {
   }
 
   async function displayCwd(tool: BashTool, args: BashInput): Promise<string | undefined> {
-    const resolved: ToolExecution = await Promise.resolve(tool.resolveExecution(args));
-    if (resolved.isError === true) return undefined;
-    const display = resolved.display;
+    const preparation = await prepareNativeTool(tool, args);
+    const display = toolExecutionMetadata(preparation?.prepared, tool.name)?.display;
     return display?.kind === 'command' ? display.cwd : undefined;
   }
 
@@ -1183,7 +1268,7 @@ describe('BashTool spawn cwd', () => {
       stubToolPolicy(),
       stubConfig(),
     );
-    channel.raw.addExecute(new LegacyExecutableToolAdapter(tool));
+    channel.raw.addExecute(tool);
     channelsByTool.set(tool, channel);
     return tool;
   }
@@ -1247,20 +1332,19 @@ describe('BashTool background mode', () => {
     });
   });
 
-  it('notifies when a foreground command registers its background task', async () => {
+  it('registers a foreground command task with its handler task id', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
     const { service } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
-    const started = vi.fn();
 
-    const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }, undefined, started));
+    const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }));
     await vi.waitFor(() => {
       expect(service.list(false)).toHaveLength(1);
     });
     const task = service.list(false)[0]!;
 
-    expect(started).toHaveBeenCalledWith(task.taskId);
+    expect(task.taskId).toBe(channelsByTool.get(tool)!.handlers.values().next().value?.taskId);
 
     finish();
     await running;

@@ -26,18 +26,6 @@ export function fontModes(target: FontTarget): FontMode[] {
   return FONT_FOLLOWS[target] === undefined ? ['kimi', 'system', 'custom'] : ['same', 'kimi', 'system', 'custom'];
 }
 
-export function defaultFontMode(target: FontTarget): FontMode {
-  return FONT_FOLLOWS[target] === undefined ? DEFAULT_FONT_MODE : 'same';
-}
-
-export function defaultFontPrefs(target?: FontTarget): FontPrefs {
-  return {
-    mode: target === undefined ? DEFAULT_FONT_MODE : defaultFontMode(target),
-    families: [],
-    size: null,
-  };
-}
-
 const KIMI_CODE_FAMILIES: Record<FontTarget, readonly string[]> = {
   ui: ['Schibsted Grotesk Variable', 'Noto Sans SC Variable'],
   transcript: ['Schibsted Grotesk Variable', 'Noto Sans SC Variable'],

@@ -100,6 +100,18 @@ describe('Kimi file uploads', () => {
       const id = pathname.slice('/v1/files/'.length);
       if (id === 'bad-status') return Response.json({ id, status: 'error' });
       if (id === 'bad-extract') return Response.json({ id, status: 'ready', extract_status: 'error' });
+      if (id === 'missing') {
+        return Response.json(
+          { error: { message: `File '${id}' was not found.`, type: 'resource_not_found_error' } },
+          { status: 404 },
+        );
+      }
+      if (id === 'unauthorized') {
+        return Response.json(
+          { error: { message: 'Unauthorized', type: 'invalid_authentication_error' } },
+          { status: 401 },
+        );
+      }
       return Response.json({ id, status: 'ready' });
     };
     const hasFailed = kimiFiles.hasFailed;
@@ -111,10 +123,14 @@ describe('Kimi file uploads', () => {
 
     await expect(hasFailed('bad-status', ctx)).resolves.toBe(true);
     await expect(hasFailed('bad-extract', ctx)).resolves.toBe(true);
+    await expect(hasFailed('missing', ctx)).resolves.toBe(true);
+    await expect(hasFailed('unauthorized', ctx)).rejects.toMatchObject({ status: 401 });
     await expect(hasFailed('ok', ctx)).resolves.toBe(false);
     expect(seen).toEqual([
       'GET /v1/files/bad-status',
       'GET /v1/files/bad-extract',
+      'GET /v1/files/missing',
+      'GET /v1/files/unauthorized',
       'GET /v1/files/ok',
     ]);
   });

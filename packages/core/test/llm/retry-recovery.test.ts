@@ -323,6 +323,37 @@ describe('LLM media recovery', () => {
     expect(sendStream).toHaveBeenCalledTimes(1);
     expect(events.some((event) => event.type === 'llm.retry')).toBe(false);
   });
+
+  it.each([
+    'Unsupported media type for base64 image: image/avif',
+    'Invalid data URL for image: data:image/avif;BASE64,AAA',
+  ])('strips media when a client-side image check rejects the request: %s', async (message) => {
+    let attempts = 0;
+    const protocol = protocolWith({
+      sendStream: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error(message);
+        return { body: asyncChunks(successfulChunks()) };
+      },
+      decodeError: (): LlmRemoteErrorMessage => ({ kind: 'provider', message, retryable: false }),
+    });
+    const pending = runGenerate(protocol, {
+      module: testModule({ messages: [mediaMessage('a')] }),
+      maxAttemptsPerStep: 1,
+      recoveries: [createMediaDegradeRecovery()],
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { outcome, events } = await pending;
+
+    expect(doneOutcome(outcome).message.content).toEqual([{ type: 'text', text: 'recovered' }]);
+    expect(attempts).toBe(2);
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'llm.retry',
+      reason: 'recovery',
+      strategy: 'media-degrade',
+      action: 'stripped',
+    }));
+  });
 });
 
 describe('LLM credential recovery', () => {

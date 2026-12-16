@@ -45,7 +45,7 @@ jobs:
   candidate:
     if: github.repository_owner == 'MoonshotAI' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
@@ -80,34 +80,53 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ steps.commit.outputs.sha }}
         run: node scripts/release-trigger.mjs
-      - uses: pnpm/action-setup@v6
-        if: steps.trigger.outputs.publish == 'true'
       - uses: actions/setup-node@v6
         if: steps.trigger.outputs.publish == 'true'
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-      - name: Install dependencies
-        if: steps.trigger.outputs.publish == 'true'
-        run: pnpm install --frozen-lockfile
       - name: Verify release plan
         if: steps.trigger.outputs.publish == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ steps.commit.outputs.sha }}
         run: node scripts/release.mjs check
-      - name: Run unit tests
-        if: steps.trigger.outputs.publish == 'true'
-        run: pnpm run test --exclude='**/test/e2e/tui/**' --exclude='**/test/reconnect/**'
-      - name: Plan native build for the tested commit
+      - name: Plan native build for the release commit
         if: steps.trigger.outputs.publish == 'true'
         id: cli
         env:
           RELEASE_SHA: ${{ steps.commit.outputs.sha }}
         run: node scripts/release.mjs plan-cli
 
+  candidate-tests:
+    name: Unit tests (shard ${{ matrix.shard }})
+    needs: candidate
+    if: needs.candidate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.candidate.outputs.sha }}
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run unit tests
+        run: pnpm run test --shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude='**/test/reconnect/**'
+
   desktop-release:
     name: Desktop release plan
-    needs: candidate
+    needs: [candidate, candidate-tests]
     if: needs.candidate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     outputs:
@@ -210,7 +229,7 @@ jobs:
         run: node scripts/release.mjs finish
 
   vscode:
-    needs: candidate
+    needs: [candidate, candidate-tests]
     if: needs.candidate.outputs.publish == 'true'
     permissions:
       contents: read
@@ -224,8 +243,8 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
-    needs: candidate
-    if: needs.candidate.outputs.publish == 'true'
+    needs: [candidate, candidate-tests, publish-native-assets]
+    if: needs.candidate.outputs.publish == 'true' && needs.candidate.outputs.cli-tag != ''
     outputs:
       packages_published: ${{ steps.changesets.outputs.published }}
       kimi_native_release: ${{ steps.kimi-release.outputs.should_publish }}
@@ -279,19 +298,20 @@ jobs:
           version: node scripts/version-release.mjs
           commit: "ci: release packages"
           title: "ci: release packages"
+          createGithubReleases: 'false'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # NPM_TOKEN is not needed with Trusted Publishing (OIDC)
 
       - name: Resolve Kimi Code native release
-        if: steps.changesets.outputs.published == 'true'
+        if: needs.candidate.outputs.cli-tag != ''
         id: kimi-release
         run: node apps/kimi-code/scripts/native/resolve-release.mjs
         env:
           CHANGESETS_PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
 
       - name: Set Kimi Code release title
-        if: steps.kimi-release.outputs.should_publish == 'true'
+        if: needs.candidate.outputs.cli-tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.kimi-release.outputs.tag }}
@@ -304,9 +324,16 @@ jobs:
           fi
           gh release edit "$RELEASE_TAG" --title "Kimi Code CLI ${RELEASE_VERSION}"
 
+      - name: Publish CLI GitHub release
+        if: needs.candidate.outputs.cli-tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.candidate.outputs.cli-tag }}
+        run: gh release edit "$RELEASE_TAG" --draft=false
+
   native-artifacts:
     name: Native release artifact
-    needs: candidate
+    needs: [candidate, candidate-tests]
     if: needs.candidate.outputs.publish == 'true' && needs.candidate.outputs.cli-tag != ''
     permissions:
       actions: read
@@ -371,9 +398,8 @@ jobs:
     name: Publish native release assets
     needs:
       - candidate
-      - release
       - compress-native
-    if: needs.candidate.outputs.cli-tag != '' && (needs.release.outputs.kimi_native_release == 'true' || github.run_attempt > 1 || github.event_name == 'workflow_dispatch')
+    if: needs.candidate.outputs.cli-tag != ''
     env:
       RELEASE_TAG: ${{ needs.candidate.outputs.cli-tag }}
     runs-on: ubuntu-latest
@@ -386,6 +412,12 @@ jobs:
         with:
           ref: ${{ needs.candidate.outputs.sha }}
 
+      - name: Prepare draft CLI release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.candidate.outputs.sha }}
+        run: node scripts/release.mjs prepare-cli
+
       - name: Download native artifacts
         uses: actions/download-artifact@v8
         with:
@@ -396,16 +428,15 @@ jobs:
       - name: Merge the six platform manifests
         run: node apps/kimi-code/scripts/native/merge-platform-manifests.mjs dist-native-release "$RELEASE_TAG"
 
-      - name: Verify previously published CLI before retrying the upload
+      - name: Check previously uploaded native assets
         id: retry
-        if: needs.release.outputs.kimi_native_release != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.candidate.outputs.sha }}
         run: node scripts/release.mjs check-cli-retry
 
       - name: Upload assets to GitHub Release
-        if: needs.release.outputs.kimi_native_release == 'true' || steps.retry.outputs.complete == 'false'
+        if: steps.retry.outputs.complete == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -413,7 +444,7 @@ jobs:
           gh release upload "$RELEASE_TAG" dist-native-release/manifest.json --clobber
 
   deploy-docs:
-    needs: publish-native-assets
+    needs: [publish-native-assets, release]
     runs-on: ubuntu-latest
     permissions:
       actions: write

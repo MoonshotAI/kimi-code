@@ -368,6 +368,18 @@ describe('mode transitions from input', () => {
     expect(s.scrollTop).toBe(top);
   });
 
+  it('moves once when an upward wheel arrives after the browser already scrolled', () => {
+    const s = setup();
+    const writes = s.writes.length;
+    const target = s.scrollTop - 40;
+    s.userScroll(target);
+    s.controller.onInput(wheel(-40));
+    s.frame();
+    expect(s.scrollTop).toBe(target);
+    expect(s.controller.state.mode.kind).toBe('anchored');
+    expect(s.writes.length).toBe(writes);
+  });
+
   it('keeps following when a nested scroller consumes an upward wheel', () => {
     const s = setup();
     const nested = document.createElement('pre');
@@ -711,6 +723,22 @@ describe('navigate', () => {
     expect(s.writes.length).toBe(writes);
   });
 
+  it('moves once when a wheel during the animation arrives after the browser already scrolled', async () => {
+    const s = setup();
+    const done = s.controller.navigate({ row: 'r2' }, { smooth: true });
+    s.frame();
+    s.frame();
+    const target = s.scrollTop - 30;
+    s.userScroll(target);
+    s.controller.onInput(wheel(-30));
+    await done;
+    const writes = s.writes.length;
+    for (let i = 0; i < 20; i++) s.frame();
+    expect(s.scrollTop).toBe(target);
+    expect(s.writes.length).toBe(writes);
+    expect(s.controller.state.mode.kind).toBe('anchored');
+  });
+
   it('jumps without animation when reduced motion is preferred', async () => {
     const s = setup();
     s.reducedMotion = true;
@@ -734,6 +762,25 @@ describe('follow()', () => {
     s.setChildHeight('r11', 'md', 3, 500);
     s.frame();
     expect(s.distanceFromBottom()).toBe(0);
+  });
+
+  it('keeps its distance to the bottom when content above grows during the follow animation', () => {
+    const s = setup();
+    s.insertRows(12, textRows(1, 120, 'sent'));
+    const startGap = s.distanceFromBottom();
+    s.controller.follow({ smooth: true });
+    s.frame();
+    s.setBlockHeight('r0', 'head', 1800);
+    s.flushResize();
+    expect(s.distanceFromBottom()).toBeLessThanOrEqual(startGap);
+    let last = s.distanceFromBottom();
+    for (let i = 0; i < 40 && s.hasPendingFrame(); i++) {
+      s.frame();
+      expect(s.distanceFromBottom()).toBeLessThanOrEqual(last);
+      last = s.distanceFromBottom();
+    }
+    expect(s.distanceFromBottom()).toBeLessThan(1);
+    expect(s.controller.state.following).toBe(true);
   });
 
   it('jumps immediately without smooth', () => {

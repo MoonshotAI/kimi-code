@@ -236,7 +236,7 @@ function* segmentGraphemes(text: string): Generator<string> {
  * Intl.Segmenter costs about 15x more than the slicing it serves, which made one non-ASCII
  * character slow down every row of a fullscreen frame.
  */
-function graphemesOf(text: string): Iterable<string> {
+export function graphemesOf(text: string): Iterable<string> {
 	return isStandaloneGraphemeRun(text) ? text : segmentGraphemes(text);
 }
 
@@ -248,7 +248,7 @@ const singleUnitWidths = new Map<number, number>();
  * Based on code from the string-width library, but includes a possible-emoji
  * check to avoid running the RGI_Emoji regex unnecessarily.
  */
-function graphemeWidth(segment: string): number {
+export function graphemeWidth(segment: string): number {
 	if (segment.length !== 1) return clusterWidth(segment);
 	const code = segment.charCodeAt(0);
 	if (code >= 0x20 && code <= 0x7e) return 1;
@@ -548,7 +548,7 @@ export function asciiVisibleWidthWithinLimit(line: string, limit: number): numbe
  * expanded to the fixed width used by layout so terminal tab stops cannot wrap
  * a logical line, while tabs inside terminal string sequences stay untouched.
  */
-const THAI_LAO_AM_REGEX = /[\u0e33\u0eb3]/;
+export const THAI_LAO_AM_REGEX = /[\u0e33\u0eb3]/;
 const THAI_LAO_AM_GLOBAL_REGEX = /[\u0e33\u0eb3]/g;
 
 export function normalizeTerminalOutput(str: string): string {
@@ -610,7 +610,7 @@ function asciiVisibleWidth(str: string): number {
 }
 
 /** Length of the ANSI/OSC/APC escape sequence starting at `pos`, or 0 if there is none. */
-function ansiCodeLength(str: string, pos: number): number {
+export function ansiCodeLength(str: string, pos: number): number {
 	if (pos >= str.length || str.charCodeAt(pos) !== 0x1b) return 0;
 
 	const next = str[pos + 1];
@@ -649,7 +649,7 @@ interface ActiveHyperlink {
 	terminator: Osc8Terminator;
 }
 
-function parseOsc8Hyperlink(ansiCode: string): ActiveHyperlink | null | undefined {
+export function parseOsc8Hyperlink(ansiCode: string): ActiveHyperlink | null | undefined {
 	if (!ansiCode.startsWith("\x1b]8;")) {
 		return undefined;
 	}

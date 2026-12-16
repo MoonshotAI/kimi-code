@@ -1,4 +1,5 @@
 node_modules/
+/.pnpm-store/
 dist/
 dist-single/
 dist-native/
@@ -51,3 +52,4 @@ mac_keys
 *.log
 test-results/
 playwright-report/
+tests/e2e/run-records/

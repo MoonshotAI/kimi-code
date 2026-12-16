@@ -1,34 +1,40 @@
-import { isAbsolute, join, relative, resolve } from 'node:path/posix';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, win32 } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path/posix';
 import { Readable, Writable } from 'node:stream';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
-import { IGitService } from '#/app/git/git';
-import { ErrorCodes, Error2 } from '#/errors';
-import { EnvironmentError } from '#/environment/environmentRegistry';
-import { HandshakeError } from '#/remote/client/connection';
-import { type HostDirEntry, IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { HostFsError } from '#/os/interface/hostFsErrors';
-import { walkDirectoryTree } from '#/os/backends/node-local/hostFsService';
-import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
-import { IProjectFsService } from '#/project/projectFs/fs';
-import { ProjectFsService } from '#/project/projectFs/fsService';
-import { suggestWithFd } from '#/project/projectFs/internal/fdSuggest';
-import { POSIX_ENVIRONMENT_PATH } from '#/environment/environmentDefaults';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
-import { FakeEnvironment } from '#/environment/fakeEnvironment';
+import { IGitService } from '#/app/git/git';
 import { ITelemetryService, type TelemetryProperties } from '#/app/telemetry/telemetry';
+import { EnvironmentError } from '#/environment/environmentRegistry';
+import { FakeEnvironment } from '#/environment/fakeEnvironment';
+import { Error2, ErrorCodes } from '#/errors';
+import { walkDirectoryTree } from '#/os/backends/node-local/hostFsService';
+import * as binaryArchive from '#/os/backends/node-local/tools/binaryArchive';
+import { hasOhosElfCodeSign } from '#/os/backends/node-local/tools/ohosElfCodeSign';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import { IHostFileSystem, type HostDirEntry } from '#/os/interface/hostFileSystem';
+import { HostFsError } from '#/os/interface/hostFsErrors';
+import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
+import { IProjectFsService } from '#/project/projectFs/fs';
+import { ProjectFsService } from '#/project/projectFs/fsService';
 import { IProjectGitService } from '#/project/projectGit/projectGit';
 import { ProjectGitService } from '#/project/projectGit/projectGitService';
+import { HandshakeError } from '#/remote/client/connection';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import picomatch from 'picomatch';
+import { create as createTar } from 'tar';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+const scopedTestServices: ScopedTestServices = {
+  program: (add) => add(IProjectFsService, ProjectFsService, ScopeActivation.OnDemand, 'workspaceFs'),
+};
 
 const WORK_DIR = '/repo';
 const WALK_GREP_REQUEST = {
@@ -77,6 +83,7 @@ function workspaceGitStub(git: IGitService): IProjectGitService {
     status: (pathFilter) => git.status(WORK_DIR, { pathFilter }),
     statusAt: (cwd, options) => git.status(cwd, options),
     pullRequestAt: (cwd) => git.pullRequest(cwd),
+    pullRequestLookupAt: (cwd) => git.pullRequestLookup(cwd),
     diff: (rel, abs) => git.diff(WORK_DIR, rel, abs),
     diffAt: (cwd, rel, abs) => git.diff(cwd, rel, abs),
   };
@@ -384,23 +391,13 @@ function telemetryStub(events: Array<{ event: string; properties: Record<string,
   };
 }
 
-beforeEach(() => {
-  _clearScopedRegistryForTests();
-  registerScopedService(
-    'program',
-    IProjectFsService,
-    ProjectFsService,
-    ScopeActivation.OnDemand,
-    'workspaceFs',
-  );
-});
-
 let host: ReturnType<typeof createScopedTestHost> | undefined;
 
 afterEach(() => {
   host?.dispose();
   host = undefined;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function defaultGitStub(): IGitService {
@@ -417,6 +414,7 @@ function defaultGitStub(): IGitService {
     }),
     diff: async () => ({ path: '', diff: '', truncated: false }),
     pullRequest: async () => null,
+    pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
     findWorkTree: async () => null,
   };
 }
@@ -444,7 +442,7 @@ function makeSession(
       homeDir: '/home/test',
       ready: Promise.resolve(),
     }),
-  ]);
+  ], scopedTestServices);
   const environment = new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'], pathClass });
   Object.defineProperty(environment, 'process', { value: runner ?? fakeRunner(handler) });
   host.app.instantiation.provide(IEnvironmentService, resolverFor(environment));
@@ -479,12 +477,19 @@ function makeRemoteSession(
   environmentId = 'ssh-dev',
   homeDir = '/home/target',
   hostFs?: IHostFileSystem,
+  target: {
+    readonly osKind?: string;
+    readonly osArch?: string;
+    readonly fs?: IHostFileSystem;
+    readonly runner?: IHostProcessService;
+  } = {},
 ): IProjectFsService {
   const environment = new FakeEnvironment(
     { environmentId, generation: 'test' },
-    { capabilities: ['process'], host: { homeDir } },
+    { capabilities: ['process'], host: { homeDir, osKind: target.osKind, osArch: target.osArch } },
   );
-  Object.defineProperty(environment, 'process', { value: fakeRunner(handler) });
+  Object.defineProperty(environment, 'process', { value: target.runner ?? fakeRunner(handler) });
+  if (target.fs !== undefined) Object.defineProperty(environment, 'fs', { value: target.fs });
   const resolver = resolverFor(environment);
   const service = new ProjectFsService(
     stubWorkspaceContext(),
@@ -501,6 +506,50 @@ function makeRemoteSession(
 
 function makeRemoteWalkSession(backend: IHostFileSystem): IProjectFsService {
   return makeRemoteSession({}, () => ({ stdout: '', exitCode: 127 }), [], 'ssh-dev', '/home/target', backend);
+}
+
+async function buildUnsignedOhosFdArchive(fixtureDir: string): Promise<Buffer> {
+  const shstr = Buffer.from('\0.text\0.shstrtab\0', 'utf8');
+  const payload = Buffer.from('ohos fd fixture');
+  const shstrOffset = 64 + payload.length;
+  const shoff = shstrOffset + shstr.length;
+  const elf = Buffer.alloc(shoff + 3 * 64);
+  elf.writeUInt32LE(0x464c457f, 0);
+  elf.writeUInt8(2, 4);
+  elf.writeUInt8(1, 5);
+  elf.writeBigUInt64LE(BigInt(shoff), 40);
+  elf.writeUInt16LE(64, 58);
+  elf.writeUInt16LE(3, 60);
+  elf.writeUInt16LE(2, 62);
+  payload.copy(elf, 64);
+  shstr.copy(elf, shstrOffset);
+  elf.writeUInt32LE(7, shoff + 128);
+  elf.writeUInt32LE(3, shoff + 132);
+  elf.writeBigUInt64LE(BigInt(shstrOffset), shoff + 152);
+  elf.writeBigUInt64LE(BigInt(shstr.length), shoff + 160);
+  const packageDir = 'fd-v10.4.2-aarch64-unknown-linux-ohos';
+  const binFile = join(fixtureDir, packageDir, 'fd');
+  mkdirSync(dirname(binFile), { recursive: true });
+  writeFileSync(binFile, elf, { mode: 0o755 });
+  const chunks: Buffer[] = [];
+  for await (const chunk of createTar({ gzip: true, cwd: fixtureDir, portable: true }, [packageDir])) {
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+function archiveResponse(archive: Buffer): Response {
+  return {
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(archive));
+        controller.close();
+      },
+    }),
+  } as unknown as Response;
 }
 
 describe('WorkspaceGitService', () => {
@@ -551,6 +600,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({}, emptyHandler, [], git);
@@ -574,6 +624,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({ '/extra/placeholder': '' }, emptyHandler, [], git, [], undefined, {}, ['/extra']);
@@ -597,6 +648,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
     };
     const fs = makeSession(
@@ -622,6 +674,22 @@ describe('WorkspaceFsService.gitStatus', () => {
     await expect(fs.gitStatus({ root: 'src/a.ts' })).rejects.toMatchObject({ code: 'fs.git_unavailable' });
   });
 
+  it('reports a directory that does not exist apart from one that is not a repository', async () => {
+    const fs = makeSession({ 'src/a.ts': '' }, emptyHandler);
+
+    await expect(fs.gitStatus({ root: 'gone' })).rejects.toMatchObject({ code: 'fs.directory_not_found' });
+    await expect(fs.pullRequest({ root: 'gone' })).rejects.toMatchObject({ code: 'fs.directory_not_found' });
+    await expect(fs.diff({ root: 'gone', path: 'a.ts' })).rejects.toMatchObject({
+      code: 'fs.directory_not_found',
+    });
+    const status = await fs.gitStatusBatch({ roots: ['gone', 'src/a.ts'] });
+    expect(status.errors['gone']).toMatchObject({ code: 40422 });
+    expect(status.errors['src/a.ts']).toMatchObject({ code: 40908 });
+    const pullRequests = await fs.pullRequestBatch({ roots: ['gone'] });
+    expect(pullRequests.errors['gone']).toMatchObject({ code: 40422 });
+    expect(pullRequests.statuses).toEqual({});
+  });
+
   it('allows a registered filesystem root as a Git root', async () => {
     const calls: string[] = [];
     const git: IGitService = {
@@ -632,6 +700,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({ '/placeholder': '' }, emptyHandler, [], git, [], undefined, {}, ['/']);
@@ -650,6 +719,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({}, emptyHandler, [], git);
@@ -675,9 +745,12 @@ describe('WorkspaceFsService git batches', () => {
         if (cwd === '/b') throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, 'not a repo');
         return { branch: `branch-${cwd.slice(1)}`, ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null };
       },
-      pullRequest: async (cwd) => {
+      pullRequest: async () => null,
+      pullRequestLookup: async (cwd) => {
         if (cwd === '/b') throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, 'not a repo');
-        return cwd === '/a' ? { number: 7, state: 'open', url: 'https://example.com/pull/7' } : null;
+        return cwd === '/a'
+          ? { pullRequest: { number: 7, state: 'open', url: 'https://example.com/pull/7' }, status: 'found' }
+          : { pullRequest: null, status: 'unavailable' };
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       findWorkTree: async () => null,
@@ -707,6 +780,10 @@ describe('WorkspaceFsService git batches', () => {
     expect(pullRequests.results['/a']).toEqual({ number: 7, state: 'open', url: 'https://example.com/pull/7' });
     expect(pullRequests.results['/c']).toBeNull();
     expect(pullRequests.errors['/b']).toEqual({ code: 40908, msg: 'not a repo' });
+    expect(pullRequests.statuses).toEqual({
+      '/a': { pull_request_status: 'found' },
+      '/c': { pull_request_status: 'unavailable' },
+    });
   });
 
   it('preserves special root names and established batch error codes', async () => {
@@ -721,6 +798,7 @@ describe('WorkspaceFsService git batches', () => {
         return { branch: 'main', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null };
       },
       pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       diff: async () => ({ path: '', diff: '', truncated: false }),
       findWorkTree: async () => null,
     };
@@ -771,6 +849,7 @@ describe('WorkspaceFsService.diff', () => {
         return { path: rel, diff: '-old\n+new\n', truncated: false };
       },
       pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({ 'src/a.ts': 'content' }, emptyHandler, [], git);
@@ -793,6 +872,7 @@ describe('WorkspaceFsService.diff', () => {
         return { path: rel, diff: '-old\n+new\n', truncated: false };
       },
       pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({ '/extra/src/a.ts': 'content' }, emptyHandler, [], git, [], undefined, {}, ['/extra']);
@@ -813,6 +893,7 @@ describe('WorkspaceFsService.diff', () => {
         return { path: rel, diff: '-old\n+new\n', truncated: false };
       },
       pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({ '/extra/src/a.ts': 'content' }, emptyHandler, [], git, [], undefined, {}, ['/extra']);
@@ -1137,10 +1218,13 @@ describe('WorkspaceFsService.suggest', () => {
     expect(result.truncated).toBe(false);
     expect(captured).toHaveLength(4);
     for (const args of captured) {
-      expect(args).toContain('--max-results');
-      expect(args).toContain('100');
-      expect(args).toContain('--hidden');
+      expect(args).not.toContain('--max-results');
+      expect(args).not.toContain('--hidden');
       expect(args).not.toContain('--follow');
+      expect(args).toContain('--full-path');
+      expect(args[args.indexOf('--') + 1]).toBe(
+        '(?i)a[^/\\\\]*p[^/\\\\]*p[^/\\\\]*s[^/\\\\]*[/\\\\](?:[^/\\\\]*[/\\\\])*d[^/\\\\]*e[^/\\\\]*s[^/\\\\]*k[^/\\\\]*t[^/\\\\]*o[^/\\\\]*p[^/\\\\]*[/\\\\](?:[^/\\\\]*[/\\\\])*p[^/\\\\]*a[^/\\\\]*c[^/\\\\]*k[^/\\\\]*a[^/\\\\]*g[^/\\\\]*e[^/\\\\]*\\.[^/\\\\]*j[^/\\\\]*s[^/\\\\]*o[^/\\\\]*n',
+      );
     }
     expect(captured.slice(2).every((args) => args.includes('--no-ignore-vcs'))).toBe(true);
 
@@ -1171,31 +1255,42 @@ describe('WorkspaceFsService.suggest', () => {
     expect(previews).toEqual([['apps/desktop/package-helper.ts']]);
     expect(finals[0]).toEqual(['apps/desktop/package-helper.ts', 'apps/desktop/package.json']);
 
-    const controller = new AbortController();
-    const runner: IHostProcessService = {
-      _serviceBrand: undefined,
-      spawn: async (_command, args) => {
-        if (args?.includes('--no-ignore-vcs')) {
-          controller.abort();
-          return fakeProcess('', '', -1);
-        }
-        return fakeProcess('ordinary.ts\n', '', 0);
-      },
-    };
-    const partial = await suggestWithFd({
-      fdBinary: 'fd',
-      query: 'ordinary',
-      cap: 20,
-      followGitignore: false,
-      roots: [{ dir: WORK_DIR, real: WORK_DIR, primary: true }],
-      path: POSIX_ENVIRONMENT_PATH,
-      hostFs: fakeFs({}),
-      process: runner,
-      workDir: WORK_DIR,
-      signal: controller.signal,
-    });
-    expect(partial.items.map((item) => item.path)).toEqual(['ordinary.ts']);
-    expect(partial.truncated).toBe(true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const runner: IHostProcessService = {
+        _serviceBrand: undefined,
+        spawn: async (_command, args) => {
+          if (!args?.includes('--no-ignore-vcs')) return fakeProcess('ordinary.ts\n', '', 0);
+          const stdout = new Readable({ read() {} });
+          let resolveExit!: (code: number) => void;
+          const exited = new Promise<number>((resolvePromise) => { resolveExit = resolvePromise; });
+          return {
+            _serviceBrand: undefined,
+            stdin: new Writable({ write(_c, _e, cb) { cb(); } }),
+            stdout,
+            stderr: Readable.from(['']),
+            pid: 2,
+            exitCode: null,
+            wait: () => exited,
+            kill: () => {
+              stdout.push(null);
+              resolveExit(-1);
+              return Promise.resolve();
+            },
+            dispose: () => undefined,
+          };
+        },
+      };
+      const partialFs = makeSession({}, rgMissingHandler, [], defaultGitStub(), [], runner);
+      Object.defineProperty(partialFs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+      const pending = partialFs.suggest({ query: 'ordinary', limit: 20, follow_gitignore: false, show_hidden: false });
+      await vi.advanceTimersByTimeAsync(10_000);
+      const partial = await pending;
+      expect(partial.items.map((item) => item.path)).toEqual(['ordinary.ts']);
+      expect(partial.truncated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('asks fd to honor .gitignore files outside a git repository', async () => {
@@ -1207,6 +1302,42 @@ describe('WorkspaceFsService.suggest', () => {
 
     expect(captured).not.toHaveLength(0);
     for (const args of captured) expect(args).toContain('--no-require-git');
+  });
+
+  it('searches fd with --ignore-case and ranks exact-case matches first within the same tier', async () => {
+    const captured: string[][] = [];
+    const fdFs = makeSession(
+      { 'User.ts': '', 'user.ts': '', 'addUser.ts': '', 'AddUserService.java': '' },
+      fdLinesHandler(['User.ts', 'user.ts', 'addUser.ts', 'AddUserService.java'], captured),
+    );
+    Object.defineProperty(fdFs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+
+    const upper = await fdFs.suggest({ query: 'User', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(upper.items.map((item) => item.path)).toEqual(['User.ts', 'user.ts', 'addUser.ts', 'AddUserService.java']);
+    expect(captured.length).toBeGreaterThan(0);
+    for (const args of captured) {
+      expect(args).toContain('--ignore-case');
+      expect(args).not.toContain('--full-path');
+      expect(args[args.indexOf('--') + 1]).toBe('(?i)u.*s.*e.*r');
+    }
+
+    const lower = await fdFs.suggest({ query: 'user', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(lower.items.map((item) => item.path)).toEqual(['user.ts', 'User.ts', 'addUser.ts', 'AddUserService.java']);
+  });
+
+  it('ranks exact-case matches first within the same tier in rg and node suggest fallbacks', async () => {
+    const files = { 'User.ts': '', 'user.ts': '' };
+    const rgFs = makeSession(files, rgLinesHandler(['User.ts', 'user.ts']));
+    const rgUpper = await rgFs.suggest({ query: 'User', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(rgUpper.items.map((item) => item.path)).toEqual(['User.ts', 'user.ts']);
+    const rgLower = await rgFs.suggest({ query: 'user', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(rgLower.items.map((item) => item.path)).toEqual(['user.ts', 'User.ts']);
+
+    const nodeFs = makeSession(files, rgMissingHandler);
+    const nodeUpper = await nodeFs.suggest({ query: 'User', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(nodeUpper.items.map((item) => item.path)).toEqual(['User.ts', 'user.ts']);
+    const nodeLower = await nodeFs.suggest({ query: 'user', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(nodeLower.items.map((item) => item.path)).toEqual(['user.ts', 'User.ts']);
   });
 
   it('falls back from an fd that rejects its arguments and stops asking it', async () => {
@@ -1252,16 +1383,546 @@ describe('WorkspaceFsService.suggest', () => {
     const hiddenFs = makeSession({}, fdLinesHandler(['.hidden/note.ts'], captured));
     Object.defineProperty(hiddenFs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
     const hidden = await hiddenFs.suggest({ query: 'note', limit: 50, follow_gitignore: true, show_hidden: false });
-    expect(hidden.items.map((item) => item.path)).toEqual(['.hidden/note.ts']);
-    expect(captured[0]).toContain('--hidden');
+    expect(hidden.items).toEqual([]);
+    expect(captured[0]).not.toContain('--hidden');
+    const shown = await hiddenFs.suggest({ query: 'note', limit: 50, follow_gitignore: true, show_hidden: true });
+    expect(shown.items.map((item) => item.path)).toEqual(['.hidden/note.ts']);
+    expect(captured.at(-1)).toContain('--hidden');
 
     const weak = Array.from({ length: 100 }, (_, index) => `weak-zzz-${index}.ts`);
-    const boundedFs = makeSession({}, fdLinesHandler(weak));
+    const boundedFs = makeSession({}, fdLinesHandler([...weak, 'deep/nested/zzz']));
     Object.defineProperty(boundedFs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
     const bounded = await boundedFs.suggest({ query: 'zzz', limit: 50, follow_gitignore: false, show_hidden: false });
-    expect(bounded.items).toHaveLength(20);
-    expect(bounded.items.some((item) => item.path === 'zzz')).toBe(false);
+    expect(bounded.items).toHaveLength(50);
+    expect(bounded.items[0]?.path).toBe('deep/nested/zzz');
     expect(bounded.truncated).toBe(true);
+  });
+
+  it('returns identical suggestions across fd, rg, and node backends', async () => {
+    const weakTargets = Array.from({ length: 120 }, (_, index) => `aaa_early/weak-target-${String(index).padStart(3, '0')}.ts`);
+    const tree: Record<string, string> = {
+      '.gitignore': 'ignored.ts\nbuild/\n',
+      'Readme.md': '',
+      'README.md': '',
+      'readme.md': '',
+      'docs/ReadMeParser.ts': '',
+      'examples/docs/read-again.ts': '',
+      'src/deep/readme-parser.ts': '',
+      'src/FileSystemSearch.ts': '',
+      '.hidden/note.ts': '',
+      '.theta.ts': '',
+      'ignored.ts': '',
+      'build/README.gen.ts': '',
+      'apps/desktop/package.json': '',
+      'examples/apps/demo.ts': '',
+      'zzz_late/a/b/c/d/target.ts': '',
+      'packages/my-src/deep/notes.md': '',
+      'weird(1)[x]+.ts': '',
+      'İndex.ts': '',
+      '-dash.ts': '',
+    };
+    for (const path of weakTargets) tree[path] = '';
+
+    const allFiles = Object.keys(tree);
+    const isGitignored = (rel: string): boolean => rel === 'ignored.ts' || rel === 'build' || rel.startsWith('build/');
+    const isDotPath = (rel: string): boolean => rel.split('/').some((segment) => segment.startsWith('.'));
+
+    const treeRunner = (backend: 'fd' | 'rg'): RunHandler => (args) => {
+      if (args[1] === '--version') {
+        return { stdout: backend === 'fd' ? 'fd 10.4.2' : 'ripgrep 15.0.0', exitCode: 0 };
+      }
+      if (args[0] !== backend) return { stdout: '', exitCode: 1 };
+      const includeIgnored = args.includes(backend === 'fd' ? '--no-ignore-vcs' : '--no-ignore');
+      const showHidden = args.includes('--hidden');
+      const baseDir = backend === 'fd' ? args[args.indexOf('--base-directory') + 1] ?? WORK_DIR : WORK_DIR;
+      const prefix = baseDir === WORK_DIR ? '' : `${baseDir.slice(WORK_DIR.length + 1)}/`;
+      const dashDash = args.indexOf('--');
+      const fdPattern = backend === 'fd' && dashDash >= 0 ? args[dashDash + 1] : undefined;
+      const fdFullPath = backend === 'fd' && args.includes('--full-path');
+      const fdRegex = fdPattern !== undefined ? new RegExp(fdPattern.replace(/^\(\?i\)/, ''), 'i') : null;
+      const rgGlobs: string[] = [];
+      if (backend === 'rg') {
+        for (let i = 0; i < args.length; i++) {
+          if (args[i] === '--iglob' && args[i + 1] !== undefined) rgGlobs.push(args[i + 1]!);
+        }
+      }
+
+      const visible = (rel: string): boolean => {
+        if (!includeIgnored && isGitignored(rel)) return false;
+        if (!showHidden && isDotPath(rel)) return false;
+        return true;
+      };
+      const passesFilter = (rel: string, isDirectory: boolean): boolean => {
+        if (backend === 'fd') {
+          if (fdRegex === null) return true;
+          const subject = fdFullPath ? `${baseDir}/${rel}${isDirectory ? '/' : ''}` : rel.slice(rel.lastIndexOf('/') + 1);
+          return fdRegex.test(subject);
+        }
+        return rgGlobs.length === 0 || picomatch.isMatch(rel, rgGlobs, { dot: true, nocase: true, nonegate: true });
+      };
+      const dirs = new Set<string>();
+      const files: string[] = [];
+      for (const rel of allFiles) {
+        if (!rel.startsWith(prefix) || !visible(rel)) continue;
+        const local = rel.slice(prefix.length);
+        if (passesFilter(local, false)) files.push(local);
+        if (backend !== 'fd') continue;
+        const segments = rel.split('/');
+        for (let i = 1; i < segments.length; i++) {
+          const dir = segments.slice(0, i).join('/');
+          if (!dir.startsWith(prefix) || !visible(dir)) continue;
+          const localDir = dir.slice(prefix.length);
+          if (localDir !== '' && passesFilter(localDir, true)) dirs.add(`${localDir}/`);
+        }
+      }
+      return { stdout: [...dirs, ...files].map((line) => `${line}\n`).join(''), exitCode: 0 };
+    };
+
+    const makeBackendSession = (backend: 'fd' | 'rg' | 'node'): IProjectFsService => {
+      const handler = backend === 'node' ? rgMissingHandler : treeRunner(backend);
+      const session = makeSession(tree, handler);
+      Object.defineProperty(session, 'fdResolution', {
+        value: backend === 'fd' ? { path: 'fd', source: 'system-path' } : null,
+      });
+      Object.defineProperty(session, 'rgResolution', {
+        value: backend === 'rg' ? { path: 'rg', source: 'system-path' } : null,
+      });
+      return session;
+    };
+
+    const fdFs = makeBackendSession('fd');
+    const rgFs = makeBackendSession('rg');
+    const nodeFs = makeBackendSession('node');
+
+    const cases = [
+      { query: '', follow_gitignore: false, show_hidden: false },
+      { query: 'readme', follow_gitignore: true, show_hidden: false },
+      { query: 'Readme', follow_gitignore: false, show_hidden: false },
+      { query: 'README', follow_gitignore: false, show_hidden: false },
+      { query: 'fss', follow_gitignore: true, show_hidden: false },
+      { query: 'docs/Read', follow_gitignore: true, show_hidden: false },
+      { query: 'apps/de', follow_gitignore: true, show_hidden: false },
+      { query: 'theta', follow_gitignore: false, show_hidden: false },
+      { query: 'theta', follow_gitignore: false, show_hidden: true },
+      { query: '.theta', follow_gitignore: false, show_hidden: false },
+      { query: 'note', follow_gitignore: false, show_hidden: false },
+      { query: 'target', follow_gitignore: false, show_hidden: false },
+      { query: 'ignored', follow_gitignore: true, show_hidden: false },
+      { query: 'ignored', follow_gitignore: false, show_hidden: false },
+      { query: 'readme', follow_gitignore: false, show_hidden: true },
+      { query: 'src/no', follow_gitignore: true, show_hidden: false },
+      { query: 'weird(1)[x]+', follow_gitignore: true, show_hidden: false },
+      { query: 'index', follow_gitignore: true, show_hidden: false },
+      { query: 'İndex', follow_gitignore: true, show_hidden: false },
+      { query: '-dash', follow_gitignore: true, show_hidden: false },
+    ];
+
+    for (const input of cases) {
+      const request = { ...input, limit: 20 };
+      const [fdResult, rgResult, nodeResult] = await Promise.all([
+        fdFs.suggest(request),
+        rgFs.suggest(request),
+        nodeFs.suggest(request),
+      ]);
+      expect(fdResult, `fd vs rg for ${JSON.stringify(input)}`).toEqual(rgResult);
+      expect(fdResult, `fd vs node for ${JSON.stringify(input)}`).toEqual(nodeResult);
+    }
+
+    const crowded = await fdFs.suggest({ query: 'target', limit: 20, follow_gitignore: false, show_hidden: false });
+    expect(crowded.items[0]?.path).toBe('zzz_late/a/b/c/d/target.ts');
+    const mixedCase = await fdFs.suggest({ query: 'Readme', limit: 20, follow_gitignore: false, show_hidden: false });
+    expect(mixedCase.items.map((item) => item.path)).toContain('README.md');
+    expect(mixedCase.items.some((item) => item.path === 'build/README.gen.ts')).toBe(true);
+    const skippedSegment = await fdFs.suggest({ query: 'src/no', limit: 20, follow_gitignore: true, show_hidden: false });
+    expect(skippedSegment.items.map((item) => item.path)).toEqual(['packages/my-src/deep/notes.md']);
+    const dottedCapital = await fdFs.suggest({ query: 'index', limit: 20, follow_gitignore: true, show_hidden: false });
+    expect(dottedCapital.items.map((item) => item.path)).toEqual(['İndex.ts']);
+  });
+
+  it('caps 1-2 character queries at 1000 accepted matches per pass while leaving 3+ character queries uncapped', async () => {
+    const tree: Record<string, string> = {};
+    for (let i = 0; i < 1050; i++) tree[`bulk/file_${String(i).padStart(4, '0')}.ts`] = '';
+    tree['zzz_late/file'] = '';
+
+    for (const query of ['f', 'fi']) {
+      let emitted = 0;
+      let killed = false;
+      const runner: IHostProcessService = {
+        _serviceBrand: undefined,
+        spawn: async (_command, args) => {
+          if (args?.[0] === '--version') return fakeProcess('fd 10.4.2', '', 0);
+          let resolveExit!: (code: number) => void;
+          const exited = new Promise<number>((resolvePromise) => { resolveExit = resolvePromise; });
+          const stdout = new Readable({
+            read() {
+              while (emitted < 1050) {
+                emitted += 1;
+                if (!this.push(`bulk/file_${String(emitted - 1).padStart(4, '0')}.ts\n`)) return;
+              }
+              this.push('zzz_late/file\n');
+              this.push(null);
+              resolveExit(0);
+            },
+          });
+          return {
+            _serviceBrand: undefined,
+            stdin: new Writable({ write(_c, _e, cb) { cb(); } }),
+            stdout,
+            stderr: Readable.from(['']),
+            pid: 9,
+            exitCode: null,
+            wait: () => exited,
+            kill: () => {
+              killed = true;
+              stdout.destroy();
+              resolveExit(-1);
+              return Promise.resolve();
+            },
+            dispose: () => undefined,
+          };
+        },
+      };
+      const fs = makeSession(tree, rgMissingHandler, [], defaultGitStub(), [], runner);
+      Object.defineProperty(fs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+      Object.defineProperty(fs, 'rgResolution', { value: null });
+      const res = await fs.suggest({ query, limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(res.truncated, `${query} should be truncated`).toBe(true);
+      expect(res.items).toHaveLength(20);
+      expect(killed, `${query} should stop fd early`).toBe(true);
+      expect(emitted, `${query} should not drain all 1051 entries`).toBeLessThan(1051);
+    }
+
+    for (const backend of ['fd', 'rg', 'node'] as const) {
+      const lines = Object.keys(tree);
+      const handler = backend === 'node'
+        ? rgMissingHandler
+        : backend === 'fd'
+          ? fdLinesHandler(['bulk/', ...lines.filter((p) => p.startsWith('bulk/')), 'zzz_late/', 'zzz_late/file'])
+          : rgLinesHandler(lines);
+      const fs = makeSession(tree, handler);
+      Object.defineProperty(fs, 'fdResolution', { value: backend === 'fd' ? { path: 'fd', source: 'system-path' } : null });
+      Object.defineProperty(fs, 'rgResolution', { value: backend === 'rg' ? { path: 'rg', source: 'system-path' } : null });
+
+      const short = await fs.suggest({ query: 'fi', limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(short.truncated, `${backend} 2-char truncated`).toBe(true);
+      const shortPath = await fs.suggest({ query: 'b/f', limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(shortPath.truncated, `${backend} 2-char path query truncated`).toBe(true);
+
+      const long = await fs.suggest({ query: 'file', limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(long.items[0]?.path, `${backend} 4-char finds late exact match`).toBe('zzz_late/file');
+      expect(long.truncated, `${backend} 4-char truncated only by limit`).toBe(true);
+
+      const smallHandler = backend === 'node'
+        ? rgMissingHandler
+        : backend === 'fd'
+          ? fdLinesHandler(['alpha.ts', 'beta.ts'])
+          : rgLinesHandler(['alpha.ts', 'beta.ts']);
+      const small = makeSession({ 'alpha.ts': '', 'beta.ts': '' }, smallHandler);
+      Object.defineProperty(small, 'fdResolution', { value: backend === 'fd' ? { path: 'fd', source: 'system-path' } : null });
+      Object.defineProperty(small, 'rgResolution', { value: backend === 'rg' ? { path: 'rg', source: 'system-path' } : null });
+      const underBudget = await small.suggest({ query: 'a', limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(underBudget.items, `${backend} 1-char under budget`).toHaveLength(2);
+      expect(underBudget.truncated, `${backend} 1-char under budget not truncated`).toBe(false);
+    }
+  });
+
+  it('completes absolute and home-relative mention prefixes inside configured roots across backends', async () => {
+    const tree = {
+      'src/primary-notes.md': '',
+      '/other/src/notes.md': '',
+      '/other/src/nested/deep.ts': '',
+      '/home/fake/src/home-notes.md': '',
+    };
+    const perRoot: Record<string, string[]> = {
+      '/repo': ['src/primary-notes.md'],
+      '/repo/src': ['primary-notes.md'],
+      '/other': ['src/notes.md', 'src/nested/deep.ts'],
+      '/home/fake': ['src/home-notes.md'],
+    };
+    const makeScoped = (backend: 'fd' | 'rg' | 'node'): IProjectFsService => {
+      const handler = backend === 'rg'
+        ? (args: readonly string[]) => {
+            if (args[1] === '--version') return { stdout: 'ripgrep 15.0.0', exitCode: 0 };
+            if (args[0] !== 'rg') return { stdout: '', exitCode: 1 };
+            const rootArgs = args.filter((arg) => arg in perRoot);
+            const roots = rootArgs.length > 0 ? rootArgs : [WORK_DIR];
+            const lines = roots.flatMap((root) =>
+              (perRoot[root] ?? []).map((rel) => (rootArgs.length > 0 ? `${root}/${rel}` : rel)),
+            );
+            return { stdout: lines.map((line) => `${line}\n`).join(''), exitCode: 0 };
+          }
+        : (args: readonly string[]) => {
+            if (args[1] === '--version') return { stdout: 'fd 10.4.2', exitCode: 0 };
+            if (args[0] !== 'fd') return { stdout: '', exitCode: 1 };
+            const baseDir = args[args.indexOf('--base-directory') + 1] ?? WORK_DIR;
+            const lines = (perRoot[baseDir] ?? []).flatMap((rel) => {
+              const slash = rel.lastIndexOf('/');
+              return slash > 0 ? [`${rel.slice(0, slash)}/`, rel] : [rel];
+            });
+            return { stdout: lines.map((line) => `${line}\n`).join(''), exitCode: 0 };
+          };
+      const fs = makeSession(tree, handler, [], defaultGitStub(), [], undefined, {}, ['/other', '/home/fake']);
+      Object.defineProperty(fs, 'fdResolution', { value: backend === 'fd' ? { path: 'fd', source: 'system-path' } : null });
+      Object.defineProperty(fs, 'rgResolution', { value: backend === 'rg' ? { path: 'rg', source: 'system-path' } : null });
+      return fs;
+    };
+
+    const fdFs = makeScoped('fd');
+    const rgFs = makeScoped('rg');
+    const nodeFs = makeScoped('node');
+    const cases = [
+      { query: '/other/src/no', expected: ['/other/src/notes.md'] },
+      { query: '/other/src/', expected: ['/other/src', '/other/src/nested', '/other/src/notes.md', '/other/src/nested/deep.ts'] },
+      { query: '~/src/ho', expected: ['~/src/home-notes.md'] },
+      { query: './', expected: ['./src'] },
+      { query: './src/pri', expected: ['./src/primary-notes.md'] },
+      { query: './src/', expected: ['./src', './src/primary-notes.md'] },
+      { query: '../other/src/no', expected: ['../other/src/notes.md'] },
+      { query: '../other/src/', expected: ['../other/src', '../other/src/nested', '../other/src/notes.md', '../other/src/nested/deep.ts'] },
+      { query: '../outside/no', expected: [] },
+      { query: '/outside/no', expected: [] },
+    ];
+    for (const { query, expected } of cases) {
+      const req = { query, limit: 20, follow_gitignore: true, show_hidden: false };
+      const [fdRes, rgRes, nodeRes] = await Promise.all([fdFs.suggest(req), rgFs.suggest(req), nodeFs.suggest(req)]);
+      const fdPaths = fdRes.items.map((item) => item.path);
+      expect(fdPaths, `${query} fd`).toEqual(expected);
+      expect(rgRes.items.map((item) => item.path), `${query} rg`).toEqual(fdPaths);
+      expect(nodeRes.items.map((item) => item.path), `${query} node`).toEqual(fdPaths);
+      for (const item of fdRes.items) {
+        for (const pos of item.match_positions) expect(item.path[pos]).toBeDefined();
+      }
+    }
+  });
+
+  it('preserves logical symlink prefixes during scoped fd pre-scans', async () => {
+    const captured: string[][] = [];
+    const fs = makeSession(
+      { 'src/notes.md': '' },
+      fdLinesHandler(['notes.md'], captured),
+      [],
+      defaultGitStub(),
+      ['link'],
+      undefined,
+      { link: '/repo/src' },
+    );
+    Object.defineProperty(fs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+
+    const result = await fs.suggest({ query: 'link/no', limit: 20, follow_gitignore: true, show_hidden: false });
+    expect(result.items.map((item) => item.path)).toEqual(['link/notes.md']);
+    expect(captured.some((args) => args.includes('--base-directory') && args.includes('/repo/link'))).toBe(true);
+
+    const crossCaptured: string[][] = [];
+    const crossRootFs = makeSession(
+      { '/extra/notes.md': '' },
+      fdLinesHandler(['notes.md'], crossCaptured),
+      [],
+      defaultGitStub(),
+      ['link'],
+      undefined,
+      { link: '/extra' },
+      ['/extra'],
+    );
+    Object.defineProperty(crossRootFs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+    Object.defineProperty(crossRootFs, 'suggestRoots', {
+      value: async () => [
+        { dir: '/repo', real: '/repo', primary: true },
+        { dir: '/extra', real: '/extra', primary: false },
+      ],
+    });
+    const crossResult = await crossRootFs.suggest({ query: 'link/no', limit: 20, follow_gitignore: true, show_hidden: false });
+    expect(crossResult.items.map((item) => item.path)).toEqual(['link/notes.md']);
+    expect(crossCaptured.some((args) => args.includes('--base-directory') && args.includes('/repo/link'))).toBe(true);
+  });
+
+  it('recognizes windows drive-letter mention prefixes inside configured roots', async () => {
+    const captured: string[][] = [];
+    const fs = makeSession(
+      {},
+      (args) => {
+        if (args[1] === '--version') return { stdout: 'ripgrep 15.0.0', exitCode: 0 };
+        if (args[0] === 'rg' && args.includes('--files')) {
+          captured.push([...args]);
+          return { stdout: 'C:\\extra\\src\\notes.md\n', exitCode: 0 };
+        }
+        return { stdout: '', exitCode: 1 };
+      },
+      [],
+      defaultGitStub(),
+      [],
+      undefined,
+      {},
+      [],
+      'win32',
+    );
+    Object.defineProperty(fs, 'fdResolution', { value: null });
+    Object.defineProperty(fs, 'rgResolution', { value: { path: 'rg', source: 'system-path' } });
+    Object.defineProperty(fs, 'suggestRoots', {
+      value: async () => [
+        { dir: '/repo', real: '/repo', primary: true },
+        { dir: 'C:/extra', real: 'C:/extra', primary: false },
+      ],
+    });
+
+    for (const query of ['C:/extra/src/no', 'c:\\extra\\src\\no', 'src/no', 'src\\no']) {
+      const result = await fs.suggest({ query, limit: 20, follow_gitignore: true, show_hidden: false });
+      expect(result.items.map((item) => item.path), `${query} rg`).toEqual(['C:/extra/src/notes.md']);
+    }
+    expect(captured[0]).toContain('C:/extra');
+
+    const fdCaptured: string[][] = [];
+    const fdFs = makeSession(
+      { 'src/notes.md': '' },
+      fdLinesHandler(['notes.md'], fdCaptured),
+      [],
+      defaultGitStub(),
+      [],
+      undefined,
+      {},
+      [],
+      'win32',
+    );
+    Object.defineProperty(fdFs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+    const fdResult = await fdFs.suggest({ query: 'src\\no', limit: 20, follow_gitignore: true, show_hidden: false });
+    expect(fdResult.items.map((item) => item.path)).toEqual(['src/notes.md']);
+    expect(fdCaptured.some((args) => args.includes('--base-directory') && args.some((arg) => arg.replaceAll('\\', '/').endsWith('/src')))).toBe(true);
+  });
+
+  it('aborts in-flight enumeration when the consumer breaks out of the stream early', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let killCount = 0;
+      let exited = false;
+      const runner: IHostProcessService = {
+        _serviceBrand: undefined,
+        spawn: async (_command, args) => {
+          if (args?.[0] === '--version') return fakeProcess('ripgrep 15.0.0', '', 0);
+          const stdout = new Readable({ read() {} });
+          let resolveExit!: (code: number) => void;
+          const exitPromise = new Promise<number>((resolvePromise) => { resolveExit = resolvePromise; });
+          stdout.push('/other/src/notes.md\n');
+          return {
+            _serviceBrand: undefined,
+            stdin: new Writable({ write(_c, _e, cb) { cb(); } }),
+            stdout,
+            stderr: Readable.from(['']),
+            pid: 4,
+            exitCode: null,
+            wait: () => exitPromise,
+            kill: () => {
+              killCount += 1;
+              exited = true;
+              stdout.push(null);
+              resolveExit(-1);
+              return Promise.resolve();
+            },
+            dispose: () => undefined,
+          };
+        },
+      };
+      const fs = makeSession({ '/other/src/notes.md': '' }, rgMissingHandler, [], defaultGitStub(), [], runner, {}, ['/other']);
+      Object.defineProperty(fs, 'fdResolution', { value: null });
+      Object.defineProperty(fs, 'rgResolution', { value: { path: 'rg', source: 'system-path' } });
+
+      const iterator = fs.suggestStream!({ query: '/other/src/no', limit: 20, follow_gitignore: true, show_hidden: false })[Symbol.asyncIterator]();
+      const firstPromise = iterator.next();
+      await vi.advanceTimersByTimeAsync(80);
+      const first = await firstPromise;
+      expect(first.done).toBe(false);
+      expect(first.value.phase).toBe('preview');
+      expect(first.value.response.items.map((item: { path: string }) => item.path)).toEqual(['/other/src/notes.md']);
+      await iterator.return?.();
+      expect(killCount).toBe(1);
+      expect(exited).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('emits throttled non-empty previews during slow scans and kills children on cancel', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let killCount = 0;
+      let pushLine: ((line: string) => void) | undefined;
+      let finishStream: (() => void) | undefined;
+      const runner: IHostProcessService = {
+        _serviceBrand: undefined,
+        spawn: async (_command, args) => {
+          if (args?.[0] === '--version') return fakeProcess('ripgrep 15.0.0', '', 0);
+          const stdout = new Readable({ read() {} });
+          let resolveExit!: (code: number) => void;
+          const exited = new Promise<number>((resolvePromise) => { resolveExit = resolvePromise; });
+          pushLine = (line: string) => { stdout.push(`${line}\n`); };
+          finishStream = () => {
+            stdout.push(null);
+            resolveExit(0);
+          };
+          return {
+            _serviceBrand: undefined,
+            stdin: new Writable({ write(_c, _e, cb) { cb(); } }),
+            stdout,
+            stderr: Readable.from(['']),
+            pid: 3,
+            exitCode: null,
+            wait: () => exited,
+            kill: () => {
+              killCount += 1;
+              stdout.push(null);
+              resolveExit(-1);
+              return Promise.resolve();
+            },
+            dispose: () => undefined,
+          };
+        },
+      };
+      const fs = makeSession({}, rgMissingHandler, [], defaultGitStub(), [], runner);
+      Object.defineProperty(fs, 'fdResolution', { value: null });
+      Object.defineProperty(fs, 'rgResolution', { value: { path: 'rg', source: 'system-path' } });
+
+      const events: Array<{ phase: string; paths: string[]; truncated: boolean }> = [];
+      const collect = (signal?: AbortSignal) => (async () => {
+        for await (const event of fs.suggestStream!({ query: 'readme', limit: 20, follow_gitignore: true, show_hidden: false }, signal)) {
+          events.push({
+            phase: event.phase,
+            paths: event.response.items.map((item) => item.path),
+            truncated: event.response.truncated,
+          });
+        }
+      })();
+
+      const first = collect();
+      await vi.advanceTimersByTimeAsync(0);
+      pushLine?.('README.md');
+      await vi.advanceTimersByTimeAsync(79);
+      expect(events).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(events).toEqual([{ phase: 'preview', paths: ['README.md'], truncated: true }]);
+
+      pushLine?.('docs/readme.md');
+      await vi.advanceTimersByTimeAsync(120);
+      expect(events).toHaveLength(2);
+      expect(events[1]?.paths).toEqual(['docs/readme.md', 'README.md']);
+
+      finishStream?.();
+      await first;
+      expect(events.map((event) => event.phase)).toEqual(['preview', 'preview', 'final']);
+      expect(events.at(-1)?.paths).toEqual(['docs/readme.md', 'README.md']);
+      expect(events.at(-1)?.truncated).toBe(false);
+
+      events.length = 0;
+      const controller = new AbortController();
+      const second = collect(controller.signal);
+      await vi.advanceTimersByTimeAsync(0);
+      pushLine?.('README.md');
+      await vi.advanceTimersByTimeAsync(80);
+      expect(events).toHaveLength(1);
+      controller.abort();
+      await second;
+      expect(killCount).toBeGreaterThan(0);
+      expect(events.map((event) => event.phase)).toEqual(['preview']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ranks a shallow prefix hit before a deeper one and varies scores', async () => {
@@ -1556,6 +2217,356 @@ describe('WorkspaceFsService.suggest', () => {
       show_hidden: false,
     });
     expect(withIgnored.items.map((i) => i.path)).toEqual(['src/ignored-long.ts', 'ignored.ts']);
+  });
+
+  it('does not attempt an fd download on non-OpenHarmony targets when fd is missing', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const fs = makeSession({ 'src/foo.ts': '' }, rgMissingHandler);
+    Object.defineProperty(fs, 'fdResolution', { value: undefined });
+
+    const result = await fs.suggest({
+      query: 'foo',
+      limit: 50,
+      follow_gitignore: true,
+      show_hidden: false,
+    });
+
+    expect(result.items.map((item) => item.path)).toEqual(['src/foo.ts']);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('bootstraps a self-signed fd on an OpenHarmony target when fd is missing', async () => {
+    const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-ohos-fd-'));
+    try {
+      const archive = await buildUnsignedOhosFdArchive(fixtureDir);
+      vi.spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+      const fetchMock = vi.fn().mockResolvedValue(archiveResponse(archive));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const remoteBin = '/home/target/.kimi-code/bin/fd';
+      let installed = false;
+      let fdSearches = 0;
+      const writeBytes = vi.fn(async (_path: string, _data: Uint8Array) => {});
+      const remoteFs = {
+        mkdir: vi.fn(async () => {}),
+        writeBytes,
+        rename: vi.fn(async () => {
+          installed = true;
+        }),
+        remove: vi.fn(async () => {}),
+      } as unknown as IHostFileSystem;
+      const fs = makeRemoteSession(
+        { 'src/ohos-app.ts': '' },
+        (args) => {
+          if (args[0] === '/system/bin/chmod') return { stdout: '', exitCode: 0 };
+          if (installed && args[0] === remoteBin && args[1] === '--version') {
+            return { stdout: 'fd 10.4.2', exitCode: 0 };
+          }
+          if (installed && args[0] === remoteBin) {
+            fdSearches += 1;
+            return { stdout: 'src/ohos-app.ts\n', exitCode: 0 };
+          }
+          return { stdout: '', exitCode: 1 };
+        },
+        [],
+        'ssh-ohos',
+        '/home/target',
+        undefined,
+        { osKind: 'openharmony', osArch: 'arm64', fs: remoteFs },
+      );
+      Object.defineProperty(fs, 'fdResolution', { value: undefined });
+      const request = { query: 'ohos', limit: 20, follow_gitignore: false, show_hidden: false };
+
+      const result = await fs.suggest(request);
+
+      expect(result.items.map((item) => item.path)).toEqual(['src/ohos-app.ts']);
+      expect(fdSearches).toBe(0);
+      await vi.waitFor(() => {
+        expect(Reflect.get(fs, 'fdResolution')).not.toBeUndefined();
+      });
+      const bootstrapped = await fs.suggest(request);
+      expect(bootstrapped.items.map((item) => item.path)).toEqual(['src/ohos-app.ts']);
+      expect(fdSearches).toBeGreaterThan(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^https:\/\/code\.kimi\.(?:com|ai)\/kimi-code\/fd\/fd-v10\.4\.2-aarch64-unknown-linux-ohos\.tar\.gz$/,
+        ),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(hasOhosElfCodeSign(writeBytes.mock.calls[0]![1])).toBe(true);
+    } finally {
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
+  });
+
+  it('bootstraps a self-signed fd for a local OpenHarmony environment', async () => {
+    const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-local-ohos-fd-'));
+    const shareDir = slashPathOf(join(fixtureDir, 'home'));
+    const installedFd = join(shareDir, 'bin', 'fd');
+    const savedPlatform = process.platform;
+    const savedArch = process.arch;
+    vi.stubEnv('KIMI_CODE_HOME', shareDir);
+    Object.defineProperty(process, 'platform', { value: 'openharmony' });
+    Object.defineProperty(process, 'arch', { value: 'arm64' });
+    try {
+      const archive = await buildUnsignedOhosFdArchive(fixtureDir);
+      vi.spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+      const fetchMock = vi.fn().mockResolvedValue(archiveResponse(archive));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const environment = new FakeEnvironment(
+        { environmentId: 'local', generation: 'local-ohos' },
+        {
+          capabilities: ['process'],
+          host: { osKind: 'openharmony', osArch: 'arm64', homeDir: shareDir },
+        },
+      );
+      let fdSearches = 0;
+      const runner = fakeRunner((args) => {
+        if (!existsSync(installedFd)) return { stdout: '', exitCode: 1 };
+        if (!hasOhosElfCodeSign(readFileSync(installedFd))) return { stdout: '', exitCode: 126 };
+        if (args[0] === installedFd && args[1] === '--version') {
+          return { stdout: 'fd 10.4.2', exitCode: 0 };
+        }
+        if (args[0] === installedFd) {
+          fdSearches += 1;
+          return { stdout: 'src/local-ohos.ts\n', exitCode: 0 };
+        }
+        return { stdout: '', exitCode: 1 };
+      });
+      Object.defineProperty(environment, 'process', { value: runner });
+      host = createScopedTestHost([], scopedTestServices);
+      host.app.instantiation.provide(IEnvironmentService, resolverFor(environment));
+      const workspace = host.child('program', 'w1', [
+        stubPair(IProjectContext, stubWorkspaceContext()),
+        stubPair(IProjectDirs, stubWorkspaceDirs()),
+        stubPair(IHostFileSystem, fakeFs({ 'src/local-ohos.ts': '' })),
+        stubPair(IHostProcessService, runner),
+        stubPair(ITelemetryService, telemetryStub([])),
+        stubPair(IProjectGitService, workspaceGitStub(defaultGitStub())),
+      ]);
+      const fs = workspace.accessor.get(IProjectFsService);
+      const request = { query: 'local-ohos', limit: 20, follow_gitignore: false, show_hidden: false };
+
+      const result = await fs.suggest(request);
+
+      expect(result.items.map((item) => item.path)).toEqual(['src/local-ohos.ts']);
+      expect(fdSearches).toBe(0);
+      await vi.waitFor(() => {
+        expect(Reflect.get(fs, 'fdResolution')).not.toBeUndefined();
+      });
+      const bootstrapped = await fs.suggest(request);
+      expect(bootstrapped.items.map((item) => item.path)).toEqual(['src/local-ohos.ts']);
+      expect(fdSearches).toBeGreaterThan(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(hasOhosElfCodeSign(readFileSync(installedFd))).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: savedPlatform });
+      Object.defineProperty(process, 'arch', { value: savedArch });
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps an in-flight OpenHarmony fd bootstrap alive across keystroke cancellations', async () => {
+    const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-ohos-fd-abort-'));
+    try {
+      const archive = await buildUnsignedOhosFdArchive(fixtureDir);
+      vi.spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+      let releaseArchive!: (response: Response) => void;
+      const archiveReady = new Promise<Response>((resolvePromise) => {
+        releaseArchive = resolvePromise;
+      });
+      let markDownloadStarted!: () => void;
+      const downloadStarted = new Promise<void>((resolvePromise) => {
+        markDownloadStarted = resolvePromise;
+      });
+      const fetchMock = vi.fn().mockImplementation(async () => {
+        markDownloadStarted();
+        return archiveReady;
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const remoteBin = '/home/target/.kimi-code/bin/fd';
+      let installed = false;
+      let chmodCalls = 0;
+      let versionProbes = 0;
+      const runner: IHostProcessService = {
+        _serviceBrand: undefined,
+        spawn: async (command, args) => {
+          const full = [command, ...(args ?? [])];
+          if (full[1] === '--version') versionProbes += 1;
+          if (full[0] === 'fd' && full[1] === '--version' && versionProbes === 1) {
+            const stdout = new Readable({ read() {} });
+            let resolveExit!: (code: number) => void;
+            const exited = new Promise<number>((resolvePromise) => {
+              resolveExit = resolvePromise;
+            });
+            return {
+              _serviceBrand: undefined,
+              stdin: new Writable({ write(_c, _e, cb) { cb(); } }),
+              stdout,
+              stderr: Readable.from(['']),
+              pid: 1,
+              exitCode: null,
+              wait: () => exited,
+              kill: () => {
+                stdout.push(null);
+                resolveExit(-1);
+                return Promise.resolve();
+              },
+              dispose: () => undefined,
+            };
+          }
+          let exitCode = 1;
+          let stdout = '';
+          if (full[0] === '/system/bin/chmod' && full[2] === remoteBin) {
+            chmodCalls += 1;
+            exitCode = 0;
+          } else if (installed && full[0] === remoteBin && full[1] === '--version') {
+            exitCode = 0;
+            stdout = 'fd 10.4.2';
+          } else if (installed && full[0] === remoteBin) {
+            exitCode = 0;
+            stdout = 'src/ohos-app.ts\n';
+          } else if (full[0] === 'rg' && full[1] === '--version') {
+            exitCode = 0;
+            stdout = 'ripgrep 15.1.0';
+          } else if (full[0] === 'rg' && full.includes('--files')) {
+            exitCode = 0;
+            stdout = 'src/ohos-from-rg.ts\n';
+          }
+          return fakeProcess(stdout, '', exitCode);
+        },
+      };
+      const remoteFs = {
+        mkdir: vi.fn(async () => {}),
+        writeBytes: vi.fn(async (_path: string, _data: Uint8Array) => {}),
+        rename: vi.fn(async () => {
+          installed = true;
+        }),
+        remove: vi.fn(async () => {}),
+      } as unknown as IHostFileSystem;
+      const fs = makeRemoteSession({}, rgMissingHandler, [], 'ssh-ohos', '/home/target', undefined, {
+        osKind: 'openharmony',
+        osArch: 'arm64',
+        fs: remoteFs,
+        runner,
+      });
+      Object.defineProperty(fs, 'fdResolution', { value: undefined });
+      const request = { query: 'ohos', limit: 20, follow_gitignore: false, show_hidden: false };
+
+      const collectFinal = async (signal?: AbortSignal) => {
+        for await (const event of fs.suggestStream!(request, signal)) {
+          if (event.phase === 'final') return event.response;
+        }
+        throw new Error('missing final suggest event');
+      };
+      const firstController = new AbortController();
+      const first = collectFinal(firstController.signal);
+      const second = collectFinal();
+      await downloadStarted;
+      const probesBeforeDownloadFinished = versionProbes;
+      const third = collectFinal();
+      firstController.abort();
+      await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+
+      const [secondResult, thirdResult] = await Promise.all([second, third]);
+      expect(secondResult.items.map((item) => item.path)).toEqual(['src/ohos-from-rg.ts']);
+      expect(thirdResult.items.map((item) => item.path)).toEqual(['src/ohos-from-rg.ts']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      releaseArchive(archiveResponse(archive));
+      await vi.waitFor(() => {
+        expect(Reflect.get(fs, 'fdResolution')).not.toBeUndefined();
+      });
+      const bootstrapped = await collectFinal();
+      expect(bootstrapped.items.map((item) => item.path)).toEqual(['src/ohos-app.ts']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(chmodCalls).toBe(1);
+      expect(versionProbes).toBe(probesBeforeDownloadFinished + 1);
+    } finally {
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
+  });
+
+  it('serves rg fallback while an OpenHarmony fd download outlives the suggest deadline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-ohos-fd-deadline-'));
+    try {
+      const archive = await buildUnsignedOhosFdArchive(fixtureDir);
+      vi.spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+      let releaseArchive!: (response: Response) => void;
+      const archiveReady = new Promise<Response>((resolvePromise) => {
+        releaseArchive = resolvePromise;
+      });
+      let markDownloadStarted!: () => void;
+      const downloadStarted = new Promise<void>((resolvePromise) => {
+        markDownloadStarted = resolvePromise;
+      });
+      const fetchMock = vi.fn().mockImplementation(async () => {
+        markDownloadStarted();
+        return archiveReady;
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const remoteBin = '/home/target/.kimi-code/bin/fd';
+      let installed = false;
+      const runner = fakeRunner((args) => {
+        if (args[0] === 'chmod' || args[0] === '/system/bin/chmod') return { stdout: '', exitCode: 0 };
+        if (installed && args[0] === remoteBin && args[1] === '--version') {
+          return { stdout: 'fd 10.4.2', exitCode: 0 };
+        }
+        if (installed && args[0] === remoteBin) return { stdout: 'src/from-fd.ts\n', exitCode: 0 };
+        if (args[0] === 'rg' && args[1] === '--version') return { stdout: 'ripgrep 15.1.0', exitCode: 0 };
+        if (args[0] === 'rg' && args.includes('--files')) return { stdout: 'src/from-rg.ts\n', exitCode: 0 };
+        return { stdout: '', exitCode: 1 };
+      });
+      const remoteFs = {
+        mkdir: vi.fn(async () => {}),
+        writeBytes: vi.fn(async (_path: string, _data: Uint8Array) => {}),
+        rename: vi.fn(async () => {
+          installed = true;
+        }),
+        remove: vi.fn(async () => {}),
+      } as unknown as IHostFileSystem;
+      const fs = makeRemoteSession({}, rgMissingHandler, [], 'ssh-ohos-deadline', '/home/target', undefined, {
+        osKind: 'openharmony',
+        osArch: 'arm64',
+        fs: remoteFs,
+        runner,
+      });
+      Object.defineProperty(fs, 'fdResolution', { value: undefined });
+      const request = { query: 'from', limit: 20, follow_gitignore: false, show_hidden: false };
+      const collectFinal = async () => {
+        for await (const event of fs.suggestStream!(request)) {
+          if (event.phase === 'final') return event.response;
+        }
+        throw new Error('missing final suggest event');
+      };
+
+      const suggestPending = fs.suggest(request);
+      const streamPending = collectFinal();
+      await vi.advanceTimersByTimeAsync(15_000);
+      const [suggestResult, streamResult] = await Promise.all([suggestPending, streamPending]);
+
+      expect(suggestResult.items.map((item) => item.path)).toEqual(['src/from-rg.ts']);
+      expect(streamResult.items.map((item) => item.path)).toEqual(['src/from-rg.ts']);
+      await downloadStarted;
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      releaseArchive(archiveResponse(archive));
+      await vi.waitFor(() => {
+        expect(Reflect.get(fs, 'fdResolution')).not.toBeUndefined();
+      });
+      const afterDownload = await fs.suggest(request);
+      expect(afterDownload.items.map((item) => item.path)).toEqual(['src/from-fd.ts']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
   });
 
   it('hides dot entries in the fallback walk unless show_hidden is set', async () => {
@@ -1866,12 +2877,14 @@ describe('WorkspaceFsService.suggest', () => {
   });
 
   it('parses multi-root rg output joined with the windows path separator', async () => {
+    let searches = 0;
     const fs = makeSession(
       { 'src/a.ts': '', '/extra/lib/util.ts': '' },
       (args) => {
         if (args[0] === 'rg' && args[1] === '--version') return { stdout: 'ripgrep 15.0.0', exitCode: 0 };
         if (args[0] === 'rg' && args.includes('--files')) {
-          return { stdout: '/repo\\src\\a.ts\n/extra\\lib\\util.ts\n', exitCode: 0 };
+          searches += 1;
+          return { stdout: `${win32.resolve('/repo', 'src/a.ts')}\n${win32.resolve('/extra', 'lib/util.ts')}\n`, exitCode: 0 };
         }
         return { stdout: '', exitCode: 0 };
       },
@@ -1883,10 +2896,12 @@ describe('WorkspaceFsService.suggest', () => {
       ['/extra'],
       'win32',
     );
+    Object.defineProperty(fs, 'rgResolution', { value: { path: 'rg', source: 'system-path' } });
     const primary = await fs.suggest({ query: 'a.ts', limit: 50, follow_gitignore: true, show_hidden: false });
     expect(primary.items.map((i) => i.path)).toContain('src/a.ts');
     const extra = await fs.suggest({ query: 'util', limit: 50, follow_gitignore: true, show_hidden: false });
-    expect(extra.items.map((i) => i.path)).toContain('/extra/lib/util.ts');
+    expect(extra.items.map((i) => i.path)).toContain(slashPathOf(win32.resolve('/extra', 'lib/util.ts')));
+    expect(searches).toBeGreaterThan(0);
   });
 
   it('parses single-root rg output joined with the windows path separator', async () => {
@@ -1934,6 +2949,42 @@ describe('WorkspaceFsService.suggest', () => {
     const paths = result.items.map((i) => i.path);
     expect(paths.filter((p) => p === 'src/a.ts')).toHaveLength(1);
     expect(paths).toContain('/other.ts');
+
+    const ancestorFirstRg = makeSession(
+      { 'src/a.ts': '', '/other.ts': '' },
+      rgMultiRootHandler({
+        '/': ['repo/src/a.ts', 'other.ts'],
+        '/repo': ['src/a.ts'],
+      }),
+      [],
+      defaultGitStub(),
+      [],
+      undefined,
+      {},
+      ['/'],
+    );
+    const rgAncestorResult = await ancestorFirstRg.suggest({ query: 'a.ts', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(rgAncestorResult.items.map((i) => i.path)).toEqual(['src/a.ts']);
+
+    const ancestorFirstFd = makeSession(
+      { 'src/a.ts': '', '/other.ts': '' },
+      (args) => {
+        if (args[0] === 'fd' && args[1] === '--version') return { stdout: 'fd 10.4.2', exitCode: 0 };
+        if (args[0] !== 'fd') return { stdout: '', exitCode: 1 };
+        const baseDir = args[args.indexOf('--base-directory') + 1];
+        const stdout = baseDir === '/' ? 'repo/\nrepo/src/\nrepo/src/a.ts\nother.ts\n' : 'src/\nsrc/a.ts\n';
+        return { stdout, exitCode: 0 };
+      },
+      [],
+      defaultGitStub(),
+      [],
+      undefined,
+      {},
+      ['/'],
+    );
+    Object.defineProperty(ancestorFirstFd, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+    const fdAncestorResult = await ancestorFirstFd.suggest({ query: 'a.ts', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(fdAncestorResult.items.map((i) => i.path)).toEqual(['src/a.ts']);
   });
 
   it('skips an additional root contained in the primary root', async () => {
@@ -2117,13 +3168,13 @@ describe('WorkspaceFsService.suggest', () => {
 
   it('lists top-level entries of every root for an empty query', async () => {
     const fs = makeSession(
-      { 'src/foo.ts': '', 'README.md': '', '/extra/lib/util.ts': '', '/extra/notes.md': '' },
+      { 'src/foo.ts': '', 'README.md': '', '/extra/lib/util.ts': '', '/extra/notes.md': '', '/outside/secret.txt': '' },
       emptyHandler,
       [],
       defaultGitStub(),
-      [],
+      ['outside-link'],
       undefined,
-      {},
+      { link: '/repo/src', 'file-link': '/repo/README.md', 'outside-link': '/outside' },
       ['/extra'],
     );
     const result = await fs.suggest({
@@ -2133,11 +3184,17 @@ describe('WorkspaceFsService.suggest', () => {
       show_hidden: false,
     });
     expect(result.items.map((i) => i.path)).toEqual([
+      'link',
       'src',
+      'file-link',
+      'outside-link',
       'README.md',
       '/extra/lib',
       '/extra/notes.md',
     ]);
+    expect(result.items.find((i) => i.path === 'link')?.kind).toBe('directory');
+    expect(result.items.find((i) => i.path === 'file-link')?.kind).toBe('symlink');
+    expect(result.items.find((i) => i.path === 'outside-link')?.kind).toBe('symlink');
     expect(result.truncated).toBe(false);
   });
 });

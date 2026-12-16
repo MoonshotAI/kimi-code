@@ -1,5 +1,5 @@
 import type { ModelCapability } from '@moonshot-ai/core/llm/request';
-import type { ToolCall } from '#human/message';
+import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -14,14 +14,16 @@ import {
   toErrorPayload,
 } from '#/errors';
 import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
-import { appService, createTestAgent, type TestAgentContext } from '../../harness';
-import { DEFAULT_TEST_SYSTEM_PROMPT } from '../../harness/snapshots';
+import { appService, createTestAgent, openTestAgent, useTestkitModel, type TestAgentContext } from '../../harness';
+import { DEFAULT_TEST_SYSTEM_PROMPT, lastModelInput } from '../../harness/snapshots';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, type ProvideHandle } from '#/_base/di/instantiation';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { TestInstantiationService } from '#/_base/di/test';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   type ConfigSchema,
@@ -39,31 +41,39 @@ import {
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
 } from '#/features/skill/catalog/configSection';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
-import { IMAGE_SECTION, type ImageConfig } from '#/agent/media/configSection';
+import {
+  DANGEROUS_COMMAND_GUARD_ENV,
+  PERMISSION_SECTION,
+} from '#/agent/permissionRules/configSection';
+import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
+import { IMAGE_SECTION } from '#/agent/media/configSection';
+import type { ImageConfig } from '#/agent/media/imageConfig';
+import { TOOLS_DISABLED_ENV, TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import {
   TOKEN_COUNTING_SECTION,
   TOKEN_COUNTING_STRATEGY_ENV,
   type TokenCountingConfig,
-} from '#/agent/tokenCounting/configSection';
+} from '#/features/tokenCounting/agent/configSection';
 import {
+  LOOP_COMPACTION_TRIGGER_RATIO_ENV,
   LOOP_CONTROL_SECTION,
   LOOP_MAX_ATTEMPTS_PER_STEP_ENV,
   LOOP_MAX_RETRIES_PER_STEP_ENV,
   LOOP_MAX_STEPS_PER_TURN_ENV,
-  type LoopControl,
 } from '#/agent/loop/configSection';
+import type { LoopControl } from '#/agent/loop/loopControlConfig';
 import {
   DEFAULT_MODEL_SECTION,
   MODELS_SECTION,
   PROVIDERS_SECTION,
   THINKING_SECTION,
-} from '#/app/kosongConfig/configSection';
-import '#/app/kosongConfig/envOverlay';
-import { IOAuthService } from '#/app/auth/auth';
-import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
-import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
-import { type ThinkingConfig } from '#/provider-catalog/model/thinking';
+} from '#/features/providerCatalog/config/configSection';
+import '#/features/providerCatalog/config/envOverlay';
+import { IOAuthService } from '#/features/auth/auth';
+import { IAuthLegacyService } from '#/features/auth/authLegacy';
+import { AuthLegacyService } from '#/features/auth/authLegacyService';
+import { type ThinkingConfig } from '#/features/providerCatalog/catalog/model/thinking';
 import {
   BASH_TASK_TIMEOUT_S_ENV,
   KEEP_ALIVE_ON_EXIT_ENV,
@@ -73,8 +83,8 @@ import {
   resolveAgentTaskConfig,
   resolvePrintBackgroundMode,
   type AgentTaskConfig,
-} from '#/agent/task/configSection';
-import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
+} from '#/features/task/agent/configSection';
+import { applyPrintModeConfigDefaults } from '#/features/task/agent/printDefaults';
 import {
   DEFAULT_SUBAGENT_TIMEOUT_MS,
   resolveSubagentBinding,
@@ -88,7 +98,7 @@ import {
   type SecondaryModelConfig,
   type SubagentConfig,
   wrapSubagentModelError,
-} from '#/session/subagent/configSection';
+} from '#/features/subagent/session/configSection';
 import {
   DEFAULT_SWARM_TIMEOUT_MS,
   resolveSwarmTimeoutMs,
@@ -103,18 +113,22 @@ import {
   WEB_SEARCH_API_KEY_ENV,
   WEB_SEARCH_BASE_URL_ENV,
   type ServicesConfig,
-} from '#/app/auth/configSection';
+} from '#/features/web/config/configSection';
 import {
+  MCP_MAX_STDIO_MESSAGE_BYTES_ENV,
   MCP_SECTION,
   MCP_STARTUP_TIMEOUT_ENV,
   MCP_STARTUP_WAIT_ENV,
   MCP_TOOL_TIMEOUT_ENV,
   McpSectionSchema,
+  mcpTunablesFromSection,
   type McpSection,
-} from '#/app/mcpConfig/configSection';
+} from '#/features/mcp/app/mcpConfig/configSection';
+import { MAX_STDIO_MESSAGE_BYTES } from '#/mcpCore/stdio-read-buffer';
 import { ILogService } from '#/_base/log/log';
 import { IHostClock } from '#/os/interface/hostClock';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
+import { DATABASE_SECTION, type DatabaseConfig } from '#/persistence/configSection';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -135,12 +149,19 @@ const pinnedHostClock: IHostClock = {
   timeZone: () => 'Asia/Shanghai',
 };
 
+function configContainer(): TestInstantiationService {
+  const ix = new TestInstantiationService();
+  ix.set(IManagedPolicyService, stubManagedPolicyService());
+  return ix;
+}
+
 describe('Agent config', () => {
   let ctx: TestAgentContext;
   let profile: IAgentLoopService;
+  const model = useTestkitModel();
 
-  beforeEach(() => {
-    ctx = createTestAgent();
+  beforeEach(async () => {
+    ctx = await openTestAgent();
     profile = ctx.get(IAgentLoopService);
   });
 
@@ -291,16 +312,11 @@ describe('Agent config', () => {
 
   it('keeps turn-start config for later steps and applies updates to the next turn', async () => {
     await ctx.dispose();
-    ctx = createTestAgent({ autoConfigure: false }, appService(IHostClock, pinnedHostClock));
+    ctx = createTestAgent({ autoConfigure: false, model: model() }, appService(IHostClock, pinnedHostClock));
     await ctx.restorePersisted();
     ctx.configure();
     profile = ctx.get(IAgentLoopService);
-    const lookupCall: ToolCall = {
-      type: 'function',
-      id: 'call_lookup',
-      name: 'Lookup',
-      arguments: '{"query":"original"}',
-    };
+    const lookupCall = call('Lookup', { query: 'original' }, { id: 'call_lookup', invalid: true });
     profile.update({ activeToolNames: ['Lookup'] });
     await ctx.rpc.registerTool({
       name: 'Lookup',
@@ -316,38 +332,48 @@ describe('Agent config', () => {
     });
     ctx.newEvents();
 
-    ctx.mockNextResponse({ type: 'text', text: 'I will look it up.' }, lookupCall);
+    model().script(reply(say('I will look it up.'), lookupCall));
     await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'Look up before config changes' }],
     });
     expect(await ctx.untilApproval(true)).toMatchInlineSnapshot(`
       [emit] prompt.submitted                { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "userMessageId": "<msg-1>", "status": "running", "content": [ { "type": "text", "text": "Look up before config changes" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up before config changes" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up before config changes" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
       [wire] turn.prompt                     { "agentId": "main", "input": [ { "type": "text", "text": "Look up before config changes" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up before config changes" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
       [emit] context.spliced                 { "time": "<time>", "agentId": "main", "start": 0, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Look up before config changes" } ], "id": "<msg-1>", "origin": { "kind": "user" } } ] }
       [wire] context.append_message          { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up before config changes" } ], "toolCalls": [], "id": "<msg-1>", "origin": { "kind": "user" } }, "time": "<time>" }
-      [emit] turn.prompt                     { "time": "<time>", "agentId": "main", "input": [ { "type": "text", "text": "Look up before config changes" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal" }
-      [emit] turn.started                    { "time": "<time>", "agentId": "main", "turnId": 0, "promptId": "<msg-1>", "origin": { "kind": "user" }, "prompt": "Look up before config changes" }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 1, "stepId": "<uuid-1>" } }
       [emit] prompt.started                  { "time": "<time>", "agentId": "main", "promptId": "<msg-1>" }
-      [emit] turn.step.started               { "time": "<time>", "agentId": "main", "turnId": 0, "step": 1, "stepId": "<uuid-1>" }
       [wire] plugin.session_start            { "agentId": "main", "content": null, "time": "<time>" }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ] } }
       [wire] tools.settled                   { "agentId": "main", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ], "time": "<time>" }
-      [wire] context.append_loop_event       { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-2>", "turnId": "0", "step": 1 }, "time": "<time>" }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 1, "turnId": 0, "step": 1 } }
+      [wire] context.append_loop_event       { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-1>", "turnId": "0", "step": 1 }, "time": "<time>" }
       [wire] tool_select.initialized         { "agentId": "main", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Lookup", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ], "time": "<time>" }
       [wire] llm.tools_snapshot              { "agentId": "main", "hash": "<tools-hash>", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ], "time": "<time>" }
-      [emit] assistant.delta                 { "time": "<time>", "agentId": "main", "turnId": 0, "delta": "I will look it up.", "block": 0 }
-      [emit] tool.call.delta                 { "time": "<time>", "agentId": "main", "turnId": 0, "toolCallId": "call_lookup", "name": "Lookup", "argumentsPart": "" }
-      [emit] tool.call.delta                 { "time": "<time>", "agentId": "main", "turnId": 0, "toolCallId": "call_lookup", "argumentsPart": "{\\"query\\":\\"original\\"}" }
-      [emit] context.spliced                 { "time": "<time>", "agentId": "main", "start": 1, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"original\\"}" } ], "providerMessageId": "mock-1", "usage": { "inputOther": 9, "output": 17, "inputCacheRead": 0, "inputCacheCreation": 0 } } ] }
-      [emit] agent.status.updated            { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": 9, "output": 17, "inputCacheRead": 0, "inputCacheCreation": 0 } }, "total": { "inputOther": 9, "output": 17, "inputCacheRead": 0, "inputCacheCreation": 0 }, "currentTurn": { "inputOther": 9, "output": 17, "inputCacheRead": 0, "inputCacheCreation": 0 } } }
-      [emit] agent.status.updated            { "time": "<time>", "agentId": "main", "contextTokens": 26 }
-      [wire] context.append_loop_event       { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-3>", "turnId": "0", "step": 1, "stepUuid": "<uuid-2>", "block": 0, "part": { "type": "text", "text": "I will look it up." }, "startedAt": "<time>" }, "time": "<time>" }
-      [wire] usage.record                    { "agentId": "main", "model": "mock-model", "usage": { "inputOther": 9, "output": 17, "inputCacheRead": 0, "inputCacheCreation": 0 }, "usageScope": "turn", "time": "<time>" }
-      [wire] token_counting.measured         { "agentId": "main", "length": 2, "tokens": 26, "time": "<time>" }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 1, "kind": "loop", "modelAlias": "mock-model", "turnStep": "0.1", "attempt": "1", "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "testkit-0", "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "I will look it up." }, "block": 0, "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "", "_streamIndex": 0 }, "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "tool_call_part", "argumentsPart": "{\\"query\\":\\"original\\"}", "index": 0 }, "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>", "raw": { "prompt_tokens": "<tokens>", "completion_tokens": "<tokens>", "total_tokens": "<tokens>", "cached_tokens": "<tokens>", "prompt_tokens_details": { "cached_tokens": "<tokens>" } } }, "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.tool_call_end", "index": 0, "toolCall": { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"original\\"}" }, "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 0, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"original\\"}" } ], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "testkit-0" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "testkit-0", "timing": {} } } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"original\\"}" } ], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "testkit-0" } } } }
+      [emit] context.spliced                 { "time": "<time>", "agentId": "main", "start": 1, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"original\\"}" } ], "providerMessageId": "testkit-0", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
+      [wire] context.append_loop_event       { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-2>", "turnId": "0", "step": 1, "stepUuid": "<uuid-1>", "block": 0, "part": { "type": "text", "text": "I will look it up." }, "startedAt": "<time>" }, "time": "<time>" }
+      [wire] usage.record                    { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
+      [emit] agent.status.updated            { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
       [emit] permission.approval.requested   { "time": "<time>", "id": "<approval-1>", "sessionId": "test-session", "agentId": "main", "turnId": 0, "toolCallId": "call_lookup", "toolName": "Lookup", "action": "Approve Lookup", "display": { "kind": "generic", "summary": "Approve Lookup", "detail": { "query": "original" } }, "toolInput": { "query": "original" } }
       [wire] interaction.request             { "agentId": "main", "id": "<approval-1>", "kind": "approval", "toolCallId": "call_lookup", "request": { "id": "<approval-1>", "sessionId": "test-session", "agentId": "main", "turnId": 0, "toolCallId": "call_lookup", "toolName": "Lookup", "action": "Approve Lookup", "display": { "kind": "generic", "summary": "Approve Lookup", "detail": { "query": "original" } } }, "time": "<time>" }
       [emit] requestApproval                 { "id": "<approval-1>", "turnId": 0, "toolCallId": "call_lookup", "toolName": "Lookup", "action": "Approve Lookup", "display": { "kind": "generic", "summary": "Approve Lookup", "detail": { "query": "original" } } }
     `);
-    expect(ctx.lastLlmInput()).toMatchInlineSnapshot(`
+    expect(lastModelInput(model())).toMatchInlineSnapshot(`
       system: <system-prompt>
       tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
       messages:
@@ -367,36 +393,45 @@ describe('Agent config', () => {
       content: 'original-result',
       output: 'original-result',
     });
-    ctx.mockNextResponse({ type: 'text', text: 'Still using the original turn config.' });
+    model().script(say('Still using the original turn config.'));
     await toolCallEvents;
     expect(await ctx.untilTurnEnd()).toMatchInlineSnapshot(`
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "tool.call", "uuid": "<uuid-4>", "turnId": "0", "step": 1, "stepUuid": "<uuid-2>", "toolCallId": "call_lookup", "callIndex": 0, "name": "Lookup", "args": { "query": "original" }, "argsRaw": "{\\"query\\":\\"original\\"}" }, "time": "<time>" }
-      [wire] interaction.request         { "agentId": "main", "id": "<user_tool-2>", "kind": "user_tool", "toolCallId": "call_lookup", "request": { "turnId": 0, "toolCallId": "call_lookup", "name": "Lookup", "args": { "query": "original" } }, "time": "<time>" }
       [wire] interaction.resolved        { "agentId": "main", "id": "<user_tool-2>", "response": { "content": "original-result", "output": "original-result" }, "time": "<time>" }
       [emit] tool.updated                { "time": "<time>", "agentId": "main", "origin": "loop", "turnId": 0, "toolCallId": "call_lookup", "taskId": "<taskId>", "status": "running", "detached": false, "fields": {} }
       [emit] tool.updated                { "time": "<time>", "agentId": "main", "origin": "loop", "turnId": 0, "toolCallId": "call_lookup", "taskId": "<taskId>", "status": "success", "detached": false, "fields": {} }
       [emit] tool.result                 { "time": "<time>", "agentId": "main", "origin": "loop", "turnId": 0, "toolCallId": "call_lookup", "output": "original-result" }
-      [emit] turn.step.completed         { "time": "<time>", "agentId": "main", "turnId": 0, "step": 1, "stepId": "<uuid-1>", "usage": { "inputOther": 9, "output": 17, "inputCacheRead": 0, "inputCacheCreation": 0 }, "finishReason": "tool_use", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "tool.ended", "taskId": "<taskId>", "turnId": 0, "step": 1, "toolCallId": "call_lookup", "outcome": { "type": "succeeded", "message": { "role": "tool", "content": [ { "type": "text", "text": "original-result" } ], "toolCallId": "call_lookup", "attributes": { "source": "tool" } } }, "detached": false, "result": { "output": "original-result" } } }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "tool.result", "parentUuid": "<uuid-3>", "toolCallId": "call_lookup", "result": { "output": "original-result" } }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "tool", "message": { "role": "tool", "content": [ { "type": "text", "text": "original-result" } ], "toolCallId": "call_lookup", "attributes": { "source": "tool" } } } }
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 2, "deleteCount": 0, "messages": [ { "role": "tool", "content": [ { "type": "text", "text": "original-result" } ], "toolCallId": "call_lookup" } ] }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "tool.result", "parentUuid": "<uuid-4>", "toolCallId": "call_lookup", "result": { "output": "original-result" } }, "time": "<time>" }
-      [emit] turn.step.started           { "time": "<time>", "agentId": "main", "turnId": 0, "step": 2, "stepId": "<uuid-5>" }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-2>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": 9, "output": 17, "inputCacheRead": 0, "inputCacheCreation": 0 }, "messageId": "mock-1", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "continue" }, "timing": {}, "llmTiming": {} } }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 2, "stepId": "<uuid-4>" } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.reminded", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 2, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } ] }
       [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "toolCalls": [], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } }, "time": "<time>" }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-6>", "turnId": "0", "step": 2 }, "time": "<time>" }
-      [emit] assistant.delta             { "time": "<time>", "agentId": "main", "turnId": 0, "delta": "Still using the original turn config.", "block": 0 }
-      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 4, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "Still using the original turn config." } ], "toolCalls": [], "providerMessageId": "mock-2", "usage": { "inputOther": 103, "output": 13, "inputCacheRead": 0, "inputCacheCreation": 0 } } ] }
-      [emit] turn.step.completed         { "time": "<time>", "agentId": "main", "turnId": 0, "step": 2, "stepId": "<uuid-5>", "usage": { "inputOther": 103, "output": 13, "inputCacheRead": 0, "inputCacheCreation": 0 }, "finishReason": "end_turn", "providerFinishReason": "completed", "rawFinishReason": "stop" }
-      [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": 112, "output": 30, "inputCacheRead": 0, "inputCacheCreation": 0 } }, "total": { "inputOther": 112, "output": 30, "inputCacheRead": 0, "inputCacheCreation": 0 }, "currentTurn": { "inputOther": 112, "output": 30, "inputCacheRead": 0, "inputCacheCreation": 0 } } }
-      [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "contextTokens": 116 }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "0", "step": 2, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "Still using the original turn config." }, "startedAt": "<time>" }, "time": "<time>" }
-      [wire] usage.record                { "agentId": "main", "model": "mock-model", "usage": { "inputOther": 103, "output": 13, "inputCacheRead": 0, "inputCacheCreation": 0 }, "usageScope": "turn", "time": "<time>" }
-      [wire] token_counting.measured     { "agentId": "main", "length": 5, "tokens": 116, "time": "<time>" }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": 103, "output": 13, "inputCacheRead": 0, "inputCacheCreation": 0 }, "messageId": "mock-2", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 4, "turnId": 0, "step": 2 } }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-4>", "turnId": "0", "step": 2 }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 4, "kind": "loop", "modelAlias": "mock-model", "turnStep": "0.2", "attempt": "1", "turnId": 0, "step": 2 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "turnId": 0, "step": 2 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "testkit-1", "turnId": 0, "step": 2 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "Still using the original turn config." }, "block": 0, "turnId": 0, "step": 2 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>", "raw": { "prompt_tokens": "<tokens>", "completion_tokens": "<tokens>", "total_tokens": "<tokens>", "cached_tokens": "<tokens>", "prompt_tokens_details": { "cached_tokens": "<tokens>" } } }, "turnId": 0, "step": 2 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "turnId": 0, "step": 2 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 0, "step": 2 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 0, "step": 2, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "Still using the original turn config." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "testkit-1" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "testkit-1", "timing": {} } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 2, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "Still using the original turn config." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "testkit-1" } } } }
+      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 4, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "Still using the original turn config." } ], "toolCalls": [], "providerMessageId": "testkit-1", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-5>", "turnId": "0", "step": 2, "stepUuid": "<uuid-4>", "block": 0, "part": { "type": "text", "text": "Still using the original turn config." }, "startedAt": "<time>" }, "time": "<time>" }
+      [wire] usage.record                { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
+      [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 2, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-1", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none", "time": "<time>" }
-      [emit] turn.ended                  { "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }
     `);
-    expect(ctx.lastLlmInput()).toMatchInlineSnapshot(`
+    expect(lastModelInput(model())).toMatchInlineSnapshot(`
       messages:
         <last>
         assistant: text "I will look it up."  calls call_lookup:Lookup { "query": "original" }
@@ -404,36 +439,43 @@ describe('Agent config', () => {
         user: text <date-reminder>
     `);
 
-    ctx.mockNextResponse({ type: 'text', text: 'Now the changed config is active.' });
+    model().script(say('Now the changed config is active.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Start a fresh turn' }] });
 
     expect(await ctx.untilTurnEnd()).toMatchInlineSnapshot(`
-      [wire] token_counting.turn_recorded   { "agentId": "main", "turnId": 0, "length": 5, "tokens": 116, "time": "<time>" }
-      [emit] agent.status.updated           { "time": "<time>", "agentId": "main", "contextTokens": 116 }
-      [wire] prompt.completed               { "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed", "time": "<time>" }
-      [emit] prompt.completed               { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed" }
-      [emit] prompt.submitted               { "time": "<time>", "agentId": "main", "promptId": "<msg-2>", "userMessageId": "<msg-2>", "status": "running", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
-      [wire] turn.prompt                    { "agentId": "main", "input": [ { "type": "text", "text": "Start a fresh turn" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal", "time": "<time>" }
-      [emit] context.spliced                { "time": "<time>", "agentId": "main", "start": 5, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "id": "<msg-2>", "origin": { "kind": "user" } } ] }
-      [wire] context.append_message         { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "toolCalls": [], "id": "<msg-2>", "origin": { "kind": "user" } }, "time": "<time>" }
-      [emit] turn.prompt                    { "time": "<time>", "agentId": "main", "input": [ { "type": "text", "text": "Start a fresh turn" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal" }
-      [emit] turn.started                   { "time": "<time>", "agentId": "main", "turnId": 1, "promptId": "<msg-2>", "origin": { "kind": "user" }, "prompt": "Start a fresh turn" }
-      [emit] prompt.started                 { "time": "<time>", "agentId": "main", "promptId": "<msg-2>" }
-      [emit] turn.step.started              { "time": "<time>", "agentId": "main", "turnId": 1, "step": 1, "stepId": "<uuid-8>" }
-      [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-9>", "turnId": "1", "step": 1 }, "time": "<time>" }
-      [emit] assistant.delta                { "time": "<time>", "agentId": "main", "turnId": 1, "delta": "Now the changed config is active.", "block": 0 }
-      [emit] context.spliced                { "time": "<time>", "agentId": "main", "start": 6, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "providerMessageId": "mock-3", "usage": { "inputOther": 122, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 } } ] }
-      [emit] turn.step.completed            { "time": "<time>", "agentId": "main", "turnId": 1, "step": 1, "stepId": "<uuid-8>", "usage": { "inputOther": 122, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 }, "finishReason": "end_turn", "providerFinishReason": "completed", "rawFinishReason": "stop" }
-      [emit] agent.status.updated           { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": 112, "output": 30, "inputCacheRead": 0, "inputCacheCreation": 0 }, "changed-model": { "inputOther": 122, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 } }, "total": { "inputOther": 234, "output": 42, "inputCacheRead": 0, "inputCacheCreation": 0 }, "currentTurn": { "inputOther": 122, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 } } }
-      [emit] agent.status.updated           { "time": "<time>", "agentId": "main", "contextTokens": 134 }
-      [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-10>", "turnId": "1", "step": 1, "stepUuid": "<uuid-9>", "block": 0, "part": { "type": "text", "text": "Now the changed config is active." }, "startedAt": "<time>" }, "time": "<time>" }
-      [wire] usage.record                   { "agentId": "main", "model": "changed-model", "usage": { "inputOther": 122, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 }, "usageScope": "turn", "time": "<time>" }
-      [wire] token_counting.measured        { "agentId": "main", "length": 7, "tokens": 134, "time": "<time>" }
-      [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-9>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": 122, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
-      [wire] turn.ended                     { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
-      [emit] turn.ended                     { "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" }
+      [wire] prompt.completed            { "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed", "time": "<time>" }
+      [emit] prompt.completed            { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed" }
+      [emit] prompt.submitted            { "time": "<time>", "agentId": "main", "promptId": "<msg-2>", "userMessageId": "<msg-2>", "status": "running", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "attributes": { "promptId": "<msg-2>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 1, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "attributes": { "promptId": "<msg-2>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+      [wire] turn.prompt                 { "agentId": "main", "input": [ { "type": "text", "text": "Start a fresh turn" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal", "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "attributes": { "promptId": "<msg-2>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 5, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "id": "<msg-2>", "origin": { "kind": "user" } } ] }
+      [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "toolCalls": [], "id": "<msg-2>", "origin": { "kind": "user" } }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 1, "step": 1, "stepId": "<uuid-6>" } }
+      [emit] prompt.started              { "time": "<time>", "agentId": "main", "promptId": "<msg-2>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ] } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "changed-model", "thinkingEffort": "off", "systemPromptHash": "7617cb8b42659214c397a1d7505fce204b673b078a10de8bcccc697d88dcda56", "toolsHash": "<tools-hash>", "messageCount": 6, "turnId": 1, "step": 1 } }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-6>", "turnId": "1", "step": 1 }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "changed-model", "thinkingEffort": "off", "systemPromptHash": "7617cb8b42659214c397a1d7505fce204b673b078a10de8bcccc697d88dcda56", "toolsHash": "<tools-hash>", "messageCount": 6, "kind": "loop", "modelAlias": "changed-model", "turnStep": "1.1", "attempt": "1", "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "testkit-2", "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "Now the changed config is active." }, "block": 0, "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>", "raw": { "prompt_tokens": "<tokens>", "completion_tokens": "<tokens>", "total_tokens": "<tokens>", "cached_tokens": "<tokens>", "prompt_tokens_details": { "cached_tokens": "<tokens>" } } }, "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 1, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "changed-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "testkit-2" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "testkit-2", "timing": {} } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "changed-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "testkit-2" } } } }
+      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 6, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "providerMessageId": "testkit-2", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "1", "step": 1, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "Now the changed config is active." }, "startedAt": "<time>" }, "time": "<time>" }
+      [wire] usage.record                { "agentId": "main", "model": "changed-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
+      [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "changed-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-2", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "changed-model" }, "time": "<time>" }
+      [wire] turn.ended                  { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
     `);
-    expect(ctx.lastLlmInput()).toMatchInlineSnapshot(`
+    expect(lastModelInput(model())).toMatchInlineSnapshot(`
       system: "Changed system prompt."
       messages:
         <last>
@@ -447,7 +489,7 @@ describe('ConfigService env overlay (live)', () => {
   it('re-applies env bindings on every get()', async () => {
     const env: Record<string, string> = { KIMI_DISABLE_CRON: '0' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -469,7 +511,7 @@ describe('ConfigService env overlay (live)', () => {
   it('re-validates an env-bound section only when its env values change', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -504,7 +546,7 @@ describe('ConfigService env overlay (live)', () => {
   it('drops a memoized env-bound value when its domain is re-registered by another section', async () => {
     const env: Record<string, string> = { REBOUND_DEMO_ENV: 'x' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -536,7 +578,7 @@ describe('ConfigService env overlay (live)', () => {
   it('applies a scalar section env binding and keeps it out of the file', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -561,7 +603,7 @@ describe('ConfigService env overlay (live)', () => {
   it('keeps the file value when a scalar section env value fails to parse', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -586,7 +628,7 @@ describe('ConfigService env overlay (live)', () => {
   it('keeps the Kimi effort force separate from the configured effort', async () => {
     const env: Record<string, string> = { KIMI_MODEL_THINKING_EFFORT: 'max' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -607,7 +649,7 @@ describe('ConfigService env overlay (live)', () => {
 
   it('strips the Kimi effort force before persisting thinking config', async () => {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg'));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -628,7 +670,7 @@ describe('ConfigService env overlay (live)', () => {
 
   it('deletes a scalar section on replace(undefined) — set(undefined) cannot', async () => {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg'));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -653,7 +695,7 @@ describe('ConfigService env overlay (live)', () => {
   it('marks the env-injected flat model ready in the auth legacy summary', async () => {
     const env: Record<string, string> = { KIMI_MODEL_NAME: 'kimi-for-coding' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -673,6 +715,42 @@ describe('ConfigService env overlay (live)', () => {
 
     disposables.dispose();
   });
+
+  it('overlays KIMI_CODE_MODEL_STREAM per field, warns on invalid values, and strips only env-bound fields on write', async () => {
+    const env: Record<string, string> = {
+      KIMI_CODE_MODEL_STREAM: '0',
+      KIMI_MODEL_TEMPERATURE: '0.7',
+    };
+    const disposables = new DisposableStore();
+    const ix = disposables.add(configContainer());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    const config = ix.get(IConfigService);
+    await config.ready;
+
+    await config.set('modelOverrides', { topP: 0.9, stream: true });
+    expect(config.get('modelOverrides')).toEqual({
+      temperature: 0.7,
+      topP: 0.9,
+      stream: false,
+    });
+    expect(config.inspect('modelOverrides').userValue).toEqual({ topP: 0.9 });
+
+    env['KIMI_CODE_MODEL_STREAM'] = 'maybe';
+    await config.reload();
+    expect(config.diagnostics().map((item) => item.message).join('\n')).toContain(
+      'KIMI_CODE_MODEL_STREAM must be a boolean',
+    );
+
+    await config.set('modelOverrides', { stream: false });
+    expect(config.inspect('modelOverrides').userValue).toEqual({ topP: 0.9, stream: false });
+
+    disposables.dispose();
+  });
 });
 
 describe('services config section env bindings', () => {
@@ -681,7 +759,7 @@ describe('services config section env bindings', () => {
     disposables: DisposableStore;
   } {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -827,6 +905,72 @@ describe('services config section env bindings', () => {
   });
 });
 
+describe('tools config section env bindings', () => {
+  function createConfig(env: Record<string, string>): {
+    config: IConfigService;
+    disposables: DisposableStore;
+  } {
+    const disposables = new DisposableStore();
+    const ix = disposables.add(configContainer());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    return { config: ix.get(IConfigService), disposables };
+  }
+
+  it('parses comma-separated KIMI_CODE_TOOLS_DISABLED and replaces [tools].disabled', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = createConfig(env);
+    await config.ready;
+    await config.set(TOOLS_SECTION, { disabled: ['Read'] });
+
+    env[TOOLS_DISABLED_ENV] = 'Agent, Bash ,mcp__github__*,';
+    expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual([
+      'Agent',
+      'Bash',
+      'mcp__github__*',
+    ]);
+
+    for (const blank of ['', '   ', ' , , ']) {
+      env[TOOLS_DISABLED_ENV] = blank;
+      expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual(['Read']);
+    }
+
+    delete env[TOOLS_DISABLED_ENV];
+    expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual(['Read']);
+
+    disposables.dispose();
+  });
+
+  it('strips env-derived disabled list before persisting a round-tripped effective value', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = createConfig(env);
+    await config.ready;
+    await config.set(TOOLS_SECTION, { enabled: ['Read', 'Bash'], disabled: ['Read'] });
+
+    env[TOOLS_DISABLED_ENV] = 'Agent,mcp__github__*';
+    const effective = config.get<ToolsConfig>(TOOLS_SECTION);
+    expect(effective?.disabled).toEqual(['Agent', 'mcp__github__*']);
+
+    await config.replace(TOOLS_SECTION, effective);
+    await config.set(TOOLS_SECTION, { enabled: ['Read'] });
+    expect(config.inspect<ToolsConfig>(TOOLS_SECTION).userValue).toEqual({
+      enabled: ['Read'],
+      disabled: ['Read'],
+    });
+    disposables.dispose();
+
+    const empty = createConfig({ [TOOLS_DISABLED_ENV]: 'Agent,mcp__github__*' });
+    await empty.config.ready;
+    await empty.config.set(TOOLS_SECTION, empty.config.get<ToolsConfig>(TOOLS_SECTION));
+    expect(empty.config.inspect<ToolsConfig>(TOOLS_SECTION).userValue).toBeUndefined();
+    empty.disposables.dispose();
+  });
+});
+
 describe('skill config sections', () => {
   it('registers defaults for extraSkillDirs and mergeAllAvailableSkills', () => {
     const registry = new ConfigRegistry();
@@ -884,7 +1028,7 @@ describe('image config section', () => {
   it('re-applies image env bindings on every get() and ignores invalid env', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -916,7 +1060,7 @@ describe('image config section', () => {
   it('restores env-owned fields to the raw value on set() while the env var is set', async () => {
     const env: Record<string, string> = { 'KIMI_IMAGE_MAX_EDGE_PX': '1500' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -967,7 +1111,7 @@ describe('tokenCounting config section', () => {
   it('re-applies the env override on every get() and ignores invalid values', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1022,7 +1166,7 @@ describe('loopControl config section', () => {
   it('re-applies loopControl env bindings on every get() and ignores invalid env', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1036,14 +1180,33 @@ describe('loopControl config section', () => {
 
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = 'abc';
     env[LOOP_MAX_ATTEMPTS_PER_STEP_ENV] = '-1';
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = 'abc';
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({});
 
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = '100';
     env[LOOP_MAX_ATTEMPTS_PER_STEP_ENV] = '3';
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.9';
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
       maxStepsPerTurn: 100,
       maxAttemptsPerStep: 3,
+      compactionTriggerRatio: 0.9,
     });
+
+    for (const invalid of ['', ' ', 'abc', 'NaN', 'Infinity', '-Infinity', '0.49', '1', '-0.5']) {
+      env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = invalid;
+      expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
+        maxStepsPerTurn: 100,
+        maxAttemptsPerStep: 3,
+      });
+      expect(config.diagnostics().filter((d) => d.domain === LOOP_CONTROL_SECTION)).toEqual([]);
+    }
+
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.5';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.5);
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.99';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.99);
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = ' 0.75 ';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.75);
 
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = '50';
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).maxStepsPerTurn).toBe(50);
@@ -1055,14 +1218,17 @@ describe('loopControl config section', () => {
     const env: Record<string, string> = {
       [LOOP_MAX_STEPS_PER_TURN_ENV]: '7',
       [LOOP_MAX_ATTEMPTS_PER_STEP_ENV]: '2',
+      [LOOP_COMPACTION_TRIGGER_RATIO_ENV]: '0.9',
     };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
       'config.toml',
-      new TextEncoder().encode('[loop_control]\nmax_steps_per_turn = 100\n'),
+      new TextEncoder().encode(
+        '[loop_control]\nmax_steps_per_turn = 100\ncompaction_trigger_ratio = 0.7\n',
+      ),
     );
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
@@ -1077,20 +1243,24 @@ describe('loopControl config section', () => {
       maxStepsPerTurn: 7,
       maxAttemptsPerStep: 2,
       reservedContextSize: 5000,
+      compactionTriggerRatio: 0.8,
     });
 
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
       maxStepsPerTurn: 7,
       maxAttemptsPerStep: 2,
       reservedContextSize: 5000,
+      compactionTriggerRatio: 0.9,
     });
     expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).userValue).toEqual({
       maxStepsPerTurn: 100,
       reservedContextSize: 5000,
+      compactionTriggerRatio: 0.7,
     });
     const onDisk = new TextDecoder().decode(await storage.read('', 'config.toml'));
     expect(onDisk).toContain('max_steps_per_turn = 100');
     expect(onDisk).toContain('reserved_context_size = 5000');
+    expect(onDisk).toContain('compaction_trigger_ratio = 0.7');
     expect(onDisk).not.toContain('max_attempts_per_step');
 
     disposables.dispose();
@@ -1099,7 +1269,7 @@ describe('loopControl config section', () => {
   it('persists env-bound fields normally when no env var is set', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1119,9 +1289,12 @@ describe('loopControl config section', () => {
   });
 
   it('does not strip a field whose env value fails to parse', async () => {
-    const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: 'abc' };
+    const env: Record<string, string> = {
+      [LOOP_MAX_STEPS_PER_TURN_ENV]: 'abc',
+      [LOOP_COMPACTION_TRIGGER_RATIO_ENV]: '1',
+    };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1131,11 +1304,15 @@ describe('loopControl config section', () => {
     const config = ix.get(IConfigService);
     await config.ready;
 
-    await config.set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 50 });
+    await config.set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 50, compactionTriggerRatio: 0.7 });
 
-    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).maxStepsPerTurn).toBe(50);
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
+      maxStepsPerTurn: 50,
+      compactionTriggerRatio: 0.7,
+    });
     expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).userValue).toEqual({
       maxStepsPerTurn: 50,
+      compactionTriggerRatio: 0.7,
     });
 
     disposables.dispose();
@@ -1144,12 +1321,14 @@ describe('loopControl config section', () => {
   it('recomputes env bindings from the env-free base when the env value degrades or is unset', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
       'config.toml',
-      new TextEncoder().encode('[loop_control]\nmax_steps_per_turn = 100\n'),
+      new TextEncoder().encode(
+        '[loop_control]\nmax_steps_per_turn = 100\ncompaction_trigger_ratio = 0.7\n',
+      ),
     );
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
@@ -1172,10 +1351,30 @@ describe('loopControl config section', () => {
     delete env[LOOP_MAX_STEPS_PER_TURN_ENV];
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).maxStepsPerTurn).toBe(100);
 
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.6';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.6);
+
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.99';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.99);
+
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '1';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.7);
+
+    delete env[LOOP_COMPACTION_TRIGGER_RATIO_ENV];
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.7);
+
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = '7';
-    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({ maxStepsPerTurn: 7 });
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.8';
+    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({
+      maxStepsPerTurn: 7,
+      compactionTriggerRatio: 0.8,
+    });
     delete env[LOOP_MAX_STEPS_PER_TURN_ENV];
-    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({ maxStepsPerTurn: 100 });
+    delete env[LOOP_COMPACTION_TRIGGER_RATIO_ENV];
+    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({
+      maxStepsPerTurn: 100,
+      compactionTriggerRatio: 0.7,
+    });
 
     disposables.dispose();
   });
@@ -1183,7 +1382,7 @@ describe('loopControl config section', () => {
   it('warns and ignores the deprecated max_steps_per_run key without rewriting the file', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: '7' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1220,7 +1419,7 @@ describe('loopControl config section', () => {
   it('preserves unknown on-disk fields across repeated stripped writes', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: '7' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1252,7 +1451,7 @@ describe('loopControl config section', () => {
   it('rejects the write when the env-masked on-disk value is invalid', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: '7' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1283,7 +1482,7 @@ describe('loopControl config section', () => {
 describe('config deprecations', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -1299,19 +1498,56 @@ describe('config deprecations', () => {
     return { config, disposables, storage };
   }
 
-  it('warns and ignores a deprecated TOML key whose value no longer applies', async () => {
-    const { config, disposables } = await createConfig(
-      {},
-      '[loop_control]\nmax_retries_per_step = 3\n',
-    );
+  it('warns and ignores retired TOML keys and environment variables', async () => {
+    const deprecated = await createConfig({}, '[loop_control]\nmax_retries_per_step = 3\n');
 
-    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({});
-    expect(config.diagnostics()).toContainEqual({
+    expect(deprecated.config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({});
+    expect(deprecated.config.diagnostics()).toContainEqual({
       domain: LOOP_CONTROL_SECTION,
       severity: 'warning',
       message:
         "[loop_control] 'max_retries_per_step' is deprecated and no longer used; rename it to 'max_attempts_per_step'. Run /update-config to fix it.",
     });
+    deprecated.disposables.dispose();
+
+    const { config, disposables } = await createConfig(
+      {
+        KIMI_CODE_GLOBAL_SEARCH: '1',
+        KIMI_CODE_SEARCH_WORKER: '1',
+        KIMI_CODE_SEARCH_SYNC_SESSION_CAP: '10',
+        KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS: '25',
+        KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: 'true',
+      },
+      '[database]\nbase = false\nglobal_search = true\nsearch = true\nsearch_sync_session_cap = 10\nsearch_sync_debounce_ms = 25\n',
+    );
+
+    expect(config.get<DatabaseConfig>(DATABASE_SECTION)).toEqual({ base: true });
+    const diagnostics = config.diagnostics();
+    for (const key of [
+      'global_search',
+      'search',
+      'search_sync_session_cap',
+      'search_sync_debounce_ms',
+    ]) {
+      expect(diagnostics).toContainEqual({
+        domain: DATABASE_SECTION,
+        severity: 'warning',
+        message: `[database] '${key}' has been removed with global search and is ignored. Remove the key from config.toml.`,
+      });
+    }
+    for (const env of [
+      'KIMI_CODE_GLOBAL_SEARCH',
+      'KIMI_CODE_SEARCH_WORKER',
+      'KIMI_CODE_SEARCH_SYNC_SESSION_CAP',
+      'KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS',
+    ]) {
+      expect(diagnostics).toContainEqual({
+        domain: DATABASE_SECTION,
+        severity: 'warning',
+        message: `Environment variable ${env} has been removed with global search and is ignored. Unset it.`,
+      });
+    }
+    expect(diagnostics).toHaveLength(8);
 
     disposables.dispose();
   });
@@ -1403,7 +1639,7 @@ describe('config deprecations', () => {
 
   it('emits onDidChangeDiagnostics on load and again when the warning clears', async () => {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1450,7 +1686,7 @@ describe('config deprecations', () => {
 describe('malformed models config entries', () => {
   async function createConfig(toml: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());
@@ -1539,11 +1775,200 @@ describe('malformed models config entries', () => {
   });
 });
 
+describe('invalid config section warnings', () => {
+  async function createConfig(toml: string) {
+    const disposables = new DisposableStore();
+    const ix = disposables.add(configContainer());
+    const storage = new InMemoryStorageService();
+    await storage.write('', 'config.toml', new TextEncoder().encode(toml));
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', {}));
+    ix.stub(IFileSystemStorageService, storage);
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    const config = ix.get(IConfigService);
+    await config.ready;
+    return { config, disposables, storage };
+  }
+
+  it('names each problem on one line with the keys as written in config.toml', async () => {
+    const { config, disposables } = await createConfig(
+      '[permission]\nrules = "deny everything"\n\n[loop_control]\nmax_steps_per_turn = "many"\n',
+    );
+
+    expect(config.diagnostics()).toEqual([
+      {
+        domain: PERMISSION_SECTION,
+        severity: 'warning',
+        message:
+          'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
+      },
+      {
+        domain: LOOP_CONTROL_SECTION,
+        severity: 'warning',
+        message:
+          'Ignored invalid config section [loop_control]: max_steps_per_turn: Invalid input: expected number, received string',
+      },
+    ]);
+
+    disposables.dispose();
+  });
+
+  it('keeps the warnings when a reload finds config.toml unchanged', async () => {
+    const { config, disposables } = await createConfig('[permission]\nrules = "deny everything"\n');
+    const before = config.diagnostics();
+    const changes: unknown[] = [];
+    disposables.add(config.onDidChangeDiagnostics((diagnostics) => changes.push(diagnostics)));
+
+    await config.reload();
+
+    expect(before).toHaveLength(1);
+    expect(config.diagnostics()).toEqual(before);
+    expect(changes).toEqual([]);
+
+    disposables.dispose();
+  });
+
+  it('ignores a whole [background] or [task] section whose kill_grace_period_ms is not a whole number of milliseconds and names it', async () => {
+    for (const value of ['-5', '2.5', '"5s"']) {
+      const { config, disposables } = await createConfig(`[background]\nkill_grace_period_ms = ${value}\nbash_task_timeout_s = 3\n`);
+
+      expect(resolveAgentTaskConfig(config)?.killGracePeriodMs).toBeUndefined();
+      expect(resolveAgentTaskConfig(config)?.bashTaskTimeoutS).toBeUndefined();
+      expect(config.diagnostics()).toEqual([
+        expect.objectContaining({ domain: 'background', severity: 'warning', message: expect.stringMatching(/^Ignored invalid config section \[background\]: kill_grace_period_ms: /) }),
+      ]);
+
+      disposables.dispose();
+    }
+
+    const { config, disposables } = await createConfig('[background]\nkill_grace_period_ms = 25\n\n[task]\nkill_grace_period_ms = -1\n');
+    expect(resolveAgentTaskConfig(config)?.killGracePeriodMs).toBe(25);
+    expect(config.diagnostics().map((diagnostic) => diagnostic.domain)).toEqual(['task']);
+    disposables.dispose();
+  });
+
+  it('keeps the last valid section when a reload finds it broken, and uses defaults when it is broken from the start', async () => {
+    const valid = '[[permission.rules]]\ndecision = "deny"\npattern = "Bash(rm *)"\n';
+    const { config, disposables, storage } = await createConfig(valid);
+    const validRules = config.get<{ rules?: unknown[] }>(PERMISSION_SECTION)?.rules;
+    expect(validRules).toHaveLength(1);
+
+    await storage.write('', 'config.toml', new TextEncoder().encode('[permission]\nrules = "deny everything"\n'));
+    await config.reload();
+
+    expect(config.get<{ rules?: unknown[] }>(PERMISSION_SECTION)?.rules).toEqual(validRules);
+    expect(config.diagnostics().map((diagnostic) => diagnostic.domain)).toEqual([PERMISSION_SECTION]);
+    disposables.dispose();
+
+    const fresh = await createConfig('[permission]\nrules = "deny everything"\n');
+    expect(fresh.config.get<{ rules?: unknown[] }>(PERMISSION_SECTION)?.rules).toBeUndefined();
+    fresh.disposables.dispose();
+  });
+
+  it('clears the warning on reload once the section is fixed', async () => {
+    const { config, disposables, storage } = await createConfig(
+      '[permission]\nrules = "deny everything"\n',
+    );
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nrules = []\n'),
+    );
+
+    await config.reload();
+
+    expect(config.diagnostics()).toEqual([]);
+
+    disposables.dispose();
+  });
+});
+
+describe('permission config section', () => {
+  async function createConfig(storage: InMemoryStorageService, env: Record<string, string>) {
+    const disposables = new DisposableStore();
+    const ix = disposables.add(configContainer());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, storage);
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    const config = ix.get(IConfigService);
+    await config.ready;
+    return { config, disposables };
+  }
+
+  const GUARD_OFF = '[permission]\ndangerous_command_guard = false\n';
+  const DENY_RM: PermissionConfig['rules'] = [
+    { decision: 'deny', scope: 'user', pattern: 'Bash(rm *)' },
+  ];
+
+  it.each<{
+    name: string;
+    toml: string;
+    env?: Record<string, string>;
+    write: (config: IConfigService) => Promise<void>;
+    persisted: boolean | undefined;
+  }>([
+    {
+      name: 'persists a guard set on a file without one',
+      toml: '',
+      write: (config) => config.set(PERMISSION_SECTION, { dangerousCommandGuard: false }),
+      persisted: false,
+    },
+    {
+      name: 'persists turning the guard back on',
+      toml: GUARD_OFF,
+      write: (config) => config.set(PERMISSION_SECTION, { dangerousCommandGuard: true }),
+      persisted: true,
+    },
+    {
+      name: 'keeps the guard when only the rules change',
+      toml: GUARD_OFF,
+      write: (config) => config.set(PERMISSION_SECTION, { rules: DENY_RM }),
+      persisted: false,
+    },
+    {
+      name: 'keeps the guard when rules are appended over the whole section',
+      toml: GUARD_OFF,
+      write: async (config) => {
+        const current = config.inspect<PermissionConfig | undefined>(PERMISSION_SECTION).userValue;
+        await config.replace(PERMISSION_SECTION, { ...current, rules: DENY_RM });
+      },
+      persisted: false,
+    },
+    {
+      name: 'does not write the env override into config.toml',
+      toml: '',
+      env: { [DANGEROUS_COMMAND_GUARD_ENV]: 'false' },
+      write: (config) => config.set(PERMISSION_SECTION, { rules: DENY_RM }),
+      persisted: undefined,
+    },
+  ])('$name', async ({ toml, env = {}, write, persisted }) => {
+    const storage = new InMemoryStorageService();
+    await storage.write('', 'config.toml', new TextEncoder().encode(toml));
+    const running = await createConfig(storage, env);
+    await write(running.config);
+    running.disposables.dispose();
+
+    const restarted = await createConfig(storage, env);
+
+    expect(
+      restarted.config.inspect<PermissionConfig | undefined>(PERMISSION_SECTION).userValue
+        ?.dangerousCommandGuard,
+    ).toBe(persisted);
+
+    restarted.disposables.dispose();
+  });
+});
+
 describe('task config section', () => {
   it('re-applies the keepAliveOnExit env binding on every get()', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1569,7 +1994,7 @@ describe('task config section', () => {
   it('preserves legacy task limits when the env binding creates a task overlay', async () => {
     const env: Record<string, string> = { [KEEP_ALIVE_ON_EXIT_ENV]: 'true' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1674,7 +2099,7 @@ describe('task config section', () => {
 
   async function createTaskConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -1715,7 +2140,7 @@ describe('task config section', () => {
     expect(
       config
         .diagnostics()
-        .some((d) => d.message.includes("Ignored invalid config section 'task'")),
+        .some((d) => d.message.startsWith('Ignored invalid config section [task]: print_background_mode: ')),
     ).toBe(true);
     disposables.dispose();
   });
@@ -1821,7 +2246,7 @@ describe('task config section', () => {
 describe('applyPrintModeConfigDefaults', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -1992,7 +2417,7 @@ describe('applyPrintModeConfigDefaults', () => {
 describe('swarm config section', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2077,7 +2502,7 @@ describe('swarm config section', () => {
 describe('subagent config section', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2426,7 +2851,7 @@ describe('subagent config section', () => {
 describe('mcp config section', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2552,6 +2977,38 @@ describe('mcp config section', () => {
     disposables.dispose();
   });
 
+  it('reads max_stdio_message_bytes from config.toml and lets a valid env override win', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = await createConfig(env, '[mcp]\nmax_stdio_message_bytes = 33554432\n');
+    try {
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+      expect(mcpTunablesFromSection(config.get<McpSection | undefined>(MCP_SECTION)).maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = 'abc';
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = '';
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = '0';
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = String(MAX_STDIO_MESSAGE_BYTES + 1);
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = '67108864';
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(67108864);
+      expect(mcpTunablesFromSection(config.get<McpSection | undefined>(MCP_SECTION)).maxStdioMessageBytes).toBe(67108864);
+    } finally {
+      disposables.dispose();
+    }
+
+    expect(McpSectionSchema.safeParse({ maxStdioMessageBytes: 1 }).success).toBe(true);
+    expect(McpSectionSchema.safeParse({ maxStdioMessageBytes: MAX_STDIO_MESSAGE_BYTES }).success).toBe(true);
+    expect(McpSectionSchema.safeParse({ maxStdioMessageBytes: 0 }).success).toBe(false);
+    expect(McpSectionSchema.safeParse({ maxStdioMessageBytes: MAX_STDIO_MESSAGE_BYTES + 1 }).success).toBe(false);
+  });
+
   it('restores the env-owned timeout to the raw value on set() while the env var is set', async () => {
     const env: Record<string, string> = { [MCP_STARTUP_TIMEOUT_ENV]: '7000' };
     const { config, disposables } = await createConfig(env, '[mcp]\nstartup_timeout_ms = 5000\n');
@@ -2571,7 +3028,7 @@ describe('get() freshness for overlay-written domains', () => {
   it('recomputes overlay values on every get()', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -2603,7 +3060,7 @@ describe('nested env bindings', () => {
   it('does not mutate the env-free base when applying nested bindings', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -2698,7 +3155,7 @@ describe('config section collection fold (D12)', () => {
 
   function setupFold(env: Record<string, string>) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
@@ -2842,7 +3299,7 @@ describe('ConfigService replaceSections', () => {
 
   async function createSectionsConfig(toml = SEED_TOML) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());
@@ -3146,7 +3603,7 @@ describe('ConfigService replaceSections', () => {
 describe('ConfigService persistence guards', () => {
   async function createGuardedConfig(toml: string, env: NodeJS.ProcessEnv = {}) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());

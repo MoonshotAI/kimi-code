@@ -39,6 +39,7 @@ export const agentLoopContract = {
     output: steerResultSchema,
   },
   cancelFromUser: { input: z.tuple([z.number().optional()]), output: noResult },
+  cancelPrompt: { input: z.tuple([z.string()]), output: noResult },
 } satisfies ServiceContract;
 
 export const agentPermissionModeContract = {
@@ -106,8 +107,22 @@ export const fullCompactionInputSchema = z.object({
   instruction: z.string().optional(),
 });
 
+export const submitManualCompactionInputSchema = z.object({
+  promptId: z.string().min(1).optional(),
+  instruction: z.string().optional(),
+});
+
+export const submitManualCompactionAckSchema = z.object({
+  promptId: z.string().min(1),
+  acceptedAs: z.enum(['compact', 'queue']),
+});
+
 export const agentFullCompactionContract = {
   begin: { input: z.tuple([fullCompactionInputSchema]), output: z.boolean() },
+  submitManual: {
+    input: z.tuple([submitManualCompactionInputSchema.optional()]),
+    output: submitManualCompactionAckSchema,
+  },
 } satisfies ServiceContract;
 
 export const agentTaskContract = {

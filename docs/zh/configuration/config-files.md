@@ -16,6 +16,10 @@ export KIMI_CODE_HOME=/path/to/kimi-home
 TOML 字段名一律用下划线（snake_case），如 `default_model`、`max_context_size`。字段名里若含 `.`，需用引号包住，例如 `[models."gpt-4.1"]`；否则 TOML 会把 `.` 解释为嵌套表分隔符。
 :::
 
+### 某一段写错时
+
+某一段校验不通过时（例如 `[permission]` 下的 `rules` 写成了字符串，而不是规则列表），Kimi Code 会忽略这一段现在写的内容，照常运行。这时生效的是哪套值，取决于这一段是什么时候写错的：启动时就已经写错的，这一段用默认值；运行中把原本合法的一段改错的，继续沿用这一段上一次合法的内容，直到你改好文件。重启之后，仍然写错的段会改用默认值。同时给出一条警告，写明是哪一段、哪个键出错，例如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。终端界面在启动时、以及运行中把文件改错时，把警告显示在对话里；桌面端和 Web 界面显示一条提示，直到你手动关掉。
+
 ## 完整示例
 
 以下示例覆盖最常用的配置项，可直接复制后按需修改：
@@ -104,12 +108,14 @@ timeout = 5
 | `telemetry` | `boolean` | `true` | 是否启用匿名遥测；显式设为 `false` 时关闭 |
 | `auto_session_title` | `boolean` | `true` | 是否允许客户端自动生成会话标题；显式设为 `false` 时关闭 |
 | `disable_feedback_survey` | `boolean` | `false` | 关闭 CLI 和桌面端偶尔出现的会话评分提示 |
+| `update_channel` | `"latest" \| "canary" \| "stable"` | — | 更新渠道；`stable` 只以较低频率接收经过验证的正式版，本地版本更高时不自动降级 |
 | [`providers`](#providers) | `table` | `{}` | API 供应商表 |
 | [`models`](#models) | `table` | — | 模型别名表 |
 | [`thinking`](#thinking) | `table` | — | Thinking 模式默认参数 |
 | [`loop_control`](#loop-control) | `table` | — | Agent 循环控制参数 |
 | [`task`](#task) | `table` | — | 后台任务与 Tower Agent 运行参数；`background` 为 legacy 配置节名称 |
 | [`tools`](#tools) | `table` | — | 全局工具开关 |
+| [`skills`](#skills) | `table` | — | 按名称或路径禁用 Skill |
 | [`image`](#image) | `table` | — | 图片压缩参数 |
 | [`workspace`](#workspace-trust) | `table` | — | 工作区设置，包括信任机制 |
 | [`services`](#services) | `table` | — | 内置外部服务配置 |
@@ -225,7 +231,7 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 
 在交互式 TUI 中，也可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）打开模型选择器：选择后写入 `default_model`（已有 models 表而所选别名不在其中时，会一并补一条空描述条目），之后派生的 subagent 立即按新默认值绑定，无需重启会话。
 
-配置 `[secondary_model]` 后，subagent 只会运行在模型池列出的模型上。单独一行 `default_model` 或只有一个条目的 `models` 表会把所有 subagent 固定到该模型。Tower 的 reviewer 默认继承 Tower 当前模型，显式传入池中别名才沿用池模型。池中有两个及以上条目时，main agent 可在每次派生时通过 `Agent`、`AgentSwarm` 和 `TowerSpawn` 的 `model` 参数选择模型。可选模型列表通过系统提醒注入上下文，默认模型标注 `[default]`，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
+配置 `[secondary_model]` 后，subagent 只会运行在模型池列出的模型上。单独一行 `default_model` 或只有一个条目的 `models` 表会把所有 subagent 固定到该模型。Tower 的 reviewer 默认继承 Tower 当前模型，显式传入池中别名才沿用池模型。池中有两个及以上条目时，main agent 可在每次派生时通过 `Agent`、`AgentSwarm` 和 Tower 的 `tower.spawn`（在 `TowerExec` 内）的 `model` 参数选择模型。可选模型列表通过系统提醒注入上下文，默认模型标注 `[default]`，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
 
 ```toml
 [secondary_model]
@@ -289,6 +295,29 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 - `default_model` 缺失、不是池中 key，或池中 key 无法解析到已配置的 [`[models]`](#models) 条目。
 :::
 
+## `model_overrides`
+
+`model_overrides` 覆盖当前活跃模型的请求参数，对该模型的所有请求生效（对话轮次、子 Agent、上下文压缩等）；未设置的字段保持默认。表名写成 `[modelOverrides]` 等价。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `temperature` | `number` | — | 每次请求的采样温度 |
+| `top_p` | `number` | — | 每次请求的核采样 `top_p` |
+| `thinking_keep` | `string` | — | 思考内容在后续请求中的保留策略，覆盖 `[thinking] keep` |
+| `max_completion_tokens` | `integer` | — | 单次请求补全 token 的硬上限 |
+| `stream` | `boolean` | `true` | 是否使用流式请求；设为 `false` 时改用非流式（每次请求等待模型一次性返回完整回复，而不是逐段推送），支持 OpenAI / Anthropic / OpenAI Responses / Google GenAI 协议 |
+
+```toml
+[model_overrides]
+stream = false
+```
+
+每个字段都有优先级更高的环境变量对应项：`stream` 对应 `KIMI_CODE_MODEL_STREAM`，其余对应 `KIMI_MODEL_TEMPERATURE`、`KIMI_MODEL_TOP_P`、`KIMI_MODEL_THINKING_KEEP`、`KIMI_MODEL_MAX_COMPLETION_TOKENS`，详见[环境变量](./env-vars.md#运行时开关)。
+
+::: warning 注意
+Anthropic 官方 SDK 会拒绝预计生成时间超过 10 分钟的非流式请求（例如 `max_tokens` 超过约 `21333` 或超出模型的非流式上限）。对 Anthropic 协议开启 `stream = false` 时，请通过模型的 `max_output_size` 或 `max_completion_tokens` 将输出上限控制在允许范围内；长时间思考的超时可配合 `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS` 调整。
+:::
+
 ## `thinking`
 
 `thinking` 设置 Thinking 模式的全局默认行为。
@@ -319,9 +348,10 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 | `max_steps_per_turn` | `integer` | — | 单轮最大步数；不设或设为 `0` 则无上限 |
 | `max_attempts_per_step` | `integer` | `10` | 单步失败后的最大总尝试次数（含首次尝试） |
 | `reserved_context_size` | `integer` | — | 预留给模型输出的 token 数；上下文窗口剩余量低于此值时触发自动压缩 |
+| `compaction_trigger_ratio` | `number` | `0.85` | 触发上下文自动压缩的用量比例；接受 `0.5` 到 `0.99`（含边界）的值 |
 | `compaction_max_attempts` | `integer` | `5` | 压缩请求失败后的最大总尝试次数（含首次尝试） |
 
-`max_steps_per_turn` 可被环境变量 `KIMI_LOOP_MAX_STEPS_PER_TURN` 覆盖，`max_attempts_per_step` 可被 `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP` 覆盖，优先级均高于配置文件。旧的 `KIMI_LOOP_MAX_RETRIES_PER_STEP` 已废弃，但在新变量未设置时仍生效（启动时会给出警告）。
+`max_steps_per_turn` 可被环境变量 `KIMI_LOOP_MAX_STEPS_PER_TURN` 覆盖，`max_attempts_per_step` 可被 `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP` 覆盖，`compaction_trigger_ratio` 可被 `KIMI_LOOP_COMPACTION_TRIGGER_RATIO` 覆盖，优先级均高于配置文件。旧的 `KIMI_LOOP_MAX_RETRIES_PER_STEP` 已废弃，但在新变量未设置时仍生效（启动时会给出警告）。
 
 重试仅针对瞬时故障：连接错误、超时、HTTP 429 限流和 5xx 服务端错误。账户额度耗尽或余额不足导致的 429 不会重试，会立即失败：在充值之前重试不可能成功。
 
@@ -382,13 +412,36 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 | `startup_timeout_ms` | `integer` | `30000`（30 秒） | 所有 MCP server 的全局默认连接（启动 + 工具发现）超时（毫秒）；`mcp.json` 的 `startupTimeoutMs` 优先于本节 |
 | `startup_wait_ms` | `integer` | `2000`（2 秒） | 会话初始化时等待首轮 MCP 工具发现的时间上限（毫秒），到点即带着已就绪的工具开始对话，未就绪的 server 继续在后台连接且不会被终止；`0` 表示不等待，取值范围为 `0` 到 `2147483647` |
 | `tool_timeout_ms` | `integer` | `60000`（60 秒） | 所有 MCP server 的全局默认单次工具调用超时（毫秒）；`mcp.json` 的 `toolTimeoutMs` 优先于本节 |
+| `max_stdio_message_bytes` | `integer` | `33554432`（32 MiB） | stdio MCP server 单条按换行分隔的消息最大字节数；超过上限的消息或无换行持续输出会关闭连接并终止该 server。取值范围为 `1` 到 `536870888`，对新建立的连接生效 |
 | `default_deferred` | `boolean` | `true` | [按需加载工具](../customization/mcp.md#按需加载工具)的全局默认：默认所有 MCP server 的工具按需加载，除非 server 在 `mcp.json` 中显式设置 `deferred: false`；server 字段始终优先于本节 |
-| `reconnect_initial_delay_ms` | `integer` | `5000`（5 秒） | MCP server 进入自动重连时，首次重试前的等待时间（毫秒）；每次失败后再翻倍 |
+| `reconnect_initial_delay_ms` | `integer` | `5000`（5 秒） | MCP server 进入自动重连时，首次重试前的等待时间（毫秒）；每次失败后再翻倍，连接保持 60 秒以上才重新从这个值算起 |
 | `reconnect_max_delay_ms` | `integer` | `300000`（5 分钟） | MCP server 自动重连退避等待的上限（毫秒） |
 
-`startup_timeout_ms`、`startup_wait_ms` 和 `tool_timeout_ms` 可分别被环境变量 `KIMI_MCP_STARTUP_TIMEOUT_MS`、`KIMI_MCP_STARTUP_WAIT_MS` 和 `KIMI_MCP_TOOL_TIMEOUT_MS` 覆盖，优先级高于配置文件。MCP server 的完整配置方式见 [MCP](../customization/mcp.md)。
+`startup_timeout_ms`、`startup_wait_ms`、`tool_timeout_ms` 和 `max_stdio_message_bytes` 可分别被环境变量 `KIMI_MCP_STARTUP_TIMEOUT_MS`、`KIMI_MCP_STARTUP_WAIT_MS`、`KIMI_MCP_TOOL_TIMEOUT_MS` 和 `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES` 覆盖，优先级高于配置文件。MCP server 的完整配置方式见 [MCP](../customization/mcp.md)。
 
 `reconnect_initial_delay_ms` 和 `reconnect_max_delay_ms` 同样可分别被环境变量 `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` 和 `KIMI_MCP_RECONNECT_MAX_DELAY_MS` 覆盖。自动重连作用于 HTTP/SSE server 启动失败以及已建立连接后的意外断连；stdio server 首次启动失败会保持 `failed`，需手动重连。详见 [MCP](../customization/mcp.md)。
+
+## `skills`
+
+`skills` 用于在不修改或删除 `SKILL.md` 的前提下禁用已发现的 Skill。在 `[[skills.config]]` 中逐条声明规则：
+
+```toml
+[[skills.config]]
+name = "review-pr"
+enabled = false
+
+[[skills.config]]
+path = "/Users/me/.agents/skills/deploy/SKILL.md"
+enabled = false
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `name` | `string` | 与 `path` 二选一 | 按 Skill 名称匹配（大小写不敏感），命中所有同名 Skill；插件 Skill 可写 `plugin:skill` |
+| `path` | `string` | 与 `name` 二选一 | 按 `SKILL.md`（或扁平 `.md` 文件）的绝对路径精确匹配单个 Skill 文件 |
+| `enabled` | `boolean` | 是 | `false` 表示禁用；多条规则命中同一 Skill 时，以最后一条为准 |
+
+被禁用的 Skill 不会出现在模型上下文、斜杠命令补全或客户端 Skill 列表中，也无法通过 `/skill:<name>` 或 API 调用。修改后当前会话立即生效；禁用前已加载到对话历史中的内容不会撤回。只想禁止模型自动调用、保留手动调用时，请改用 `SKILL.md` frontmatter 中的 `disableModelInvocation: true`，详见 [Agent Skills](../customization/skills.md#禁用-skill)。
 
 ## `identity`
 
@@ -429,6 +482,8 @@ slug = "acme-dev"        # 可选
 disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 ```
 
+`disabled` 也可以用环境变量 `KIMI_CODE_TOOLS_DISABLED` 设置（逗号分隔，语义相同）；设置时整体替换本字段且不写回配置文件，适合不便改配置的容器和 CI 场景，见 [环境变量](./env-vars.md#运行时开关)。
+
 ::: warning 注意
 与 Agent 文件中的 `tools` / `disallowedTools` 一样，本节不仅决定模型能 "看到" 哪些工具，还会在执行前再次强制检查。[权限规则](#permission)仍是独立的控制层，用于决定哪些操作需要审批。
 :::
@@ -452,26 +507,28 @@ max_chars = 100000
 
 ## `image`
 
-`image` 控制图片发送给模型前的压缩行为，对所有图片入口生效（粘贴图片、`ReadMediaFile` 读图、MCP 工具结果里的图片等）。
+`image` 控制图片发送给模型前的压缩行为，对所有图片入口生效（粘贴或附加的图片、`Read` / `ReadMediaFile` 读图、MCP 工具结果里的图片等）。图片进入会话时会无损保存原图，并在每次构建模型请求时按本次发送通道从原图做一次适配。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `max_edge_px` | `integer` | `2000` | 图片最长边上限（像素）。超过时按比例缩小到该值以内；调大可保留更多细节，代价是更大的请求体积 |
-| `read_byte_budget` | `integer` | `262144`（256 KB） | 模型自行读取图片的单图字节预算（`ReadMediaFile` 默认读取）；`region` 与 `full_resolution` 回读不受此限制 |
+| `read_byte_budget` | `integer` | `512000`（500 KB） | 图片以内嵌方式（base64 编码放进请求体）发给模型时的单图字节预算，超出时在发送前压缩。以文件上传方式发给模型（例如 Kimi 模型）的图片不占请求体，不受此限制，只受 `max_edge_px` 约束；使用 `full_resolution` 读取的图片跳过默认适配，内嵌发送时超出供应商单图字节硬上限（或调高后的 `read_byte_budget`）会被省略并提示裁剪，文件上传发送时按原图上传 |
+
+无法重新编码的图片（例如 GIF、动态 WebP 或解码器无法读取的图片）跳过压缩，内嵌发送时在供应商单图字节上限内原样发送，不受 `read_byte_budget` 控制。
 
 `max_edge_px` 可被环境变量 `KIMI_IMAGE_MAX_EDGE_PX` 覆盖，`read_byte_budget` 可被 `KIMI_IMAGE_READ_BYTE_BUDGET` 覆盖，优先级均高于配置文件。
 
 ## `database`
 
-`database` 控制会话索引和全局搜索背后的嵌入式存储引擎。会话索引默认开启；全局全文搜索索引默认关闭，开启后才会在后台扫描历史会话并提供 `POST /api/v1/search`。
+`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `database/session-index-v5.sqlite`）。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `base` | `boolean` | `true` | 会话索引使用基于 minidb 的读模型；`false` 回退为直接读取会话元数据 |
-| `global_search` | `boolean` | `false` | 是否构建全局全文搜索索引并提供 `POST /api/v1/search`；关闭时不扫描会话、不启动搜索 worker，搜索接口返回索引不可用 |
-| `search` | `boolean` | `true` | 全局搜索开启时，在独立 worker 线程中运行索引；`false` 在服务器进程内运行 |
+| `base` | `boolean` | `true` | 会话索引使用内置 `node:sqlite` 派生读模型；`false` 直接读取会话元数据文件 |
 
-`base` 可被环境变量 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` 覆盖，`global_search` 可被 `KIMI_CODE_GLOBAL_SEARCH` 覆盖，`search` 可被 `KIMI_CODE_SEARCH_WORKER` 覆盖，优先级均高于配置文件。
+`base` 可被环境变量 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` 覆盖，优先级高于配置文件。设置 `KIMI_CODE_SESSION_INDEX_WAL=0` 可关闭 SQLite WAL 模式（例如在网络文件系统上），改用回滚日志模式并开启完整同步。
+
+已移除的全局搜索配置键 `global_search`、`search`、`search_sync_session_cap` 和 `search_sync_debounce_ms` 会被忽略并产生警告。环境变量 `KIMI_CODE_GLOBAL_SEARCH`、`KIMI_CODE_SEARCH_WORKER`、`KIMI_CODE_SEARCH_SYNC_SESSION_CAP` 和 `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` 同样如此。
 
 ## `watch`
 
@@ -667,7 +724,7 @@ defaultCwd = "/workspace"
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `theme` | `string` | `auto` | 配色主题：`auto`、`dark`、`light` 或[自定义主题](../customization/themes.md)名 |
-| `tui_mode` | `string` | `regular` | 界面布局：`regular` 渲染进终端滚动缓冲区；`fullscreen`（实验性）部分组件支持鼠标交互，交互更顺手 |
+| `tui_mode` | `string` | `fullscreen` | 界面布局：`regular` 渲染进终端滚动缓冲区；`fullscreen` 部分组件支持鼠标交互，交互更顺手 |
 | `copy_on_select` | `boolean` | `true` | 仅全屏模式：选中文本即复制；也可以按 `Ctrl-C` 复制 |
 | `wheel_scroll_lines` | `"auto" \| integer` | `"auto"` | 仅全屏模式：每次鼠标滚轮事件滚动的行数（`"auto"` 或正整数）；`"auto"` 会在快速滚动时自动提速 |
 | `render_latex` | `boolean` | `true` | 将 Markdown 中的 LaTeX 公式渲染为 Unicode 文本；`false` 保留原始源码 |
@@ -694,7 +751,7 @@ model、cwd、git 分支、permission 模式、plan 模式、上下文用量、s
 ```toml
 # ~/.kimi-code/tui.toml
 theme = "auto" # "auto" | "dark" | "light" | 自定义主题名
-# tui_mode = "regular" # "regular" | "fullscreen"（"fullscreen" 为实验性）
+# tui_mode = "fullscreen" # "fullscreen" | "regular"
 copy_on_select = true # 仅全屏模式：false 表示按 Ctrl-C 才复制
 # wheel_scroll_lines = "auto" # 仅全屏模式："auto" 或每次滚轮事件滚动的行数（如 1、2、3、5、10）
 render_latex = true # false 表示消息中的 LaTeX 公式保留原始源码
@@ -746,6 +803,90 @@ additional_dir = ["/absolute/path/to/shared"]
 目录以绝对路径存储，与具体机器相关。因此建议把 `.kimi-code/local.toml` 加入项目的 `.gitignore`，避免被提交。
 
 除了 `local.toml`，项目 `.kimi-code/` 目录还可以放 `mcp.json`（项目级 MCP server），受工作区信任门控：在启动提示中选择信任该项目后才生效。详见 [Model Context Protocol](../customization/mcp.md)。
+
+## 组织受管策略
+
+企业 IT 管理员可以通过操作系统级管理员目录统一下发配置、指令、hooks、MCP server、受管插件和允许/拒绝约束（例如通过 MDM，即向员工设备推送配置的设备管理工具部署）。Kimi Code 只读取该目录，永远不会向其中写入内容。完整字段与行为说明见[组织受管策略](./managed-policy.md)。
+
+受管根目录的默认位置因平台而异：
+
+| 平台 | 默认目录 |
+| --- | --- |
+| macOS | `/Library/Application Support/Kimi/Code/` |
+| Linux | `/etc/kimi/code/` |
+| Windows | `C:\Program Files\Kimi\Code\` |
+
+该路径固定由操作系统决定，不能通过环境变量或用户配置修改，防止普通用户将查找路径重定向到空目录以绕过管控。目录不存在时，Kimi Code 的行为与之前完全一致。
+
+### 受管文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `config.toml` | 最高优先级的配置值，使用与用户 `config.toml` 相同的 snake_case 字段结构 |
+| `config.d/*.toml` | 额外配置分片，按文件名排序依次合并到 `config.toml` 之后 |
+| `policy.toml` | 针对模型、权限模式、hooks、工具、MCP server 和插件的允许/拒绝约束 |
+| `AGENTS.md` | 追加到系统提示词末尾的组织级指令 |
+| `rules/*.md` | 额外指令分片，按文件名排序追加在 `AGENTS.md` 之后 |
+| `mcp.json` | 只读的 `managed` MCP 来源（`{ "mcpServers": { ... } }`），优先级高于所有其他 MCP 来源 |
+| `plugins/<dir>/` | 只读的受管插件包（`kimi.plugin.json` 或 `.kimi-plugin/plugin.json`），同名时遮蔽用户自装插件且不可被禁用或卸载 |
+
+受管 `config.toml` 与 `config.d/*.toml` 中的配置值覆盖用户 `config.toml`、环境变量覆盖项和运行时设置。其中两节采用追加而非替换用户数组：`[[hooks]]` 先于用户和插件 hooks 执行，`[[permission.rules]]` 先于所有其他权限规则评估。
+
+受管的 `AGENTS.md` 与 `rules/*.md`（合计上限 64 KB）在每次请求时追加到主 Agent 和 subagent 的系统提示词末尾；上下文压缩、生成会话标题等内部调用不追加。这些内容不会写入会话快照，因此修改后在下一轮对话以及恢复旧会话时都会生效。
+
+`mcp.json` 中的 server 作为只读的 `managed` 来源随会话启动，即使项目未受信任也会生效，用户无法禁用或覆盖。低优先级来源中的同名 server 不会启动；将某个条目设为 `{ "enabled": false }` 可在所有其他来源中禁用该名称的 server。`stdio` server 的相对 `cwd` 按受管根目录解析。
+
+### `policy.toml` 约束
+
+`policy.toml` 限制用户和低优先级来源可选用的取值。字符串列表支持精确名称或 `*` 通配符；未知小节或字段会被忽略并在启动时告警，已知字段类型或取值非法会导致启动失败。
+
+```toml
+[models]
+allowed_providers = ["kimi"]
+allowed_models = ["kimi-code/*"]
+denied_models = ["*/legacy-*"]
+
+[permission]
+allowed_modes = ["manual", "yolo"]
+allow_managed_rules_only = true
+
+[hooks]
+allow_managed_only = false
+disabled = ["Notification"]
+
+[tools]
+disabled = ["FetchURL"]
+
+[mcp]
+allow_managed_only = false
+allowed_servers = ["org-*"]
+denied_servers = ["org-legacy-*"]
+
+[plugins]
+allow_managed_only = false
+allowed_plugins = ["acme-*"]
+denied_plugins = ["acme-legacy-*"]
+```
+
+| 小节 | 字段 | 作用 |
+| --- | --- | --- |
+| `[models]` | `allowed_providers`、`allowed_models`、`denied_models` | 限制可用供应商（按供应商名称或类型匹配）和模型（按别名或模型 ID 匹配） |
+| `[permission]` | `allowed_modes`、`allow_managed_rules_only` | 限制可用权限模式；`allow_managed_rules_only = true` 时忽略非受管来源的 `allow` 规则及此前的会话审批记录 |
+| `[hooks]` | `allow_managed_only`、`disabled` | `allow_managed_only = true` 时只执行受管 hooks；`disabled` 关闭列出的 hook 事件 |
+| `[tools]` | `disabled` | 隐藏并阻止执行列出的工具（匹配规则与 `config.toml` 的 `[tools] disabled` 相同） |
+| `[mcp]` | `allow_managed_only`、`allowed_servers`、`denied_servers` | `allow_managed_only = true` 时屏蔽所有非受管 MCP 来源（受管插件的 MCP 仍生效）；`allowed_servers` 和 `denied_servers` 对所有来源的 server 名称生效 |
+| `[plugins]` | `allow_managed_only`、`allowed_plugins`、`denied_plugins` | `allow_managed_only = true` 时仅加载受管插件并阻止内置能力自动安装；`allowed_plugins` 和 `denied_plugins` 对所有来源的插件 ID 生效 |
+
+### 信任校验与会话恢复
+
+为防止本机普通用户篡改策略，所有受管目录和文件都必须归管理员所有，且普通用户不可写：
+
+- **macOS 和 Linux**：属主为 `root`（`uid 0`），不能是符号链接，且不能有 group/other 写权限（例如目录权限为 `755`、文件权限为 `644`）。
+- **Windows**：属主为 `SYSTEM` 或 `Administrators`，不能是符号链接或重解析点（reparse point），且不能向非管理员账户授予写入、修改或删除权限。
+
+未通过校验的文件或子目录会被跳过，并输出包含具体路径的告警。如果可信文件读取失败，或未通过 TOML、JSON、schema 校验（或指令合计超过 64 KB），启动会直接失败并指出具体文件。
+
+当受管 `config.toml` 设置了 `default_model` 或 `default_permission_mode`，或 `policy.toml` 对其作出限制时，用户无法通过 `-m`、`--yolo`、`--auto`、`/model` 或 subagent 设置切换到被禁用的模型或权限模式，相关操作会被拒绝并提示 `Blocked by managed policy`。恢复（resume）或分叉（fork）旧会话时，会按当前策略重新校验快照中的模型、权限模式、工具和规则：越界值会回落到受管默认值（未钉住权限模式时回落为 `manual`）并发出告警；若没有任何合法模型可用，则拒绝恢复会话。
 
 ## 下一步
 

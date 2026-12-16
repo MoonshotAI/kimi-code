@@ -19,15 +19,15 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import type { ConfigChangedEvent as WireConfigChangedEvent } from '#/app/config/configEvents';
-import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import { ConfigRegistry } from '#/app/config/configService';
 import {
   BETA_MASTER_CONFIG_KEY,
   type ExperimentalConfig,
-  EXPERIMENTAL_SECTION,
-  IFlagService,
   experimentalFromToml,
   experimentalToToml,
-} from '#/app/flag/flag';
+  MASTER_ENV,
+} from '#/app/flag/experimentalConfig';
+import { EXPERIMENTAL_SECTION, IFlagService } from '#/app/flag/flag';
 import {
   type ExperimentalProfile,
   type ExperimentalSurface,
@@ -35,11 +35,7 @@ import {
   type FlagDefinitionInput,
 } from '#/app/flag/flagRegistry';
 import { FlagRegistryService } from '#/app/flag/flagRegistryService';
-import {
-  EXPERIMENTAL_MIGRATIONS_FILENAME,
-  FlagService,
-  MASTER_ENV,
-} from '#/app/flag/flagService';
+import { EXPERIMENTAL_MIGRATIONS_FILENAME, FlagService } from '#/app/flag/flagService';
 import { TOWER_FLAG_ENV, TOWER_FLAG_ID } from '#/features/tower/tower';
 import { ILogService } from '#/_base/log/log';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -48,6 +44,7 @@ import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageSe
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
+import { registerTestConfigService } from '../config/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
@@ -117,7 +114,7 @@ describe('FlagService', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
-    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    registerTestConfigService(ix);
     ix.set(IFlagRegistry, new SyncDescriptor(FlagRegistryService));
     ix.set(IFlagService, new SyncDescriptor(FlagService));
     ix.get(IFlagRegistry).register(exampleBetaFlag);
@@ -464,7 +461,7 @@ describe('FlagService legacy tower migration', () => {
     ix.stub(IFileSystemStorageService, new FileStorageService(targetHome));
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
-    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    registerTestConfigService(ix);
     ix.set(IFlagRegistry, new SyncDescriptor(FlagRegistryService));
     ix.set(IFlagService, new SyncDescriptor(FlagService));
     ix.get(IFlagRegistry).register(towerTestFlag);

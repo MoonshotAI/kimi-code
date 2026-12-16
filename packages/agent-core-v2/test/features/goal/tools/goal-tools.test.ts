@@ -18,7 +18,7 @@ import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IEventBus } from '#/app/event/eventBus';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 
 import {
   agentService,
@@ -26,12 +26,43 @@ import {
   permissionModeServices,
   type TestAgentContext,
 } from '../../../harness';
-import { stubLoopWithHooks } from '../../../agent/loop/stubs';
+import { stubLoopHookRegistry, stubLoopWithHooks } from '../../../agent/loop/stubs';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { stubAgentSwarm } from '../stubs';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
-import { executeLegacyTool, type LegacyExecutionResult } from '../../../agent/toolExecutor/execute';
+import { executeAgentTool, type ExecutedAgentToolResult } from '../../../agent/toolExecutor/execute';
+import {
+  executePreparedTool,
+  executeTool,
+  prepareNativeTool,
+  toolResultText,
+} from '../../../tools/fixtures/execute-tool';
 
 const signal = new AbortController().signal;
+
+function publishCoreTurnStarted(eventBus: IEventBus, turnId: number): void {
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.started',
+        turnId,
+        trigger: 'normal',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'goal tool turn' }],
+          attributes: { origin: USER_PROMPT_ORIGIN },
+        },
+      },
+    }),
+  );
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+    }),
+  );
+}
 
 describe('goal tools', () => {
   let ctx: TestAgentContext;
@@ -75,20 +106,22 @@ describe('goal tools', () => {
 
   it('CreateGoal does not apply a delayed execution to a replacement goal', async () => {
     await goals.createGoal({ objective: 'old task' });
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 6, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 6);
     const tool = ctx.get(IAgentToolRegistryService).resolve('CreateGoal');
     if (tool === undefined) throw new Error('CreateGoal should be registered');
-    const execution = await tool.resolveExecution({ objective: 'stale task', replace: true });
-    if (execution.isError === true) throw new Error('execution should not be an error');
+    const args = { objective: 'stale task', replace: true };
+    const preparation = await prepareNativeTool(tool, args);
+    if (preparation?.type !== 'execute') throw new Error('preparation should be executable');
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
-    const result = await execution.execute({
+    const result = await executePreparedTool(tool, preparation, {
       turnId: 6,
       toolCallId: 'call_old_create',
+      args,
       signal,
     });
 
-    expect(result.output).toBe('Goal not created: the current goal changed.');
+    expect(toolResultText(result)).toBe('Goal not created: the current goal changed.');
     expect(goals.getGoal().goal).toMatchObject({
       goalId: replacement.goalId,
       objective: 'new task',
@@ -96,20 +129,22 @@ describe('goal tools', () => {
   });
 
   it('CreateGoal does not apply a no-goal execution to an externally created goal', async () => {
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 7, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 7);
     const tool = ctx.get(IAgentToolRegistryService).resolve('CreateGoal');
     if (tool === undefined) throw new Error('CreateGoal should be registered');
-    const execution = await tool.resolveExecution({ objective: 'stale task', replace: true });
-    if (execution.isError === true) throw new Error('execution should not be an error');
+    const args = { objective: 'stale task', replace: true };
+    const preparation = await prepareNativeTool(tool, args);
+    if (preparation?.type !== 'execute') throw new Error('preparation should be executable');
     const created = await goals.createGoal({ objective: 'external task' });
 
-    const result = await execution.execute({
+    const result = await executePreparedTool(tool, preparation, {
       turnId: 7,
       toolCallId: 'call_old_create',
+      args,
       signal,
     });
 
-    expect(result.output).toBe('Goal not created: the current goal changed.');
+    expect(toolResultText(result)).toBe('Goal not created: the current goal changed.');
     expect(goals.getGoal().goal).toMatchObject({
       goalId: created.goalId,
       objective: 'external task',
@@ -117,25 +152,29 @@ describe('goal tools', () => {
   });
 
   it('SetGoalBudget reports no current goal without failing', async () => {
-    const execution = setGoalBudgetTool.resolveExecution({ value: 20, unit: 'turns' });
-    if (execution.isError === true) throw new Error('execution should not be an error');
+    const result = await executeTool(setGoalBudgetTool, {
+      turnId: 0,
+      toolCallId: 'call_1',
+      args: { value: 20, unit: 'turns' },
+      signal,
+    });
 
-    const result = await execution.execute({ turnId: 0, toolCallId: 'call_1', signal });
-
-    expect(result.isError).toBeFalsy();
-    expect(result.output).toBe('Goal budget not set: no current goal.');
+    expect(result.outcome).toEqual({ type: 'success' });
+    expect(toolResultText(result)).toBe('Goal budget not set: no current goal.');
   });
 
   it('SetGoalBudget blocks the goal when the requested limit is already exhausted', async () => {
     await goals.createGoal({ objective: 'work' });
     await countGoalTurn(1);
 
-    const execution = setGoalBudgetTool.resolveExecution({ value: 1, unit: 'turns' });
-    if (execution.isError === true) throw new Error('execution should not be an error');
+    const result = await executeTool(setGoalBudgetTool, {
+      turnId: 0,
+      toolCallId: 'call_1',
+      args: { value: 1, unit: 'turns' },
+      signal,
+    });
 
-    const result = await execution.execute({ turnId: 0, toolCallId: 'call_1', signal });
-
-    expect(result.output).toContain('will stop now');
+    expect(toolResultText(result)).toContain('will stop now');
     expect(goals.getGoal().goal).toMatchObject({
       status: 'blocked',
       budget: { overBudget: true },
@@ -146,12 +185,14 @@ describe('goal tools', () => {
     await goals.createGoal({ objective: 'work' });
     await countGoalTurn(2);
 
-    const execution = setGoalBudgetTool.resolveExecution({ value: 5, unit: 'turns' });
-    if (execution.isError === true) throw new Error('execution should not be an error');
+    const result = await executeTool(setGoalBudgetTool, {
+      turnId: 0,
+      toolCallId: 'call_1',
+      args: { value: 5, unit: 'turns' },
+      signal,
+    });
 
-    const result = await execution.execute({ turnId: 0, toolCallId: 'call_1', signal });
-
-    expect(result.output).toBe('Goal budget set: 5 turns.');
+    expect(toolResultText(result)).toBe('Goal budget set: 5 turns.');
     expect(goals.getGoal().goal).toMatchObject({
       status: 'active',
       budget: { turnBudget: 5, overBudget: false },
@@ -160,13 +201,19 @@ describe('goal tools', () => {
 
   it('SetGoalBudget does not apply a delayed execution to a replacement goal', async () => {
     await goals.createGoal({ objective: 'old task' });
-    const execution = setGoalBudgetTool.resolveExecution({ value: 5, unit: 'turns' });
-    if (execution.isError === true) throw new Error('execution should not be an error');
+    const args = { value: 5, unit: 'turns' } as const;
+    const preparation = await prepareNativeTool(setGoalBudgetTool, args);
+    if (preparation?.type !== 'execute') throw new Error('preparation should be executable');
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
-    const result = await execution.execute({ turnId: 0, toolCallId: 'call_old_budget', signal });
+    const result = await executePreparedTool(setGoalBudgetTool, preparation, {
+      turnId: 0,
+      toolCallId: 'call_old_budget',
+      args,
+      signal,
+    });
 
-    expect(result.output).toBe('Goal budget not set: the current goal changed.');
+    expect(toolResultText(result)).toBe('Goal budget not set: the current goal changed.');
     expect(goals.getGoal().goal).toMatchObject({
       goalId: replacement.goalId,
       budget: { turnBudget: null },
@@ -174,13 +221,19 @@ describe('goal tools', () => {
   });
 
   it('SetGoalBudget does not apply a no-goal execution to an externally created goal', async () => {
-    const execution = setGoalBudgetTool.resolveExecution({ value: 5, unit: 'turns' });
-    if (execution.isError === true) throw new Error('execution should not be an error');
+    const args = { value: 5, unit: 'turns' } as const;
+    const preparation = await prepareNativeTool(setGoalBudgetTool, args);
+    if (preparation?.type !== 'execute') throw new Error('preparation should be executable');
     const created = await goals.createGoal({ objective: 'external task' });
 
-    const result = await execution.execute({ turnId: 0, toolCallId: 'call_old_budget', signal });
+    const result = await executePreparedTool(setGoalBudgetTool, preparation, {
+      turnId: 0,
+      toolCallId: 'call_old_budget',
+      args,
+      signal,
+    });
 
-    expect(result.output).toBe('Goal budget not set: the current goal changed.');
+    expect(toolResultText(result)).toBe('Goal budget not set: the current goal changed.');
     expect(goals.getGoal().goal).toMatchObject({
       goalId: created.goalId,
       budget: { turnBudget: null },
@@ -189,7 +242,7 @@ describe('goal tools', () => {
 
   it('SetGoalBudget ignores a stale call from a replaced goal turn', async () => {
     await goals.createGoal({ objective: 'old task' });
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 1, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 1);
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
     const results = await executeGoalCalls(
@@ -207,7 +260,7 @@ describe('goal tools', () => {
   });
 
   it('SetGoalBudget applies a delayed execution to a goal created earlier in the same batch', async () => {
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 2, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 2);
 
     const results = await executeGoalCalls(
       [
@@ -228,7 +281,7 @@ describe('goal tools', () => {
 
   it('SetGoalBudget applies a same-batch budget to the replacement goal', async () => {
     await goals.createGoal({ objective: 'old task' });
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 3, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 3);
 
     const results = await executeGoalCalls(
       [
@@ -265,45 +318,62 @@ describe('goal tools', () => {
 
     expect(validateToolArgs(validator, { status: 'paused' })).not.toBeNull();
 
-    const execution = updateGoalTool.resolveExecution({ status: 'paused' } as never);
-    expect(execution).toMatchObject({
-      isError: true,
-      output: 'Invalid goal status. Use `active`, `complete`, or `blocked`.',
-    });
+    const preparation = await prepareNativeTool(updateGoalTool, { status: 'paused' } as never);
+    if (preparation?.type !== 'synthetic') throw new Error('expected synthetic preparation');
+    expect(preparation.result.outcome).toBe('failed');
+    expect(toolResultText(preparation.result)).toBe(
+      'Invalid goal status. Use `active`, `complete`, or `blocked`.',
+    );
     expect(goals.getGoal().goal?.status).toBe('active');
   });
 
-  it('UpdateGoal complete returns the completion summary prompt without forcing a turn stop', async () => {
+  it('UpdateGoal complete returns the completion summary prompt with a stopTurn structure field', async () => {
     await goals.createGoal({ objective: 'ship it' });
-    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
-    if (execution.isError === true) throw new Error('execution should not be an error');
-    const result = await execution.execute({ turnId: 0, toolCallId: 'call_c', signal });
+    const result = await executeTool(updateGoalTool, {
+      turnId: 0,
+      toolCallId: 'call_c',
+      args: { status: 'complete' },
+      signal,
+    });
 
-    expect(result.output).toContain('Goal completed successfully');
-    expect(result.output).toContain('Worked');
-    expect(result.output).toContain('Write a concise final message for the user');
+    expect(result.stopTurn).toBe(true);
+    const output = toolResultText(result);
+    expect(output).toContain('Goal completed successfully');
+    expect(output).toContain('Worked');
+    expect(output).toContain('Write a concise final message for the user');
   });
 
-  it('UpdateGoal blocked returns the blocked-reason prompt without forcing a turn stop', async () => {
+  it('UpdateGoal blocked returns the blocked-reason prompt with a stopTurn structure field', async () => {
     await goals.createGoal({ objective: 'ship it' });
-    const execution = updateGoalTool.resolveExecution({ status: 'blocked' });
-    if (execution.isError === true) throw new Error('execution should not be an error');
-    const result = await execution.execute({ turnId: 0, toolCallId: 'call_b', signal });
+    const result = await executeTool(updateGoalTool, {
+      turnId: 0,
+      toolCallId: 'call_b',
+      args: { status: 'blocked' },
+      signal,
+    });
 
-    expect(result.output).toContain('Goal blocked.');
-    expect(result.output).toContain('Worked');
-    expect(result.output).toContain('concrete blocker');
+    expect(result.stopTurn).toBe(true);
+    const output = toolResultText(result);
+    expect(output).toContain('Goal blocked.');
+    expect(output).toContain('Worked');
+    expect(output).toContain('concrete blocker');
   });
 
   it('UpdateGoal does not apply a delayed outcome to a replacement goal', async () => {
     await goals.createGoal({ objective: 'old task' });
-    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
-    if (execution.isError === true) throw new Error('execution should not be an error');
+    const args = { status: 'complete' } as const;
+    const preparation = await prepareNativeTool(updateGoalTool, args);
+    if (preparation?.type !== 'execute') throw new Error('preparation should be executable');
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
-    const result = await execution.execute({ turnId: 0, toolCallId: 'call_old_outcome', signal });
+    const result = await executePreparedTool(updateGoalTool, preparation, {
+      turnId: 0,
+      toolCallId: 'call_old_outcome',
+      args,
+      signal,
+    });
 
-    expect(result.output).toBe('Goal not completed: the current goal changed.');
+    expect(toolResultText(result)).toBe('Goal not completed: the current goal changed.');
     expect(goals.getGoal().goal).toMatchObject({
       goalId: replacement.goalId,
       status: 'active',
@@ -311,17 +381,19 @@ describe('goal tools', () => {
   });
 
   it('UpdateGoal does not apply a no-goal outcome to an externally created goal', async () => {
-    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
-    if (execution.isError === true) throw new Error('execution should not be an error');
+    const args = { status: 'complete' } as const;
+    const preparation = await prepareNativeTool(updateGoalTool, args);
+    if (preparation?.type !== 'execute') throw new Error('preparation should be executable');
     const created = await goals.createGoal({ objective: 'external task' });
 
-    const result = await execution.execute({
+    const result = await executePreparedTool(updateGoalTool, preparation, {
       turnId: 0,
       toolCallId: 'call_old_outcome',
+      args,
       signal,
     });
 
-    expect(result.output).toBe('Goal not completed: the current goal changed.');
+    expect(toolResultText(result)).toBe('Goal not completed: the current goal changed.');
     expect(goals.getGoal().goal).toMatchObject({
       goalId: created.goalId,
       status: 'active',
@@ -335,7 +407,7 @@ describe('goal tools', () => {
     'UpdateGoal applies %s to a goal replaced earlier in the same batch',
     async (updateStatus, expectedCurrentStatus, expectedOutput) => {
       await goals.createGoal({ objective: 'old task' });
-      eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 4, origin: USER_PROMPT_ORIGIN }));
+      publishCoreTurnStarted(eventBus, 4);
 
       const results = await executeGoalCalls(
         [
@@ -357,7 +429,7 @@ describe('goal tools', () => {
   ] as const)(
     'UpdateGoal applies %s when the goal was created earlier in the same batch',
     async (updateStatus, expectedCurrentStatus, expectedOutput) => {
-      eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 5, origin: USER_PROMPT_ORIGIN }));
+      publishCoreTurnStarted(eventBus, 5);
 
       const results = await executeGoalCalls(
         [
@@ -374,38 +446,49 @@ describe('goal tools', () => {
   );
 
   it('UpdateGoal reports no active goal when completing/blocking/resuming without one', async () => {
-    const done = updateGoalTool.resolveExecution({ status: 'complete' });
-    if (done.isError === true) throw new Error('execution should not be an error');
-    const doneResult = await done.execute({ turnId: 0, toolCallId: 'call_n1', signal });
-    expect(doneResult.output).toBe('Goal not completed: no active goal.');
+    const doneResult = await executeTool(updateGoalTool, {
+      turnId: 0,
+      toolCallId: 'call_n1',
+      args: { status: 'complete' },
+      signal,
+    });
+    expect(doneResult.outcome).toEqual({ type: 'success' });
+    expect(toolResultText(doneResult)).toBe('Goal not completed: no active goal.');
 
-    const blocked = updateGoalTool.resolveExecution({ status: 'blocked' });
-    if (blocked.isError === true) throw new Error('execution should not be an error');
-    const blockedResult = await blocked.execute({ turnId: 0, toolCallId: 'call_n2', signal });
-    expect(blockedResult.output).toBe('Goal not blocked: no active goal.');
+    const blockedResult = await executeTool(updateGoalTool, {
+      turnId: 0,
+      toolCallId: 'call_n2',
+      args: { status: 'blocked' },
+      signal,
+    });
+    expect(blockedResult.outcome).toEqual({ type: 'success' });
+    expect(toolResultText(blockedResult)).toBe('Goal not blocked: no active goal.');
 
-    const resumed = updateGoalTool.resolveExecution({ status: 'active' });
-    if (resumed.isError === true) throw new Error('execution should not be an error');
-    const resumedResult = await resumed.execute({ turnId: 0, toolCallId: 'call_n3', signal });
-    expect(resumedResult.output).toBe('Goal not resumed: no current goal.');
+    const resumedResult = await executeTool(updateGoalTool, {
+      turnId: 0,
+      toolCallId: 'call_n3',
+      args: { status: 'active' },
+      signal,
+    });
+    expect(resumedResult.outcome).toEqual({ type: 'success' });
+    expect(toolResultText(resumedResult)).toBe('Goal not resumed: no current goal.');
   });
 
   async function countGoalTurn(turnId: number): Promise<void> {
     const abortController = new AbortController();
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId, origin: USER_PROMPT_ORIGIN }));
-    await loopService.hooks.onWillBeginStep.run({
-      turnId,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: abortController.signal,
-    });
+    publishCoreTurnStarted(eventBus, turnId);
+    await runStepStarting(
+      stubLoopHookRegistry(loopService).hook,
+      { turnId, step: 1, messages: loopService.rawHistory(), profile: {} },
+      abortController.signal,
+    );
   }
 
   async function executeGoalCalls(
     calls: ToolCall[],
     turnId: number,
-  ): Promise<LegacyExecutionResult[]> {
-    return executeLegacyTool(toolExecutor, calls, { turnId, signal });
+  ): Promise<ExecutedAgentToolResult[]> {
+    return executeAgentTool(toolExecutor, calls, { turnId, signal });
   }
 
   function goalToolCall(

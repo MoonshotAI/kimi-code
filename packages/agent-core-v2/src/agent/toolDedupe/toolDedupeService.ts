@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { canonicalTelemetryArgs } from '#/_base/utils/canonical-args';
 import type {
@@ -13,14 +11,13 @@ import type {
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { legacyDidExecuteContext, legacyResultToToolResult } from '#/agent/toolExecutor/legacyHooks';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventBus } from '#/app/event/eventBus';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentToolExecutorService, type ToolCallDupType } from '#/agent/toolExecutor/toolExecutor';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
@@ -166,20 +163,31 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.states.contributeState(toolDedupeActiveStepKey);
     this.states.contributeState(toolDedupeTurnCallRecordsKey);
     this.states.contributeState(toolDedupeTurnRepeatCountKey);
-    this._register(eventBus.subscribe(TurnEnded, () => this.clearTurnRecords()));
-    loop.hooks.onWillBeginStep.register('toolDedupe', async (ctx, next) => {
-      this.beginStep(ctx.turnId, ctx.step);
-      await next();
-    });
-    loop.hooks.onDidFinishStep.register('toolDedupe', async (ctx, next) => {
-      if (this.repeatBreakerStop) {
-        ctx.stopTurn = true;
-        ctx.stopReason = REPEAT_BREAKER_STOP_REASON;
-      }
-      this.repeatBreakerStop = false;
-      this.endStep();
-      await next();
-    });
+    this._register(onCoreTurnLifecycle(eventBus, { onEnded: () => this.clearTurnRecords() }));
+    this._register(loop.addLoopHook({
+      id: 'toolDedupe',
+      point: 'step.starting',
+      blocking: false,
+      hook: (event) => {
+        this.beginStep(event.turnId, event.step);
+      },
+    }));
+    this._register(loop.addLoopHook({
+      id: 'toolDedupe',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (event) => {
+        if (event.draft.type === 'aborted' || event.draft.type === 'failed') return undefined;
+        const stop = this.repeatBreakerStop;
+        this.repeatBreakerStop = false;
+        this.endStep();
+        if (!stop) return undefined;
+        return {
+          type: 'done',
+          cause: { by: 'toolDedupe', reason: REPEAT_BREAKER_STOP_REASON, message: REPEAT_BREAKER_STOP_REASON },
+        };
+      },
+    }));
     toolExecutor.registerHook({
       observe: (event) => {
         if (event.type !== 'created') return;
@@ -190,20 +198,6 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
           parsed.parseFailed ? event.call.arguments : parsed.data,
           event.context.trace,
         );
-      },
-      afterExecute: async (context) => {
-        const legacy = legacyDidExecuteContext(context);
-        legacy.result = await this.finalizeResult(
-          legacy.toolCall.id,
-          legacy.toolCall.name,
-          legacy.args,
-          legacy.result,
-          legacy.trace,
-        );
-        if (context.prepared?.kind === 'execute' || context.prepared?.kind === 'synthetic') {
-          context.prepared.result = legacy.result;
-        }
-        return legacyResultToToolResult(context, legacy.result);
       },
     });
   }
@@ -373,7 +367,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.telemetry.track2('tool_call_dedup_detected', properties);
   }
 
-  private async finalizeResult(
+  async settleResult(
     toolCallId: string,
     toolName: string,
     args: unknown,
@@ -452,11 +446,3 @@ export const __testing = {
   REPEAT_FORCE_STOP_STREAK,
   REPEAT_BREAKER_STOP_REASON,
 };
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolDedupeService,
-  AgentToolDedupeService,
-  ScopeActivation.OnScopeCreated,
-  'toolDedupe',
-);

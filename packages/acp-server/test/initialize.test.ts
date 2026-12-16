@@ -1,10 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 
 import { ndJsonStream } from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'vitest';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import { runAcpServerWithStream } from '../src/start';
 import { CURRENT_VERSION, MIN_PROTOCOL_VERSION, negotiateVersion } from '../src/version';
@@ -84,13 +86,14 @@ describe('acp-server initialize handshake', () => {
             mcpCapabilities: { http: true, sse: true },
             sessionCapabilities: { additionalDirectories: {}, delete: {}, fork: {} },
           },
+          _meta: { steering: { supported: true } },
         });
 
         await server.close();
         toAgent.end();
         toClient.end();
       } finally {
-        await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await removeDirectory(homeDir);
       }
     },
     30_000,
@@ -124,7 +127,7 @@ describe('acp-server initialize handshake', () => {
         expect(response.error).toBeUndefined();
         expect(response.result).toMatchObject({ protocolVersion: 1 });
       } finally {
-        await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await removeDirectory(homeDir);
       }
     },
     30_000,
@@ -157,7 +160,7 @@ describe('acp-server initialize handshake', () => {
         toAgent.end();
         toClient.end();
       } finally {
-        await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await removeDirectory(homeDir);
       }
     },
     30_000,
@@ -208,7 +211,7 @@ describe('acp-server initialize handshake', () => {
         toAgent.end();
         toClient.end();
       } finally {
-        await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await removeDirectory(homeDir);
       }
     },
     30_000,

@@ -1,6 +1,4 @@
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { AsyncEmitter, type Event } from '#/_base/event';
 import { defineState } from '#/state/state';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -85,11 +83,3 @@ export class SessionToolPolicyService extends Disposable implements ISessionTool
     await this.changeEmitter.fireAsync({}, new AbortController().signal);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionToolPolicy,
-  SessionToolPolicyService,
-  ScopeActivation.OnScopeCreated,
-  'sessionToolPolicy',
-);

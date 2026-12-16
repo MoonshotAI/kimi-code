@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
+import { effectScope, ref, type EffectScope } from 'vue';
 
 import { useAnchoredMenu } from '../src/composables/useAnchoredMenu';
 
@@ -52,13 +52,25 @@ beforeEach(() => {
   });
 });
 
+const scopes: EffectScope[] = [];
+
 afterEach(() => {
-  vi.unstubAllGlobals();
+  for (const scope of scopes.splice(0)) scope.stop();
 });
 
+function runInScope<T>(factory: () => T): { scope: EffectScope; value: T } {
+  const scope = effectScope();
+  scopes.push(scope);
+  return { scope, value: scope.run(factory)! };
+}
+
+function menuRefOf(menuEl: HTMLElement) {
+  return ref<{ el?: HTMLElement | null } | null>({ el: menuEl });
+}
+
 function setup(menuEl: HTMLElement) {
-  const menuRef = ref<{ el?: HTMLElement | null } | null>({ el: menuEl });
-  return useAnchoredMenu(menuRef);
+  const menuRef = menuRefOf(menuEl);
+  return runInScope(() => useAnchoredMenu(menuRef)).value;
 }
 
 describe('useAnchoredMenu placement', () => {
@@ -169,7 +181,7 @@ describe('useAnchoredMenu open/close lifecycle', () => {
     const submenuNode = {};
     const parentRef = ref<{ el?: HTMLElement | null } | null>({ el: stubElement({ contains: n => n === parentNode }) });
     const submenuRef = ref<{ el?: HTMLElement | null } | null>({ el: stubElement({ contains: n => n === submenuNode }) });
-    const { open, show } = useAnchoredMenu(parentRef, submenuRef);
+    const { open, show } = runInScope(() => useAnchoredMenu(parentRef, submenuRef)).value;
     await show(mouseEvent(null, { currentTarget: stubElement({}) }));
     fire(docListeners, 'mousedown', mouseEvent(submenuNode));
     expect(open.value).toBe(true);
@@ -215,6 +227,18 @@ describe('useAnchoredMenu open/close lifecycle', () => {
     await show(mouseEvent(null, { currentTarget: stubElement({}) }));
     close();
     expect(open.value).toBe(false);
+    expect(docListeners.get('mousedown')?.size ?? 0).toBe(0);
+    expect(winListeners.get('resize')?.size ?? 0).toBe(0);
+    expect(winListeners.get('blur')?.size ?? 0).toBe(0);
+  });
+
+  it('removes listeners when its owner scope is disposed while the menu is open', async () => {
+    const menuRef = menuRefOf(stubElement({}));
+    const { scope, value } = runInScope(() => useAnchoredMenu(menuRef));
+    const { open, show } = value;
+    await show(mouseEvent(null, { currentTarget: stubElement({}) }));
+    expect(open.value).toBe(true);
+    scope.stop();
     expect(docListeners.get('mousedown')?.size ?? 0).toBe(0);
     expect(winListeners.get('resize')?.size ?? 0).toBe(0);
     expect(winListeners.get('blur')?.size ?? 0).toBe(0);

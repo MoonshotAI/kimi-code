@@ -1,6 +1,6 @@
-import { dirname, normalize, relative, resolve } from 'pathe';
+import { dirname, relative, resolve } from 'pathe';
 
-import { ensureRgPath, rgUnavailableMessage, type RgProbe } from '#/os/backends/node-local/tools/rgLocator';
+import { ensureRgPath, rgUnavailableMessage } from '#/os/backends/node-local/tools/rgLocator';
 import type { Environment } from '#/environment/environment';
 import {
   DEFAULT_TIMEOUT_MS,
@@ -12,22 +12,25 @@ import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
-import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
-import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  textToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import {
   DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
   ToolAccesses,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   isWithinDirectory,
-  resolvePathAccessPath,
   type PathClass,
   isSensitiveFile,
   SENSITIVE_DOT_VARIANT_SUFFIXES,
@@ -35,6 +38,12 @@ import {
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
+import {
+  createRgProbe,
+  prepareSearchToolContext,
+  relativizeIfUnder,
+  withPinnedSearchEnvironment,
+} from '../searchShared';
 import globDescription from './glob.md?raw';
 import {
   type GlobInput,
@@ -60,6 +69,13 @@ const SENSITIVE_GLOBS_TO_EXCLUDE: readonly string[] = [
   '**/.gcp/credentials/**',
 ];
 
+export interface GlobPrepared extends AgentToolPrepared {
+  readonly searchRoots: readonly string[];
+  readonly expectedGeneration: string | undefined;
+  readonly env: IHostEnvironment;
+  readonly workspace: WorkspaceConfig;
+}
+
 export class GlobTool implements IGlobTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Glob' as const;
@@ -78,82 +94,67 @@ export class GlobTool implements IGlobTool {
       : globDescription;
   }
 
-  private workspaceConfig(view: EnvironmentWorkspaceView): WorkspaceConfig {
-    return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
-  }
+  async prepare({ args }: ToolPrepareContext<GlobInput>): Promise<ToolPreparation<GlobPrepared>> {
+    const { env, workspace, expectedGeneration, root } = await prepareSearchToolContext(
+      this.environment,
+      this.workspaceCtx,
+      this.skillCatalog,
+      args.path,
+    );
+    const searchRoots = [root];
+    const detailParts: string[] = [`pattern: ${args.pattern}`];
+    if (args.path !== undefined) {
+      detailParts.push(`path: ${args.path}`);
+    }
+    if (args.include_ignored === true) {
+      detailParts.push('include_ignored: true');
+    }
 
-  async resolveExecution(args: GlobInput): Promise<ToolExecution> {
-    const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
-    try {
-      const inspected = resolutionLease.environment;
-      const expectedGeneration = pinnedGeneration(inspected);
-      const view = new EnvironmentWorkspaceView(inspected, {
-        workDir: this.workspaceCtx.workDir,
-        additionalDirs: [
-          ...this.workspaceCtx.additionalDirs,
-          ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
-        ],
-      });
-      const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
-      const workspace = this.workspaceConfig(view);
-      let path: string | undefined;
-      if (args.path !== undefined) {
-        path = resolvePathAccessPath(args.path, {
-          env,
-          shellPathBridge: view.shellPathBridge,
-          workspace,
-          operation: 'search',
-          policy: { guardMode: 'absolute-outside-allowed', checkSensitive: false },
-        });
-      }
-      const searchRoots = [path ?? workspace.workspaceDir];
-
-      const detailParts: string[] = [`pattern: ${args.pattern}`];
-      if (args.path !== undefined) {
-        detailParts.push(`path: ${args.path}`);
-      }
-      if (args.include_ignored === true) {
-        detailParts.push('include_ignored: true');
-      }
-
-      return {
-        accesses: ToolAccesses.searchTree(searchRoots[0]!),
+    return {
+      type: 'execute',
+      prepared: {
+        accesses: ToolAccesses.searchTree(root),
         description: `Searching ${args.pattern}`,
         display: {
           kind: 'file_io',
           operation: 'glob',
-          path: searchRoots[0]!,
+          path: root,
           detail: detailParts.join(', '),
         },
         approvalRule: literalRulePattern(this.name, args.pattern),
         matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern),
-        execute: async ({ signal }) => {
-          const lease = await acquireOrWhenReady(this.environment, ['fs', 'process']);
-          try {
-            if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
-              return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
-            }
-            return await this.execution(
-              lease.environment,
-              lease.environment.fs!,
-              lease.environment.process!,
-              env,
-              workspace,
-              args,
-              signal,
-              searchRoots,
-            );
-          } finally {
-            lease.dispose();
-          }
-        },
-      };
-    } finally {
-      resolutionLease.dispose();
-    }
+        searchRoots,
+        expectedGeneration,
+        env,
+        workspace,
+      },
+    };
   }
 
-  private async execution(
+  async execute(
+    ctx: ToolExecuteContext<GlobInput, AgentToolContext, AgentToolFields, GlobPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, prepared, signal } = ctx;
+    const result = await withPinnedSearchEnvironment(
+      this.environment,
+      prepared.expectedGeneration,
+      (environment, fs, processService) => this.search(
+        environment,
+        fs,
+        processService,
+        prepared.env,
+        prepared.workspace,
+        args,
+        signal,
+        prepared.searchRoots,
+      ),
+    );
+    if ('content' in result) return result;
+    const output = typeof result.output === 'string' ? result.output : '';
+    return result.isError === true ? failedToolReturn(output) : textToolReturn(output);
+  }
+
+  private async search(
     environment: Environment,
     fs: IHostFileSystem,
     processService: IHostProcessService,
@@ -162,7 +163,7 @@ export class GlobTool implements IGlobTool {
     args: GlobInput,
     signal: AbortSignal,
     searchRoots: readonly string[],
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const searchRoot = searchRoots[0] ?? workspace.workspaceDir;
 
     try {
@@ -341,33 +342,6 @@ export class GlobTool implements IGlobTool {
   }
 }
 
-registerAgentToolService(IGlobTool, GlobTool, {
-  name: 'Glob',
-  domain: 'os/backends',
-  requiredEnvironmentCapabilities: ['fs', 'process'],
-});
-
-function createRgProbe(processService: IHostProcessService, cwd: string): RgProbe {
-  return {
-    exec: async (args) => {
-      const [command, ...rest] = args;
-      if (command === undefined) return { exitCode: -1 };
-      const proc = await processService.spawn(command, rest, { cwd });
-      try {
-        proc.stdin.end();
-      } catch {
-      }
-      proc.stdout.resume();
-      proc.stderr.resume();
-      const exitCode = await proc.wait();
-      try {
-        void proc.dispose();
-      } catch {
-      }
-      return { exitCode };
-    },
-  };
-}
 
 function globSearchCwd(searchRoot: string, pathClass: PathClass): string {
   let cwd = searchRoot;
@@ -442,15 +416,3 @@ export function splitCompletePaths(stdoutText: string, truncatedOutput: boolean)
   return text.split('\n').filter((p) => p.length > 0);
 }
 
-function relativizeIfUnder(candidate: string, base: string, pathClass: PathClass): string {
-  const normCandidate = normalize(candidate);
-  const normBase = normalize(base);
-  const comparableCandidate = pathClass === 'win32' ? normCandidate.toLowerCase() : normCandidate;
-  const comparableBase = pathClass === 'win32' ? normBase.toLowerCase() : normBase;
-  if (comparableCandidate === comparableBase) return '.';
-  const prefix = comparableBase.endsWith('/') ? comparableBase : comparableBase + '/';
-  if (comparableCandidate.startsWith(prefix)) {
-    return normCandidate.slice(prefix.length);
-  }
-  return normCandidate;
-}

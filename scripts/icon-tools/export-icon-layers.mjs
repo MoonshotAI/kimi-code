@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const KIT = path.join(ROOT, 'KIMI CODE LOGO');
+const KIT = path.join(ROOT, 'scripts', 'icon-tools', 'brand');
 const OUT = path.join(KIT, 'layers');
 const SIZE = 1024;
 

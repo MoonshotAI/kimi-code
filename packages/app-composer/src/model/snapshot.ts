@@ -1,7 +1,9 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import { composerSchema } from './schema';
+import { sessionIdFromMentionPath } from './wireCodec';
 import { parseDraftAttachmentEntry, serializableAttachmentEntry, type AttachmentEntry } from '../features/attachment/entry';
 import { browserCaptureBindingId, isBrowserReferenceId, parseBrowserCapture, parseBrowserReference, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import { isLinkKind, MAX_LINK_HREF_LENGTH, MAX_LINK_LABEL_LENGTH, parseHttpUrl } from '../features/link/url';
 
 export interface ComposerNodeJson {
   type: string;
@@ -43,12 +45,30 @@ function validInlineNode(node: Record<string, unknown>): boolean {
       typeof attrs.attId === 'string' && attrs.attId.length > 0 && typeof attrs.name === 'string';
   }
   if (node.type === 'pasted_text') return typeof attrs.text === 'string' && attrs.text.length > 0;
+  if (node.type === 'link') {
+    return typeof attrs.href === 'string' && attrs.href.length <= MAX_LINK_HREF_LENGTH && parseHttpUrl(attrs.href) !== null &&
+      typeof attrs.label === 'string' && attrs.label.length > 0 && attrs.label.length <= MAX_LINK_LABEL_LENGTH &&
+      isLinkKind(attrs.kind) &&
+      (attrs.customLabel === undefined || typeof attrs.customLabel === 'boolean');
+  }
   if (node.type === 'quote') {
     return typeof attrs.text === 'string' &&
       (attrs.source === undefined || typeof attrs.source === 'string') &&
       (attrs.comment === undefined || typeof attrs.comment === 'string');
   }
   return false;
+}
+
+function withCurrentSessionPaths(paragraph: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(paragraph.content)) return paragraph;
+  return {
+    ...paragraph,
+    content: paragraph.content.map((node: Record<string, unknown>) => {
+      const attrs = node.attrs;
+      if (node.type !== 'mention' || !record(attrs) || attrs.kind !== 'session' || typeof attrs.path !== 'string') return node;
+      return { ...node, attrs: { ...attrs, path: sessionIdFromMentionPath(attrs.path) } };
+    }),
+  };
 }
 
 function parseDocument(value: unknown): PMNode | null {
@@ -63,7 +83,7 @@ function parseDocument(value: unknown): PMNode | null {
     if (nodes > MAX_DOCUMENT_NODES || !paragraph.content.every((node: unknown) => record(node) && validInlineNode(node))) return null;
   }
   try {
-    const doc = composerSchema.nodeFromJSON(value);
+    const doc = composerSchema.nodeFromJSON({ ...value, content: value.content.map(withCurrentSessionPaths) });
     doc.check();
     return doc;
   } catch {

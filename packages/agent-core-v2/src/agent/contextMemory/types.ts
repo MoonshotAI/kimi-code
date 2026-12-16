@@ -2,7 +2,7 @@ import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-import type { AgentTaskStatus } from '#/agent/task/task';
+import type { AgentTaskStatus } from '#/features/task/agent/task';
 
 export type SkillSource = 'project' | 'user' | 'extra' | 'builtin';
 
@@ -37,7 +37,7 @@ export interface SkillActivationOrigin {
   readonly activationId: string;
   readonly skillName: string;
   readonly skillArgs?: string | undefined;
-  readonly trigger: 'user-slash' | 'model-tool' | 'nested-skill';
+  readonly trigger: 'user-slash' | 'model-tool';
   readonly skillType?: string | undefined;
   readonly skillPath?: string | undefined;
   readonly skillSource?: SkillSource | undefined;

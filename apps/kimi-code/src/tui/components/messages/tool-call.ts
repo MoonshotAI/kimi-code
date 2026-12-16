@@ -43,6 +43,7 @@ import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import type { Elapsed, ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import type { TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 import { appendStreamingArgsPreview } from '#/tui/utils/event-payload';
+import { isDetachableForegroundToolCall } from '#/tui/utils/foreground-task';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { notifyResultState } from '#/tui/utils/notify-result';
 import { isExperimentalFlagEnabled } from '#/tui/commands/experimental-flags';
@@ -121,6 +122,7 @@ export interface ToolCallSubagentSnapshot {
   readonly model?: string;
   readonly effort?: string;
   readonly phase: SubagentPhase | undefined;
+  readonly foregroundTaskRunning: boolean;
   readonly toolCount: number;
   readonly elapsedSeconds: number | undefined;
   readonly tokens: number;
@@ -757,6 +759,7 @@ export class ToolCallComponent extends Container {
 
   private detachHintTimer: ReturnType<typeof setTimeout> | undefined;
   private detachHintVisible = false;
+  private foregroundTaskStartMs: number | undefined;
 
   private onSnapshotChange: (() => void) | undefined;
 
@@ -787,7 +790,6 @@ export class ToolCallComponent extends Container {
     this.buildSubagentBlock();
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
-    this.startDetachHintTimer();
   }
 
   private renderCache:
@@ -1052,8 +1054,7 @@ export class ToolCallComponent extends Container {
     this.progressLines = [];
     this.progressStatusRows = 0;
     this.liveOutput = '';
-    this.detachHintVisible = false;
-    this.stopDetachHintTimer();
+    this.resetForegroundHintState();
     this.finalizeSubagentElapsedIfNeeded();
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
@@ -1110,7 +1111,7 @@ export class ToolCallComponent extends Container {
   dispose(): void {
     this.stopStreamingProgressTimer();
     this.stopSubagentElapsedTimer();
-    this.stopDetachHintTimer();
+    if (this.resetForegroundHintState()) this.rebuildBody();
   }
 
   setPlanInfo(info: { plan?: string; path?: string }): void {
@@ -1199,6 +1200,7 @@ export class ToolCallComponent extends Container {
       model: this.subagentModel,
       effort: this.subagentEffort,
       phase: derivedPhase,
+      foregroundTaskRunning: this.foregroundTaskStartMs !== undefined,
       toolCount: finished,
       elapsedSeconds: this.getSubagentElapsedSeconds(),
       tokens,
@@ -1235,6 +1237,10 @@ export class ToolCallComponent extends Container {
 
   get toolResultView(): Readonly<ToolResultBlockData> | undefined {
     return this.result;
+  }
+
+  get foregroundTaskStartedAtMs(): number | undefined {
+    return this.foregroundTaskStartMs;
   }
 
   get toolElapsed(): Elapsed | undefined {
@@ -1309,28 +1315,57 @@ export class ToolCallComponent extends Container {
   }
 
   private isDetachHintEligible(): boolean {
-    return this.toolCall.name === 'Bash' || this.toolCall.name === 'Agent';
+    return isDetachableForegroundToolCall(this.toolCall);
   }
 
-  private startDetachHintTimer(): void {
-    if (!this.isDetachHintEligible()) return;
+  private showDetachHint(): void {
     if (this.result !== undefined) return;
+    if (!this.isDetachHintEligible()) return;
+    if (this.foregroundTaskStartMs === undefined) return;
+    if (this.detachHintVisible) return;
+    this.detachHintVisible = true;
+    this.rebuildBody();
+    this.notifySnapshotChange();
+    this.ui?.requestRender();
+  }
+
+  markForegroundTaskRunning(startedAtMs: number = Date.now()): void {
+    if (this.result !== undefined) return;
+    if (!this.isDetachHintEligible()) return;
+    if (this.foregroundTaskStartMs !== undefined) return;
     if (this.ui === undefined) return;
+    this.foregroundTaskStartMs = startedAtMs;
     if (this.toolCall.name === 'Agent') {
-      if (this.detachHintVisible) return;
-      this.detachHintVisible = true;
-      this.rebuildBody();
-      this.ui?.requestRender();
+      this.showDetachHint();
       return;
     }
-    if (this.detachHintTimer !== undefined) return;
+    const remaining = startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS - Date.now();
+    if (remaining <= 0) {
+      this.showDetachHint();
+      return;
+    }
     this.detachHintTimer = setTimeout(() => {
       this.detachHintTimer = undefined;
-      if (this.result !== undefined) return;
-      this.detachHintVisible = true;
-      this.rebuildBody();
-      this.ui?.requestRender();
-    }, FOREGROUND_BASH_HINT_DELAY_MS);
+      this.showDetachHint();
+    }, remaining);
+  }
+
+  clearForegroundTaskRunning(): void {
+    if (!this.resetForegroundHintState()) return;
+    this.rebuildBody();
+    this.notifySnapshotChange();
+    this.ui?.requestRender();
+  }
+
+  private resetForegroundHintState(): boolean {
+    const hadState =
+      this.foregroundTaskStartMs !== undefined ||
+      this.detachHintVisible ||
+      this.detachHintTimer !== undefined;
+    this.foregroundTaskStartMs = undefined;
+    this.detachHintVisible = false;
+    this.stopDetachHintTimer();
+    return hadState;
   }
 
   private stopDetachHintTimer(): void {
@@ -1516,6 +1551,7 @@ export class ToolCallComponent extends Container {
   markBackgrounded(): void {
     if (this.detachedFromForeground) return;
     this.detachedFromForeground = true;
+    this.resetForegroundHintState();
     this.subagentPhase = 'backgrounded';
     this.projectionVersion += 1;
     this.headerText.setText(this.buildHeader());
@@ -1916,11 +1952,10 @@ export class ToolCallComponent extends Container {
       this.addChild(new Text(`    ${mark} Used ${nameCol}${argCol}`, 0, 0));
     }
 
-    for (const [id, call] of this.ongoingSubCalls) {
+    for (const [_id, call] of this.ongoingSubCalls) {
       const keyArg = extractKeyArgument(call.name, call.args, this.workspaceDir);
       const nameCol = currentTheme.fg('primary', call.name);
       const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
-      void id;
       this.addChild(new Text(`    ${currentTheme.dim('…')} Using ${nameCol}${argCol}`, 0, 0));
     }
 

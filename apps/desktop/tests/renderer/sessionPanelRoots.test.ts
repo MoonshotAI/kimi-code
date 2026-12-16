@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { computed, createApp, h, nextTick, ref, type App } from 'vue';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
@@ -9,6 +9,8 @@ import type { PanelTab } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
+import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
@@ -103,7 +105,7 @@ function mountHeader(): void {
   mocks.client = {
     activeSessionId: computed(() => sessionsStore().activeSessionId ?? ''),
     activeSessionArchived: ref(false),
-    visibleWorkspace: computed(() => workspacesStore().visibleWorkspace),
+    activeSessionEnvironment: ref('local'),
   };
   app = createApp({ render: () => h(ChatHeader) });
   app.use(createKimiI18n({ locale: 'en' }));
@@ -132,11 +134,8 @@ function mountEmptyConversation(): void {
     loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
     sessionPlans: ref([]),
-    workspacesView: computed(() => workspacesStore().workspacesView),
-    activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
     draftEntry: ref('workspace'),
     draftEntryNonce: ref(0),
-    visibleWorkspace: computed(() => workspacesStore().visibleWorkspace),
     status,
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
@@ -182,18 +181,11 @@ function panelCtx(): PanelAdapterCtx {
     },
     client: {
       activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-      activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
       status: computed(() => ({
         cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
       })),
       changes: ref([]),
       gitInfo: ref(null),
-      fileDiff: ref([]),
-      fileDiffTexts: ref(null),
-      fileDiffEmptyFile: ref(false),
-      selectedDiffPath: ref(null),
-      fileDiffLoading: ref(false),
-      fileDiffRefreshing: ref(false),
     },
     filePreview: {
       previewFile: ref(null),
@@ -240,16 +232,13 @@ function sameRootEverywhere(root: string, roots: readonly string[]): RootsSeen {
 }
 
 beforeAll(() => {
-  vi.stubGlobal('WebSocket', undefined);
-  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   useSidebarTabs().setSidebarTabs(true);
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-});
-
 beforeEach(() => {
+  vi.stubGlobal('WebSocket', undefined);
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  initClientApi(createFakeKimiWebApi());
   setProductTracker(noopProductTracker);
   mocks.terminalToggle = vi.fn();
   host = document.createElement('div');
@@ -271,6 +260,7 @@ afterEach(() => {
   workspacesStore().workspaces = [];
   workspacesStore().storedActiveWorkspaceId = null;
   filesStore().fileTreeRootByWorkspace = {};
+  resetClientApi();
 });
 
 describe('session panel roots', () => {

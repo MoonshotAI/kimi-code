@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicInstance } from 'vue';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
@@ -124,11 +124,8 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
     loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 1 }),
     sessionPlans: ref([]),
-    workspacesView: ref([]),
-    activeWorkspaceId: ref('ws-1'),
     draftEntry: ref('workspace'),
     draftEntryNonce: ref(0),
-    visibleWorkspace: ref(null),
     status,
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
@@ -196,15 +193,11 @@ function pressSelectAll(target: EventTarget): KeyboardEvent {
 }
 
 beforeAll(() => {
-  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   useSidebarTabs().setSidebarTabs(true);
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-});
-
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   setProductTracker(noopProductTracker);
   setApplePlatform(false);

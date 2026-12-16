@@ -1,0 +1,23 @@
+# 用户的终端
+
+TUI 跑在用户自己的终端里。用户退出之后，终端要回到正常模式；命令输出里的控制序列不能把用户的终端切到别的屏幕。只在 TUI 上跑。
+
+三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
+
+## 用例
+
+| 场景 | 保障什么 | 来源 | 改动须知 |
+|---|---|---|---|
+| `windows-console-input-is-restored-after-exit` | 在 Windows 做完一轮对话后用 `/exit` 退出，外层终端输入模式恢复且离开备用屏 | #6424 | 契约。造景：在 ConPTY 中由同一 PowerShell 进程在启动前、退出后读控制台模式 |
+| `restores-terminal-modes-on-exit` | 用户退出后，终端回到正常模式，shell 能正常输入 | #5373 | 契约 |
+| `command-output-cannot-switch-the-terminal-screen` | 命令打印切到备用屏幕的序列时，TUI 的画面不被切走，退出后终端也正常 | #5582；守 #2919、#2863（命令输出把终端切到备用屏幕，退出后切不回来） | 契约 |
+
+两条都在 Windows 上排除：驱动还读不回 CLI 退出后 Windows 控制台的输入模式（驱动缺口，不是产品缺口）。
+
+## 不在这里
+
+- 命令本身的输出和退出码：`shell/`。
+
+## 红了先看
+
+- `expectTerminalRestored` 失败：报错里有退出后 `stty -a` 的结果，对比哪个模式没恢复（回显、规范模式等）。

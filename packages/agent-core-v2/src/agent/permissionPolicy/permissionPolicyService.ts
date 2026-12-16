@@ -1,7 +1,6 @@
-import { IInstantiationService } from "#/_base/di/instantiation";
-import { Service } from "#/_base/di/service";
+import { IInstantiationService } from '#/_base/di/instantiation';
+import { Service } from '#/_base/di/service';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { AutoModeApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/auto-mode-approve';
 import { AutoModeAskUserQuestionDenyPermissionPolicyService } from '#/agent/permissionPolicy/policies/auto-mode-ask-user-question-deny';
 import { BashReadOnlyApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/bash-read-only';
@@ -10,6 +9,7 @@ import { DefaultToolApprovePermissionPolicyService } from '#/agent/permissionPol
 import { FallbackAskPermissionPolicyService } from '#/agent/permissionPolicy/policies/fallback-ask';
 import { GitControlPathAccessAskPermissionPolicyService } from '#/agent/permissionPolicy/policies/git-control-path-access-ask';
 import { GitCwdWriteApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/git-cwd-write-approve';
+import { ManagedRulePermissionPolicyService } from '#/agent/permissionPolicy/policies/managed-rule';
 import { SensitiveFileAccessAskPermissionPolicyService } from '#/agent/permissionPolicy/policies/sensitive-file-access-ask';
 import { SessionApprovalHistoryPermissionPolicyService } from '#/agent/permissionPolicy/policies/session-approval-history';
 import { UserConfiguredAllowPermissionPolicyService } from '#/agent/permissionPolicy/policies/user-configured-allow';
@@ -20,9 +20,11 @@ import {
   IAgentPermissionPolicyService,
   type PermissionPolicyEvaluation,
 } from './permissionPolicy';
-import type { PermissionPolicy } from "./types";
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import type {
+  PermissionPolicy,
+  PermissionPolicyContext,
+  PermissionPolicyEvaluationState,
+} from './types';
 
 export class AgentPermissionPolicyService
   extends Service
@@ -38,6 +40,7 @@ export class AgentPermissionPolicyService
   ) {
     super();
     this.policies = [
+      this.instantiation.createInstance(ManagedRulePermissionPolicyService),
       this.instantiation.createInstance(AutoModeAskUserQuestionDenyPermissionPolicyService),
       this.instantiation.createInstance(UserConfiguredDenyPermissionPolicyService),
       ...(bootstrap.args.nonInteractive
@@ -58,20 +61,20 @@ export class AgentPermissionPolicyService
   }
 
   async evaluate(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
   ): Promise<PermissionPolicyEvaluation | undefined> {
+    let fallbackReason: PermissionPolicyEvaluationState['fallbackReason'];
     for (const policy of this.policies) {
-      const result = await policy.evaluate(context);
-      if (result !== undefined) return { policyName: policy.name, result };
+      const state: PermissionPolicyEvaluationState | undefined =
+        fallbackReason === undefined ? undefined : { fallbackReason };
+      const decision = await policy.evaluate(context, state);
+      if (decision === undefined) continue;
+      if (decision.kind === 'pass') {
+        if (decision.fallbackReason !== undefined) fallbackReason = decision.fallbackReason;
+        continue;
+      }
+      return { policyName: policy.name, result: decision };
     }
     return undefined;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPermissionPolicyService,
-  AgentPermissionPolicyService,
-  ScopeActivation.OnScopeCreated,
-  'permissionPolicy',
-);

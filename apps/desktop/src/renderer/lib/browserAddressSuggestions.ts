@@ -334,10 +334,6 @@ export function clipBrowserSuggestionDisplay(text: string, limit: number, query:
   return clipWindow(start === 0 ? '' : '…', text.slice(start, end), end < text.length);
 }
 
-export function clipBrowserSuggestionText(text: string, limit: number, query: string, anchor?: number, unitCap = 256): string {
-  return clipBrowserSuggestionDisplay(text, limit, query, anchor, unitCap).display;
-}
-
 function firstTermMatches(text: string, query: string): BrowserTextRange[] {
   const matches: BrowserTextRange[] = [];
   for (const term of browserQueryTerms(foldBrowserText(query))) {

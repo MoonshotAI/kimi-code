@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { nextTick, ref } from 'vue';
-import { openAgentSettings, useAppDialogs } from '../src/composables/useAppDialogs';
+import { openAgentSettings, openLoginDialog, useAppDialogs } from '../src/composables/useAppDialogs';
 import { useWorkspaceFolderPicker } from '../src/composables/useWorkspaceFolderPicker';
 import { useComposerDraft } from '../src/composables/useComposerDraft';
 import { restoreSendDraftAtOrigin } from '../src/lib/draftRestore';
 import type { PromptEnvelope } from '../src/client';
+import { showOnlyWorkspace } from '../src/testing/workspaceViews';
 
 const onboardedSource = vi.hoisted(() => ({ read: (): boolean => true }));
 
@@ -14,7 +16,6 @@ const client = vi.hoisted(() => ({
       return onboardedSource.read();
     },
   },
-  activeWorkspaceId: { value: 'workspace:new' },
   activeSessionId: { value: '' as string },
   activeWorkspaceTrust: { value: undefined as boolean | undefined },
   addWorkspaceByPath: vi.fn(),
@@ -22,6 +23,9 @@ const client = vi.hoisted(() => ({
   startSessionAndSendPrompt: vi.fn(),
   refreshAllProviders: vi.fn(),
   selectSession: vi.fn(),
+  checkAuth: vi.fn(async () => 'proceed' as const),
+  load: vi.fn(async () => undefined),
+  getOAuthRegion: vi.fn(async () => 'mainland-cn' as const),
 }));
 
 vi.mock('../src/client', () => ({ useKimiWebClient: () => client }));
@@ -29,12 +33,28 @@ vi.mock('../src/composables/useIsMobile', () => ({ useIsMobile: () => ref(false)
 
 beforeEach(() => {
   vi.resetAllMocks();
+  client.checkAuth.mockResolvedValue('proceed');
+  client.load.mockResolvedValue(undefined);
+  client.getOAuthRegion.mockResolvedValue('mainland-cn');
   client.activeSessionId.value = '';
-  client.activeWorkspaceId.value = 'workspace:new';
+  showOnlyWorkspace('workspace:new');
   client.activeWorkspaceTrust.value = undefined;
 });
 
-afterEach(() => vi.unstubAllGlobals());
+it('runs a login continuation only when the login dialog succeeds, not when it is dismissed', async () => {
+  const dialogs = useAppDialogs({ restorePendingComposer: () => {} });
+  const cancelled = vi.fn();
+  openLoginDialog({ onSuccess: cancelled });
+  expect(dialogs.showLogin.value).toBe(true);
+  dialogs.showLogin.value = false;
+  await nextTick();
+
+  const completed = vi.fn();
+  openLoginDialog({ onSuccess: completed });
+  await dialogs.handleLoginSuccess();
+  expect(cancelled).not.toHaveBeenCalled();
+  expect(completed).toHaveBeenCalledOnce();
+});
 
 it('cancels a pending workspace submission and preserves its text in the original draft', async () => {
   const storage = new Map<string, string>();
@@ -221,7 +241,7 @@ async function dialogsOnFreshServer(serverValues: Record<string, unknown>) {
   lib.uiPreferences.bind('http://127.0.0.1:58627');
   onboardedSource.read = () => lib.loadOnboarded();
   const clientApi = await import('../src/client/api');
-  clientApi.initClientApi({ getUiPreferences: async () => ({ revision: 3, values: serverValues }) } as never);
+  clientApi.initClientApi(createFakeKimiWebApi({ getUiPreferences: async () => ({ revision: 3, values: serverValues }) } as never));
   const { useAppDialogs: freshAppDialogs } = await import('../src/composables/useAppDialogs');
   const { uiPreferencesStore } = await import('../src/stores/uiPreferences');
   return { dialogs: freshAppDialogs(), sync: () => uiPreferencesStore().refresh(), done: () => clientApi.resetClientApi() };

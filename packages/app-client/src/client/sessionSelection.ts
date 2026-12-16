@@ -3,14 +3,18 @@ import type { AppSession, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
+import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
 import { t } from './deps';
 import { track } from '../contracts';
 import { startSessionOpenTiming } from '../lib/perfTracking';
 import { filesStore } from '../stores/files';
 import { sessionListStore } from '../stores/sessionList';
+import { sessionShellStore } from '../stores/sessionShell';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
-import { sessionInfoStore } from '../stores/sessionInfo';
+import { useSessionInfo } from '../composables/useSessionInfo';
+import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import type { UseModelProviderState } from './useModelProviderState';
@@ -27,20 +31,21 @@ export interface SessionSelectionDeps {
   appendSession: (session: AppSession) => void;
   setActiveSessionId: (id: string | undefined) => void;
   writeSessionUrl: (sessionId: string | undefined, mode: SessionUrlMode) => void;
-  setMainView: (view: 'chat' | 'sessionAdmin') => void;
-  setSessionLoading: (loading: boolean) => void;
 }
 
 export function createSessionSelection(deps: SessionSelectionDeps) {
+  const { refresh: refreshSessionInfo } = useSessionInfo();
+  const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
+  const { loadGitStatus } = useWorkspaceFiles();
   let navigationAttempt = 0;
   let selectionGeneration = 0;
 
   function refreshSessionSidecars(sessionId: string, opts?: { skipStatus?: boolean }): void {
     const options = sessionReadScope.options(sessionId);
-    void filesStore().loadGitStatus(sessionId, options);
-    void sessionInfoStore().refresh(sessionId, options);
+    void loadGitStatus(sessionId, options);
+    void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
-    warningsStore().refreshSessionWarnings(sessionId, options);
+    refreshSessionWarnings(sessionId, options);
     if (!Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId)) {
       void deps.modelProvider.loadSkillsForSession(sessionId, options);
     }
@@ -110,14 +115,20 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     const loadingForBaseline = !messagesLoaded;
     try {
       if (loadingForBaseline) deps.prefetchMainConversation?.(sessionId);
-      if ((opts?.urlMode ?? 'push') === 'push') deps.setMainView('chat');
+      if ((opts?.urlMode ?? 'push') === 'push') sessionShellStore().mainView = 'chat';
       deps.writeSessionUrl(sessionId, opts?.urlMode ?? 'push');
       const generation = ++selectionGeneration;
-      deps.setSessionLoading(loadingForBaseline);
+      sessionShellStore().sessionLoading = loadingForBaseline;
       sessionReadScope.activate(sessionId);
       deps.setActiveSessionId(sessionId);
       if (!opts?.skipTrack && isResumedNavigation) {
-        track('session_created', { kind: 'resumed', source: sessionSource });
+        const isWorktree = isWorktreeSession(sessionsStore().sessions.find((s) => s.id === sessionId));
+        track('session_created', {
+          kind: 'resumed',
+          source: sessionSource,
+          is_worktree: isWorktree,
+          ...(isWorktree ? { worktree_origin: 'product' } : {}),
+        });
       }
       if (sessionViewsStore().unreadBySession[sessionId]) {
         sessionViewsStore().clearUnread(sessionId);
@@ -134,7 +145,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
       const baselinePromise = deps.whenMainConversationLoaded?.(sessionId) ?? Promise.resolve();
       if (loadingForBaseline) {
         const finishLoading = () => {
-          if (generation === selectionGeneration && sessionsStore().activeSessionId === sessionId) deps.setSessionLoading(false);
+          if (generation === selectionGeneration && sessionsStore().activeSessionId === sessionId) sessionShellStore().sessionLoading = false;
         };
         void baselinePromise.then(finishLoading, finishLoading);
       }
@@ -145,10 +156,10 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
         isCurrent: () => generation === selectionGeneration && sessionsStore().activeSessionId === sessionId,
       });
     } catch (err) {
-      warningsStore().pushOperationFailure('selectSession', err, { sessionId });
+      pushOperationFailure('selectSession', err, { sessionId });
     } finally {
       if (!loadingForBaseline && sessionsStore().activeSessionId === sessionId) {
-        deps.setSessionLoading(false);
+        sessionShellStore().sessionLoading = false;
       }
     }
   }
@@ -169,12 +180,22 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     await selectSession(sessionId, { source });
   }
 
+  function beginNavigation(): number {
+    return ++navigationAttempt;
+  }
+
+  function isCurrentNavigation(navigation: number): boolean {
+    return navigation === navigationAttempt;
+  }
+
   return {
     refreshSessionSidecars,
     fetchSessionIntoList,
     backfillPinnedSession,
     selectSession,
     openSessionLink,
+    beginNavigation,
+    isCurrentNavigation,
   };
 }
 

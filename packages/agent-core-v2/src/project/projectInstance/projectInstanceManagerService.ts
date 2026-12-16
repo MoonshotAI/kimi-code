@@ -1,26 +1,27 @@
 import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { IGitService } from '#/app/git/git';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
-import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
+import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
 import { IAppStateService } from '#/app/state/appState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { LifecycleScope } from '#/app/scopes';
 import { IProjectService, type Project } from '#/app/project/project';
 import { IProjectPersistence } from '#/app/project/projectPersistence';
 
@@ -38,7 +39,7 @@ import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 
 import { ProjectInstance } from './projectInstance';
 import { IProjectInstanceManager, type ProjectInstanceLease, type ProjectInstanceRef } from './projectInstanceManager';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export class ProjectInstanceManager implements IProjectInstanceManager {
   declare readonly _serviceBrand: undefined;
@@ -85,6 +86,8 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @IEnvironmentService private readonly environments: IEnvironmentService,
     @IProjectPersistence private readonly projectStore: IProjectPersistence,
     @IProjectTrustStore private readonly trustStore: IProjectTrustStore,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
+    @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
   ) {
     this.workspaceStoreSubscription = this.projectStore.onDidChange(() => {
       for (const instance of this.instances.values()) {
@@ -132,14 +135,14 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     return { workspaces: this.list().map((instance) => instance.snapshot()) };
   }
 
-  acquire(ref: ProjectInstanceRef): Promise<ProjectInstanceLease> {
+  acquire(ref: ProjectInstanceRef, clientKind?: ClientKind): Promise<ProjectInstanceLease> {
     if (this.disposing) return Promise.reject(new Error('workspace instance manager is disposing'));
     const key = 'workspaceId' in ref
       ? `id:${ref.workspaceId}`
       : `cwd:${ref.cwd.replace(/[\\/]$/, '')}`;
     let request = this.requests.get(key);
     if (request === undefined) {
-      const pending: Promise<Project> = this.resolveWorkspace(ref).finally(() => {
+      const pending: Promise<Project> = this.resolveWorkspace(ref, clientKind).finally(() => {
         if (this.requests.get(key) === pending) this.requests.delete(key);
       });
       this.requests.set(key, pending);
@@ -148,8 +151,8 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     return request.then((workspace) => this.acquireWorkspace(workspace));
   }
 
-  private async resolveWorkspace(ref: ProjectInstanceRef): Promise<Project> {
-    if ('cwd' in ref) return this.projects.resolveImplicit(ref.cwd);
+  private async resolveWorkspace(ref: ProjectInstanceRef, clientKind?: ClientKind): Promise<Project> {
+    if ('cwd' in ref) return this.projects.resolveImplicit(ref.cwd, clientKind);
     const workspace = await this.projects.get(ref.workspaceId);
     if (workspace !== undefined) return workspace;
     if (ref.reviveFrom !== undefined) return this.projects.reviveImplicit(ref.workspaceId, ref.reviveFrom);
@@ -269,6 +272,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
         workspaces: this.projects,
         workspaceStore: this.projectStore,
         trustStore: this.trustStore,
+        managedPolicy: this.managedPolicy,
         createSessionController: (input) => new SessionLifecycleService(
           this.instantiation,
           input.context,
@@ -293,7 +297,10 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
           this.environments,
           input.trust,
           input.acquireWorkdir,
+          this.projects,
           input.onDispose,
+          input.managedPluginAgentProfiles,
+          this.businessSystemPrompt,
         ),
       },
     );
@@ -320,5 +327,3 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     }
   }
 }
-
-registerScopedService(LifecycleScope.App, IProjectInstanceManager, ProjectInstanceManager, ScopeActivation.OnScopeCreated, 'workspaceInstanceManager');

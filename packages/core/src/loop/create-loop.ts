@@ -5,9 +5,11 @@ import type { WaitOpts } from '#/utils/wait';
 import { createActorLoop } from './loop-actor';
 import type { LoopInput } from './contract/command';
 import type { LoopAck, LoopEmitted } from './contract/emitted';
+import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from './contract/hold';
 import type { LoopHooks } from './contract/hook';
 import type { RemindMessage } from './contract/inbox';
 import type { TurnOutcome } from './contract/outcome';
+import type { LoopProfile } from './contract/profile';
 import type { FullLoopLlmRequester, LoopLlmRunObserver, LoopRequestRuntime } from './request';
 import type { LoopState } from './state';
 import type { WaitForTasks } from './tool/tasks';
@@ -21,7 +23,6 @@ export interface LoopToolContext {
   readonly steerSignal?: AbortSignal;
   readonly metadata?: unknown;
   readonly remind?: (message: SystemMessage | UserMessage) => void;
-  readonly onForegroundTaskStart?: (taskId: string) => void;
 }
 
 export interface LoopToolExecutor {
@@ -52,6 +53,7 @@ export interface Loop {
   setRequester(requester: FullLoopLlmRequester | undefined): void;
   setContext(messages: Message[], reason?: string): LoopAck<'context.settled' | 'context.rejected'> | undefined;
   setSystemPrompt(systemPrompt: string): LoopAck<'system_prompt.settled'> | undefined;
+  seedProfile(profile: LoopProfile): void;
   /**
    * Queues a user message at the tail of the normal inbox and emits
    * `prompt.submitted`. Releases the intake hold (`state.held`), so an idle
@@ -130,7 +132,10 @@ export interface Loop {
   resume(): void;
   reset(prepare: () => Promise<LoopInput>): Promise<void>;
   close(): Promise<void>;
-  
+  tryAcquireHold(kind: LoopHoldKind): LoopHold | undefined;
+  acquireGate(): LoopGate | undefined;
+  quiesceAndClose(options?: QuiesceAndCloseOptions): Promise<void>;
+
   /**
    * Advances the loop once it is idle and detached completions have settled
    * (the call is retried automatically while completions are pending):
@@ -166,6 +171,18 @@ export interface Loop {
    * duplicated or absent from both inboxes.
    */
   sendNowQueued(promptIds: readonly string[]): void;
+  /**
+   * Moves the queued normal message carrying `promptId` directly before
+   * `beforePromptId` (or to the tail when omitted). Returns `false` when
+   * either id is absent from the normal inbox or the loop is closed. Does not
+   * release the intake hold or interrupt the active turn.
+   */
+  moveQueued(promptId: string, beforePromptId?: string): boolean;
+  /**
+   * Subscribes to changes of the queued normal inbox (submit, move, steer,
+   * cancel, dequeue, restore, reset). Listeners run after actor delivery.
+   */
+  onDidChangeQueue(listener: () => void): () => void;
   /**
    * Removes the queued message(s) carrying `promptId` from both the normal
    * and the notify inbox and emits `prompt.canceled` (`canceled` reports

@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProvider } from '@moonshot-ai/app-core/api';
+import type { AppCatalogProvider, AppProvider } from '@moonshot-ai/app-core/api';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import {
   adaptBaseUrlForType,
+  applyCatalogDefaults,
   buildAddProviderInput,
   buildUpdateProviderInput,
   catalogModelToRow,
   emptyModelRow,
-  fetchProviderModels,
+  findCatalogModel,
+  flattenCatalogModels,
   importedProviderDisplayName,
   isManagedOAuthProvider,
   kimiCodingProviderFor,
@@ -83,6 +85,16 @@ const presetName = computed(() =>
     ? ''
     : presetDisplayName(preset.value, catalogEntry.value, t(preset.value.nameKey)),
 );
+
+const allCatalogProviders = ref<AppCatalogProvider[]>([]);
+const catalogModels = computed(() =>
+  flattenCatalogModels(allCatalogProviders.value, catalogEntry.value?.id ?? form.id.trim()),
+);
+
+async function loadAllCatalogProviders(): Promise<void> {
+  const result = await client.loadCatalogProviders();
+  if (result.kind === 'ok') allCatalogProviders.value = result.items;
+}
 
 /* ================= 表单状态（全模式统一） ================= */
 
@@ -206,6 +218,7 @@ async function loadApiKey(): Promise<void> {
 onMounted(() => {
   fill();
   if (props.mode === 'preset' && catalogState.value === 'idle') void loadCatalog();
+  if (!managed.value) void loadAllCatalogProviders();
   void loadApiKey();
 });
 
@@ -246,10 +259,13 @@ async function runFetchModels(): Promise<void> {
   const seq = ++fetchSeq;
   fetchingModels.value = true;
   try {
-    const result = await fetchProviderModels({
+    const result = await client.fetchProviderModels({
       type: form.type,
       baseUrl: form.baseUrl,
       apiKey: form.apiKey,
+      ...(props.mode === 'edit' && props.provider !== undefined
+        ? { providerId: props.provider.id }
+        : {}),
     });
     if (seq !== fetchSeq) return;
     if (!result.ok) {
@@ -257,8 +273,13 @@ async function runFetchModels(): Promise<void> {
         severity: 'error',
         title:
           result.kind === 'http'
-            ? t('providers.fetchModels.error.http', { status: result.status ?? 0 })
+            ? result.status !== undefined
+              ? t('providers.fetchModels.error.http', { status: result.status })
+              : t('providers.fetchModels.error.request')
             : t(`providers.fetchModels.error.${result.kind}`),
+        ...(result.detail !== undefined && result.detail !== ''
+          ? { message: result.detail }
+          : {}),
       });
       return;
     }
@@ -282,11 +303,14 @@ async function runFetchModels(): Promise<void> {
     );
     form.models = [
       ...kept,
-      ...adding.map((m) => ({
-        ...emptyModelRow(),
-        model: m.id,
-        maxContextSize: FETCH_MODELS_CONTEXT_SIZE,
-      })),
+      ...adding.map((m) => {
+        const row = { ...emptyModelRow(), model: m.id };
+        const match = findCatalogModel(catalogModels.value, m.id);
+        const filled = match === undefined ? row : applyCatalogDefaults(row, match, { capabilities: true });
+        return filled.maxContextSize === ''
+          ? { ...filled, maxContextSize: FETCH_MODELS_CONTEXT_SIZE }
+          : filled;
+      }),
     ];
     contentTouched.value = true;
     client.notify({
@@ -501,8 +525,8 @@ const persistedModelCount = computed(() => {
         <span class="spacer" />
         <Button
           v-if="!managed"
-          variant="ghost"
-          size="sm"
+          variant="outline"
+          size="xs"
           :loading="fetchingModels"
           :disabled="!canFetchModels"
           :title="form.type === 'vertexai' ? t('providers.fetchModels.unsupportedType') : undefined"
@@ -516,9 +540,15 @@ const persistedModelCount = computed(() => {
       </div>
       <div v-else-if="props.mode === 'preset' && catalogState === 'error'" class="pf-pool-state">
         <Banner variant="danger">{{ t('providers.catalog.loadError') }}</Banner>
-        <Button variant="secondary" size="sm" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
+        <Button variant="secondary" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
       </div>
-      <ProviderModelTable v-else v-model="form.models" :managed="managed" @change="contentTouched = true" />
+      <ProviderModelTable
+        v-else
+        v-model="form.models"
+        :managed="managed"
+        :catalog-models="catalogModels"
+        @change="contentTouched = true"
+      />
     </div>
 
     <div class="pf-foot">
@@ -527,27 +557,20 @@ const persistedModelCount = computed(() => {
           {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t, [props.provider]), count: persistedModelCount }) }}
         </span>
         <span class="spacer" />
-        <Button variant="secondary" size="sm" :disabled="deleting" @click="confirmingDelete = false">
+        <Button variant="secondary" :disabled="deleting" @click="confirmingDelete = false">
           {{ t('common.cancel') }}
         </Button>
-        <Button variant="danger" size="sm" :disabled="deleting" @click="confirmDelete">
+        <Button variant="primary" danger :disabled="deleting" @click="confirmDelete">
           {{ t('providers.deleteConfirmYes') }}
         </Button>
       </template>
-      <template v-else-if="props.mode === 'edit'">
-        <Button variant="danger" size="sm" @click="confirmingDelete = true">
+      <template v-else>
+        <Button v-if="props.mode === 'edit'" variant="secondary" danger @click="confirmingDelete = true">
           {{ t('providers.deleteProvider') }}
         </Button>
         <span class="spacer" />
-        <Button variant="ghost" size="sm" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="sm" :disabled="submitting" @click="submit">
-          {{ t('providers.save') }}
-        </Button>
-      </template>
-      <template v-else>
-        <span class="spacer" />
-        <Button variant="ghost" size="sm" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="sm" :disabled="submitting" @click="submit">
+        <Button variant="secondary" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" :disabled="submitting" @click="submit">
           {{ t('providers.save') }}
         </Button>
       </template>
@@ -586,7 +609,7 @@ const persistedModelCount = computed(() => {
   padding: 0 7px;
   border-radius: var(--radius-full);
   background: var(--color-accent-soft);
-  color: var(--color-accent-hover);
+  color: var(--color-link);
   font-size: 11px;
 }
 

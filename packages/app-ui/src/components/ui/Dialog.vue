@@ -45,6 +45,8 @@ let previouslyFocused: Element | null = null;
 const dialogId = Symbol('kimi-dialog');
 const isTop = computed(() => topDialogId.value === dialogId);
 
+defineExpose({ isTop });
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -229,7 +231,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: var(--space-2);
   padding: 14px var(--dialog-pad-x) var(--dialog-pad-x);
 }
 

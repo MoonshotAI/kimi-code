@@ -1,16 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { historyFromContext } from '#/agent/loop/history';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { ReminderFeature } from '#/features/reminder/reminderFeature';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { createTestAgent, openTestAgent, type TestAgentContext } from '../../harness';
 import {
   runWillBeginStepHooks,
   type StubLoop,
@@ -46,6 +45,7 @@ describe('AgentReminderService', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent();
+    await ctx.open();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
     await ctx.restorePersisted();
@@ -68,7 +68,7 @@ describe('AgentReminderService', () => {
     const loop = ctx.get(IAgentLoopService);
     const backing = [...loop.history()];
     backing.splice(start, deleteCount, ...inserted);
-    loop.replaceHistory(historyFromContext(backing), inserted.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
+    loop.replaceHistory(backing.map(historyEntryFromContext), inserted.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
     ctx.get(IEventBus).publish(
       new ContextSpliced({
         agentId: 'main',
@@ -316,6 +316,41 @@ describe('AgentReminderService', () => {
     ]);
   });
 
+  it('re-injects only the variant dropped by compaction while keeping the surviving variant single-copy', async () => {
+    const seenKept: Array<number | null> = [];
+    const seenDropped: Array<number | null> = [];
+    reminder.register('kept_variant', ({ lastInjectedAt }) => {
+      seenKept.push(lastInjectedAt);
+      return lastInjectedAt === null ? 'kept reminder' : undefined;
+    });
+    reminder.register('dropped_variant', ({ lastInjectedAt }) => {
+      seenDropped.push(lastInjectedAt);
+      return lastInjectedAt === null ? 'dropped reminder' : undefined;
+    });
+
+    const hasVariant = (message: ContextMessage, variant: string): boolean =>
+      message.origin?.kind === 'injection' && message.origin.variant === variant;
+
+    await runInjectionStep();
+    const keptMessage = context.history().find((message) => hasVariant(message, 'kept_variant'));
+    expect(keptMessage).toBeDefined();
+    spliceContext(0, context.history().length, [
+      compactionSummary('Compacted summary.'),
+      keptMessage!,
+    ]);
+    await runInjectionStep();
+
+    expect(seenKept).toEqual([null, 1]);
+    expect(seenDropped).toEqual([null, null]);
+    expect(context.history().map((message) => message.origin)).toEqual([
+      { kind: 'compaction_summary' },
+      { kind: 'injection', variant: 'kept_variant' },
+      { kind: 'injection', variant: 'dropped_variant' },
+    ]);
+    expect(context.history().filter((message) => hasVariant(message, 'kept_variant'))).toHaveLength(1);
+    expect(context.history().filter((message) => hasVariant(message, 'dropped_variant'))).toHaveLength(1);
+  });
+
   it('does not re-arm the new-turn flag for non-compaction splices', async () => {
     const seen: boolean[] = [];
     reminder.register('per_turn_test', ({ isNewTurn }) => {
@@ -330,20 +365,23 @@ describe('AgentReminderService', () => {
     expect(seen).toEqual([true, false]);
   });
 
-  it('re-reconciles within the same step when compaction lands inside the step hook chain', async () => {
+  it('keeps same-step reminders queued before a compaction splice without re-running the injector', async () => {
     const seen: boolean[] = [];
     reminder.register('per_turn_test', ({ isNewTurn }) => {
       seen.push(isNewTurn);
       return isNewTurn ? 'per-turn reminder' : undefined;
     });
-    loop.hooks.onWillBeginStep.register('test-compaction', async (_ctx, next) => {
-      spliceContext(0, 1, [compactionSummary('Compacted summary.')]);
-      await next();
+    loop.addLoopHook({
+      id: 'test-compaction',
+      point: 'step.starting',
+      hook: () => {
+        spliceContext(0, 1, [compactionSummary('Compacted summary.')]);
+      },
     });
 
     await runInjectionStep(true);
 
-    expect(seen).toEqual([true, true]);
+    expect(seen).toEqual([true]);
     expect(context.history().map((message) => message.origin)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'per_turn_test' },
@@ -416,7 +454,7 @@ describe('AgentReminderService', () => {
   });
 
   it('installs effects only after restore and only once', async () => {
-    const local = createTestAgent();
+    const local = await openTestAgent();
     const localLoop = local.get(IAgentLoopService) as StubLoop;
     const localReminder = local.get(IAgentReminderService);
     let calls = 0;
@@ -453,24 +491,4 @@ describe('AgentReminderService', () => {
     expect(() => ctx.get(IAgentReminderService)).toThrow("unknown service 'agentReminderService'");
   });
 
-  it('resumes injection when the feature is re-provided after restore', async () => {
-    await ctx.get(IFeatureManager).unprovideUnit('reminder');
-    expect(() => ctx.get(IAgentReminderService)).toThrow("unknown service 'agentReminderService'");
-
-    ctx.get(IFeatureManager).provideUnit(ReminderFeature);
-    await ctx.restorePersisted();
-
-    let calls = 0;
-    const revived = await vi.waitFor(() => ctx.get(IAgentReminderService));
-    revived.register('reprovide_test', () => {
-      calls += 1;
-      return undefined;
-    });
-    loop = ctx.get(IAgentLoopService) as StubLoop;
-    await loop.start();
-    await vi.waitFor(async () => {
-      await runInjectionStep();
-      expect(calls).toBeGreaterThan(0);
-    });
-  });
 });

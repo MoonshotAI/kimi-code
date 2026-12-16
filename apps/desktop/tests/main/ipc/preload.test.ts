@@ -1,5 +1,6 @@
 import { BROWSER_DEVICE_PROFILES } from '../../../src/shared/browser-device';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { isProxy, reactive } from 'vue';
 
 const expose = vi.fn();
 const send = vi.fn();
@@ -27,6 +28,12 @@ const WHITELIST = [
   'onBrowserOverlayAction',
   'onBrowserOverlayClosed',
   'canaryImportStableSettings',
+  'cancelPrPreviewDownload',
+  'dismissPrPreviewRollback',
+  'exitPrPreview',
+  'getPrPreviewState',
+  'onPrPreviewProgress',
+  'startPrPreview',
   'browserAutomationUiRespond',
   'browserBack',
   'browserClearData',
@@ -74,7 +81,10 @@ const WHITELIST = [
   'browserOpenLocalFile',
   'browserLocalPagesAllowed',
   'browserOverlayCloseDialog',
+  'browserOverlayDismissDialog',
   'browserOverlayOpenDialog',
+  'browserOverlayResolveHostConfirm',
+  'onBrowserOverlayHostConfirm',
   'browserReload',
   'browserPrint',
   'browserSetBounds',
@@ -109,12 +119,11 @@ const WHITELIST = [
   'getVibrancy',
   'getPreventSystemSleep',
   'getPreventSleepState',
-  'getRuntimeEnvironmentOverrides',
+  'getRuntimeEnvironmentState',
   'getRemoteControlRestoreState',
   'setRemoteControlRestoreState',
   'onRemoteControlRestoreFinished',
-  'saveRuntimeEnvironmentOverrides',
-  'resetRuntimeEnvironmentOverrides',
+  'saveRuntimeEnvironment',
   'hideWindow',
   'installUpdate',
   'isFullscreen',
@@ -329,12 +338,14 @@ describe('kimiDesktop preload bridge', () => {
       approvals: 2,
       questions: 1,
       items: [{ sessionId: 's1', title: 't', unread: true, approvals: 0, questions: 0 }],
+      recentItems: [{ sessionId: 's2', title: 'r', workspaceName: 'repo', updatedAt: '2026-12-13T00:00:00.000Z' }],
     };
     exposed.setTrayAttention(attention);
     expect(send).toHaveBeenCalledWith('kimi:tray-attention', attention);
-    exposed.setTrayAttention({ unread: -1, approvals: 0, questions: 0, items: [] });
+    exposed.setTrayAttention({ unread: -1, approvals: 0, questions: 0, items: [], recentItems: [] });
     exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0 });
-    exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [{ sessionId: '' }] });
+    exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [{ sessionId: '' }], recentItems: [] });
+    exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [], recentItems: [{ sessionId: 's2' }] });
     exposed.setTrayAttention('3');
     expect(send).toHaveBeenCalledTimes(2);
 
@@ -871,19 +882,34 @@ describe('kimiDesktop preload bridge', () => {
       variant: 'danger',
       viewport: { width: 1200, height: 800 },
     };
-    exposed.browserOverlayOpenDialog(request);
+    exposed.browserOverlayOpenDialog(reactive(request));
     expect(send).toHaveBeenCalledWith('kimi:browser-overlay-dialog-open', request);
+    expect(isProxy(send.mock.lastCall?.[1])).toBe(false);
+    expect(isProxy(send.mock.lastCall?.[1].checkbox)).toBe(false);
+    expect(() => structuredClone(send.mock.lastCall?.[1])).not.toThrow();
     exposed.browserOverlayOpenDialog({ ...request, action: 'bad' });
     exposed.browserOverlayOpenDialog({ ...request, checkbox: { label: 'Include screenshot', checked: 'false' } });
     exposed.browserOverlayCloseDialog('global-confirm');
     expect(send).toHaveBeenCalledWith('kimi:browser-overlay-dialog-close', 'global-confirm');
     exposed.browserOverlayCloseDialog('bad id');
-    expect(send).toHaveBeenCalledTimes(2);
+    exposed.browserOverlayDismissDialog('global-confirm');
+    expect(send).toHaveBeenCalledWith('kimi:browser-overlay-dialog-dismiss', 'global-confirm');
+    exposed.browserOverlayDismissDialog('bad id');
+    exposed.browserOverlayResolveHostConfirm({ requestId: 1, confirmed: false });
+    expect(send).toHaveBeenCalledWith('kimi:browser-overlay-host-confirm-result', { requestId: 1, confirmed: false });
+    exposed.browserOverlayResolveHostConfirm({ requestId: 0, confirmed: false });
+    exposed.browserOverlayResolveHostConfirm({ requestId: 1, confirmed: 'yes' });
+    expect(send).toHaveBeenCalledTimes(4);
 
     const action = vi.fn();
     const closed = vi.fn();
+    const hostConfirm = vi.fn();
     exposed.onBrowserOverlayDialogAction(action);
     exposed.onBrowserOverlayDialogClosed(closed);
+    exposed.onBrowserOverlayHostConfirm(hostConfirm);
+    listeners.get('kimi:browser-overlay-host-confirm')?.({}, { requestId: 1, open: true });
+    listeners.get('kimi:browser-overlay-host-confirm')?.({}, { requestId: 1, open: 'yes' });
+    expect(hostConfirm).toHaveBeenCalledExactlyOnceWith({ requestId: 1, open: true });
     listeners.get('kimi:browser-overlay-dialog-action')?.({}, {
       dialogId: 'global-confirm',
       action: 'confirm',
@@ -979,6 +1005,12 @@ describe('kimiDesktop preload bridge', () => {
     listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: '' });
     listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: 42 });
     expect(launchCb).toHaveBeenCalledTimes(4);
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: 6054, extra: true });
+    expect(launchCb).toHaveBeenLastCalledWith({ action: 'pr-preview', pr: 6054 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: 0 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: -1 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: '6054' });
+    expect(launchCb).toHaveBeenCalledTimes(5);
 
     const deepLinkAuthCb = vi.fn();
     exposed.onDeepLinkAuth(deepLinkAuthCb);
@@ -1145,6 +1177,18 @@ describe('kimiDesktop preload bridge', () => {
       status: 'error',
       error: 'invalid canary-import-stable-settings response',
     });
+
+    invoke.mockResolvedValueOnce('junk');
+    await expect(exposed.getPrPreviewState()).resolves.toMatchObject({ available: false, active: null });
+    await expect(exposed.startPrPreview(123 as unknown as string)).resolves.toMatchObject({ status: 'error', code: 'invalid-pr' });
+    await expect(exposed.saveRuntimeEnvironment('bad' as never)).resolves.toMatchObject({ status: 'invalid', code: 'invalid-shape' });
+
+    const progressReceived: unknown[] = [];
+    const offProgress = exposed.onPrPreviewProgress((payload: unknown) => progressReceived.push(payload));
+    listeners.get('kimi:pr-preview-progress')?.({}, { pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 });
+    listeners.get('kimi:pr-preview-progress')?.({}, { pr: 'bad', phase: 'unknown' });
+    expect(progressReceived).toEqual([{ pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 }]);
+    offProgress();
   });
 
   it('resolves dropped-file paths via webUtils, mapping failures to null', async () => {

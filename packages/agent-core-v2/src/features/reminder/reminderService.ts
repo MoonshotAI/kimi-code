@@ -1,7 +1,7 @@
 import { fromCallback, setup } from 'xstate';
 
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
-import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
+import { toDisposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import {
   AgentActorService,
@@ -12,7 +12,7 @@ import { historyEntryFromContext } from '#/agent/loop/history';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { IAgentLoopService, type BeforeStepContext } from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -177,13 +177,22 @@ function appendResult(
   });
 }
 
-async function inject(runtime: AgentActorContext<null>, isNewTurn: boolean, signal: AbortSignal): Promise<void> {
+async function inject(
+  runtime: AgentActorContext<null>,
+  isNewTurn: boolean,
+  signal: AbortSignal,
+  afterCompaction = false,
+): Promise<void> {
+  const history = afterCompaction ? runtime.get(IAgentLoopService).history() : [];
   const entries = [...actorContext(runtime).entries].toSorted(
     (left, right) =>
       (REMINDER_VARIANT_PRIORITY.get(left.variant) ?? 0) -
       (REMINDER_VARIANT_PRIORITY.get(right.variant) ?? 0),
   );
-  for (const entry of entries) await injectEntry(runtime, entry, isNewTurn, signal);
+  for (const entry of entries) {
+    const rearm = isNewTurn && !(afterCompaction && survivedLatestCompaction(history, entry.variant));
+    await injectEntry(runtime, entry, rearm, signal);
+  }
 }
 
 const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: AgentActorContext<null> } }) => {
@@ -194,23 +203,20 @@ const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: Ag
     compactionRearmPending = false;
     return pending;
   };
-  const reconcileAroundStep = async (
-    context: BeforeStepContext,
-    next: (context?: BeforeStepContext) => Promise<void>,
-  ): Promise<void> => {
-    const rearmed = takeCompactionRearm();
-    await inject(input.runtime, context.firstStepOfTurn || rearmed, context.signal);
-    await next();
-    if (takeCompactionRearm()) await inject(input.runtime, true, context.signal);
-  };
-  let hook: IDisposable;
-  try {
-    hook = loop.hooks.onWillBeginStep.register('context-injector', reconcileAroundStep, {
-      before: 'full-compaction',
-    });
-  } catch {
-    hook = loop.hooks.onWillBeginStep.register('context-injector', reconcileAroundStep);
-  }
+  const hook = loop.addLoopHook({
+    id: 'context-injector',
+    point: 'step.starting',
+    onFailure: 'block',
+    hook: async (event, signal) => {
+      const rearmed = takeCompactionRearm();
+      await inject(
+        input.runtime,
+        event.step === 1 || rearmed,
+        signal,
+        rearmed && event.step !== 1,
+      );
+    },
+  });
   const splice = input.runtime.get(IEventBus).subscribe(ContextSpliced, (event) => {
     if (isCompactionSplice(event)) compactionRearmPending = true;
   });
@@ -320,4 +326,10 @@ function findInjections(history: readonly ContextMessage[], variant: string): nu
     if (message.origin?.kind === 'injection' && message.origin.variant === variant) positions.push(index);
   });
   return positions;
+}
+
+function survivedLatestCompaction(history: readonly ContextMessage[], variant: string): boolean {
+  const summaryIndex = history.findLastIndex(isCompactionSummaryMessage);
+  if (summaryIndex < 0) return false;
+  return findInjections(history, variant).some((index) => index > summaryIndex);
 }

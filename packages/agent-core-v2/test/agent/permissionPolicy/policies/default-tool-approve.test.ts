@@ -1,39 +1,28 @@
-import type { ToolCall } from '#human/message';
 import { describe, expect, it } from 'vitest';
 
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { DefaultToolApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/default-tool-approve';
+import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import { ToolAccesses } from '#/tool/toolContract';
 
 const signal = new AbortController().signal;
 
-function policyContext(toolName: string, args: unknown): ResolvedToolExecutionHookContext {
+function policyContext(toolName: string, args: unknown): PermissionPolicyContext {
   return {
-    turnId: '0',
-    stepNumber: 1,
+    origin: 'loop',
+    turnId: 0,
     signal,
-    llm: {},
     args,
     toolCall: {
       type: 'function',
       id: `call_${toolName}`,
       name: toolName,
       arguments: JSON.stringify(args),
-    } satisfies ToolCall,
-    toolCalls: [
-      {
-        type: 'function',
-        id: `call_${toolName}`,
-        name: toolName,
-        arguments: JSON.stringify(args),
-      },
-    ],
+    },
     execution: {
       accesses: ToolAccesses.none(),
       approvalRule: toolName,
-      execute: async () => ({ output: '' }),
     },
-  } as unknown as ResolvedToolExecutionHookContext;
+  };
 }
 
 describe('DefaultToolApprovePermissionPolicyService', () => {

@@ -6,19 +6,22 @@ import {
   onToast,
   resetKimiClientDeps,
   setKimiClientDeps,
+  startKimiClient,
   toast,
   useKimiWebClient,
   type ToastEvent, initClientApi, resetClientApi,
 } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { warningsStore } from '@moonshot-ai/app-client/stores';
 import AppToasts from '../src/AppToasts.vue';
 
 const clientApiMock: Record<string, unknown> = {};
 let app: App | null = null;
 let host: HTMLDivElement;
+let stopClient: () => void;
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   clientApiMock.connectEvents = vi.fn(() => ({
@@ -32,6 +35,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', class {});
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
   warningsStore().setWarnings([]);
+  stopClient = startKimiClient();
   host = document.createElement('div');
   document.body.append(host);
   app = createApp({ render: () => h(AppToasts) });
@@ -40,11 +44,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopClient();
   app?.unmount();
   app = null;
   host.remove();
   warningsStore().setWarnings([]);
-  vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
 });

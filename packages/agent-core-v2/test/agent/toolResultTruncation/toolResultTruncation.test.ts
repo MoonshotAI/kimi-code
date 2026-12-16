@@ -1,11 +1,12 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -64,7 +65,7 @@ describe('ToolResultTruncationService', () => {
   it('persists oversized string output and renders a bounded model preview', async () => {
     const fullOutput = `HEAD_MARKER\n${bulk('x', 500)}MIDDLE_MARKER\n${bulk('y', 20)}TAIL_MARKER\n`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Lookup Tool',
       toolCallId: 'call:lookup',
       result: { output: fullOutput, isError: true },
@@ -86,10 +87,10 @@ describe('ToolResultTruncationService', () => {
 
     const outputPath = renderedOutputPath(rendered);
     expect(outputPath).toContain(
-      join(
+      slashPathOf(join(
         homeDir,
         'sessions/workspace/session/agents/main/tool-results/Lookup_Tool-call_lookup-',
-      ),
+      )),
     );
     await expect(readFile(outputPath, 'utf8')).resolves.toBe(fullOutput);
   });
@@ -97,7 +98,7 @@ describe('ToolResultTruncationService', () => {
   it('renders the spill suffix after the pointer and strips the spill field', async () => {
     const full = `HEAD\n${bulk('x', 600)}TAIL\n`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_bash',
       result: {
@@ -119,7 +120,7 @@ describe('ToolResultTruncationService', () => {
   it('reports when retention preserved only a prefix of the full output', async () => {
     const preserved = bulk('x', 600);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_partial',
       result: {
@@ -145,7 +146,7 @@ describe('ToolResultTruncationService', () => {
     const full = bulk('x', 110_000);
     const retained = bulk('x', 110_000).slice(0, 10_000_000);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'mcp__s__big',
       toolCallId: 'call_huge',
       result: { output: full },
@@ -165,7 +166,7 @@ describe('ToolResultTruncationService', () => {
     await writeFile(existing, 'full log', 'utf8');
     const retained = bulk('x', 600);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_prespilled',
       result: {
@@ -192,7 +193,7 @@ describe('ToolResultTruncationService', () => {
     } as const;
     const output: ContentPart[] = [{ type: 'text', text: bulk('x', 600) }, image];
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'mcp__s__t',
       toolCallId: 'call_mcp_media',
       result: { output },
@@ -214,7 +215,7 @@ describe('ToolResultTruncationService', () => {
     const longLine = 'y'.repeat(30_000);
     const full = `first line\n${longLine}\n${longLine}\nlast line`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Grep',
       toolCallId: 'call_grep',
       result: { output: full },
@@ -236,7 +237,7 @@ describe('ToolResultTruncationService', () => {
     const notice = 'notice: binary part dropped';
     const full = `${notice}\n${'y'.repeat(30_000)}\n${'z'.repeat(30_000)}`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'mcp__s__t',
       toolCallId: 'call_suffix_inline',
       result: { output: full, spill: { suffix: notice } },
@@ -252,7 +253,7 @@ describe('ToolResultTruncationService', () => {
   it('keeps suffix lines that are not present in the shaped output', async () => {
     const full = `${'y'.repeat(30_000)}\n${'z'.repeat(30_000)}`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_suffix_unique',
       result: { output: full, spill: { suffix: 'task_id: task-9' } },
@@ -275,7 +276,7 @@ describe('ToolResultTruncationService', () => {
       image,
     ];
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'mcp__s__t',
       toolCallId: 'call_mcp_media_append',
       result: { output },
@@ -294,7 +295,7 @@ describe('ToolResultTruncationService', () => {
   it('replaces output when per-line shaping still exceeds the char cap', async () => {
     const full = `${'y'.repeat(3_000)}\n`.repeat(40);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Grep',
       toolCallId: 'call_grep_cap',
       result: { output: full },
@@ -350,7 +351,7 @@ describe('ToolResultTruncationService', () => {
       { type: 'text', text: 'y'.repeat(50_001) },
     ];
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Lookup',
       toolCallId: 'call_text_parts',
       result: { output },
@@ -371,7 +372,7 @@ describe('ToolResultTruncationService', () => {
   it('spills results flagged as truncated instead of passing them through', async () => {
     const full = bulk('z', 501);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Read',
       toolCallId: 'call_truncated',
       result: { output: full, truncated: true },
@@ -421,7 +422,7 @@ describe('ToolResultTruncationService', () => {
     } as unknown as IFileSystemStorageService);
     const failing = ix.createInstance(ToolResultTruncationService);
 
-    const longLine = await failing.truncateForModel<ExecutableToolResult>({
+    const longLine = await failing.truncateForModel<AgentToolResultData>({
       toolName: 'Lookup',
       toolCallId: 'call_fail_long_line',
       result: { output: 'x'.repeat(60_000) },
@@ -434,7 +435,7 @@ describe('ToolResultTruncationService', () => {
     expect(renderedLongLine).toContain('could not be saved to a file');
     expect(renderedLongLine.length).toBeLessThan(10_000);
 
-    const shortLines = await failing.truncateForModel<ExecutableToolResult>({
+    const shortLines = await failing.truncateForModel<AgentToolResultData>({
       toolName: 'Lookup',
       toolCallId: 'call_fail_short_lines',
       result: { output: 'short line\n'.repeat(6_000) },
@@ -452,7 +453,7 @@ describe('ToolResultTruncationService', () => {
     const emojiLine = `${'a'.repeat(1_983)}\u{1F600}${'\u{1F600}'.repeat(20)}`;
     const full = `${'x'.repeat(49_000)}\n${emojiLine}`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Grep',
       toolCallId: 'call_surrogate_line',
       result: { output: full },
@@ -474,7 +475,7 @@ describe('ToolResultTruncationService', () => {
     const tail = `\u{1F600}${'t'.repeat(1_023)}`;
     const full = `${head}${filler}${tail}`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_surrogate_preview',
       result: { output: full },
@@ -500,7 +501,7 @@ describe('ToolResultTruncationService', () => {
     const pad = 'c'.repeat(9_999_999);
     const full = `${pad}\u{1F600}${'d'.repeat(100)}`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'mcp__s__big',
       toolCallId: 'call_surrogate_retained',
       result: { output: full },

@@ -24,7 +24,10 @@ export interface ConfigKeyDeprecation {
   readonly message?: string;
 }
 
-export type ConfigCollectDiagnostics = (rawSection: unknown) => readonly ConfigDiagnostic[];
+export type ConfigCollectDiagnostics = (
+  rawSection: unknown,
+  getEnv: (name: string) => string | undefined,
+) => readonly ConfigDiagnostic[];
 
 export type EnvBindings<T> = EnvBinding | { [K in keyof T]?: EnvBinding | EnvBindings<T[K]> };
 
@@ -120,6 +123,7 @@ export interface ConfigEffectiveOverlay {
     domain: string,
     value: unknown,
     rawSnake: Record<string, unknown>,
+    getEnv?: (name: string) => string | undefined,
   ): unknown;
 }
 
@@ -192,6 +196,7 @@ export interface ConfigInspectValue<T = unknown> {
   readonly envValue: T | undefined;
   readonly userValue: T | undefined;
   readonly memoryValue: T | undefined;
+  readonly managedValue?: T;
 }
 
 export interface ConfigReplaceSectionsOptions {

@@ -22,6 +22,13 @@ describe('createKimiI18n', () => {
     expect(t('feedback.retryUpload')).toBe('重试提交');
   });
 
+  it('uses unified optional-first feedback contact placeholder in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('feedback.contactPlaceholder')).toBe('(Optional) Email address for follow-up');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('feedback.contactPlaceholder')).toBe('（选填）输入邮箱，便于我们跟进');
+  });
+
   it('provides paste-image auto-mention settings copy in en and zh', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     expect(i18n.global.t('settings.composerSection')).toBe('Composer');
@@ -31,6 +38,17 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('settings.composerSection')).toBe('输入框');
     expect(i18n.global.t('settings.pasteImageAutoMention')).toBe('粘贴图片时自动提及');
     expect(i18n.global.t('settings.pasteImageAutoMentionHint')).toBe('在输入框中粘贴图片时自动添加 @ 提及');
+  });
+
+  it('provides inline slash trigger settings copy in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('settings.inlineSlashTrigger')).toBe('Use / for skills in drafts');
+    expect(i18n.global.t('settings.inlineSlashTriggerHint')).toBe(
+      'Type / in a draft to open the skills list and insert a skill tag',
+    );
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('settings.inlineSlashTrigger')).toBe('正文中使用 / 唤起技能');
+    expect(i18n.global.t('settings.inlineSlashTriggerHint')).toBe('在正文中输入 / 打开技能列表，选中后插入技能标签');
   });
 
   it('renders effort switch confirmation titles in en and zh', () => {
@@ -58,6 +76,31 @@ describe('createKimiI18n', () => {
     i18n.global.locale.value = 'zh';
     expect(i18n.global.t('tools.cron.field.id')).toBe('标识符');
     expect(i18n.global.t('tools.cron.field.cron')).toBe('Cron 表达式');
+  });
+
+  it('renders the worktree base row copy in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('worktreeSession.createdFrom', { ref: 'origin/main' })).toBe('Worktree from origin/main');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('worktreeSession.createdFrom', { ref: 'origin/main' })).toBe('工作树-基于 origin/main 创建');
+  });
+
+  it('renders manual compaction busy notices in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('commands.compactQueue.busy')).toBe('Session is busy — wait for the current turn to finish, then compact again.');
+    expect(i18n.global.t('commands.compactQueue.compacting')).toBe('Compaction is already running — wait for it to finish');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('commands.compactQueue.busy')).toBe('会话正在生成中，请等待当前回合完成后再压缩。');
+    expect(i18n.global.t('commands.compactQueue.compacting')).toBe('正在压缩上下文，请等待完成后再试');
+  });
+
+  it('renders workspace section heading and unnamed workspace fallback in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('account.workspaceSection')).toBe('Workspace');
+    expect(i18n.global.t('account.unnamedWorkspace')).toBe('Not set');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('account.workspaceSection')).toBe('工作空间');
+    expect(i18n.global.t('account.unnamedWorkspace')).toBe('未设置');
   });
 });
 
