@@ -174,3 +174,33 @@ await test('a green rerun does not hide failed attempts, missing annotations or 
   assert.equal(classify(rows).summary.withLaterRunAttempt, 2);
   assert.throws(() => annotations('8', () => [{ ...run, status: 'in_progress' }]), /completed CI run/);
 });
+
+await test('a failed job cannot be diagnosed as passed from an old empty result', () => {
+  const empty = { ...failure, results: { passed: [], failed: [], reason: 'passed', unhandled: 0 } };
+  const { summary, jobs: [job] } = classify([{ ...first, title: null, message: null }], [empty, success]);
+  assert.equal(job.diagnostics, 'conflict');
+  assert.equal(job.reportedReason, 'passed');
+  assert.equal(job.category, 'unknown');
+  assert.equal(job.comparableReports, 0);
+  assert.equal(summary.conflictingDiagnostics, 1);
+  assert.equal(summary.withCaseComparison, 0);
+  assert.equal(summary.withCaseFlip, 0);
+});
+
+await test('missing and empty rerun data cannot stand in for a comparable report', () => {
+  for (const results of [undefined, { passed: [], failed: [], reason: 'passed' }]) {
+    const { jobs: [job] } = classify([first], [failure, { ...success, results }]);
+    assert.equal(job.rerunReports, 1);
+    assert.equal(job.comparableReports, 0);
+    assert.equal(job.failures[0].observed, true);
+    assert.deepEqual(job.failures[0].comparedOn, []);
+  }
+});
+
+await test('a later process failure cannot erase the observed pass of a specific case', () => {
+  const late = { ...success, results: { ...success.results, reason: 'failed', vitestReason: 'passed', exitCode: 7 } };
+  const { summary, jobs: [job] } = classify([first], [failure, late]);
+  assert.equal(summary.withCaseFlip, 1);
+  assert.equal(job.comparableReports, 1);
+  assert.deepEqual(job.failures[0].passedOn, [2]);
+});

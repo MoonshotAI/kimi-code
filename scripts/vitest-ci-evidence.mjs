@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, statfsSync, writeFileSync } from 'node:fs';
+import { readFileSync, statfsSync, writeSync } from 'node:fs';
+import { onVitestExit, writeSnapshot } from './vitest-exit.mjs';
 
 export const intervalMs = 5000;
 
@@ -73,6 +74,10 @@ function checkout() {
 export default class CiEvidence {
   samples = [];
 
+  onTestRunStart(specifications) {
+    this.discovered = specifications.length;
+  }
+
   onInit(vitest) {
     this.file = process.env.CI_TEST_EVIDENCE;
     if (!this.file) return;
@@ -86,6 +91,7 @@ export default class CiEvidence {
         ...checkout(),
       };
       this.record();
+      if (!this.file) return;
       this.timer = setInterval(() => this.record(), intervalMs);
       this.timer.unref();
     } catch {
@@ -93,10 +99,10 @@ export default class CiEvidence {
     }
   }
 
-  record(results) {
+  record() {
     try {
       this.samples.push(sample());
-      writeFileSync(this.file, JSON.stringify({ ...this.identity, samples: this.samples, results }));
+      writeSnapshot(this.file, { ...this.identity, samples: this.samples });
     } catch {
       this.disable();
     }
@@ -114,14 +120,15 @@ export default class CiEvidence {
     try {
       const duplicates = new Map();
       const cases = outcomes(modules, file => duplicates.set(file, (duplicates.get(file) ?? 0) + 1));
-      const results = { ...cases, reason, unhandled: errors.length };
-      this.record(results);
       for (const [file, count] of duplicates) {
         console.warn(`CI diagnostics excluded ${count} repeated case ID(s) in ${JSON.stringify(file)}. Give each test a distinct name.`);
       }
-      if (this.file) {
-        console.log(`CI diagnostics: ${this.samples.length} samples, ${results.passed.length} passed, ${results.failed.length} failed, ${results.ambiguous} ambiguous case IDs`);
-      }
+      this.record();
+      if (!this.file) return;
+      onVitestExit({ modules, discovered: this.discovered, vitestReason: reason, unhandled: errors.length }, outcome => {
+        writeSnapshot(this.file, { ...this.identity, samples: this.samples, results: { ...cases, ...outcome } });
+        writeSync(1, `CI diagnostics: ${this.samples.length} samples, ${cases.passed.length} passed, ${cases.failed.length} failed, ${cases.ambiguous} ambiguous case IDs\n`);
+      });
     } catch {
       this.disable();
     }

@@ -69,21 +69,34 @@ export function nightIndex(record) {
   const failed = new Set();
   const passed = new Set();
   const files = new Set();
+  const uncertainFiles = new Set();
+  const missingModules = new Set();
   if (record.missing === true) return { missing: true, failed, passed, files };
   const incomplete = record.execution?.complete === false;
   for (const result of record.results) {
     if (incomplete && comparedAs(result) === 'e2e') continue;
     for (const failure of result.failures ?? []) failed.add(failureIdentity(result, failure));
     for (const entry of result.cases ?? []) if (entry.status === 'passed') passed.add(caseIdentity(result, entry));
-    for (const entry of result.files ?? []) if (entry.passed + entry.failed > 0) files.add(fileIdentity(result, entry));
+    if (result.files?.length === 0 && result.errors?.length) missingModules.add(identity([result.platform, comparedAs(result)]));
+    for (const entry of result.files ?? []) {
+      if (entry.passed + entry.failed === 0) continue;
+      const id = fileIdentity(result, entry);
+      if (!entry.passed || entry.skipped > 0 || result.errors?.length) uncertainFiles.add(id);
+      else files.add(id);
+    }
   }
-  return { missing: false, incomplete, failed, passed, files };
+  return { missing: false, incomplete, failed, passed, files, uncertainFiles, missingModules };
 }
 
 export function statusOn(index, result, failure) {
   if (index.missing || (index.incomplete && comparedAs(result) === 'e2e')) return 'unknown';
   if (index.failed.has(failureIdentity(result, failure))) return 'failed';
-  if (SUITES.includes(result.suite)) return index.files.has(fileIdentity(result, failure)) ? 'passed' : 'absent';
+  if (SUITES.includes(result.suite)) {
+    const id = fileIdentity(result, failure);
+    if (index.uncertainFiles.has(id)) return 'unknown';
+    if (index.files.has(id)) return 'passed';
+    return index.missingModules.has(identity([result.platform, comparedAs(result)])) ? 'unknown' : 'absent';
+  }
   return index.passed.has(failureIdentity(result, failure)) ? 'passed' : 'absent';
 }
 

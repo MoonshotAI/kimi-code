@@ -84,6 +84,17 @@ node scripts/test-infra/ci-failures.mjs "$run" "$evidence" > failures.json
 
 产物只含运行标识、提交、聚合资源计数、用例标识散列及失败时段。排除重名、跳过和未执行的用例。重名时也丢弃无法归属的失败时段，作业日志按文件列出重名组数。参数化用例请在标题中使用简短、稳定的变体名，避免参数截断后重名。测试标题、错误和控制台原文不写入产物。诊断写入失败只告警。核查实现可运行 `node --test scripts/test-infra/ci-failures.test.mjs`，需要先安装工作区依赖。
 
+### Vitest 进程与用例的结论
+
+普通 CI 和夜跑单测、性能测试都等 Vitest 进程退出后才确认成功。日志中的 `Vitest execution` 包含原始回调 `vitestReason`、未处理异常数、退出码、最终 `reason` 和 `counts`。非零退出码或未处理异常会否决成功回调，中断仍单列。只读取退出状态，不接管信号或设置退出码。若清理逻辑只打印错误且进程仍返回 0，没有其他结构化信号时不能据日志关键字推断失败。
+
+`counts.discovered` 是开始回调看到的文件数，可能覆盖多个分片。`counts.files` 是当前分片返回的模块数。不能用两者的差额判断漏跑。`passed`、`failed`、`skipped`、`pending` 是按 Vitest 用例结果统计的原始数量，包含无法单独归属的同名用例。合法空选、全跳过和全部重名都可能没有可比较 ID。
+
+- 普通 CI 产物保留聚合信息和已完成的用例 ID。未收到退出事件时只保留采样，列作 `partial`。分析历史失败作业时，若原诊断写了通过，标记 `conflict`，通过 `reportedReason` 保留原值。`rerunReports` 统计同分片的后续报告，`comparableReports` 只数能和首轮某条失败实际对照的后续尝试，同一尝试只计一次。
+- 夜跑在开始时覆盖旧结果，退出前的成功回调只产生未确认报告。没有对应失败用例的运行失败写入用例以外的错误。跨夜对照优先认定明确失败。文件有跳过、没有任何通过或分片存在运行错误时，不能凭同文件其他用例推断指定用例通过。没有返回任何模块的异常分片也不提供通过证据。
+
+本地运行 `node --test scripts/vitest-nightly-results.test.mjs scripts/nightly-history.test.mjs scripts/test-infra/ci-failures.test.mjs` 可检查两种报告器的真实进程退出、历史冲突和跨夜归因。测试以临时目录里的文件检查通知内容，不发送消息。
+
 ## E2E 旅程、失败分类和中断进度
 
 每晚的 `nightly-record/night.json` 增加 `journeyCatalog`，保留该提交的产品场景、标题、项目、平台限制和金路径定义。比较最近七个有记录的夜晚时，按同一旅程编号查各晚自己的场景文件和项目。文件迁移、改名、改用其他项目后，旧失败仍可见。旧格式没有记录旅程定义时，只能按当前文件路径在当时的目录中追溯。当前目录有缺失的风险档继续暂停计算覆盖率。
