@@ -771,7 +771,7 @@ const persistedModelCount = computed(() => {
   flex-direction: column;
   gap: var(--space-2);
 }
-.pf-registry-toggle { align-self: flex-start; }
+.pf-registry-toggle { align-self: flex-start; font-size: var(--text-xs); }
 .pf-registry-hidden {
   display: flex;
   align-items: center;
