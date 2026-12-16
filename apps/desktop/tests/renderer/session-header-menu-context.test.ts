@@ -1,11 +1,26 @@
 import { createRenderer, defineComponent, h, nextTick, ref, ssrContextKey } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import type { BrowserOverlayMenuRegistration } from '../../src/renderer/lib/browserOverlayMenu';
 const mocks = vi.hoisted(() => ({ client: null as unknown, archive: vi.fn(), reload: vi.fn(), registration: null as BrowserOverlayMenuRegistration | null, sessionLinks: true }));
 vi.mock('vue-i18n',()=>({useI18n:()=>({t:(k:string)=>k})}));
-vi.mock('../../src/renderer/lib/browserOverlayMenu',()=>({registerBrowserOverlayMenu:(r: BrowserOverlayMenuRegistration)=>{mocks.registration=r;return {available:true,open:ref(false),close(){},refresh(){}}}}));
+const overlayOpen = ref(false);
+const showOverlay = vi.fn<(labels: string[]) => void>();
+vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
+  registerBrowserOverlayMenu(registration: BrowserOverlayMenuRegistration) {
+    mocks.registration = registration;
+    return {
+      available: true,
+      open: overlayOpen,
+      close() { overlayOpen.value = false; },
+      refresh() {
+        if (overlayOpen.value) showOverlay(registration.items().flatMap(item => item.kind === 'item' ? [item.label] : []));
+      },
+    };
+  },
+}));
 vi.mock('@moonshot-ai/app-core/lib',async(importOriginal)=>({sessionLink:(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()).sessionLink,copyTextToClipboard:vi.fn(),sessionLinksSupported:()=>mocks.sessionLinks,isMacosDesktop:true,safeGetJson:vi.fn(()=>null),safeSetJson:vi.fn(),STORAGE_KEYS:{shortcutOverrides:'kimi.shortcutOverrides'}}));
 vi.mock('@moonshot-ai/app-core/composables',()=>({useSidebarTabs:()=>({sidebarTabs:ref(false)})}));
 vi.mock('@moonshot-ai/app-components',()=>({OpenInMenu:{}}));
@@ -78,7 +93,7 @@ function mountHeader() {
   }));
   app.provide(ssrContextKey, {});
   app.mount({ children: [], props: {} });
-  return { app, menu: mocks.registration! };
+  return { app, menu: mocks.registration!, activeSessionId: client.activeSessionId };
 }
 
 it('groups session actions and keeps copy items open', () => {
@@ -110,6 +125,74 @@ it('copies the session deep link from the menu', () => {
   menu.onSelect(item.id);
   expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('kimi-code://sessions/A');
   app.unmount();
+});
+
+it('copies the current session link and ignores old menu selections across A → B → A', async () => {
+  vi.mocked(copyTextToClipboard).mockResolvedValue(true);
+  const { app, menu, activeSessionId } = mountHeader();
+  const copyAction = () => {
+    const item = menu.items().find(item => item.kind === 'item' && item.label === 'header.copySessionLink');
+    if (item?.kind !== 'item') throw new Error('Missing copy link action');
+    return item.id;
+  };
+  try {
+    const originalA = copyAction();
+    activeSessionId.value = 'B';
+    await nextTick();
+    const fromB = copyAction();
+    menu.onSelect(originalA);
+    expect(copyTextToClipboard).not.toHaveBeenCalled();
+    menu.onSelect(fromB);
+    expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('kimi-code://sessions/B');
+
+    activeSessionId.value = 'A';
+    await nextTick();
+    const reopenedA = copyAction();
+    menu.onSelect(fromB);
+    menu.onSelect(originalA);
+    expect(copyTextToClipboard).toHaveBeenCalledTimes(1);
+    menu.onSelect(reopenedA);
+    expect(vi.mocked(copyTextToClipboard).mock.calls).toEqual([
+      ['kimi-code://sessions/B'],
+      ['kimi-code://sessions/A'],
+    ]);
+  } finally {
+    app.unmount();
+  }
+});
+
+it('does not tell B that its link was copied when the clipboard finishes copying A', async () => {
+  const copyingA = deferred<boolean>();
+  vi.mocked(copyTextToClipboard).mockReturnValueOnce(copyingA.promise).mockResolvedValueOnce(true);
+  const { app, menu, activeSessionId } = mountHeader();
+  const copyLink = () => {
+    const item = menu.items().find(item => item.kind === 'item' && item.label === 'header.copySessionLink');
+    if (item?.kind !== 'item') throw new Error('Missing copy link action');
+    menu.onSelect(item.id);
+  };
+  vi.useFakeTimers();
+  try {
+    overlayOpen.value = true;
+    await nextTick();
+    copyLink();
+    activeSessionId.value = 'B';
+    await nextTick();
+    overlayOpen.value = true;
+    await nextTick();
+
+    showOverlay.mockClear();
+    copyingA.resolve(true);
+    await vi.runAllTimersAsync();
+    expect(showOverlay).not.toHaveBeenCalledWith(expect.arrayContaining(['header.copied']));
+
+    copyLink();
+    await vi.runAllTimersAsync();
+    expect(showOverlay).toHaveBeenCalledWith(expect.arrayContaining(['header.copied']));
+    expect(copyTextToClipboard).toHaveBeenLastCalledWith('kimi-code://sessions/B');
+  } finally {
+    app.unmount();
+    vi.useRealTimers();
+  }
 });
 
 it('leaves the session link out of the menu when this build cannot open session links', () => {
