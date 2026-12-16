@@ -7,6 +7,8 @@ import {
   isTableWideHost,
   positionTableActions,
   pruneTableWideToggles,
+  readTableUserSize,
+  restoreTableUserSize,
   TABLE_ACTIONS_CLASS,
   TABLE_COPY_CLASS,
   TABLE_LAYOUT_EVENT,
@@ -707,5 +709,58 @@ describe('table edge resize', () => {
     expect(wrapper.classList.contains(TABLE_WIDE_CLASS)).toBe(true);
     expect(wrapper.classList.contains('is-user-resized')).toBe(false);
     expect(right.hidden).toBe(false);
+  });
+
+  it('keeps manual size while the wrapper is hidden and clamps again once visible', () => {
+    const { wrapper, right } = setupWide();
+    right.emit('pointerdown', { clientX: 1447, button: 0, pointerId: 1 });
+    right.emit('pointermove', { clientX: 1220, pointerId: 1 });
+    right.emit('pointerup', { clientX: 1220, pointerId: 1 });
+    expect(wrapper.style.width).toBe('620px');
+    expect(wrapper.style.left).toBe('400px');
+
+    const box = stubOf(wrapper);
+    box.rectLeft = 0;
+    box.rectRight = 0;
+    box.rectHeight = 0;
+    StubResizeObserver.instances[0]!.fire();
+    expect(wrapper.style.width).toBe('620px');
+    expect(wrapper.style.left).toBe('400px');
+
+    box.rectLeft = 1300;
+    box.rectRight = 1920;
+    box.rectHeight = 360;
+    StubResizeObserver.instances[0]!.fire();
+    expect(wrapper.style.width).toBe('620px');
+    expect(wrapper.style.left).toBe('528px');
+  });
+
+  it('saves and restores manual table size on a remounted widened wrapper', () => {
+    const { wrapper, right } = setupWide();
+    right.emit('pointerdown', { clientX: 1447, button: 0, pointerId: 1 });
+    right.emit('pointermove', { clientX: 1300, pointerId: 1 });
+    right.emit('pointerup', { clientX: 1300, pointerId: 1 });
+    const saved = readTableUserSize(wrapper);
+    expect(saved).toEqual({ width: '700px', left: '400px' });
+
+    const nextHost = new StubElement();
+    nextHost.rectLeft = 200;
+    nextHost.rectRight = 1400;
+    nextHost.clientWidth = 1200;
+    const next = makeWrapperInHost(nextHost);
+    stubOf(next).rectLeft = 600;
+    stubOf(next).rectRight = 1447;
+    stubOf(next).rectHeight = 360;
+    ensureTableWideToggle(next, LABELS);
+    expect(readTableUserSize(next)).toBeNull();
+
+    toggleTableWide(next, LABELS);
+    restoreTableUserSize(next, saved);
+    expect(next.classList.contains('is-user-resized')).toBe(true);
+    expect(next.style.width).toBe('700px');
+    expect(next.style.left).toBe('400px');
+
+    toggleTableWide(next, LABELS);
+    expect(readTableUserSize(next)).toBeNull();
   });
 });

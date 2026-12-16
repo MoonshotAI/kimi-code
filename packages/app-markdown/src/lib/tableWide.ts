@@ -254,9 +254,28 @@ function resetTableUserSize(wrapper: HTMLElement): void {
   wrapper.style.left = '';
 }
 
+export interface TableUserSize {
+  width: string;
+  left: string;
+}
+
+export function readTableUserSize(wrapper: HTMLElement): TableUserSize | null {
+  if (!wrapper.classList.contains(TABLE_USER_RESIZED_CLASS) || !wrapper.style.width || !wrapper.style.left) return null;
+  return { width: wrapper.style.width, left: wrapper.style.left };
+}
+
+export function restoreTableUserSize(wrapper: HTMLElement, size: TableUserSize | null | undefined): void {
+  if (!size || !wrapper.classList.contains(TABLE_WIDE_CLASS)) return;
+  wrapper.classList.toggle(TABLE_USER_RESIZED_CLASS, true);
+  wrapper.style.width = size.width;
+  wrapper.style.left = size.left;
+  positionTableActions(wrapper);
+}
+
 function clampUserTableWidth(wrapper: HTMLElement): void {
   if (!wrapper.classList.contains(TABLE_WIDE_CLASS) || !wrapper.classList.contains(TABLE_USER_RESIZED_CLASS) || activeEdgeResizes.has(wrapper)) return;
   const rect = wrapper.getBoundingClientRect();
+  if (rect.width <= 0) return;
   const { safeLeft, safeRight, maxW } = tableResizeLimits(wrapper);
   const width = Math.min(rect.width, maxW);
   const left = Math.min(Math.max(rect.left, safeLeft), safeRight - width);

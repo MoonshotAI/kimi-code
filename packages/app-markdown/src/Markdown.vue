@@ -39,9 +39,12 @@ import {
   ensureTableWideToggle,
   positionTableActions,
   pruneTableWideToggles,
+  readTableUserSize,
+  restoreTableUserSize,
   TABLE_TOGGLE_EVENT,
   tableWidthTransitionMs,
   toggleTableWide,
+  type TableUserSize,
   type TableWideToggleLabels,
 } from './lib/tableWide';
 import { destroyTableSelections, ensureTableSelection, pruneTableSelections, tableSelectionText, type TableSelectionLabels } from './lib/tableSelection';
@@ -108,11 +111,12 @@ const imageCache = historyState ? inject(HistoryImageCacheKey, undefined) : unde
 const imageStateKey = `${historyKey}:image-key`;
 const imageKey = imageCache ? (historyState?.get(imageStateKey) ?? {}) as object : undefined;
 if (imageKey) historyState!.set(imageStateKey, imageKey);
-const saved = historyState?.get(historyKey) as { text: string; code: { wrap: boolean; nums: boolean }[]; tables: boolean[]; details: boolean[]; scroll: { top: number; left: number }[]; wraps: string[]; numbers: string[]; previews?: number[] } | undefined;
+const saved = historyState?.get(historyKey) as { text: string; code: { wrap: boolean; nums: boolean }[]; tables: boolean[]; tableSizes?: (TableUserSize | null)[]; details: boolean[]; scroll: { top: number; left: number }[]; wraps: string[]; numbers: string[]; previews?: number[] } | undefined;
 const retained = saved?.text === props.text ? saved : undefined;
 const pendingPreviews = new Set(retained?.previews ?? []);
 let savedCode: { wrap: boolean; nums: boolean }[] = retained?.code ?? [];
 let savedTables: boolean[] = retained?.tables ?? [];
+let savedTableSizes: (TableUserSize | null)[] = retained?.tableSizes ?? [];
 let savedDetails: boolean[] = retained?.details ?? [];
 let savedScroll: { top: number; left: number }[] = retained?.scroll ?? [];
 let restoredElements = new WeakSet<Element>();
@@ -137,6 +141,7 @@ function saveWindowState(): void {
     wrap: el.classList.contains('md-code-wrap'), nums: el.classList.contains('md-code-nums'),
   }));
   savedTables = Array.from(historyNodes<HTMLElement>(root, '.table-node-wrapper'), (el) => el.classList.contains('md-table-wide'));
+  savedTableSizes = Array.from(historyNodes<HTMLElement>(root, '.table-node-wrapper'), (el) => readTableUserSize(el));
   savedDetails = Array.from(historyNodes<HTMLDetailsElement>(root, 'details'), (el) => el.open);
   savedScroll = scrollSurfaces().map((el) => ({ top: el?.scrollTop ?? 0, left: el?.scrollLeft ?? 0 }));
   restoredElements = new WeakSet();
@@ -148,6 +153,7 @@ watch(() => props.text, () => {
   previewedCode.clear();
   savedCode = [];
   savedTables = [];
+  savedTableSizes = [];
   savedDetails = [];
   savedScroll = [];
 });
@@ -166,6 +172,7 @@ function restoreWindowState(): void {
   historyNodes<HTMLElement>(root, '.table-node-wrapper').forEach((el, index) => {
     if (savedTables[index] === undefined || restoredElements.has(el)) return;
     if (savedTables[index] !== el.classList.contains('md-table-wide')) toggleTableWide(el, tableWideLabels());
+    restoreTableUserSize(el, savedTableSizes[index]);
     restoredElements.add(el);
   });
   historyNodes<HTMLDetailsElement>(root, 'details').forEach((el, index) => {
@@ -780,7 +787,7 @@ onBeforeUnmount(() => {
   fileLinkProcessingPending = false;
   if (historyState) {
     saveWindowState();
-    historyState.set(historyKey, { text: props.text, code: savedCode, tables: savedTables, details: savedDetails, scroll: savedScroll, wraps: [...wrappedDiffs], numbers: [...numberedDiffs], previews: [...new Set([...pendingPreviews, ...codePreviews.value.filter(entry => previewedCode.has(entry.sourceIndex)).map(entry => entry.sourceIndex)])] });
+    historyState.set(historyKey, { text: props.text, code: savedCode, tables: savedTables, tableSizes: savedTableSizes, details: savedDetails, scroll: savedScroll, wraps: [...wrappedDiffs], numbers: [...numberedDiffs], previews: [...new Set([...pendingPreviews, ...codePreviews.value.filter(entry => previewedCode.has(entry.sourceIndex)).map(entry => entry.sourceIndex)])] });
   }
   codeScrollbars?.destroy();
   codeScrollbars = null;
