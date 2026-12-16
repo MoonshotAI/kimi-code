@@ -31,6 +31,7 @@ import type {
   ProvidersSection,
 } from '#/features/providerCatalog/catalog/provider/provider';
 import { ProtocolSchema } from '#/features/providerCatalog/catalog/protocol/protocol';
+import { ProviderRegistryConfigSchema } from '#/features/providerCatalog/config/providerRegistryConfig';
 
 export const PROVIDERS_SECTION = 'providers';
 
@@ -174,11 +175,7 @@ registerConfigSection(PROVIDERS_SECTION, ProvidersSectionSchema, {
 
 export const PROVIDER_REGISTRIES_SECTION = 'providerRegistries';
 
-export const ProviderRegistryConfigSchema = z.object({
-  url: z.string().min(1),
-  apiKey: z.string().optional(),
-  apiKeyEnv: z.string().optional(),
-});
+export { ProviderRegistryConfigSchema };
 
 export const ProviderRegistriesSectionSchema = z.record(z.string(), ProviderRegistryConfigSchema);
 

@@ -12,6 +12,7 @@ import {
 } from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
+import { ProviderRegistryConfigSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/providerRegistryConfig';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import { z } from 'zod';
 
@@ -55,12 +56,6 @@ export const ProviderConfigSchema = z.object({
 });
 
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
-
-export const ProviderRegistryConfigSchema = z.object({
-  url: z.string().min(1),
-  apiKey: z.string().optional(),
-  apiKeyEnv: z.string().optional(),
-});
 
 export type ProviderRegistryConfig = z.infer<typeof ProviderRegistryConfigSchema>;
 
