@@ -388,9 +388,9 @@ describe('server-v2 config changed WS notifications', () => {
     await config.ready;
     await config.reload();
 
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1), { timeout: 10000 });
-    const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.config['default_permission_mode']).toBe('yolo');
+    await vi.waitFor(() => {
+      expect(frames.at(-1)?.config['default_permission_mode']).toBe('yolo');
+    }, { timeout: 10000 });
 
     await writeFile(join(home as string, 'config.toml'), '= broken =', 'utf-8');
     await config.reload();
