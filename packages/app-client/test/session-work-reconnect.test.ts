@@ -901,6 +901,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
       startKimiClient();
       const client = useKimiWebClient();
+      const { useTaskActions } = await import('../src/composables/useTaskActions');
+      const { cancelTask } = useTaskActions();
       await client.load();
       await client.selectSession(target.id);
       expect(handlers).toBeDefined();
@@ -918,7 +920,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       const statusOf = () => client.activeAppTasks.value.find((task) => task.id === 'task-1')?.status;
       await vi.waitFor(() => expect(statusOf()).toBe('running'));
 
-      await client.cancelTask('task-1');
+      await cancelTask('task-1');
       expect(stopTask).toHaveBeenCalledExactlyOnceWith(target.id, 'main', 'task-1');
       expect(statusOf()).toBe('running');
 

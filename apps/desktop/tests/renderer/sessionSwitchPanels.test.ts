@@ -212,8 +212,6 @@ function createMockClient() {
     reorderQueue: vi.fn(),
     unqueue: vi.fn(),
     forkSession: vi.fn(),
-    respondQuestion: vi.fn(),
-    respondApproval: vi.fn(),
   };
 }
 
