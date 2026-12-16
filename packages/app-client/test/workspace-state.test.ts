@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppApprovalRequest, AppQueuedInput, AppQuestionRequest, AppSession, InteractionRespondResult, PromptSubmission, PromptSubmitResult } from '@moonshot-ai/app-core/api';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, DaemonKimiWebApi } from '@moonshot-ai/app-core/api';
 import { mergeWorkspaces } from '@moonshot-ai/app-core/lib';
 import { foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { loadWorkspaceNameOverridesById, saveWorkspaceNameOverridesById } from '@moonshot-ai/app-core/lib';
@@ -377,7 +377,7 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
 
     expect(await workspace.abortCurrentPrompt()).toBe(false);
 
-    expect(apiMock.abortPrompt).toHaveBeenCalledWith('sess_1', 'prompt_live');
+    expect(apiMock.abortPrompt).toHaveBeenCalledExactlyOnceWith('sess_1', 'prompt_live');
     expect(apiMock.cancelSession).not.toHaveBeenCalled();
   });
 
@@ -387,10 +387,10 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
     promptStore().inFlightBySession = { sess_1: true };
     const workspace = createWorkspaceRig(abortDeps(undefined));
 
-    await workspace.abortCurrentPrompt();
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
 
     expect(apiMock.abortPrompt).not.toHaveBeenCalled();
-    expect(apiMock.cancelSession).toHaveBeenCalledWith('sess_1');
+    expect(apiMock.cancelSession).toHaveBeenCalledExactlyOnceWith('sess_1');
   });
 
   it('cancels the session when the main agent is compacting without a prompt id', async () => {
@@ -406,7 +406,7 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
     expect(await workspace.abortCurrentPrompt()).toBe(true);
 
     expect(apiMock.abortPrompt).not.toHaveBeenCalled();
-    expect(apiMock.cancelSession).toHaveBeenCalledWith('sess_1');
+    expect(apiMock.cancelSession).toHaveBeenCalledExactlyOnceWith('sess_1');
   });
 
   it('does not fall back when prompt abort succeeds, and drops the aborted prompt bubble', async () => {
@@ -420,9 +420,63 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
 
     expect(await workspace.abortCurrentPrompt()).toBe(true);
 
-    expect(apiMock.abortPrompt).toHaveBeenCalledWith('sess_1', 'prompt_live');
+    expect(apiMock.abortPrompt).toHaveBeenCalledExactlyOnceWith('sess_1', 'prompt_live');
     expect(apiMock.cancelSession).not.toHaveBeenCalled();
     expect(promptStore().optimisticMessagesBySession.sess_1?.map((message) => message.id)).toEqual(['m2']);
+  });
+
+  it.each([
+    { promptId: undefined, path: '/api/v1/sessions/sess_1:cancel', data: { cancelled: true } },
+    { promptId: 'prompt_live', path: '/api/v1/sessions/sess_1/prompts/prompt_live:abort', data: { aborted: true } },
+  ])('sends only one successful POST to $path for one stop', async ({ promptId, path, data }) => {
+    resetClientState();
+    promptStore().inFlightBySession = { sess_1: true };
+    const workspace = createWorkspaceRig(abortDeps(promptId));
+    const sent: string[] = [];
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      sent.push(`${request.method} ${new URL(request.url).pathname}`);
+      return Response.json({ code: 0, msg: '', data });
+    });
+    const daemon = new DaemonKimiWebApi({
+      origin: 'http://daemon.test',
+      identity: { clientId: 'test', clientName: 'test', clientVersion: '0', clientUiMode: 'test' },
+    });
+    vi.useFakeTimers();
+    try {
+      initClientApi(daemon);
+      expect(await workspace.abortCurrentPrompt()).toBe(true);
+      await vi.runAllTimersAsync();
+      expect(sent).toEqual([`POST ${path}`]);
+    } finally {
+      vi.useRealTimers();
+      daemon.dispose();
+      transport.mockRestore();
+    }
+  });
+
+  it('reports a declined cancellation and lets the user try again', async () => {
+    resetClientState();
+    const workspace = createWorkspaceRig(abortDeps(undefined));
+    apiMock.cancelSession.mockResolvedValueOnce({ cancelled: false }).mockResolvedValueOnce({ cancelled: true });
+
+    expect(await workspace.abortCurrentPrompt()).toBe(false);
+    expect(apiMock.cancelSession).toHaveBeenCalledExactlyOnceWith('sess_1');
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
+    expect(apiMock.cancelSession.mock.calls).toEqual([['sess_1'], ['sess_1']]);
+    expect(apiMock.abortPrompt).not.toHaveBeenCalled();
+  });
+
+  it('sends no stop when there is no work or no active session', async () => {
+    resetClientState();
+    let busy = false;
+    const workspace = createWorkspaceRig({ ...abortDeps(undefined), isMainTurnRunning: () => busy });
+    expect(await workspace.abortCurrentPrompt()).toBe(false);
+    busy = true;
+    sessionsStore().setActiveSessionId(undefined);
+    expect(await workspace.abortCurrentPrompt()).toBe(false);
+    expect(apiMock.cancelSession).not.toHaveBeenCalled();
+    expect(apiMock.abortPrompt).not.toHaveBeenCalled();
   });
 
   it('stops a prompt before the client sends it, so the server never receives it', async () => {
