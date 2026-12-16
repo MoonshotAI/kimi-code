@@ -1001,9 +1001,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   async notifyClient(input: LoopNotifyMessage, options?: LoopNotifyClientOptions): Promise<SteerResult> {
+    const text = promptMetadataTextFromContentParts(input.content);
     const rejectIfIdle = options?.rejectIfIdle === true;
     if (!rejectIfIdle) {
-      await this.updatePromptMetadata(promptMetadataTextFromContentParts(input.content));
+      await this.updatePromptMetadata(text);
     }
     const steerable = this.loop.state.status === 'running';
     if (rejectIfIdle && !steerable) {
@@ -1011,11 +1012,20 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     this.telemetry.track2('input_steer', { parts: input.content.length });
     const { id, acceptedAs } = steerable ? this.sendNow(input) : this.submit(input);
+    const metadataUpdate = rejectIfIdle
+      ? this.updatePromptMetadata(text).catch((error: unknown) => {
+          this.logger.warn('failed to update metadata for an accepted steer', { error });
+        })
+      : undefined;
     const initial = this.promptSnapshot(id)!;
     if (acceptedAs === 'queue') {
+      await metadataUpdate;
       return { prompt_id: id, created_at: initial.createdAt, state: 'queued', steered: false };
     }
-    const { snapshot, turn } = await this.waitPrompt(id, 'launched-or-completed');
+    const [{ snapshot, turn }] = await Promise.all([
+      this.waitPrompt(id, 'launched-or-completed'),
+      metadataUpdate,
+    ]);
     if (turn === undefined) {
       if (snapshot.state === 'blocked') {
         return { prompt_id: id, created_at: snapshot.createdAt, state: 'blocked', steered: false };

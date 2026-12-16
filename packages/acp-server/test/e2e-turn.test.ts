@@ -127,7 +127,10 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     ).toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
     expect(model!.requests()).toHaveLength(0);
 
-    model!.script(held('steer-hold', say('partial reply')), say('continued after steer'));
+    model!.script(
+      held('steer-hold', say('partial reply')),
+      held('steer-second-hold', say('continued after steer')),
+    );
     let promptSettled = false;
     const promptPromise = c
       .send('session/prompt', {
@@ -147,6 +150,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       }),
     ).toEqual({ outcome: 'injected' });
     expect(promptSettled).toBe(false);
+    model!.hold('steer-second-hold').release();
 
     const result = await promptPromise;
     expect(result.stopReason).toBe('end_turn');
@@ -187,6 +191,59 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     c.notify('session/cancel', { sessionId: created.sessionId });
     expect(await promptPromise).toEqual({ stopReason: 'cancelled' });
+  }, 30_000);
+
+  it('cancels a pending mid-tool steer on session/cancel instead of starting an orphan continuation turn', async () => {
+    const c = await boot();
+    model!.script(call('Bash', { command: 'printf tool_probe > steer-cancel-probe.txt' }, { id: 'call_steer_cancel' }));
+
+    let permissionReached!: () => void;
+    const permissionSeen = new Promise<void>((resolve) => {
+      permissionReached = resolve;
+    });
+    c.onRequest('session/request_permission', () => {
+      permissionReached();
+      return new Promise(() => {});
+    });
+
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'run the probe' }],
+    });
+    await permissionSeen;
+
+    let steerSettled = false;
+    const steerPromise = c
+      .send('_session/steering', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'do something else after tool' }],
+      })
+      .then((res) => {
+        steerSettled = true;
+        return res;
+      });
+    await expect
+      .poll(async () => (await c.server.klient.session(created.sessionId).get()).lastPrompt)
+      .toBe('do something else after tool');
+    expect(steerSettled).toBe(false);
+
+    c.notify('session/cancel', { sessionId: created.sessionId });
+    expect(await promptPromise).toEqual({ stopReason: 'cancelled' });
+    expect(await steerPromise).toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
+    expect(model!.requests()).toHaveLength(1);
+
+    model!.script(say('fresh turn after cancel'));
+    expect(
+      await c.send('session/prompt', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'start fresh' }],
+      }),
+    ).toEqual({ stopReason: 'end_turn' });
+    expect(model!.requests()).toHaveLength(2);
+    expect(model!.requests()[1]?.rawBody).not.toContain('do something else after tool');
   }, 30_000);
 
   it('returns promptRequired instead of starting an orphan turn when the turn finishes before steer dispatch', async () => {

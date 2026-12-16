@@ -618,4 +618,110 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     await expect(answer).rejects.toMatchObject({ data: { code: 'turn.agent_busy' } });
     expect(editor.agentText()).toContain('finished.');
   });
+
+  test('returns promptRequired on steer when only an agent-started turn is active and buffers early steered continuation events in FIFO order', async () => {
+    const updates: SessionNotification[] = [];
+    const agentListeners = new Map<string, (event: unknown) => void>();
+    const busListeners: Array<(envelope: { event: unknown }) => void> = [];
+    const unsubscribed = { dispose: () => {} };
+    let launchPrompt: ((launched: { turn_id: number }) => void) | undefined;
+    const steerResolvers: Array<(result: { turn_id: number; steered: boolean; state: string; prompt_id: string; created_at: string }) => void> = [];
+    const steerPromptIds: string[] = [];
+    const agent = {
+      events: {
+        on: (name: string, listener: (event: unknown) => void) => {
+          agentListeners.set(name, listener);
+          return unsubscribed;
+        },
+      },
+      prompt: () =>
+        new Promise<{ turn_id: number }>((resolve) => {
+          launchPrompt = resolve;
+        }),
+      steer: (input: { promptId: string }) =>
+        new Promise<{ turn_id: number; steered: boolean; state: string; prompt_id: string; created_at: string }>((resolve) => {
+          steerPromptIds.push(input.promptId);
+          steerResolvers.push(resolve);
+        }),
+      cancel: async () => {},
+      getModel: async () => 'k2',
+      getThinking: async () => 'off',
+    };
+    const handle = {
+      agent: () => agent,
+      events: { on: () => unsubscribed },
+      interactions: { list: async () => [] },
+      skills: { list: async () => [] },
+    };
+    const session = new AcpSession(
+      { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
+      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      'session-test',
+      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      false,
+      undefined,
+      () => ({
+        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
+          busListeners.push(listener);
+          return unsubscribed;
+        },
+      }) as unknown as ReturnType<SessionArgs[6]>,
+    );
+    await session.init();
+    const agentEvent = (name: string, event: unknown) => {
+      agentListeners.get(name)?.(event);
+    };
+    const say = (turnId: number, text: string) => {
+      for (const listener of busListeners) {
+        listener({ event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } } });
+      }
+    };
+    const agentText = () =>
+      updates
+        .filter(({ update }) => update.sessionUpdate === 'agent_message_chunk')
+        .map(({ update }) => (update as { content: { text: string } }).content.text)
+        .join('');
+
+    agentEvent('turn.started', { turnId: 10, origin: { kind: 'task' } });
+    await expect(session.steer([{ type: 'text', text: 'steer background task' }])).resolves.toEqual({
+      outcome: 'promptRequired',
+      reason: 'noRunningTurn',
+    });
+    expect(steerPromptIds).toHaveLength(0);
+    agentEvent('turn.ended', { turnId: 10, reason: 'completed' });
+
+    const promptAnswer = session.prompt([{ type: 'text', text: 'Start prompt.' }]);
+    await vi.waitFor(() => {
+      expect(launchPrompt).toBeDefined();
+    });
+    launchPrompt!({ turn_id: 1 });
+    agentEvent('turn.started', { turnId: 1, origin: { kind: 'user' } });
+    say(1, 'First ');
+
+    const steer1 = session.steer([{ type: 'text', text: 'Steer 1' }]);
+    const steer2 = session.steer([{ type: 'text', text: 'Steer 2' }]);
+    await vi.waitFor(() => {
+      expect(steerPromptIds).toHaveLength(2);
+    });
+
+    agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' }, promptId: steerPromptIds[0] });
+    say(2, 'Second ');
+    agentEvent('turn.started', { turnId: 3, origin: { kind: 'user' }, promptId: steerPromptIds[1] });
+    say(3, 'Third');
+    expect(agentText()).toBe('First ');
+
+    agentEvent('turn.ended', { turnId: 1, reason: 'completed', continuation: 'turn' });
+    expect(agentText()).toBe('First Second ');
+
+    steerResolvers[0]!({ turn_id: 2, steered: true, state: 'running', prompt_id: steerPromptIds[0]!, created_at: '' });
+    steerResolvers[1]!({ turn_id: 3, steered: true, state: 'running', prompt_id: steerPromptIds[1]!, created_at: '' });
+    await expect(steer1).resolves.toEqual({ outcome: 'injected' });
+    await expect(steer2).resolves.toEqual({ outcome: 'injected' });
+
+    agentEvent('turn.ended', { turnId: 2, reason: 'completed', continuation: 'turn' });
+    expect(agentText()).toBe('First Second Third');
+
+    agentEvent('turn.ended', { turnId: 3, reason: 'completed', continuation: 'none' });
+    await expect(promptAnswer).resolves.toEqual({ stopReason: 'end_turn' });
+  });
 });

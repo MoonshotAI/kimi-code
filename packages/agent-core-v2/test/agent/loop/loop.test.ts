@@ -1827,6 +1827,7 @@ describe('Agent loop', () => {
       });
       await expect(agentLoop.settled()).resolves.toMatchObject({ type: 'completed' });
       expect(model.requests('main')[1]?.texts('user')).toContain('Steer while running.');
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Steer while running.' });
     } finally {
       model.hold('first').release();
     }
@@ -1834,7 +1835,7 @@ describe('Agent loop', () => {
     await expect(agentLoop.notifyClient(steerEntry('Steer after finish.'), { rejectIfIdle: true })).rejects.toMatchObject({
       code: 'turn.not_active',
     });
-    await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Start the turn.' });
+    await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Steer while running.' });
     expect(model.requests('main')).toHaveLength(2);
 
     await expect(agentLoop.notifyClient(steerEntry('Default idle steer.'))).resolves.toMatchObject({
