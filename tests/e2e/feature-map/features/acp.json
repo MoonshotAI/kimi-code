@@ -23,7 +23,7 @@
     {"id": "A21", "feature": "/status：查看当前会话、模型、模式及目录", "surfaces": ["acp"], "risk": "P2", "sources": ["acp-command:status"], "tests": ["packages/acp-server/test/e2e-turn.test.ts"]},
     {"id": "A22", "feature": "/usage：查看上下文和会话 token 使用量", "surfaces": ["acp"], "risk": "P2", "sources": ["acp-command:usage"], "tests": ["packages/acp-server/test/e2e-turn.test.ts", "packages/acp-server/test/turn-failure.test.ts"]},
     {"id": "A23", "feature": "/mcp：查看会话 MCP 状态及工具数量", "surfaces": ["acp"], "risk": "P1", "sources": ["acp-command:mcp"], "tests": ["packages/acp-server/test/e2e-turn.test.ts"]},
-    {"id": "A24", "feature": "/tasks：列出当前后台任务", "surfaces": ["acp"], "risk": "P1", "sources": ["acp-command:tasks"], "tests": ["packages/acp-server/test/e2e-turn.test.ts"]},
+    {"id": "A24", "feature": "/tasks：列出当前后台任务", "surfaces": ["acp"], "risk": "P1", "sources": ["acp-command:tasks", "verb:listEditorTasks"], "tests": ["packages/acp-server/test/e2e-turn.test.ts"]},
     {"id": "A25", "feature": "/help：查看宿主公布的内置命令及技能", "surfaces": ["acp"], "risk": "P2", "sources": ["acp-command:help"], "tests": ["packages/acp-server/test/e2e-turn.test.ts", "packages/acp-server/test/skills.test.ts"]},
     {"id": "A26", "feature": "从命令面板调用 /skill:<name> 或内置技能命令", "surfaces": ["acp"], "risk": "P1", "sources": ["verb:useSkill"], "tests": ["packages/acp-server/test/skills.test.ts"]},
     {"id": "A27", "feature": "用户未再发消息时，仍收到后台任务结果和 Stop hook 续跑回答", "surfaces": ["acp"], "risk": "P1", "sources": ["verb:waitForUsageUpdates"], "tests": ["packages/acp-server/test/turn-failure.test.ts"]},
