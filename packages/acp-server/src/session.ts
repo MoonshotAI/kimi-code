@@ -266,7 +266,14 @@ export class AcpSession {
         this.onCompactionCancelled();
       }),
       events.on('error', (event) => {
-        if (event['code'] === COMPACTION_FAILED_CODE) this.onCompactionFailed(event.message);
+        const code = event['code'];
+        if (typeof code !== 'string') return;
+        if (
+          code === COMPACTION_FAILED_CODE ||
+          (this.lastCancelledCompactionId !== undefined && isAuthError({ code }))
+        ) {
+          this.onCompactionFailed(event.message);
+        }
       }),
       events.on('compaction.blocked', () => {
         this.emitLocalChunk(

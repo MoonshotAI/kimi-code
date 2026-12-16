@@ -1310,6 +1310,30 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(updates()[0]?.compactionId).toMatch(/^compaction-/);
   }, 30_000);
 
+  it('/compact patches compaction_update to failed when the compaction request fails with an auth error', async () => {
+    const c = await boot({ session: { compaction: {} } });
+    const sessionId = await newSession(c);
+
+    model!.script(say('turn reply'));
+    expect(
+      await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'say something' }] }),
+    ).toEqual({ stopReason: 'end_turn' });
+    model!.script(httpError(401, { message: 'token expired' }));
+
+    await runSlash(c, sessionId, '/compact');
+    type CompactionWire = { sessionUpdate?: string; compactionId?: string; status?: string; error?: string | null };
+    const updates = () =>
+      c
+        .sessionUpdates()
+        .map((m) => (m.params as { update?: CompactionWire }).update)
+        .filter((u): u is CompactionWire => u?.sessionUpdate === 'compaction_update');
+    await expect.poll(() => updates().at(-1)).toMatchObject({
+      compactionId: updates()[0]?.compactionId,
+      status: 'failed',
+      error: expect.stringContaining('token expired'),
+    });
+  }, 30_000);
+
   async function waitForChunk(c: TestClient, needle: string, timeoutMs = 10_000): Promise<string> {
     type Update = { sessionUpdate?: string; content?: { text?: string } };
     const deadline = Date.now() + timeoutMs;
