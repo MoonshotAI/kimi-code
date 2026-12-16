@@ -3,6 +3,7 @@ import {
   ProcessTerminal,
   type Component,
   isViewportTUI,
+  TuiDomScreen,
   VStack,
   type TUI,
 } from '@moonshot-ai/pi-tui';
@@ -19,6 +20,7 @@ import { NotifyPanelComponent } from './components/chrome/notify-panel';
 import { BtwPanelComponent } from './components/panes/btw-panel';
 import { QueuePaneComponent } from './components/panes/queue-pane';
 import type { SessionRow, SessionsScope } from './components/dialogs/session-picker';
+import { CompletionMenu } from './components/editor/completion-menu';
 import { CustomEditor } from './components/editor/custom-editor';
 import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } from './config';
 import { CHROME_GUTTER, DOCK_QUEUE_ROWS, DOCK_UPDATES_ROWS } from './constant/rendering';
@@ -67,6 +69,7 @@ export class TuiLayoutShell {
   private readonly dockSlots: readonly DockSlotContainer[];
   private footerMounted = false;
   private disposeLayoutEffect: (() => void) | undefined;
+  private completionMenu: CompletionMenu | undefined;
 
   constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
     this.footerWrap = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
@@ -77,6 +80,8 @@ export class TuiLayoutShell {
   mount(state: TUIState): void {
     this.disposeLayoutEffect?.();
     this.disposeLayoutEffect = undefined;
+    this.completionMenu?.dispose();
+    this.completionMenu = undefined;
 
     const slotted = editorSlotComponent(state);
     const fullscreen = isViewportTUI(state.ui);
@@ -128,6 +133,9 @@ export class TuiLayoutShell {
       }
       ui.clear();
       ui.setLayoutRoot(root);
+      if (ui instanceof TuiDomScreen) {
+        this.completionMenu = new CompletionMenu(ui, state.editor, state.editorContainer);
+      }
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
         state.transcriptContainer.syncAfterLayout();
