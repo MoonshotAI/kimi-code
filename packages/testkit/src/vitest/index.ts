@@ -124,6 +124,7 @@ export function kapFixtures<O extends KapLaunchOptions, S extends KapRunningServ
         }
       } finally {
         modelBeforeShutdown = describeModel(model);
+        if ('kap' in task.context && task.context.kap === kap) delete task.context.kap;
         await kap.close();
       }
     },
