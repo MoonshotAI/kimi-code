@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick } from 'vue';
+import { createApp, h, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { Dialog } from '@moonshot-ai/app-ui';
+import ConfirmDialog from '../src/dialogs/ConfirmDialog.vue';
 import ConfirmDialogHost from '../src/dialogs/ConfirmDialogHost.vue';
 
 describe('Dialog', () => {
@@ -168,6 +169,58 @@ describe('ConfirmDialogHost', () => {
       await expect(answer).resolves.toEqual({ confirmed: false, checked: true });
     } finally {
       settle(false);
+      app.unmount();
+      host.remove();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('only confirms the topmost dialog when Enter is pressed with stacked confirmations', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const topOpen = ref(true);
+    const onDeleteConfirm = vi.fn();
+    const onRestartConfirm = vi.fn();
+    const app = createApp({
+      render: () => [
+        h(ConfirmDialog, {
+          open: true,
+          title: 'Delete worktree?',
+          confirmLabel: 'Delete',
+          onConfirm: onDeleteConfirm,
+        }),
+        topOpen.value
+          ? h(ConfirmDialog, {
+              open: true,
+              title: 'Restart Kimi Code?',
+              confirmLabel: 'Restart',
+              variant: 'primary',
+              onConfirm: onRestartConfirm,
+              'onUpdate:open': (value: boolean) => {
+                topOpen.value = value;
+              },
+            })
+          : null,
+      ],
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    try {
+      await nextTick();
+      await nextTick();
+      const panels = [...document.querySelectorAll<HTMLElement>('.ui-dialog')];
+      expect(panels).toHaveLength(2);
+      panels[1]!.focus();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      expect(onRestartConfirm).toHaveBeenCalledOnce();
+      expect(onDeleteConfirm).not.toHaveBeenCalled();
+
+      topOpen.value = false;
+      await nextTick();
+      panels[0]!.focus();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      expect(onDeleteConfirm).toHaveBeenCalledOnce();
+    } finally {
       app.unmount();
       host.remove();
       document.body.innerHTML = '';

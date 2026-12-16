@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount } from 'vue';
+import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
 import type { ConfirmMessageBlock } from '@moonshot-ai/app-client/composables';
@@ -35,6 +35,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const dialogRef = ref<InstanceType<typeof Dialog> | null>(null);
 
 function cancel(source: ConfirmDialogCancelSource): void {
   if (props.loading) return;
@@ -43,7 +44,8 @@ function cancel(source: ConfirmDialogCancelSource): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Enter' || !props.open || props.loading) return;
+  if (event.key !== 'Enter' || !props.open || props.loading || event.defaultPrevented) return;
+  if (dialogRef.value?.isTop === false) return;
   const target = event.target as HTMLElement | null;
   if (
     target instanceof HTMLButtonElement ||
@@ -69,6 +71,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Dialog
+    ref="dialogRef"
     :open="open"
     :title="title"
     :size="size"
