@@ -47,7 +47,7 @@ export function createQuitConfirmHandler(options: {
   confirmWithCheckbox: ConfirmWithCheckbox;
   cancelCurrent: () => void;
   isBusy: () => boolean;
-  isOverlayOpen: () => boolean;
+  isBlockingOverlayOpen: () => boolean;
   respond: (choice: QuitConfirmChoice, requestId: number, continueSessions: boolean) => void;
   t: Translator;
 }): {
@@ -68,10 +68,12 @@ export function createQuitConfirmHandler(options: {
     return { confirmed, checked: false };
   }
 
-  async function askUpdateRestart(
+  async function askRestart(
+    purpose: 'restart' | 'update',
     reasons: QuitBlockReason[],
     sessionTitles: readonly string[],
   ): Promise<ConfirmCheckboxResult> {
+    const isUpdate = purpose === 'update';
     const copy: UpdateRestartMessageCopy = {
       busy: t('app.updateRestartMessage'),
       sessions: t('app.updateRestartMessageSessions'),
@@ -79,8 +81,8 @@ export function createQuitConfirmHandler(options: {
       remoteControl: t('app.updateRestartMessageRemoteControl'),
     };
     const base: ConfirmOptions = {
-      title: t('app.updateRestartTitle'),
-      confirmLabel: t('app.updateRestartConfirm'),
+      title: t(isUpdate ? 'app.updateRestartTitle' : 'app.restartConfirmTitle'),
+      confirmLabel: t(isUpdate ? 'app.updateRestartConfirm' : 'app.restartConfirmAction'),
       cancelLabel: t('app.quitConfirmCancel'),
       variant: 'primary',
       initialFocus: 'cancel',
@@ -103,6 +105,9 @@ export function createQuitConfirmHandler(options: {
       ...(content.moreSessions !== undefined ? { more: content.moreSessions } : {}),
     });
     if (content.remoteControl !== undefined) blocks.push({ type: 'text', text: content.remoteControl });
+    if (!isUpdate) {
+      return { confirmed: await options.confirm({ ...base, blocks }), checked: false };
+    }
     return options.confirmWithCheckbox({
       ...base,
       blocks,
@@ -114,16 +119,16 @@ export function createQuitConfirmHandler(options: {
   return {
     async prompt(requestId, reasons, details = QUIT_DETAILS) {
       if (activeRequestId !== null) return;
-      if (options.isBusy() || options.isOverlayOpen()) {
+      if (options.isBusy() || options.isBlockingOverlayOpen()) {
         options.respond('unavailable', requestId, false);
         return;
       }
       activeRequestId = requestId;
       try {
         const answer =
-          details.purpose === 'update'
-            ? await askUpdateRestart(reasons, details.sessionTitles)
-            : await askQuit(reasons);
+          details.purpose === 'quit'
+            ? await askQuit(reasons)
+            : await askRestart(details.purpose, reasons, details.sessionTitles);
         if (activeRequestId === requestId) {
           options.respond(answer.confirmed ? 'quit' : 'cancel', requestId, answer.confirmed && answer.checked);
         }
@@ -144,7 +149,7 @@ export function useQuitConfirm(options: {
   confirmWithCheckbox: ConfirmWithCheckbox;
   cancelCurrent: () => void;
   isBusy: () => boolean;
-  isOverlayOpen: () => boolean;
+  isBlockingOverlayOpen: () => boolean;
   t: Translator;
 }): () => void {
   const quitConfirmBridge = bridge();
@@ -154,7 +159,7 @@ export function useQuitConfirm(options: {
     confirmWithCheckbox: options.confirmWithCheckbox,
     cancelCurrent: options.cancelCurrent,
     isBusy: options.isBusy,
-    isOverlayOpen: options.isOverlayOpen,
+    isBlockingOverlayOpen: options.isBlockingOverlayOpen,
     t: options.t,
     respond: (choice, requestId, continueSessions) =>
       void quitConfirmBridge.respondQuitConfirm(choice, requestId, continueSessions),
