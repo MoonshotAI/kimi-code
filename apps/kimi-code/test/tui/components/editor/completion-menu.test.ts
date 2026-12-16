@@ -1,4 +1,10 @@
-import { CombinedAutocompleteProvider, Text, type Terminal } from '@moonshot-ai/pi-tui';
+import {
+  CombinedAutocompleteProvider,
+  Text,
+  TuiAltScreen,
+  TuiDomScreen,
+  type Terminal,
+} from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -157,16 +163,25 @@ describe('completion menu on the DOM host', () => {
     expect(state.editor.isShowingAutocomplete()).toBe(false);
     state.ui.stop();
   });
+});
 
-  it('keeps the inline list on the old fullscreen host', async () => {
-    const { state, vt } = await start(false);
-    const editorTop = rows(vt).findIndex((row) => row.includes('╭'));
-    vt.sendInput('/');
-    const screen = await settle(vt, (shown) => shown.some((row) => row.includes('command-00')));
-    expect(screen.findIndex((row) => row.includes('command-00'))).toBeGreaterThan(
-      screen.findIndex((row) => row.includes('╭')),
-    );
-    expect(screen.findIndex((row) => row.includes('╭'))).toBeLessThanOrEqual(editorTop);
-    state.ui.stop();
-  });
+describe('completion list on the old fullscreen host', () => {
+  it.skipIf(TuiAltScreen.prototype instanceof TuiDomScreen)(
+    'keeps the list in the editor and inserts a clicked item as Tab does',
+    async () => {
+      const { state, vt } = await start(false);
+      vt.sendInput('/');
+      const screen = await settle(vt, (shown) =>
+        shown.some((row) => row.includes('command-02')),
+      );
+      const input = screen.findIndex((row) => row.includes('> /'));
+      const third = screen.findIndex((row) => row.includes('command-02'));
+      expect(third).toBeGreaterThan(input);
+
+      click(vt, screen[third]!.indexOf('command-02') + 1, third);
+      await settle(vt, (shown) => !shown.some((row) => row.includes('command-00')));
+      expect(state.editor.getText()).toBe('/command-02 ');
+      state.ui.stop();
+    },
+  );
 });
