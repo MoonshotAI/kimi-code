@@ -6,6 +6,7 @@ import { useWorkspaceFolderPicker } from '../src/composables/useWorkspaceFolderP
 import { useComposerDraft } from '../src/composables/useComposerDraft';
 import { restoreSendDraftAtOrigin } from '../src/lib/draftRestore';
 import type { PromptEnvelope } from '../src/client';
+import { showOnlyWorkspace } from '../src/testing/workspaceViews';
 
 const onboardedSource = vi.hoisted(() => ({ read: (): boolean => true }));
 
@@ -15,7 +16,6 @@ const client = vi.hoisted(() => ({
       return onboardedSource.read();
     },
   },
-  activeWorkspaceId: { value: 'workspace:new' },
   activeSessionId: { value: '' as string },
   activeWorkspaceTrust: { value: undefined as boolean | undefined },
   addWorkspaceByPath: vi.fn(),
@@ -37,7 +37,7 @@ beforeEach(() => {
   client.load.mockResolvedValue(undefined);
   client.getOAuthRegion.mockResolvedValue('mainland-cn');
   client.activeSessionId.value = '';
-  client.activeWorkspaceId.value = 'workspace:new';
+  showOnlyWorkspace('workspace:new');
   client.activeWorkspaceTrust.value = undefined;
 });
 

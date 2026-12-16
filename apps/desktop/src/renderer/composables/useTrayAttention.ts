@@ -1,5 +1,6 @@
 
 import { computed, watch, type ComputedRef, type Ref } from 'vue';
+import { useSessionViews } from '@moonshot-ai/app-client/composables';
 
 import { i18n } from '../i18n';
 import type { SessionCreatedSource } from '../../shared/track-events';
@@ -191,9 +192,7 @@ export function createTrayLocaleSync(
 
 interface TrayAttentionSource {
   sessions: ComputedRef<ReadonlyArray<TrayAttentionSession>>;
-  sessionsForView: ComputedRef<ReadonlyArray<{ id: string; workspaceName?: string }>>;
   unreadBySession: ComputedRef<Record<string, boolean>>;
-  pendingBySession: ComputedRef<Record<string, { approvals: number; questions: number }>>;
   initialized: Ref<boolean>;
   selectSession: (
     sessionId: string,
@@ -210,11 +209,12 @@ export function useTrayAttention(client: TrayAttentionSource): void {
   ) {
     return;
   }
+  const { sessionsForView, pendingBySession } = useSessionViews();
   const visibleSessionIds = computed(
-    () => new Set(client.sessionsForView.value.map((session) => session.id)),
+    () => new Set(sessionsForView.value.map((session) => session.id)),
   );
   const workspaceNames = computed(
-    () => new Map(client.sessionsForView.value.map((session) => [session.id, session.workspaceName ?? ''])),
+    () => new Map(sessionsForView.value.map((session) => [session.id, session.workspaceName ?? ''])),
   );
   const attention = computed<TrayAttentionCounts | null>(() => {
     if (!client.initialized.value) return null;
@@ -222,7 +222,7 @@ export function useTrayAttention(client: TrayAttentionSource): void {
       client.sessions.value,
       visibleSessionIds.value,
       client.unreadBySession.value,
-      client.pendingBySession.value,
+      pendingBySession.value,
       workspaceNames.value,
     );
   });

@@ -26,7 +26,7 @@ vi.mock('@moonshot-ai/app-core/composables',()=>({useSidebarTabs:()=>({sidebarTa
 vi.mock('@moonshot-ai/app-components',()=>({OpenInMenu:{}}));
 vi.mock('@moonshot-ai/app-client/contracts',()=>({track(){}}));
 vi.mock('@moonshot-ai/app-client/client',()=>({useKimiWebClient:()=>mocks.client}));
-vi.mock('@moonshot-ai/app-client/composables',()=>({useWorkspaceViews:()=>({activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false)})}));
+vi.mock('@moonshot-ai/app-client/composables',()=>({useWorkspaceViews:()=>({visibleWorkspace:ref(null),activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false)})}));
 vi.mock('@moonshot-ai/app-client/panel',()=>({panelApiKey:Symbol()}));
 vi.mock('../../src/renderer/composables/useNativeTerminal',()=>({useNativeTerminal:()=>({})}));
 vi.mock('@moonshot-ai/app-ui',()=>({Icon:{},IconButton:{},isImeKeyEvent:()=>false,Menu:{},MenuItem:{},Tooltip:{}}));
@@ -54,7 +54,7 @@ afterEach(() => {
 
 
 it('rejects old session menu actions after switching and reopening another context', async () => {
-  const client = { activeSessionId: ref('A'), activeSessionArchived: ref(false), visibleWorkspace: ref(null), activeSessionEnvironment: ref('local'), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null), activePullRequest: ref(null), archiveSessionWithToast: mocks.archive };
+  const client = { activeSessionId: ref('A'), activeSessionArchived: ref(false), activeSessionEnvironment: ref('local'), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null), activePullRequest: ref(null), archiveSessionWithToast: mocks.archive };
   mocks.client = client;
   vi.stubGlobal('document', { removeEventListener() {} });
   vi.stubGlobal('window', { removeEventListener() {} });
@@ -90,7 +90,7 @@ function mountHeader() {
   const fork = vi.fn();
   const exportSession = vi.fn();
   const client = {
-    activeSessionId: ref('A'), activeSessionArchived: ref(false), visibleWorkspace: ref(null),
+    activeSessionId: ref('A'), activeSessionArchived: ref(false),
     activeSessionEnvironment: ref('local'), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null),
     activePullRequest: ref(null), archiveSessionWithToast: mocks.archive, reloadSession: mocks.reload,
     forkSession: fork, exportSessionWithToast: exportSession,
