@@ -2776,6 +2776,18 @@ describe('Agent tool execution contract', () => {
             statusSize: () => 321,
           },
         ],
+        [
+          IAgentLoopService,
+          {
+            ...stubLoopWithHooks(),
+            data: () => ({
+              ...stubLoopWithHooks().data(),
+              profileName: 'explore',
+              modelAlias: 'provider/secondary',
+            }),
+            getEffectiveThinkingLevel: () => 'off',
+          },
+        ],
       ]),
     );
     const telemetryRecords: Array<{ event: string; properties: unknown }> = [];
@@ -2785,6 +2797,17 @@ describe('Agent tool execution contract', () => {
         eventBus.publish(event);
       },
     } as unknown as IEventDispatcher;
+    const secondaryConfig = new StubConfigService({
+      secondaryModel: {
+        followMain: true,
+        models: { 'provider/secondary': 'fast' },
+      },
+    });
+    const secondaryCatalog = {
+      ...modelCatalogResolving('provider/main', 'provider/secondary'),
+      aliases: () => ['provider/main', 'provider/secondary'],
+      lookup: (id: string) => ({ id, spec: { provider: 'test', name: id } }),
+    };
     const requester = {
       id: 'main',
       kind: LifecycleScope.Agent,
@@ -2792,6 +2815,11 @@ describe('Agent tool execution contract', () => {
         get: ((serviceId: unknown) => {
           if (serviceId === IEventBus) return eventBus;
           if (serviceId === IEventDispatcher) return dispatcher;
+          if (serviceId === IConfigService) return secondaryConfig;
+          if (serviceId === IProviderCatalogService) return secondaryCatalog;
+          if (serviceId === IAgentLoopService) {
+            return { data: () => ({ modelAlias: 'provider/main' }) };
+          }
           if (serviceId === IAgentStateService) {
             agentStateService ??= new AgentStateService();
             return agentStateService;
@@ -2823,7 +2851,10 @@ describe('Agent tool execution contract', () => {
       {
         agentId: 'agent-child',
         turn: {} as AgentRunHandle['turn'],
-        completion: Promise.resolve({ summary: 'child result' }),
+        completion: Promise.resolve({
+          summary: 'child result',
+          usage: { inputOther: 100, inputCacheRead: 40, inputCacheCreation: 10, output: 25 },
+        }),
         partialOutput: () => '',
       },
       {
@@ -2847,8 +2878,29 @@ describe('Agent tool execution contract', () => {
         agent_id: 'agent-child',
         model: 'provider/secondary',
         model_source: 'secondary_pool',
+        caller_model: 'provider/main',
+        pool_models: 'inherit,provider/secondary',
+        pool_size: 2,
+        follow_main: true,
+        in_pool: true,
         parent_agent_id: 'main',
         parent_tool_call_id: 'call_agent',
+      },
+    });
+    expect(telemetryRecords).toContainEqual({
+      event: 'subagent_finished',
+      properties: {
+        subagent_name: 'explore',
+        agent_id: 'agent-child',
+        parent_agent_id: 'main',
+        model: 'provider/secondary',
+        thinking_effort: 'off',
+        outcome: 'completed',
+        duration_ms: expect.any(Number),
+        input_tokens: 150,
+        input_cache_read: 40,
+        input_cache_creation: 10,
+        output_tokens: 25,
       },
     });
     expect(events.find((event) => event.type === 'subagent.completed')).toMatchObject({

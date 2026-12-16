@@ -13,6 +13,7 @@ import {
   IManagedPolicyOptions,
   IManagedPolicyService,
   IManagedPolicyTrustChecker,
+  ITelemetryService,
   createPosixTrustChecker,
   createWindowsTrustChecker,
   type ConfigSectionChangedEvent,
@@ -257,6 +258,58 @@ describe('server-v2 /api/v1/config', () => {
     });
     const onDisk = await readFile(join(home as string, 'config.toml'), 'utf-8');
     expect(onDisk).not.toContain('default_effort');
+  });
+
+  it('POST { secondary_model } tracks secondary_model_config_saved on success and failure without leaking text', async () => {
+    await boot(
+      '[models."provider/fast"]\nprovider = "acme"\nmodel = "fast"\n[models."provider/smart"]\nprovider = "acme"\nmodel = "smart"\n',
+    );
+    const records: Array<{ event: string; properties: Record<string, unknown> }> = [];
+    const registration = (server as RunningServer).core.accessor.get(ITelemetryService).addAppender({
+      track: (record) => {
+        if (record.event === 'secondary_model_config_saved') {
+          records.push({ event: record.event, properties: record.properties });
+        }
+      },
+    });
+    try {
+      await patchConfig({
+        secondary_model: {
+          follow_main: true,
+          providers: ['acme'],
+          models: { 'provider/fast': { description: 'private desc', effort: 'low' } },
+          rule: 'private rule',
+        },
+      });
+      const res = await authedFetch(server as RunningServer, base, '/api/v1/config', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ secondary_model: { follow_main: 'not-a-boolean' } }),
+      });
+      expect(res.status).toBe(200);
+      const failed = (await res.json()) as Envelope<unknown>;
+      expect(failed.code).not.toBe(0);
+    } finally {
+      registration.dispose();
+    }
+
+    expect(records).toHaveLength(2);
+    expect(records[0]!.properties).toMatchObject({
+      follow_main: true,
+      models: 'provider/fast',
+      providers: 'acme',
+      candidate_count: 3,
+      described_model_count: 1,
+      has_rule: true,
+      mode: 'multi',
+      outcome: 'ok',
+    });
+    expect(records[1]!.properties).toMatchObject({
+      outcome: 'error',
+      error_code: 'validation.failed',
+    });
+    expect(JSON.stringify(records)).not.toContain('private');
+    expect(JSON.stringify(records)).not.toContain('not-a-boolean');
   });
 
   it('POST { providers } converts fields of a provider id colliding with a map-valued key', async () => {

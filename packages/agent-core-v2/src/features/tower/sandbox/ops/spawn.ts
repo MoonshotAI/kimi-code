@@ -41,6 +41,7 @@ import {
   wrapSubagentModelError,
 } from '#/session/subagent/configSection';
 import { emitAgentRunSpawned, mirrorAgentRun } from '#/session/subagent/mirrorAgentRun';
+import { trackSubagentSpawnFailed } from '#/session/subagent/secondaryModelTelemetry';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 
 import type { SubagentHandle } from '#/agent/tools/agent/agentTool';
@@ -262,6 +263,20 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
                 thinkingLevel: own.thinkingLevel,
               });
       } catch (error) {
+        const requester = this.agentLifecycle.handleOf(this.callerAgentId);
+        if (requester !== undefined) {
+          trackSubagentSpawnFailed(
+            requester,
+            this.config,
+            this.modelCatalog,
+            {
+              profileName: TOWER_WORKER_PROFILE,
+              callerModel: own.modelAlias,
+              requestedModel: args.model,
+            },
+            error,
+          );
+        }
         return {
           output: error instanceof Error ? error.message : String(error),
           isError: true,
@@ -567,6 +582,22 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
         .setMode('auto');
       return createdContext;
     } catch (error) {
+      if (binding !== undefined) {
+        const requester = this.agentLifecycle.handleOf(this.callerAgentId);
+        if (requester !== undefined) {
+          trackSubagentSpawnFailed(
+            requester,
+            this.config,
+            this.modelCatalog,
+            {
+              profileName: TOWER_WORKER_PROFILE,
+              callerModel: this.profile.data().modelAlias,
+              boundModel: binding.model,
+            },
+            error,
+          );
+        }
+      }
       throw binding === undefined
         ? error
         : wrapSubagentModelError(error, binding.model, this.profile.data().modelAlias);

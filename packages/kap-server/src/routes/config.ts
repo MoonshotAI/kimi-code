@@ -1,5 +1,8 @@
-import { IConfigRegistry, IConfigService, type Scope } from '@moonshot-ai/agent-core-v2';
+import { IConfigRegistry, IConfigService, ITelemetryService, type Scope } from '@moonshot-ai/agent-core-v2';
 import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { IKosongConfigService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/kosongConfig';
+import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelTelemetry';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
@@ -69,7 +72,26 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
         }
         delete camelPatch['yolo'];
         for (const domain of Object.keys(camelPatch)) {
-          await config.set(domain, camelPatch[domain]);
+          if (domain !== 'secondaryModel') {
+            await config.set(domain, camelPatch[domain]);
+            continue;
+          }
+          await core.accessor.get(IKosongConfigService).ready;
+          const catalog = core.accessor.get(IProviderCatalogService);
+          const telemetry = core.accessor.get(ITelemetryService);
+          try {
+            await config.set(domain, camelPatch[domain]);
+          } catch (error) {
+            telemetry.track2(
+              'secondary_model_config_saved',
+              secondaryModelConfigSavedProperties(config, catalog, 'error', error),
+            );
+            throw error;
+          }
+          telemetry.track2(
+            'secondary_model_config_saved',
+            secondaryModelConfigSavedProperties(config, catalog, 'ok'),
+          );
         }
         const response = toConfigResponse(config.getAll(), registry, config.diagnostics());
         const changedFields = Object.keys(req.body as Record<string, unknown>);
