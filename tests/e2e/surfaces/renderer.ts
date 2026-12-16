@@ -61,6 +61,7 @@ import {
   type TurnChanges,
 } from '../support/verbs';
 import { MissingPlugin, MY_PLUGINS, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
+import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
 import { waitForSessionBadge, waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
@@ -259,7 +260,6 @@ const AGENT_MARK = /^Agent /;
 const ABOUT_SETTINGS = 'About';
 const TERMINAL_SCREEN_READER = 'Terminal screen reader support';
 const TERMINAL_SCREEN = '.terminal-host:visible';
-const SHELL_PROMPT = /[$#%>]$/;
 const PLAN_PLACEHOLDER = 'What should the agent plan for?';
 const ADD_MENU = 'Add';
 const PLAN_ITEM = /^Plan/;
@@ -2805,9 +2805,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async runInTerminal(command: string): Promise<void> {
     const verb = 'runInTerminal()';
     await this.openTerminal(verb);
-    const prompted = async (): Promise<boolean> => SHELL_PROMPT.test((await this.terminalLines()).findLast((line) => line !== '') ?? '');
+    let before: string[];
     try {
-      await until('the shell in the terminal panel to show its prompt', async () => ((await prompted()) ? true : undefined), { timeoutMs: TIMEOUTS.server });
+      before = await until('the shell in the terminal panel to show its prompt', async () => {
+        const lines = await this.terminalLines();
+        return terminalPrompt(lines) ? lines : undefined;
+      }, { timeoutMs: TIMEOUTS.server });
     } catch (cause) {
       if (!(cause instanceof WaitTimeoutError)) throw cause;
       throw new Error(`${verb} found no shell prompt in the terminal panel, so a program may still be running there. The terminal shows:\n${(await this.terminalLines()).join('\n')}\n${await this.describe()}`, { cause });
@@ -2815,8 +2818,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, 'the terminal screen', this.terminalPanel().locator(TERMINAL_SCREEN));
     await this.page.keyboard.type(command);
     await this.page.keyboard.press('Enter');
-    const typed = command.replace(/\s/g, '');
-    await this.wait(`the terminal to echo ${JSON.stringify(command)}`, async () => ((await this.terminalLines()).join('').replace(/\s/g, '').includes(typed) ? true : undefined));
+    try {
+      await waitForTerminalEcho(command, before, async () =>
+        this.page.isClosed() ? 'closed' : this.terminalLines(), TIMEOUTS.server);
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
   }
 
   async expectTerminal(line: string): Promise<void> {
@@ -2901,9 +2908,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await this.terminalPanel().isVisible())) {
       await this.press(verb, OPEN_TERMINAL, this.page.getByRole('button', { name: OPEN_TERMINAL, exact: true }));
       await this.wait('the terminal panel to open', async () => ((await this.terminalPanel().isVisible()) ? true : undefined));
+    } else if ((await tabs.count()) === 0) {
+      await this.press(verb, NEW_TERMINAL, this.terminalPanel().getByRole('button', { name: NEW_TERMINAL, exact: true }));
     }
-    if ((await tabs.count()) > 0) return;
-    await this.press(verb, NEW_TERMINAL, this.terminalPanel().getByRole('button', { name: NEW_TERMINAL, exact: true }));
     await this.wait('a terminal tab to open', async () => ((await tabs.count()) > 0 ? true : undefined));
   }
 
