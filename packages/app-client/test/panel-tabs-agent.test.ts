@@ -75,7 +75,6 @@ function conversations(entry: (sessionId: string, agentId: string) => Conversati
 function panelClient(extra: Record<string, unknown>) {
   return {
     activeSessionId: ref<string | null>('session-1'),
-    activeWorkspaceId: ref<string | null>(null),
     findBashCommandForTask: () => undefined,
     getFileUrl: (id: string) => `file://${id}`,
     getSessionMediaUrl: (sid: string, id: string) => `media://${sid}/${id}`,

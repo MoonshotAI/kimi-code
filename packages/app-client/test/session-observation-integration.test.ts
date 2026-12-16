@@ -123,6 +123,8 @@ async function setup() {
   const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const stopClient = startKimiClient();
   const client = useKimiWebClient();
+  const { useWorkspaceViews } = await import('../src/composables/useWorkspaceViews');
+  const { activeWorkspaceId } = useWorkspaceViews();
   const clock = createClock.mock.results[0]!.value as ReturnType<typeof clockModule.useTaskClock>;
   cleanups.push(() => {
     clock.dispose();
@@ -190,7 +192,7 @@ async function setup() {
   const connection = (connected: boolean) => {
     handlers.onConnectionChange(connected);
   };
-  return { client, stopClient, useKimiWebClient, api, hostApi, clock, scopes, goal, hostEvent, connection, turn, conversation, agent, compaction, waitFor, baselines, event, filesStore, goalStore, approvalsStore, modelsStore, tasksStore, warningsStore, sessionsStore, sessionListStore, sessionViewsStore, configStore };
+  return { client, stopClient, useKimiWebClient, activeWorkspaceId, api, hostApi, clock, scopes, goal, hostEvent, connection, turn, conversation, agent, compaction, waitFor, baselines, event, filesStore, goalStore, approvalsStore, modelsStore, tasksStore, warningsStore, sessionsStore, sessionListStore, sessionViewsStore, configStore };
 }
 
 async function addRemoteWorkspace() {
@@ -380,13 +382,13 @@ it('reads trust for the active project when its failed SSH host becomes reachabl
   store.workspaces = [local!, remote];
   store.storedActiveWorkspaceId = remote.id;
   await nextTick();
-  expect(h.client.activeWorkspaceId.value).toBe(remote.id);
+  expect(h.activeWorkspaceId.value).toBe(remote.id);
   expect(h.client.activeWorkspaceTrust.value).toBeUndefined();
   expect(trust).not.toHaveBeenCalled();
 
   h.event('', { type: 'hostsChanged', hosts: [{ id: 'dev', host: 'dev', status: 'ready' }] });
   await vi.waitFor(() => expect(h.client.activeWorkspaceTrust.value).toBe(true));
-  expect(h.client.activeWorkspaceId.value).toBe(remote.id);
+  expect(h.activeWorkspaceId.value).toBe(remote.id);
   expect(trust).toHaveBeenCalledExactlyOnceWith(remote.id, expect.anything());
 });
 
@@ -431,7 +433,7 @@ it('cascades cleanup when an SSH host is removed and restores sessions when re-a
 
   h.event('', { type: 'hostsChanged', hosts: [] });
   expect(h.sessionsStore().activeSessionId).toBeUndefined();
-  expect(h.client.activeWorkspaceId.value).toBe('ws1');
+  expect(h.activeWorkspaceId.value).toBe('ws1');
   expect(workspacesStore().workspaces.map((w) => w.id)).toEqual(['ws1']);
   expect(workspacesStore().trustErrorByWorkspaceId['remote-ws']).toBeUndefined();
   expect(workspacesStore().trustLoadingByWorkspaceId['remote-ws']).toBe(false);
@@ -970,7 +972,7 @@ it('reloads stale workspace and session skills when revisiting a background work
   await h.modelsStore().loadSkillsForWorkspace('ws1');
   await h.modelsStore().loadSkillsForSession('a');
   h.client.selectWorkspace('ws2');
-  await vi.waitFor(() => expect(h.client.activeWorkspaceId.value).toBe('ws2'));
+  await vi.waitFor(() => expect(h.activeWorkspaceId.value).toBe('ws2'));
   h.api.listSkillsForWorkspace.mockClear();
   h.api.listSkills.mockClear();
 
@@ -1023,7 +1025,7 @@ it('retries stale workspace skills after a roots refresh is cancelled by a works
   });
   await vi.waitFor(() => expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1));
   h.client.selectWorkspace('ws2');
-  await vi.waitFor(() => expect(h.client.activeWorkspaceId.value).toBe('ws2'));
+  await vi.waitFor(() => expect(h.activeWorkspaceId.value).toBe('ws2'));
   workspaceRequest.resolve([]);
   await new Promise((resolve) => setTimeout(resolve, 20));
   h.api.listSkillsForWorkspace.mockClear();
@@ -1238,7 +1240,7 @@ it('does not refresh skills for untrusted or non-current workspaces', async () =
 
   workspacesStore().trustByWorkspaceId = { ws1: true, ws2: true };
   h.client.selectWorkspace('ws2');
-  await vi.waitFor(() => expect(h.client.activeWorkspaceId.value).toBe('ws2'));
+  await vi.waitFor(() => expect(h.activeWorkspaceId.value).toBe('ws2'));
   await vi.waitFor(() => expect(h.api.listSkillsForWorkspace).toHaveBeenCalledWith('ws2', expect.anything()));
   h.api.listSkillsForWorkspace.mockClear();
   h.api.listSkills.mockClear();

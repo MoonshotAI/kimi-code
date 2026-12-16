@@ -9,6 +9,7 @@ import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '@mo
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
 
 interface QueueActions {
   queued?: QueuedPromptView[];
@@ -172,7 +173,6 @@ function createMockClient() {
     turns,
     status,
     activeSessionId,
-    activeWorkspaceId: ref<string | null>('ws-1'),
     activeAppTasks: ref([]),
     pendingApprovals: ref([]),
     tasks: ref([]),
@@ -186,10 +186,8 @@ function createMockClient() {
     compaction: ref(null),
     hasMoreMessages: ref(false),
     loadingMoreMessages: ref(false),
-    workspacesView: ref([]),
     draftEntry: ref('newChat'),
     draftEntryNonce: ref(0),
-    visibleWorkspace: ref(null),
     activeSessionArchived: ref(false),
     activeSessionWorktree: ref(undefined),
     activeSessionEnvironment: ref('local'),
@@ -246,6 +244,7 @@ function createFilePreviewMock() {
 }
 
 beforeEach(() => {
+  showOnlyWorkspace('ws-1');
   localStorage.clear();
   vi.stubGlobal('Worker', TestWorker);
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });

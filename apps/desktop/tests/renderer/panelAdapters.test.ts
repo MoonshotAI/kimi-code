@@ -32,10 +32,8 @@ function openSession(id: string): void {
 }
 
 function storeBackedClient() {
-  const { activeWorkspaceId } = useWorkspaceViews();
   return {
     activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-    activeWorkspaceId,
     status: computed(() => ({
       cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
     })),

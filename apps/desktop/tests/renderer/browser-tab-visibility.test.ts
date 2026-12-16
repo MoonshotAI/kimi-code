@@ -3,6 +3,8 @@ import { createApp, nextTick, ref } from 'vue';
 import { expect, it, vi } from 'vitest';
 import { panelDraftContextKey, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { BrowserTabPayload } from '@moonshot-ai/app-client/panel';
+import { initClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
 import { showBrowserTab, openBrowserLinkTab } from '../../src/renderer/lib/browserTabVisibility';
 
 function panel() {
@@ -60,11 +62,12 @@ it('opens a background link tab without switching to it', async () => {
 });
 
 function realLinkPanel(activeSessionId: string | null) {
+  initClientApi(createFakeKimiWebApi());
+  showOnlyWorkspace(activeSessionId === null ? 'draft-workspace' : 'workspace');
   const client = {
     turns: ref([]),
     activeAppTasks: ref([]),
     activeSessionId: ref(activeSessionId),
-    activeWorkspaceId: ref(activeSessionId === null ? 'draft-workspace' : 'workspace'),
     auxiliaryConversations: {
       getEntry: vi.fn(() => undefined),
       activate: vi.fn(),

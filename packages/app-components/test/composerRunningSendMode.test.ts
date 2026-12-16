@@ -8,7 +8,6 @@ const clientState = vi.hoisted(() => ({
   activity: null as null | { value: string },
   working: null as null | { value: boolean },
   environment: null as null | { value: string },
-  visibleWorkspace: null as null | { value: { hostId?: string } | null },
   searchFiles: null as null | ((query: string) => Promise<unknown[]>),
 }));
 
@@ -19,13 +18,10 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   clientState.activity = vue.ref('idle');
   clientState.working = vue.ref(false);
   clientState.environment = vue.ref('local');
-  clientState.visibleWorkspace = vue.ref<{ hostId?: string } | null>(null);
   return {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
-      activeWorkspaceId: vue.ref('ws-1'),
-      visibleWorkspace: clientState.visibleWorkspace!,
       activity: clientState.activity!,
       working: clientState.working!,
       activeSessionEnvironment: clientState.environment!,
@@ -393,11 +389,15 @@ describe('Composer running send mode and first-time steer tip', () => {
 
   it('shows the host model setup pill and gates submit when the ready SSH host has no models', async () => {
     const { hostsStore } = await import('@moonshot-ai/app-client/stores');
+    const { showOnlyWorkspace } = await import('@moonshot-ai/app-client/testing');
+    const { initClientApi } = await import('../../app-client/src/client/api');
+    const hostApi = createFakeKimiWebApi({ listModels: async () => [], getConfig: async () => ({ providers: {} }) } as never);
+    initClientApi(createFakeKimiWebApi({ deviceApi: () => hostApi } as never));
     const { setDraft, submits, dialogs } = await mountFreshComposer('en');
     hostsStore().loaded = true;
     hostsStore().byId = { devbox: { id: 'devbox', host: 'dev.example.test', name: 'Build box', status: 'ready' } };
     hostsStore().accounts = { devbox: { status: 'signedOut', modelsReady: false } };
-    clientState.visibleWorkspace!.value = { hostId: 'devbox' };
+    showOnlyWorkspace('ws-1', { hostId: 'devbox' });
     await nextTick();
 
     const input = host.querySelector('[aria-label="Message input"]')!;

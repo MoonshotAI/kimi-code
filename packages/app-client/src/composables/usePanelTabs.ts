@@ -29,6 +29,7 @@ import {
   type TurnDiffTabPayload,
 } from '../panel/panelRegistry';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
+import { useWorkspaceViews } from './useWorkspaceViews';
 import type { LayoutMotion } from './useLayoutTransition';
 
 export interface PanelTabPresentation {
@@ -57,7 +58,6 @@ export interface PanelTabsClient {
   turns: Ref<ChatTurn[]>;
   activeAppTasks: Ref<AppTask[]>;
   activeSessionId: Ref<string | null>;
-  activeWorkspaceId: Ref<string | null>;
   auxiliaryConversations: PanelTabsConversations;
   getFileUrl: (fileId: string) => string;
   getSessionMediaUrl: (sessionId: string, fileId: string) => string;
@@ -115,6 +115,7 @@ export interface UsePanelTabsOptions {
 
 export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBrowserSuspended, browserPersistence, storage = defaultPanelStorage() }: UsePanelTabsOptions) {
   const { viewportWidth } = useViewportWidth();
+  const { activeWorkspaceId } = useWorkspaceViews();
 
   const previewAreaWidth = computed(() =>
     Math.max(0, viewportWidth.value - sideWidth.value),
@@ -951,7 +952,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   async function openSideChatTab(prompt?: string | PromptEnvelopeContent): Promise<{ sessionId: string | null; agentId: string | null; sent: boolean }> {
     const interactionAtCall = panelInteractionVersion.value;
-    const workspaceAtCall = client.activeWorkspaceId.value;
+    const workspaceAtCall = activeWorkspaceId.value;
     const present = (target: SideChatTarget, parentId: string): void => {
       const payload = {
         parentId,
@@ -961,9 +962,9 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       if (panelInteractionVersion.value === interactionAtCall) openTab('btw', payload);
       else addTabInBackground('btw', payload);
     };
-    if (!client.activeSessionId.value && client.activeWorkspaceId.value) {
+    if (!client.activeSessionId.value && activeWorkspaceId.value) {
       const created = await client.startSessionAndOpenSideChat(
-        client.activeWorkspaceId.value,
+        activeWorkspaceId.value,
         prompt,
       );
       if (!created) return { sessionId: null, agentId: null, sent: false };
@@ -1239,11 +1240,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const DRAFT_CONTEXT_PREFIX = '__draft__:';
   const panelContextKey = computed(() => {
     const sessionId = client.activeSessionId.value;
-    return sessionId || panelDraftContextKey(client.activeWorkspaceId.value ?? 'none');
+    return sessionId || panelDraftContextKey(activeWorkspaceId.value ?? 'none');
   });
 
   let displayedContextKey = panelContextKey.value;
-  let displayedWorkspaceId = client.activeWorkspaceId.value;
+  let displayedWorkspaceId = activeWorkspaceId.value;
   watch(panelContextKey, (newKey, oldKey) => {
     withoutMotion(() => {
       const leavingId = oldKey.startsWith(DRAFT_CONTEXT_PREFIX) ? null : oldKey;
@@ -1286,7 +1287,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       destroyedContexts.delete(newKey);
       if (!promotion) restoreSnapshot(newKey);
       displayedContextKey = newKey;
-      displayedWorkspaceId = client.activeWorkspaceId.value;
+      displayedWorkspaceId = activeWorkspaceId.value;
     });
   });
 
