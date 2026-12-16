@@ -21,6 +21,19 @@ export function resultPart(result) {
   return (result.repeatEach ?? 1) > 1 ? 'repeat' : 'e2e';
 }
 
+export function matchesRun(result, run, required = false) {
+  if (!required && result.runId === undefined && result.attempt === undefined && result.shardSource === undefined) return true;
+  return typeof result.runId === 'string' && result.runId === String(run.id)
+    && Number.isSafeInteger(result.attempt) && result.attempt > 0 && result.attempt === run.attempt
+    && typeof result.shardSource === 'string' && result.shardSource === result.source;
+}
+
+export function validCase(entry) {
+  return typeof entry?.projectName === 'string' && typeof entry.file === 'string' && typeof entry.title === 'string'
+    && typeof entry.status === 'string' && (entry.metrics === undefined ||
+      (Array.isArray(entry.metrics) && entry.metrics.every(metric => typeof metric?.name === 'string')));
+}
+
 function comparedAs(result) {
   const part = resultPart(result);
   if (part === 'artifacts') return result.source ?? part;
@@ -57,16 +70,18 @@ export function nightIndex(record) {
   const passed = new Set();
   const files = new Set();
   if (record.missing === true) return { missing: true, failed, passed, files };
+  const incomplete = record.execution?.complete === false;
   for (const result of record.results) {
+    if (incomplete && comparedAs(result) === 'e2e') continue;
     for (const failure of result.failures ?? []) failed.add(failureIdentity(result, failure));
     for (const entry of result.cases ?? []) if (entry.status === 'passed') passed.add(caseIdentity(result, entry));
     for (const entry of result.files ?? []) if (entry.passed + entry.failed > 0) files.add(fileIdentity(result, entry));
   }
-  return { missing: false, failed, passed, files };
+  return { missing: false, incomplete, failed, passed, files };
 }
 
 export function statusOn(index, result, failure) {
-  if (index.missing) return 'unknown';
+  if (index.missing || (index.incomplete && comparedAs(result) === 'e2e')) return 'unknown';
   if (index.failed.has(failureIdentity(result, failure))) return 'failed';
   if (SUITES.includes(result.suite)) return index.files.has(fileIdentity(result, failure)) ? 'passed' : 'absent';
   return index.passed.has(failureIdentity(result, failure)) ? 'passed' : 'absent';
@@ -98,10 +113,16 @@ export function markText(mark) {
   return '之前几晚没有它的记录';
 }
 
-function readRecord(dir, id) {
+function readRecord(dir, { id, sha, attempt }) {
   const record = JSON.parse(readFileSync(join(dir, RECORD_FILE), 'utf8'));
   if (record?.schema !== 1 || !Array.isArray(record.jobs) || !Array.isArray(record.results) || typeof record.run?.createdAt !== 'string') throw new Error(`${RECORD_FILE} 不是 schema 1 的每晚记录`);
   if (String(record.run.id) !== String(id)) throw new Error(`${RECORD_FILE} 记的是运行 ${record.run.id}，不是运行 ${id}`);
+  if (!sha || record.run.sha !== sha) throw new Error(`${RECORD_FILE} 的提交与运行 ${id} 不一致`);
+  if (attempt && record.run.attempt !== attempt) throw new Error(`${RECORD_FILE} 的尝试号与运行 ${id} 不一致`);
+  if (record.results.some(r => !r || !matchesRun(r, record.run)
+    || (r.cases !== undefined && (!Array.isArray(r.cases) || !r.cases.every(validCase))))) {
+    throw new Error(`${RECORD_FILE} 包含错配或损坏的分片`);
+  }
   return record;
 }
 
@@ -124,7 +145,7 @@ export async function downloadHistory({ github, run, dir, download, most = EARLI
     const target = join(dir, String(night.id));
     try {
       download(night.id, target);
-      nights.push(readRecord(target, night.id));
+      nights.push(readRecord(target, night));
     } catch (error) {
       reasons.push(failureReason(error));
       nights.push(unknownNight(night));
