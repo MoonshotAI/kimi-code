@@ -15,7 +15,7 @@ export function createTestLoop(options: TestLoopOptions): Loop {
   if (hooks === undefined) return createLoop({ ...rest, hook });
   const registry = createLoopHookRegistry();
   for (const registration of hooks) {
-    registry.addLoopHook(registration as never);
+    registry.addLoopHook(registration);
   }
   const loop = createLoop({ ...rest, hook: registry.hook });
   registries.set(loop, registry);

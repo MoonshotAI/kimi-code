@@ -1,12 +1,10 @@
 import type {
   ApprovalResponse,
+  PermissionPolicyContext,
   PermissionPolicyResolution,
+  ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
 import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
 import type { PlanResolvedEvent, PlanSubmittedEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 
@@ -23,8 +21,8 @@ export class ExitPlanModeReview {
   ) {}
 
   async requestApproval(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
+    context: PermissionPolicyContext,
+  ): Promise<ToolAuthorizationDecision | undefined> {
     const display = context.execution.display;
     if (display?.kind !== 'plan_review') return undefined;
     if (display.plan.trim().length === 0) return undefined;
@@ -87,6 +85,7 @@ export class ExitPlanModeReview {
         result: {
           isError: true,
           output: 'Plan rejected by user. Plan mode deactivated.',
+          stopTurn: true,
         },
       };
     }
@@ -110,6 +109,7 @@ export class ExitPlanModeReview {
       result: {
         isError: true,
         output: 'Plan rejected by user. Plan mode remains active.',
+        stopTurn: true,
       },
     };
   }

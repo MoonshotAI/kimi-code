@@ -19,7 +19,7 @@ import { SubagentGrid } from '@moonshot-ai/app-components';
 import { TodoCard } from '@moonshot-ai/app-components';
 import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
-import { Icon, IconButton, installImeCompositionLatch, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
@@ -157,6 +157,7 @@ function openLatestPlan(): void {
 
 const composerRef = ref<{
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean;
+  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
   insertQuote: (quote: string, comment?: string, source?: string) => void;
   insertPathMention: (path: string, kind: 'file' | 'folder') => void;
   insertScreenshotAnnotation: (file: File, comment: string) => void;
@@ -194,6 +195,10 @@ function loadForEdit(value: string, snapshot?: ComposerDocumentSnapshot): boolea
   if (!composerRef.value) return false;
   composerRef.value.loadForEdit(value, snapshot);
   return true;
+}
+
+function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
+  composerRef.value?.rememberInHistory?.(text, snapshot);
 }
 
 function insertQuote(quote: string, comment?: string, source?: string): boolean {
@@ -402,7 +407,6 @@ function onDockResize(): void {
 }
 
 onMounted(() => {
-  installImeCompositionLatch();
   document.fonts?.ready.then(resetPillCollapse);
   if (typeof ResizeObserver !== 'function' || !dockRef.value) return;
   dockResizeObserver = new ResizeObserver(onDockResize);
@@ -421,7 +425,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
 </script>
 
 <template>

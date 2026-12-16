@@ -74,4 +74,4 @@ One PR may carry several changesets — a library plus affected products, or sev
 1. Run `git status` / `git diff --name-only` to see which packages actually changed.
 2. Apply section 1; if no changeset is needed, stop.
 3. Pick the package(s) and bump level(s), and write the sentence(s).
-4. **Show the changeset text to whoever requested the work and get their confirmation before committing.**
+4. For `patch` and `minor`, commit directly without asking for confirmation first; show the changeset file paths and text in your final reply to the user. Only `major` requires stopping to ask (see section 3).

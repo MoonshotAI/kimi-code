@@ -9,6 +9,7 @@ export default {
   retryScreenshot: '重试上传截图',
   title: '标注网页',
   cancelPick: '取消标注',
+  pickHint: '点击选择元素 · {modifier}+滚轮 选择父元素 · Esc 取消',
   group: '网页',
   comment: '评论',
   commentPlaceholder: '描述希望如何修改，或直接加入输入框',
@@ -23,4 +24,8 @@ export default {
   named: '{kind}：{name}',
   numbered: '{kind} · {number}',
   kind: { button: '按钮', input: '输入框', image: '图片', link: '链接', heading: '标题', element: '元素', region: '区域' },
+  discardDraftTitle: '丢弃草稿？',
+  discardDraftMessage: '已输入的评论尚未保存，关闭后将丢失。',
+  discardDraftConfirm: '丢弃',
+  discardDraftCancel: '取消',
 };

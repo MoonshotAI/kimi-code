@@ -44,10 +44,29 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node }}
-          node-version-file: .nvmrc
+          node-version-file: ${{ inputs.node == '' && '.nvmrc' || '' }}
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      - name: Reuse the locked MSYS2 packages for the native manifest tests
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v5
+        with:
+          path: apps/desktop/resources-stage/windows-bash-cache
+          key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
+      - name: Provide unzip without putting GNU tar or Bash on PATH
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'manifest-runtime'
+          node --input-type=module -e "import { prepareWindowsBash } from './apps/desktop/scripts/prepare-windows-bash.mjs'; await prepareWindowsBash({ outputDir: process.argv[1] })" "$runtime"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tools = New-Item -ItemType Directory -Path "$runtime/manifest-tools" -Force
+          Copy-Item "$runtime/usr/bin/unzip.exe", "$runtime/usr/bin/msys-*.dll" -Destination $tools
+          & (Join-Path $tools.FullName 'unzip.exe') -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tools.FullName >> $env:GITHUB_PATH
       - name: Build the screenshot helpers the Desktop tests load
         if: runner.os != 'Linux'
         run: pnpm --filter kimi-code-app run build:native:screenshot

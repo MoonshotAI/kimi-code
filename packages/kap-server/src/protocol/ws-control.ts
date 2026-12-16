@@ -20,6 +20,7 @@ import {
   agentEventMessageSchema,
   contextEventMessageSchema,
   goalEventMessageSchema,
+  queueEventMessageSchema,
   todoEventMessageSchema,
 } from './ws-agent';
 import {
@@ -213,7 +214,7 @@ export const agentEventOperation = {
   kind: 'event',
   messageSchema: agentEventMessageSchema,
   description:
-    'Status (idle, running or compacting), model, thinking effort, permission mode and plan / swarm / tower mode switches of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client copy. Request retries ride on the running turn.',
+    'Status (idle, running or compacting), pending manual compaction (scheduled after the active turn), model, thinking effort, permission mode and plan / swarm / tower mode switches of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client copy. Request retries ride on the running turn.',
 } as const satisfies WsOperationDefinition;
 
 export const contextEventOperation = {
@@ -241,6 +242,15 @@ export const todoEventOperation = {
   messageSchema: todoEventMessageSchema,
   description:
     'Todo list of one subscribed agent, sent when a connection starts receiving that agent and on every change, including undo; it replaces the client list.',
+} as const satisfies WsOperationDefinition;
+
+export const queueEventOperation = {
+  type: 'queue',
+  direction: 'server_to_client',
+  kind: 'event',
+  messageSchema: queueEventMessageSchema,
+  description:
+    'Waiting prompt queue of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client list. Manual compactions are scheduled at the turn boundary and reported on the agent frame as pending_compaction instead of queue items. Live updates also carry canceled_prompt_ids for prompts withdrawn since the previous frame (distinct from prompts that left the queue to start a turn).',
 } as const satisfies WsOperationDefinition;
 
 export const conversationEventOperations = [
@@ -337,5 +347,6 @@ export const wsOperations = [
   contextEventOperation,
   goalEventOperation,
   todoEventOperation,
+  queueEventOperation,
   ...conversationEventOperations,
 ] as const satisfies readonly WsOperationDefinition[];

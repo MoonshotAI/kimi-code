@@ -13,6 +13,7 @@ import {
   flushTelemetry,
   installCrashHandlers,
   setTelemetryContext,
+  setTelemetryIdentity,
   shutdownTelemetry,
   track,
   withTelemetryContext,
@@ -127,6 +128,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    setIdentity: setTelemetryIdentity,
     flush: () => flushTelemetry(),
   };
   const harness = createKimiHarness({
