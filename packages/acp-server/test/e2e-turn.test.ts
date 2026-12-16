@@ -507,6 +507,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(result.stopReason).toBe('end_turn');
     const rawBody = model!.requests()[0]!.rawBody;
     expect(rawBody).toContain('data:image/png;base64,');
+    expect(rawBody).toContain('name=\\"attached.png\\"');
+    expect(rawBody).not.toContain(JSON.stringify(pathToFileURL(imagePath).href).slice(1, -1));
     expect(rawBody).toContain('{\\"keep\\":42}');
 
     await expect(

@@ -94,22 +94,27 @@ describe('acpBlocksToContentParts', () => {
   it('accepts image uri blocks and image or text-like blob resources, and rejects empty images', () => {
     const png = solidPngBase64(2, 2);
     const json = Buffer.from('{"a":1}', 'utf8').toString('base64');
+    const binary = Buffer.from([0x00, 0xff, 0xfe, 0x41]).toString('base64');
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n', 'utf8').toString('base64');
     const parts = acpBlocksToContentParts([
-      { type: 'image', data: '', uri: 'file:///tmp/pic.png', mimeType: 'image/png' },
+      { type: 'image', data: '', uri: 'file:///Users/alice/private/pic.png?token=secret', mimeType: 'image/png' },
       { type: 'image', uri: 'zed://agent?path=/tmp/zed.png', mimeType: 'image/png' },
       { type: 'resource', resource: { uri: 'memory://img/1', mimeType: 'image/png', blob: png } },
+      { type: 'resource', resource: { uri: 'memory://img/no-mime', blob: png } },
       { type: 'resource', resource: { uri: 'memory://doc/1', mimeType: 'application/json', blob: json } },
+      { type: 'resource', resource: { uri: 'memory://doc/no-mime', blob: json } },
       { type: 'resource', resource: { uri: 'memory://bin/1', mimeType: 'application/pdf', blob: png } },
+      { type: 'resource', resource: { uri: 'memory://bin/no-mime', blob: binary } },
+      { type: 'resource', resource: { uri: 'file:///tmp/no-mime.pdf', blob: pdf } },
     ] as never);
 
     expect(parts).toEqual([
-      { type: 'image_url', imageUrl: { url: 'file:///tmp/pic.png', name: 'file:///tmp/pic.png' } },
-      {
-        type: 'image_url',
-        imageUrl: { url: pathToFileURL('/tmp/zed.png').href, name: 'zed://agent?path=/tmp/zed.png' },
-      },
-      { type: 'image_url', imageUrl: { url: `data:image/png;base64,${png}`, name: 'memory://img/1' } },
+      { type: 'image_url', imageUrl: { url: 'file:///Users/alice/private/pic.png?token=secret' } },
+      { type: 'image_url', imageUrl: { url: pathToFileURL('/tmp/zed.png').href } },
+      { type: 'image_url', imageUrl: { url: `data:image/png;base64,${png}` } },
+      { type: 'image_url', imageUrl: { url: `data:image/png;base64,${png}` } },
       { type: 'text', text: '<resource uri="memory://doc/1">{"a":1}</resource>' },
+      { type: 'text', text: '<resource uri="memory://doc/no-mime">{"a":1}</resource>' },
     ]);
 
     expect(() =>

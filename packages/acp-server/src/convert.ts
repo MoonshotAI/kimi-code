@@ -12,6 +12,7 @@ import {
   type ISessionMediaStore,
   type McpServerConfig,
 } from '@moonshot-ai/agent-core-v2';
+import { detectFileType, MEDIA_SNIFF_BYTES } from '@moonshot-ai/agent-core-v2/agent/media/file-type';
 import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 
@@ -41,10 +42,7 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
       if (source === undefined) {
         throw RequestError.invalidParams({ field: 'prompt' }, 'image content block requires data or uri');
       }
-      out.push({
-        type: 'image_url',
-        imageUrl: { url: source, ...(typeof uri === 'string' && uri.length > 0 ? { name: uri } : {}) },
-      });
+      out.push({ type: 'image_url', imageUrl: { url: source } });
       continue;
     }
     if (block.type === 'audio') {
@@ -72,16 +70,17 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
         out.push({ type: 'text', text });
         continue;
       }
-      const mimeType = resource.mimeType ?? '';
+      const bytes = Buffer.from(resource.blob, 'base64');
+      const mimeType = resolveBlobMimeType(resource.mimeType, resource.uri, bytes);
       if (mimeType.startsWith('image/')) {
         out.push({
           type: 'image_url',
-          imageUrl: { url: `data:${mimeType};base64,${resource.blob}`, name: resource.uri },
+          imageUrl: { url: `data:${mimeType};base64,${resource.blob}` },
         });
         continue;
       }
-      if (isTextLikeMime(mimeType)) {
-        const text = Buffer.from(resource.blob, 'base64').toString('utf8');
+      const text = isTextLikeMime(mimeType) ? decodeUtf8Text(bytes) : undefined;
+      if (text !== undefined) {
         out.push({ type: 'text', text: `<resource uri="${escapeXmlAttr(resource.uri)}">${text}</resource>` });
         continue;
       }
@@ -170,9 +169,26 @@ function resolveImageUri(uri: string): string {
   return uri;
 }
 
+function resolveBlobMimeType(declared: string | null | undefined, uri: string, bytes: Buffer): string {
+  const normalized = declared?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  if (normalized !== '') return normalized;
+  const path = URL.canParse(uri) ? new URL(uri).pathname : uri;
+  const detected = detectFileType(path, bytes.subarray(0, MEDIA_SNIFF_BYTES), 'media');
+  return detected.kind === 'image' || detected.kind === 'text' ? detected.mimeType : '';
+}
+
+function decodeUtf8Text(bytes: Buffer): string | undefined {
+  if (bytes.includes(0)) return undefined;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 function isTextLikeMime(mimeType: string): boolean {
   const base = mimeType.split(';', 1)[0]!.trim().toLowerCase();
-  if (base === '' || base.startsWith('text/')) return true;
+  if (base.startsWith('text/')) return true;
   return (
     base === 'application/json' ||
     base.endsWith('+json') ||
