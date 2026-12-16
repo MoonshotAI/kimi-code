@@ -10,6 +10,10 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `configured-tools-limit-the-first-turn` | 模型只能看到和使用 Read。即使主动调用被禁用的 Write 和未列入允许列表的 Edit，原文件也不变，副本不生成 | #1735 · [全局工具开关](../../../../docs/zh/configuration/config-files.md#tools) | 契约：逐次检查可见集合，Read 返回文件内容。造景：模型刻意发出两个未提供的工具调用，分别核对拒绝原因 |
+| `external-config-changes-reach-the-session` | 监视开启时外部编辑触发错误提示，同次保存的有效规则在下一轮生效。关闭时原会话仍能写入，重启后才按新规则拒绝 | #4015 · [监视配置](../../../../docs/zh/configuration/config-files.md#watch) | 契约：用分段回复区分用户输入和配置诊断，不主动重载。ACP 不显示配置告警，只测关闭监视。造景：编辑时用 held 暂停回复，关闭监视的对照让回复分段到达，避免快速客户端在配置重读前就完成下一轮 |
+| `global-instructions-survive-discard-and-restart` | 窗口设置保存全局指令，取消离开仍可编辑，再放弃草稿。重启后续聊，新会话同时使用全局和项目指令 | #5262 · [全局指令文件](../../../../docs/zh/configuration/data-locations.md) | 契约：确认原文再编辑，保存和放弃后都查用户目录里的文件，项目文件不变。只在 Web、Desktop 有此设置页 |
+| `new-sessions-start-in-plan-mode` | 首次提问按配置进入计划模式。手动退出后，新会话仍受计划模式约束，不能写入普通文件 | #6506 核对[新会话默认值](../../../../docs/zh/configuration/config-files.md) | 契约：同时核对模型提醒、切换状态、写入失败原因和磁盘。无命令行参数 |
 | `default-permission-mode-controls-the-first-edit` | 首次启动后直接编辑文件。未设置默认模式时先看到审批且文件原样，批准后才改动。设置 `auto` 时直接完成同一次编辑 | 沿用 #6326 的审批前磁盘核对，补 G05 | 两个用例使用独立目录，只改变 `default_permission_mode`。契约见[配置文件](../../../../docs/zh/configuration/config-files.md)。 |
 | `invalid-config-sections-are-shown` | 配置里有写错的段时，启动时、编辑配置并 reload 后、重启后都显示是哪一段错了，会话照常能用 | 修 bug #5657（配置写错时界面看不到）；守 #4951 | 契约（负责人定）：TUI、Desktop、Web 必须看得到。提示原文 `Ignored invalid config section [...]` 是现状，产品改措辞时同步改。ACP 排除是现状：服务端目前只把重试进度发成通知 |
 | `invalid-config-sections-do-not-block-sessions` | 配置里有写错的段时，照样能开新会话、能恢复旧会话 | #5582；守 #4951 | 契约（负责人定）：写错的配置不挡会话。造景：具体写错哪一段 |

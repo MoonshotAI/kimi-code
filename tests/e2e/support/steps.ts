@@ -167,6 +167,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   init: () => '用户用 /init 生成 AGENTS.md',
   useSkill: (name) => `用户使用技能${quote(name)}`,
   switchModel: (name) => `用户把模型换成${quote(name)}`,
+  editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
   setSubagentModel: (name) => `用户在设置里把子 agent 的模型换成${quote(name)}`,
   setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,
   installPlugin: (name) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任`,

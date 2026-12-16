@@ -301,6 +301,11 @@ export const VERBS = {
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
   switchModel: { on: SURFACES, checksInterface: false },
+  editGlobalInstructions: {
+    on: ['desktop', 'web'],
+    absentBecause: 'Only Desktop and Web have a settings editor for the global AGENTS.md file.',
+    checksInterface: true,
+  },
   setSubagentModel: {
     on: ['tui', 'desktop', 'web'],
     absentBecause: 'An ACP editor picks only the model of the session it shows; ACP offers no option for the model subagents use.',
@@ -722,6 +727,7 @@ interface VerbSignatures {
   init(): Promise<void>;
   useSkill(name: string): Promise<void>;
   switchModel(name: string): Promise<void>;
+  editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
   setThinkingEffort(effort: string): Promise<void>;
   installPlugin(name: string): Promise<void>;

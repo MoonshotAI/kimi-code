@@ -217,6 +217,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().switchModel(name);
   }
 
+  editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void> {
+    return this.window().editGlobalInstructions(previous, draft, action);
+  }
+
   setSubagentModel(name: string): Promise<void> {
     return this.window().setSubagentModel(name);
   }

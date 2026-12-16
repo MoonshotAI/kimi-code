@@ -154,6 +154,7 @@ const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
 const DELETION_FAILED = 'Deletion failed';
 const ARCHIVED_SETTINGS = 'Archived Sessions';
 const AGENT_SETTINGS = 'Agent & Sessions';
+const GLOBAL_INSTRUCTIONS = 'Global AGENTS.md';
 const SUBAGENT_MODEL = 'Subagent model';
 const SUBAGENT_EFFORT = 'Thinking effort';
 const MODEL_DEFAULT_EFFORT = 'Model default';
@@ -1579,6 +1580,45 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const now = await this.modelName();
       return now === name || now?.startsWith(`${name}${MODEL_SUFFIX}`) === true ? true : undefined;
     });
+  }
+
+  async editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void> {
+    const verb = 'editGlobalInstructions()';
+    const settings = await this.openSettings(verb, AGENT_SETTINGS);
+    const open = settings.getByRole('button', { name: /^Global AGENTS\.md\b/ });
+    const editor = settings.getByRole('textbox', { name: GLOBAL_INSTRUCTIONS, exact: true });
+    const save = settings.getByRole('button', { name: 'Save', exact: true });
+    const dirty = settings.getByText('Unsaved changes', { exact: true });
+    const back = settings.getByRole('button', { name: `Back to ${AGENT_SETTINGS}`, exact: true });
+    await this.press(verb, GLOBAL_INSTRUCTIONS, open);
+    const loaded = await editor.inputValue({ timeout: TIMEOUTS.wait });
+    if (loaded !== previous || draft === loaded) {
+      await this.closeSettings(verb, settings);
+      throw new Error(`${verb} ${loaded === previous ? 'would not change the instructions' : 'found different saved instructions'}.`);
+    }
+
+    await this.fill(verb, GLOBAL_INSTRUCTIONS, editor, draft);
+    await this.wait('the draft to appear as unsaved', async () =>
+      (await editor.inputValue()) === draft && (await save.isEnabled()) && (await dirty.isVisible()) ? true : undefined,
+    );
+    if (action === 'save') {
+      await this.press(verb, 'Save', save);
+      await this.wait('the saved draft to become clean', async () =>
+        (await save.isDisabled()) && !(await dirty.isVisible()) && (await editor.inputValue()) === draft ? true : undefined,
+      );
+    } else {
+      const dialog = this.page.getByRole('dialog', { name: 'Discard unsaved changes', exact: true });
+      await this.press(verb, 'Back', back);
+      await this.press(verb, CANCEL, dialog.getByRole('button', { name: CANCEL, exact: true }));
+      await this.wait('Cancel to keep the unsaved text', async () =>
+        !(await dialog.isVisible()) && (await editor.inputValue()) === draft && (await save.isEnabled()) ? true : undefined,
+      );
+      await this.press(verb, 'Back', back);
+      await this.press(verb, 'Discard changes', dialog.getByRole('button', { name: 'Discard changes', exact: true }));
+      await this.press(verb, GLOBAL_INSTRUCTIONS, open);
+      if (await editor.inputValue({ timeout: TIMEOUTS.wait }) !== previous) throw new Error(`${verb} lost the saved instructions after discarding a draft.`);
+    }
+    await this.closeSettings(verb, settings);
   }
 
   async setSubagentModel(name: string): Promise<void> {

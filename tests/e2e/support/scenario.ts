@@ -221,6 +221,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
   readonly clock: (time: string) => Promise<void>;
+  readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
@@ -240,6 +241,7 @@ interface RunningContext {
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
   readonly clock: (time: string) => Promise<void>;
+  readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
@@ -860,6 +862,14 @@ class ScenarioSession {
             await writeFile(clockFileOf(home), timeOf(time));
           },
           stepOptions({ action: 'clock', args: [time] }, callerLocation()),
+        ),
+      expectGlobalInstructions: (content) =>
+        base.step(
+          '检查 Kimi 用户目录中的全局 AGENTS.md',
+          async () => {
+            expect(await readIfPresent(join(home.dataDir, 'AGENTS.md')), 'global AGENTS.md').toBe(content);
+          },
+          stepOptions({ action: 'expectGlobalInstructions', args: [content] }, callerLocation()),
         ),
       configure: (edit) =>
         base.step(
