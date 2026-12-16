@@ -8,7 +8,7 @@ import {
 } from '#/app/managedPolicy/managedPolicy';
 import { loadMcpServersDetailed, mergeMcpServerEntries } from '#/app/mcpConfig/configLoader';
 import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpServerConfigEntry } from '#/mcpCore/config-override';

@@ -12,10 +12,10 @@ import type {
   ManagedPluginDescriptor,
   ManagedPluginsPolicy,
 } from '#/app/managedPolicy/managedPolicy';
-import { PluginAvailabilityStore } from '#/app/plugin/availability';
-import { PluginManager } from '#/app/plugin/manager';
+import { PluginAvailabilityStore } from '#/features/plugin/app/availability';
+import { PluginManager } from '#/features/plugin/app/manager';
 
-import { stubSkill } from '../../features/skill/catalog/stubs';
+import { stubSkill } from '../../../features/skill/catalog/stubs';
 
 async function isolatedTmpdir(): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'kimi-isolated-tmp-'));

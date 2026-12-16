@@ -17,8 +17,8 @@ import {
   type McpConfigWriteEvent,
 } from '#/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { PluginReloadEvent } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';

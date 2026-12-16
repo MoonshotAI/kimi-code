@@ -16,7 +16,7 @@ export type { EnvironmentStatusChangedEvent } from '@moonshot-ai/agent-core-v2/a
 export type { SessionMetaUpdatedEvent } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 export type { GoalUpdatedEvent } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
 export type { SkillActivatedEvent } from '@moonshot-ai/agent-core-v2/features/skill/skillOps';
-export type { PluginCommandActivatedEvent } from '@moonshot-ai/agent-core-v2/agent/pluginCommand/pluginCommand';
+export type { PluginCommandActivatedEvent } from '@moonshot-ai/agent-core-v2/features/plugin/agent/pluginCommand/pluginCommand';
 export type { ErrorEvent, WarningEvent } from '@moonshot-ai/agent-core-v2/errors';
 export type { UsageStatus } from '@moonshot-ai/agent-core-v2/features/usage/agent/usage';
 

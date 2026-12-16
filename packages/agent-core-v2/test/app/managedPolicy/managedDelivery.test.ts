@@ -28,7 +28,7 @@ import { IMcpManagementService } from '#/app/mcpManagement/mcpManagement';
 import { McpManagementService } from '#/app/mcpManagement/mcpManagementService';
 import { IMcpRegistryService } from '#/app/mcpRegistry/mcpRegistry';
 import { McpRegistryService } from '#/app/mcpRegistry/mcpRegistryService';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';

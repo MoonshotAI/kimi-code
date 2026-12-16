@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { zipArchive } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { extractZip } from '#/app/plugin/archive';
+import { extractZip } from '#/features/plugin/app/archive';
 
 describe('plugin archive extraction', () => {
   let dir: string;

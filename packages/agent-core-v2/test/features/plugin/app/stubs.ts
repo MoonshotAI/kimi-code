@@ -1,11 +1,11 @@
 import { Event, type Emitter } from '#/_base/event';
-import type { IPluginService } from '#/app/plugin/plugin';
+import type { IPluginService } from '#/features/plugin/app/plugin';
 import type {
   EnabledPluginSessionStart,
   PluginMutationSummary,
   PluginReloadEvent,
   ReloadSummary,
-} from '#/app/plugin/types';
+} from '#/features/plugin/app/types';
 
 interface StubPluginServiceOptions {
   readonly sessionStarts: readonly EnabledPluginSessionStart[];

@@ -12,7 +12,7 @@ import { IManagedPolicyService, type ManagedMcpPolicy } from '#/app/managedPolic
 import { IMcpConfigEditor, McpConfigEditor, type McpConfigProject } from '#/app/mcpConfig/configEditor';
 import { IMcpConfigStore, McpConfigStore } from '#/app/mcpConfig/configStore';
 import { IMcpManagementService, type McpServerProbeResult } from '#/app/mcpManagement/mcpManagement';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ErrorCodes } from '#/errors';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';

@@ -9,7 +9,7 @@ import {
   isMcpServerAllowedByPolicy,
 } from '#/app/managedPolicy/managedPolicy';
 import { IMcpManagementService } from '#/app/mcpManagement/mcpManagement';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ErrorCodes, Error2 } from '#/errors';
 import {

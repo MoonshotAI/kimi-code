@@ -16,8 +16,8 @@ import {
 import { MCP_SECTION, mcpTunablesFromSection, type McpSection } from '#/app/mcpConfig/configSection';
 import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { PluginMcpServerEntry } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { PluginMcpServerEntry } from '#/features/plugin/app/types';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpServerConfigEntry } from '#/mcpCore/config-override';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { parseManifest, PLUGIN_SYSTEM_PROMPT_MAX_BYTES } from '#/app/plugin/manifest';
+import { parseManifest, PLUGIN_SYSTEM_PROMPT_MAX_BYTES } from '#/features/plugin/app/manifest';
 
 describe('plugin manifest parser', () => {
   let dir: string;

@@ -20,8 +20,8 @@ import {
   type GlobalMcpServerConfig,
 } from '#/app/mcpConfig/configStore';
 import { locateCheckout } from '#/app/git/workTree';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { PluginMcpServerEntry } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { PluginMcpServerEntry } from '#/features/plugin/app/types';
 import { IMcpRegistryService, mcpServerConfigsEqual } from '#/app/mcpRegistry/mcpRegistry';
 import { McpRegistryService } from '#/app/mcpRegistry/mcpRegistryService';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';

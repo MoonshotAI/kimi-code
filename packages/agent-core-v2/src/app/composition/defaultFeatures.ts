@@ -13,6 +13,7 @@ import { InteractionFeature } from '#/features/interaction/interactionFeature';
 import { InterruptionReminderFeature } from '#/features/interruptionReminder/interruptionReminderFeature';
 import { NotifyFeature } from '#/features/notify/notifyFeature';
 import { PlanFeature } from '#/features/plan/planFeature';
+import { PluginFeature } from '#/features/plugin/pluginFeature';
 import { PromptPredictionFeature } from '#/features/promptPrediction/promptPredictionFeature';
 import { ProviderCatalogFeature } from '#/features/providerCatalog/providerCatalogFeature';
 import { ReminderFeature } from '#/features/reminder/reminderFeature';
@@ -39,6 +40,7 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   PromptPredictionFeature,
   DateChangeFeature,
   PlanFeature,
+  PluginFeature,
   FileHistoryFeature,
   ExternalHooksFeature,
   DebugEventsFeature,

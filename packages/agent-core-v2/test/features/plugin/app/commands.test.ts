@@ -8,7 +8,7 @@ import {
   expandCommandArguments,
   loadPluginCommand,
   parseCommandText,
-} from '#/app/plugin/commands';
+} from '#/features/plugin/app/commands';
 
 describe('plugin command parser', () => {
   let dir: string;

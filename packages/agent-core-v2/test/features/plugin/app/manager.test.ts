@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PluginManager } from '#/app/plugin/manager';
+import { PluginManager } from '#/features/plugin/app/manager';
 import { discoverFileSkills } from '#/features/skill/catalog/fileSkillDiscovery';
 
 describe('PluginManager', () => {

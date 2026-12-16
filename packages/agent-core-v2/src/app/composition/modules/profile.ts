@@ -5,10 +5,6 @@ import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifi
 import { AgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifierService';
 import { IAgentCommandService } from '#/agent/command/agentCommand';
 import { AgentCommandService } from '#/agent/command/agentCommandService';
-import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
-import { AgentPluginService } from '#/agent/plugin/agentPluginService';
-import { IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
-import { AgentPluginCommandService } from '#/agent/pluginCommand/pluginCommandService';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { AgentProfileService } from '#/agent/profile/profileService';
 import { IAgentSubagentModelsReminderService } from '#/agent/subagentModelsReminder/subagentModelsReminder';
@@ -61,9 +57,7 @@ export function profileModule(): CompositionModule {
       add(IAgentCommandService, AgentCommandService, ScopeActivation.OnScopeCreated, 'command');
       add(IAgentAgentsMdReminderService, AgentAgentsMdReminderService, ScopeActivation.OnScopeCreated, 'agentsMdReminder');
       add(IAgentSubagentModelsReminderService, AgentSubagentModelsReminderService, ScopeActivation.OnScopeCreated, 'subagent');
-      add(IAgentPluginService, AgentPluginService, ScopeActivation.OnScopeCreated, 'agentPlugin');
       add(IAgentChangeNotifierService, AgentChangeNotifierService, ScopeActivation.OnScopeCreated, 'changeNotifier');
-      add(IAgentPluginCommandService, AgentPluginCommandService, ScopeActivation.OnScopeCreated, 'pluginCommand');
       add(IAgentProfileService, AgentProfileService, ScopeActivation.OnScopeCreated, 'profile');
     },
   };

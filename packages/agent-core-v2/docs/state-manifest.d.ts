@@ -49,7 +49,7 @@
 //     workspaceContext.additionalDirs    src/session/workspaceContext/workspaceContextService.ts
 //     workspaceContext.workDir           src/session/workspaceContext/workspaceContextService.ts
 //   Agent
-//     agentPlugin.sessionStartRefreshPending          src/agent/plugin/agentPluginService.ts
+//     agentPlugin.sessionStartRefreshPending          src/features/plugin/agent/agentPluginService.ts
 //     agentsMdReminder.cwd                            src/agent/agentsMdReminder/agentsMdReminderService.ts
 //     agentsMdReminder.known                          src/agent/agentsMdReminder/agentsMdReminderService.ts
 //     agentsMdReminder.seeded                         src/agent/agentsMdReminder/agentsMdReminderService.ts
@@ -84,7 +84,7 @@
 //     permissionRules                                 src/agent/permissionRules/permissionRulesOps.ts
 //     plan                                            src/features/plan/planOps.ts
 //     plan.wasActive                                  src/features/plan/injection/planModeInjection.ts
-//     pluginSessionStartSnapshot                      src/agent/plugin/agentPluginOps.ts
+//     pluginSessionStartSnapshot                      src/features/plugin/agent/agentPluginOps.ts
 //     profile.agentsMdWarning                         src/agent/profile/profileService.ts
 //     profile.emittedPluginBudgetWarnings             src/agent/profile/profileService.ts
 //     profile.emittedThinkingEffortWarnings           src/agent/profile/profileService.ts
@@ -1237,14 +1237,6 @@ export interface AgentStateSnapshot {
     }[];
     readonly sessionApprovalRulePatterns: readonly string[];
   };
-  // src/agent/plugin/agentPluginOps.ts
-  // replayable · durable — folds: PluginSessionStartEvent
-  'pluginSessionStartSnapshot': /* PluginSessionStartSnapshotState — packages/agent-core-v2/src/agent/plugin/agentPluginOps.ts */ {
-    readonly initialized: boolean;
-    readonly content?: string;
-  };
-  // src/agent/plugin/agentPluginService.ts
-  'agentPlugin.sessionStartRefreshPending': boolean;
   // src/agent/profile/profileOps.ts
   'profile.managedFallbackWarnings': Set<string>;
   // src/agent/profile/profileService.ts
@@ -1370,6 +1362,14 @@ export interface AgentStateSnapshot {
     readonly id?: string;
     readonly revisionCount?: Readonly<Record<string, number>>;
   };
+  // src/features/plugin/agent/agentPluginOps.ts
+  // replayable · durable — folds: PluginSessionStartEvent
+  'pluginSessionStartSnapshot': /* PluginSessionStartSnapshotState — packages/agent-core-v2/src/features/plugin/agent/agentPluginOps.ts */ {
+    readonly initialized: boolean;
+    readonly content?: string;
+  };
+  // src/features/plugin/agent/agentPluginService.ts
+  'agentPlugin.sessionStartRefreshPending': boolean;
   // src/features/swarm/swarmOps.ts
   // replayable · durable — folds: SwarmModeEnter, SwarmModeExit
   'swarm': 'manual' | 'task' | 'tool' | null;

@@ -5,12 +5,12 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { runWillBeginStepHooks, type StubLoop } from '../../../agent/loop/stubs';
 import type { LogContext, LogPayload } from '#/_base/log/log';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { EnabledPluginSessionStart } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { EnabledPluginSessionStart } from '#/features/plugin/app/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 import { appService, logServices, openTestAgent, skillServices, type TestAgentContext } from '../../../harness';
-import { stubPluginService } from '../../../app/plugin/stubs';
+import { stubPluginService } from '../../plugin/app/stubs';
 import { stubSkill } from './stubs';
 
 interface CapturedWarn {
