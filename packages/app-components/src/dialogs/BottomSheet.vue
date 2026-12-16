@@ -17,8 +17,9 @@ const props = withDefaults(
     showBack?: boolean;
     bodyScroll?: boolean;
     maxHeightRatio?: number;
+    restoreFocusOnClose?: boolean;
   }>(),
-  { title: '', closeOnEsc: true, showBack: false, bodyScroll: true, maxHeightRatio: 0.86 },
+  { title: '', closeOnEsc: true, showBack: false, bodyScroll: true, maxHeightRatio: 0.86, restoreFocusOnClose: true },
 );
 
 const emit = defineEmits<{
@@ -177,7 +178,7 @@ watch(
       window.visualViewport?.removeEventListener('scroll', syncViewport);
       const restoreTo = previouslyFocused;
       previouslyFocused = null;
-      if (restoreTo?.isConnected) {
+      if (props.restoreFocusOnClose && restoreTo?.isConnected) {
         await nextTick();
         restoreTo.focus();
       }
@@ -195,7 +196,7 @@ defineExpose({ panelEl, bodyEl });
 onUnmounted(() => {
   if (props.modelValue) {
     openSheetCount.value = Math.max(0, openSheetCount.value - 1);
-    if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    if (props.restoreFocusOnClose && previouslyFocused?.isConnected) previouslyFocused.focus();
   }
   if (typeof document !== 'undefined') document.removeEventListener('keydown', onKeydown);
   if (typeof window !== 'undefined') {

@@ -1063,7 +1063,7 @@ body.m-duo-wide .app.mobile > .con {
 .app.mobile .con.mobile .composer-card {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) 40px;
-  grid-template-rows: auto auto;
+  grid-template-rows: auto auto auto;
   column-gap: 0;
   row-gap: 0;
   align-items: center;
@@ -1081,7 +1081,7 @@ body.m-duo-wide .app.mobile > .con {
   content: "";
   position: static;
   grid-column: 1 / -1;
-  grid-row: 1;
+  grid-row: 1 / span 2;
   align-self: stretch;
   justify-self: stretch;
   width: auto;
@@ -1107,7 +1107,7 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile .con.mobile .composer-card .composer-attach {
   grid-column: 1;
-  grid-row: 1;
+  grid-row: 2;
   position: relative;
   z-index: 1;
   width: 40px;
@@ -1125,7 +1125,7 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile .con.mobile .composer-card .cin-wrap {
   grid-column: 2;
-  grid-row: 1;
+  grid-row: 2;
   position: relative;
   z-index: 1;
   min-height: 50px;
@@ -1160,7 +1160,7 @@ body.m-duo-wide .app.mobile > .con {
 .app.mobile .con.mobile .composer-card .send,
 .app.mobile .con.mobile .composer-card .stop {
   grid-column: 3;
-  grid-row: 1;
+  grid-row: 2;
   position: relative;
   z-index: 2;
   align-self: center;
@@ -1199,7 +1199,7 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile .con.mobile .composer-card .model-pill {
   grid-column: 1 / 3;
-  grid-row: 2;
+  grid-row: 3;
   position: relative;
   z-index: 1;
   justify-self: start;
@@ -1215,7 +1215,7 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile .con.mobile .composer-card .ctx-group {
   grid-column: 3;
-  grid-row: 2;
+  grid-row: 3;
   position: relative;
   z-index: 1;
   justify-self: center;
@@ -1224,13 +1224,16 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile .con.mobile .composer-card .composer-media-rail {
   grid-column: 1 / -1;
-  grid-row: 3;
-  margin-top: 6px;
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: var(--space-2) var(--space-2) 0;
 }
 .app.mobile .con.mobile .composer-card .swarm-chip,
 .app.mobile .con.mobile .composer-card .tower-chip {
   grid-column: 1 / -1;
-  grid-row: auto;
+  grid-row: 4;
   justify-self: start;
   margin: 4px 0 0 6px;
 }

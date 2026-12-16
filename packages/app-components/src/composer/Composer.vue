@@ -2640,6 +2640,9 @@ function onAddMenuKeydown(e: KeyboardEvent): void {
 }
 
 function onAddFiles(): void {
+  if (isMobile.value && document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
   closeAddMenu();
   openFilePicker();
 }
@@ -4077,6 +4080,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   <Teleport to="body">
     <BottomSheet
       :model-value="isMobile && addMenuOpen"
+      :restore-focus-on-close="false"
       @update:model-value="onAddSheetClose"
     >
       <div ref="addSheetRef" class="msheet-add" role="menu" @keydown="onAddMenuKeydown">

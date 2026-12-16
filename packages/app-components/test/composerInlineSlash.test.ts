@@ -663,4 +663,32 @@ describe('mobile Add menu slash and mention sheets', () => {
     expect(document.activeElement).not.toBe(sheetInput);
     expect(inputEl().contains(document.activeElement)).toBe(false);
   });
+
+  it('does not restore focus to the editor when opening the file picker from the Add menu', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    inputEl().focus();
+    await nextTick();
+    expect(inputEl().contains(document.activeElement)).toBe(true);
+
+    const inputClickSpy = vi.spyOn(HTMLInputElement.prototype, 'click');
+    host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
+    await nextTick();
+
+    const fileEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.querySelector('.am-name')?.textContent?.trim() === '文件',
+    );
+    expect(fileEntry).toBeDefined();
+    fileEntry!.click();
+    await nextTick();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+
+    expect(inputClickSpy).toHaveBeenCalled();
+    expect(inputEl().contains(document.activeElement)).toBe(false);
+    inputClickSpy.mockRestore();
+  });
 });
