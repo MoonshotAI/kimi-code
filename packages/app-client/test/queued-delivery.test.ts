@@ -26,7 +26,7 @@ test('a local queue flush keeps the submission ID and parks an uncertain item un
   }));
   sessionsStore().setSessions([appSession({ id: sid })]);
   sessionsStore().setActiveSessionId(sid);
-  const pipeline = usePromptPipeline({} as never, {
+  const pipeline = usePromptPipeline({
     activity: computed(() => 'idle' as const),
     nextOptimisticMsgId: () => 'temporary',
     whenSessionProfileSettled: async () => true,

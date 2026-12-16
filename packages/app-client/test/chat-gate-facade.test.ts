@@ -54,7 +54,8 @@ async function freshFacade() {
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const { authStore } = await import('../src/stores/auth');
   const { modelsStore } = await import('../src/stores/models');
   const { sessionsStore } = await import('../src/stores/sessions');

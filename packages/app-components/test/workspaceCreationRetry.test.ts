@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore } from '@moonshot-ai/app-client/stores';
 import { appWorkspace, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import type { AppWorkspace, KimiWebApi } from '@moonshot-ai/app-core/api';
@@ -61,8 +61,14 @@ async function withDirectoryDialog(entry: Entry, root: string, run: (confirm: ()
   }
 }
 
-beforeEach(() => setKimiClientDeps({ t: (key) => key }));
+let stopClient: () => void;
+
+beforeEach(() => {
+  setKimiClientDeps({ t: (key) => key });
+  stopClient = startKimiClient();
+});
 afterEach(() => {
+  stopClient();
   sessionViewsStore().stopSessionTimeClock();
   resetClientApi();
   resetKimiClientDeps();

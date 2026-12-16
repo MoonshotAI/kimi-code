@@ -382,7 +382,7 @@ const KEEP_PERMISSION_MODE = ['Start in Always Ask', 'Keep Ask When Needed and s
 const GOAL_PAUSED = 'Goal paused. Use `/goal resume` to continue.';
 const GOAL_CANCELLED = 'Goal cancelled.';
 const GOAL_TURN_CANCELLED = ['Error: Goal cancelled', 'Error: Goal continuation cancelled'];
-const GOAL_RESUME_INPUT = 'Resume the active goal.';
+const GOAL_RESUMED = `${DONE_MARK} Goal resumed by the user.`;
 const GOAL_BADGE = /\[goal ● (active|paused|blocked) · /;
 const PLAN_ALREADY = 'Plan mode is already ';
 const PLAN_NOTICES = ['Plan mode: ', PLAN_ALREADY, 'Error: Failed to set plan mode'] as const;
@@ -3212,11 +3212,10 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const failures = goalCommandFailures(before);
     this.write(paste(`${GOAL_COMMAND} ${action}`));
     this.write(KEYS.enter);
-    const evidence = action === 'resume' ? `the user message ${JSON.stringify(GOAL_RESUME_INPUT)} to appear in the transcript` : `the transcript to record ${JSON.stringify(action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED)}`;
+    const line = action === 'pause' ? GOAL_PAUSED : action === 'resume' ? GOAL_RESUMED : GOAL_CANCELLED;
+    const evidence = `the transcript to record ${JSON.stringify(line)}`;
     const outcome = await this.wait(evidence, (screen) => {
       if (goalCommandFailures(screen) > failures) return screen;
-      if (action === 'resume') return this.sentMessage(before, screen, GOAL_RESUME_INPUT) ? 'done' : undefined;
-      const line = action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED;
       return this.appeared(before, screen, (shown) => statusLines(shown, line)) ? 'done' : undefined;
     });
     if (outcome !== 'done') throw this.failure(`controlGoal() saw the CLI fail to ${action} the goal.`, outcome);

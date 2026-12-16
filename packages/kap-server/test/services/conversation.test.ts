@@ -1764,6 +1764,38 @@ describe('conversation feed', () => {
     expect(rejected.trailingRejectedPrompt).toBe(true);
   });
 
+  it('does not mark a failed injection-opened or injection-steered turn as a trailing rejected prompt', () => {
+    const opened = fold([
+      record('turn.prompt', {
+        turnId: 2,
+        promptId: 'wake-1',
+        origin: { kind: 'injection', variant: 'tower_inbox' },
+        input: [],
+        trigger: 'notify',
+      }),
+      userMessage('wake-1', '1 new tower inbox message', { kind: 'injection', variant: 'tower_inbox' }),
+      stepBegin(2, 1, 's-wake'),
+      turnEnded(2, 'failed', { error: { code: 'provider.connection_error', message: 'fetch failed', retryable: true } }),
+      record('prompt.completed', { promptId: 'wake-1', reason: 'failed' }),
+    ]);
+    expect(opened.trailingRejectedPrompt).toBe(false);
+    expect(opened.turns.at(-1)).toMatchObject({ status: 'ended', outcome: 'failed', items: [] });
+
+    applyConversationRecord(opened, record('prompt.completed', { promptId: 'wake-2', reason: 'failed' }));
+    expect(opened.trailingRejectedPrompt).toBe(true);
+
+    const steered = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      stepBegin(0, 1, 's1'),
+      userMessage('wake-2', 'tower inbox steer', { kind: 'injection', variant: 'tower_inbox_steer' }),
+      turnEnded(0, 'failed'),
+      record('prompt.completed', { promptId: 'p1', reason: 'failed' }),
+      record('prompt.completed', { promptId: 'wake-2', reason: 'failed' }),
+    ]);
+    expect(steered.trailingRejectedPrompt).toBe(false);
+  });
+
   it('keeps a failed continuation turn continuable while rejecting subsequent failed submissions', () => {
     const continuedFailed = fold([
       turnPrompt(0, 'p1'),

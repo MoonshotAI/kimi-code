@@ -13,7 +13,7 @@ import { expect, test as base } from 'vitest';
 
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { getEventConn, setEventConn } from '../src/stores/connection';
-import { connectEventsIfNeeded, useKimiWebClient } from '../src/client/useKimiWebClient';
+import { connectEventsIfNeeded, startKimiClient, useKimiWebClient } from '../src/client/useKimiWebClient';
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
 import { promptStore } from '../src/stores/prompt';
@@ -105,6 +105,7 @@ async function throughLostReply(
 
 test('one Web send automatically retries a lost reply after an append but before the answer finishes', { timeout: 90_000 }, async ({ model, testHome }) => {
   const server = await start(testHome, model);
+  const stopClient = startKimiClient();
   try {
     const { id, workspace_id } = await server.createSession();
     const wire = join(testHome.dataDir, 'sessions', workspace_id, id, 'agents', 'main', 'wire.jsonl');
@@ -141,12 +142,14 @@ test('one Web send automatically retries a lost reply after an append but before
     expect(model.request(2).texts('assistant').join('')).not.toContain('Unsent summary.');
     expect(await read()).toBe('booked\n');
   } finally {
+    stopClient();
     await server.close();
   }
 });
 
 test('a queued Web send with an unknown outcome is rejected for draft recovery and never silently resent', { timeout: 90_000 }, async ({ model, testHome }) => {
   const server = await start(testHome, model);
+  const stopClient = startKimiClient();
   try {
     const { id, workspace_id } = await server.createSession();
     const wire = join(testHome.dataDir, 'sessions', workspace_id, id, 'agents', 'main', 'wire.jsonl');
@@ -177,6 +180,7 @@ test('a queued Web send with an unknown outcome is rejected for draft recovery a
     expect(model.requests('main')).toHaveLength(2);
     expect(model.request(1).texts('user').join(' ')).not.toContain(envelope.text);
   } finally {
+    stopClient();
     await server.close();
   }
 });
