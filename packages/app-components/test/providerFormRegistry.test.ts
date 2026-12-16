@@ -179,6 +179,30 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
     await vi.waitFor(() => expect(fake.deleteProviderRegistry).toHaveBeenCalledWith('corp'));
   });
 
+  it('saves the source-owned fields the source currently has after it changed while the form was open', async () => {
+    const corpA = provider('corp-a');
+    const { fake, buttons, button } = await mount('panel', [corpA]);
+
+    buttons().find((b) => b.textContent?.includes('corp-a'))!.click();
+    await nextTick();
+    fake.providers.value = [provider('corp-a', { baseUrl: 'https://llm.corp.example.test/v2', models: ['corp-a/m2'] })];
+    fake.config.value = {
+      providers: {},
+      models: { 'corp-a/m2': { provider: 'corp-a', model: 'm2', maxContextSize: 2000 } },
+    };
+    await nextTick();
+    button('Save').click();
+    await vi.waitFor(() => expect(fake.updateProvider).toHaveBeenCalledOnce());
+
+    expect(fake.updateProvider).toHaveBeenCalledWith(
+      'corp-a',
+      expect.objectContaining({
+        baseUrl: 'https://llm.corp.example.test/v2',
+        models: [expect.objectContaining({ model: 'm2', maxContextSize: 2000 })],
+      }),
+    );
+  });
+
   it('keeps the regular form for a provider outside any source', async () => {
     const manual = provider('manual', { registry: undefined });
     const { root, buttons } = await mount(manual, [manual]);

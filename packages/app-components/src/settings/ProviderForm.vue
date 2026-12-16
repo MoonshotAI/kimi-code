@@ -229,6 +229,18 @@ async function loadApiKey(): Promise<void> {
   }
 }
 
+watch(
+  () => [registry.value, props.provider, client.config.value?.models] as const,
+  () => {
+    const p = props.provider;
+    if (registry.value === undefined || p === undefined) return;
+    form.type = p.type;
+    form.baseUrl = p.baseUrl ?? '';
+    const rows = providerModelRows(p, client.config.value?.models);
+    form.models = rows.length > 0 ? rows : [emptyModelRow()];
+  },
+);
+
 onMounted(() => {
   fill();
   if (props.mode === 'preset' && catalogState.value === 'idle') void loadCatalog();
