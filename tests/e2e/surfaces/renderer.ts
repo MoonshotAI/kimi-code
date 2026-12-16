@@ -969,7 +969,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
         throw new Error(`${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${reading}.\n${await this.describe()}`, { cause });
       }
       for (const [path, change] of Object.entries(files)) {
-        const card = panel.locator(CHANGES_FILE).filter({ has: this.page.getByRole('button', { name: path, exact: true }) });
+        const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
         await card.scrollIntoViewIfNeeded({ timeout: TIMEOUTS.wait });
         const expand = card.getByRole('button', { name: `${CHANGES_EXPAND} ${path.split('/').at(-1) ?? path}`, exact: true, expanded: false });
         if ((await expand.count()) > 0) await this.press(verb, CHANGES_EXPAND, expand);
@@ -995,11 +995,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async gitListReading(panel: Locator): Promise<GitListReading> {
-    const files: string[] = [];
-    for (const card of await panel.locator(CHANGES_FILE).all()) {
-      const badge = (await card.locator(CHANGES_STATUS).allTextContents()).join('');
-      files.push(`${badge} ${(await card.getAttribute('data-path')) ?? '?'}`);
-    }
+    const files = await panel.locator(CHANGES_FILE).evaluateAll(
+      (cards, status) => cards.map((card) => `${[...card.querySelectorAll(status)].map((badge) => badge.textContent ?? '').join('')} ${card.getAttribute('data-path') ?? '?'}`),
+      CHANGES_STATUS,
+    );
     return {
       count: squashed((await panel.locator(CHANGES_COUNT).allTextContents()).join('')),
       files: files.toSorted(),
