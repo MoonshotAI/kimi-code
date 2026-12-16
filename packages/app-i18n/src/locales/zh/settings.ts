@@ -351,6 +351,8 @@ export default {
   secondaryModelUnavailable: '不可用',
   secondaryModelEditDescription: '编辑描述',
   secondaryModelRemove: '移除',
+  secondaryModelReleaseProviderTitle: '取消「{provider}」的全部模型？',
+  secondaryModelReleaseProviderMessage: '移除 {model} 后，该供应商之后新增的模型不会再自动加入。',
   secondaryModelAddDescription: '添加描述…',
   secondaryModelDescriptionPlaceholder: '说明这个模型擅长什么、什么任务选它',
   secondaryModelSave: '保存',

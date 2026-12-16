@@ -664,7 +664,7 @@ describe('SecondaryModelSettings', () => {
     expect(host.querySelector('.sm-rule-saved-text')!.classList.contains('is-expanded')).toBe(false);
   });
 
-  it('selects all provider models with badge, converts them to individual picks when one is unchecked, and removes a described provider group without confirmation', async () => {
+  it('selects all provider models, converts them to individual picks without confirmation in the dropdown or after confirmation from the list, and removes a described provider group without confirmation', async () => {
     mount({ models: { 'acme/plain': '备用模型' } });
     await openDropdown();
     menuOption('全部模型 随模型列表自动更新', 0).click();
@@ -686,6 +686,34 @@ describe('SecondaryModelSettings', () => {
     expect(menuOption('全部模型 随模型列表自动更新', 0).getAttribute('aria-selected')).toBe('false');
     expect(menuOption('全部模型 随模型列表自动更新', 0).querySelector('.ui-check')?.classList.contains('is-on')).toBe(true);
 
+    menuOption('全部模型 随模型列表自动更新', 0).click();
+    await nextTick();
+    trigger().click();
+    await nextTick();
+    await editDescription('Kimi K2', '推理任务');
+
+    const countBeforeCancel = updates.length;
+    modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await nextTick();
+    expect(useConfirmDialog().current.value?.title).toBe('取消「Kimi 订阅」的全部模型？');
+    expect(useConfirmDialog().current.value?.message).toBe(
+      '移除 Kimi Highspeed 后，该供应商之后新增的模型不会再自动加入。',
+    );
+    buttonWithText('取消', document.body).click();
+    await nextTick();
+    expect(updates).toHaveLength(countBeforeCancel);
+
+    modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await nextTick();
+    const confirmModal = document.body.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]')!;
+    buttonWithText('移除', confirmModal).click();
+    await nextTick();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({
+      models: { 'acme/plain': '备用模型', 'kimi/k2': '推理任务' },
+    });
+
+    await openDropdown();
     menuOption('全部模型 随模型列表自动更新', 0).click();
     await nextTick();
     trigger().click();

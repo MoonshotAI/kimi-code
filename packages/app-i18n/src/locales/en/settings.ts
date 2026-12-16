@@ -351,6 +351,8 @@ export default {
   secondaryModelUnavailable: 'Unavailable',
   secondaryModelEditDescription: 'Edit description',
   secondaryModelRemove: 'Remove',
+  secondaryModelReleaseProviderTitle: 'Stop selecting all {provider} models?',
+  secondaryModelReleaseProviderMessage: "Removing {model} stops automatically including models added to this provider later.",
   secondaryModelAddDescription: 'Add description…',
   secondaryModelDescriptionPlaceholder: 'Describe what this model is good at and when to choose it',
   secondaryModelSave: 'Save',

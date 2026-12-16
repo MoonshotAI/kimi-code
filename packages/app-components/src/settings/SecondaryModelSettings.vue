@@ -26,6 +26,7 @@ import {
   type ModelThinkingInfo,
   type SecondaryModelSelectionItem,
 } from '@moonshot-ai/app-core/lib';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { hostsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import SecondaryModelPicker, { type SecondaryModelGroup } from './SecondaryModelPicker.vue';
 
@@ -40,6 +41,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const { confirm } = useConfirmDialog();
 const providerCatalog = modelsStore();
 const hosts = hostsStore();
 
@@ -290,7 +292,7 @@ function onToggleProvider(provider: string): void {
 
 function onToggleModel(alias: string): void {
   if (selectedAliases.value.includes(alias)) {
-    removeModel(alias);
+    void removeModel(alias);
     return;
   }
   items.value = arrangeProviderModels(
@@ -301,9 +303,9 @@ function onToggleModel(alias: string): void {
   emitSelection();
 }
 
-function removeModel(alias: string): void {
+async function removeModel(alias: string, confirmProviderRelease = false): Promise<void> {
   if (items.value.find((item) => item.alias === alias)?.providerLocked === true) {
-    releaseProviderModel(alias);
+    await releaseProviderModel(alias, confirmProviderRelease);
     return;
   }
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
@@ -311,13 +313,31 @@ function removeModel(alias: string): void {
   emitSelection();
 }
 
-function releaseProviderModel(alias: string): void {
-  const group = props.groups.find(
-    (entry) =>
-      allProviders.value.includes(entry.provider) &&
-      entry.options.some((option) => option.id === alias),
-  );
+async function releaseProviderModel(alias: string, shouldConfirm = false): Promise<void> {
+  const findGroup = () =>
+    props.groups.find(
+      (entry) =>
+        allProviders.value.includes(entry.provider) &&
+        entry.options.some((option) => option.id === alias),
+    );
+  let group = findGroup();
   if (!group) return;
+  if (shouldConfirm && group.options.length > 1) {
+    const confirmed = await confirm({
+      title: t('settings.secondaryModelReleaseProviderTitle', {
+        provider: providerDisplayName(group.provider, t, providerCatalog.providers),
+      }),
+      message: t('settings.secondaryModelReleaseProviderMessage', {
+        model: optionLabel(alias),
+      }),
+      confirmLabel: t('settings.secondaryModelRemove'),
+      cancelLabel: t('common.cancel'),
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    group = findGroup();
+    if (!group) return;
+  }
   const groupIds = new Set(group.options.map((option) => option.id));
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
   allProviders.value = allProviders.value.filter((id) => id !== group.provider);
@@ -665,7 +685,7 @@ onBeforeUnmount(() => {
                     tone="danger"
                     :label="t('settings.secondaryModelRemove')"
                     :tooltip="t('settings.secondaryModelRemove')"
-                    @click="removeModel(item.alias)"
+                    @click="removeModel(item.alias, true)"
                   >
                     <Icon name="close" size="sm" />
                   </IconButton>
