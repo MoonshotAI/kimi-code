@@ -179,6 +179,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       getConfig: async () => this.readUserConfigShape(exclusion),
       removeProvider: (providerId) => this.shapeWithoutProvider(providerId),
       setConfig: (patch) => this.applyRefreshPatch(patch, exclusion),
+      staticProviderIds: new Set(Object.keys(exclusion.providers)),
       resolveOAuthToken: (providerName, oauthRef) => this.resolveOAuthToken(providerName, oauthRef),
       userAgent,
     };
@@ -258,6 +259,9 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     }
     await this.config.replaceSections(sections);
     return {
+      providerRegistries: structuredClone(
+        this.config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {},
+      ),
       providers:
         patch.providers !== undefined
           ? ({ ...exclusion.providers, ...patch.providers } as ManagedKimiConfigShape['providers'])

@@ -209,6 +209,57 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     }
   });
 
+  it('keeps a static provider of a registry out of the registry refresh', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            acme: {
+              id: 'acme',
+              name: 'Acme',
+              api: 'https://acme.example.test/v1',
+              type: 'openai',
+              models: { m1: { id: 'm1', name: 'M1' } },
+            },
+            pinned: {
+              id: 'pinned',
+              name: 'Pinned',
+              api: 'https://pinned.example.test/v1',
+              type: 'openai',
+              models: { remote: { id: 'remote', name: 'Remote' } },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pinned: ProviderConfig = {
+      type: 'openai',
+      baseUrl: 'https://pinned.example.test/v1',
+      registry: 'reg',
+      modelSource: 'static',
+    };
+    const pinnedModel: ModelRecord = { provider: 'pinned', model: 'kept', maxContextSize: 1000 };
+    const { host, discovery, providers, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
+      providers: { acme: { type: 'openai', registry: 'reg' }, pinned },
+      models: { 'pinned/kept': pinnedModel },
+    });
+    try {
+      const result = await discovery.refreshProviderModels({ scope: 'all' });
+
+      expect(result.failed).toEqual([]);
+      expect(result.changed.map((change) => change.provider_id)).toEqual(['acme']);
+      expect(providers.listProviderConfigs()['pinned']).toEqual(pinned);
+      const modelRecords = models.listModelRecords();
+      expect(modelRecords['pinned/kept']).toEqual(pinnedModel);
+      expect(modelRecords['pinned/remote']).toBeUndefined();
+    } finally {
+      host.dispose();
+    }
+  });
+
   it('persists upgrade metadata and publishes an ordinary catalog change', async () => {
     const fetchMock = vi.fn(
       async () =>
@@ -609,6 +660,50 @@ describe('refreshProviderModels write behavior', () => {
       expect(modelRecords['my-kimi/kimi-k2']?.displayName).toBe('Fresh K2');
       expect(modelRecords['my-kimi/kimi-k2.5']).toBeDefined();
       expect(config.get<string>('defaultModel')).toBe('my-kimi/kimi-k2');
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('still refreshes provider registries after an earlier provider changed in the same run', async () => {
+    const baseUrl = 'https://api.managed.example.test/coding/v1';
+    vi.stubEnv('KIMI_CODE_BASE_URL', baseUrl);
+    const fetchMock = vi.fn(async (input: unknown) => {
+      if (String(input).endsWith('api.json')) {
+        return new Response(
+          JSON.stringify({
+            acme: {
+              id: 'acme',
+              name: 'Acme',
+              api: 'https://acme.example.test/v1',
+              type: 'openai',
+              models: { m1: { id: 'm1', name: 'M1' } },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ data: [{ id: 'kimi-k2', limit: { context: 262144 } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { host, discovery, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
+      providers: {
+        'my-kimi': { type: 'kimi', baseUrl, apiKey: 'sk-distributed-key' },
+        acme: { type: 'openai', registry: 'reg' },
+      },
+      models: {},
+    });
+    try {
+      const result = await discovery.refreshProviderModels({ scope: 'all' });
+
+      expect(result.failed).toEqual([]);
+      expect(result.changed.map((change) => change.provider_id).toSorted()).toEqual(['acme', 'my-kimi']);
+      expect(models.listModelRecords()['acme/m1']).toBeDefined();
     } finally {
       host.dispose();
     }

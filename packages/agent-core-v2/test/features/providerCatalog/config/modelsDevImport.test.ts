@@ -531,6 +531,26 @@ describe('IModelsDevImportService', () => {
     });
   });
 
+  it('clears the stored registry credential on a re-import with an empty key', async () => {
+    const seen: Array<string | null> = [];
+    setModelsDevUpstreamForTest({
+      fetchImpl: (async (_input: unknown, init?: { headers?: Record<string, string> }) => {
+        seen.push(new Headers(init?.headers).get('Authorization'));
+        return new Response(JSON.stringify(REGISTRY_DOC), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const { config, imports } = createHost({
+      providerRegistries: { internal: { url: REGISTRY_URL, apiKey: 'tok-old' } },
+    });
+
+    await imports.importCustomRegistry({ url: REGISTRY_URL, apiKey: '' });
+
+    expect(seen).toEqual([null]);
+    expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue).toEqual({
+      internal: { url: REGISTRY_URL },
+    });
+  });
+
   it('returns declared credential env names as hints without persisting them', async () => {
     const docWithEnv = {
       'acme-gpt': { ...REGISTRY_DOC['acme-gpt'], env: ['ACME_API_KEY'] },

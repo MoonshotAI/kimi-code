@@ -42,6 +42,7 @@ export interface RefreshProviderHost {
   setConfig(patch: ManagedKimiConfigShape): Promise<ManagedKimiConfigShape>;
   resolveOAuthToken(providerName: string, oauthRef?: ManagedKimiOAuthRef): Promise<string>;
   readonly userAgent?: string;
+  readonly staticProviderIds?: ReadonlySet<string>;
 }
 
 export interface ProviderChange {
@@ -614,6 +615,7 @@ export async function refreshProviderModels(
         for (const entry of remoteEntries) {
           if (providerIdsToSync.has(entry.id)) continue;
           if (registry.exclude?.includes(entry.id) === true) continue;
+          if (host.staticProviderIds?.has(entry.id) === true) continue;
           if (isReservedProviderId(entry.id)) {
             failed.push({ provider: entry.id, reason: reservedProviderIdMessage(entry.id) });
             continue;
