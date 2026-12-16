@@ -2,6 +2,25 @@ import { expect, test } from '@playwright/test';
 
 import { lastEntryStopsTheTurn, pinnedProvesSent, rowsSince, taskDetails, worktreeForm, worktreeLayer, worktreePanel } from './tui-evidence';
 
+test('starts a new detail block when a terminal redraw repeats the task ID', () => {
+  const rows = [
+    '│❯ bash-1  running Watch … ││Task ID:      bash-1',
+    '│  bash-2  running Compil… ││Task ID:      bash-1',
+    '│❯ bash-1  killed Watch t… ││Status:       killed',
+    '│                          ││Command:      watch',
+  ];
+  expect(taskDetails(rows)).toEqual({ id: 'bash-1', status: 'killed', description: undefined });
+});
+
+test('does not reuse another task’s status while the new detail block is incomplete', () => {
+  const rows = [
+    '│  bash-1  killed Watch t… ││Task ID:      bash-1',
+    '│❯ bash-2  running Compil… ││Status:       killed',
+    '│                          ││Task ID:      bash-2',
+  ];
+  expect(taskDetails(rows)).toEqual({ id: 'bash-2', status: undefined, description: undefined });
+});
+
 test('reads the status attached to the selected task ID after a partial terminal redraw', () => {
   const rows = [
     '│  bash-2  running Compil… ││Status:      running',

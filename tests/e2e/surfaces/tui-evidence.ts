@@ -156,7 +156,7 @@ function withoutDialogBorder(line: string): string {
 
 export function taskDetails(rows: readonly string[]) {
   const details = rows.map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '');
-  const start = details.findIndex((line) => line.startsWith('Task ID:'));
+  const start = details.findLastIndex((line) => line.startsWith('Task ID:'));
   const field = (offset: number, name: string): string | undefined => {
     const line = start < 0 ? undefined : details[start + offset];
     return line?.startsWith(`${name}:`) ? line.slice(name.length + 1).trim() || undefined : undefined;
