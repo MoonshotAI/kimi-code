@@ -115,7 +115,7 @@ import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
 import { useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
-import { useDeviceFs, usePinnedOrdering, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceFiles, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
@@ -159,6 +159,16 @@ const {
   defaultCreateHostId,
   removeWorkspaceMessage,
 } = useWorkspaceViews();
+const {
+  getFileDownloadUrl,
+  readHostFileContent,
+  readWorkspaceFileBlob,
+  openWorkspaceFile,
+  revealWorkspaceFile,
+  probeWorkspacePath,
+  resolveImageUrl,
+} = useWorkspaceFiles();
+const { readFileContent } = useFileDiffs();
 const updateTracker = useUpdateStatus();
 const prPreview = usePrPreview();
 const desktopBridge = hasDesktopBridge();
@@ -198,16 +208,16 @@ const releaseBrowserCloseRequest = (window as { kimiDesktop?: { onBrowserCloseRe
 onUnmounted(() => releaseBrowserCloseRequest?.());
 watch(() => [client.activeSessionId.value, activeWorkspaceId.value], () => browserAnnotationHost?.cancelAll());
 onUnmounted(() => { releaseBrowserAnnotationRequest?.(); browserAnnotationHost?.dispose(); });
-provide(ResolveImageKey, client.resolveImageUrl);
+provide(ResolveImageKey, resolveImageUrl);
 provide(RevealInFolderKey, (path: string) => {
   if (canOpenInNative() && (isMacosDesktop || isWindowsDesktop)) {
     return openInNativeApp(isMacosDesktop ? 'finder' : 'explorer', path);
   }
   const cwd = client.status.value.cwd;
   const rel = cwd ? pathRelativeTo(path, cwd) : null;
-  if (rel !== null) return client.revealWorkspaceFile(rel);
+  if (rel !== null) return revealWorkspaceFile(rel);
   const absolute = path.startsWith('/') || path.startsWith('\\\\') || /^[a-zA-Z]:[\\/]/.test(path);
-  return absolute ? Promise.resolve(false) : client.revealWorkspaceFile(path);
+  return absolute ? Promise.resolve(false) : revealWorkspaceFile(path);
 });
 provide(OpenWithDefaultAppKey, canOpenInNative() ? (path: string) => openInNativeApp('system', path) : undefined);
 provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
@@ -791,7 +801,16 @@ function onHistoryMouseButton(e: MouseEvent): void {
 }
 
 const filePreview = useFilePreview({
-  client: { ...client, getFsHome: () => client.getFsHome(visibleWorkspace.value?.hostId) },
+  client: {
+    status: client.status,
+    getFileDownloadUrl,
+    getFsHome: () => getFsHome(visibleWorkspace.value?.hostId),
+    readHostFileContent,
+    readFileContent,
+    readWorkspaceFileBlob,
+    openWorkspaceFile,
+    revealWorkspaceFile,
+  },
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
 });
 
@@ -1347,7 +1366,7 @@ onMounted(() => {
         : kind === 'uploaded'
           ? t('mention.stateUploaded')
           : t('mention.stateUploadFailed'),
-    probePath: (path, kind) => client.probeWorkspacePath(path, kind),
+    probePath: (path, kind) => probeWorkspacePath(path, kind),
     skillsLoaded: () => client.skillsLoaded.value,
     probeScope: () => client.activeSessionId.value || activeWorkspaceId.value,
   });

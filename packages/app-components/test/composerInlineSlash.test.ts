@@ -23,7 +23,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
       queued: vue.ref([]),
-      searchFiles: vi.fn(async () => []),
       uploadImage: vi.fn(),
       status: vue.ref({}),
       thinking: vue.ref('high'),

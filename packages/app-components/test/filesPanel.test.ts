@@ -24,6 +24,7 @@ const fakes = vi.hoisted(() => ({
     mergedWorkspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
     activePanelRoots: { root: string; roots: string[] };
   },
+  fileActions: null as unknown as Record<string, ReturnType<typeof vi.fn>>,
   previewOptions: null as unknown as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } },
   preview: null as unknown as Record<string, unknown> & {
     openFilePreview: ReturnType<typeof vi.fn>;
@@ -50,6 +51,9 @@ vi.mock('@moonshot-ai/app-client/composables', async () => {
       activePanelRoots: toRef(() => fakes.views.activePanelRoots),
       mergedWorkspaces: toRef(() => fakes.views.mergedWorkspaces),
     }),
+    useWorkspaceFiles: () => fakes.fileActions,
+    useFileDiffs: () => fakes.fileActions,
+    useDeviceFs: () => fakes.fileActions,
     useFilePreview: (options: unknown) => {
       fakes.previewOptions = options as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } };
       return fakes.preview;
@@ -117,6 +121,8 @@ beforeEach(() => {
     activeSessionId: ref(null),
     status: ref({ cwd: '/repo' }),
     turns: ref([]),
+  };
+  fakes.fileActions = {
     getFileDownloadUrl: vi.fn(),
     getFsHome: vi.fn(async () => ({ home: '/home/test', recentRoots: [] })),
     readHostFileContent: vi.fn(),
@@ -255,7 +261,7 @@ describe('FilesPanel draft preview scope', () => {
 
     await fakes.previewOptions.client.getFsHome();
 
-    expect(fakes.client.getFsHome).toHaveBeenCalledWith('devbox');
+    expect(fakes.fileActions.getFsHome).toHaveBeenCalledWith('devbox');
   });
 
   it('does not treat a derived workspace ID as registered', async () => {
