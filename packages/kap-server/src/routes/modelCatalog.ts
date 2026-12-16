@@ -769,7 +769,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
     },
     async (req, reply) => {
       const { provider_id } = req.params;
-      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers }) => {
+      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers, target }) => {
 
         const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
         const restProviders = { ...providers };
