@@ -226,6 +226,7 @@ export const VERBS = {
   answerOther: { on: ['tui', 'desktop', 'web'], absentBecause: NO_FREE_TEXT_OVER_ACP, checksInterface: false },
   dismissQuestion: { on: SURFACES, checksInterface: false },
   setPermissionMode: { on: SURFACES, checksInterface: false },
+  usePermissionShortcut: { on: ['tui'], absentBecause: 'Only the terminal UI opens the permission picker with /auto and /yolo.', checksInterface: true },
   stop: { on: SURFACES, checksInterface: false },
   expectStopped: { on: ['tui', 'desktop', 'web'], absentBecause: NO_STOP_MARK_OVER_ACP, checksInterface: true },
   waitIdle: { on: SURFACES, checksInterface: false },
@@ -240,6 +241,7 @@ export const VERBS = {
   restartDuringTurn: { on: SURFACES, checksInterface: false, bySession: true },
   undo: { on: ['tui', 'desktop', 'web'], absentBecause: NO_UNDO_OVER_ACP, checksInterface: false },
   recallPrevious: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: false },
+  recallNext: { on: ['tui'], absentBecause: 'The driver only walks forward through directory-scoped input history in the terminal UI.', checksInterface: false },
   submit: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: false },
   expectComposer: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
@@ -248,6 +250,7 @@ export const VERBS = {
   pinSession: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: false },
   expectPinned: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: true },
   newSession: { on: SURFACES, checksInterface: false },
+  renameSession: { on: ['tui'], absentBecause: 'Only the terminal UI sets and reads a session title with /title.', checksInterface: true },
   newWorktreeSession: {
     on: ['tui', 'desktop', 'web'],
     absentBecause: { acp: 'ACP has no request that creates a worktree; an editor can only open a session in a folder that already is one.' },
@@ -651,6 +654,7 @@ interface VerbSignatures {
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
+  usePermissionShortcut(mode: 'auto' | 'yolo', decision: 'confirm' | 'cancel'): Promise<void>;
   stop(): Promise<void>;
   expectStopped(): Promise<void>;
   waitIdle(): Promise<void>;
@@ -665,6 +669,7 @@ interface VerbSignatures {
   restartDuringTurn(): Promise<void>;
   undo(): Promise<void>;
   recallPrevious(): Promise<void>;
+  recallNext(): Promise<void>;
   submit(text: string): Promise<void>;
   expectComposer(text: string): Promise<void>;
   reopenOnAnotherPort(): Promise<void>;
@@ -673,6 +678,7 @@ interface VerbSignatures {
   pinSession(): Promise<void>;
   expectPinned(): Promise<void>;
   newSession(): Promise<void>;
+  renameSession(title: string): Promise<void>;
   newWorktreeSession(): Promise<void>;
   deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void>;
   fork(): Promise<void>;
@@ -798,7 +804,13 @@ export type Frame = { readonly kind: 'image'; readonly png: Buffer } | { readonl
 
 type SessionVerb = { [Name in Verb]: (typeof VERBS)[Name] extends { readonly bySession: true } ? Name : never }[Verb];
 
-export type Relaunch = 'printed-resume-command' | { readonly pick: string; readonly model?: string };
+export interface SessionPick {
+  readonly pick: string;
+  readonly model?: string;
+  readonly firstPrompt?: string;
+}
+
+export type Relaunch = 'printed-resume-command' | SessionPick;
 
 export interface ReopenState {
   readonly sessionId?: string;

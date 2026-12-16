@@ -53,6 +53,7 @@ import {
   type PlanModeState,
   type Reopen,
   type ReopenState,
+  type SessionPick,
   type SurfaceDriver,
   StartupFailure,
   type SurfaceLaunch,
@@ -1623,7 +1624,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     });
   }
 
-  async ready(workspaceTrust?: SurfaceLaunch['workspaceTrust'], pick?: string, migration?: SurfaceLaunch['kimiCliMigration']): Promise<void> {
+  async ready(workspaceTrust?: SurfaceLaunch['workspaceTrust'], pick?: SessionPick, migration?: SurfaceLaunch['kimiCliMigration']): Promise<void> {
     if (migration !== undefined) await this.migrateKimiCliData();
     if (workspaceTrust !== undefined) {
       await this.wait('the workspace trust prompt', (screen) =>
@@ -1683,14 +1684,14 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(KEYS.enter);
   }
 
-  private async pickStartupSession(title: string): Promise<void> {
+  private async pickStartupSession({ pick: title, firstPrompt }: SessionPick): Promise<void> {
     const cards = await this.showProjectSessions(await this.wait('kimi -S to show the session picker', (screen) => sessionCards(screen)));
     const target = cards.find((card) => card.title === title);
     if (target === undefined) {
       const listed = cards.length === 0 ? '(no sessions)' : cards.map((card) => card.title).join('\n');
       throw this.failure(`relaunch() found no session titled ${JSON.stringify(title)} in the picker kimi -S showed. It lists:\n${listed}`, await this.read());
     }
-    await this.resumePickedSession('relaunch()', title, cards, target);
+    await this.resumePickedSession('relaunch()', title, cards, target, firstPrompt);
   }
 
   async idle(): Promise<boolean> {
@@ -2003,6 +2004,25 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
+  async renameSession(title: string): Promise<void> {
+    const before = await this.idleScreen('renameSession()');
+    this.assertEmptyInput('renameSession()', before);
+    if (!title.trim() || title.trim() !== title || /[\r\n]/.test(title)) {
+      throw this.failure('renameSession() needs a nonempty single-line title without surrounding whitespace.', before);
+    }
+    const command = async (screen: Screen, input: string, notice: string): Promise<Screen> => {
+      this.write(paste(input));
+      this.write(KEYS.enter);
+      return this.wait(`${input} to report ${JSON.stringify(notice)}`, (now) => {
+        const error = lastCommandFailure(now, screen);
+        if (error !== undefined) throw this.failure(`renameSession() failed: ${error}`, now);
+        return this.turnOver(now) && this.appeared(screen, now, (shown) => shown.transcript.filter((row) => row.trim() === notice).length) ? now : undefined;
+      });
+    };
+    const changed = await command(before, `/title ${title}`, `Session title set to: ${title}`);
+    await command(changed, '/title', `Session title: ${title}`);
+  }
+
   async openSession(title: string): Promise<void> {
     const { cards, target } = await this.otherSessionCard('openSession()', title);
     await this.resumePickedSession('openSession()', title, cards, target);
@@ -2078,7 +2098,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.resumePickedSession('searchSession()', title, cards, matching[0]!);
   }
 
-  private async resumePickedSession(verb: string, title: string, shown: readonly SessionCard[], target: SessionCard): Promise<void> {
+  private async resumePickedSession(verb: string, title: string, shown: readonly SessionCard[], target: SessionCard, firstPrompt = firstPromptOf(title)): Promise<void> {
     let cards = shown;
     for (let moves = 0; cards.find((card) => card.selected)?.id !== target.id; moves += 1) {
       const from = cards.findIndex((card) => card.selected);
@@ -2093,8 +2113,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
     const failed = resumeFailures(await this.read());
     this.write(KEYS.enter);
-    const firstPrompt = firstPromptOf(title);
-    const outcome = await this.wait(`the terminal UI to resume session ${target.id} and show ${JSON.stringify(title)} in its conversation`, (screen) => {
+    const outcome = await this.wait(`the terminal UI to resume session ${target.id} and show ${JSON.stringify(firstPrompt)} in its conversation`, (screen) => {
       if (resumeFailures(screen) > failed) return 'failed' as const;
       if (screen.input !== 'editor' || !resumedSession(screen, target.id)) return undefined;
       if (title === target.id || userMessages(screen, firstPrompt) > 0) return 'resumed' as const;
@@ -2515,6 +2534,19 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
+  async recallNext(): Promise<void> {
+    const screen = await this.idleScreen('recallNext()');
+    const before = composerText(screen);
+    if (!before || before !== this.recalled) {
+      throw this.failure('recallNext() needs a prompt recalled from the input history.', screen);
+    }
+    this.write(KEYS.down);
+    this.recalled = await this.wait('a newer history entry to replace the recalled prompt', (now) => {
+      const text = composerText(now);
+      return text !== undefined && text !== before ? text : undefined;
+    });
+  }
+
   async undo(): Promise<void> {
     const screen = await this.read();
     if (!this.turnOver(screen)) {
@@ -2870,6 +2902,31 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.wait('the transcript to record that the question was dismissed', (current) =>
       this.appeared(screen, current, dismissedQuestions) ? true : undefined,
     );
+  }
+
+  async usePermissionShortcut(mode: 'auto' | 'yolo', decision: 'confirm' | 'cancel'): Promise<void> {
+    const before = await this.idleScreen('usePermissionShortcut()');
+    this.assertEmptyInput('usePermissionShortcut()', before);
+    this.write(paste(`/${mode}`));
+    this.write(KEYS.enter);
+    const picker = await this.wait(`/${mode} to open the permission picker`, permissionPicker);
+    const name = PERMISSION_MODE_NAMES[mode];
+    if (picker.cursor !== name || picker.current === name || decision === 'cancel') {
+      this.write(KEYS.escape);
+      const closed = await this.wait('Esc to close the permission picker', (screen) =>
+        screen.input === 'editor' && permissionPicker(screen) === undefined ? screen : undefined,
+      );
+      if (picker.cursor !== name) throw this.failure(`/${mode} preselected ${picker.cursor} instead of ${name}.`, closed);
+      if (picker.current === name) throw this.failure(`/${mode} already has ${name} active.`, closed);
+      return;
+    }
+    this.write(KEYS.enter);
+    const result = await this.wait(`/${mode} to report the confirmed permission mode`, (now) =>
+      this.appeared(before, now, permissionNotices) && this.turnOver(now) ? now : undefined,
+    );
+    if (!this.appeared(before, result, (shown) => permissionSet(shown, name))) {
+      throw this.failure(`/${mode} did not confirm ${name}.`, result);
+    }
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
@@ -4081,7 +4138,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged]), ...(configuredModel === undefined ? [] : [configuredModel])];
   const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs, cast, castFile: join(home.root, secondTerminal ? SECOND_TERMINAL_CAST : `tui-${launch}.cast`) });
   try {
-    await driver.ready(reopen === undefined ? workspaceTrust : undefined, typeof reopen?.relaunch === 'object' ? reopen.relaunch.pick : undefined, reopen === undefined ? kimiCliMigration : undefined);
+    await driver.ready(reopen === undefined ? workspaceTrust : undefined, typeof reopen?.relaunch === 'object' ? reopen.relaunch : undefined, reopen === undefined ? kimiCliMigration : undefined);
   } catch (error) {
     const diagnostics = await driver.diagnostics();
     await driver.kill();

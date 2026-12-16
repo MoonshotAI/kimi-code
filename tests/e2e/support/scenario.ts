@@ -1149,6 +1149,7 @@ class ScenarioSession {
     await Reflect.apply(method, target, args);
     if (image) this.pastedImages.push(image);
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
+    if (verb === 'renameSession') conversation.title = String(args[0]);
     if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
       conversation.title ??= prompt;
