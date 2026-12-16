@@ -1957,7 +1957,7 @@ const activeQuotePath = computed(() => {
     const sid = client.activeSessionId.value;
     return sid ? (filesStore().filePreviewTargetOf(sid)?.path ?? undefined) : undefined;
   }
-  if (active?.type === 'diff') return client.selectedDiffPath.value ?? undefined;
+  if (active?.type === 'diff') return filesStore().selectedDiffPath ?? undefined;
   if (active?.type === 'turn-diff') return (active.payload as TurnDiffTabPayload).change.path;
   return undefined;
 });

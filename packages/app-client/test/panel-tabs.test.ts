@@ -6,6 +6,7 @@ import { destroyPanelBtwTab } from '../src/panel/panelPersistence';
 import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs } from '../src/composables';
 import { sideChatDrafts } from '../src/client/sideChatDrafts';
 import { initClientApi } from '../src/client/api';
+import { filesStore } from '../src/stores/files';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { showOnlyWorkspace } from '../src/testing/workspaceViews';
 import type {
@@ -16,11 +17,31 @@ import type {
 import type { AppTask } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, TurnFileChange } from '@moonshot-ai/app-core/client';
 
+const fileActions = vi.hoisted(() => ({
+  loadGitStatus: vi.fn(async () => {}),
+  loadFileDiff: vi.fn(async () => {}),
+}));
+
+vi.mock('../src/composables/useWorkspaceFiles', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/composables/useWorkspaceFiles')>();
+  return { ...actual, useWorkspaceFiles: () => ({ ...actual.useWorkspaceFiles(), loadGitStatus: fileActions.loadGitStatus }) };
+});
+
+vi.mock('../src/composables/useFileDiffs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/composables/useFileDiffs')>();
+  return { ...actual, useFileDiffs: () => ({ ...actual.useFileDiffs(), loadFileDiff: fileActions.loadFileDiff }) };
+});
+
+const clearFileDiff = vi.spyOn(filesStore(), 'clearFileDiff');
+
 const t = (key: string) => key;
 
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi());
   showOnlyWorkspace(null);
+  fileActions.loadGitStatus.mockClear();
+  fileActions.loadFileDiff.mockClear();
+  clearFileDiff.mockClear();
 });
 
 const editChange: TurnFileChange = {
@@ -44,9 +65,6 @@ function createClient(overrides: Record<string, unknown> = {}) {
     getSessionMediaUrl: (sid: string, id: string) => `media://${sid}/${id}`,
     findBashCommandForTask: () => undefined,
     findSubagentPromptForTask: () => undefined,
-    loadGitStatus: vi.fn(async () => {}),
-    loadFileDiff: vi.fn(async () => {}),
-    clearFileDiff: vi.fn(),
     getDraftPromotion: vi.fn((): { workspaceId: string; sessionId: string } | null => null),
     startSessionAndOpenSideChat: vi.fn(async () => null),
     openSideChatOn: vi.fn(async () => ({ target: null, sent: false })),
@@ -492,12 +510,12 @@ describe('usePanelTabs diff tab', () => {
     panel.openDiffDetail();
     expect(panel.activeTab.value?.type).toBe('diff');
     expect(panel.detailDiffMode.value).toBe('list');
-    expect(client.loadGitStatus).toHaveBeenCalledWith('session-1');
+    expect(fileActions.loadGitStatus).toHaveBeenCalledWith('session-1');
 
     await panel.selectDiffFile('src/a.ts');
     expect(panel.detailDiffMode.value).toBe('detail');
     expect(panel.detailDiffPath.value).toBe('src/a.ts');
-    expect(client.loadFileDiff).toHaveBeenCalledWith('src/a.ts');
+    expect(fileActions.loadFileDiff).toHaveBeenCalledWith('src/a.ts');
 
     panel.openTab('file', { path: '/other.ts' });
     panel.openDiffDetail();
@@ -506,7 +524,7 @@ describe('usePanelTabs diff tab', () => {
     panel.closeDiffDetail();
     expect(panel.panelTabs.value.some((tab) => tab.type === 'diff')).toBe(false);
     expect(panel.detailDiffMode.value).toBe('list');
-    expect(client.clearFileDiff).toHaveBeenCalled();
+    expect(clearFileDiff).toHaveBeenCalled();
   });
 
   it('switches folder roots in the existing diff tab and scopes status and file diff requests', async () => {
@@ -515,17 +533,17 @@ describe('usePanelTabs diff tab', () => {
 
     panel.openDiffDetail('/a');
     expect(panel.activeTab.value?.payload).toEqual({ root: '/a' });
-    expect(client.loadGitStatus).toHaveBeenCalledWith('session-1', { root: '/a' });
+    expect(fileActions.loadGitStatus).toHaveBeenCalledWith('session-1', { root: '/a' });
     await panel.selectDiffFile('src/a.ts', '/a');
-    expect(client.loadFileDiff).toHaveBeenCalledWith('src/a.ts', { root: '/a' });
+    expect(fileActions.loadFileDiff).toHaveBeenCalledWith('src/a.ts', { root: '/a' });
 
     panel.openDiffDetail('/b');
 
     expect(panel.panelTabs.value.filter(tab => tab.type === 'diff')).toHaveLength(1);
     expect(panel.activeTab.value?.payload).toEqual({ root: '/b' });
     expect(panel.detailDiffMode.value).toBe('list');
-    expect(client.clearFileDiff).toHaveBeenCalled();
-    expect(client.loadGitStatus).toHaveBeenCalledWith('session-1', { root: '/b' });
+    expect(clearFileDiff).toHaveBeenCalled();
+    expect(fileActions.loadGitStatus).toHaveBeenCalledWith('session-1', { root: '/b' });
   });
 });
 
@@ -678,7 +696,7 @@ describe('usePanelTabs session snapshots', () => {
     expect(panel.panelTabs.value).toHaveLength(0);
     expect(panel.panelVisible.value).toBe(false);
     expect(client.auxiliaryConversations.deactivate).toHaveBeenCalledWith('session-1', 'agent-1');
-    expect(client.clearFileDiff).toHaveBeenCalled();
+    expect(clearFileDiff).toHaveBeenCalled();
 
     client.activeSessionId.value = 'session-1';
     await nextTick();

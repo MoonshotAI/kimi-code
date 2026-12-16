@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useIsMobile, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { filesStore } from '@moonshot-ai/app-client/stores';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
@@ -55,6 +56,7 @@ const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
 const client = useKimiWebClient();
 const { activeWorkspaceId } = useWorkspaceViews();
+const { loadFileDiff } = useFileDiffs();
 const rootEl = ref<HTMLElement | null>(null);
 const shellEl = ref<HTMLElement | null>(null);
 const contentVisible = ref(props.panel.panelVisible.value);
@@ -130,21 +132,22 @@ watch(
 );
 
 const diffTracker = staleness.createTracker('diff', () => {
-  const rel = client.selectedDiffPath.value;
+  const rel = filesStore().selectedDiffPath;
   if (!rel) return [];
-  const cwd = client.selectedDiffRoot.value ?? client.status.value.cwd;
+  const cwd = filesStore().selectedDiffRoot ?? client.status.value.cwd;
   return [rel, cwd ? (/[/\\]$/.test(cwd) ? `${cwd}${rel}` : `${cwd}/${rel}`) : null];
 });
 let diffStartMarkers: ReadonlyMap<string, string> | undefined;
 watch(
-  () => client.fileDiffLoadStartedSeq.value,
+  () => filesStore().fileDiffLoadStartedSeq,
   () => { diffStartMarkers = staleness.markers.value; },
 );
 watch(
-  () => client.fileDiffLoadedSeq.value,
+  () => filesStore().fileDiffLoadedSeq,
   () => diffTracker.markLoaded(diffStartMarkers),
 );
-if (client.selectedDiffPath.value) void client.loadFileDiff(client.selectedDiffPath.value, { preserveCurrent: true, root: client.selectedDiffRoot.value });
+const restoredDiffPath = filesStore().selectedDiffPath;
+if (restoredDiffPath) void loadFileDiff(restoredDiffPath, { preserveCurrent: true, root: filesStore().selectedDiffRoot });
 
 const adapterCtx: PanelAdapterCtx = {
   panel: props.panel,
