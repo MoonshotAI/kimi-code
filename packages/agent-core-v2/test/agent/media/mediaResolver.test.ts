@@ -2988,7 +2988,8 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     expect(message!.content).toEqual([
       { ...msImagePart('prov-original'), media: { width: 2400, height: 1200, byteLength: bytes.length } },
     ]);
-    expect(uploaded).toEqual([bytes]);
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0]!.equals(bytes)).toBe(true);
   });
 
   it('passes an undecodable image within the provider inline limit through instead of omitting it', async () => {
@@ -3238,7 +3239,8 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     expect(message!.content).toEqual([
       { ...msImagePart('prov-img'), media: { width: 300, height: 300, byteLength: png.length } },
     ]);
-    expect(uploaded).toEqual([png]);
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0]!.equals(png)).toBe(true);
   });
 
   it('uploads a read-budget image over max_edge_px downsampled and preserves its caption across hydrated agent state', async () => {
