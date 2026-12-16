@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppProvider } from '@moonshot-ai/app-core/api';
 
@@ -11,7 +11,6 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { ref } from 'vue';
 
 import ProviderForm from '../src/settings/ProviderForm.vue';
 
