@@ -2966,6 +2966,12 @@ function textCrushed(el: HTMLElement): boolean {
 }
 
 function measureToolbarCollapse(): void {
+  if (isMobile.value) {
+    if (modelPillCollapsed.value) modelPillCollapsed.value = false;
+    if (toolbarLabelsCollapsed.value) toolbarLabelsCollapsed.value = false;
+    if (modelPillGone.value) modelPillGone.value = false;
+    return;
+  }
   const toolbar = toolbarRef.value;
   if (!toolbar) return;
   const { valveFloor, expandMargin } = toolbarCollapseTokens();

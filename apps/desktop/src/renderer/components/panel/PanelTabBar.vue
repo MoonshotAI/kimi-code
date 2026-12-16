@@ -451,6 +451,16 @@ const addMenuItems = computed(() =>
 
 <template>
   <div ref="rootEl" class="panel-tab-bar" :class="{ 'is-drop-target': externalDropLeft !== null }">
+    <IconButton
+      v-if="isMobile"
+      class="ptb-back"
+      size="sm"
+      :label="t('mobile.back')"
+      :tooltip="t('mobile.back')"
+      @click="onHide"
+    >
+      <Icon name="chevron-left" />
+    </IconButton>
     <PanelContextMenu ref="contextMenuRef" :items="contextMenu.items.value" @select="contextMenu.select" />
     <div ref="tabsEl" class="ptb-tabs" :class="{ 'is-reordering': drag.draggingId.value !== null }" role="tablist">
       <span v-if="drag.indicatorLeft.value !== null" class="ptb-drop-indicator" :style="{ left: `${drag.indicatorLeft.value}px` }" aria-hidden="true" />
@@ -547,6 +557,7 @@ const addMenuItems = computed(() =>
         <Icon :name="expanded ? 'collapse' : 'expand'" />
       </IconButton>
       <IconButton
+        v-if="!isMobile"
         class="ptb-hide"
         size="sm"
         :label="t('panel.hide')"

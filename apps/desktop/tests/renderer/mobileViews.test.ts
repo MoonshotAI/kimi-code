@@ -1,0 +1,221 @@
+// @vitest-environment jsdom
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import type { Session, WorkspaceGroup } from '../../src/renderer/types';
+import type { ConversationStatus } from '../../src/renderer/types';
+import type { RcDevice } from '@moonshot-ai/app-core/lib';
+
+vi.mock('@moonshot-ai/app-components', () => ({
+  BottomSheet: defineComponent({
+    props: { modelValue: Boolean },
+    setup(props, { slots }) {
+      return () => (props.modelValue ? h('div', { class: 'fake-sheet' }, slots.default?.()) : null);
+    },
+  }),
+  AddWorkspaceDialog: defineComponent({
+    setup() {
+      return () => h('div', { class: 'fake-add-workspace' });
+    },
+  }),
+}));
+
+const rcData = vi.hoisted(() => ({
+  devicesVal: [] as RcDevice[],
+  statusVal: { device_id: 'dev-local', device_name: 'Local Mac', enabled: true } as Record<string, unknown> | null,
+}));
+
+vi.mock('../../src/renderer/composables/useRemoteControl', () => ({
+  useRemoteControl: () => ({
+    status: { get value() { return rcData.statusVal; } },
+    devices: { get value() { return rcData.devicesVal; } },
+    devicesLoading: { value: false },
+    devicesError: { value: null },
+    open: async () => {},
+    loadStatus: async () => {},
+    refreshDevices: async () => {},
+    renameDevice: async () => {},
+    deactivateDevice: async () => {},
+    deleteDevice: async () => {},
+  }),
+}));
+
+import MobileAppShell from '../../src/renderer/components/mobile/MobileAppShell.vue';
+import MobileDevicesView from '../../src/renderer/components/mobile/MobileDevicesView.vue';
+import type { RemoteControlController } from '../../src/renderer/composables/useRemoteControl';
+
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1';
+
+let app: App | null = null;
+let host: HTMLDivElement;
+
+function makeGroup(id: string, name: string, sessions: Session[]): WorkspaceGroup {
+  return {
+    workspace: { id, name, root: `/work/${id}`, shortPath: `~/${id}`, sessionCount: sessions.length, additionalDirs: [] },
+    sessions,
+    hasMore: false,
+    loadingMore: false,
+    initialCount: 10,
+    pinnedCount: 0,
+  } as WorkspaceGroup;
+}
+
+function makeSession(id: string, title: string, updatedAt: string): Session {
+  return {
+    id,
+    title,
+    time: '1h',
+    busy: false,
+    pendingInteraction: 'none',
+    updatedAt,
+  } as Session;
+}
+
+const baseStatus: ConversationStatus = {
+  model: 'kimi-k2',
+  modelId: 'kimi-k2',
+  ctxUsed: 10,
+  ctxMax: 128_000,
+  permission: 'manual',
+  branch: 'main',
+  cwd: '/work',
+  isGitRepo: true,
+};
+
+let wideMqlListeners: Set<(e: { matches: boolean }) => void>;
+
+function setupViewportForShell(initialWide: boolean) {
+  vi.stubGlobal('navigator', { userAgent: IPHONE_UA, maxTouchPoints: 5 });
+  wideMqlListeners = new Set();
+  const mql = {
+    matches: initialWide,
+    addEventListener: (_t: string, fn: (e: { matches: boolean }) => void) => wideMqlListeners.add(fn),
+    removeEventListener: (_t: string, fn: (e: { matches: boolean }) => void) => wideMqlListeners.delete(fn),
+    addListener: (fn: (e: { matches: boolean }) => void) => wideMqlListeners.add(fn),
+    removeListener: (fn: (e: { matches: boolean }) => void) => wideMqlListeners.delete(fn),
+  };
+  vi.stubGlobal('matchMedia', () => mql);
+  return {
+    setWide(matches: boolean) {
+      mql.matches = matches;
+      for (const fn of [...wideMqlListeners]) fn({ matches });
+    },
+  };
+}
+
+function visible(el: Element | null): boolean {
+  return !!el && !(el as HTMLElement).style.display?.includes('none');
+}
+
+beforeEach(() => {
+  host = document.createElement('div');
+  document.body.append(host);
+  rcData.devicesVal = [];
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  host.remove();
+  document.body.classList.remove('m-duo-wide');
+  window.localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+describe('MobileAppShell list/detail and wide/narrow transitions', () => {
+  it('shows bottom tabs on root pages, switches to chat detail on session pick, and keeps ConversationPane state signalled through fold/unfold', async () => {
+    const env = setupViewportForShell(false);
+    const s1 = makeSession('s1', 'Session One', '2026-12-16T10:00:00.000Z');
+    const groups = [makeGroup('w1', 'Project A', [s1])];
+
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          groups,
+          flatSessions: [s1],
+          pinnedSessions: [],
+          activeWorkspaceId: 'w1',
+          activeId: '',
+          status: baseStatus,
+          sessionTitle: '',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+    await nextTick();
+
+    expect(visible(host.querySelector('.ms-bottom-tabs'))).toBe(true);
+    expect(visible(host.querySelector('.ms-sidebar'))).toBe(true);
+
+    // Tapping a session row moves shell into narrow chat detail (hide bottom tabs, expose chat)
+    host.querySelector<HTMLButtonElement>('.ms-sidebar .s-row-btn')!.click();
+    await nextTick();
+
+    expect(visible(host.querySelector('.ms-bottom-tabs'))).toBe(false);
+    expect(visible(host.querySelector('.ms-chat-head'))).toBe(true);
+    expect(host.querySelector('.ms-chat-head .mch-back')).not.toBeNull();
+
+    // Back to list root restores bottom tabs
+    host.querySelector<HTMLButtonElement>('.ms-chat-head .mch-back')!.click();
+    await nextTick();
+    expect(visible(host.querySelector('.ms-bottom-tabs'))).toBe(true);
+
+    // Expanding to Duo inner width turns on three-column mode with rail tabs and no back arrow in right pane
+    env.setWide(true);
+    await nextTick();
+    expect(document.body.classList.contains('m-duo-wide')).toBe(true);
+    expect(host.querySelector('.ms-chrome')?.classList.contains('ms-chrome--wide')).toBe(true);
+    expect(visible(host.querySelector('.ms-rail'))).toBe(true);
+    expect(host.querySelector('.ms-chat-head .mch-back')).toBeNull();
+
+    // Folding back restores single-column phone shell cleanly (body class removed)
+    env.setWide(false);
+    await nextTick();
+    expect(document.body.classList.contains('m-duo-wide')).toBe(false);
+    expect(host.querySelector('.ms-chrome')?.classList.contains('ms-chrome--wide')).toBe(false);
+  });
+});
+
+describe('MobileDevicesView device management tab', () => {
+  it('lists the connected device and other devices without the removed remote-control toggle cards and emits openDevice', () => {
+    rcData.devicesVal = [
+      { device_id: 'dev-local', alias: 'My MacBook', status: 'online', platform: 'darwin', client_version: '1.0.0', local_base_url: '', created_at: '', updated_at: '', last_remote_access_at: '' },
+      { device_id: 'dev-other', alias: 'Linux Box', status: 'offline', platform: 'linux', client_version: '1.1.0', local_base_url: '', created_at: '', updated_at: '', last_remote_access_at: '' },
+    ];
+    const controller = {
+      status: { get value() { return rcData.statusVal; } },
+      devices: { get value() { return rcData.devicesVal; } },
+      devicesLoading: ref(false),
+      devicesError: ref(null),
+      open: async () => {},
+      loadStatus: async () => {},
+      refreshDevices: async () => {},
+      renameDevice: async () => {},
+      deactivateDevice: async () => {},
+      deleteDevice: async () => {},
+    } as unknown as RemoteControlController;
+
+    const onOpenDevice = vi.fn();
+    app = createApp({
+      render: () => h(MobileDevicesView, { controller, onOpenDevice }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+
+    expect(host.textContent).toContain('My MacBook');
+    expect(host.textContent).toContain('Linux Box');
+    expect(host.textContent).not.toContain('允许远程控制此电脑');
+    expect(host.textContent).not.toContain('重启后保持开启');
+    expect(host.querySelector('[role="switch"]')).toBeNull();
+
+    host.querySelectorAll<HTMLButtonElement>('.mdv-row')[1]!.click();
+    expect(onOpenDevice).toHaveBeenCalledExactlyOnceWith('dev-other');
+  });
+});

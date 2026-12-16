@@ -25,6 +25,7 @@ const props = defineProps<{
   hostId?: string;
   error?: string | null;
   multiple?: boolean;
+  embedded?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -458,21 +459,35 @@ onUnmounted(() => {
   clearPathTimer();
   if (searchTimer) clearTimeout(searchTimer);
 });
+
+const frameAttrs = computed<Record<string, unknown>>(() => {
+  if (props.embedded) return {};
+  return {
+    open: open.value,
+    'onUpdate:open': (value: boolean) => {
+      open.value = value;
+    },
+    title: isRemote.value
+      ? (hostName.value ? t('workspace.remotePickerTitleWithHost', { device: hostName.value }) : t('workspace.remotePickerTitle'))
+      : t('workspace.addTitle'),
+    size: 'lg',
+    padded: false,
+    initialFocus: () => pathField.value?.el ?? null,
+    closeOnEsc: !creatingFolder.value,
+    closeOnOverlay: !creatingFolder.value,
+    hideClose: creatingFolder.value,
+    onClose: () => emit('close'),
+  };
+});
 </script>
 
 <template>
-  <Dialog
-    v-model:open="open"
-    :title="isRemote ? (hostName ? t('workspace.remotePickerTitleWithHost', { device: hostName }) : t('workspace.remotePickerTitle')) : t('workspace.addTitle')"
-    size="lg"
-    :padded="false"
-    :initial-focus="() => pathField?.el ?? null"
-    :close-on-esc="!creatingFolder"
-    :close-on-overlay="!creatingFolder"
-    :hide-close="creatingFolder"
-    @close="emit('close')"
+  <component
+    :is="embedded ? 'div' : Dialog"
+    v-bind="frameAttrs"
+    :class="embedded ? 'aw-embed-frame' : undefined"
   >
-    <div ref="rootEl" class="aw">
+    <div ref="rootEl" class="aw" :class="{ 'aw-embedded': embedded }">
       <div class="pathbar">
         <IconButton
           size="sm"
@@ -628,9 +643,10 @@ onUnmounted(() => {
       <Banner v-if="error" class="add-error" variant="danger" role="alert">{{ error }}</Banner>
 
       <div class="actions">
-        <Button variant="secondary" :disabled="creatingFolder" @click="emit('close')">{{ t('workspace.cancel') }}</Button>
+        <Button v-if="!embedded" variant="secondary" :disabled="creatingFolder" @click="emit('close')">{{ t('workspace.cancel') }}</Button>
         <Tooltip v-if="showPrimaryAction" :text="primaryTooltip">
           <Button
+            class="aw-submit"
             variant="primary"
             :disabled="primaryDisabled"
             @click="submitPrimary"
@@ -638,7 +654,7 @@ onUnmounted(() => {
         </Tooltip>
       </div>
     </div>
-  </Dialog>
+  </component>
 </template>
 
 <style scoped>
@@ -790,5 +806,65 @@ onUnmounted(() => {
   .folder-row { min-height: 44px; }
   .actions { flex-wrap: wrap; }
   .banner-row { align-items: flex-start; }
+}
+
+.aw-embed-frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  background: var(--color-bg);
+}
+.aw.aw-embedded {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  width: 100%;
+}
+.aw-embedded .pathbar {
+  padding: var(--space-2) var(--space-3);
+  gap: var(--space-1-5);
+}
+.aw-embedded .new-folder-trigger {
+  flex: none;
+}
+.aw-embedded .createbar {
+  padding: var(--space-2) var(--space-3);
+}
+.aw-embedded .browse-error,
+.aw-embedded .add-error {
+  margin: var(--space-3);
+}
+.aw-embedded .folder-list {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+}
+.aw-embedded .folder-row {
+  min-height: 50px;
+  padding-left: var(--space-2);
+}
+.aw-embedded .folder-open {
+  min-height: 48px;
+}
+.aw-embedded .actions {
+  flex: none;
+  display: flex;
+  justify-content: stretch;
+  padding: var(--space-3) var(--space-4) calc(var(--space-3) + var(--safe-bottom, 0px));
+  background: var(--color-bg);
+}
+.aw-embedded .actions :deep(.ui-tip) {
+  flex: 1;
+  min-width: 0;
+}
+.aw-embedded .aw-submit {
+  width: 100%;
+  min-height: 46px;
+  font-size: var(--text-base);
 }
 </style>

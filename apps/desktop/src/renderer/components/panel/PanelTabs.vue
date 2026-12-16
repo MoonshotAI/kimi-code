@@ -622,7 +622,9 @@ watch(
   z-index: var(--z-sticky);
   width: auto;
   transition: none;
-  border-top: var(--p-hairline) solid var(--color-text);
+  box-sizing: border-box;
+  padding-top: var(--safe-top, 0px);
+  background: var(--color-bg);
 }
 .global-preview.mobile:not(.open) {
   display: none;
