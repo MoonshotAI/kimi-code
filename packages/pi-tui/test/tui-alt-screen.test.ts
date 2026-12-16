@@ -1508,6 +1508,35 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("notifies input observers before listeners or the viewport consume input", async () => {
+		const terminal = new VirtualTerminal(20, 10);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text(Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0));
+		const observed: string[] = [];
+		const listenerEvents: string[] = [];
+		const disposeObserver = tui.addInputObserver((data) => observed.push(data));
+		tui.addInputListener((data) => {
+			listenerEvents.push(data);
+			return { consume: true };
+		});
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("x");
+		terminal.sendInput("\x1b[5~");
+		await terminal.waitForRender();
+		assert.deepStrictEqual(observed, ["x", "\x1b[5~"]);
+		assert.deepStrictEqual(listenerEvents, ["x"]);
+
+		observed.length = 0;
+		disposeObserver();
+		terminal.sendInput("y");
+		await terminal.waitForRender();
+		assert.deepStrictEqual(observed, []);
+		assert.deepStrictEqual(listenerEvents, ["x", "y"]);
+		tui.stop();
+	});
+
 	it("ignores the mouse gesture that refocuses the terminal and accepts the next deliberate click", async (context) => {
 		context.mock.timers.enable({ apis: ["Date"] });
 		context.mock.timers.setTime(1_000);

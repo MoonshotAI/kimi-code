@@ -158,6 +158,7 @@ export interface Component {
 
 export type TuiInputListenerResult = { consume?: boolean; data?: string } | undefined;
 export type TuiInputListener = (data: string) => TuiInputListenerResult;
+export type TuiInputObserver = (data: string) => void;
 /** Synchronous work after viewport layout and search reveal, before terminal output. */
 export type LayoutEffect = () => void;
 type PendingTerminalColorQuery = {
@@ -630,6 +631,9 @@ export interface TUI extends Component {
 	cancelAnimationFrame(handle: number): void;
 	addInputListener(listener: TuiInputListener): () => void;
 	removeInputListener(listener: TuiInputListener): void;
+	/** Observe terminal input before input listeners run; cannot consume or transform it. */
+	addInputObserver(observer: TuiInputObserver): () => void;
+	removeInputObserver(observer: TuiInputObserver): void;
 	onTerminalColorSchemeChange(listener: (scheme: TerminalColorScheme) => void): () => void;
 	setTerminalColorSchemeNotifications(enabled: boolean): void;
 	/**
@@ -679,6 +683,7 @@ export abstract class TuiBase extends Container implements TUI {
 	public terminal: Terminal;
 	private focusedComponent: Component | null = null;
 	private inputListeners = new Set<TuiInputListener>();
+	private inputObservers = new Set<TuiInputObserver>();
 
 	/** Global callback for debug key (Shift+Ctrl+D). Called before input is forwarded to focused component. */
 	public onDebug?: () => void;
@@ -1165,6 +1170,17 @@ export abstract class TuiBase extends Container implements TUI {
 		this.inputListeners.delete(listener);
 	}
 
+	addInputObserver(observer: TuiInputObserver): () => void {
+		this.inputObservers.add(observer);
+		return () => {
+			this.inputObservers.delete(observer);
+		};
+	}
+
+	removeInputObserver(observer: TuiInputObserver): void {
+		this.inputObservers.delete(observer);
+	}
+
 	onTerminalColorSchemeChange(listener: (scheme: TerminalColorScheme) => void): () => void {
 		this.terminalColorSchemeListeners.add(listener);
 		return () => {
@@ -1315,6 +1331,10 @@ export abstract class TuiBase extends Container implements TUI {
 		}
 		if (this.consumeTerminalColorSchemeReport(data)) {
 			return;
+		}
+
+		for (const observer of this.inputObservers) {
+			observer(data);
 		}
 
 		if (this.inputListeners.size > 0) {

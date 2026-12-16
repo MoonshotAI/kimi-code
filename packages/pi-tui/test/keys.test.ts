@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import {
 	decodeKittyPrintable,
 	decodePrintableKey,
+	isKeyboardInputSequence,
 	isKeyRelease,
 	isKeyRepeat,
 	Key,
@@ -687,4 +688,68 @@ describe("parseKey", () => {
 			assert.strictEqual(matchesKey("\x1b[70;65u", "f"), false);
 		});
 	});
+});
+
+
+describe("isKeyboardInputSequence", () => {
+	const keyboard = [
+		"x",
+		"中",
+		"\uD83D",
+		"abc",
+		"a:3u",
+		"\r",
+		"\t",
+		"\x7F",
+		"\x1E",
+		"\x1B[D",
+		"\x1B[1~",
+		"\x1B[[5~",
+		"\x1B[97;1:2u",
+		"\x1B[57376u",
+		"\x1B[27;5;233~",
+		"\x1B[25~",
+		"\x1BA",
+		"\x1B ",
+		"\x1B[200~hello\r\n\x1B[201~",
+		"\x1B[200~\x1B[201~",
+	];
+	const nonKeyboard = [
+		"",
+		"\x1B",
+		"\x1B[",
+		"\x1B]",
+		"\x1B_",
+		"\x1BP",
+		"\x1BO",
+		"\x1B[1;",
+		"\x1B[<0;5;3M",
+		"\x1B[M !!",
+		"\x1B[I",
+		"\x1B[O",
+		"\x1B[1;2R",
+		"\x1B[6;16;8t",
+		"\x1B[?1;2c",
+		"\x1B]11;rgb:0/0/0\x07",
+		"\x1B[97;1:3u",
+		"\x1B[200~",
+		"foo\x1B]11;rgb:0/0/0\x07",
+		"\u0080",
+	];
+
+	for (const kittyActive of [false, true]) {
+		it(`recognizes keyboard input with Kitty protocol ${kittyActive ? "active" : "inactive"}`, () => {
+			setKittyProtocolActive(kittyActive);
+			try {
+				for (const data of keyboard) {
+					assert.strictEqual(isKeyboardInputSequence(data), true, `expected keyboard: ${JSON.stringify(data)}`);
+				}
+				for (const data of nonKeyboard) {
+					assert.strictEqual(isKeyboardInputSequence(data), false, `expected non-keyboard: ${JSON.stringify(data)}`);
+				}
+			} finally {
+				setKittyProtocolActive(false);
+			}
+		});
+	}
 });

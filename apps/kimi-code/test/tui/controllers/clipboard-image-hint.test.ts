@@ -146,6 +146,28 @@ describe('ClipboardImageHintController', () => {
     controller.stop();
   });
 
+  it('resumes clipboard checks when keyboard input recovers terminal focus', async () => {
+    const footer = createFakeFooter();
+    const ui = createFakeTUI();
+    const host: ClipboardImageHintHost = {
+      ui,
+      footer,
+      getModelSupportsImage: () => true,
+      requestRender: vi.fn(),
+    };
+
+    const controller = new ClipboardImageHintController(host);
+    controller.start();
+    await primeEmptyBaseline(ui);
+    ui.emitInput(TERMINAL_FOCUS_OUT);
+    vi.mocked(clipboardHasImage).mockResolvedValue(true);
+    controller.onTerminalFocusIn();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(footer.getTransientHint()).toMatch(/Image in clipboard/);
+    controller.stop();
+  });
+
   it('shows hint for the first image copied after startup when startup baseline was empty', async () => {
     const footer = createFakeFooter();
     const ui = createFakeTUI();

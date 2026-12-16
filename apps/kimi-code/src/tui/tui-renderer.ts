@@ -15,6 +15,7 @@ import {
   type TUI,
   type TuiDomScreenOptions,
   type TuiInputListener,
+  type TuiInputObserver,
   type TuiMainScreenRenderState,
   type TuiMode,
   type WheelScrollLines,
@@ -290,6 +291,11 @@ export class TuiRendererSession {
       removeInputListener: (listener: TuiInputListener) => {
         this.listeners.removeInputListener(this.activeRenderer, listener);
       },
+      addInputObserver: (observer: TuiInputObserver) =>
+        this.listeners.addInputObserver(() => this.activeRenderer, observer),
+      removeInputObserver: (observer: TuiInputObserver) => {
+        this.listeners.removeInputObserver(this.activeRenderer, observer);
+      },
       onTerminalColorSchemeChange: (listener: (scheme: TerminalColorScheme) => void) =>
         this.listeners.onTerminalColorSchemeChange(() => this.activeRenderer, listener),
       setTerminalColorSchemeNotifications: (enabled: boolean) => {
@@ -387,6 +393,7 @@ class AnimationFrameBridge {
 
 class RendererListenerRegistry {
   private readonly inputListeners = new Map<TuiInputListener, () => void>();
+  private readonly inputObservers = new Map<TuiInputObserver, () => void>();
   private readonly colorSchemeListeners = new Map<
     (scheme: TerminalColorScheme) => void,
     () => void
@@ -410,6 +417,24 @@ class RendererListenerRegistry {
       dispose();
     }
     renderer.removeInputListener(listener);
+  }
+
+  addInputObserver(getRenderer: () => ActiveTuiRenderer, observer: TuiInputObserver): () => void {
+    if (!this.inputObservers.has(observer)) {
+      this.inputObservers.set(observer, getRenderer().addInputObserver(observer));
+    }
+    return () => {
+      this.removeInputObserver(getRenderer(), observer);
+    };
+  }
+
+  removeInputObserver(renderer: ActiveTuiRenderer, observer: TuiInputObserver): void {
+    const dispose = this.inputObservers.get(observer);
+    if (dispose !== undefined) {
+      this.inputObservers.delete(observer);
+      dispose();
+    }
+    renderer.removeInputObserver(observer);
   }
 
   onTerminalColorSchemeChange(
@@ -441,6 +466,10 @@ class RendererListenerRegistry {
     for (const [listener, disposePrevious] of this.inputListeners.entries()) {
       disposePrevious();
       this.inputListeners.set(listener, next.addInputListener(listener));
+    }
+    for (const [observer, disposePrevious] of this.inputObservers.entries()) {
+      disposePrevious();
+      this.inputObservers.set(observer, next.addInputObserver(observer));
     }
     if (this.colorSchemeNotificationsEnabled) {
       next.setTerminalColorSchemeNotifications(true);
