@@ -35,7 +35,13 @@ describe('kimiModelEnvOverlay.apply', () => {
     });
   });
 
-  it.each([
+  it.each<{
+    label: string;
+    initial: Record<string, unknown>;
+    env: Env;
+    expectedChanged: readonly string[];
+    expectedOverrides: Record<string, unknown>;
+  }>([
     {
       label: 'stream env overrides file stream and keeps file temperature',
       initial: { modelOverrides: { temperature: 0.2, stream: true } },
