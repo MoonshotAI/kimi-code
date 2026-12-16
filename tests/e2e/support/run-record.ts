@@ -113,6 +113,7 @@ export interface RecordStep {
   readonly endMs: number;
   readonly status: 'passed' | 'failed';
   readonly interrupted?: true;
+  readonly wallDurationMs?: number;
   readonly location: string | null;
   readonly params?: Readonly<Record<string, unknown>>;
   readonly requests?: readonly number[];
@@ -168,6 +169,7 @@ export interface RecordInput {
   readonly attempt: RecordAttempt;
   readonly startTime: Date;
   readonly steps: readonly ReportedStep[];
+  readonly elapsedMsOf?: (step: ReportedStep) => number | undefined;
   readonly errors: readonly ReportedError[];
   readonly data: RecordData | undefined;
   readonly media: readonly MediaFile[];
@@ -351,11 +353,13 @@ export function buildRecord(input: RecordInput): RunRecord {
     const params = paramsOf(step);
     const requests = requestsOf(step, input.data);
     const startMs = Math.round(step.startTime.getTime() - start);
-    const interrupted = step.duration === -1 && FAILED.has(input.attempt.status);
+    const elapsed = step.duration < 0 && Number.isSafeInteger(step.duration) ? input.elapsedMsOf?.(step) : undefined;
+    const recovered = elapsed !== undefined && Number.isFinite(elapsed) && elapsed >= 0;
+    const interrupted = step.duration === -1 && !recovered && FAILED.has(input.attempt.status);
     const next = reported[offset + 1]?.startTime.getTime();
     const endMs = interrupted
       ? Math.max(startMs, next === undefined ? input.attempt.durationMs : Math.round(next - start))
-      : startMs + Math.round(step.duration);
+      : startMs + Math.round(recovered ? elapsed : step.duration);
     return {
       index: offset + 1,
       title: step.title,
@@ -369,6 +373,7 @@ export function buildRecord(input: RecordInput): RunRecord {
       ...(shown === undefined ? {} : { frame: shown }),
       ...(error === undefined ? {} : { error }),
       ...(interrupted ? { interrupted: true } : {}),
+      ...(recovered ? { wallDurationMs: step.duration } : {}),
     };
   });
   for (const attachment of input.steps.flatMap(attachmentsUnder)) {
@@ -407,6 +412,7 @@ export function recordProblems(record: RunRecord): string[] {
     if (request.settledMs !== null && request.settledMs < request.receivedMs) problems.push(`model request #${request.index} settled before it arrived`);
   }
   for (const step of record.steps) {
+    if (!Number.isFinite(step.startMs) || !Number.isFinite(step.endMs)) problems.push(`step ${step.index} has invalid timing`);
     if (step.endMs < step.startMs) problems.push(`step ${step.index} ends before it starts`);
   }
   if (FAILED.has(record.attempt.status) && record.failure === null) problems.push('the attempt failed but the record has no failure');
@@ -454,6 +460,11 @@ export function renderMarkdown(record: RunRecord): string {
         `| ${step.index} | ${cell(step.title)} | ${step.interrupted ? '中断' : step.status === 'passed' ? '✅' : '❌'} | ${seconds(step.startMs)} | ${step.interrupted ? '—' : seconds(step.endMs - step.startMs)} | ${step.requests === undefined ? '' : step.requests.map((index) => `#${index}`).join(' ')} |`,
     ),
   ];
+  for (const step of record.steps) {
+    if (step.wallDurationMs !== undefined) {
+      lines.push('', `第 ${step.index} 步已结束。Playwright 原始耗时为 ${step.wallDurationMs} 毫秒，表中采用记录器收到开始和结束事件的单调时钟间隔（${step.endMs - step.startMs} 毫秒）。`);
+    }
+  }
   if (failure !== null) {
     const failed = record.steps.find((step) => step.index === failure.step);
     lines.push('', '## 失败', '', `- 哪一步：${failed === undefined ? '不在任何步骤里' : `${failed.index} ${failed.title}${failed.location === null ? '' : `（${failed.location}）`}`}`);

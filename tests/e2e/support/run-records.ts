@@ -126,8 +126,9 @@ export default class RunRecords {
   private readonly rows = new Map<string, ReadonlyMap<string, CaseRow>>();
   private readonly problems: string[] = [];
   private written = 0;
+  private readonly stepClocks = new WeakMap<ReportedStep, { started: number; elapsedMs?: number }>();
 
-  constructor(private readonly options: { readonly directory?: string } = {}) {}
+  constructor(private readonly options: { readonly directory?: string; readonly diagnostic?: (message: string) => void } = {}) {}
 
   printsToStdio(): boolean {
     return false;
@@ -139,6 +140,17 @@ export default class RunRecords {
     this.directory = configured === undefined || configured === '' ? join(this.testsRoot, 'run-records') : configured;
     this.run = environmentRun(config.shard);
     this.projects = new Map(config.projects.map((project) => [project.name, project]));
+  }
+
+  onStepBegin(_test: ReportedTest, _result: ReportedResult, step: ReportedStep): void {
+    if (step.category === 'test.step' || step.category === 'expect') {
+      this.stepClocks.set(step, { started: performance.now() });
+    }
+  }
+
+  onStepEnd(_test: ReportedTest, _result: ReportedResult, step: ReportedStep): void {
+    const clock = this.stepClocks.get(step);
+    if (clock) clock.elapsedMs = performance.now() - clock.started;
   }
 
   onTestEnd(test: ReportedTest, result: ReportedResult): void {
@@ -157,7 +169,9 @@ export default class RunRecords {
 
   onEnd(): { status: 'failed' } | undefined {
     if (this.problems.length === 0) return undefined;
-    process.stderr.write(`✗ run records: ${this.problems.length} problem(s); ${this.written} record(s) written to ${this.directory}\n`);
+    const message = `✗ run records: ${this.problems.length} problem(s); ${this.written} record(s) written to ${this.directory}\n`;
+    if (this.options.diagnostic) this.options.diagnostic(message);
+    else process.stderr.write(message);
     return { status: 'failed' };
   }
 
@@ -172,6 +186,7 @@ export default class RunRecords {
       attempt: { retry: result.retry, repeat: test.repeatEachIndex, status: result.status, startedAt: result.startTime.toISOString(), durationMs: Math.round(result.duration), worker: result.workerIndex },
       startTime: result.startTime,
       steps: result.steps,
+      elapsedMsOf: (step) => this.stepClocks.get(step)?.elapsedMs,
       errors: result.errors,
       data,
       media,
