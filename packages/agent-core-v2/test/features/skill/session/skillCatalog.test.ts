@@ -5,8 +5,9 @@ import { LifecycleScope } from '#/app/scopes';
 import { Emitter } from '#/_base/event';
 import { IConfigService } from '#/app/config/config';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { SkillDisablePolicy } from '#/features/skill/catalog/skillDisablePolicy';
 import type { SkillCatalog } from '#/features/skill/catalog/types';
-import { ISessionSkillCatalog, type ISkillCatalogSink } from '#/features/skill/session/skillCatalog';
+import { getSkillLoadWarnings, ISessionSkillCatalog, type ISkillCatalogSink } from '#/features/skill/session/skillCatalog';
 import { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogData';
 import { SessionSkillCatalogService } from '#/features/skill/session/skillCatalogService';
 import { ISessionStateService } from '#/session/state/sessionState';
@@ -62,6 +63,25 @@ describe('SessionSkillCatalogService (seed view)', () => {
     ]);
     return { host, catalog: session.accessor.get(ISessionSkillCatalog) };
   }
+
+  it('reports a load failure without treating a disabled skill as broken', async () => {
+    const base = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ path: '/ignored/SKILL.md', enabled: false }] }),
+    );
+    base.recordSkipped([
+      { path: '/off/SKILL.md', type: 'skill', reason: 'disabled' },
+      { path: '/ignored/SKILL.md', type: 'invalid-frontmatter', reason: 'Missing frontmatter in /ignored/SKILL.md' },
+      { path: '/bad/SKILL.md', type: 'invalid-frontmatter', reason: 'Invalid frontmatter in /bad/SKILL.md' },
+    ]);
+    const { host, catalog } = makeSession(dataSeed(base).data);
+    try {
+      expect(await getSkillLoadWarnings(catalog)).toEqual([
+        { code: 'skill-load-failed', message: 'Invalid frontmatter in /bad/SKILL.md', severity: 'warning' },
+      ]);
+    } finally {
+      host.dispose();
+    }
+  });
 
   it('exposes the seeded snapshot after ready', async () => {
     const seed = dataSeed(catalogOf(stubSkill('from-workspace')));

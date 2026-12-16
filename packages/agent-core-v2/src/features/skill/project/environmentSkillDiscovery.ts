@@ -85,6 +85,7 @@ async function discoverEnvironmentSkills(
         });
       } else if (error instanceof SkillParseError) {
         warn?.(`Skipping invalid skill at ${input.skillMdPath}: ${error.message}`, error);
+        skipped.push({ path: input.skillMdPath, type: 'invalid-frontmatter', reason: error.message });
       } else {
         warn?.(`Skipping skill at ${input.skillMdPath} due to unexpected error`, error);
       }

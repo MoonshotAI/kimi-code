@@ -16,6 +16,7 @@ import {
   ISessionIndex,
   ISessionMetadata,
   ISessionPromptPredictionService,
+  ISessionSkillCatalog,
   type SessionMeta,
   ISessionTitleService,
   IEventService,
@@ -29,6 +30,7 @@ import {
   drainSessionMetadataWrites,
   followSessionLifecycles,
   getLiveSessionById,
+  getSkillLoadWarnings,
   getOrRestoreAgent,
   interactions,
   programForSession,
@@ -603,6 +605,7 @@ export function registerSessionsRoutes(
         const agent = await ensureMainAgent(session);
         const loop = agent.accessor.get(IAgentLoopService);
         const agentsMdWarning = loop.getAgentsMdWarning();
+        const skillWarnings = await getSkillLoadWarnings(session.accessor.get(ISessionSkillCatalog));
         const warnings = [
           ...(agentsMdWarning === undefined
             ? []
@@ -612,6 +615,7 @@ export function registerSessionsRoutes(
             message,
             severity: 'warning' as const,
           })),
+          ...skillWarnings,
         ];
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {

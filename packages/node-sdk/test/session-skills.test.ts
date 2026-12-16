@@ -178,6 +178,32 @@ describe('Session skills', () => {
     }
   });
 
+  it('reports malformed skill frontmatter through the session warnings used by the TUI', async () => {
+    scrubConfigEnv();
+    const homeDir = await makeTempDir(tempDirs, 'kimi-sdk-skills-home-');
+    const workDir = await makeTempDir(tempDirs, 'kimi-sdk-skills-work-');
+    await writeSkill(workDir, 'broken', [
+      '---',
+      'name: broken',
+      'description: Explore code. Triggers on: trace callers.',
+      '---',
+      '',
+      'Review the file.',
+    ]);
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      const session = await harness.createSession({ id: 'ses_sdk_skill_warning', workDir });
+      const warnings = await session.getSessionWarnings();
+      const failures = warnings.filter((warning) => warning.code === 'skill-load-failed');
+      expect(failures).toHaveLength(1);
+      expect(failures[0]?.severity).toBe('warning');
+      expect(slashPathOf(failures[0]?.message ?? '')).toContain('/.kimi-code/skills/broken/SKILL.md');
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('lists session skills without exposing content', async () => {
     const homeDir = await makeTempDir(tempDirs, 'kimi-sdk-skills-home-');
     const workDir = await makeTempDir(tempDirs, 'kimi-sdk-skills-work-');
