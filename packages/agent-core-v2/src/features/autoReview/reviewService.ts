@@ -2,7 +2,6 @@ import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
 import { abortable } from '#/_base/utils/abort';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -41,7 +40,6 @@ import { AUTO_REVIEW_FLAG_ID } from './flag';
 import {
   buildReviewMessages,
   extractAuthorization,
-  sameAuthorization,
   type ReviewCallDecisions,
   type ReviewGitStatus,
   type ReviewText,
@@ -78,16 +76,7 @@ const GIT_STATUS_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'checkout-index',
 ]);
 const FILE_REMOVING_COMMANDS: ReadonlySet<string> = new Set(['rm', 'rmdir']);
-const AUTHORIZATION_CHANGED_REASON = 'Authorization changed during review.';
-const MAX_REVIEW_RUNS = 2;
 const EMPTY_ANCESTRY: AutoReviewAncestry = { authorization: [], callDecisions: {} };
-
-interface ReviewSnapshot {
-  readonly history: readonly ContextMessage[];
-  readonly authorization: readonly ReviewText[];
-  readonly cwd: string;
-  readonly messages: readonly Message[];
-}
 
 export class AutoReviewService extends Service implements IAutoReviewService {
   declare readonly _serviceBrand: undefined;
@@ -158,29 +147,18 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     try {
       this.sessionReview.assertConfigValid();
       modelAlias = this.loop.resolveModelContext().modelAlias;
-      for (let run = 1; ; run += 1) {
-        const snapshot = await this.takeSnapshot(context, context.signal);
-        const result = await this.sessionReview.execute({
-          agentContext: this.scopeContext.agentContext,
-          turnId: context.turnId,
-          mainModelAlias: modelAlias,
-          signal: context.signal,
-          timeoutMs,
-          messages: snapshot.messages,
-        });
-        context.signal.throwIfAborted();
-        modelAlias = result.modelAlias;
-        outcome = result.outcome;
-        if (outcome.decision === 'failed') break;
-        const history = this.loop.history();
-        const changed = this.workspace.workDir !== snapshot.cwd
-          || (history !== snapshot.history && !sameAuthorization(snapshot.authorization, this.authorizationOf(history)));
-        if (!changed) break;
-        if (run === MAX_REVIEW_RUNS) {
-          outcome = { decision: 'failed', kind: 'unavailable', reason: AUTHORIZATION_CHANGED_REASON };
-          break;
-        }
-      }
+      const messages = await this.buildMessages(context, context.signal);
+      const result = await this.sessionReview.execute({
+        agentContext: this.scopeContext.agentContext,
+        turnId: context.turnId,
+        mainModelAlias: modelAlias,
+        signal: context.signal,
+        timeoutMs,
+        messages,
+      });
+      context.signal.throwIfAborted();
+      modelAlias = result.modelAlias;
+      outcome = result.outcome;
     } catch (error) {
       context.signal.throwIfAborted();
       outcome = {
@@ -241,20 +219,15 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     return this.states.get(autoReviewAncestryKey) ?? EMPTY_ANCESTRY;
   }
 
-  private authorizationOf(history: readonly ContextMessage[]): readonly ReviewText[] {
-    return [...this.inheritedAuthorization(), ...extractAuthorization(history)];
-  }
-
-  private async takeSnapshot(
+  private async buildMessages(
     context: PermissionPolicyContext,
     signal: AbortSignal,
-  ): Promise<ReviewSnapshot> {
+  ): Promise<readonly Message[]> {
     const history = this.loop.history();
-    const authorization = this.authorizationOf(history);
     const cwd = this.workspace.workDir;
     const projectInstructions = await abortable(this.sessionReview.projectInstructions(), signal);
     const gitStatus = await abortable(this.readGitStatus(cwd, context), signal);
-    const messages = buildReviewMessages(
+    return buildReviewMessages(
       history,
       this.inheritedAuthorization(),
       projectInstructions.agentsMd,
@@ -265,7 +238,6 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       this.callDecisions(),
       gitStatus,
     );
-    return { history, authorization, cwd, messages };
   }
 
   private async readGitStatus(

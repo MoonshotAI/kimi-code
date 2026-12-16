@@ -13,7 +13,7 @@ export const autoReviewFlag: FlagDefinitionInput = {
     desktop: 'experimental',
     web: 'experimental',
   },
-  effectTiming: 'immediate',
+  effectTiming: 'next-session',
 };
 
 registerFlagDefinition(autoReviewFlag);

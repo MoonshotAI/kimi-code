@@ -102,7 +102,6 @@ type AttemptResult =
 
 export class SessionAutoReviewService extends Service implements ISessionAutoReviewService {
   declare readonly _serviceBrand: undefined;
-  private cachedInstructions: Promise<ProjectInstructions> | undefined;
   private activeReviews = 0;
   private readonly reviewSlots: Array<() => void> = [];
   private readonly requesterExecution = createLlmRequesterExecution();
@@ -117,25 +116,19 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
-    this._register(this.instructions.onDidChange(() => {
-      this.cachedInstructions = undefined;
-    }));
     if (this.flags.enabled(AUTO_REVIEW_FLAG_ID)) {
       this.assertConfigValid();
     }
   }
 
-  projectInstructions(): Promise<ProjectInstructions> {
-    if (this.cachedInstructions === undefined) {
-      this.cachedInstructions = this.instructions.ready.then(() => ({
-        agentsMd: this.instructions.agentsMd,
-        agentsMdPaths: this.instructions.agentsMdPaths === undefined
-          ? undefined
-          : [...this.instructions.agentsMdPaths],
-      }));
-      void this.cachedInstructions.catch(() => undefined);
-    }
-    return this.cachedInstructions;
+  async projectInstructions(): Promise<ProjectInstructions> {
+    await this.instructions.ready;
+    return {
+      agentsMd: this.instructions.agentsMd,
+      agentsMdPaths: this.instructions.agentsMdPaths === undefined
+        ? undefined
+        : [...this.instructions.agentsMdPaths],
+    };
   }
 
   async execute(input: SessionReviewInput): Promise<SessionReviewRun> {
@@ -225,9 +218,6 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
       }
     } catch (error) {
       input.signal.throwIfAborted();
-      if (error instanceof Error2 && error.code === ErrorCodes.CONFIG_INVALID) {
-        return { decision: 'failed', kind: 'config', reason: error.message };
-      }
       return { decision: 'failed', kind: 'unavailable', reason: error instanceof Error ? error.message : String(error) };
     } finally {
       if (acquired) this.releaseSlot();

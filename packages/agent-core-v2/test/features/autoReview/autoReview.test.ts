@@ -27,7 +27,6 @@ import { AUTO_REVIEW_SECTION } from '#/features/autoReview/configSection';
 import {
   buildReviewMessages,
   extractAuthorization,
-  sameAuthorization,
   type ReviewCallDecision,
   type ReviewText,
 } from '#/features/autoReview/context';
@@ -178,13 +177,6 @@ describe('autoReview context and state', () => {
       { role: 'direct-parent-instruction', content: [{ type: 'text', text: 'Delete dist and rebuild.' }] },
       { role: 'human-instruction', content: [{ type: 'text', text: 'keep-text' }, { type: 'text', text: '[image_url attachment omitted]' }] },
     ]);
-  });
-
-  it('compares authorization by text and reply target', () => {
-    const reply = (replyTo: string): ReviewText => ({ ...human('Yes.'), replyTo });
-    expect(sameAuthorization([reply('Push tag v1.2?')], [reply('Push tag v1.2?')])).toBe(true);
-    expect(sameAuthorization([reply('Push tag v1.2?')], [reply('Delete the release branch?')])).toBe(false);
-    expect(sameAuthorization([human('a')], [human('rewritten')])).toBe(false);
   });
 
   it('folds approval decisions with feedback, review denials, and review escalations, and clears them on ContextClear', () => {

@@ -560,24 +560,6 @@ describe('AgentToolApprovalService', () => {
       );
     });
 
-    it('folds resolveError continuations into the result instead of rethrowing', async () => {
-      useBroker(() => new Promise<ApprovalResponse>(() => {}));
-      const svc = make();
-      const controller = new AbortController();
-
-      const promise = svc.requestToolApproval(
-        makeContext('ExitPlanMode', {}, { signal: controller.signal }),
-        ask({ resolveError: () => ({ kind: 'deny', message: 'review unavailable' }) }),
-        'exit-plan-mode-review-ask',
-      );
-      controller.abort(new Error('approval transport closed'));
-
-      await expect(promise).resolves.toEqual({
-        kind: 'deny',
-        result: { output: 'review unavailable', isError: true },
-      });
-    });
-
     it('rethrows user cancellations without telemetry or resolution events', async () => {
       const events = subscribeApprovalEvents();
       const controller = new AbortController();

@@ -80,19 +80,6 @@ export function extractAuthorization(messages: readonly ContextMessage[]): Revie
   return messages.flatMap(authorizationEntry);
 }
 
-export function sameAuthorization(
-  left: readonly ReviewText[],
-  right: readonly ReviewText[],
-): boolean {
-  return left.length === right.length && left.every((entry, index) => {
-    const other = right[index]!;
-    return entry.role === other.role
-      && entry.replyTo === other.replyTo
-      && entry.content.length === other.content.length
-      && entry.content.every((part, partIndex) => part.text === other.content[partIndex]!.text);
-  });
-}
-
 function authorizationEntry(
   message: ContextMessage,
   index: number,

@@ -414,24 +414,12 @@ describe('AgentPermissionGate', () => {
   });
 
   it.each([
-    ['yolo', 'yolo', 'failed', 'ask'],
-    ['auto', 'auto', 'failed', 'deny'],
-    ['auto', 'yolo', 'deny', 'deny'],
-    ['auto', 'yolo', 'escalate', 'ask'],
-    ['yolo', 'auto', 'escalate', 'deny'],
-    ['yolo', 'auto', 'deny', 'deny'],
-    ['auto', 'manual', 'deny', 'ask'],
-    ['auto', 'manual', 'escalate', 'ask'],
-    ['auto', 'manual', 'allow', 'ask'],
-  ] as const)('resolves a %s review started in %s and finished in %s as %s', async (from, to, outcome, expected) => {
+    ['yolo', 'failed', 'ask'],
+    ['auto', 'failed', 'deny'],
+  ] as const)('resolves a %s review in %s mode as %s', async (targetMode, outcome, expected) => {
     reviewModeApprovals();
-    mode = from;
-    review.mockImplementation(async () => {
-      mode = to;
-      if (outcome === 'failed') return { decision: 'failed', kind: 'config', reason: 'HTTP 401' };
-      if (outcome === 'escalate') return { decision: 'escalate', risk: 'medium', reason: 'Scope ambiguous.' };
-      return outcome === 'allow' ? { decision: 'allow', risk: 'low' } : { decision: 'deny', risk: 'high' };
-    });
+    mode = targetMode;
+    review.mockImplementation(async () => ({ decision: outcome, kind: 'config', reason: 'HTTP 401' }));
     make();
 
     await executorEvents.fireBeforeExecute(makeContext('Bash'));
@@ -442,50 +430,6 @@ describe('AgentPermissionGate', () => {
       'auto-review',
     );
   });
-
-  it('still asks when the reviewer is unavailable after switching to Always Ask', async () => {
-    reviewModeApprovals();
-    mode = 'auto';
-    review.mockImplementation(async () => {
-      mode = 'manual';
-      return { decision: 'failed', kind: 'unavailable', reason: 'Review timed out.' };
-    });
-    make();
-
-    await executorEvents.fireBeforeExecute(makeContext('Bash'));
-
-    expect(resolvePermissionResolution).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'ask', approvalDetail: { outcome: 'failed', reason: 'Review timed out.' } }),
-      expect.anything(),
-      'auto-review',
-    );
-  });
-
-  it.each(['allow', 'unavailable'] as const)(
-    'requires human approval when a user-ask review started in Never Ask finishes in Ask When Needed with %s',
-    async (outcome) => {
-      autoReviewEnabled = true;
-      policyResult = modeApproval;
-      manualPolicyResult = configuredAsk;
-      mode = 'auto';
-      review.mockImplementation(async () => {
-        mode = 'yolo';
-        return outcome === 'allow'
-          ? { decision: 'allow', risk: 'low' }
-          : { decision: 'failed', kind: 'unavailable', reason: 'Review timed out.' };
-      });
-      make();
-
-      await executorEvents.fireBeforeExecute(makeContext('Bash'));
-
-      expect(review).toHaveBeenCalledTimes(1);
-      expect(resolvePermissionResolution).toHaveBeenCalledWith(
-        expect.objectContaining({ kind: 'ask' }),
-        expect.anything(),
-        'auto-review',
-      );
-    },
-  );
 
   it('prompts the user on an escalated review in Ask When Needed and soft-blocks in Never Ask or non-interactive fallback', () => {
     const risk = 'medium';

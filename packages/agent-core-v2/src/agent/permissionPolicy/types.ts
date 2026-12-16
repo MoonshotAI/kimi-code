@@ -77,7 +77,6 @@ export type PermissionPolicyResult =
       readonly resolveApproval?: (
         result: ApprovalResponse,
       ) => PermissionPolicyResolution | undefined;
-      readonly resolveError?: (error: unknown) => PermissionPolicyResolution | undefined;
       readonly resolveNonInteractive?: () => Exclude<
         PermissionPolicyResolution,
         { readonly kind: 'ask' }

@@ -27,9 +27,10 @@ export function createAutoReviewReviewer(
   reviewService: Pick<IAutoReviewService, 'review'>,
 ): PermissionGateReviewer {
   return async (context, evaluation) => {
+    const mode = modes.mode;
     if (
       !flags.enabled(AUTO_REVIEW_FLAG_ID) ||
-      modes.mode === 'manual' ||
+      mode === 'manual' ||
       (context.toolCall.name !== 'Bash' && !isMcpToolName(context.toolCall.name))
     ) {
       return undefined;
@@ -41,16 +42,11 @@ export function createAutoReviewReviewer(
       const manual = await policies.evaluate(context, { mode: 'manual' });
       askEval = manual?.result.kind === 'ask' ? manual : undefined;
     }
-    if (askEval?.result.kind !== 'ask' || !canDelegateReview(askEval.result, modes.mode)) {
+    if (askEval?.result.kind !== 'ask' || !canDelegateReview(askEval.result, mode)) {
       return undefined;
     }
     const review = await reviewService.review(context, askEval.policyName);
-    const mode = flags.enabled(AUTO_REVIEW_FLAG_ID) ? modes.mode : 'manual';
-    if (
-      canDelegateReview(askEval.result, mode) &&
-      review.decision === 'failed' &&
-      review.kind === 'unavailable'
-    ) {
+    if (review.decision === 'failed' && review.kind === 'unavailable') {
       return undefined;
     }
     return resolveAutoReview(context, evaluation, askEval.result, review, mode);
@@ -70,20 +66,18 @@ export function resolveAutoReview(
   review: AutoReviewOutcome,
   mode: PermissionMode,
 ): PermissionPolicyEvaluation {
-  if (canDelegateReview(baseAsk, mode)) {
-    if (review.decision === 'allow') {
-      return {
-        policyName: AUTO_REVIEW_ORIGIN,
-        result: {
-          kind: 'approve',
-          reason: { ...baseAsk.reason, review_risk: review.risk },
-          executionMetadata: evaluation.result.kind === 'approve' ? evaluation.result.executionMetadata : undefined,
-        },
-      };
-    }
-    if (review.decision === 'deny' || mode === 'auto') {
-      return { policyName: AUTO_REVIEW_ORIGIN, result: denial(context, review, baseAsk.reason) };
-    }
+  if (review.decision === 'allow') {
+    return {
+      policyName: AUTO_REVIEW_ORIGIN,
+      result: {
+        kind: 'approve',
+        reason: { ...baseAsk.reason, review_risk: review.risk },
+        executionMetadata: evaluation.result.kind === 'approve' ? evaluation.result.executionMetadata : undefined,
+      },
+    };
+  }
+  if (review.decision === 'deny' || mode === 'auto') {
+    return { policyName: AUTO_REVIEW_ORIGIN, result: denial(context, review, baseAsk.reason) };
   }
   return { policyName: AUTO_REVIEW_ORIGIN, result: fallbackAsk(context, review, baseAsk) };
 }
@@ -120,54 +114,34 @@ function denial(
 
 function fallbackAsk(
   context: PermissionPolicyContext,
-  review: AutoReviewOutcome,
+  review: Extract<AutoReviewOutcome, { readonly decision: 'escalate' | 'failed' }>,
   baseAsk: AskPolicyResult,
 ): AskPolicyResult {
-  if (review.decision === 'allow' || review.decision === 'deny') {
-    return {
-      ...baseAsk,
-      kind: 'ask',
-      reason: { ...baseAsk.reason, review_risk: review.risk, review_mode_changed: true },
-    };
-  }
-  if (review.decision === 'failed') {
-    return {
-      ...baseAsk,
-      kind: 'ask',
-      reason: { ...baseAsk.reason, review_error: true },
-      approvalDetail: { outcome: 'failed', reason: review.reason },
-      resolveNonInteractive: () => denial(context, review, baseAsk.reason),
-      resolveApproval: (response) => response.decision === 'approved'
-        ? baseAsk.resolveApproval?.(response)
-        : {
-            kind: 'deny',
-            message: `Tool "${context.toolCall.name}" was not run because ${response.decision === 'cancelled' ? 'the approval request was cancelled' : 'the user rejected the approval request'} (Auto Review failed: ${review.reason}).${feedbackSuffix(response.feedback)}`,
-          },
-      resolveError: (error) =>
-        baseAsk.resolveError?.(error) ?? {
-          kind: 'deny',
-          message: 'Auto Review and the fallback approval both failed; the tool was not executed.',
-          reason: { ...baseAsk.reason, review_error: true },
-        },
-    };
-  }
+  const isFailed = review.decision === 'failed';
   const reviewReason = review.reason ?? 'The reviewer did not provide a reason.';
   return {
     ...baseAsk,
     kind: 'ask',
-    reason: { ...baseAsk.reason, review_risk: review.risk },
-    approvalDetail: {
-      outcome: 'escalated',
-      risk: review.risk,
-      reason: reviewReason,
-    },
+    reason: isFailed
+      ? { ...baseAsk.reason, review_error: true }
+      : { ...baseAsk.reason, review_risk: review.risk },
+    approvalDetail: isFailed
+      ? { outcome: 'failed', reason: review.reason }
+      : { outcome: 'escalated', risk: review.risk, reason: reviewReason },
     resolveNonInteractive: () => denial(context, review, baseAsk.reason),
-    resolveApproval: (response) => response.decision === 'approved'
-      ? baseAsk.resolveApproval?.(response)
-      : {
-          kind: 'deny',
-          message: `Tool "${context.toolCall.name}" was not run because ${response.decision === 'cancelled' ? 'the approval request was cancelled' : 'the user rejected the approval request'}.${response.feedback !== undefined && response.feedback.length > 0 ? ` User feedback: ${response.feedback}` : ''}\nAuto Review had escalated this action for confirmation (${review.risk} risk): ${reviewReason}`,
-        },
+    resolveApproval: (response) => {
+      if (response.decision === 'approved') return baseAsk.resolveApproval?.(response);
+      const cause = response.decision === 'cancelled'
+        ? 'the approval request was cancelled'
+        : 'the user rejected the approval request';
+      const detail = isFailed
+        ? ` (Auto Review failed: ${review.reason}).${feedbackSuffix(response.feedback)}`
+        : `.${response.feedback !== undefined && response.feedback.length > 0 ? ` User feedback: ${response.feedback}` : ''}\nAuto Review had escalated this action for confirmation (${review.risk} risk): ${reviewReason}`;
+      return {
+        kind: 'deny',
+        message: `Tool "${context.toolCall.name}" was not run because ${cause}${detail}`,
+      };
+    },
   };
 }
 
