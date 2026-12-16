@@ -255,7 +255,6 @@ function deleteFromSheet(id: string): void {
           >
             <Icon class="grp-folder" name="folder-closed" size="md" />
             <span class="grp-name">{{ group.workspace.name }}</span>
-            <span class="grp-count">{{ items.length }}</span>
             <span class="grp-sp" />
             <button
               type="button"
@@ -483,11 +482,6 @@ function deleteFromSheet(id: string): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.grp-count {
-  flex: none;
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
 }
 .grp-sp {
   flex: 1;
