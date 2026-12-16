@@ -35,7 +35,7 @@ const FOLLOW_ID = '__follow_main__';
 const PROVIDER_PREFIX = '__provider_all__:';
 const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 8;
-const MIN_MENU_WIDTH = 252;
+const MIN_MENU_WIDTH = 268;
 const FLASH_DURATION_MS = 450;
 
 const { t } = useI18n();

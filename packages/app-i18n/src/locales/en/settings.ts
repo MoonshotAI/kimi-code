@@ -334,7 +334,7 @@ export default {
   secondaryModelFollowMain: 'Follow current session',
   secondaryModelFollowRowHint: 'Inherits the current model and live thinking effort',
   secondaryModelAllProviderModels: 'All models',
-  secondaryModelAllProviderModelsHint: 'Updates with model list',
+  secondaryModelAllProviderModelsHint: 'Includes future models',
   secondaryModelSelectAtLeastOne: 'Select at least one',
   secondaryModelSelectedCount: '{count} selected',
   secondaryModelProviderEmpty: 'No models available',

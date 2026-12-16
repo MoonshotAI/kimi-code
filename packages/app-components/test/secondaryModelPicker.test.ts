@@ -289,7 +289,7 @@ describe('SecondaryModelPicker multi-select', () => {
 
       expect(menu.style.top).toBe('262px');
       expect(menu.style.left).toBe('100px');
-      expect(menu.style.width).toBe('260px');
+      expect(menu.style.width).toBe('268px');
       expect(menu.style.maxHeight).toBe('210px');
 
       const outsideWheel = new WheelEvent('wheel', { bubbles: true, cancelable: true });
