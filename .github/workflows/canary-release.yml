@@ -101,6 +101,27 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Reject stale publish
         run: node scripts/canary-release.mjs guard
+      - name: Download native artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: kimi-code-canary-*
+          path: dist-canary
+          merge-multiple: true
+      - name: Produce manifest.json
+        run: node apps/kimi-code/scripts/native/produce-manifest.mjs dist-canary "$CANARY_TAG"
+      - name: Write canary.json
+        run: |
+          mkdir -p "$RUNNER_TEMP/canary-release"
+          node scripts/canary-release.mjs record "$RUNNER_TEMP/canary-release"
+          cp "$RUNNER_TEMP/canary-release/canary.json" dist-canary/canary.json
+      - name: Prepare draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$CANARY_TAG" >/dev/null 2>&1; then
+            gh release create "$CANARY_TAG" --target "$CANARY_SHA" --title "Kimi Code CLI ${CANARY_VERSION}" --generate-notes --draft --prerelease --latest=false
+          fi
+          gh release upload "$CANARY_TAG" dist-canary/* --clobber
       - name: Publish to npm (canary dist-tag)
         run: |
           if npm view "@moonshot-ai/kimi-code@$CANARY_VERSION" version >/dev/null 2>&1; then
@@ -116,31 +137,7 @@ jobs:
           pnpm build
           cd apps/kimi-code
           pnpm publish --tag canary --access public --no-git-checks
-      - name: Download native artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: kimi-code-canary-*
-          path: dist-canary
-          merge-multiple: true
-      - name: Produce manifest.json
-        run: node apps/kimi-code/scripts/native/produce-manifest.mjs dist-canary "$CANARY_TAG"
-      - name: Write canary.json
-        run: |
-          mkdir -p "$RUNNER_TEMP/canary-release"
-          node scripts/canary-release.mjs record "$RUNNER_TEMP/canary-release"
-          cp "$RUNNER_TEMP/canary-release/canary.json" dist-canary/canary.json
       - name: Publish GitHub prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "$CANARY_TAG" >/dev/null 2>&1; then
-            gh release upload "$CANARY_TAG" dist-canary/* --clobber
-            gh release edit "$CANARY_TAG" --title "Kimi Code CLI ${CANARY_VERSION}" --prerelease --latest=false --draft=false
-          else
-            gh release create "$CANARY_TAG" dist-canary/* \
-              --target "$CANARY_SHA" \
-              --title "Kimi Code CLI ${CANARY_VERSION}" \
-              --generate-notes \
-              --prerelease \
-              --latest=false
-          fi
+        run: gh release edit "$CANARY_TAG" --title "Kimi Code CLI ${CANARY_VERSION}" --prerelease --latest=false --draft=false
