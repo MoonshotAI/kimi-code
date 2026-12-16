@@ -1,0 +1,31 @@
+name: Receipt and native picker scenarios
+on:
+  push:
+    branches: ['codex/receipt-loss-coverage']
+permissions:
+  contents: read
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade xvfb xdotool libgtk-3-0 libgbm1 libasound2t64
+      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Linux native project folder selection
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --reporter=list native-folder-picker pick-project-folder
+        env:
+          TESTKIT_CLI_BUILD: dist
+      - name: Editor and terminal scenarios
+        if: ${{ !cancelled() }}
+        run: TESTKIT_CLI_BUILD=dist pnpm --filter @moonshot-ai/e2e exec playwright test --workers=2 --project=tui --project=acp --reporter=list  --project=acp-bare --project=tui-regular --project=tui-kitty --project=tui-dom editor-stops-parallel editor-agent-creates terminal-swarm-members set-swarm-mode.spec.ts expect-swarm-progress.spec.ts
+      - name: Check the built CLI across process restarts
+        if: ${{ !cancelled() }}
+        run: TESTKIT_CLI_BUILD=dist pnpm --filter @moonshot-ai/scenarios exec vitest run --maxWorkers=1 lost-reply-restart.test.ts lost-reply.test.ts --reporter=verbose
