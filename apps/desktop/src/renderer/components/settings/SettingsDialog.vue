@@ -5,7 +5,7 @@ import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { AppSession } from '../../api/types';
 import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '@moonshot-ai/app-components';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
 import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
@@ -63,6 +63,7 @@ const { sidebarTabs } = useSidebarTabs();
 const { contextInspectorEnabled } = useContextInspector();
 
 const { turnFolding, setTurnFolding } = useTurnFolding();
+const { workspaceById } = useWorkspaceViews();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
 const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
@@ -764,7 +765,7 @@ function archiveWorkspaceOf(session: AppSession): { id: string; label: string; p
   const id = workspacesStore().workspaceIdForSession(session);
   const workspace = workspacesStore().workspaces.find((w) => w.id === id);
   if (workspace === undefined) return { id: workspaceRootKey(session.cwd), label: nativePath(session.cwd) };
-  const shortPath = workspacesStore().workspaceById.get(id)?.shortPath ?? nativePath(workspace.root);
+  const shortPath = workspaceById.value.get(id)?.shortPath ?? nativePath(workspace.root);
   return { id, label: workspace.name, path: hostsStore().workspacePathLabel({ shortPath, hostId: workspace.hostId }, t) };
 }
 
@@ -1699,7 +1700,7 @@ defineExpose({ confirmDiscard });
   box-sizing: border-box;
 }
 .settings-region-header { justify-content: flex-end; padding-right: var(--space-5); }
-.settings-tabs-header { padding-inline: var(--space-3); }
+.settings-tabs-header { padding-inline: var(--space-3); flex: none; }
 .settings-dialog-title {
   margin: 0;
   font-family: var(--font-ui);
@@ -1715,17 +1716,24 @@ defineExpose({ confirmDiscard });
   width: 184px;
   padding: 0 var(--space-2) var(--space-2);
   gap: 2px;
-  overflow-y: auto;
+  min-height: 0;
+  overflow: hidden;
   border-right: var(--p-hairline) solid var(--color-line);
   grid-area: tabs;
 }
 .settings-tab-list {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-block: var(--p-focus-ring-w);
+  margin-block: calc(-1 * var(--p-focus-ring-w));
 }
 .tab {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
   text-align: left;
@@ -1891,8 +1899,8 @@ defineExpose({ confirmDiscard });
   }
   .settings-tabs {
     width: auto;
+    min-width: 0;
     padding: 0;
-    overflow-x: visible;
     border-right: none;
     border-bottom: var(--p-hairline) solid var(--color-line);
   }
@@ -1900,14 +1908,16 @@ defineExpose({ confirmDiscard });
     padding: var(--space-3);
   }
   .settings-tab-list {
+    flex: none;
     flex-direction: row;
     gap: var(--space-1);
     overflow-x: auto;
     padding: 0 var(--space-3) var(--space-2);
+    margin-block: 0;
   }
   .settings-region-header { padding: var(--space-3); }
   .body { padding-inline: var(--space-3); }
-  .tab { white-space: nowrap; flex: none; }
+  .tab { white-space: nowrap; }
   .row {
     align-items: flex-start;
     flex-direction: column;

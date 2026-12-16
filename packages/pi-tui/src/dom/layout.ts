@@ -1,27 +1,40 @@
-import { allocateStackSizes, type StackSizing } from "../components/stack.ts";
+import { allocateStackSizes, clampSize, type StackSizing } from "../components/stack.ts";
 import type { TuiDocument } from "./document.ts";
 import {
 	Box,
 	type BoxStyle,
-	CellCanvas,
+	type CanvasHooks,
 	type Element,
 	EMPTY_RECT,
+	ensureExtras,
 	hooksSymbol,
+	invalidateLayout,
+	type LayoutExtras,
+	type LayoutHooks,
+	type LayoutNode,
 	layoutSymbol,
+	NO_DIRTY_CHILD,
+	NOT_MEASURED,
+	PlacedRect,
 	type Rect,
 	ScrollView,
 } from "./element.ts";
+import { inDocumentFrame, textSweepSymbol } from "./text.ts";
 
-interface Padding {
+export function canvasHooksOf(element: Element): CanvasHooks | undefined {
+	const hooks = element[hooksSymbol];
+	return hooks !== undefined && isCanvasHooks(hooks) ? hooks : undefined;
+}
+
+function isCanvasHooks(hooks: LayoutHooks): hooks is CanvasHooks {
+	return "paint" in hooks;
+}
+
+interface Insets {
 	readonly top: number;
 	readonly right: number;
 	readonly bottom: number;
 	readonly left: number;
-}
-
-interface ColumnPlan {
-	readonly heights: number[];
-	readonly height: number;
 }
 
 interface RowPlan {
@@ -30,7 +43,22 @@ interface RowPlan {
 	readonly height: number;
 }
 
-function intersect(a: Rect, b: Rect): Rect {
+/** The children of a column from some index on, at the heights they take when the column does not resize them. */
+interface ColumnFlow {
+	readonly top: number;
+	readonly heights: number[];
+	/** The bottom of the last visible child, or the top of the content when the column has none. */
+	readonly bottom: number;
+}
+
+/** Where a box puts its children: the screen position their rects start at, and the part of the screen they show in. */
+export interface ContentFrame {
+	readonly x: number;
+	readonly y: number;
+	readonly clip: Rect;
+}
+
+export function intersect(a: Rect, b: Rect): Rect {
 	const x = Math.max(a.x, b.x);
 	const y = Math.max(a.y, b.y);
 	const right = Math.min(a.x + a.width, b.x + b.width);
@@ -38,33 +66,100 @@ function intersect(a: Rect, b: Rect): Rect {
 	return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
 }
 
-export function layoutDocument(document: TuiDocument, columns: number, rows: number): void {
+/**
+ * Lays out the elements that changed since the last layout, and those that cannot say whether they changed. Polled
+ * leaves are measured again first, unless `pollLeaves` is false because nothing they show can have changed since the
+ * last layout. A ScrollView lays its content out as if it were not scrolled; painting subtracts its scrollTop.
+ */
+export function layoutDocument(document: TuiDocument, columns: number, rows: number, pollLeaves = true): void {
 	const { root } = document;
 	if (root.hidden) {
 		clearLayout(root);
 		return;
 	}
-	const viewport = { x: 0, y: 0, width: columns, height: rows };
-	placeElement(root, viewport, viewport);
+	inDocumentFrame(document[textSweepSymbol], () => {
+		if (pollLeaves) poll(root);
+		placeOrForget(root, 0, 0, columns, rows);
+	});
 }
 
-function paddingOf(style: BoxStyle): Padding {
+export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {
+	poll(element);
+	const node = element[layoutSymbol];
+	const placed = node.rect;
+	const ownWidth = columnChildWidth(element, width);
+	const height = flowHeight(element, ownWidth, styleSizing(element, "column"));
+	try {
+		placeOrForget(element, 0, 0, ownWidth, height);
+		return use({ x: 0, y: 0, width: ownWidth, height });
+	} finally {
+		if (placed === EMPTY_RECT || (placed.width === ownWidth && placed.height === height)) node.rect = placed;
+		else placeOrForget(element, placed.x, placed.y, placed.width, placed.height);
+	}
+}
+
+/** Where the box puts its children, from the box's own place on screen and the part of it that shows. */
+export function contentFrame(box: Box, rect: Rect, clip: Rect): ContentFrame {
+	const y = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
+	if (box[hooksSymbol]?.clipsAtRect?.()) return { x: rect.x, y, clip };
+	const insets = insetsOf(box[layoutSymbol].style);
+	return {
+		x: rect.x,
+		y,
+		clip: intersect(clip, {
+			x: rect.x + insets.left,
+			y: rect.y + insets.top,
+			width: rect.width - insets.left - insets.right,
+			height: rect.height - insets.top - insets.bottom,
+		}),
+	};
+}
+
+export function screenRect(frame: ContentFrame, rect: Rect): Rect {
+	return { x: frame.x + rect.x, y: frame.y + rect.y, width: rect.width, height: rect.height };
+}
+
+function insetsOf(style: BoxStyle): Insets {
 	return {
 		top: style.paddingTop ?? 0,
 		right: style.paddingRight ?? 0,
 		bottom: style.paddingBottom ?? 0,
-		left: style.paddingLeft ?? 0,
+		left: (style.paddingLeft ?? 0) + (style.borderLeftStyle === "solid" ? 1 : 0),
 	};
 }
 
 function innerWidth(box: Box, width: number): number {
-	const padding = paddingOf(box[layoutSymbol].style);
+	const insets = insetsOf(box[layoutSymbol].style);
 	const contentWidth = box instanceof ScrollView ? box[hooksSymbol].contentWidth(width) : width;
-	return contentWidth - padding.left - padding.right;
+	return contentWidth - insets.left - insets.right;
+}
+
+function columnChildWidth(child: Element, width: number): number {
+	return child[layoutSymbol].style.width ?? width;
 }
 
 function visibleChildren(box: Box): Element[] {
 	return box[layoutSymbol].children.filter((child) => !child.hidden);
+}
+
+function isVolatile(node: LayoutNode): boolean {
+	return node.extras?.layoutChanges === "volatile";
+}
+
+function sizingOf(child: Element, direction: "row" | "column"): StackSizing {
+	return child[layoutSymbol].extras?.sizing ?? styleSizing(child, direction);
+}
+
+function styleSizing(element: Element, direction: "row" | "column"): StackSizing {
+	const { style } = element[layoutSymbol];
+	const row = direction === "row";
+	return {
+		basis: style.flexBasis,
+		grow: style.flexGrow,
+		shrink: style.flexShrink,
+		minSize: row ? style.minWidth : style.minHeight,
+		maxSize: row ? style.maxWidth : style.maxHeight,
+	};
 }
 
 function allocateMainAxis(
@@ -75,31 +170,60 @@ function allocateMainAxis(
 	measure: (child: Element) => number,
 ): number[] {
 	const bases = children.map((child) => {
-		const { sizing, style } = child[layoutSymbol];
+		const { extras, style } = child[layoutSymbol];
+		const sizing = extras?.sizing;
 		const basis = sizing ? sizing.basis : style.flexBasis;
 		return typeof basis === "number" ? basis : measure(child);
 	});
-	const items: StackSizing[] = children.map((child) => {
-		const { sizing, style } = child[layoutSymbol];
-		return sizing ?? {
-			basis: style.flexBasis,
-			grow: style.flexGrow,
-			shrink: style.flexShrink,
-			minSize: direction === "row" ? style.minWidth : style.minHeight,
-			maxSize: direction === "row" ? style.maxWidth : style.maxHeight,
-		};
-	});
+	const items = children.map((child) => sizingOf(child, direction));
 	return allocateStackSizes(items, bases, available, gap);
+}
+
+/** The height a child of a column takes when the column neither grows nor shrinks it. */
+function flowHeight(child: Element, width: number, item = sizingOf(child, "column")): number {
+	const basis = typeof item.basis === "number" ? item.basis : naturalHeight(child, width);
+	return clampSize(basis, item);
 }
 
 function extent(sizes: readonly number[], gap: number): number {
 	return sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, sizes.length - 1) * gap;
 }
 
-function planColumn(style: BoxStyle, children: readonly Element[], width: number, height?: number): ColumnPlan {
+/** The first child of a column whose place has to be worked out again, when the column is laid out at `width`. */
+function resumeIndex(node: LayoutNode, from: number, width: number): number {
+	if (isVolatile(node) || node.flowWidth !== width) return 0;
+	return Math.max(0, Math.min(from, node.children.length));
+}
+
+/**
+ * Children before `start` keep the places they took when the column was last laid out at this width, and measuring
+ * the column's natural height reads them too. They are where the children would flow to: resumeIndex starts past 0
+ * only when that layout gave each child the height it asks for, and nothing before `start` changed since.
+ */
+function flowColumn(node: LayoutNode, start: number, width: number, contentTop: number): ColumnFlow {
+	const { children, style } = node;
 	const gap = style.gap ?? 0;
-	const heights = allocateMainAxis(children, "column", height, gap, (child) => naturalHeight(child, width));
-	return { heights, height: height ?? extent(heights, gap) };
+	let y = contentTop;
+	let bottom = contentTop;
+	for (let index = start - 1; index >= 0; index--) {
+		const previous = children[index]!;
+		if (previous.hidden) continue;
+		const rect = previous[layoutSymbol].rect;
+		bottom = rect.y + rect.height;
+		y = bottom + gap;
+		break;
+	}
+	const top = y;
+	const heights: number[] = [];
+	for (let index = start; index < children.length; index++) {
+		const child = children[index]!;
+		if (child.hidden) continue;
+		const height = flowHeight(child, columnChildWidth(child, width));
+		heights.push(height);
+		bottom = y + height;
+		y = bottom + gap;
+	}
+	return { top, heights, bottom };
 }
 
 function planRow(style: BoxStyle, children: readonly Element[], width: number, height?: number): RowPlan {
@@ -109,27 +233,51 @@ function planRow(style: BoxStyle, children: readonly Element[], width: number, h
 	return { widths, naturalHeights, height: height ?? tallest };
 }
 
-function flowHeight(child: Element, width: number): number {
-	const [height = 0] = allocateMainAxis([child], "column", undefined, 0, (item) => naturalHeight(item, width));
+export function naturalHeight(element: Element, width: number): number {
+	const node = element[layoutSymbol];
+	if (node.style.height !== undefined) return node.style.height;
+	if (node.naturalHeightAt === width) return node.naturalHeight;
+	const height = measureNaturalHeight(element, width);
+	if (!isVolatile(node)) {
+		node.naturalHeightAt = width;
+		node.naturalHeight = height;
+	}
 	return height;
 }
 
-function naturalHeight(element: Element, width: number): number {
-	if (element instanceof CellCanvas) return element[hooksSymbol].measureHeight(Math.max(1, width));
+function measureNaturalHeight(element: Element, width: number): number {
+	const canvas = canvasHooksOf(element);
+	if (canvas) return canvas.measureHeight(Math.max(1, width));
 	if (!(element instanceof Box)) return 0;
 	const measureHeight = element[hooksSymbol]?.naturalHeight;
 	if (measureHeight) return measureHeight(width);
-	const { style } = element[layoutSymbol];
-	const padding = paddingOf(style);
-	const children = visibleChildren(element);
+	const node = element[layoutSymbol];
+	const insets = insetsOf(node.style);
 	const childWidth = Math.max(1, innerWidth(element, width));
-	const plan =
-		style.flexDirection === "row" ? planRow(style, children, childWidth) : planColumn(style, children, childWidth);
-	return padding.top + plan.height + padding.bottom;
+	if (node.style.flexDirection === "row") {
+		return insets.top + planRow(node.style, visibleChildren(element), childWidth).height + insets.bottom;
+	}
+	const start = resumeIndex(node, node.firstDirtyChild, childWidth);
+	return flowColumn(node, start, childWidth, insets.top).bottom + insets.bottom;
 }
 
-function intrinsicWidth(element: Element, width: number): number {
-	if (element instanceof CellCanvas) return element[hooksSymbol].measureWidth(width);
+export function intrinsicWidth(element: Element, width: number): number {
+	const node = element[layoutSymbol];
+	if (node.style.width !== undefined) return node.style.width;
+	const cached = node.extras;
+	if (cached && cached.intrinsicWidthAt === width) return cached.intrinsicWidth;
+	const measured = measureIntrinsicWidth(element, width);
+	if (!isVolatile(node)) {
+		const extras = ensureExtras(node);
+		extras.intrinsicWidthAt = width;
+		extras.intrinsicWidth = measured;
+	}
+	return measured;
+}
+
+function measureIntrinsicWidth(element: Element, width: number): number {
+	const canvas = canvasHooksOf(element);
+	if (canvas) return canvas.measureWidth(width);
 	if (!(element instanceof Box)) return 0;
 	const measureWidth = element[hooksSymbol]?.intrinsicWidth;
 	if (measureWidth) return measureWidth(width);
@@ -145,120 +293,229 @@ function intrinsicWidth(element: Element, width: number): number {
 	return width - inner + used;
 }
 
+/**
+ * Measures the polled leaves in the subtree again where their measurements are cached: a leaf whose measurements
+ * changed is laid out again with its ancestors, and any other one that is placed runs beforeLayout again at its place,
+ * so it paints what changed in it. Hidden leaves are measured too, because a box can show a hidden child as it is laid
+ * out, after the poll, as WidthSwitch does when it chooses by width, and then places the child at the height cached
+ * for it. Returns whether the subtree has a polled leaf.
+ */
+function poll(element: Element): boolean {
+	const node = element[layoutSymbol];
+	const { extras } = node;
+	if (!extras) return false;
+	if (extras.layoutChanges === "polled") {
+		pollLeaf(element, node, extras);
+		return true;
+	}
+	if (!extras.containsPolled) return false;
+	let contains = false;
+	for (const child of node.children) {
+		if (poll(child)) contains = true;
+	}
+	extras.containsPolled = contains;
+	return contains;
+}
+
+function pollLeaf(element: Element, node: LayoutNode, extras: LayoutExtras): void {
+	const canvas = canvasHooksOf(element);
+	if (!canvas) return;
+	canvas.beforePoll?.();
+	const heightAt = node.naturalHeightAt;
+	const widthAt = extras.intrinsicWidthAt;
+	if (
+		(heightAt !== NOT_MEASURED && canvas.measureHeight(Math.max(1, heightAt)) !== node.naturalHeight) ||
+		(widthAt !== NOT_MEASURED && canvas.measureWidth(widthAt) !== extras.intrinsicWidth)
+	) {
+		invalidateLayout(element);
+	} else if (node.rect !== EMPTY_RECT) {
+		canvas.beforeLayout?.(node.rect);
+	}
+}
+
 function clearLayout(element: Element): void {
 	const node = element[layoutSymbol];
+	if (node.rect === EMPTY_RECT) return;
 	node.rect = EMPTY_RECT;
-	node.clip = EMPTY_RECT;
+	node.flowWidth = -1;
 	for (const child of node.children) clearLayout(child);
 }
 
-function placeElement(element: Element, rect: Rect, parentClip: Rect): void {
-	const node = element[layoutSymbol];
-	node.rect = rect;
-	node.clip = intersect(parentClip, rect);
-	if (element instanceof CellCanvas) {
-		element[hooksSymbol].beforeLayout?.(rect);
-	} else if (element instanceof Box) {
-		element[hooksSymbol]?.beforeLayout?.(rect);
-		placeContent(element);
+function placeOrForget(element: Element, x: number, y: number, width: number, height: number): void {
+	try {
+		placeElement(element, x, y, width, height);
+	} catch (error) {
+		forgetLayout(element);
+		invalidateLayout(element);
+		throw error;
 	}
 }
 
-function contentClip(box: Box): Rect {
-	const node = box[layoutSymbol];
-	if (box[hooksSymbol]?.clipsAtRect?.()) return node.clip;
-	const { rect } = node;
-	const padding = paddingOf(node.style);
-	return intersect(node.clip, {
-		x: rect.x + padding.left,
-		y: rect.y + padding.top,
-		width: rect.width - padding.left - padding.right,
-		height: rect.height - padding.top - padding.bottom,
-	});
+function forgetLayout(element: Element): void {
+	const node = element[layoutSymbol];
+	node.dirty = true;
+	node.firstDirtyChild = 0;
+	node.flowWidth = -1;
+	for (const child of node.children) forgetLayout(child);
 }
 
-function placeContent(box: Box): void {
+/**
+ * Places the element in its parent and lays out whatever changed inside it. Returns whether it has to be laid out
+ * again on the next frame: it, or an element it placed inside it, is volatile, or something in it changed while it
+ * was laid out. The parent then lowers its firstDirtyChild to the element's index, so the parent returns true as
+ * well.
+ */
+function placeElement(element: Element, x: number, y: number, width: number, height: number): boolean {
+	const node = element[layoutSymbol];
+	const placed = node.rect;
+	if (!needsLayout(node) && placed !== EMPTY_RECT && placed.width === width && placed.height === height) {
+		if (placed.x !== x || placed.y !== y) node.rect = new PlacedRect(x, y, width, height);
+		return false;
+	}
+	const from = node.firstDirtyChild;
+	node.rect = new PlacedRect(x, y, width, height);
+	node.dirty = false;
+	node.firstDirtyChild = NO_DIRTY_CHILD;
+	if (element instanceof Box) {
+		element[hooksSymbol]?.beforeLayout?.(node.rect);
+		placeContent(element, from);
+	} else {
+		canvasHooksOf(element)?.beforeLayout?.(node.rect);
+	}
+	return needsLayout(node);
+}
+
+function needsLayout(node: LayoutNode): boolean {
+	return node.dirty || node.firstDirtyChild !== NO_DIRTY_CHILD || isVolatile(node);
+}
+
+function placeContent(box: Box, from: number): void {
 	const node = box[layoutSymbol];
 	const { rect, style } = node;
-	const children: Element[] = [];
-	for (const child of node.children) {
-		if (child.hidden) clearLayout(child);
-		else children.push(child);
-	}
 	const width = innerWidth(box, rect.width);
 	if (width <= 0) {
-		for (const child of children) clearLayout(child);
+		node.flowWidth = -1;
+		for (const child of node.children) clearLayout(child);
 		return;
 	}
-	const padding = paddingOf(style);
-	const clip = contentClip(box);
-	const x = rect.x + padding.left;
-	const y = rect.y + padding.top;
-	const inFlow = box[hooksSymbol]?.placesInFlow?.() ?? false;
+	const insets = insetsOf(style);
+	const row = style.flexDirection === "row";
 	if (!(box instanceof ScrollView)) {
-		const height = Math.max(0, rect.height - padding.top - padding.bottom);
-		placeChildren(style, children, x, y, width, height, clip, inFlow);
+		const height = Math.max(0, rect.height - insets.top - insets.bottom);
+		if (row) placeRow(box, width, height, insets.left, insets.top);
+		else placeColumn(box, from, width, height, insets.left, insets.top);
 		return;
 	}
-	const scrollTop = box.scrollTop;
-	const used = placeChildren(style, children, x, y - scrollTop, width, undefined, clip, inFlow);
-	box[hooksSymbol].afterLayout(padding.top + used + padding.bottom, rect.height);
-	const deltaY = scrollTop - box.scrollTop;
-	if (deltaY !== 0) {
-		for (const child of children) translate(child, deltaY, clip);
-	}
+	const bottom = row
+		? insets.top + placeRow(box, width, undefined, insets.left, insets.top)
+		: placeColumn(box, from, width, undefined, insets.left, insets.top);
+	box[hooksSymbol].afterLayout(bottom + insets.bottom, rect.height);
 }
 
-function placeChildren(
-	style: BoxStyle,
-	children: readonly Element[],
-	x: number,
-	y: number,
-	width: number,
-	height: number | undefined,
-	clip: Rect,
-	inFlow: boolean,
-): number {
+/** Places the children of a row and returns the height they share. */
+function placeRow(box: Box, width: number, height: number | undefined, left: number, top: number): number {
+	const node = box[layoutSymbol];
+	const { style, children } = node;
+	node.flowWidth = -1;
+	const plan = planRow(style, visibleChildren(box), width, height);
+	const align = style.alignItems ?? "stretch";
 	const gap = style.gap ?? 0;
-	if (inFlow && style.flexDirection !== "row") {
-		let childY = y;
-		for (const child of children) {
-			const childHeight = flowHeight(child, width);
-			placeElement(child, { x, y: childY, width, height: childHeight }, clip);
-			childY += childHeight + gap;
+	let x = left;
+	let next = 0;
+	for (const [index, child] of children.entries()) {
+		if (child.hidden) {
+			clearLayout(child);
+			continue;
 		}
-		return Math.max(0, childY - y - gap);
+		const childWidth = plan.widths[next]!;
+		const stretch = align === "stretch" && child[layoutSymbol].style.height === undefined;
+		const childHeight = stretch ? plan.height : Math.min(plan.height, plan.naturalHeights[next]!);
+		next++;
+		const free = plan.height - childHeight;
+		const offset = align === "center" ? Math.floor(free / 2) : align === "end" ? free : 0;
+		if (placeElement(child, x, top + offset, childWidth, childHeight)) {
+			node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+		}
+		x += childWidth + gap;
 	}
-	if (style.flexDirection === "row") {
-		const plan = planRow(style, children, width, height);
-		const align = style.alignItems ?? "stretch";
-		let childX = x;
-		children.forEach((child, index) => {
-			const childWidth = plan.widths[index]!;
-			const childHeight = align === "stretch" ? plan.height : Math.min(plan.height, plan.naturalHeights[index]!);
-			const free = plan.height - childHeight;
-			const offset = align === "center" ? Math.floor(free / 2) : align === "end" ? free : 0;
-			placeElement(child, { x: childX, y: y + offset, width: childWidth, height: childHeight }, clip);
-			childX += childWidth + gap;
-		});
-		return plan.height;
-	}
-	const plan = planColumn(style, children, width, height);
-	let childY = y;
-	children.forEach((child, index) => {
-		const childHeight = plan.heights[index]!;
-		placeElement(child, { x, y: childY, width, height: childHeight }, clip);
-		childY += childHeight + gap;
-	});
 	return plan.height;
 }
 
-function translate(element: Element, deltaY: number, parentClip: Rect): void {
-	const node = element[layoutSymbol];
-	if (node.rect === EMPTY_RECT) return;
-	node.rect = { ...node.rect, y: node.rect.y + deltaY };
-	node.clip = intersect(parentClip, node.rect);
-	if (!(element instanceof Box)) return;
-	const clip = contentClip(element);
-	for (const child of node.children) translate(child, deltaY, clip);
+/**
+ * Places the children of a column and returns the bottom of the last visible one. A column whose children take the
+ * heights they ask for carries on from its first changed child, as long as its width is unchanged.
+ */
+function placeColumn(
+	box: Box,
+	from: number,
+	width: number,
+	height: number | undefined,
+	left: number,
+	top: number,
+): number {
+	const node = box[layoutSymbol];
+	const gap = node.style.gap ?? 0;
+	if (box[hooksSymbol]?.placesInFlow?.()) return placeInFlow(node, width, left, top, gap);
+	const start = resumeIndex(node, from, width);
+	const flow = flowColumn(node, start, width, top);
+	// A scroll view lets its children take the heights they ask for; another column does when those heights, with the
+	// gaps, add up to its own, so nothing grows or shrinks. That is the usual case: a box in a column is placed at the
+	// height it asks for.
+	if (height === undefined || flow.bottom - top === height) {
+		node.flowWidth = width;
+		placeColumnChildren(node, start, flow.top, flow.heights, left, width, gap);
+		return flow.bottom;
+	}
+	const children = visibleChildren(box);
+	const asked = start === 0 ? flow.heights : flowColumn(node, 0, width, top).heights;
+	const items = children.map((child) => sizingOf(child, "column"));
+	const heights = allocateStackSizes(items, asked, height, gap);
+	node.flowWidth = -1;
+	placeColumnChildren(node, 0, top, heights, left, width, gap);
+	return top + extent(heights, gap);
+}
+
+function placeColumnChildren(
+	node: LayoutNode,
+	start: number,
+	top: number,
+	heights: readonly number[],
+	left: number,
+	width: number,
+	gap: number,
+): void {
+	const { children } = node;
+	let y = top;
+	let next = 0;
+	for (let index = start; index < children.length; index++) {
+		const child = children[index]!;
+		if (child.hidden) {
+			clearLayout(child);
+			continue;
+		}
+		const height = heights[next++]!;
+		if (placeElement(child, left, y, columnChildWidth(child, width), height)) {
+			node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+		}
+		y += height + gap;
+	}
+}
+
+/** Places each visible child at the height it asks for, measured right before the child is placed. */
+function placeInFlow(node: LayoutNode, width: number, left: number, top: number, gap: number): number {
+	node.flowWidth = -1;
+	let y = top;
+	let bottom = top;
+	for (const [index, child] of node.children.entries()) {
+		if (child.hidden) {
+			clearLayout(child);
+			continue;
+		}
+		const childWidth = columnChildWidth(child, width);
+		const height = flowHeight(child, childWidth);
+		if (placeElement(child, left, y, childWidth, height)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+		bottom = y + height;
+		y = bottom + gap;
+	}
+	return bottom;
 }

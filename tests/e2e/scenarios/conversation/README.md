@@ -8,11 +8,16 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `links-in-opposite-directions-open-the-sessions-received-by-the-model` | 在两个会话之间来回粘贴链接并跳转，核对模型收到的链接、引用标识、日志和实际打开的对话，追问不串历史 | #6424 | 契约。造景：在 GitHub 临时机器使用系统剪贴板并打开会话引用开关 |
+| `pasted-session-link-opens-the-referenced-conversation` | 复制真实会话 ID，粘贴对应链接后发送。核对引用的标题和日志路径，点击链接回到原会话再追问 | #6424 | 契约。造景：在隔离 CI 开启实验性引用会话。只覆盖复制 ID 和应用内跳转，不涉及系统协议注册 |
+| `edited-paste-replaces-the-original-text` | 粘贴长文本，打开文本块修改首尾后发送。重开后只保留修改后的完整内容 | #6424 | 契约。造景：在隔离的 CI 机器上通过剪切和粘贴键输入测试文本 |
+| `selected-reply-reaches-the-model-with-the-follow-up` | 选中回答中的一段加入输入框，模型只收到选中部分和追问。重开后历史只有一份 | #6424 | 契约。造景：对照未选中段落，核对模型输入中引用和正文顺序 |
 | `chinese-prompt-and-reply` | 中文提示原样发出，中文回复完整显示、只出现一次 | #5423，迁自 P0 journey | 契约。造景：回复分两段流式输出，内容随意 |
 | `multi-line-prompt-reaches-the-model-as-typed` | 多行提示（含空行、行首空格）原样发给模型，重启后下一次请求里也原样只出现一次 | #5981，迁自旧 Desktop journey `composer-writing` | 契约。造景：提示的具体行和回复内容随意；四个面各用自己的换行方式输入（见 `tests/e2e/AGENTS.md` 提示词一行），展开编辑框、Mod+Enter 这类输入框操作不在契约里 |
 | `continues-after-restart` | 重启后对话回到界面上，下一次请求带着之前的用户消息、回复和工具结果 | #5373 | 契约 |
 | `tools-work-after-two-restarts` | 连续重启两次后，编辑和命令照常审批、照常执行 | #5423，迁自 P0 journey | 契约 |
 | `quit-during-turn-keeps-the-prompt` | 模型回答到一半时用户退出，重开后提示还在；下一条消息里它只出现一次 | #5512 | 契约：被打断的提示只发一次 |
+| `older-session-keeps-the-summary-and-new-file-result-after-restart` | 从真实 2.9.1 会话继续，自动压缩后再读文件，重启并追问，核对旧版问答、压缩输入、摘要及新工具结果 | 延伸 #6256 的旧会话与 #6310 的压缩边界 | 用模型报告的用量跨过阈值。检查触发压缩的工具之前已有的完整结果，末尾工具在摘要输入中的占位规则由引擎测试覆盖 |
 | `compact-builds-the-next-turn-from-the-summary` | 手动压缩后重启，下一回合从摘要开始，不再带压缩前的回复 | #5423，迁自 P0 journey | 契约 |
 | `compact-after-an-mcp-server-added-a-tool` | MCP 服务刚加了工具时手动压缩不失败，下一回合从摘要开始；新工具只提醒一次 | #5582；守 #4822（老会话手动压缩必然失败，摘要被丢）、#5454 | 契约：压缩成功、提醒恰好一次。和 `cache/mcp-tool-change-keeps-the-tool-list` 分工：那边查缓存前缀，这里查压缩没被取消 |
 | `side-question-stays-out-of-the-conversation` | 用 `/btw` 问的旁路问题按到目前为止的对话回答；问题和回答不进主对话，之后的主请求里没有它们，重启后也是 | #5981，迁自旧 Desktop journey `agents-side-chat-compaction`；守侧聊内容漏进主对话和之后请求的回归 | 契约：旁路问答不进主对话和之后的主请求；旁路请求带着主对话的历史和 side-channel 提醒。ACP 排除：没有旁路问题 |
@@ -23,6 +28,7 @@
 
 ## 不在这里
 
+- 2.9.1 样本验证旧格式与压缩后的上下文。连续 25 回合、两次压缩再重启见 `tests/scenarios/session-lifecycle.test.ts`。400 回合的重开性能见 `tests/scenarios/perf/long-session.perf.ts`。
 - 重启、压缩、撤销对缓存前缀的影响：`cache/`。
 - 失败的回合在重启之后：`errors/`。
 - 重启之后各种工具卡片的显示：`files/file-tool-cards-survive-restart`、`shell/command-card-survives-restart`。

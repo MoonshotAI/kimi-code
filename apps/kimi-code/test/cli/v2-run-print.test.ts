@@ -29,6 +29,7 @@ import {
   IFlagService,
   ILogService,
   IMcpOAuthService,
+  IOAuthService,
   IOAuthToolkit,
   IProjectAliases,
   IProjectService,
@@ -87,9 +88,9 @@ vi.mock('@moonshot-ai/agent-core-v2', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
-  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-oauth')>(
-    '@moonshot-ai/kimi-code-oauth',
+vi.mock('@moonshot-ai/kimi-code-account', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-account')>(
+    '@moonshot-ai/kimi-code-account',
   );
   return {
     ...actual,
@@ -375,6 +376,7 @@ function makeFakeHarness(toolUpdates = false) {
       },
     ],
     [IOAuthToolkit, { getCachedAccessToken: vi.fn(async () => undefined) }],
+    [IOAuthService, { getTelemetryIdentity: vi.fn(async () => null) }],
     [IProviderCatalogService, { ready: Promise.resolve() }],
     [IEventService, { subscribe: vi.fn(() => ({ dispose: vi.fn() })) }],
     [ILogService, { warn: vi.fn() }],
@@ -1174,6 +1176,7 @@ describe('runV2Print', () => {
       resolveRegion: expect.any(Function),
       endpoint: expect.any(Function),
       getAccessToken: expect.any(Function),
+      getIdentity: expect.any(Function),
       onUnexpectedError: expect.any(Function),
     });
     expect(mocks.setTelemetryContext).toHaveBeenCalledWith({ sessionId: 'ses_v2' });

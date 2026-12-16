@@ -3,15 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import type { TestInstantiationService } from '#/_base/di/test';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+import { BugIndicatingError } from '@moonshot-ai/core/hook';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { AgentPermissionGate } from '#/agent/permissionGate/permissionGateService';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionPolicyEvaluation } from '#/agent/permissionPolicy/permissionPolicy';
-import type { PermissionMode, PermissionPolicyResolution } from '#/agent/permissionPolicy/types';
+import type {
+  PermissionMode,
+  PermissionPolicyResolution,
+  ToolAuthorizationDecision,
+} from '#/agent/permissionPolicy/types';
 import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
 import {
   IAgentPermissionRulesService,
@@ -26,12 +27,12 @@ import { stubPermissionModeService } from '../permissionMode/stubs';
 import { stubPermissionPolicyService } from '../permissionPolicy/stubs';
 import { stubPermissionRulesService } from '../permissionRules/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../toolExecutor/stubs';
+import { stubToolExecutorEvents, type TestToolHookContext, type ToolExecutorEventStubs } from '../toolExecutor/stubs';
 
 function makeContext(
   toolName: string,
   args: Record<string, unknown> = {},
-): ResolvedToolExecutionHookContext {
+): TestToolHookContext {
   const toolCall: ToolCall = {
     type: 'function',
     id: `call-${toolName}`,
@@ -47,7 +48,6 @@ function makeContext(
     execution: {
       description: `Approve ${toolName}`,
       approvalRule: toolName,
-      execute: () => Promise.resolve({ output: '' }),
     },
   };
 }
@@ -107,40 +107,14 @@ describe('AgentPermissionGate', () => {
     return ix.get(IAgentPermissionGate);
   }
 
-  it('returns undefined without consulting approvals when no policy evaluates', async () => {
-    const svc = make();
-
-    expect(await svc.authorize(makeContext('bash'))).toBeUndefined();
-    expect(resolvePermissionResolution).not.toHaveBeenCalled();
-    expect(records).toEqual([]);
-  });
-
-  it('forwards the policy resolution to the approval service and returns its result', async () => {
-    const resolution: PermissionPolicyResolution = { kind: 'deny', message: 'nope' };
-    policyResult = { policyName: 'user-configured-deny', result: resolution };
-    const blocked: BeforeExecuteDecision = { veto: { output: 'nope', isError: true } };
-    resolvePermissionResolution.mockResolvedValue(blocked);
-    const svc = make();
-    const ctx = makeContext('bash');
-
-    expect(await svc.authorize(ctx)).toBe(blocked);
-    expect(resolvePermissionResolution).toHaveBeenCalledWith(
-      resolution,
-      ctx,
-      'user-configured-deny',
+  it('registers the single permitting implementer and rejects a duplicate registration', () => {
+    make();
+    expect(() => executorEvents.executor.registerPermitting(() => undefined)).toThrow(
+      BugIndicatingError,
     );
   });
 
-  it('passes an approve result with executionMetadata straight through', async () => {
-    const executionMetadata = { marker: true };
-    policyResult = { policyName: 'p', result: { kind: 'approve', executionMetadata } };
-    resolvePermissionResolution.mockResolvedValue({ executionMetadata });
-    const svc = make();
-
-    expect(await svc.authorize(makeContext('bash'))).toEqual({ executionMetadata });
-  });
-
-  it('tracks the policy decision with the reason payload', async () => {
+  it('tracks the policy decision with the reason payload through the permitting hook', async () => {
     policyResult = {
       policyName: 'user-configured-deny',
       result: {
@@ -149,9 +123,9 @@ describe('AgentPermissionGate', () => {
         reason: { matched_rule: 'Bash', match_strategy: 'literal' },
       },
     };
-    const svc = make();
+    make();
 
-    await svc.authorize(makeContext('Bash'));
+    await executorEvents.fireBeforeExecute(makeContext('Bash'));
 
     expect(records).toContainEqual({
       event: 'permission_policy_decision',
@@ -169,21 +143,27 @@ describe('AgentPermissionGate', () => {
   });
 
   it('vetoes with the resolved denial and ends adjudication on a deny resolution', async () => {
-    const blocked: BeforeExecuteDecision = { veto: { output: 'nope', isError: true } };
+    const blocked: ToolAuthorizationDecision = {
+      kind: 'deny',
+      result: { output: 'nope', isError: true },
+    };
     policyResult = { policyName: 'p', result: { kind: 'deny', message: 'nope' } };
     resolvePermissionResolution.mockResolvedValue(blocked);
     make();
     const later = vi.fn();
-    executorEvents.executor.registerHook({ permitting: later });
+    executorEvents.executor.registerHook({ starting: later });
 
     const decision = await executorEvents.fireBeforeExecute(makeContext('bash'));
 
     expect(decision).toEqual(blocked);
-    expect(later).not.toHaveBeenCalled();
+    expect(later).toHaveBeenCalledTimes(1);
   });
 
-  it('defers an ask resolution to a cold waitUntil factory', async () => {
-    const synthetic: BeforeExecuteDecision = { veto: { output: 'Plan review handled.' } };
+  it('defers an ask resolution to toolApproval without calling resolvePermissionResolution', async () => {
+    const synthetic: ToolAuthorizationDecision = {
+      kind: 'deny',
+      result: { output: 'Plan review handled.' },
+    };
     const ask: PermissionPolicyResolution = { kind: 'ask' };
     policyResult = { policyName: 'p', result: ask };
     requestToolApproval.mockResolvedValue(synthetic);
@@ -218,7 +198,7 @@ describe('AgentPermissionGate', () => {
 
     const decision = await executorEvents.fireBeforeExecute(makeContext('bash'));
 
-    expect(decision).toEqual({ executionMetadata });
+    expect(decision).toEqual({ kind: 'approve', executionMetadata });
     expect(resolvePermissionResolution).not.toHaveBeenCalled();
   });
 
@@ -236,5 +216,66 @@ describe('AgentPermissionGate', () => {
     rules = [{ decision: 'allow', scope: 'user', pattern: 'Bash(*)' }];
     const svc = make();
     expect(svc.data()).toEqual({ mode: 'yolo', rules });
+  });
+
+  describe('registerAuthorization', () => {
+    it('denies before policy evaluation without policy telemetry', async () => {
+      policyResult = { policyName: 'p', result: { kind: 'approve' } };
+      const svc = make();
+      svc.registerAuthorization(() => ({
+        kind: 'deny',
+        result: { output: 'blocked by rule', isError: true },
+      }));
+
+      const decision = await executorEvents.fireBeforeExecute(makeContext('Write'));
+
+      expect(decision).toEqual({
+        kind: 'deny',
+        result: { output: 'blocked by rule', isError: true },
+      });
+      expect(records).toEqual([]);
+      expect(resolvePermissionResolution).not.toHaveBeenCalled();
+      expect(requestToolApproval).not.toHaveBeenCalled();
+    });
+
+    it('approves finally with executionMetadata and skips policy evaluation', async () => {
+      policyResult = { policyName: 'p', result: { kind: 'deny', message: 'should not run' } };
+      const svc = make();
+      svc.registerAuthorization(() => ({
+        kind: 'approve',
+        final: true,
+        executionMetadata: { planReview: {} },
+      }));
+
+      const decision = await executorEvents.fireBeforeExecute(makeContext('ExitPlanMode'));
+
+      expect(decision).toEqual({ kind: 'approve', executionMetadata: { planReview: {} } });
+      expect(records).toEqual([]);
+      expect(resolvePermissionResolution).not.toHaveBeenCalled();
+    });
+
+    it('continues to policy evaluation after a non-final approve and stops consulting disposed rules', async () => {
+      policyResult = { policyName: 'p', result: { kind: 'deny', message: 'nope' } };
+      const blocked: ToolAuthorizationDecision = {
+        kind: 'deny',
+        result: { output: 'nope', isError: true },
+      };
+      resolvePermissionResolution.mockResolvedValue(blocked);
+      const svc = make();
+      const rule = vi.fn(() => ({ kind: 'approve' as const }));
+      const registration = svc.registerAuthorization(rule);
+
+      expect(await executorEvents.fireBeforeExecute(makeContext('CreateGoal'))).toEqual(blocked);
+      expect(rule).toHaveBeenCalledTimes(1);
+      expect(resolvePermissionResolution).toHaveBeenCalledTimes(1);
+      expect(records.filter((record) => record.event === 'permission_policy_decision')).toHaveLength(1);
+
+      registration.dispose();
+      policyResult = undefined;
+      resolvePermissionResolution.mockClear();
+      expect(await executorEvents.fireBeforeExecute(makeContext('CreateGoal'))).toBeUndefined();
+      expect(rule).toHaveBeenCalledTimes(1);
+      expect(resolvePermissionResolution).not.toHaveBeenCalled();
+    });
   });
 });

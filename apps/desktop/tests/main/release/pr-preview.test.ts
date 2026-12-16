@@ -369,6 +369,113 @@ describe('bootActivePrPreview', () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it('keeps the host Exit PR Preview entry when a preview bundle replaces the macOS Dock menu', async () => {
+    vi.resetModules();
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    const makeMenu = (items: { options: Record<string, unknown> }[] = []) => ({
+      items,
+      append(item: { options: Record<string, unknown> }) {
+        items.push(item);
+      },
+    });
+    const setDockMenu = vi.fn();
+    const dock = { setMenu: setDockMenu };
+    vi.doMock('electron', () => ({
+      app: { ...appMock, dock },
+      ipcMain: ipcMainMock,
+      Menu: { ...menuMock, buildFromTemplate: vi.fn(() => makeMenu()) },
+      MenuItem: class {
+        constructor(public options: Record<string, unknown>) {}
+      },
+    }));
+    try {
+      const { bootActivePrPreview: boot } = await import('../../../src/main/release/pr-preview-boot');
+      writeBundleOnDisk(tempRoot);
+      seedActiveState(tempRoot);
+      expect(
+        boot({
+          userDataDir: tempRoot,
+          argv: ['electron'],
+          env: {},
+          hostVersion: '1.6.0-canary.42',
+          isPackaged: true,
+          hostCompat: BASE_COMPAT,
+          loadBundleMain: () => undefined,
+        }),
+      ).toBe(true);
+      await Promise.resolve();
+
+      const previewMenu = makeMenu([{ options: { label: 'New Session' } }]);
+      dock.setMenu(previewMenu as never);
+      expect(previewMenu.items.map((i) => i.options['label'] ?? i.options['type']).slice(0, 2)).toEqual([
+        'New Session',
+        'separator',
+      ]);
+      expect(previewMenu.items.at(-1)?.options['label']).toContain('退出 PR 预览并重启');
+    } finally {
+      vi.doUnmock('electron');
+      Object.defineProperty(process, 'platform', platformDescriptor);
+    }
+  });
+
+  it('routes the host Exit PR Preview menu item through the active bundle relaunch guard', async () => {
+    vi.resetModules();
+    const makeMenu = (items: { options: Record<string, unknown> }[] = []) => {
+      const menu = {
+        items,
+        append(item: { options: Record<string, unknown> }) {
+          items.push(item);
+        },
+      };
+      return { menu, submenu: menu };
+    };
+    const setApplicationMenu = vi.fn();
+    const relaunch = vi.fn();
+    const exit = vi.fn();
+    vi.doMock('electron', () => ({
+      app: { ...appMock, relaunch, exit },
+      ipcMain: ipcMainMock,
+      Menu: { ...menuMock, setApplicationMenu },
+      MenuItem: class {
+        constructor(public options: Record<string, unknown>) {}
+      },
+    }));
+    try {
+      const { Menu } = await import('electron');
+      const { bootActivePrPreview: boot } = await import('../../../src/main/release/pr-preview-boot');
+      const { getPrPreviewRuntimeContext: getRuntime } = await import('../../../src/main/release/pr-preview-runtime');
+      writeBundleOnDisk(tempRoot);
+      seedActiveState(tempRoot);
+      expect(
+        boot({
+          userDataDir: tempRoot,
+          argv: ['electron'],
+          env: {},
+          hostVersion: '1.6.0-canary.42',
+          isPackaged: true,
+          hostCompat: BASE_COMPAT,
+          loadBundleMain: () => undefined,
+        }),
+      ).toBe(true);
+
+      const requestExit = vi.fn(async () => ({ status: 'cancelled' }));
+      getRuntime()!.requestExit = requestExit;
+      const top = makeMenu();
+      Menu.setApplicationMenu({ items: [top] } as never);
+      const exitItem = top.menu.items.find((item) => item.options['id'] === 'host-exit-pr-preview');
+      expect(exitItem).toBeDefined();
+      (exitItem!.options['click'] as () => void)();
+
+      expect(requestExit).toHaveBeenCalledOnce();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('electron');
+    }
+  });
+
   it('leaves the boot counter and the active preview alone when another instance holds the single-instance lock', () => {
     writeBundleOnDisk(tempRoot);
     const active = seedActiveState(tempRoot, 1);

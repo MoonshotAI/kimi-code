@@ -31,7 +31,7 @@ export const ENGINE_HARNESS_IMPORTERS = new Map([
 ]);
 
 export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([
-  ['packages/oauth/test/', 'the managed title and feedback clients test their own wire format'],
+  ['packages/account/test/', 'the managed title and feedback clients test their own wire format'],
   ['packages/product/test/client-configs.test.ts', 'ClientConfigClient tests its own request, envelope, cache and region handling'],
   ['packages/product/test/survey-popup-config.test.ts', 'the survey popup config tests how its client parses the client_configs envelope'],
   ['apps/kimi-code/test/utils/model-switch-confirm-config.test.ts', 'the CLI tests how it parses the model_switch_confirm envelope'],
@@ -43,7 +43,7 @@ export const REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS = new Map([
 ]);
 
 export const PLUGIN_MARKETPLACE_CLIENT_PROTOCOL_TESTS = new Map([
-  ['packages/agent-core-v2/test/app/plugin/', 'the marketplace, archive and plugin manager clients test their own requests, redirects and download failures'],
+  ['packages/agent-core-v2/test/features/plugin/app/', 'the marketplace, archive and plugin manager clients test their own requests, redirects and download failures'],
   ['apps/kimi-code/test/utils/plugin-marketplace.test.ts', 'the CLI marketplace loader tests the token and headers it adds to its own requests'],
 ]);
 

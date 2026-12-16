@@ -3,11 +3,14 @@ import { type EditorView } from 'prosemirror-view';
 import { redo, undo } from 'prosemirror-history';
 import type { ComposerEditorApi } from './contracts';
 import { updatePastedTextPill } from '../features/pasted-text/edit';
+import { updateLinkPill } from '../features/link/edit';
+import type { LinkTitleResolver } from '../features/link/metadata';
+import type { LinkAttrs } from '../features/link/url';
 
-const viewByDom = new WeakMap<HTMLElement, EditorView>();
+const editorByDom = new WeakMap<HTMLElement, { view: EditorView; resolveLinkTitle?: LinkTitleResolver }>();
 
-export function registerComposerEditorView(dom: HTMLElement, view: EditorView): void {
-  viewByDom.set(dom, view);
+export function registerComposerEditorView(dom: HTMLElement, view: EditorView, resolveLinkTitle?: LinkTitleResolver): void {
+  editorByDom.set(dom, { view, resolveLinkTitle });
 }
 
 const liveEditorBySession = new Map<string, { api: ComposerEditorApi; token: unknown }>();
@@ -53,18 +56,18 @@ export function notifyComposerSelectionWatchers(): void {
 }
 
 export function runComposerMenuEdit(dom: HTMLElement, command: 'undo' | 'redo'): boolean {
-  const view = viewByDom.get(dom);
+  const view = editorByDom.get(dom)?.view;
   if (!view) return false;
   (command === 'undo' ? undo : redo)(view.state, view.dispatch);
   return true;
 }
 
 export function getComposerEditorView(dom: HTMLElement): EditorView | undefined {
-  return viewByDom.get(dom);
+  return editorByDom.get(dom)?.view;
 }
 
 export function dismissComposerNodeSelection(dom: HTMLElement): boolean {
-  const view = viewByDom.get(dom);
+  const view = editorByDom.get(dom)?.view;
   if (!view || !(view.state.selection instanceof NodeSelection)) return false;
   const selection = TextSelection.near(view.state.doc.resolve(view.state.selection.to), 1);
   view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
@@ -74,6 +77,12 @@ export function dismissComposerNodeSelection(dom: HTMLElement): boolean {
 
 export function updateComposerPastedText(pill: HTMLElement, text: string): boolean {
   const dom = pill.closest<HTMLElement>('.ProseMirror');
-  const view = dom === null ? undefined : viewByDom.get(dom);
+  const view = dom === null ? undefined : editorByDom.get(dom)?.view;
   return view !== undefined && updatePastedTextPill(view, pill, text);
+}
+
+export function updateComposerLink(pill: HTMLElement, next: LinkAttrs | null): boolean {
+  const dom = pill.closest<HTMLElement>('.ProseMirror');
+  const entry = dom === null ? undefined : editorByDom.get(dom);
+  return entry !== undefined && updateLinkPill(entry.view, pill, next, entry.resolveLinkTitle);
 }

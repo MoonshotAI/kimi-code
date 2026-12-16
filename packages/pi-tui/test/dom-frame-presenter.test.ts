@@ -210,4 +210,23 @@ describe("FramePresenter", () => {
 			`${BEGIN}\x1b[3;1H\x1b[2K3\x1b[?25l${END}`,
 		);
 	});
+
+	it("writes the rows after a raw line, in its frame and the next, without the style it leaves on", async () => {
+		const options = { cursor: null, showHardwareCursor: false };
+		const rawLines = new Map([[1, "\x1b[1;31;44m\x1b]8;;https://x.example\x07raw"]]);
+		const before = bufferWithLines(10, ["one", "", "two"]);
+		const after = bufferWithLines(10, ["three", "", "two"]);
+		const presenter = new FramePresenter();
+		const terminal = createTerminal(10, 3);
+		terminal.write(presenter.present(before, { ...options, fullRedraw: true, rawLines }));
+		const rawLinesLast = { ...options, fullRedraw: false, rewriteRows: true, rawLines, rawLinesLast: true };
+		terminal.write(presenter.present(before, rawLinesLast));
+		terminal.write(presenter.present(after, { ...options, fullRedraw: false }));
+		const reference = createTerminal(10, 3);
+		reference.write(new FramePresenter().present(after, { ...options, fullRedraw: true }));
+		await Promise.all([terminal.flush(), reference.flush()]);
+
+		const rowsBesideRaw = (side: VirtualTerminal) => screenCells(side, 10, 3).filter((_, y) => y !== 1);
+		assert.deepStrictEqual(rowsBesideRaw(terminal), rowsBesideRaw(reference));
+	});
 });

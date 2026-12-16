@@ -4,7 +4,7 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   OAuthUnauthorizedError,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { currentKimiManagedRuntimeAuth, currentKimiProfile } from '#/utils/region';
 import type { PluginMarketplaceEntry } from '#/utils/plugin-marketplace';

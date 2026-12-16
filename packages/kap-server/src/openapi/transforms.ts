@@ -58,7 +58,7 @@ import {
   type SessionAction,
 } from '../protocol/rest-session';
 import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
-import { shareSchemas } from './sharedSchemas';
+import { shareMessageSchemas, shareSchemas } from './sharedSchemas';
 
 const binarySchema = {
   type: 'string',
@@ -167,6 +167,13 @@ export function transformOpenApiDocument(
   patchWorkspaceFsContent(paths);
   shareSchemas(document);
 
+  return document;
+}
+
+export function transformAsyncApiDocument(
+  document: Record<string, unknown>,
+): Record<string, unknown> {
+  shareMessageSchemas(document);
   return document;
 }
 

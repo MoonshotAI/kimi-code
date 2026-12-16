@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 export const NOTIFY_USER_TOOL_NAME = 'NotifyUser' as const;
 
@@ -26,7 +26,7 @@ export const NotifyUserInputSchema: z.ZodType<NotifyUserInput> = z.object({
     ),
 });
 
-export interface INotifyUserTool extends AgentTool<NotifyUserInput> {
+export interface INotifyUserTool extends NativeAgentTool<NotifyUserInput> {
   readonly _serviceBrand: undefined;
 }
 export const INotifyUserTool = createDecorator<INotifyUserTool>('notifyUserTool');

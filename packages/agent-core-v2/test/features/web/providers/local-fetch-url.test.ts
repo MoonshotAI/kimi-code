@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createFetchUrlDispatcher } from '#/features/web/app/providers/fetch-url-dispatcher';
 import { LocalFetchURLProvider } from '#/features/web/app/providers/local-fetch-url';
+import { extractHtmlMetadata, fetchUrlMetadata } from '#/features/web/app/urlMetadata';
 
 const require = createRequire(import.meta.url);
 const PROXY_ENV_KEYS = [
@@ -27,6 +28,68 @@ function htmlResponse(body: string, contentType: string): Response {
 function clearProxyEnv(): void {
   for (const key of PROXY_ENV_KEYS) vi.stubEnv(key, '');
 }
+
+describe('fetchUrlMetadata', () => {
+  it('prefers og:title and decodes HTML entities', () => {
+    const html = `<html><head>
+      <meta property="og:title" content="Fix parser &amp; editor &lt;links&gt;" />
+      <meta property="og:site_name" content="Example Docs" />
+      <title>Fallback title</title>
+    </head><body>ignored</body></html>`;
+    expect(extractHtmlMetadata(html)).toEqual({
+      title: 'Fix parser & editor <links>',
+      siteName: 'Example Docs',
+    });
+    expect(extractHtmlMetadata('<title>Plain &amp; simple</title>')).toEqual({
+      title: 'Plain & simple',
+      siteName: null,
+    });
+  });
+
+  it('follows redirects and stops after </head> without reading a huge body', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/final' } }))
+      .mockResolvedValueOnce(htmlResponse('<head><title>Redirected</title></head><body>body</body>', 'text/html; charset=utf-8'));
+    const result = await fetchUrlMetadata('http://127.0.0.1:1337/start', { fetchImpl });
+    expect(result).toEqual({ url: 'http://127.0.0.1:1337/final', title: 'Redirected', siteName: null });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops the title when a redirect lands on a sign-in page', async () => {
+    const loginByQuery = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 302,
+        headers: { location: 'https://accounts.example.test/page?redirect_uri=https%3A%2F%2Fdocs.example.test%2Fdoc%2Fabc' },
+      }))
+      .mockResolvedValueOnce(htmlResponse('<head><title>Welcome</title></head>', 'text/html'));
+    expect((await fetchUrlMetadata('https://docs.example.test/doc/abc', { fetchImpl: loginByQuery })).title).toBeNull();
+
+    const loginByPath = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://id.example.test/login' } }))
+      .mockResolvedValueOnce(htmlResponse('<head><title>Log in</title></head>', 'text/html'));
+    expect((await fetchUrlMetadata('https://wiki.example.test/page/1', { fetchImpl: loginByPath })).title).toBeNull();
+
+    const direct = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('<head><title>Login flow design</title></head>', 'text/html'));
+    expect((await fetchUrlMetadata('https://example.test/docs/login', { fetchImpl: direct })).title).toBe('Login flow design');
+  });
+
+  it('returns null title for non-HTML responses and upstream errors', async () => {
+    const nonHtml = await fetchUrlMetadata('http://127.0.0.1:1337/a.pdf', {
+      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('%PDF-1.7', 'application/pdf')),
+    });
+    expect(nonHtml.title).toBeNull();
+    const missing = await fetchUrlMetadata('http://127.0.0.1:1337/missing', {
+      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(new Response('not found', { status: 404 })),
+    });
+    expect(missing.title).toBeNull();
+  });
+
+  it('rejects non-http(s) schemes before fetching', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(fetchUrlMetadata('file:///etc/passwd', { fetchImpl })).rejects.toThrow();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
 
 describe('LocalFetchURLProvider requests', () => {
   it('fetches a loopback IPv4 literal', async () => {

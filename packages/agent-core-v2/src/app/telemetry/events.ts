@@ -249,7 +249,7 @@ export interface PlanResolvedEvent {
 
 export interface TowerModeEnterEvent {
   outcome: 'entered' | 'rejected';
-  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'owned-by-live-session';
+  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'owned-by-live-session' | 'tool-unavailable';
 }
 
 export interface TowerModeExitEvent {
@@ -626,6 +626,14 @@ export interface VideoUploadEvent {
   outcome: 'success' | 'error';
   duration_ms: number;
   error_type?: string;
+}
+
+export interface FileUploadedEvent {
+  file_id: string;
+  file_name_hash: string;
+  media_kind: 'image' | 'video';
+  mime_type: string;
+  size_bytes: number;
 }
 
 export interface SessionStartedEvent {
@@ -1650,6 +1658,17 @@ export const telemetryEventDefinitions = {
       outcome: 'Upload outcome',
       duration_ms: 'Upload wall-clock time in milliseconds',
       error_type: 'Error class name when the upload failed',
+    },
+  }),
+  file_uploaded: defineAgentTelemetryEvent<FileUploadedEvent>({
+    owner: 'kimi-code',
+    comment: 'An image or video is uploaded to the provider file API for the model.',
+    properties: {
+      file_id: 'Provider file id returned by the upload',
+      file_name_hash: 'SHA-256 hex digest of the upload basename',
+      media_kind: 'Uploaded media kind',
+      mime_type: 'Uploaded file MIME type',
+      size_bytes: 'Uploaded file size in bytes',
     },
   }),
   session_started: defineTelemetryEvent<SessionStartedEvent>({
