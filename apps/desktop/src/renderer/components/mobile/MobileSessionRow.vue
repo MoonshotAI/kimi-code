@@ -35,7 +35,7 @@ const { t } = useI18n();
       <span class="s-top">
         <span class="s-title">{{ session.title }}</span>
         <span v-if="session.pendingInteraction === 'approval' || attentionCount > 0" class="tag-warn">{{ t('mobile.approvalLabel') }}</span>
-        <span v-else-if="session.busy" class="tag-run"><i class="mini-spin" aria-hidden="true" />{{ t('mobile.runningLabel') }}</span>
+        <span v-else-if="session.busy" class="tag-run" :aria-label="t('mobile.runningLabel')" :title="t('mobile.runningLabel')"><i class="mini-spin" aria-hidden="true" /></span>
         <span v-else class="s-time">{{ session.time }}</span>
       </span>
       <span v-if="showProject || session.lastPrompt?.trim()" class="s-sub">
@@ -177,14 +177,14 @@ const { t } = useI18n();
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  font-weight: 500;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
   color: var(--color-accent);
 }
 .mini-spin {
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
   border-radius: var(--radius-full);
   border: 1.5px solid var(--color-accent-bd);
   border-top-color: var(--color-accent);
