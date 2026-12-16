@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -227,6 +227,11 @@ describe('promptWithSkills', () => {
       input: [{ type: 'text', text: '/review src/app.ts' }],
       skills: [{ name: 'review', args: 'src/app.ts' }],
       steerIfActive: true,
+    });
+    await vi.waitFor(() => {
+      expect(loop.loop.state.inbox.notify.some((entry) =>
+        entry.content.some((part) => part.type === 'text' && part.text.includes('/review src/app.ts')),
+      )).toBe(true);
     });
     hold.release();
     const steered = await steeredPromise;

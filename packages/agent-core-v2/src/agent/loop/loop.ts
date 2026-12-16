@@ -4,12 +4,11 @@ import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
-import type { ContentPart, Message, TextPart, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
 import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
-import type { PromptSubmitHookSlot } from './promptSubmitHooks';
 import type {
   BindAgentInput,
   EffectiveProfileReader,
@@ -120,6 +119,11 @@ export type LoopRunResult =
       readonly error: unknown;
     }
   | {
+      readonly type: 'blocked';
+      readonly steps: number;
+      readonly error: unknown;
+    }
+  | {
       readonly type: 'cancelled';
       readonly steps: number;
       readonly reason: unknown;
@@ -217,14 +221,6 @@ export interface SteerResult {
   readonly created_at: string;
   readonly state: 'running' | 'queued' | 'blocked';
   readonly steered?: boolean;
-}
-
-export interface PromptSubmitContext {
-  readonly promptMessage: ContextMessage;
-  readonly isSteer: boolean;
-  readonly hookParts: TextPart[];
-  readonly signal: AbortSignal;
-  block: boolean;
 }
 
 export interface LoopNotify {
@@ -377,10 +373,6 @@ export interface IAgentLoopService extends EffectiveProfileReader {
     mode: PromptWaitMode,
     options?: PromptWaitOptions,
   ): Promise<Turn | PromptCompletion | PromptLaunchOutcome | undefined>;
-
-  readonly hooks: {
-    readonly onBeforeSubmitPrompt: PromptSubmitHookSlot;
-  };
 }
 
 export const IAgentLoopService = createDecorator<IAgentLoopService>('agentLoopService');

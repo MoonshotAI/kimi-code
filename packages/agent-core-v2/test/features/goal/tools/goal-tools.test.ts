@@ -45,7 +45,7 @@ function publishCoreTurnStarted(eventBus: IEventBus, turnId: number): void {
     new CoreLoopEvent({
       agentId: 'main',
       event: {
-        type: 'turn.started',
+        type: 'turn.started', promptIds: [],
         turnId,
         trigger: 'normal',
         message: {

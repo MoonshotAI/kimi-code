@@ -1,6 +1,5 @@
 import { toDisposable } from '#/_base/di/lifecycle';
 import type { IAgentLoopService, LoopNotify, LoopNotifyMessage, PromptPayload, PromptSnapshot, PromptWaitMode, Turn, TurnResult } from '#/agent/loop/loop';
-import { PromptSubmitHookSlot } from '#/agent/loop/promptSubmitHooks';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import type { LoopState } from '@moonshot-ai/core/loop/index';
@@ -116,7 +115,6 @@ export class StubEffectiveProfileReader {
 }
 
 export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
-  const hooks = { onBeforeSubmitPrompt: new PromptSubmitHookSlot() };
   const loopHooks = createLoopHookRegistry();
   const launches: number[] = []; const cancels: { turnId?: number; reason?: unknown }[] = [];
   const pending: PendingEntry[] = [];
@@ -157,7 +155,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     return { id };
   };
   const stub: StubLoop = {
-    _serviceBrand: undefined, hooks, launches, cancels, startTurn, batchStartingHooks,
+    _serviceBrand: undefined, launches, cancels, startTurn, batchStartingHooks,
     requester: {} as IAgentLoopService['requester'],
     resolveMaxOutputTokens: () => undefined,
     addLoopHook(registration) {

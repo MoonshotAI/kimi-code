@@ -1,4 +1,4 @@
-import type { ContentPart, Message, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
+import type { ContentPart, Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
 import type { LlmRunEvent, LlmTiming } from '#/llm/response';
 import type { HookPoint } from './hook';
 import type { MessageSource, RemindMessage, TurnTrigger } from './inbox';
@@ -74,15 +74,43 @@ export type LoopEmitted =
   | { type: 'prompt.steered'; promptIds: string[]; messages?: readonly UserMessage[] }
   /** A queued message was removed from the inboxes (`Loop.cancel`); `canceled` is false when nothing matched. */
   | { type: 'prompt.canceled'; promptId: string; canceled: boolean; startingTurnId?: number }
-  | { type: 'turn.started'; turnId: number; trigger: TurnTrigger; promptOnly?: true; message?: UserMessage }
-  | { type: 'turn.resumed'; turnId: number; step: number }
+  | {
+      type: 'turn.started';
+      turnId: number;
+      trigger: TurnTrigger;
+      promptOnly?: true;
+      message?: UserMessage;
+      origin?: PromptOrigin;
+      promptId?: string;
+      promptIds: readonly string[];
+    }
+  | {
+      type: 'turn.resumed';
+      turnId: number;
+      step: number;
+      trigger: TurnTrigger;
+      message?: UserMessage;
+      origin?: PromptOrigin;
+      promptId?: string;
+      promptIds: readonly string[];
+    }
   | {
       type: 'message.appended';
       turnId: number;
-      step: number;
+      step?: number;
       source: MessageSource;
+      promptId?: string;
       message: Message;
-      blocked?: Cause;
+      blocked?: never;
+    }
+  | {
+      type: 'message.appended';
+      turnId: number;
+      step?: number;
+      source: MessageSource;
+      promptId?: string;
+      message?: never;
+      blocked: Cause;
     }
   | { type: 'step.started'; turnId: number; step: number; stepId: string }
   | ScopedLlmRunEvent
@@ -96,7 +124,18 @@ export type LoopEmitted =
       timing?: LlmTiming;
       llmTiming?: LlmMessageTiming;
     }
-  | { type: 'turn.ended'; turnId: number; outcome: TurnOutcome; durationMs?: number; stopReason?: string; requestId?: string; continuation?: TurnContinuation }
+  | {
+      type: 'turn.ended';
+      turnId: number;
+      outcome: TurnOutcome;
+      promptId?: string;
+      promptIds: readonly string[];
+      origin?: PromptOrigin;
+      durationMs?: number;
+      stopReason?: string;
+      requestId?: string;
+      continuation?: TurnContinuation;
+    }
   | { type: 'context.settled'; messages: Message[]; reason?: string }
   | { type: 'context.rejected'; messages: Message[]; reason?: string }
   | { type: 'system_prompt.settled'; systemPrompt: string }

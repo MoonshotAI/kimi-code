@@ -20,7 +20,6 @@ import {
   ITelemetryService,
   MAIN_AGENT_ID,
   CompactionCompleted,
-  lastUserMessage,
   onCoreTurnLifecycle,
   SubagentSpawned,
   type AgentMeta,
@@ -239,7 +238,6 @@ export class SessionRatingHost implements IDisposable {
         this.options.log?.('session rating history unavailable', { error: String(error) });
       });
       const bus = agent.accessor.get(IEventBus);
-      const loop = agent.accessor.get(IAgentLoopService);
       const subscriptions = [
         counter,
         onCoreTurnLifecycle(
@@ -253,7 +251,6 @@ export class SessionRatingHost implements IDisposable {
               mount.observe({ kind: 'turn-ended', requestId: envelope.committed?.requestId ?? event.requestId });
             },
           },
-          { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
         ),
         bus.subscribe(ToolCallStarted, (event) => {
           mount.observe({

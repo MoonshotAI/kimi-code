@@ -175,15 +175,16 @@ describe('gate-blocked prompt during an active goal (testkit engine)', () => {
     testkitAgentFixtures(wireRecordPersistenceServices(persistence), swarmServices(async () => [])),
   );
 
-  test('leaves the goal active and writes no turn.ended when a prompt is gate-blocked', async ({ agent }) => {
+  test('leaves the goal active and closes a gate-blocked turn with a blocked turn.ended that carries its prompt id but no prompt text', async ({ agent }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
     const goals = agent.get(IAgentGoalService);
     await goals.createGoal({ objective: 'stay active when blocked' });
 
-    const gate = loop.hooks.onBeforeSubmitPrompt.register('test-gate-block', async (ctx, next) => {
-      ctx.block = true;
-      await next();
+    const gate = loop.addLoopHook({
+      id: 'test-gate-block',
+      point: 'turn.starting',
+      hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
     });
     try {
       await loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-goal-turn' });
@@ -196,7 +197,17 @@ describe('gate-blocked prompt during an active goal (testkit engine)', () => {
     await agent.wire.flush();
 
     expect(goals.getGoal().goal?.status).toBe('active');
-    expect(indexOfRecord(persistence.records, 'turn.ended')).toBe(-1);
+    const endedIndex = indexOfRecord(persistence.records, 'turn.ended');
+    expect(endedIndex).toBeGreaterThan(-1);
+    expect(persistence.records[endedIndex]).toMatchObject({
+      reason: 'blocked',
+      error: { code: 'prompt.blocked' },
+      continuation: 'none',
+      promptIds: ['blocked-goal-turn'],
+    });
+    expect(indexOfRecord(persistence.records, 'prompt.completed')).toBeGreaterThan(endedIndex);
+    expect(indexOfRecord(persistence.records, 'turn.prompt')).toBe(-1);
+    expect(indexOfRecord(persistence.records, 'context.append_message')).toBe(-1);
     expect(indexOfRecord(persistence.records, 'token_counting.turn_recorded')).toBe(-1);
   });
 });

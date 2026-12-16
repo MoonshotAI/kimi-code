@@ -64,8 +64,7 @@ export class AgentPromptProjection {
   private readonly steered = new Map<string, PromptProjection>();
   private readonly terminalStates = new Map<string, PromptTerminal>();
   private readonly pendingTurns = new Map<number, PendingTurn>();
-  private readonly entriesByTurn = new Map<number, UserMessage>();
-  private readonly materializedTurnIds = new Map<string, number>();
+  private readonly announcedPromptIdsByTurn = new Map<number, ReadonlySet<string>>();
   private active: ActivePromptState | undefined;
 
   constructor(
@@ -176,6 +175,14 @@ export class AgentPromptProjection {
     return this.pendingTurns.get(turnId);
   }
 
+  isAnnounced(turnId: number): boolean {
+    return this.announcedPromptIdsByTurn.has(turnId);
+  }
+
+  isAnnouncedPrompt(turnId: number, promptId: string): boolean {
+    return this.announcedPromptIdsByTurn.get(turnId)?.has(promptId) === true;
+  }
+
   prepareTurn(event: TurnStartingEvent): PendingTurn | undefined {
     const normal = event.pending.find((item) => item.kind === 'normal');
     if (normal === undefined) return undefined;
@@ -195,10 +202,9 @@ export class AgentPromptProjection {
   activatePromptOnly(event: Extract<LoopEmitted, { type: 'turn.started' }>): PendingTurn | undefined {
     const entry = event.message;
     if (entry === undefined) return undefined;
-    const prompt = this.ensure(entry, false);
-    const pending: PendingTurn = { entry, prompt, trigger: event.trigger, message: entry };
-    this.pendingTurns.set(event.turnId, pending);
-    return this.activatePending(event.turnId);
+    const prepared = this.activatePending(event.turnId);
+    const prompt = prepared?.prompt ?? this.ensure(entry, false);
+    return { entry: prepared?.entry ?? entry, prompt, trigger: event.trigger, message: entry };
   }
 
   begin(record: PromptRecord, entry: UserMessage): ActivePrompt {
@@ -233,18 +239,6 @@ export class AgentPromptProjection {
     }
   }
 
-  materialized(turn: Turn): void {
-    const active = this.active;
-    if (active === undefined) return;
-    for (const [id, turnId] of this.materializedTurnIds) {
-      if (turnId !== turn.id) continue;
-      active.steeredPromptIds.add(id);
-      const record = this.records.get(id);
-      if (record !== undefined) this.launched(record, turn);
-      this.materializedTurnIds.delete(id);
-    }
-  }
-
   projectSteered(event: { readonly messages?: readonly UserMessage[]; readonly message?: UserMessage }): boolean {
     const active = this.active;
     if (active === undefined) return false;
@@ -268,29 +262,40 @@ export class AgentPromptProjection {
     return accepted;
   }
 
-  appended(event: Extract<LoopEmitted, { type: 'message.appended' }>): void {
+  appended(event: Extract<LoopEmitted, { type: 'message.appended' }>, activeTurn?: Turn): void {
     if (event.source !== 'normal' && event.source !== 'notify') return;
     const entry = event.message as UserMessage;
-    this.entriesByTurn.set(event.turnId, entry);
-    this.ensure(entry, false);
-    const id = entry.attributes?.promptId;
-    if (event.source === 'notify' && id !== undefined) this.materializedTurnIds.set(id, event.turnId);
+    const record = this.ensure(entry, false);
+    if (event.source !== 'notify' || activeTurn === undefined) return;
+    if (event.promptId !== undefined && this.active !== undefined) this.active.steeredPromptIds.add(event.promptId);
+    this.launched(record, activeTurn);
   }
 
-  entryForTurn(turnId: number): UserMessage | undefined {
-    return this.entriesByTurn.get(turnId);
-  }
-
-  gateRejected(turnId: number, state: 'blocked' | 'failed'): void {
+  gateRejected(turnId: number, state: 'blocked' | 'failed', promptIds?: readonly string[]): void {
     const pending = this.pendingTurns.get(turnId);
     this.pendingTurns.delete(turnId);
-    const record = pending?.prompt;
-    if (record === undefined || this.terminalStates.has(record.id)) return;
-    if (state === 'failed') record.failedEntry = pending?.entry;
-    this.settleTerminal(record.id, { state });
+    const ids = promptIds !== undefined && promptIds.length > 0
+      ? promptIds
+      : pending?.entry.attributes?.promptId !== undefined
+        ? [pending.entry.attributes.promptId]
+        : [];
+    for (const id of ids) {
+      const record = this.records.get(id);
+      if (record === undefined || this.terminalStates.has(record.id)) continue;
+      if (state === 'failed') record.failedEntry = pending?.entry;
+      this.settleTerminal(id, { state });
+    }
   }
 
   project(event: LoopEmitted): void {
+    if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+      this.announcedPromptIdsByTurn.set(event.turnId, new Set(event.promptIds));
+      return;
+    }
+    if (event.type === 'turn.ended') {
+      this.announcedPromptIdsByTurn.delete(event.turnId);
+      return;
+    }
     if (event.type !== 'prompt.canceled' || !event.canceled) return;
     this.cancel(event.promptId);
   }
@@ -302,10 +307,6 @@ export class AgentPromptProjection {
         this.pendingTurns.delete(turnId);
       }
     }
-    for (const [turnId, entry] of this.entriesByTurn) {
-      if (entry.attributes?.promptId === id) this.entriesByTurn.delete(turnId);
-    }
-    this.materializedTurnIds.delete(id);
     if (record === undefined) return false;
     return this.settleTerminal(id, { state: 'cancelled' });
   }
@@ -321,14 +322,15 @@ export class AgentPromptProjection {
       this.steered.delete(record.id);
     }
     this.pendingTurns.clear();
-    this.entriesByTurn.clear();
-    this.materializedTurnIds.clear();
+    this.announcedPromptIdsByTurn.clear();
     this.steered.clear();
     this.active = undefined;
   }
 
   private settleCompletion(record: PromptRecord, result: TurnResult): void {
-    const state = result.type === 'cancelled' ? 'cancelled' : result.type === 'failed' ? 'failed' : 'completed';
+    const state = result.type === 'cancelled'
+      ? 'cancelled'
+      : result.type === 'failed' || result.type === 'blocked' ? result.type : 'completed';
     this.settleTerminal(record.id, { state, result });
   }
 

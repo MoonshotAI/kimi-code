@@ -110,7 +110,8 @@ export interface TurnRuntime {
     reports: readonly HookFailureReport[],
     notify: boolean,
   ): void;
-  committed(turnId: number): void;
+  committed(turnId: number, messages?: readonly TurnMessage[]): void;
+  peekInput?(turnId: number): TurnMessage | undefined;
   readonly hooks: Partial<TurnHooks>;
   readonly extensions: Partial<LoopHooks>;
   readonly signal: AbortSignal;
@@ -142,6 +143,7 @@ export interface Turn {
 
 export interface TurnStep {
   readonly id: string;
+  readonly number: number;
   readonly scope: { readonly signal: AbortSignal; abort(reason?: unknown): void };
   readonly batch: TurnToolBatch;
   steerRequested: boolean;

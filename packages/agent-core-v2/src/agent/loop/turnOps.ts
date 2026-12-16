@@ -144,6 +144,7 @@ const turnEndedSchema = z.object({
   replyModel: turnModelSchema.optional(),
   modelSteps: z.array(turnModelStepSchema).optional(),
   continuation: z.enum(['turn', 'background', 'none']).optional(),
+  promptIds: z.array(z.string()).optional(),
 });
 
 export interface TurnEndedPayload {
@@ -158,6 +159,7 @@ export interface TurnEndedPayload {
   readonly replyModel?: TurnReplyModel;
   readonly modelSteps?: TurnModelStep[];
   readonly continuation?: TurnContinuation;
+  readonly promptIds?: readonly string[];
 }
 
 export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
@@ -179,6 +181,7 @@ export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
     if (this.replyModel !== undefined) record['replyModel'] = this.replyModel;
     if (this.modelSteps !== undefined) record['modelSteps'] = this.modelSteps;
     if (this.continuation !== undefined) record['continuation'] = this.continuation;
+    if (this.promptIds !== undefined) record['promptIds'] = this.promptIds;
     record['time'] = this.time;
     return record as SerializedEvent2;
   }
@@ -186,9 +189,10 @@ export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
 export interface TurnEnded extends TurnEndedPayload {}
 
 export function turnInterruptReason(
-  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' }>,
+  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>,
 ): TurnInterruptReason {
   if (result.type === 'cancelled') return isUserCancellation(result.reason) ? 'user_cancelled' : 'aborted';
+  if (result.type === 'blocked') return 'blocked';
   if (isMaxStepsExceededError(result.error)) return 'max_steps';
   if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
   return 'error';
@@ -253,6 +257,7 @@ export interface TurnEndedEvent {
   readonly interruptReason?: TurnInterruptReason;
   readonly requestId?: string;
   readonly continuation?: TurnContinuation;
+  readonly promptIds?: readonly string[];
 }
 
 function advanceTurnClock(

@@ -461,6 +461,7 @@ export class KimiTUI {
   sessionEventUnsubscribe: (() => void) | undefined;
   cancelInFlight: (() => void) | undefined;
   private promptBeforeTurn: { readonly promptId: string; cancelRequested: boolean } | undefined;
+  private latestPromptEntries: { readonly promptId: string; readonly entries: readonly TranscriptEntry[] } | undefined;
   deferUserMessages = false;
   aborted = false;
   lastCompactionTrigger: CompactionStartedEvent['trigger'] | undefined;
@@ -2069,6 +2070,7 @@ export class KimiTUI {
     const skills = prepared.skills;
     const promptId = randomUUID();
     this.promptBeforeTurn = { promptId, cancelRequested: false };
+    this.latestPromptEntries = { promptId, entries: [entry] };
     const request = this.trackPendingEntries(
       [entry],
       session.promptWithSkills(input, skills, { promptId }),
@@ -2559,6 +2561,7 @@ export class KimiTUI {
     }
     const promptId = submissionId ?? randomUUID();
     this.promptBeforeTurn = { promptId, cancelRequested: false };
+    this.latestPromptEntries = { promptId, entries: [entry] };
     const request = this.trackPendingEntries(
       [entry],
       session.prompt(sdkInput, { promptId }),
@@ -2901,6 +2904,13 @@ export class KimiTUI {
     return true;
   }
 
+  withdrawBlockedPrompt(promptId: string): void {
+    const latest = this.latestPromptEntries;
+    if (latest?.promptId !== promptId) return;
+    this.latestPromptEntries = undefined;
+    this.removeTranscriptEntries(latest.entries);
+  }
+
   notePromptTurnStarted(promptId?: string): void {
     if (this.promptBeforeTurn?.promptId !== promptId) return;
     this.promptBeforeTurn = undefined;
@@ -3110,6 +3120,9 @@ export class KimiTUI {
       steerPending: startsNewTurn ? undefined : true,
     }));
     for (const entry of steeredEntries) this.appendTranscriptEntry(entry);
+    if (startsNewTurn && skillPromptId !== undefined) {
+      this.latestPromptEntries = { promptId: skillPromptId, entries: steeredEntries };
+    }
     const mediaAttachmentIds = input.flatMap((item) => [
       ...new Set([...(item.imageAttachmentIds ?? []), ...(item.videoAttachmentIds ?? [])]),
     ]);

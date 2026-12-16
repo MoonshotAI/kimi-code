@@ -26,11 +26,10 @@ import type {
   StepStoppingVerdict,
 } from '@moonshot-ai/core/loop/index';
 import {
-  lastUserMessage,
   onCoreTurnLifecycle,
-  turnOutcomeResult,
   type CoreTurnEndResult,
 } from '#/agent/loop/coreLoopEvent';
+import { TurnEnded } from '#/agent/loop/turnOps';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
   IAgentPermissionGate,
@@ -213,7 +212,6 @@ interface GoalEffectState {
   readonly goalOutcomeToolResultTurns: Map<number, string>;
   readonly goalOutcomeContinuationTurns: Set<number>;
   readonly budgetGraceTurns: Set<number>;
-  readonly pendingContinuationGoals: Map<number, string>;
   readonly goalTurnTargets: Map<number, string>;
   readonly turnObjectiveRevisions: Map<number, number>;
   objectiveRevision: number;
@@ -585,21 +583,22 @@ function incrementGoalTurn(context: GoalOperationContext, goalId?: string): Goal
   return toSnapshot(context, next);
 }
 
-function handleTurnLaunched(context: GoalOperationContext, turnId: number, origin: PromptOrigin): void {
+function handleTurnLaunched(context: GoalOperationContext, turnId: number, origin: PromptOrigin, promptId?: string): void {
   context.effects.liveTurnId = turnId;
   context.effects.resumeAfterShell = undefined;
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
   const pending = context.effects.pendingContinuation;
-  if (pending !== undefined && pending.turnId === undefined && isGoalContinuationOrigin(origin)) {
-    pending.turnId = turnId;
-    context.effects.pendingContinuationGoals.set(turnId, pending.goalId);
-  }
+  const matchedPending =
+    pending !== undefined &&
+    pending.turnId === undefined &&
+    (promptId !== undefined ? pending.promptId === promptId : isGoalContinuationOrigin(origin))
+      ? pending
+      : undefined;
+  if (matchedPending !== undefined) matchedPending.turnId = turnId;
   if (!context.effects.goalDrivenTurns.has(turnId)) {
     const state = context.runtime.getState().goal;
-    const continuationGoalId = isGoalContinuationOrigin(origin)
-      ? context.effects.pendingContinuationGoals.get(turnId)
-      : undefined;
+    const continuationGoalId = matchedPending?.goalId;
     if (continuationGoalId !== undefined && state?.goalId !== continuationGoalId) {
       context.effects.goalDrivenTurns.set(turnId, continuationGoalId);
     } else if (state?.status === 'active' && blockIfBudgetReached(context, state) === null) {
@@ -608,7 +607,6 @@ function handleTurnLaunched(context: GoalOperationContext, turnId: number, origi
   }
   context.effects.goalOutcomeToolResultTurns.delete(turnId);
   context.effects.goalOutcomeContinuationTurns.delete(turnId);
-  context.effects.pendingContinuationGoals.delete(turnId);
   context.effects.turnObjectiveRevisions.set(turnId, context.effects.objectiveRevision);
 }
 
@@ -758,7 +756,6 @@ function clearTurnTracking(
   context.effects.budgetGraceTurns.delete(turnId);
   context.effects.goalOutcomeToolResultTurns.delete(turnId);
   context.effects.goalOutcomeContinuationTurns.delete(turnId);
-  context.effects.pendingContinuationGoals.delete(turnId);
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.turnObjectiveRevisions.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
@@ -836,7 +833,6 @@ function launchContinuationTurn(context: GoalOperationContext, goalId: string, s
     pending.turnId = launchedTurn?.id;
   }).catch(() => undefined);
   void loop.waitPrompt(id, 'completed').finally(() => {
-    if (pending.turnId !== undefined) context.effects.pendingContinuationGoals.delete(pending.turnId);
     if (context.effects.pendingContinuation === pending) context.effects.pendingContinuation = undefined;
   });
 }
@@ -1247,7 +1243,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       if (state === null || state.status !== 'active') return;
       applyLifecycle(context, state, 'paused', 'Paused after agent closed', 'runtime');
     },
-    turnStarted: (turnId: number, origin: PromptOrigin) => { handleTurnLaunched(context, turnId, origin); },
+    turnStarted: (turnId: number, origin: PromptOrigin, promptId?: string) => { handleTurnLaunched(context, turnId, origin, promptId); },
     foregroundCommandFinished: () => {
       if (context.effects.resumeAfterShell === undefined) return;
       void continueAfterShell(context);
@@ -1342,14 +1338,18 @@ const goalEffects = fromCallback(({
         input.runtime.get(IEventBus),
         {
           onStarted: (turnId, _envelope, started) => {
-            handlers.turnStarted(turnId, started.origin);
-          },
-          onEnded: (event) => {
-            handlers.turnEnded(event.turnId, turnOutcomeResult(event.outcome));
+            handlers.turnStarted(turnId, started.origin, started.promptId);
           },
         },
-        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
       ),
+    );
+    disposables.push(
+      input.runtime.get(IEventDispatcher).onDidDispatch(TurnEnded, (ended) => {
+        handlers.turnEnded(ended.turnId, {
+          reason: ended.reason,
+          ...(ended.error === undefined ? {} : { error: ended.error }),
+        });
+      }),
     );
     disposables.push(loop.addLoopHook({
       id: 'goal-count-turn',
@@ -1398,7 +1398,6 @@ const goalActorLogic = setup({
       goalOutcomeToolResultTurns: new Map(),
       goalOutcomeContinuationTurns: new Set(),
       budgetGraceTurns: new Set(),
-      pendingContinuationGoals: new Map(),
       goalTurnTargets: new Map(),
       turnObjectiveRevisions: new Map(),
       objectiveRevision: 0,

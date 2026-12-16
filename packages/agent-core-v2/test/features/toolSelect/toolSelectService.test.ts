@@ -7,7 +7,6 @@ import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
-import { PromptSubmitHookSlot } from '#/agent/loop/promptSubmitHooks';
 import { IEventBus } from '#/app/event/eventBus';
 import type { Event2, Event2Class } from '#/app/event/event2';
 import type { LlmRequest, ModelCapability } from '@moonshot-ai/core/llm/request';
@@ -327,9 +326,6 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
 
   async initializeHistory(_entries: readonly Message[]): Promise<void> {}
 
-  readonly hooks: IAgentLoopService['hooks'] = {
-    onBeforeSubmitPrompt: new PromptSubmitHookSlot(),
-  };
   readonly loopHooks = createLoopHookRegistry();
 
   submit(): never {

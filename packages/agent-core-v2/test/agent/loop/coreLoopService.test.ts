@@ -11,7 +11,7 @@ import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentLoopService, isMaxStepsExceededError } from '#/agent/loop/loop';
 import { ErrorCodes, isError2 } from '#/errors';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
-import { CoreLoopEvent, lastUserMessage, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { LoopJournal, restoreLoopJournal } from '#/agent/loop/journal';
 import { IConfigService } from '#/app/config/config';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -309,7 +309,6 @@ describe('core LoopService integration', () => {
     const events: string[] = [];
     const subscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
       agentId: 'main',
-      fallbackMessage: () => lastUserMessage(loop.rawHistory()),
       onEvent: (event) => {
         if (event.type === 'turn.started' || event.type === 'turn.ended') {
           events.push(`${event.type}:${event.turnId}`);
@@ -445,7 +444,7 @@ describe('core LoopService integration', () => {
         },
       },
       {
-        type: 'turn.ended',
+        type: 'turn.ended', promptIds: [expect.any(String)],
         turnId: 0,
         outcome: {
           type: 'failed',
@@ -475,6 +474,37 @@ describe('core LoopService integration', () => {
     expect(bypassSteps).toEqual([1, 2]);
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({ type: '[wire]', event: 'turn.ended', args: expect.objectContaining({ turnId: 2, reason: 'completed' }) }),
+    );
+  });
+
+  it('closes a blocked notification turn with an empty prompt id list and keeps the notification pending', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    let blockNotify = true;
+    loop.addLoopHook({
+      id: 'test-notify-gate',
+      point: 'turn.starting',
+      hook: (event) => {
+        if (!blockNotify || !event.pending.some((item) => item.kind === 'notify')) return undefined;
+        blockNotify = false;
+        return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked', message: 'not now' } };
+      },
+    });
+    const ended: CoreLoopEvent[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+      if (envelope.event.type === 'turn.ended') ended.push(envelope);
+    });
+    try {
+      loop.notify({ message: { role: 'user', id: 'seed-blocked', content: [{ type: 'text', text: 'wake up' }] } });
+      await vi.waitFor(() => expect(ended).toHaveLength(1));
+      await ctx.get(IEventDispatcher).flush();
+      expect(ended[0]!.committed).toMatchObject({ reason: 'blocked', error: { code: 'prompt.blocked', message: 'not now' }, promptIds: [] });
+      expect(loop.promptSnapshot('seed-blocked')?.state).not.toMatch(/^(blocked|failed|cancelled|completed)$/);
+    } finally {
+      subscription.dispose();
+    }
+    const blockedTurnId = (ended[0]!.event as Extract<LoopEmitted, { type: 'turn.ended' }>).turnId;
+    expect(ctx.allEvents).not.toContainEqual(
+      expect.objectContaining({ type: '[wire]', event: 'turn.prompt', args: expect.objectContaining({ turnId: blockedTurnId }) }),
     );
   });
 
@@ -523,13 +553,27 @@ describe('core LoopService integration', () => {
 
   it('distinguishes prompt blocked and gate failure while applying hookParts on success', async () => {
     const loop = ctx.get(IAgentLoopService);
-    loop.hooks.onBeforeSubmitPrompt.register('test-gate', async (hookCtx, next) => {
-      const text = hookCtx.promptMessage.content[0];
-      const value = text?.type === 'text' ? text.text : '';
-      if (value === 'block') hookCtx.block = true;
-      if (value === 'fail') throw new Error('gate exploded');
-      hookCtx.hookParts.push({ type: 'text', text: 'hook-prefix' });
-      await next();
+    loop.addLoopHook({
+      id: 'test-gate',
+      point: 'turn.starting',
+      hook: (event) => {
+        const normal = event.pending.find((item) => item.kind === 'normal');
+        const text = normal?.message.content[0];
+        const value = text?.type === 'text' ? text.text : '';
+        if (value === 'block') return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } };
+        if (value === 'fail') {
+          return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'gate_failed', message: 'gate exploded' } };
+        }
+        return undefined;
+      },
+    });
+    loop.addLoopHook({
+      id: 'test-gate-prefix',
+      point: 'message.appending',
+      hook: (event) => {
+        if (event.item.kind !== 'normal') return undefined;
+        return { message: { ...event.item.message, content: [{ type: 'text' as const, text: 'hook-prefix' }, ...event.item.message.content] } };
+      },
     });
 
     const blocked = loop.submit({
@@ -555,6 +599,40 @@ describe('core LoopService integration', () => {
     expect(allowedCompletion).toMatchObject({ state: 'completed' });
     expect(model().requests()).toHaveLength(1);
     expect(JSON.stringify(lastModelInput(model()))).toContain('hook-prefix');
+  });
+
+  it('publishes the turn.ended of a gate-blocked or gate-failed turn exactly once, after its TurnEnded commit', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    loop.addLoopHook({
+      id: 'test-gate',
+      point: 'turn.starting',
+      hook: (event) => {
+        const normal = event.pending.find((item) => item.kind === 'normal');
+        const text = normal?.message.content[0];
+        const value = text?.type === 'text' ? text.text : '';
+        if (value === 'block') return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked', message: 'no secrets' } };
+        return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'gate_failed', message: 'gate exploded' } };
+      },
+    });
+    const ended: CoreLoopEvent[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+      if (envelope.event.type === 'turn.ended') ended.push(envelope);
+    });
+    try {
+      const blocked = loop.submit({ role: 'user', content: [{ type: 'text', text: 'block' }], attributes: { promptId: 'blocked' } });
+      await expect(loop.waitPrompt(blocked.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
+      const failed = loop.submit({ role: 'user', content: [{ type: 'text', text: 'fail' }], attributes: { promptId: 'failed' } });
+      await expect(loop.waitPrompt(failed.id, 'settled')).resolves.toMatchObject({ state: 'failed' });
+      await ctx.get(IEventDispatcher).flush();
+    } finally {
+      subscription.dispose();
+    }
+
+    expect(ended.map((envelope) => envelope.committed)).toEqual([
+      expect.objectContaining({ reason: 'blocked', error: expect.objectContaining({ code: 'prompt.blocked', message: 'no secrets' }), promptIds: ['blocked'] }),
+      expect.objectContaining({ reason: 'failed', error: expect.objectContaining({ message: 'gate exploded' }), promptIds: ['failed'] }),
+    ]);
+    expect(model().requests()).toHaveLength(0);
   });
 
   it('resets the same core loop after undo with continuous turn ids and history revision', async () => {
@@ -1718,7 +1796,9 @@ testkitTest(
     const resets: TurnStepStreamResetPayload[] = [];
     const retries: TurnStepRetryingPayload[] = [];
     const completed: TurnStepCompletedPayload[] = [];
-    onCoreLoopEvent(bus, 'step.started', (event) => coreSteps.push(event));
+    onCoreLoopEvent(bus, 'step.started', (event) => {
+      coreSteps.push(event);
+    });
     subscribeLegacyTurnEvents(bus, {
       agentId: 'main',
       onEvent: (event) => {
@@ -1883,22 +1963,22 @@ testkitTest(
       prompts: {
         hasPendingTurns(): boolean;
         pending(turnId: number): unknown;
-        entryForTurn(turnId: number): unknown;
-        materializedTurnIds: Map<string, number>;
       };
     };
     const entered = createControlledPromise<void>();
-    const gate = loop.hooks.onBeforeSubmitPrompt.register('hold-starting-prompt', async (hookCtx, next) => {
-      if (hookCtx.promptMessage.id !== 'p_starting') {
-        await next();
-        return;
-      }
-      entered.resolve();
-      await new Promise<void>((resolve) => {
-        if (hookCtx.signal.aborted) resolve();
-        else hookCtx.signal.addEventListener('abort', () => resolve(), { once: true });
-      });
-      await next();
+    const gate = loop.addLoopHook({
+      id: 'hold-starting-prompt',
+      point: 'turn.starting',
+      hook: async (event, signal) => {
+        const normal = event.pending.find((item) => item.kind === 'normal');
+        if (normal?.message.attributes?.promptId !== 'p_starting') return undefined;
+        entered.resolve();
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return undefined;
+      },
     });
     try {
       loop.submit({
@@ -1929,8 +2009,6 @@ testkitTest(
       });
       expect(internals.prompts.hasPendingTurns()).toBe(false);
       expect(internals.prompts.pending(0)).toBeUndefined();
-      expect(internals.prompts.entryForTurn(0)).toBeUndefined();
-      expect(internals.prompts.materializedTurnIds.size).toBe(0);
 
       model.script(say('survivor answer'));
       loop.submit({
@@ -2320,17 +2398,19 @@ testkitTest(
     expect(loop.promptSnapshot('p_wait')?.state).toBe('completed');
 
     const startingEntered = createControlledPromise<void>();
-    const gate = loop.hooks.onBeforeSubmitPrompt.register('hold-retract', async (hookCtx, next) => {
-      if (hookCtx.promptMessage.id !== 'p_retract') {
-        await next();
-        return;
-      }
-      startingEntered.resolve();
-      await new Promise<void>((resolve) => {
-        if (hookCtx.signal.aborted) resolve();
-        else hookCtx.signal.addEventListener('abort', () => resolve(), { once: true });
-      });
-      await next();
+    const gate = loop.addLoopHook({
+      id: 'hold-retract',
+      point: 'turn.starting',
+      hook: async (event, signal) => {
+        const normal = event.pending.find((item) => item.kind === 'normal');
+        if (normal?.message.attributes?.promptId !== 'p_retract') return undefined;
+        startingEntered.resolve();
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return undefined;
+      },
     });
     try {
       const baselineEnds = coreEvents.filter((event) => event.type === 'turn.ended').length;
@@ -2440,12 +2520,13 @@ testkitTest(
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    const gate = loop.hooks.onBeforeSubmitPrompt.register('block-gate', async (hookCtx, next) => {
-      if (hookCtx.promptMessage.content.some((part) => part.type === 'text' && part.text.includes('BLOCK_ME'))) {
-        hookCtx.block = true;
-        return;
-      }
-      await next();
+    const gate = loop.addLoopHook({
+      id: 'block-gate',
+      point: 'turn.starting',
+      hook: (event) => {
+        const hit = event.pending.some((item) => item.kind === 'normal' && item.message.content.some((part) => part.type === 'text' && part.text.includes('BLOCK_ME')));
+        return hit ? { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } } : undefined;
+      },
     });
     try {
       loop.submit({

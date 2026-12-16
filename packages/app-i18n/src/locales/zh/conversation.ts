@@ -42,6 +42,7 @@ export default {
   turnInterrupted: '已手动终止',
   turnFailed: '模型请求失败，本轮对话已中断',
   turnFailedMaxSteps: '达到本轮步数上限，对话已中断',
+  turnBlocked: '提示词已被 Hook 拦截',
   turnFailedResume: '继续',
   turnFailedResumeText: '继续',
   sessionRatingQuestion: '这次会话中，Kimi 表现如何？',
