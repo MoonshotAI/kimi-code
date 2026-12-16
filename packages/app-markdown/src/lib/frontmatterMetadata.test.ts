@@ -29,10 +29,17 @@ describe('frontmatterMetadata', () => {
   });
 
   it.each([
-    'name: [broken', 'name: a\nname: b', 'plain text', '- a\n- b', '# comment',
-    'value: !custom data', 'value: &ref [*ref]', 'base: &ref [a]\ncopy: *ref',
-    '? [a, b]\n: value', 'x'.repeat(65_537),
-  ])('falls back to source for unsupported or invalid metadata', (source) => {
+    ['unclosed sequence', 'name: [broken'],
+    ['duplicate keys', 'name: a\nname: b'],
+    ['scalar', 'plain text'],
+    ['top-level sequence', '- a\n- b'],
+    ['comment only', '# comment'],
+    ['custom tag', 'value: !custom data'],
+    ['recursive alias', 'value: &ref [*ref]'],
+    ['shared alias', 'base: &ref [a]\ncopy: *ref'],
+    ['complex key', '? [a, b]\n: value'],
+    ['oversized input', 'x'.repeat(65_537)],
+  ])('falls back to source for unsupported or invalid metadata (%s)', (_reason, source) => {
     expect(frontmatterMetadata(source)).toBeNull();
   });
 
