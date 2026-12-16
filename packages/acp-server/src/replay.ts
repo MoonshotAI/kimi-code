@@ -45,16 +45,21 @@ export function projectHistoryToSessionUpdates(
 ): SessionNotification[] {
   const out: SessionNotification[] = [];
   let turnId = 0;
+  let userIndex = 0;
   const toolCallTurnIds = new Map<string, number>();
   const skillCommandMap = context.skillCommandMap ?? new Map<string, string>();
 
   for (const message of messages) {
     switch (message.role) {
-      case 'user':
+      case 'user': {
+        userIndex += 1;
+        const messageId =
+          message.id !== undefined && message.id.length > 0 ? message.id : `replay_user_${userIndex}`;
         for (const text of typedTexts(message, skillCommandMap)) {
-          out.push(userMessageChunk(sessionId, text, message.id));
+          out.push(userMessageChunk(sessionId, text, messageId));
         }
         break;
+      }
       case 'assistant': {
         turnId += 1;
         let thinkIndex = 0;
