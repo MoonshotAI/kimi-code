@@ -67,6 +67,8 @@ export * from './useSessionMentionSearch';
 export * from './usePageEvents';
 export * from './useOnboarding';
 export * from './useDocumentBaseTitle';
+export * from './useSessionHost';
+export * from './useSessionProfile';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
