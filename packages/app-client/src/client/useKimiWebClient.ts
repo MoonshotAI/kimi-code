@@ -116,10 +116,8 @@ import { useSessionInfo } from '../composables/useSessionInfo';
 import { useTaskActions } from '../composables/useTaskActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
-import { useFileDiffs } from '../composables/useFileDiffs';
 import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
-import { useDeviceFs } from '../composables/useDeviceFs';
 import { useWorkspaceActions } from '../composables/useWorkspaceActions';
 import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
 import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
@@ -330,26 +328,12 @@ const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions
 const { cancelTask, detachTask } = useTaskActions();
 const { refresh: refreshSessionInfo } = useSessionInfo();
 const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
-const {
-  loadGitStatus,
-  refreshFileTree,
-  observeSessionMoves,
-  searchFiles,
-  readHostFileContent,
-  readWorkspaceFileBlob,
-  probeWorkspacePath,
-  getFileDownloadUrl,
-  openWorkspaceFile,
-  revealWorkspaceFile,
-  resolveImageUrl,
-} = useWorkspaceFiles();
-const { readFileContent } = useFileDiffs();
+const { loadGitStatus, refreshFileTree, observeSessionMoves, resolveImageUrl } = useWorkspaceFiles();
 const {
   ensureWorkspaceTrust: requestWorkspaceTrust,
   trustWorkspace: grantWorkspaceTrust,
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
-const { getFsHome } = useDeviceFs();
 const {
   activeWorkspaceId,
   visibleWorkspace,
@@ -3749,7 +3733,6 @@ export function useKimiWebClient() {
     getDraftPromotion,
     addWorkspaceByPath,
     createWorkspace,
-    getFsHome,
 
     sendPrompt: promptPipeline.sendPrompt,
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
@@ -3827,15 +3810,6 @@ export function useKimiWebClient() {
 
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
-    searchFiles,
-
-    readFileContent,
-    readHostFileContent,
-    readWorkspaceFileBlob,
-    probeWorkspacePath,
-    getFileDownloadUrl,
-    openWorkspaceFile,
-    revealWorkspaceFile,
     resolveImageUrl,
 
     loadModels: modelProvider.loadModels,

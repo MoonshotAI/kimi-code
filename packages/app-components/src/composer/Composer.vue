@@ -83,7 +83,7 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
@@ -203,7 +203,7 @@ const sending = computed(() => !isSideChat.value && client.inFlight.value);
 const queued = client.queued;
 const compacting = computed(() => client.compaction?.value?.status === 'running');
 const compactPhase = computed(() => resolveCompactPhase(client.compaction?.value, client.pendingCompaction?.value));
-const searchFiles = client.searchFiles;
+const { searchFiles } = useWorkspaceFiles();
 const uploadImage = client.uploadImage;
 const status = client.status;
 const thinking = client.thinking;

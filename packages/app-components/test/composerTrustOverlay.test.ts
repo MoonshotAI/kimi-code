@@ -15,7 +15,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       inFlight: vue.ref(false),
       activeSessionEnvironment: vue.ref('local'),
       queued: vue.ref([]),
-      searchFiles: vi.fn(async () => []),
       uploadImage: vi.fn(),
       status: vue.ref({ model: 'k2', permission: 'manual' }),
       thinking: vue.ref('high'),

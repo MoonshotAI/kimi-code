@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { isAbsoluteLocalPath, safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useFilePreview, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs, useFileDiffs, useFilePreview, useWorkspaceFiles, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { EmptyState, Icon, IconButton, PanelHeader } from '@moonshot-ai/app-ui';
 import FilePreview from './FilePreview.vue';
@@ -55,19 +55,22 @@ watch(treeOpen, (open) => {
 
 const { position: treePosition } = useFileTreePosition();
 
+const { getFileDownloadUrl, readHostFileContent, readWorkspaceFileBlob, openWorkspaceFile, revealWorkspaceFile } = useWorkspaceFiles();
+const { readFileContent } = useFileDiffs();
+const { getFsHome } = useDeviceFs();
 const previewClient = {
   status: computed(() => ({ ...client.status.value, cwd: cwd.value })),
-  getFileDownloadUrl: client.getFileDownloadUrl,
-  getFsHome: () => client.getFsHome(workspace.value?.hostId),
-  readHostFileContent: client.readHostFileContent,
+  getFileDownloadUrl,
+  getFsHome: () => getFsHome(workspace.value?.hostId),
+  readHostFileContent,
   readFileContent: async (path: string) => {
-    if (sessionId.value !== null) return client.readFileContent(path);
-    if (isAbsoluteLocalPath(path)) return client.readHostFileContent(path);
-    return client.readHostFileContent(`${cwd.value.replace(/[\\/]+$/, '')}/${path}`);
+    if (sessionId.value !== null) return readFileContent(path);
+    if (isAbsoluteLocalPath(path)) return readHostFileContent(path);
+    return readHostFileContent(`${cwd.value.replace(/[\\/]+$/, '')}/${path}`);
   },
-  readWorkspaceFileBlob: client.readWorkspaceFileBlob,
-  openWorkspaceFile: client.openWorkspaceFile,
-  revealWorkspaceFile: client.revealWorkspaceFile,
+  readWorkspaceFileBlob,
+  openWorkspaceFile,
+  revealWorkspaceFile,
 };
 
 const {

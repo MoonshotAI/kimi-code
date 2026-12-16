@@ -28,7 +28,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
       queued: vue.ref([]),
-      searchFiles: async (query: string) => clientState.searchFiles?.(query) ?? [],
       sessionMentionCandidates: vue.ref([]),
       searchSessionMentions: vi.fn(async () => []),
       uploadImage: vi.fn(),
@@ -544,6 +543,12 @@ describe('Composer mention menu while file results are pending', () => {
         resolveSearch = resolve;
       });
     };
+    const { initClientApi } = await import('../../app-client/src/client/api');
+    initClientApi(createFakeKimiWebApi({
+      suggestFiles: async (_workspaceId: string, input: { query: string }) => ({ items: await clientState.searchFiles!(input.query) }),
+    } as never));
+    const { showOnlyWorkspace } = await import('@moonshot-ai/app-client/testing');
+    showOnlyWorkspace('ws-1');
     const { setDraft, steers } = await mountFreshComposer('en');
     clientState.activity!.value = 'running';
     clientState.working!.value = true;
