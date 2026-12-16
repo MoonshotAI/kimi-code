@@ -3827,6 +3827,7 @@ export function useKimiWebClient() {
     createGoal,
     controlGoal,
     editGoalObjective,
+    enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
     renameWorkspace,
