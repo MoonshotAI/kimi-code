@@ -26,7 +26,16 @@ function isDefaultModelMissing(err: unknown): boolean {
   return typeof (details as { model_id?: unknown }).model_id !== 'string';
 }
 
+export function isPromptOutcomeUnknown(err: unknown): boolean {
+  if (!isDaemonApiError(err) || err.code !== 50001) return false;
+  return typeof err.details === 'object' && err.details !== null &&
+    'reason' in err.details && err.details.reason === 'prompt_outcome_unknown';
+}
+
 function failureCopy(err: unknown): { title?: string; message?: string } {
+  if (isPromptOutcomeUnknown(err)) {
+    return { title: t('warnings.promptOutcomeUnknownTitle'), message: t('warnings.promptOutcomeUnknown') };
+  }
   if (isDefaultModelMissing(err)) {
     return { title: t('warnings.sendFailedTitle'), message: t('warnings.sendFailedNoDefaultModelMessage') };
   }

@@ -5,16 +5,25 @@ import { join } from 'node:path';
 import {
   Error2,
   ErrorCodes,
+  IAgentLoopService,
   IBootstrapService,
   ISessionContext,
   ISessionManager,
+  IWireService,
+  MAIN_AGENT_ID,
+  getOrRestoreAgent,
+  hasRecordedPrompt,
+  resumeSessionById,
   newMessageId,
+  type IAgentScopeHandle,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { sessionDirOf } from '@moonshot-ai/agent-core-v2/project/sessionLifecycle/internal/addressing';
 import { replaceFile } from '@moonshot-ai/core/utils/fs';
 import { z } from 'zod';
 
+import { ErrorCode } from '../protocol/error-codes';
+import { ProtocolError } from '../transport/errors';
 import { promptItemSchema, promptSubmitResultSchema, type PromptSubmission } from '../protocol/rest-prompt';
 import { activateSkillResultSchema, type ActivateSkillRequest } from '../protocol/rest-skill';
 
@@ -25,7 +34,7 @@ type PromptRequest =
 export interface PromptHandOff {
   readonly handOff: () => boolean;
   readonly reopenHandOff: () => void;
-  readonly enqueued: () => void;
+  readonly enqueued: (delivery?: 'queue' | 'turn' | 'steer') => void;
 }
 
 export const UNSTOPPABLE_HAND_OFF: PromptHandOff = { handOff: () => false, reopenHandOff: () => {}, enqueued: () => {} };
@@ -37,6 +46,32 @@ interface InFlight {
 }
 
 const inFlight = new WeakMap<Scope, Map<string, InFlight>>();
+
+function unknownOutcome(message: string, cause?: unknown): ProtocolError {
+  const error = new ProtocolError(ErrorCode.INTERNAL_ERROR, message, { reason: 'prompt_outcome_unknown' });
+  if (cause !== undefined) error.cause = cause;
+  return error;
+}
+
+function knowsPrompt(agent: IAgentScopeHandle, promptId: string): boolean {
+  return agent.accessor.get(IAgentLoopService).promptSnapshot(promptId) !== undefined ||
+    hasRecordedPrompt(agent.accessor.get(IWireService), promptId);
+}
+
+export function assertNewPrompt(agent: IAgentScopeHandle, promptId: string): void {
+  if (knowsPrompt(agent, promptId)) {
+    throw unknownOutcome('This prompt was already submitted but its receipt is unavailable. Check the session before sending again.');
+  }
+}
+
+async function checkQueueOutcome(core: Scope, sessionId: string, promptId: string, request: PromptRequest): Promise<void> {
+  const session = await resumeSessionById(core.accessor, sessionId);
+  const agentId = request.route === 'skills' ? MAIN_AGENT_ID : request.body.agent_id ?? MAIN_AGENT_ID;
+  const agent = session && await getOrRestoreAgent(session, agentId);
+  if (!agent || !knowsPrompt(agent, promptId)) {
+    throw unknownOutcome('The queued prompt is no longer tracked. Check the conversation and affected files before sending again.');
+  }
+}
 
 export function stopBeforeHandOff(core: Scope, sessionId: string, promptId: string): boolean {
   return inFlight.get(core)?.get(JSON.stringify([sessionId, promptId]))?.stop() ?? false;
@@ -64,21 +99,32 @@ export async function submitPromptOnce(
   let stopped = false;
   let handedOff = false;
   let enqueued = false;
+  let queued = false;
   const response = claimPromptReceipt(core, sessionId, promptId, fingerprint, request).then(async (claim) => {
-    if ('replay' in claim) return claim.replay;
+    if ('replay' in claim) {
+      if (claim.queued) await checkQueueOutcome(core, sessionId, promptId, request);
+      return claim.replay;
+    }
     let result: unknown;
     try {
       result = await submit({
         id: promptId,
         handOff: () => { handedOff = true; return stopped; },
         reopenHandOff: () => { handedOff = false; },
-        enqueued: () => { enqueued = true; },
+        enqueued: (delivery) => {
+          enqueued = true;
+          queued = delivery === 'queue';
+        },
       });
     } catch (error) {
       if (!enqueued) await claim.release();
       throw error;
     }
-    await claim.commit(result);
+    try {
+      await claim.commit(result, queued);
+    } catch (cause) {
+      throw unknownOutcome('Could not save the prompt receipt. Check the session before sending again.', cause);
+    }
     return result;
   });
   attempts.set(key, {
@@ -106,15 +152,25 @@ function canonicalJson(value: unknown): string {
 }
 
 type PromptReceipt =
-  | { readonly replay: unknown }
-  | { commit(response: unknown): Promise<void>; release(): Promise<void> };
+  | { readonly replay: unknown; readonly queued: boolean }
+  | { commit(response: unknown, queued: boolean): Promise<void>; release(): Promise<void> };
 
 const storedReceipt = z.object({
+  checksum: z.string(),
+  queued: z.boolean().optional(),
   fingerprint: z.string(),
   result: z.record(z.string(), z.unknown()).optional(),
   echoContent: z.boolean().optional(),
   echoMetadata: z.boolean().optional(),
 });
+
+function encodeReceipt(key: string, value: Omit<z.infer<typeof storedReceipt>, 'checksum'>): string {
+  return JSON.stringify({ ...value, checksum: receiptChecksum(key, value) });
+}
+
+function receiptChecksum(key: string, value: Omit<z.infer<typeof storedReceipt>, 'checksum'>): string {
+  return createHash('sha256').update(key).update(canonicalJson(value)).digest('hex');
+}
 
 function promptIdConflict(id: string): Error2 {
   return new Error2(ErrorCodes.PROMPT_ID_CONFLICT, `prompt_id '${id}' is already used by a different request`);
@@ -147,13 +203,13 @@ async function claimPromptReceipt(
   }
   const options = { flag: 'wx', mode: 0o600, flush: true };
   try {
-    await writeFile(file, JSON.stringify({ fingerprint }), options);
+    await writeFile(file, encodeReceipt(key, { fingerprint }), options);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    return { replay: await replayReceipt(file, promptId, fingerprint, request) };
+    return replayReceipt(file, key, promptId, fingerprint, request);
   }
   return {
-    async commit(response) {
+    async commit(response, queued) {
       const result = { ...response as Record<string, unknown> };
       const echoContent = request.route !== 'skills' && JSON.stringify(result['content']) === JSON.stringify(request.body.content);
       const echoMetadata = result['metadata'] !== undefined && JSON.stringify(result['metadata']) === JSON.stringify(request.body.metadata);
@@ -161,7 +217,7 @@ async function claimPromptReceipt(
       if (echoMetadata) delete result['metadata'];
       const tmp = file + '.' + randomUUID();
       try {
-        await writeFile(tmp, JSON.stringify({ fingerprint, result, echoContent, echoMetadata }), options);
+        await writeFile(tmp, encodeReceipt(key, { fingerprint, result, echoContent, echoMetadata, queued }), options);
         await replaceFile(tmp, file);
       } catch (error) {
         await unlink(tmp).catch(() => {});
@@ -172,17 +228,18 @@ async function claimPromptReceipt(
   };
 }
 
-async function replayReceipt(file: string, promptId: string, fingerprint: string, request: PromptRequest): Promise<unknown> {
-  const bytes = await readFile(file, 'utf8');
+async function replayReceipt(file: string, key: string, promptId: string, fingerprint: string, request: PromptRequest): Promise<PromptReceipt> {
   let stored: z.infer<typeof storedReceipt>;
   try {
-    stored = storedReceipt.parse(JSON.parse(bytes));
+    stored = storedReceipt.parse(JSON.parse(await readFile(file, 'utf8')));
   } catch (cause) {
-    throw new Error('Cannot read the saved prompt receipt. Check the session before sending again.', { cause });
+    throw unknownOutcome('Cannot read the saved prompt receipt. Check the session before sending again.', cause);
   }
+  const { checksum, ...payload } = stored;
+  if (receiptChecksum(key, payload) !== checksum) throw unknownOutcome('The prompt receipt does not match its session or contents. Check the session before sending again.');
   if (stored.fingerprint !== fingerprint) throw promptIdConflict(promptId);
-  if (!stored.result) throw new Error('Prompt submission outcome is unknown. Check the session before sending again.');
-  if (request.route === 'skills') return activateSkillResultSchema.parse(stored.result);
+  if (!stored.result) throw unknownOutcome('Prompt submission outcome is unknown. Check the session before sending again.');
+  if (request.route === 'skills') return { replay: activateSkillResultSchema.parse(stored.result), queued: false };
   const schema = request.route === 'steer' ? promptItemSchema : promptSubmitResultSchema;
   const replay = schema.parse({
     ...stored.result,
@@ -190,5 +247,5 @@ async function replayReceipt(file: string, promptId: string, fingerprint: string
     ...(stored.echoMetadata ? { metadata: request.body.metadata } : {}),
   });
   if (replay.prompt_id !== promptId) throw new Error('Unexpected prompt receipt ID');
-  return replay;
+  return { replay, queued: stored.queued === true };
 }

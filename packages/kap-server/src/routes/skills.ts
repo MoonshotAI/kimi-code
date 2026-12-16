@@ -57,7 +57,7 @@ import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
 import { parseActionSuffix } from './action-suffix';
 import { sendEnvironmentError } from '../lib/environmentError';
-import { submitPromptOnce } from '../services/promptReceipts';
+import { assertNewPrompt, submitPromptOnce } from '../services/promptReceipts';
 import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
@@ -396,6 +396,7 @@ export async function runSkillActivation(
         attachmentParts.push(...contentToCoreParts(preparedMedia.content));
       }
       const mainAgent = await ensureMainAgentHandle(resolved.handle);
+      assertNewPrompt(mainAgent, promptId);
       const promptAttachments =
         preparedMedia !== undefined && preparedMedia.attachments.length > 0
           ? preparedMedia.attachments

@@ -26,7 +26,7 @@ import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { markDraftPromotion } from './draftPromotion';
 import { newPromptId } from './promptId';
-import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
+import { createSendFailureNotifier, isPromptOutcomeUnknown, PromptFailedError } from './sendFailure';
 import { retryWhileOccupied } from './sessionOccupancy';
 import { sideChatDrafts } from './sideChatDrafts';
 import { submitWithNetworkRetry } from './submitRetry';
@@ -51,6 +51,7 @@ import type {
   PromptAttachment,
   PromptEnvelope,
   PromptEnvelopeContent,
+  QueuedPrompt,
   PromptSkillActivation,
 } from './types';
 
@@ -622,6 +623,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     opts?: {
       recoverConflicts?: boolean;
       throughWorktreeHold?: boolean;
+      deliveryAttempt?: QueuedPrompt['deliveryAttempt'];
       delivery?: PromptDelivery;
       editText?: string;
       followTowerMode?: boolean;
@@ -632,7 +634,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const { text, skills } = prompt;
     let delivery = opts?.delivery ?? 'queue';
     const tempId = nextOptimisticMsgId();
-    const promptId = newPromptId();
+    const promptId = opts?.deliveryAttempt?.promptId ?? newPromptId();
     const unsent = { stopped: false };
     unsentPrompts.set(promptId, unsent);
     let outcome: 'ok' | 'rejected' | 'queued' | null = null;
@@ -737,7 +739,10 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         outcome = 'ok';
         return outcome;
       }
-      if (!opts?.throughWorktreeHold && queuedOnServer(sid, promptId)) {
+      if (isPromptOutcomeUnknown(err)) {
+        if (opts?.deliveryAttempt) opts.deliveryAttempt.unconfirmed = true;
+        promptStore().dropQueueEntry(sid, promptId);
+      } else if (!opts?.throughWorktreeHold && queuedOnServer(sid, promptId)) {
         promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
         outcome = 'queued';
         return outcome;
@@ -906,12 +911,17 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   function flushQueueHead(sid: string): void {
     if (queueHeld(sid)) return;
     const next = (promptStore().queuedBySession[sid] ?? [])[0];
-    if (next === undefined) return;
+    if (next === undefined || next.deliveryAttempt?.unconfirmed) return;
     const key = next.id ?? next.text;
     const exhausted = promptStore().queueFlushFailureFor(sid);
     if (exhausted?.key === key && exhausted.count >= MAX_QUEUE_FLUSH_FAILURES) return;
     promptStore().dropQueueHead(sid);
-    void submitPromptInternal(sid, queuedPromptEnvelope(next), { delivery: 'queue', editText: next.editText }).then((outcome) => {
+    const deliveryAttempt = next.deliveryAttempt ?? { promptId: newPromptId(), unconfirmed: false };
+    void submitPromptInternal(sid, queuedPromptEnvelope(next), {
+      delivery: 'queue',
+      editText: next.editText,
+      deliveryAttempt,
+    }).then((outcome) => {
       if (outcome !== 'rejected') {
         promptStore().clearQueueFlushFailure(sid);
         return;
@@ -923,7 +933,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       const previous = promptStore().queueFlushFailureFor(sid);
       const count = previous !== undefined && previous.key === key ? previous.count + 1 : 1;
       promptStore().noteQueueFlushFailure(sid, key, count);
-      promptStore().restoreQueueEntry(sid, next);
+      promptStore().restoreQueueEntry(sid, { ...next, deliveryAttempt });
     });
   }
 

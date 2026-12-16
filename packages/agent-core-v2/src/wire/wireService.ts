@@ -193,6 +193,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       this.writeBuffer.shift();
     }
     this.replica.reset(scan.entries);
+    recordedPrompts.delete(this);
     this.replicaRevision += 1;
     this.lines = scan.lines;
     this.lastClearLine = scan.lastClearLine;
@@ -253,6 +254,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private appendOpened(item: PreparedAppend): void {
     this.lines += 1;
     this.replica.append(toReplicaEntry(item.persistent, this.lines, item.runtime));
+    const promptIds = recordedPrompts.get(this);
+    if (promptIds) indexPrompt(promptIds, item.runtime);
     this.replicaRevision += 1;
     if (item.persistent.type === 'context.clear') this.lastClearLine = this.lines;
     if (item.blobs.length === 0 && this.writeBuffer.length === 0) {
@@ -764,6 +767,36 @@ export class WireService extends Service implements IWireService, IAgentJournal 
         { details: { type, index } },
       ),
     );
+  }
+}
+
+const recordedPrompts = new WeakMap<IWireService, Set<string>>();
+
+export function hasRecordedPrompt(wire: IWireService, promptId: string): boolean {
+  let ids = recordedPrompts.get(wire);
+  if (!ids) {
+    ids = new Set();
+    for (const record of wire.readJournalChain()) indexPrompt(ids, record);
+    recordedPrompts.set(wire, ids);
+  }
+  return ids.has(promptId);
+}
+
+function indexPrompt(ids: Set<string>, record: WireRecord): void {
+  switch (record.type) {
+    case 'forked':
+      ids.clear();
+      return;
+    case 'turn.prompt':
+    case 'prompt.aborted':
+    case 'prompt.completed':
+      if (typeof record['promptId'] === 'string') ids.add(record['promptId']);
+      return;
+    case 'turn.steer':
+    case 'prompt.steered':
+      if (Array.isArray(record['promptIds'])) {
+        for (const id of record['promptIds']) if (typeof id === 'string') ids.add(id);
+      }
   }
 }
 

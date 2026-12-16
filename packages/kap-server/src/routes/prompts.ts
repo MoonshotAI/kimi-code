@@ -36,7 +36,7 @@ import {
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { ErrorCode } from '../protocol/error-codes';
-import { stopBeforeHandOff, submitPromptOnce, UNSTOPPABLE_HAND_OFF, type PromptHandOff } from '../services/promptReceipts';
+import { assertNewPrompt, stopBeforeHandOff, submitPromptOnce, UNSTOPPABLE_HAND_OFF, type PromptHandOff } from '../services/promptReceipts';
 import { projectPromptContentParts, projectUserContent } from '../services/messages/messageProjection';
 import {
   legacyPromptSubmissionSchema,
@@ -119,6 +119,7 @@ async function resolvePromptFromSession(session: ISessionScopeHandle, agentId?: 
     throw new Error2('agent.not_found', `agent ${agentId} does not exist`);
   }
   return {
+    agent,
     agentId: agent.id,
     prompt: agent.accessor.get(IAgentLoopService),
     skill: agent.accessor.get(IAgentSkillService),
@@ -534,6 +535,7 @@ export async function runPromptSubmission(
         core.accessor.get(IFileService),
       );
       resolved ??= await resolvePromptFromSession(session, body.agent_id);
+      assertNewPrompt(resolved.agent, promptId);
 
       const environmentMedia = environmentMediaTargets(resolved.binding.current, resolved.environment);
       try {
@@ -607,7 +609,7 @@ export async function runPromptSubmission(
           settlement.dispose();
           throw error;
         }
-        attempt.enqueued();
+        attempt.enqueued(result.state === 'queued' ? 'queue' : undefined);
         enqueued = true;
         settlement.settle(result.prompt_id, () => preparedMedia?.discard());
         const item = {
@@ -650,10 +652,10 @@ export async function runPromptSubmission(
       };
       if (directSteer) {
         const steerable = resolved.prompt.loop.state.status === 'running';
-        const { id } = steerable ? resolved.prompt.sendNow(entry) : resolved.prompt.submit(entry);
-        if (attempt.handOff()) cancelHandedOffPrompt(resolved.prompt, id);
-        attempt.enqueued();
+        const { id, acceptedAs } = steerable ? resolved.prompt.sendNow(entry) : resolved.prompt.submit(entry);
+        attempt.enqueued(acceptedAs);
         enqueued = true;
+        if (attempt.handOff()) cancelHandedOffPrompt(resolved.prompt, id);
         if (steerable || resolved.prompt.promptSnapshot(id)?.state === 'running') {
           await resolved.prompt.waitPrompt(id, 'launched-or-completed');
         }
@@ -667,9 +669,9 @@ export async function runPromptSubmission(
       const submitted = body.delivery === 'steer' && resolved.prompt.loop.state.status === 'running'
         ? resolved.prompt.sendNow(entry)
         : resolved.prompt.submit(entry);
-      if (attempt.handOff()) cancelHandedOffPrompt(resolved.prompt, submitted.id);
-      attempt.enqueued();
+      attempt.enqueued(submitted.acceptedAs);
       enqueued = true;
+      if (attempt.handOff()) cancelHandedOffPrompt(resolved.prompt, submitted.id);
       let turnId: string | undefined;
       if (submitted.acceptedAs === 'turn') {
         const { turn } = await resolved.prompt.waitPrompt(submitted.id, 'launched-or-completed');

@@ -46,6 +46,8 @@ export default {
   hideDetails: '收起详情',
   operationFailedMessage: '刚才的操作没有完成，请稍后重试。',
   operationFailedTitle: '操作失败',
+  promptOutcomeUnknownTitle: '无法确认消息处理结果',
+  promptOutcomeUnknown: '重新发送前，请先核对会话记录、队列和相关文件，避免重复执行。',
   promptFailedMessage: '消息未能开始处理，可能是钩子或附件出错。检查后重新发送',
   providerRefreshFailedMessage: '{provider}：{reason}',
   providerRefreshFailedTitle: '模型列表刷新失败',

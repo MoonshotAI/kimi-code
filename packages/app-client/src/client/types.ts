@@ -51,6 +51,7 @@ export interface PromptEnvelopeContent {
 }
 
 export interface QueuedPrompt extends PromptEnvelope {
+  deliveryAttempt?: { promptId: string; unconfirmed: boolean };
   id?: string;
   editText?: string;
   enqueuedAt?: number;

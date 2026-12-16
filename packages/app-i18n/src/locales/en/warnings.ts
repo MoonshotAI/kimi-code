@@ -46,6 +46,8 @@ export default {
   hideDetails: 'Hide details',
   operationFailedMessage: 'The last operation did not finish. Try again later.',
   operationFailedTitle: 'Operation failed',
+  promptOutcomeUnknownTitle: 'Message delivery unconfirmed',
+  promptOutcomeUnknown: 'Check the conversation, queue and affected files before sending again.',
   promptFailedMessage: "The message couldn't start. A hook or attachment may have failed. Check them and send again",
   providerRefreshFailedMessage: '{provider}: {reason}',
   providerRefreshFailedTitle: 'Model refresh failed',
