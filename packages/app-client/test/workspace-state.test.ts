@@ -2098,7 +2098,8 @@ describe('useWorkspaceState — session list loading', () => {
     resolveList!({ items: [archived, live], hasMore: false });
     await pending;
 
-    expect(apiMock.getSession).not.toHaveBeenCalledWith('sess_arch');
+    expect(apiMock.getSession.mock.calls.map(([id]) => id)).not.toContain('sess_arch');
+    expect(sessionsStore().sessions.map(session => session.id)).toEqual(['sess_live']);
     expectSessionReady('sess_live');
   });
 
@@ -4552,6 +4553,7 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
 
     await ws.load();
 
+    expect(apiMock.getSession.mock.calls.map(([id]) => id)).toContain('sess_gone');
     expect(deps.setActiveSessionId).toHaveBeenCalledWith(undefined);
     expectSessionReady('s1');
   });
