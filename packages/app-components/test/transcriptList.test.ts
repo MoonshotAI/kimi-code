@@ -2,10 +2,11 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApp, defineComponent, h, inject, nextTick, onMounted, reactive, type App } from 'vue';
+import { createApp, defineComponent, h, inject, nextTick, onMounted, reactive, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
+import { sharedRowHeightCache } from '@moonshot-ai/app-core/lib';
 import { useTranscriptScroll, type TranscriptScroll } from '@moonshot-ai/app-client/composables';
 import TranscriptList from '../src/chat/TranscriptList.vue';
 
@@ -31,6 +32,12 @@ let rawTop = 0;
 let app: App | null = null;
 let scroll: TranscriptScroll;
 const props = reactive<{ scope: string; items: string[]; renderAll: boolean }>({ scope: 's1', items: [], renderAll: false });
+const listOptions = reactive<{ deferContent: boolean; overscan: number; tail: number; estimates: Map<string, number> }>({
+  deferContent: false,
+  overscan: 1.5,
+  tail: 2,
+  estimates: new Map(),
+});
 const stateMap = new Map<string, unknown>();
 const injectedStates = new Map<string, Map<string, unknown>[]>();
 
@@ -38,25 +45,29 @@ function list(): HTMLElement | null {
   return scroller.querySelector<HTMLElement>('.transcript-list');
 }
 
-function heightOf(el: Element): number {
-  const html = el as HTMLElement;
-  if (html.classList.contains('transcript-measure')) return 0;
-  if (html.classList.contains('transcript-space')) return parseFloat(html.style.height) || 0;
-  const key = html.dataset?.rowKey;
-  return key === undefined ? 0 : rowHeights.get(key) ?? 100;
+let viewportHeight = VIEWPORT;
+
+function flowHeight(el: Element): number {
+  if (!(el instanceof HTMLElement) || el.hidden || el.style.display === 'none' || el.classList.contains('history-navigation')) return 0;
+  if (el === scroller) return viewportHeight;
+  if (el.classList.contains('transcript-measure')) return 0;
+  if (el.classList.contains('transcript-space')) return parseFloat(el.style.height) || 0;
+  const key = el.dataset['rowKey'];
+  if (key !== undefined) {
+    const full = rowHeights.get(key) ?? 100;
+    if (el.querySelector('.test-row-deferred')?.textContent === '') return Math.min(20, full);
+    return full;
+  }
+  let sum = 0;
+  for (const child of el.children) sum += flowHeight(child);
+  return Math.max(sum, parseFloat(el.style.minHeight) || 0);
 }
 
-function listHeight(): number {
-  const root = list();
-  if (!root) return 0;
-  let total = 0;
-  for (const child of root.children) total += heightOf(child);
-  return total;
-}
-
-function offsetInList(el: Element): number {
+function docTop(el: Element): number {
   let top = 0;
-  for (let node = el.previousElementSibling; node; node = node.previousElementSibling) top += heightOf(node);
+  for (let node: Element | null = el; node && node !== scroller; node = node.parentElement) {
+    for (let sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) top += flowHeight(sib);
+  }
   return top;
 }
 
@@ -65,23 +76,20 @@ function rect(top: number, height: number): DOMRect {
 }
 
 function maxTop(): number {
-  return Math.max(0, listHeight() - VIEWPORT);
+  const contentHeight = [...scroller.children].reduce((sum, child) => sum + flowHeight(child), 0);
+  return Math.max(0, contentHeight - viewportHeight);
 }
 
 function rectOf(el: Element): DOMRect {
-  if (el === scroller) return rect(0, VIEWPORT);
-  const root = list();
-  if (!root || !root.contains(el)) return rect(0, 0);
-  if (el === root) return rect(-rawTop, listHeight());
-  const child = el.parentElement === root ? el : el.closest<HTMLElement>('[data-row-key]');
-  if (!child) return rect(0, 0);
-  return rect(-rawTop + offsetInList(child), heightOf(child));
+  if (el === scroller) return rect(0, viewportHeight);
+  if (!scroller.contains(el)) return rect(0, 0);
+  return rect(docTop(el) - rawTop, flowHeight(el));
 }
 
 function sizeOf(el: Element): Size {
   if (!el.isConnected) return { block: 0, inline: 0 };
-  if (el === scroller) return { block: VIEWPORT, inline: WIDTH };
-  return { block: heightOf(el), inline: WIDTH };
+  if (el === scroller) return { block: viewportHeight, inline: WIDTH };
+  return { block: flowHeight(el), inline: WIDTH };
 }
 
 function flushResize(): number {
@@ -154,18 +162,65 @@ const RowState = defineComponent({
   },
 });
 
+const DeferredRowState = defineComponent({
+  props: { id: { type: String, required: true } },
+  setup(componentProps) {
+    const ready = ref(false);
+    onMounted(() => {
+      ready.value = true;
+    });
+    return () => h('span', { class: 'test-row-deferred' }, ready.value ? componentProps.id : '');
+  },
+});
+
+function trackLayoutClamp(): () => number {
+  let clampedBy = 0;
+  let clamping = false;
+  const clamp = (): void => {
+    if (clamping) return;
+    clamping = true;
+    const max = maxTop();
+    if (rawTop > max + 0.5) {
+      clampedBy += rawTop - max;
+      rawTop = max;
+    } else if (rawTop > max) {
+      rawTop = max;
+    }
+    clamping = false;
+  };
+  const scrollHeightDesc = Object.getOwnPropertyDescriptor(scroller, 'scrollHeight')!;
+  Object.defineProperty(scroller, 'scrollHeight', {
+    configurable: true,
+    get: () => {
+      clamp();
+      return scrollHeightDesc.get!.call(scroller) as number;
+    },
+  });
+  const baseRect = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    clamp();
+    return baseRect.call(this);
+  });
+  return () => clampedBy;
+}
+
 let selectionListeners = 0;
 
 beforeEach(async () => {
   FakeResizeObserver.instances = [];
   frames = [];
   rawTop = 0;
+  viewportHeight = VIEWPORT;
   rowHeights.clear();
   stateMap.clear();
   injectedStates.clear();
   props.scope = 's1';
   props.items = keys('a', 0, 50);
   props.renderAll = false;
+  listOptions.deferContent = false;
+  listOptions.overscan = 1.5;
+  listOptions.tail = 2;
+  listOptions.estimates.clear();
   selectionListeners = 0;
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
@@ -180,10 +235,10 @@ beforeEach(async () => {
   });
   scroller = document.createElement('div');
   Object.defineProperties(scroller, {
-    clientHeight: { configurable: true, get: () => VIEWPORT },
+    clientHeight: { configurable: true, get: () => viewportHeight },
     clientWidth: { configurable: true, get: () => WIDTH },
     offsetWidth: { configurable: true, get: () => WIDTH },
-    scrollHeight: { configurable: true, get: () => Math.max(VIEWPORT, listHeight()) },
+    scrollHeight: { configurable: true, get: () => Math.max(viewportHeight, viewportHeight + maxTop()) },
     scrollTop: { configurable: true, get: () => rawTop, set: (value: number) => { rawTop = Math.max(0, Math.min(value, maxTop())); } },
   });
   document.body.append(scroller);
@@ -201,9 +256,11 @@ beforeEach(async () => {
           state: stateMap,
           items: props.items,
           itemKey: (item: string) => item,
-          estimate: () => 100,
+          estimate: (item: string) => listOptions.estimates.get(item) ?? 100,
+          overscan: listOptions.overscan,
+          tail: listOptions.tail,
           renderAll: props.renderAll,
-        }, { default: ({ item }: { item: string }) => h(RowState, { id: item }) }),
+        }, { default: ({ item }: { item: string }) => h(listOptions.deferContent ? DeferredRowState : RowState, { id: item }) }),
       ]);
     },
   }));
@@ -348,6 +405,72 @@ describe('TranscriptList', () => {
     const fresh = renderedKeys().filter(key => !measured.has(key));
     expect(fresh.length).toBeGreaterThan(0);
     for (const key of fresh) expect(model.height(model.indexOf(key)!)).toBe(before.get(key));
+  });
+
+  it('does not clamp scrollTop when rows entering the overscan mount with deferred content', async () => {
+    sharedRowHeightCache.clear();
+    viewportHeight = 600;
+    listOptions.deferContent = true;
+    listOptions.overscan = 0.5;
+    listOptions.tail = 0;
+    props.items = keys('deferred', 0, 12);
+    for (const key of props.items) {
+      rowHeights.set(key, 1000);
+      listOptions.estimates.set(key, 1000);
+    }
+    await settle();
+    const getClamped = trackLayoutClamp();
+
+    scroll.host.controller.value?.follow();
+    await settle();
+    const bottom = scroller.scrollTop;
+    expect(bottom).toBe(12 * 1000 - viewportHeight);
+
+    scroll.onInput(new WheelEvent('wheel', { deltaY: -200 }));
+    scroller.scrollTop = bottom - 200;
+    scroll.onScroll();
+    await settle();
+
+    expect(getClamped()).toBe(0);
+    expect(scroller.scrollTop).toBe(bottom - 200);
+  });
+
+  it('keeps the reading position during fast upward scrolling through deferred rows', async () => {
+    sharedRowHeightCache.clear();
+    viewportHeight = 600;
+    listOptions.deferContent = true;
+    listOptions.overscan = 1;
+    listOptions.tail = 4;
+    props.items = keys('fast', 0, 53);
+    props.items.forEach((key, index) => {
+      listOptions.estimates.set(key, index < 30 ? 400 : index < 49 ? 1000 : 20);
+      rowHeights.set(key, index < 30 ? 400 : index < 49 ? 800 : 20);
+    });
+    await settle();
+    const getClamped = trackLayoutClamp();
+
+    const stepFrame = (): void => {
+      const pending = frames.splice(0);
+      for (const callback of pending) callback(performance.now());
+    };
+
+    for (let tick = 0; tick < 10; tick++) {
+      scroll.onInput(new WheelEvent('wheel', { deltaY: -600 }));
+      scroller.scrollTop = Math.max(0, scroller.scrollTop - 600);
+      scroll.onScroll();
+      const anchorKey = renderedKeys().find(key => rowEl(key)!.getBoundingClientRect().bottom > 0)!;
+      const anchorTop = rowEl(anchorKey)!.getBoundingClientRect().top;
+
+      await nextTick();
+      flushResize();
+      stepFrame();
+      await nextTick();
+      await settle();
+
+      expect(rowEl(anchorKey)?.getBoundingClientRect().top).toBeCloseTo(anchorTop, 0);
+    }
+
+    expect(getClamped()).toBe(0);
   });
 });
 
