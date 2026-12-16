@@ -10,8 +10,14 @@ import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 
+interface QueueActions {
+  queued?: QueuedPromptView[];
+  onEditQueued: (promptId: string) => Promise<void>;
+}
+
 const mocks = vi.hoisted(() => ({
   client: null as unknown,
+  queueActions: null as QueueActions | null,
   agentMounts: 0,
   syncBounds: (() => {}) as () => void,
 }));
@@ -78,12 +84,10 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
     },
   },
   ChatPane: {
-    props: ['queued'],
-    emits: ['editQueued'],
-    setup(props: { queued?: QueuedPromptView[] }, { emit }: { emit: (event: 'editQueued', id: string) => void }) {
-      return () => h('div', { class: 'chat' }, props.queued?.map(item =>
-        h('button', { onClick: () => emit('editQueued', item.id) }, item.text),
-      ));
+    props: ['queued', 'onEditQueued'],
+    setup(props: QueueActions) {
+      mocks.queueActions = props;
+      return () => h('div', { class: 'chat' });
     },
   },
   Composer: { render: () => null },
@@ -265,6 +269,7 @@ beforeEach(() => {
     return { top: 0, bottom: 0, left: 0, right: width, width, height: 0, x: 0, y: 0, toJSON() {} };
   });
   mocks.client = createMockClient();
+  mocks.queueActions = null;
   mocks.agentMounts = 0;
   syncBounds = vi.fn();
   mocks.syncBounds = syncBounds;
@@ -354,24 +359,24 @@ describe('session switch panel transitions', () => {
     const client = mocks.client as ReturnType<typeof createMockClient>;
     const withdrawal = deferred<boolean>();
     client.unqueue.mockReturnValueOnce(withdrawal.promise);
-    const { host } = mountShell({
+    mountShell({
       queued: [
         { id: 'first', text: 'first prompt', attachmentCount: 0 },
         { id: 'second', text: 'expanded prompt', editText: 'original draft', attachmentCount: 0 },
       ],
     });
-    const edit = [...host.querySelectorAll<HTMLButtonElement>('.chat button')]
-      .find(button => button.textContent === 'expanded prompt');
-    if (!edit) throw new Error('Missing queued prompt');
-    edit.click();
-    expect(client.unqueue).toHaveBeenCalledExactlyOnceWith('second');
+    const actions = mocks.queueActions;
+    const prompt = actions?.queued?.find(item => item.text === 'expanded prompt');
+    if (!actions || !prompt) throw new Error('Missing queued prompt');
+    const editing = actions.onEditQueued(prompt.id);
+    await vi.waitFor(() => expect(client.unqueue).toHaveBeenCalledExactlyOnceWith('second'));
     activeSessionId.value = 'session-b';
     await nextTick();
     expect(localStorage.getItem(draftStorageKey('session-a'))).toBeNull();
 
     withdrawal.resolve(withdrawn);
-    await withdrawal.promise;
-    await nextTick();
+    await editing;
+    expect(client.unqueue).toHaveBeenCalledExactlyOnceWith('second');
     expect(localStorage.getItem(draftStorageKey('session-a'))).toBe(withdrawn ? 'original draft' : null);
     expect(localStorage.getItem(draftStorageKey('session-b'))).toBeNull();
   });
