@@ -264,6 +264,7 @@ export type {
   ProviderCredentialReconciliation,
   ProviderCredentialUpdate,
   ProviderCredentialView,
+  ProviderRegistryCredentialView,
 } from './provider-credential';
 
 export {

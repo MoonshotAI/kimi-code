@@ -22,6 +22,7 @@ import type { ConfigDiagnostics, KimiConfig } from '#/types';
  */
 const KIMI_CONFIG_DOMAINS = [
   'providers',
+  'providerRegistries',
   'defaultProvider',
   'defaultModel',
   'models',

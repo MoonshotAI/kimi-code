@@ -8,7 +8,7 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (34 sections · 2 overlay(s))
+# Index (35 sections · 2 overlay(s))
 #   background               src/agent/task/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
 #   cron                     src/features/cron/configSection.ts
@@ -29,6 +29,7 @@
 #   modelCatalog             src/features/providerCatalog/config/configSection.ts
 #   models                   src/features/providerCatalog/config/configSection.ts
 #   permission               src/agent/permissionRules/configSection.ts
+#   providerRegistries       src/features/providerCatalog/config/configSection.ts
 #   providers                src/features/providerCatalog/config/configSection.ts
 #   read                     src/agent/tools/os/read/configSection.ts
 #   secondaryModel           src/session/subagent/configSection.ts
@@ -355,6 +356,21 @@ merge_all_available_skills = true
 # dangerous_command_guard: boolean
 
 # ##########################################################################
+# providerRegistries (config.toml: provider_registries)
+#   owner: src/features/providerCatalog/config/configSection.ts
+#   scope: core
+#   hooks: custom fromToml · custom toToml
+# ##########################################################################
+
+[provider_registries]
+
+# one [provider_registries."<name>"] table per entry:
+# [provider_registries."<name>"]
+  # url: string
+  # api_key: string
+  # api_key_env: string
+
+# ##########################################################################
 # providers
 #   owner: src/features/providerCatalog/config/configSection.ts
 #   scope: core
@@ -385,6 +401,7 @@ merge_all_available_skills = true
     # oauth_host: string
   # env: record<string, string>
   # source: record<string, any>
+  # registry: string
 
 # ##########################################################################
 # read

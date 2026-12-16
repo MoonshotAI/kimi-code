@@ -9,6 +9,7 @@ import {
   type ModelRecord,
   type ModelsSection,
   type ProviderConfig,
+  type ProviderRegistriesSection,
   type ProvidersSection,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
@@ -23,6 +24,7 @@ import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
 } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { z } from 'zod';
@@ -577,7 +579,13 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         }
         storedHeaders = stored.customHeaders;
         if (nonEmptyString(apiKey) === undefined) {
-          const declared = declaredProviderCredential(stored, providerId);
+          const registry =
+            stored.registry === undefined
+              ? undefined
+              : config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue?.[
+                  stored.registry
+                ];
+          const declared = declaredProviderCredential(stored, providerId, registry);
           if (declared.kind === 'conflict') {
             reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, declared.message, req.id));
             return;
