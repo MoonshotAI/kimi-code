@@ -347,7 +347,8 @@ jobs:
     name: ACP (optional)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 35 || 15 }}
+    # Leave time for setup and report uploads even when the suite takes 14+ minutes.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 35 || 20 }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -367,6 +368,8 @@ jobs:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-acp
+          # Reuse compiled modules only within this job. Keep nightly timings and recording runs cold.
+          NODE_COMPILE_CACHE: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && env.E2E_RECORD == 'failure' && format('{0}/acp-compile-{1}-{2}', runner.temp, github.run_id, github.run_attempt) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -1262,3 +1265,9 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           overwrite: true
+      - name: Show recent main push job durations separately from the nightly verdict
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || (inputs.notify && inputs.notify_dry_run && !inputs.notify_run_id)) }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/test-infra/push-budget.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json"

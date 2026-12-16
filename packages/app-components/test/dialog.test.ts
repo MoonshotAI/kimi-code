@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick } from 'vue';
+import { createApp, h, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { Dialog } from '@moonshot-ai/app-ui';
+import ConfirmDialog from '../src/dialogs/ConfirmDialog.vue';
 import ConfirmDialogHost from '../src/dialogs/ConfirmDialogHost.vue';
 
 describe('Dialog', () => {
@@ -124,6 +125,102 @@ describe('ConfirmDialogHost', () => {
       await expect(answer).resolves.toEqual({ confirmed: true, reason: 'confirm' });
     } finally {
       settle(false);
+      app.unmount();
+      host.remove();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('renders structured message blocks as semantic list items without literal bullets', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const app = createApp({ render: () => h(ConfirmDialogHost) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    const { confirmWithCheckbox, settle } = useConfirmDialog();
+    try {
+      const answer = confirmWithCheckbox({
+        title: '重启并更新 Kimi Code？',
+        blocks: [
+          { type: 'text', text: '以下会话正在进行，重启会中断它们：' },
+          { type: 'list', items: ['Fix login bug', 'Write tests'], more: '以及其他 2 个会话' },
+          { type: 'text', text: '远程控制正在运行，重启会中断远程控制' },
+        ],
+        confirmLabel: '重启并更新',
+        cancelLabel: '取消',
+        variant: 'primary',
+        checkbox: { label: '重启后继续这些会话', checked: true },
+      });
+      await nextTick();
+
+      const items = [...document.querySelectorAll('.confirm-dialog__list > li')].map((el) => el.textContent?.trim());
+      expect(items).toEqual(['Fix login bug', 'Write tests']);
+      expect(items.every((text) => !text?.includes('•'))).toBe(true);
+      expect(document.querySelector('.confirm-dialog__list-more')?.textContent?.trim()).toBe('以及其他 2 个会话');
+      const paragraphs = [...document.querySelectorAll('.confirm-dialog__blocks > .confirm-dialog__message')].map((el) =>
+        el.textContent?.trim(),
+      );
+      expect(paragraphs).toEqual([
+        '以下会话正在进行，重启会中断它们：',
+        '远程控制正在运行，重启会中断远程控制',
+      ]);
+
+      settle(false);
+      await expect(answer).resolves.toEqual({ confirmed: false, checked: true });
+    } finally {
+      settle(false);
+      app.unmount();
+      host.remove();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('only confirms the topmost dialog when Enter is pressed with stacked confirmations', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const topOpen = ref(true);
+    const onDeleteConfirm = vi.fn();
+    const onRestartConfirm = vi.fn();
+    const app = createApp({
+      render: () => [
+        h(ConfirmDialog, {
+          open: true,
+          title: 'Delete worktree?',
+          confirmLabel: 'Delete',
+          onConfirm: onDeleteConfirm,
+        }),
+        topOpen.value
+          ? h(ConfirmDialog, {
+              open: true,
+              title: 'Restart Kimi Code?',
+              confirmLabel: 'Restart',
+              variant: 'primary',
+              onConfirm: onRestartConfirm,
+              'onUpdate:open': (value: boolean) => {
+                topOpen.value = value;
+              },
+            })
+          : null,
+      ],
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    try {
+      await nextTick();
+      await nextTick();
+      const panels = [...document.querySelectorAll<HTMLElement>('.ui-dialog')];
+      expect(panels).toHaveLength(2);
+      panels[1]!.focus();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      expect(onRestartConfirm).toHaveBeenCalledOnce();
+      expect(onDeleteConfirm).not.toHaveBeenCalled();
+
+      topOpen.value = false;
+      await nextTick();
+      panels[0]!.focus();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      expect(onDeleteConfirm).toHaveBeenCalledOnce();
+    } finally {
       app.unmount();
       host.remove();
       document.body.innerHTML = '';

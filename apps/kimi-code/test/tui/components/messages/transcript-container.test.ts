@@ -1790,6 +1790,8 @@ describe('TranscriptRowComponent', () => {
     liveTurn(container);
 
     expect(plain(container.render(80)).split('\n')).toEqual(['', '● Bash npm install']);
+    expect(container.foldedBashHintAt()).toBeUndefined();
+    bash.markForegroundTaskRunning();
     vi.advanceTimersByTime(2_000);
     expect(plain(container.render(80)).split('\n')).toEqual(['', '● Bash npm install · 2s']);
     expect(container.foldedBashHintAt()).toBeDefined();
