@@ -45,6 +45,8 @@ export async function loadSystemMdProfile(
     name: DEFAULT_AGENT_PROFILE_NAME,
     description: builtinDefault.description,
     override: true,
+    inheritsBasePrompt:
+      text.includes('${base_prompt}') || text.includes('${delivering_work_section}'),
     tools: builtinDefault.tools,
     disallowedTools: builtinDefault.disallowedTools,
     subagents: builtinDefault.subagents,

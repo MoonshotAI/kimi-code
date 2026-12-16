@@ -117,6 +117,7 @@ test('drives the engine from the shared testkit script and reads the request the
   expect(requests).toHaveLength(2);
   expect(requests[1]!.view.messages.map(({ role, text }) => ({ role, text }))).toEqual([
     { role: 'user', text: 'Hello' },
+    { role: 'user', text: expect.stringContaining('When you track work in `TodoList`') },
     { role: 'assistant', text: 'Hello from the agent.' },
     { role: 'user', text: 'Do you remember?' },
   ]);

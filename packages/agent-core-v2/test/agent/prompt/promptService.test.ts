@@ -528,8 +528,9 @@ describe('prompt queue', () => {
       role: 'assistant',
       content: [{ type: 'text', text: 'partial answer' }],
     }));
-    expect(model().requests()[1]?.view.messages.slice(-3)).toMatchObject([
+    expect(model().requests()[1]?.view.messages.slice(-4)).toMatchObject([
       { role: 'user', text: 'active' },
+      { role: 'user', text: expect.stringContaining('When you track work in `TodoList`') },
       { role: 'assistant', text: 'partial answer' },
       { role: 'user', text: 'steer' },
     ]);
@@ -581,12 +582,14 @@ describe('prompt queue', () => {
       { text: 'continuation' },
       { text: 'steered' },
       { text: 'direct steer' },
+      { text: expect.stringContaining('When you track work in `TodoList`') },
     ]);
     expect(model().requests()[0]?.view.messages.some((entry) => entry.role === 'assistant')).toBe(false);
     expect(model().requests()[1]?.view.messages.filter((entry) => entry.role === 'user')).toMatchObject([
       { text: 'continuation' },
       { text: 'steered' },
       { text: 'direct steer' },
+      { text: expect.stringContaining('When you track work in `TodoList`') },
       { text: 'normal' },
     ]);
     expect(model().requests()[1]?.view.messages.some((entry) => entry.role === 'assistant' && entry.text.includes('steered reply'))).toBe(true);

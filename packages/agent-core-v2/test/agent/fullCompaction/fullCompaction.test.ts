@@ -377,6 +377,7 @@ describe('FullCompaction', () => {
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
+      tools: ['Lookup'],
     });
     const models = (ctx as unknown as MutableKimiConfig).kimiConfig.models;
     models![CATALOGUED_PROVIDER.model] = {
@@ -473,6 +474,7 @@ describe('FullCompaction', () => {
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
+      tools: ['ReadBig'],
     });
     const readBigTool = stubNativeTool<{ path: string }>({
       name: 'ReadBig',
@@ -545,6 +547,7 @@ describe('FullCompaction', () => {
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      tools: ['Read'],
     });
     model().script(withUsage({ input: 2_000, output: 20 }, say('old assistant one')));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'old user one' }] });
@@ -1941,8 +1944,8 @@ describe('FullCompaction', () => {
 
       const loop = ctx.get(IAgentLoopService);
       const raw = loop.rawHistory();
-      expect(raw.map((message) => message.role)).toEqual(['user', 'assistant']);
-      const rawAssistant = raw[1];
+      expect(raw.map((message) => message.role)).toEqual(['user', 'user', 'assistant']);
+      const rawAssistant = raw[2];
       expect(rawAssistant?.role === 'assistant' ? rawAssistant.toolCalls.map((toolCall) => toolCall.id) : []).toEqual([
         'call_dangling',
       ]);
@@ -2942,7 +2945,7 @@ describe('FullCompaction', () => {
     expect(eventIndex(events, 'compaction.started')).toBe(-1);
     expect(model().requests()).toHaveLength(1);
     expect(sentTexts(model().requests()[0])).toContain('old assistant one');
-    expect(model().requests()[0]?.view.messages.at(-1)?.text).toBe('small prompt');
+    expect(sentTexts(model().requests()[0])).toContain('small prompt');
     await ctx.expectResumeMatches();
   });
 
@@ -3048,6 +3051,7 @@ describe('FullCompaction', () => {
         ...CATALOGUED_MODEL_CAPABILITIES,
         maxContextSize: 40_000,
       },
+      tools: ['Read'],
     });
     ctx.appendExchange(1, 'old user one', 'old assistant one', 33_000);
     const pendingPrompt = `keep-this-pending-verbatim:${'x'.repeat(1_800)}`;
@@ -3256,11 +3260,17 @@ describe('FullCompaction', () => {
           "user: old user one",
           "assistant: old assistant one",
           "user: Retry after provider overflow",
+          "user: <system-reminder>
+      When you track work in \`TodoList\`, keep it in step with what you have actually done: mark an item done as soon as it is finished, before you start the next one, and make sure the list matches what you did before you write your final message.
+      </system-reminder>",
         ],
         [
           "user: old user one",
           "assistant: old assistant one",
           "user: Retry after provider overflow",
+          "user: <system-reminder>
+      When you track work in \`TodoList\`, keep it in step with what you have actually done: mark an item done as soon as it is finished, before you start the next one, and make sure the list matches what you did before you write your final message.
+      </system-reminder>",
         ],
         [
           "user: old user one",
@@ -3342,7 +3352,13 @@ describe('FullCompaction', () => {
           "user: old user one",
           "user: The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.
       Overflow compacted summary.",
+          "user: <system-reminder>
+      Some messages following the compaction cut point (roughly 116 tokens) were omitted here to fit the model's context window alongside the summary. These omitted messages are NOT covered by the compaction summary; the most recent retained input is preserved below.
+      </system-reminder>",
           "user: Retry after provider overflow",
+          "user: <system-reminder>
+      When you track work in \`TodoList\`, keep it in step with what you have actually done: mark an item done as soon as it is finished, before you start the next one, and make sure the list matches what you did before you write your final message.
+      </system-reminder>",
         ],
       ]
     `);
@@ -3368,6 +3384,7 @@ describe('FullCompaction', () => {
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      tools: ['Read'],
     });
     ctx.appendExchange(1, 'old user zero', 'old assistant zero', 20);
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -3823,6 +3840,7 @@ describe('FullCompaction', () => {
         ...CATALOGUED_MODEL_CAPABILITIES,
         maxContextSize: 14,
       },
+      tools: ['Read'],
     });
     ctx.appendExchange(1, 'old user zero', 'old assistant zero', 1);
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -4569,7 +4587,8 @@ describe('turn-boundary manual compaction', () => {
 
       const mainRequests = model().requests('main');
       expect(mainRequests).toHaveLength(3);
-      expect(sentTexts(mainRequests[1]).at(-1)).toBe('Prompt C');
+      expect(sentTexts(mainRequests[1]).at(-2)).toBe('Prompt C');
+      expect(sentTexts(mainRequests[1]).at(-1)).toContain('When you track work in `TodoList`');
       expect(sentTexts(mainRequests[1]).some((text) => text.includes('Summary after A.'))).toBe(true);
       expect(sentTexts(mainRequests[2]).at(-1)).toBe('Prompt B');
       await ctx.expectResumeMatches();
@@ -4654,7 +4673,8 @@ describe('turn-boundary manual compaction', () => {
       expect(model().requests('compaction')).toHaveLength(1);
       const mainRequests = model().requests('main');
       expect(mainRequests).toHaveLength(2);
-      expect(sentTexts(mainRequests[1]).at(-1)).toBe('Prompt B');
+      expect(sentTexts(mainRequests[1]).at(-2)).toBe('Prompt B');
+      expect(sentTexts(mainRequests[1]).at(-1)).toContain('When you track work in `TodoList`');
       expect(sentTexts(mainRequests[1]).some((text) => text.includes('Summary after Esc.'))).toBe(true);
       await ctx.expectResumeMatches();
     } finally {
@@ -5124,6 +5144,7 @@ describe('FullCompaction request window', () => {
         ...CATALOGUED_MODEL_CAPABILITIES,
         maxContextSize: 1_000_000,
       },
+      tools: ['Read'],
     });
     const models = (ctx as unknown as MutableKimiConfig).kimiConfig.models;
     models![CATALOGUED_PROVIDER.model] = {

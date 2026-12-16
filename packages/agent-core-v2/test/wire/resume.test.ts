@@ -244,6 +244,7 @@ describe('Agent resume', () => {
             tool[call_open]: text "<system>ERROR: Tool execution failed.</system>\\nTool execution was interrupted before its result was recorded. Do not assume the tool completed successfully."
             user: text "Fresh prompt after resume"
             user: text <date-reminder>
+            user: text "<system-reminder>\\nWhen you track work in \`TodoList\`, keep it in step with what you have actually done: mark an item done as soon as it is finished, before you start the next one, and make sure the list matches what you did before you write your final message.\\n</system-reminder>"
       `);
       await ctx.expectResumeMatches();
     } finally {
@@ -605,6 +606,7 @@ describe('Agent resume', () => {
           user: text "<system-reminder>\\nresume skill body\\n</system-reminder>"
           user: text "Fresh prompt after deferred resume"
           user: text <date-reminder>
+          user: text "<system-reminder>\\nWhen you track work in \`TodoList\`, keep it in step with what you have actually done: mark an item done as soon as it is finished, before you start the next one, and make sure the list matches what you did before you write your final message.\\n</system-reminder>"
     `);
     await ctx.expectResumeMatches();
   });

@@ -50,6 +50,7 @@ const SENTINELS: Readonly<Record<string, readonly Sentinel[]>> = {
           PLAIN,
           initialState(PLAIN),
           [
+            new PromptCommand(ANSWER),
             new PlanModeCommand(),
             new InterruptedPromptCommand(ANSWER, { interruption: 'steer', step: 0, partial: false }),
             new UndoCommand(),
@@ -65,7 +66,12 @@ const SENTINELS: Readonly<Record<string, readonly Sentinel[]>> = {
         runSequence(
           PLAIN,
           initialState(PLAIN),
-          [new PlanModeCommand(), new InterruptedPromptCommand(ANSWER, { interruption: 'steer', step: 0, partial: false }), new UndoCommand()],
+          [
+            new PromptCommand(ANSWER),
+            new PlanModeCommand(),
+            new InterruptedPromptCommand(ANSWER, { interruption: 'steer', step: 0, partial: false }),
+            new UndoCommand(),
+          ],
           { knownBugs: 'checked' },
         ),
     },

@@ -21,6 +21,9 @@ export function agentProfileFromFile(
     description: definition.description,
     whenToUse: definition.whenToUse,
     override: definition.override || definition.source === 'explicit',
+    inheritsBasePrompt:
+      definition.prompt.includes('${base_prompt}') ||
+      definition.prompt.includes('${delivering_work_section}'),
     tools: definition.tools,
     disallowedTools: definition.disallowedTools,
     subagents: definition.subagents,

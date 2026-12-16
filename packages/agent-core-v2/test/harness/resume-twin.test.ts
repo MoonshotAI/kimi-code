@@ -106,7 +106,7 @@ test('passes when the agents differ only in content the live agent has not sent 
         outcome: 'compared',
         breaks: [],
         tail: expect.objectContaining({
-          firstDifferentMessage: { index: 1, live: `assistant: ${REPLY}`, resumed: 'assistant: Drafted twice.' },
+          firstDifferentMessage: { index: 2, live: `assistant: ${REPLY}`, resumed: 'assistant: Drafted twice.' },
         }),
       }),
     ]);

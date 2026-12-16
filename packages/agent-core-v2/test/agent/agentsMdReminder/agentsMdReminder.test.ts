@@ -1572,7 +1572,9 @@ describe('agentsMdReminder in a real turn', () => {
         await agent.untilTurnEnd();
 
         const [readRequest, afterRead] = model.requests('main');
-        expect(readRequest!.remindersSinceReply).toEqual([]);
+        expect(readRequest!.remindersSinceReply).toEqual([
+          expect.stringContaining('When you track work in `TodoList`'),
+        ]);
         expect(afterRead!.remindersSinceReply).toEqual([
           expect.stringMatching(/AGENTS\.md file\(s\) apply to paths accessed by your recent tool call[\s\S]*\/pkg\/AGENTS\.md\n/),
         ]);
