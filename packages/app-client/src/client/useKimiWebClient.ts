@@ -350,7 +350,7 @@ const {
   trustWorkspace: grantWorkspaceTrust,
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
-const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
+const { getFsHome } = useDeviceFs();
 const {
   activeWorkspaceId,
   visibleWorkspace,
@@ -2225,12 +2225,6 @@ const gitInfo = computed<{ branch: string; ahead: number; behind: number } | nul
   return { branch: gs.branch, ahead: gs.ahead, behind: gs.behind };
 });
 
-const activePullRequest = computed<{ number: number; state: string; url: string } | null>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return null;
-  return filesStore().gitStatusBySession[sid]?.pullRequest ?? null;
-});
-
 const changes = computed<{ path: string; status: string }[]>(() => {
   const sid = sessionsStore().activeSessionId;
   if (!sid) return [];
@@ -2239,14 +2233,6 @@ const changes = computed<{ path: string; status: string }[]>(() => {
   return Object.entries(gs.entries)
     .map(([path, status]) => ({ path, status }))
     .sort((a, b) => a.path.localeCompare(b.path));
-});
-
-const gitDiffStats = computed<{ totalAdditions: number; totalDeletions: number } | null>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return null;
-  const gs = filesStore().gitStatusBySession[sid];
-  if (!gs) return null;
-  return { totalAdditions: gs.additions, totalDeletions: gs.deletions };
 });
 
 const status = computed<ConversationStatus>(() => {
@@ -2284,7 +2270,6 @@ const sessionCost = computed<number>(() => {
   return activeSession?.usage.totalCostUsd ?? 0;
 });
 
-const modelsReady = computed<boolean>(() => modelsStore().modelsReady);
 const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
 const presetCatalogState = computed(() => modelsStore().catalogState);
 const managedProviderStatus = computed<string | null>(() => authStore().managedProviderStatus);
@@ -2691,16 +2676,6 @@ async function mapSendAuthFailure(err: unknown, sid?: string): Promise<ChatGateV
   return verdict;
 }
 
-const changesByPath = computed<Record<string, string>>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return {};
-  const gs = filesStore().gitStatusBySession[sid];
-  if (!gs) return {};
-  return { ...gs.entries };
-});
-
-
-
 const SESSION_MENTION_SEARCH_PAGE_SIZE = 50;
 
 function mentionCandidatesFrom(sessions: readonly AppSession[]): SessionMentionCandidate[] {
@@ -2763,8 +2738,6 @@ const activeWorkspaceTrustLoading = computed<boolean>(() => {
   const id = activeWorkspaceId.value;
   return id !== null && store.trustLoadingByWorkspaceId[id] === true;
 });
-
-const workspaceSortMode = computed<WorkspaceSortMode>(() => workspacesStore().workspaceSortMode);
 
 function workspaceIdForSession(s: { workspaceId?: string; cwd: string }): string {
   return workspacesStore().workspaceIdForSession(s);
@@ -3003,8 +2976,6 @@ const activeSessionArchived = computed<boolean>(() => {
   return sessionsStore().sessions.find((s) => s.id === id)?.archived === true;
 });
 
-const availableOpenInApps = computed<string[]>(() => configStore().availableOpenInApps);
-
 const mainUndoTarget = (sessionId: string, turnId?: string): { turnId: string; text: string } | null => {
   const turns = mainTurnsOf(sessionId);
   const turn = turnId === undefined
@@ -3160,7 +3131,7 @@ const workspaceBoot = createWorkspaceBoot({
 });
 
 const { confirm } = useConfirmDialog();
-const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
+const { createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
 
 function installStoreHooks(): () => void {
   const resetWorkspaceHooks = configureWorkspaceHooks(persistSessionProfile);
@@ -3578,7 +3549,6 @@ export function useKimiWebClient() {
     activeSessionId,
 
     workspacesView,
-    workspaceSortMode,
     visibleWorkspace,
     activeWorkspaceId,
     sessionMentionsAvailable,
@@ -3612,14 +3582,12 @@ export function useKimiWebClient() {
     tasks,
     activeAppTasks,
     findBashCommandForTask,
-    findSubagentPromptForTask,
     auxiliaryConversations,
     getFileUrl: getFileUrlById,
     getSessionMediaUrl,
     todos,
     goal,
     sessionPlans,
-    swarms,
     swarmMembersByToolCallId,
     activationBadges,
     compaction,
@@ -3637,11 +3605,7 @@ export function useKimiWebClient() {
     fileDiffEmptyFile: computed(() => filesStore().fileDiffEmptyFile),
     changes,
     gitInfo,
-    gitDiffStats,
-    activePullRequest,
-    changesByPath,
     pendingApprovals,
-    availableOpenInApps,
 
     retainSessionExecution(sessionId: string): (() => void) & { ready: Promise<void> } {
       const entry = mainConversations.activate(sessionId, MAIN_AGENT_ID);
@@ -3670,7 +3634,6 @@ export function useKimiWebClient() {
     hasMoreMessages,
     loadMoreMessagesError,
     serverVersion,
-    webTitle,
     documentBaseTitle,
     backend,
     dangerousBypassAuth,
@@ -3745,8 +3708,6 @@ export function useKimiWebClient() {
       }
       sessionRoute.openSessionAdmin();
     },
-    openMainView: sessionRoute.openMainView,
-    closeMainView: sessionRoute.closeMainView,
     closeSessionAdmin: sessionRoute.closeSessionAdmin,
 
     sessionAdminItems: computed(() => sessionAdmin.state.items),
@@ -3757,9 +3718,6 @@ export function useKimiWebClient() {
     sessionAdminPageSize: computed(() => sessionAdmin.state.pageSize),
     refreshSessionAdminSessions: sessionAdmin.refresh,
     applySessionAdminFilters: sessionAdmin.applyFilters,
-    setSessionAdminWorkspaceFilter: sessionAdmin.setWorkspaceIds,
-    setSessionAdminStatusFilter: sessionAdmin.setStatus,
-    setSessionAdminTimeRange: sessionAdmin.setTimeRange,
     setSessionAdminPage: sessionAdmin.setPage,
     setSessionAdminPageSize: sessionAdmin.setPageSize,
 
@@ -3781,7 +3739,6 @@ export function useKimiWebClient() {
       if (entry !== undefined) await mainConversations.loadOlder(entry);
     },
 
-    loadWorkspaces: () => loadWorkspaces(),
     loadMoreSessions: sessionListStore().loadMoreSessions,
     loadAllSessions: sessionListStore().loadAllSessions,
     ensureFlatSessions,
@@ -3820,9 +3777,7 @@ export function useKimiWebClient() {
     getDraftPromotion,
     addWorkspaceByPath,
     createWorkspace,
-    browseFs,
     getFsHome,
-    mkdirFs,
 
     sendPrompt: promptPipeline.sendPrompt,
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
@@ -3830,13 +3785,9 @@ export function useKimiWebClient() {
     steerPrompt: promptPipeline.steerPrompt,
     steerQueued: promptPipeline.steerQueued,
     sideChatVisible: sideChat.sideChatVisible,
-    sideChatSessionId: sideChat.sideChatSessionId,
     sideChatTurns: sideChat.sideChatTurns,
-    sideChatRunning: sideChat.sideChatRunning,
-    sideChatSending: sideChat.sideChatSending,
     openSideChat: sideChat.openSideChat,
     closeSideChat: sideChat.closeSideChat,
-    sendSideChatPrompt: sideChat.sendSideChatPrompt,
     sideChatTargetsOfSession: sideChat.sideChatTargetsOfSession,
     restoreSideChatTarget: sideChat.restoreSideChatTarget,
     sideChatTurnsOf: sideChat.sideChatTurnsOf,
@@ -3845,16 +3796,11 @@ export function useKimiWebClient() {
     sideChatTurnErrorOf: sideChat.sideChatTurnErrorOf,
     openSideChatOn: sideChat.openSideChatOn,
     sendSideChatPromptOn: sideChat.sendSideChatPromptOn,
-    cancelSideChat: sideChat.cancelSideChat,
     cancelSideChatOn: sideChat.cancelSideChatOn,
-    saveSideChatDraft: sideChat.saveSideChatDraft,
-    sideChatDraft: sideChat.sideChatDraft,
-    clearSideChatDraftIfUnchanged: sideChat.clearSideChatDraftIfUnchanged,
     uploadImage: promptPipeline.uploadImage,
     abortCurrentPrompt: promptPipeline.abortCurrentPrompt,
     activeSessionWorktree,
     activeSessionEnvironment,
-    runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
     retrySessionWorktree: (sessionId: string, input?: SessionWorktreeRetryInput) =>
       promptPipeline.runSessionWorktreeAction(sessionId, 'retry', input),
     cancelSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'cancel'),
@@ -3878,7 +3824,6 @@ export function useKimiWebClient() {
     setPermission: permissionsStore().setPermission,
     setThinking,
     ...workspaceModeActions(promptPipeline.sendTowerPrompt),
-    createGoalObjective,
     createGoal,
     controlGoal,
     editGoalObjective,
@@ -3945,7 +3890,6 @@ export function useKimiWebClient() {
     updateProvider: modelProvider.updateProvider,
     getProvider: modelProvider.getProvider,
     deleteProvider: modelProvider.deleteProvider,
-    refreshProvider: modelProvider.refreshProvider,
     refreshAllProviders: modelProvider.refreshAllProviders,
     refreshOAuthProviderModels: modelProvider.refreshOAuthProviderModels,
     loadCatalogProviders: modelProvider.loadCatalogProviders,
@@ -3953,7 +3897,6 @@ export function useKimiWebClient() {
     importCustomRegistry: modelProvider.importCustomRegistry,
     fetchProviderModels: modelProvider.fetchProviderModels,
 
-    modelsReady,
     presetCatalogProviders,
     presetCatalogState,
     loadPresetCatalog: modelsStore().loadCatalogProviders,
