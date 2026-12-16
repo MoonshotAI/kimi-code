@@ -65,8 +65,8 @@ export class SecondTab implements SecondClientDriver {
     return this.surface.expectReply(text);
   }
 
-  expectTranscript(text: string): Promise<void> {
-    return this.surface.expectTranscript(text);
+  expectTranscript(...args: Parameters<RendererSurface['expectTranscript']>): Promise<void> {
+    return this.surface.expectTranscript(...args);
   }
 
   async frame(): Promise<Frame> {

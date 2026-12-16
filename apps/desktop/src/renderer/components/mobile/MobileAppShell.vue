@@ -7,7 +7,7 @@ import type { ConversationStatus } from '../../types';
 import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
 import type { RcDevice } from '@moonshot-ai/app-core/lib';
 import { copyTextToClipboard, deviceUrl, withRcQuery } from '@moonshot-ai/app-core/lib';
-import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { toast } from '@moonshot-ai/app-client/client';
 import { useIsWideMobile } from '@moonshot-ai/app-client/composables';
 import { AddWorkspaceDialog, BottomSheet } from '@moonshot-ai/app-components';
 import { Avatar, Button, Icon, Input } from '@moonshot-ai/app-ui';
@@ -62,6 +62,7 @@ const emit = defineEmits<{
   archiveSession: [id: string];
   deleteSession: [id: string];
   deleteWorkspace: [workspaceId: string];
+  renameWorkspace: [workspaceId: string, name: string];
   loadMore: [workspaceId: string];
   ensureFlatSessions: [];
   loadMoreFlatSessions: [];
@@ -301,7 +302,6 @@ function closeOverlay(): void {
   }
 }
 
-const client = useKimiWebClient();
 const wsMenuId = ref<string | null>(null);
 const wsMenuMode = ref<'menu' | 'rename'>('menu');
 const wsRenameValue = ref('');
@@ -333,15 +333,11 @@ function openProjectRename(): void {
   wsMenuMode.value = 'rename';
 }
 
-async function submitProjectRename(): Promise<void> {
+function submitProjectRename(): void {
   const name = wsRenameValue.value.trim();
   if (!wsMenuId.value || !name) return;
-  try {
-    await client.renameWorkspace(wsMenuId.value, name);
-    closeProjectMenu();
-  } catch {
-    toast({ variant: 'danger', title: t('devices.renameFailed') });
-  }
+  emit('renameWorkspace', wsMenuId.value, name);
+  closeProjectMenu();
 }
 
 async function copyProjectPath(): Promise<void> {

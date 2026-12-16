@@ -32,12 +32,12 @@ import {
 } from '#/app/managedPolicy/managedPolicy';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { IAgentTaskHistoryService } from '#/agent/task/taskService';
-import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
-import { TERMINAL_STATUSES } from '#/agent/task/types';
-import { IAgentTaskOutputService, taskNotificationId } from '#/agent/task/taskOutput';
-import { restoreTaskCompletions } from '#/agent/task/completionRestore';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import { IAgentTaskHistoryService } from '#/features/task/agent/taskService';
+import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
+import { TERMINAL_STATUSES } from '#/features/task/agent/types';
+import { IAgentTaskOutputService, taskNotificationId } from '#/features/task/agent/taskOutput';
+import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
 import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from '@moonshot-ai/core/loop/tool/outcome';
 import { IConfigService } from '#/app/config/config';
 import {
@@ -93,7 +93,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IFileService } from '#/app/file/fileService';
 import { IEventService } from '#/app/event/event';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';

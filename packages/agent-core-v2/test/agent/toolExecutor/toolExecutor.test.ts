@@ -19,7 +19,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, TestInstantiationService } from '#/_base/di/test';
 import { ToolAccesses } from '#/tool/toolContract';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
-import { createMcpTool } from '#/agent/mcp/tools/mcp';
+import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
 import type { MCPClient } from '#/mcpCore/types';
 import {
   IAgentToolExecutorService,
@@ -79,7 +79,7 @@ import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import type { ExecutedAgentToolResult } from './execute';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
 import { ReadTool } from '#/agent/tools/os/read/readTool';
 import type { IAgentLoopService } from '#/agent/loop/loop';

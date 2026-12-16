@@ -21,11 +21,11 @@ import {
     EnvironmentSetBinding,
     type WorkdirMoveBaseline,
 } from '#/agent/environmentBinding/environmentBindingOps';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { readUserPermissionRules } from '#/agent/permissionRules/configSection';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
@@ -94,13 +94,13 @@ import { labelsFromAgentMeta } from '#/session/agentLifecycle/subagentMetadata';
 import {
     ISessionEphemeralMcpServers,
     sessionEphemeralMcpServersSeed,
-} from '#/session/mcp/ephemeralMcpServers';
+} from '#/features/mcp/session/ephemeralMcpServers';
 import {
     ISessionDisabledMcpSources,
     sessionDisabledMcpSourcesSeed,
     sessionMcpSourcesSeed,
-} from '#/session/mcp/mcpSource';
-import { ISessionMcpService, SessionMcpService } from '#/session/mcp/sessionMcpService';
+} from '#/features/mcp/session/mcpSource';
+import { ISessionMcpService, SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { sessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';

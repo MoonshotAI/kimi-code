@@ -2,7 +2,7 @@
 import type { ITerminalOptions } from '@xterm/xterm';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { initClientApi, resetClientApi, startKimiClient } from '@moonshot-ai/app-client/client';
 import { clientPinia } from '@moonshot-ai/app-client/stores';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n, KimiI18nKey } from '@moonshot-ai/app-i18n';
@@ -36,9 +36,12 @@ vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class { dispose(): voi
 vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class { onContextLoss(): void {} } }));
 
 let app: App | undefined;
+let stopClient: (() => void) | undefined;
 
 afterEach(() => {
   app?.unmount();
+  stopClient?.();
+  stopClient = undefined;
   resetClientApi();
   vi.unstubAllGlobals();
   terminals.length = 0;
@@ -54,6 +57,7 @@ it('applies the screen reader switch to the running terminal and newly opened te
     getUpdateStatus: async () => ({ state: 'idle' }),
   });
   initClientApi(createFakeKimiWebApi());
+  stopClient = startKimiClient();
   const tab = ref('first');
   const i18n = createKimiI18n({ locale: 'en' });
   app = createApp({

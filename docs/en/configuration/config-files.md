@@ -296,6 +296,29 @@ Configuration errors fail loudly instead of falling back silently. Session creat
 - `default_model` is missing, is not a pool key, or a pool key does not resolve to a configured [`[models]`](#models) entry.
 :::
 
+## `model_overrides`
+
+`model_overrides` overrides request parameters for the active model across every request sent to it (chat turns, subagents, context compaction, and so on); unset fields keep their defaults. Writing the table as `[modelOverrides]` is equivalent.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `temperature` | `number` | — | Sampling temperature for every request |
+| `top_p` | `number` | — | Nucleus-sampling `top_p` for every request |
+| `thinking_keep` | `string` | — | Preserved-thinking policy for subsequent requests; overrides `[thinking] keep` |
+| `max_completion_tokens` | `integer` | — | Hard cap on completion tokens per request |
+| `stream` | `boolean` | `true` | Whether to stream model requests; set to `false` for non-streaming requests (each request waits for one complete response instead of incremental chunks) on the OpenAI, Anthropic, OpenAI Responses, and Google GenAI protocols |
+
+```toml
+[model_overrides]
+stream = false
+```
+
+Each field has a higher-priority environment-variable counterpart: `stream` maps to `KIMI_CODE_MODEL_STREAM`, and the rest map to `KIMI_MODEL_TEMPERATURE`, `KIMI_MODEL_TOP_P`, `KIMI_MODEL_THINKING_KEEP`, and `KIMI_MODEL_MAX_COMPLETION_TOKENS` — see [Environment variables](./env-vars.md#environment-switches).
+
+::: warning Note
+The official Anthropic SDK rejects non-streaming requests expected to run longer than 10 minutes (for example when `max_tokens` exceeds roughly `21333` or the model's non-streaming limit). When enabling `stream = false` for the Anthropic protocol, keep the output budget within the allowed range via the model's `max_output_size` or `max_completion_tokens`; for long thinking requests, also see `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS`.
+:::
+
 ## `thinking`
 
 `thinking` sets the global default behavior for Thinking mode.
@@ -458,6 +481,8 @@ Name matching follows the same rules as the same-named fields in an agent file: 
 [tools]
 disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 ```
+
+`disabled` can also be set via the `KIMI_CODE_TOOLS_DISABLED` environment variable (comma-separated, same semantics); when set it replaces this field wholesale and is never written back to the config file — handy for containers and CI where editing config is inconvenient. See [Environment variables](./env-vars.md#environment-switches).
 
 ::: warning Note
 Like the `tools` / `disallowedTools` fields of an agent file, this section shapes the tools shown to the model and is enforced again before execution. [Permission rules](#permission) remain a separate control for operations that require approval.

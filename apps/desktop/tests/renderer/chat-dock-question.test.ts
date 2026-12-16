@@ -17,8 +17,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       planArmed: ref(false),
       controlGoal: vi.fn(),
       togglePlanMode: vi.fn(),
-      cancelTask: vi.fn(),
-      dismissQuestion: vi.fn(),
     }),
   };
 });

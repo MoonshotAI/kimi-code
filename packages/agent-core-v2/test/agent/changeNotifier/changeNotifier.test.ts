@@ -40,7 +40,7 @@ import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import type { SecondaryModelConfig } from '#/session/subagent/configSection';
+import type { SecondaryModelConfig } from '#/features/subagent/session/configSection';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { AgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifierService';
