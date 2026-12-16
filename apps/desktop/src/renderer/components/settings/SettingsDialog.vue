@@ -1716,15 +1716,20 @@ defineExpose({ confirmDiscard });
   width: 184px;
   padding: 0 var(--space-2) var(--space-2);
   gap: 2px;
-  overflow-y: auto;
+  min-height: 0;
+  overflow: hidden;
   border-right: var(--p-hairline) solid var(--color-line);
   grid-area: tabs;
 }
 .settings-tab-list {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
-  flex: none;
+  min-height: 0;
+  overflow-y: auto;
+  padding-block: var(--p-focus-ring-w);
+  margin-block: calc(-1 * var(--p-focus-ring-w));
 }
 .tab {
   display: flex;
@@ -1894,8 +1899,8 @@ defineExpose({ confirmDiscard });
   }
   .settings-tabs {
     width: auto;
+    min-width: 0;
     padding: 0;
-    overflow-x: visible;
     border-right: none;
     border-bottom: var(--p-hairline) solid var(--color-line);
   }
@@ -1903,10 +1908,12 @@ defineExpose({ confirmDiscard });
     padding: var(--space-3);
   }
   .settings-tab-list {
+    flex: none;
     flex-direction: row;
     gap: var(--space-1);
     overflow-x: auto;
     padding: 0 var(--space-3) var(--space-2);
+    margin-block: 0;
   }
   .settings-region-header { padding: var(--space-3); }
   .body { padding-inline: var(--space-3); }
