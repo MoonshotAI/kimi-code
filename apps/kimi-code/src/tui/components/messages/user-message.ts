@@ -1,19 +1,21 @@
+import { visibleWidth, wrapTextWithAnsi, type Component } from '@moonshot-ai/pi-tui';
 import {
-  Spacer,
-  Text,
-  truncateToWidth,
-  visibleWidth,
-  wrapTextWithAnsi,
-  type Component,
-} from '@moonshot-ai/pi-tui';
+  AnsiComponentElement,
+  Box,
+  DOM_ELEMENT,
+  type DomComponent,
+  spansFromAnsi,
+  TextBlock,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { ImageThumbnail } from '#/tui/components/media/image-thumbnail';
 import { USER_MESSAGE_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ImageAttachment } from '#/tui/utils/image-attachment-store';
 import { findInlineSkillTokens } from '#/tui/utils/inline-skill-tokens';
+import { renderMessageLines } from '#/tui/utils/message-lines';
 import { markOsc133Zone } from '#/tui/utils/osc133';
-import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
+import { WidthRenderCache } from '#/tui/utils/render-cache';
 
 export function firstContentLineIndex(lines: string[]): number {
   let first = 0;
@@ -30,15 +32,17 @@ export function userMessageLineHeights(text: string, width: number, bullet?: str
     .map((line) => wrapTextWithAnsi(line.replaceAll('\t', '   '), contentWidth).length);
 }
 
-export class UserMessageComponent implements Component {
+export class UserMessageComponent implements DomComponent {
   private text: string;
-  private readonly bullet?: string;
+  private readonly marker: string;
   private readonly skillNames?: readonly string[];
-  private spacerComponent: Spacer;
   private imageThumbnails: ImageThumbnail[];
   private steerPending: boolean;
+  private readonly element = new Box();
+  private readonly markerBlock = new TextBlock();
+  private readonly body = new TextBlock();
 
-  private renderCache: { width: number; lines: string[] } | undefined;
+  private readonly renderCache = new WidthRenderCache();
 
   constructor(
     text: string,
@@ -48,15 +52,35 @@ export class UserMessageComponent implements Component {
     steerPending = false,
   ) {
     this.text = text;
-    this.bullet = bullet;
+    this.marker = bullet ?? USER_MESSAGE_BULLET;
     this.skillNames = skillNames;
     this.steerPending = steerPending;
-    this.spacerComponent = new Spacer(1);
     this.imageThumbnails = images?.map((img) => new ImageThumbnail(img)) ?? [];
+
+    const content = new Box();
+    Object.assign(content.style, { flexGrow: 1, flexBasis: 0 });
+    content.append(this.body, ...this.imageThumbnails.map((thumbnail) => new AnsiComponentElement(thumbnail)));
+    Object.assign(this.markerBlock.style, {
+      width: visibleWidth(this.marker),
+      flexShrink: 0,
+      userSelect: 'none',
+    });
+    Object.assign(this.element.style, { flexDirection: 'row', paddingTop: 1 });
+    this.element.append(this.markerBlock, content);
+    this.styleText();
   }
 
   private markRenderDirty(): void {
-    this.renderCache = undefined;
+    this.renderCache.clear();
+  }
+
+  private styleText(): void {
+    const text = this.colorText(this.text);
+    const shown = text.trim() !== '';
+    const style = (styled: string): string => (this.steerPending ? currentTheme.fade(styled) : styled);
+    const marker = shown && this.marker.length > 0 ? currentTheme.boldFg('roleUser', this.marker) : '';
+    this.markerBlock.replaceChildren(...spansFromAnsi(style(marker)));
+    this.body.replaceChildren(...(shown ? spansFromAnsi(style(text)) : []));
   }
 
   isSteerPending(): boolean {
@@ -67,6 +91,7 @@ export class UserMessageComponent implements Component {
     if (this.steerPending === pending) return;
     this.steerPending = pending;
     this.markRenderDirty();
+    this.styleText();
   }
 
   colorText(text: string): string {
@@ -99,67 +124,25 @@ export class UserMessageComponent implements Component {
 
   invalidate(): void {
     this.markRenderDirty();
+    this.styleText();
     for (const img of this.imageThumbnails) {
       img.invalidate?.();
     }
   }
 
+  [DOM_ELEMENT](): Box {
+    return this.element;
+  }
+
   render(width: number): string[] {
-    const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
-
-    if (
-      isRenderCacheEnabled() &&
-      this.renderCache !== undefined &&
-      this.renderCache.width === safeWidth
-    ) {
-      return this.renderCache.lines;
-    }
-
-    const marker = this.bullet ?? USER_MESSAGE_BULLET;
-    const bullet = marker.length > 0 ? currentTheme.boldFg('roleUser', marker) : '';
-    const bulletWidth = visibleWidth(bullet);
-    const contentWidth = Math.max(1, safeWidth - bulletWidth);
-
-    const lines: string[] = [];
-
-    for (const line of this.spacerComponent.render(safeWidth)) {
-      lines.push(line);
-    }
-
-    const textLines = new Text(this.colorText(this.text), 0, 0).render(contentWidth);
-    for (let i = 0; i < textLines.length; i++) {
-      const prefix = i === 0 ? bullet : ' '.repeat(bulletWidth);
-      const line = prefix + textLines[i];
-      lines.push(this.steerPending ? currentTheme.fade(line) : line);
-    }
-
-    for (const thumbnail of this.imageThumbnails) {
-      const imageLines = thumbnail.render(contentWidth);
-      for (const line of imageLines) {
-        lines.push(' '.repeat(bulletWidth) + line);
-      }
-    }
-
-    const rendered = markOsc133Zone(
-      lines.map((line) => {
-        if (isImageLine(line)) return line;
-        return truncateToWidth(line, safeWidth, '…');
-      }),
+    return this.renderCache.render(width, (safeWidth) =>
+      markOsc133Zone(renderMessageLines(this.element, safeWidth, visibleWidth(this.marker))),
     );
-    if (isRenderCacheEnabled()) {
-      this.renderCache = { width: safeWidth, lines: rendered };
-    }
-    return rendered;
   }
 }
 
 function normalizeSkillTokenName(name: string): string {
   return name.startsWith('skill:') ? name.slice('skill:'.length) : name;
-}
-
-function isImageLine(line: string): boolean {
-  return line.includes('\u001B_G') || line.includes('\u001B]1337;File=');
 }
 
 export class ReplayTurnBoundaryComponent implements Component {

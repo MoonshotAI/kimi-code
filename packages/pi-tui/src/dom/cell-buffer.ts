@@ -1,3 +1,4 @@
+import { type Color, colorToRgb } from "../colors.ts";
 import type { ParsedLine } from "./ansi-line.ts";
 
 export const ColorMode = {
@@ -10,6 +11,15 @@ export type ColorMode = (typeof ColorMode)[keyof typeof ColorMode];
 
 export function packColor(mode: ColorMode, value: number): number {
 	return ((mode << 24) | value) >>> 0;
+}
+
+export function cellColor(color: Color | undefined): number {
+	if (color === undefined) return 0;
+	if (color.kind === "indexed") {
+		return packColor(color.index < 16 ? ColorMode.Palette16 : ColorMode.Palette256, color.index);
+	}
+	const { r, g, b } = colorToRgb(color);
+	return packColor(ColorMode.Rgb, (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b));
 }
 
 export function colorMode(color: number): ColorMode {
