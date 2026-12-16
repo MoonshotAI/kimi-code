@@ -79,7 +79,7 @@ function submitRename(): void {
         :aria-label="t('mobile.back')"
         @click="emit('back')"
       >
-        <Icon name="chevron-left" size="lg" />
+        <Icon name="chevron-left" size="lg" class="mch-back-icon" />
       </IconButton>
     </div>
 
@@ -181,6 +181,8 @@ function submitRename(): void {
   </header>
 </template>
 
+<style scoped src="./mobile-shared.css"></style>
+
 <style scoped>
 .mch-left {
   display: flex;
@@ -190,6 +192,11 @@ function submitRename(): void {
 .mch-back {
   width: 40px;
   height: 44px;
+}
+.mch-back svg {
+  width: 28px;
+  height: 28px;
+  stroke-width: 2.2;
 }
 .mch-center {
   flex: 1;

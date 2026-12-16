@@ -252,8 +252,7 @@ function deleteFromSheet(id: string): void {
             @click="toggleCollapse(group.workspace.id)"
             @keydown.enter="toggleCollapse(group.workspace.id)"
           >
-            <Icon v-if="isCollapsed(group.workspace.id)" class="grp-folder" name="folder-closed" size="sm" />
-            <Icon v-else class="grp-folder" name="folder" size="sm" />
+            <Icon class="grp-folder" name="folder-closed" size="md" />
             <span class="grp-name">{{ group.workspace.name }}</span>
             <span class="grp-count">{{ items.length }}</span>
             <span class="grp-sp" />

@@ -70,7 +70,6 @@ describe('useIsWideMobile threshold for three-column layout', () => {
     const isWide = scope.run(() => useIsWideMobile())!;
     expect(isWide.value).toBe(true);
 
-    // Fold back to cover screen / regular phone portrait (<700px wide)
     setMatches(false);
     expect(isWide.value).toBe(false);
     scope.stop();

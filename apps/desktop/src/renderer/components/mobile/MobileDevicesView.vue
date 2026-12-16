@@ -80,13 +80,13 @@ function switchToDevice(device: RcDevice): void {
           <div class="mdv-cur-actions">
             <Button
               variant="secondary"
-              size="sm"
+              size="md"
               class="mdv-act-btn"
               @click="currentDevice && emit('openDevice', currentDevice.device_id)"
             >
               {{ t('mobile.viewQrLink') }}
             </Button>
-            <Button variant="secondary" size="sm" class="mdv-act-btn" @click="switchSheetOpen = true">
+            <Button variant="secondary" size="md" class="mdv-act-btn" @click="switchSheetOpen = true">
               {{ t('mobile.switchDevice') }}
             </Button>
           </div>
@@ -104,7 +104,7 @@ function switchToDevice(device: RcDevice): void {
           </div>
           <div v-else-if="props.controller.devicesError.value" class="mdv-state">
             <span class="mdv-err-text">{{ t('remoteControl.devicesLoadFailed') }}</span>
-            <Button variant="secondary" size="xs" @click="void props.controller.refreshDevices()">
+            <Button variant="secondary" size="md" @click="void props.controller.refreshDevices()">
               {{ t('remoteControl.retry') }}
             </Button>
           </div>
@@ -262,10 +262,15 @@ function switchToDevice(device: RcDevice): void {
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
-.mdv-act-btn {
-  flex: 1;
+.mdv .mdv-act-btn {
+  flex: 1 1 0;
   min-width: 0;
-  font-size: var(--text-xs);
+  height: 40px;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  border-radius: var(--radius-lg);
 }
 .mdv-list {
   display: flex;

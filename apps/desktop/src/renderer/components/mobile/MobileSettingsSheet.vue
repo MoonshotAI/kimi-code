@@ -10,17 +10,15 @@ import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
 import { runningSendModeOptions, useConfirmDialog, useRunningSendMode } from '@moonshot-ai/app-client/composables';
 import type { RunningSendMode, SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import {
-  hasDesktopBridge,
   isRcLocation,
   managedWorkspaceDisplayName,
   quotaUsageRows,
   usagePercent,
 } from '@moonshot-ai/app-core/lib';
-import { BottomSheet, FontSettingsPage, FontSettingsRow, ProvidersPanel, useSettingsSubpage } from '@moonshot-ai/app-components';
-import type { FontTarget } from '@moonshot-ai/app-core/composables';
+import { BottomSheet, ProvidersPanel } from '@moonshot-ai/app-components';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
-import { Avatar, Button, Icon, SegmentedControl, Spinner, Switch } from '@moonshot-ai/app-ui';
+import { Avatar, Button, Icon, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 const { isConfirmOpen } = useConfirmDialog();
@@ -75,19 +73,15 @@ type SubpageView =
   | 'account'
   | 'usage'
   | 'appearance'
-  | 'font'
   | 'runningSend'
   | 'providers';
 
 const view = ref<SubpageView>('main');
-const fontPage = useSettingsSubpage<FontTarget>();
-const fontPageTarget = fontPage.page;
 
 watch(
   [() => props.modelValue, () => props.initialTab],
   ([open]) => {
     view.value = open && props.initialTab === 'providers' ? 'providers' : 'main';
-    fontPage.reset();
   },
   { immediate: true },
 );
@@ -112,13 +106,11 @@ const emit = defineEmits<{
 const accountLevel = computed(() => props.managedUserInfo?.userLevelName?.trim() ?? '');
 const signedIn = computed(() => props.managedProviderStatus === 'authenticated');
 const rcMode = isRcLocation(window.location);
-const desktopBridge = hasDesktopBridge();
 
 const sheetTitle = computed(() => {
   if (view.value === 'account') return t('mobile.groupAccount');
   if (view.value === 'usage') return t('settings.planUsage.title');
   if (view.value === 'appearance') return t('theme.colorSchemeLabel');
-  if (view.value === 'font') return t('settings.uiFontSize');
   if (view.value === 'runningSend') return t('settings.runningSendMode');
   if (view.value === 'providers') return t('settings.tabs.providers');
   return '';
@@ -126,13 +118,12 @@ const sheetTitle = computed(() => {
 
 const sheetShowBack = computed(
   () =>
-    fontPageTarget.value === null &&
     view.value !== 'main' &&
     view.value !== 'providers',
 );
 
 const sheetCloseOnEsc = computed(
-  () => !isConfirmOpen.value && effortSwitchConfirmPending.value === null && fontPageTarget.value === null,
+  () => !isConfirmOpen.value && effortSwitchConfirmPending.value === null,
 );
 
 function onSheetBack(): void {
@@ -145,29 +136,9 @@ const themeLabel = computed(() => {
   return t('theme.system');
 });
 
-const fontScaleLabel = computed(() => {
-  switch (props.fontScale) {
-    case 'small': return t('settings.uiFontSizeSmall');
-    case 'large': return t('settings.uiFontSizeLarge');
-    case 'xlarge': return t('settings.uiFontSizeXlarge');
-    default: return t('settings.uiFontSizeMedium');
-  }
-});
-
 const runningSendLabel = computed(() => {
   return runningSendMode.value === 'queue' ? t('settings.runningSendQueue') : t('settings.runningSendSteer');
 });
-
-const fontScaleOptions = computed(() => [
-  { value: 'small', label: t('settings.uiFontSizeSmall') },
-  { value: 'medium', label: t('settings.uiFontSizeMedium') },
-  { value: 'large', label: t('settings.uiFontSizeLarge') },
-  { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
-]);
-
-const fontTargets = computed<FontTarget[]>(() =>
-  desktopBridge ? ['ui', 'transcript', 'code', 'terminal'] : ['ui', 'transcript', 'code'],
-);
 
 const homeUsagePct = ref<string | null>(null);
 let usageSeq = 0;
@@ -277,18 +248,13 @@ function onLogout(): void {
   <BottomSheet
     class="m-pref-sheet"
     :model-value="modelValue"
-    :title="fontPageTarget ? '' : sheetTitle"
+    :title="sheetTitle"
     :show-back="sheetShowBack"
     :close-on-esc="sheetCloseOnEsc"
     @update:model-value="emit('update:modelValue', $event)"
     @back="onSheetBack"
   >
-    <div v-if="fontPageTarget" class="font-page">
-      <FontSettingsPage :key="fontPageTarget" :target="fontPageTarget" source-panel="mobile_settings" @back="fontPage.back()" />
-    </div>
-
-    <template v-else>
-      <div v-show="view === 'main'" class="pref-home">
+    <div v-show="view === 'main'" class="pref-home">
         <div class="pref-topbar">
           <button
             type="button"
@@ -338,29 +304,9 @@ function onLogout(): void {
         </div>
 
         <div class="pref-card pref-prefs">
-          <button
-            type="button"
-            class="pref-row pref-line-btn"
-            role="switch"
-            :aria-checked="notify"
-            :aria-disabled="notifyPermission === 'denied'"
-            @click="notifyPermission !== 'denied' && emit('setNotify', !notify)"
-          >
-            <span class="pref-row-main row-inline">{{ t('mobile.notifyLabel') }}</span>
-            <Switch :model-value="notify && notifyPermission !== 'denied'" size="lg" decorative />
-          </button>
-          <div class="pref-inset-sep" />
-
           <button type="button" class="pref-row pref-line-btn" @click="view = 'appearance'">
             <span class="pref-row-main row-inline">{{ t('theme.colorSchemeLabel') }}</span>
             <span class="pref-line-val">{{ themeLabel }}</span>
-            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
-          </button>
-          <div class="pref-inset-sep" />
-
-          <button type="button" class="pref-row pref-line-btn" @click="view = 'font'">
-            <span class="pref-row-main row-inline">{{ t('settings.uiFontSize') }}</span>
-            <span class="pref-line-val">{{ fontScaleLabel }}</span>
             <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
           </button>
           <div class="pref-inset-sep" />
@@ -470,15 +416,6 @@ function onLogout(): void {
           </div>
         </template>
 
-        <div class="group-title">{{ t('settings.tabs.providers') }}</div>
-        <div class="card">
-          <button type="button" class="srow" @click="view = 'providers'">
-            <span class="srow-main">
-              <span class="srow-label">{{ t('settings.tabs.providers') }}</span>
-            </span>
-            <Icon name="chevron-right" size="sm" aria-hidden="true" />
-          </button>
-        </div>
       </div>
 
       <div v-if="view === 'usage'" class="pref-usage-sub">
@@ -497,22 +434,6 @@ function onLogout(): void {
             ]"
             @update:model-value="onColorScheme"
           />
-        </div>
-      </div>
-
-      <div v-if="view === 'font'" class="pref-sub">
-        <div class="group-title">{{ t('settings.uiFontSize') }}</div>
-        <div class="card">
-          <div class="srow read-only">
-            <SegmentedControl
-              class="pref-full-seg"
-              :model-value="fontScale"
-              :options="fontScaleOptions"
-              :aria-label="t('settings.uiFontSize')"
-              @update:model-value="emit('setFontScale', $event as FontScale)"
-            />
-          </div>
-          <FontSettingsRow v-for="t in fontTargets" :key="t" :target="t" @open="fontPage.open" />
         </div>
       </div>
 
@@ -537,7 +458,6 @@ function onLogout(): void {
       <div v-if="view === 'providers'" class="pref-sub">
         <ProvidersPanel @login="emit('login')" />
       </div>
-    </template>
   </BottomSheet>
 </template>
 

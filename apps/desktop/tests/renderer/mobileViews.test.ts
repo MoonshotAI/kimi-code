@@ -153,7 +153,6 @@ describe('MobileAppShell list/detail and wide/narrow transitions', () => {
     expect(visible(host.querySelector('.ms-bottom-tabs'))).toBe(true);
     expect(visible(host.querySelector('.ms-sidebar'))).toBe(true);
 
-    // Tapping a session row moves shell into narrow chat detail (hide bottom tabs, expose chat)
     host.querySelector<HTMLButtonElement>('.ms-sidebar .s-row-btn')!.click();
     await nextTick();
 
@@ -161,12 +160,10 @@ describe('MobileAppShell list/detail and wide/narrow transitions', () => {
     expect(visible(host.querySelector('.ms-chat-head'))).toBe(true);
     expect(host.querySelector('.ms-chat-head .mch-back')).not.toBeNull();
 
-    // Back to list root restores bottom tabs
     host.querySelector<HTMLButtonElement>('.ms-chat-head .mch-back')!.click();
     await nextTick();
     expect(visible(host.querySelector('.ms-bottom-tabs'))).toBe(true);
 
-    // Expanding to Duo inner width turns on three-column mode with rail tabs and no back arrow in right pane
     env.setWide(true);
     await nextTick();
     expect(document.body.classList.contains('m-duo-wide')).toBe(true);
@@ -174,7 +171,6 @@ describe('MobileAppShell list/detail and wide/narrow transitions', () => {
     expect(visible(host.querySelector('.ms-rail'))).toBe(true);
     expect(host.querySelector('.ms-chat-head .mch-back')).toBeNull();
 
-    // Folding back restores single-column phone shell cleanly (body class removed)
     env.setWide(false);
     await nextTick();
     expect(document.body.classList.contains('m-duo-wide')).toBe(false);

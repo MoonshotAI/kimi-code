@@ -182,7 +182,7 @@ function formatTime(iso: string): string {
             <div class="mdd-share-info">
               <div class="mdd-share-title">{{ t('mobile.scanQrTitle') }}</div>
               <div class="mdd-share-sub">{{ t('mobile.scanQrHint') }}</div>
-              <Button variant="secondary" size="sm" class="mdd-copy-btn" @click="onCopyLink">
+              <Button variant="secondary" size="md" class="mdd-copy-btn" @click="onCopyLink">
                 <Icon :name="copied ? 'check' : 'copy'" size="sm" />
                 <span>{{ copied ? t('remoteControl.copied') : t('remoteControl.copyLink') }}</span>
               </Button>
@@ -211,10 +211,10 @@ function formatTime(iso: string): string {
               />
               <div v-if="renameFailed" class="mdd-rename-err">{{ t('devices.renameFailed') }}</div>
               <div class="mdd-rename-actions">
-                <Button variant="secondary" size="sm" :disabled="renameBusy" @click="renaming = false">
+                <Button variant="secondary" size="md" class="mdd-rename-btn" :disabled="renameBusy" @click="renaming = false">
                   {{ t('remoteControl.cancel') }}
                 </Button>
-                <Button variant="primary" size="sm" :loading="renameBusy" @click="void submitRename()">
+                <Button variant="primary" size="md" class="mdd-rename-btn" :loading="renameBusy" @click="void submitRename()">
                   {{ t('remoteControl.save') }}
                 </Button>
               </div>
@@ -387,8 +387,13 @@ function formatTime(iso: string): string {
   color: var(--color-text-muted);
   line-height: 1.4;
 }
-.mdd-copy-btn {
+.mdd-share-info .mdd-copy-btn {
   margin-top: var(--space-2);
+  height: 36px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  border-radius: var(--radius-md);
 }
 .mdd-action-row {
   display: flex;
@@ -452,7 +457,16 @@ function formatTime(iso: string): string {
   background: var(--color-bg);
   border-top: var(--p-hairline) solid var(--color-line);
 }
-.mdd-switch-btn {
+.mdd-rename-actions .mdd-rename-btn {
+  flex: 1;
+  height: 36px;
+  min-height: 36px;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.mdd-footer .mdd-switch-btn {
   width: 100%;
+  height: 48px;
+  font-size: var(--text-base);
 }
 </style>

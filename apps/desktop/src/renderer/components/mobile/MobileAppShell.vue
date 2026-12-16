@@ -329,7 +329,7 @@ defineExpose({ openAddProject });
               :aria-label="t('sidebar.newChat')"
               @click="onCreateSession"
             >
-              <Icon name="plus" size="md" />
+              <Icon name="chat-new" size="lg" />
             </button>
             <button
               v-else-if="activeTab === 'projects'"
@@ -362,6 +362,12 @@ defineExpose({ openAddProject });
 
         <div class="ms-list-body">
           <div v-show="activeTab === 'sessions'" class="ms-tab-pane">
+            <div class="ms-new-chat-bar">
+              <button type="button" class="ms-new-chat-btn" @click="onCreateSession">
+                <Icon name="chat-new" size="md" class="ms-new-chat-icon" />
+                <span>{{ t('sidebar.newChat') }}</span>
+              </button>
+            </div>
             <MobileSessionListView
               v-bind="listSharedProps"
               :compact="isWideMobile"
@@ -520,7 +526,7 @@ defineExpose({ openAddProject });
 }
 .ms-list-head {
   flex: none;
-  padding: var(--safe-top, 0px) var(--space-4) var(--space-2);
+  padding: max(var(--safe-top, 0px), 12px) var(--space-4) var(--space-2);
   background: var(--color-bg);
 }
 .ms-lh-top {
@@ -621,13 +627,41 @@ defineExpose({ openAddProject });
   display: flex;
   flex-direction: column;
 }
+.ms-new-chat-bar {
+  flex: none;
+  padding: var(--space-1) var(--space-4) var(--space-2);
+}
+.ms-new-chat-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 42px;
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  text-align: left;
+}
+.ms-new-chat-btn:active {
+  background: var(--color-hover);
+}
+.ms-new-chat-icon {
+  flex: none;
+  color: var(--color-accent);
+}
 .ms-filter-head {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: calc(var(--safe-top, 0px) + var(--space-3)) var(--space-3) var(--space-2);
+  padding: max(var(--safe-top, 0px), 14px) var(--space-3) var(--space-2);
   border-bottom: var(--p-hairline) solid var(--color-line);
 }
 .ms-filter-pill {
@@ -738,6 +772,10 @@ defineExpose({ openAddProject });
   color: var(--color-text);
   cursor: pointer;
 }
+.ms-cover-back svg {
+  width: 28px;
+  height: 28px;
+}
 .ms-cover-title {
   flex: 1;
   min-width: 0;
@@ -835,7 +873,7 @@ defineExpose({ openAddProject });
 <style>
 .app.mobile > .con {
   position: absolute;
-  top: calc(52px + var(--safe-top, 0px));
+  top: calc(52px + max(var(--safe-top, 0px), 12px));
   left: 0;
   right: 0;
   bottom: 0;
@@ -850,7 +888,22 @@ body.m-duo-wide .app.mobile > .con {
   right: 64px;
 }
 
-/* Composer single-line pill row + model-pill row underneath (mobile shell only) */
+.app.mobile .con.mobile .panes:not(.is-transcript) .content-wrap {
+  padding-bottom: calc(4px + var(--safe-bottom, 0px)) !important;
+}
+.app.mobile .con.mobile .empty-spacer.empty-tail {
+  flex: 0 0 0px;
+  height: 0;
+  min-height: 0;
+  padding: 0;
+}
+.app.mobile .con.mobile .empty-hint {
+  padding-bottom: var(--space-4);
+}
+.app.mobile .con.mobile .empty-logo {
+  width: min(220px, 54vw);
+}
+
 .app.mobile .con.mobile .composer {
   padding: 6px 12px calc(10px + var(--safe-bottom, 0px)) 12px;
   background: transparent;
@@ -861,10 +914,11 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile .con.mobile .composer-card {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
-  align-items: center;
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
+  grid-template-rows: auto auto;
   column-gap: 0;
-  row-gap: 6px;
+  row-gap: 0;
+  align-items: center;
   padding: 0;
   position: relative;
   background: transparent;
@@ -877,11 +931,15 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile .con.mobile .composer-card::before {
   content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 50px;
+  position: static;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  align-self: stretch;
+  justify-self: stretch;
+  width: auto;
+  height: auto;
+  min-height: 50px;
+  margin: 0;
   border-radius: 25px;
   background: var(--color-composer-bg);
   border: var(--p-hairline) solid var(--color-composer-line);
@@ -892,7 +950,8 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile .con.mobile .composer-card .toolbar,
 .app.mobile .con.mobile .composer-card .toolbar-left,
-.app.mobile .con.mobile .composer-card .toolbar-right {
+.app.mobile .con.mobile .composer-card .toolbar-right,
+.app.mobile .con.mobile .composer-card .toolbar .ui-tip {
   display: contents;
 }
 .app.mobile .con.mobile .composer-card .perm-pill {
@@ -903,10 +962,12 @@ body.m-duo-wide .app.mobile > .con {
   grid-row: 1;
   position: relative;
   z-index: 1;
-  width: 44px;
+  width: 40px;
   height: 50px;
+  min-height: 50px;
   margin: 0;
   padding: 0;
+  align-self: center;
   justify-self: center;
   justify-content: center;
   border: none;
@@ -921,7 +982,9 @@ body.m-duo-wide .app.mobile > .con {
   z-index: 1;
   min-height: 50px;
   height: auto;
-  padding: 0 2px;
+  padding: 12px 4px;
+  box-sizing: border-box;
+  margin: 0;
   display: flex;
   align-items: center;
   background: transparent;
@@ -930,13 +993,15 @@ body.m-duo-wide .app.mobile > .con {
 .app.mobile .con.mobile .composer-card .input-row {
   width: 100%;
   flex: 1;
+  margin: 0;
   align-items: center;
 }
 .app.mobile .con.mobile .composer-card .ph {
   min-height: 24px;
   margin: 0;
-  font-size: 15px;
-  line-height: 1.5;
+  padding: 0;
+  font-size: 16px;
+  line-height: 24px;
 }
 .app.mobile .con.mobile .composer-card .ph .ProseMirror {
   min-height: 24px;
@@ -949,9 +1014,37 @@ body.m-duo-wide .app.mobile > .con {
   grid-column: 3;
   grid-row: 1;
   position: relative;
-  z-index: 1;
-  justify-self: center;
+  z-index: 2;
   align-self: center;
+  justify-self: center;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius-full);
+}
+.app.mobile .con.mobile .composer-card:has(.stop) .send {
+  display: none;
+}
+.app.mobile .con.mobile .composer-card .stop {
+  background: var(--color-send-bg);
+  color: var(--color-send-icon);
+  border: none;
+  box-shadow: var(--shadow-send);
+}
+.app.mobile .con.mobile .composer-card .stop:hover,
+.app.mobile .con.mobile .composer-card .stop.is-armed {
+  background: var(--color-send-bg-hover);
+  color: var(--color-send-icon);
+}
+.app.mobile .con.mobile .composer-card .stop svg {
+  width: 26px;
+  height: 26px;
+}
+.app.mobile .con.mobile .composer-card .stop-esc {
+  display: none;
 }
 .app.mobile .con.mobile .composer-card .model-pill {
   grid-column: 1 / 3;
@@ -962,7 +1055,8 @@ body.m-duo-wide .app.mobile > .con {
   align-self: center;
   min-width: 0;
   max-width: 100%;
-  margin-left: 4px;
+  height: 30px;
+  margin: 4px 0 0 8px;
 }
 .app.mobile .con.mobile .composer-card .model-pill .mp-name {
   flex: 0 1 auto;
@@ -975,18 +1069,19 @@ body.m-duo-wide .app.mobile > .con {
   z-index: 1;
   justify-self: center;
   align-self: center;
+  margin-top: 4px;
 }
 .app.mobile .con.mobile .composer-card .composer-media-rail {
   grid-column: 1 / -1;
   grid-row: 3;
-  margin-top: 2px;
+  margin-top: 6px;
 }
 .app.mobile .con.mobile .composer-card .swarm-chip,
 .app.mobile .con.mobile .composer-card .tower-chip {
   grid-column: 1 / -1;
-  grid-row: 4;
+  grid-row: 3;
   justify-self: start;
-  margin-left: 6px;
+  margin: 4px 0 0 6px;
 }
 .app.mobile .con.mobile .composer-card .ctx-card {
   position: fixed;

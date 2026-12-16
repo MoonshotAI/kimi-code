@@ -55,7 +55,7 @@ function sessionCountOf(g: WorkspaceGroup): number {
           class="mpv-card"
           @click="emit('openProject', g.workspace.id)"
         >
-          <span class="mpv-icon"><Icon name="folder" size="md" /></span>
+          <span class="mpv-icon"><Icon name="folder-closed" size="lg" /></span>
           <span class="mpv-body">
             <span class="mpv-name">{{ g.workspace.name }}</span>
             <span class="mpv-path">{{ g.workspace.shortPath || g.workspace.root }}</span>
