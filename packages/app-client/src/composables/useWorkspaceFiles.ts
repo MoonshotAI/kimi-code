@@ -125,8 +125,8 @@ export function useWorkspaceFiles() {
   async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
     const root = options?.root;
-    const requestKey = root === undefined ? undefined : `${sessionId}\0${root}`;
-    const requestSeq = requestKey === undefined ? 0 : store.nextGitStatusRequestSeq(requestKey);
+    const requestKey = root === undefined ? sessionId : `${sessionId}\0${root}`;
+    const requestSeq = store.nextGitStatusRequestSeq(requestKey);
     try {
       const api = getClientApi();
       const result = await (options === undefined
@@ -135,7 +135,7 @@ export function useWorkspaceFiles() {
           ? api.getGitStatus(sessionId, undefined, options)
           : api.getGitStatus(sessionId, { root: options.root }, options));
       if (options?.signal?.aborted) return;
-      if (requestKey !== undefined && !store.isGitStatusRequestCurrent(requestKey, requestSeq)) return;
+      if (!store.isGitStatusRequestCurrent(requestKey, requestSeq)) return;
       if (options?.root !== undefined) {
         store.setSessionRootGitStatus(sessionId, options.root, result);
         return;

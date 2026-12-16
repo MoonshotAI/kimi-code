@@ -43,6 +43,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
   const gitStatusBySession = ref<Record<string, GitStatusEntry>>({});
   const gitStatusBySessionRoot = ref<Record<string, Record<string, GitStatusEntry>>>({});
   const gitStatusRequestSeqBySessionRoot = new Map<string, number>();
+  let gitStatusRequestSeq = 0;
 
   let fileDiffAbortController: AbortController | undefined;
 
@@ -121,7 +122,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
   }
 
   function nextGitStatusRequestSeq(requestKey: string): number {
-    const next = (gitStatusRequestSeqBySessionRoot.get(requestKey) ?? 0) + 1;
+    const next = ++gitStatusRequestSeq;
     gitStatusRequestSeqBySessionRoot.set(requestKey, next);
     return next;
   }
@@ -145,6 +146,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
   function clearSessionGitStatus(sid: string): void {
     delete gitStatusBySession.value[sid];
     delete gitStatusBySessionRoot.value[sid];
+    gitStatusRequestSeqBySessionRoot.delete(sid);
     for (const key of gitStatusRequestSeqBySessionRoot.keys()) {
       if (key.startsWith(`${sid}\0`)) gitStatusRequestSeqBySessionRoot.delete(key);
     }
