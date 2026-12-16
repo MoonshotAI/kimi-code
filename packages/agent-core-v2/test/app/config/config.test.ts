@@ -48,6 +48,7 @@ import {
 import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
 import { IMAGE_SECTION } from '#/agent/media/configSection';
 import type { ImageConfig } from '#/agent/media/imageConfig';
+import { TOOLS_DISABLED_ENV, TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import {
   TOKEN_COUNTING_SECTION,
@@ -864,6 +865,72 @@ describe('services config section env bindings', () => {
     );
 
     disposables.dispose();
+  });
+});
+
+describe('tools config section env bindings', () => {
+  function createConfig(env: Record<string, string>): {
+    config: IConfigService;
+    disposables: DisposableStore;
+  } {
+    const disposables = new DisposableStore();
+    const ix = disposables.add(configContainer());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    return { config: ix.get(IConfigService), disposables };
+  }
+
+  it('parses comma-separated KIMI_CODE_TOOLS_DISABLED and replaces [tools].disabled', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = createConfig(env);
+    await config.ready;
+    await config.set(TOOLS_SECTION, { disabled: ['Read'] });
+
+    env[TOOLS_DISABLED_ENV] = 'Agent, Bash ,mcp__github__*,';
+    expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual([
+      'Agent',
+      'Bash',
+      'mcp__github__*',
+    ]);
+
+    for (const blank of ['', '   ', ' , , ']) {
+      env[TOOLS_DISABLED_ENV] = blank;
+      expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual(['Read']);
+    }
+
+    delete env[TOOLS_DISABLED_ENV];
+    expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual(['Read']);
+
+    disposables.dispose();
+  });
+
+  it('strips env-derived disabled list before persisting a round-tripped effective value', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = createConfig(env);
+    await config.ready;
+    await config.set(TOOLS_SECTION, { enabled: ['Read', 'Bash'], disabled: ['Read'] });
+
+    env[TOOLS_DISABLED_ENV] = 'Agent,mcp__github__*';
+    const effective = config.get<ToolsConfig>(TOOLS_SECTION);
+    expect(effective?.disabled).toEqual(['Agent', 'mcp__github__*']);
+
+    await config.replace(TOOLS_SECTION, effective);
+    await config.set(TOOLS_SECTION, { enabled: ['Read'] });
+    expect(config.inspect<ToolsConfig>(TOOLS_SECTION).userValue).toEqual({
+      enabled: ['Read'],
+      disabled: ['Read'],
+    });
+    disposables.dispose();
+
+    const empty = createConfig({ [TOOLS_DISABLED_ENV]: 'Agent,mcp__github__*' });
+    await empty.config.ready;
+    await empty.config.set(TOOLS_SECTION, empty.config.get<ToolsConfig>(TOOLS_SECTION));
+    expect(empty.config.inspect<ToolsConfig>(TOOLS_SECTION).userValue).toBeUndefined();
+    empty.disposables.dispose();
   });
 });
 
