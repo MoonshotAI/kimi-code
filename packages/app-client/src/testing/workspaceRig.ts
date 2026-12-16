@@ -6,7 +6,6 @@ import { createSessionRoute } from '../client/sessionRoute';
 import { createSessionSelection } from '../client/sessionSelection';
 import { createSessionActions } from '../client/sessionActions';
 import { usePromptPipeline, type PromptPipelineDeps } from '../client/usePromptPipeline';
-import type { ExtendedState } from '../client/types';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { useGoalActions } from '../composables/useGoalActions';
@@ -35,7 +34,7 @@ export interface WorkspaceRigDeps extends Omit<PromptPipelineDeps, 'selectSessio
   markSessionStatusSettled: (sessionId: string) => void;
 }
 
-export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDeps) {
+export function createWorkspaceRig(deps: WorkspaceRigDeps) {
   const sessionSelection = createSessionSelection({
     modelProvider: deps.modelProvider,
     hasLoadedMessages: deps.hasLoadedMessages,
@@ -45,14 +44,14 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     setActiveSessionId: deps.setActiveSessionId,
     writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
   });
-  const sessionRoute = createSessionRoute(rawState, {
+  const sessionRoute = createSessionRoute({
     selectSession: sessionSelection.selectSession,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
     setActiveSessionId: deps.setActiveSessionId,
     beginNavigation: sessionSelection.beginNavigation,
     isCurrentNavigation: sessionSelection.isCurrentNavigation,
   });
-  const promptPipeline = usePromptPipeline(rawState, {
+  const promptPipeline = usePromptPipeline({
     sideChat: deps.sideChat,
     modelProvider: deps.modelProvider,
     activity: deps.activity,
@@ -78,7 +77,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     promptBacklog: promptPipeline.promptBacklog,
     isCompactionRunning: (sessionId) => deps.isCompacting?.(sessionId) === true,
   });
-  const workspaceBoot = createWorkspaceBoot(rawState, {
+  const workspaceBoot = createWorkspaceBoot({
     connectEventsIfNeeded: deps.connectEventsIfNeeded,
     modelProvider: deps.modelProvider,
     bindSessionRoute: sessionRoute.bindSessionRoute,

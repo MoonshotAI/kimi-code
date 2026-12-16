@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createInitialState } from '@moonshot-ai/app-core/api';
 import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '@moonshot-ai/app-core/api';
 import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '@moonshot-ai/app-core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../src/client/boot';
@@ -7,7 +6,6 @@ import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { sessionReadScope, workspaceReadScope } from '../src/client/observationScope';
-import type { ExtendedState } from '../src/client/types';
 import { authStore } from '../src/stores/auth';
 import { configStore } from '../src/stores/config';
 import { connectionStore } from '../src/stores/connection';
@@ -115,7 +113,6 @@ const boots: UseWorkspaceBoot[] = [];
 const storage = new Map<string, string>();
 
 function setup() {
-  const state = createInitialState() as ExtendedState;
   sessionShellStore().mainView = 'chat';
   sessionShellStore().loading = false;
   const selectSession = vi.fn(async (id: string) => { sessionsStore().setActiveSessionId(id); });
@@ -134,9 +131,9 @@ function setup() {
     sessionSelection: { selectSession, fetchSessionIntoList, backfillPinnedSession },
     resumeObservationReads: vi.fn(),
   };
-  const boot = createWorkspaceBoot(state, deps as unknown as WorkspaceBootDeps);
+  const boot = createWorkspaceBoot(deps as unknown as WorkspaceBootDeps);
   boots.push(boot);
-  return { state, boot, deps };
+  return { boot, deps };
 }
 
 beforeEach(() => {
@@ -280,9 +277,9 @@ describe('workspace boot foreground and follow-up reads', () => {
   });
 
   it('refreshes the flat sidebar after reload without blocking completion', async () => {
-    const { boot, state } = setup();
+    const { boot } = setup();
     await boot.load();
-    state.flatSessionsSeeded = true;
+    sessionListStore().flatSessionsSeeded = true;
     const flat = deferred<{ items: []; hasMore: false; nextPageToken: null; total: number }>();
     api.listSessions.mockReturnValue(flat.promise);
 
