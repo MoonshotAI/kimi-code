@@ -31,10 +31,10 @@
 #   permission               src/agent/permissionRules/configSection.ts
 #   providers                src/features/providerCatalog/config/configSection.ts
 #   read                     src/agent/tools/os/read/configSection.ts
-#   secondaryModel           src/session/subagent/configSection.ts
+#   secondaryModel           src/features/subagent/session/configSection.ts
 #   services                 src/features/web/config/configSection.ts
 #   skills                   src/features/skill/catalog/configSection.ts
-#   subagent                 src/session/subagent/configSection.ts
+#   subagent                 src/features/subagent/session/configSection.ts
 #   swarm                    src/features/swarm/configSection.ts
 #   task                     src/agent/task/configSection.ts
 #   thinking                 src/features/providerCatalog/config/configSection.ts
@@ -398,7 +398,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # secondaryModel (config.toml: secondary_model)
-#   owner: src/session/subagent/configSection.ts
+#   owner: src/features/subagent/session/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -454,7 +454,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # subagent
-#   owner: src/session/subagent/configSection.ts
+#   owner: src/features/subagent/session/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:

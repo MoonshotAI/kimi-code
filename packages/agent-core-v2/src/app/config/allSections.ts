@@ -17,7 +17,7 @@ import '#/app/watch/configSection';
 import '#/app/agentIdentity/configSection';
 import '#/features/externalHooks/configSection';
 import '#/features/swarm/configSection';
-import '#/session/subagent/configSection';
+import '#/features/subagent/session/configSection';
 import '#/agent/toolPolicy/configSection';
 import '#/agent/permissionMode/configSection';
 import '#/app/update/configSection';

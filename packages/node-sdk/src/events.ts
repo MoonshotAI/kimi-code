@@ -77,7 +77,7 @@ export type {
   SubagentCompletedEvent,
   SubagentFailedEvent,
   SubagentCancelledEvent,
-} from '@moonshot-ai/agent-core-v2/session/subagent/mirrorAgentRun';
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/mirrorAgentRun';
 export type { SubagentSuspendedEvent } from '@moonshot-ai/agent-core-v2/features/swarm/session/sessionSwarmService';
 
 export type {

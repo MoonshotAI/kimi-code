@@ -32,25 +32,25 @@ import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalo
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
   SECONDARY_MODEL_SECTION,
-} from '#/session/subagent/configSection';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import { SessionSubagentService } from '#/session/subagent/subagentService';
+} from '#/features/subagent/session/configSection';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import { SessionSubagentService } from '#/features/subagent/session/subagentService';
 import {
   type SpawnedSubagent,
   type SpawnSubagentOptions,
   type SubagentSpawnPlan,
   type SubagentSpawnPlanInput,
-} from '#/session/subagent/spawn';
+} from '#/features/subagent/session/spawn';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 
-import { stubLog } from '../../_base/log/stubs';
-import { stubFlag } from '../../app/flag/stubs';
-import { StubConfigService } from '../../stubs';
-import { stubAgentContext } from '../../agent/agentContext/stubs';
+import { stubLog } from '../../../_base/log/stubs';
+import { stubFlag } from '../../../app/flag/stubs';
+import { StubConfigService } from '../../../stubs';
+import { stubAgentContext } from '../../../agent/agentContext/stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const CALLER_ID = 'main';

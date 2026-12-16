@@ -9,11 +9,11 @@ import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import {
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
-} from '#/session/subagent/configSection';
-import { ISessionSubagentModelsValidationService } from '#/session/subagent/subagentModelsValidation';
-import { SessionSubagentModelsValidationService } from '#/session/subagent/subagentModelsValidationService';
+} from '#/features/subagent/session/configSection';
+import { ISessionSubagentModelsValidationService } from '#/features/subagent/session/subagentModelsValidation';
+import { SessionSubagentModelsValidationService } from '#/features/subagent/session/subagentModelsValidationService';
 
-import { StubConfigService } from '../../stubs';
+import { StubConfigService } from '../../../stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 describe('SessionSubagentModelsValidationService', () => {

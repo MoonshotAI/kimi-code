@@ -67,11 +67,11 @@
 //   prompt.aborted                     (none)                                                     src/agent/prompt/promptEvents.ts
 //   prompt.completed                   (none)                                                     src/agent/prompt/promptEvents.ts
 //   prompt.steered                     (none)                                                     src/agent/prompt/promptEvents.ts
-//   subagent.cancelled                 (none)                                                     src/session/subagent/mirrorAgentRun.ts
-//   subagent.completed                 (none)                                                     src/session/subagent/mirrorAgentRun.ts
-//   subagent.failed                    (none)                                                     src/session/subagent/mirrorAgentRun.ts
-//   subagent.spawned                   (none)                                                     src/session/subagent/mirrorAgentRun.ts
-//   subagent.started                   (none)                                                     src/session/subagent/mirrorAgentRun.ts
+//   subagent.cancelled                 (none)                                                     src/features/subagent/session/mirrorAgentRun.ts
+//   subagent.completed                 (none)                                                     src/features/subagent/session/mirrorAgentRun.ts
+//   subagent.failed                    (none)                                                     src/features/subagent/session/mirrorAgentRun.ts
+//   subagent.spawned                   (none)                                                     src/features/subagent/session/mirrorAgentRun.ts
+//   subagent.started                   (none)                                                     src/features/subagent/session/mirrorAgentRun.ts
 //   swarm_mode.enter                   swarm                                                      src/features/swarm/swarmOps.ts
 //   swarm_mode.exit                    swarm                                                      src/features/swarm/swarmOps.ts
 //   task.started                       task                                                       src/agent/task/taskOps.ts
@@ -684,7 +684,7 @@ interface PromptSteeredPayload {
 
 /**
  * states: (none)
- * owner: src/session/subagent/mirrorAgentRun.ts
+ * owner: src/features/subagent/session/mirrorAgentRun.ts
  */
 interface SubagentCancelledPayload {
   _name: 'subagent.cancelled';
@@ -693,7 +693,7 @@ interface SubagentCancelledPayload {
 
 /**
  * states: (none)
- * owner: src/session/subagent/mirrorAgentRun.ts
+ * owner: src/features/subagent/session/mirrorAgentRun.ts
  */
 interface SubagentCompletedPayload {
   _name: 'subagent.completed';
@@ -705,7 +705,7 @@ interface SubagentCompletedPayload {
 
 /**
  * states: (none)
- * owner: src/session/subagent/mirrorAgentRun.ts
+ * owner: src/features/subagent/session/mirrorAgentRun.ts
  */
 interface SubagentFailedPayload {
   _name: 'subagent.failed';
@@ -715,7 +715,7 @@ interface SubagentFailedPayload {
 
 /**
  * states: (none)
- * owner: src/session/subagent/mirrorAgentRun.ts
+ * owner: src/features/subagent/session/mirrorAgentRun.ts
  */
 interface SubagentSpawnedPayload {
   _name: 'subagent.spawned';
@@ -735,7 +735,7 @@ interface SubagentSpawnedPayload {
 
 /**
  * states: (none)
- * owner: src/session/subagent/mirrorAgentRun.ts
+ * owner: src/features/subagent/session/mirrorAgentRun.ts
  */
 interface SubagentStartedPayload {
   _name: 'subagent.started';

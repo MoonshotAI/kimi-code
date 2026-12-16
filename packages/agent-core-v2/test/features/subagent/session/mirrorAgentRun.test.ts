@@ -17,14 +17,14 @@ import {
   SubagentFailed,
   SubagentStarted,
   type MirrorAgentRunOptions,
-} from '#/session/subagent/mirrorAgentRun';
+} from '#/features/subagent/session/mirrorAgentRun';
 import {
   ISessionSubagentService,
   type AgentRunCompletion,
   type AgentRunHandle,
   type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 interface MirrorFixture {

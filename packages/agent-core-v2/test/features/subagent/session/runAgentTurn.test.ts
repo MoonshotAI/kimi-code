@@ -32,11 +32,11 @@ import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { mirrorAgentRun, SubagentCancelled } from '#/session/subagent/mirrorAgentRun';
-import { runAgentTurn } from '#/session/subagent/runAgentTurn';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import { stubFlag } from '../../app/flag/stubs';
-import { appService, testkitAgentFixtures, type TestAgentContext } from '../../harness';
+import { mirrorAgentRun, SubagentCancelled } from '#/features/subagent/session/mirrorAgentRun';
+import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import { stubFlag } from '../../../app/flag/stubs';
+import { appService, testkitAgentFixtures, type TestAgentContext } from '../../../harness';
 
 const turnResults = new WeakMap<Turn, TurnResult>();
 

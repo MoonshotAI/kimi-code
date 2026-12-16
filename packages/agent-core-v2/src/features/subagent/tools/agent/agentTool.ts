@@ -73,15 +73,15 @@ import {
 } from '#/session/agentLifecycle/subagentMetadata';
 import { type AgentMeta, ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { emitAgentRunSpawned, mirrorAgentRun, SubagentStarted } from '#/session/subagent/mirrorAgentRun';
+import { emitAgentRunSpawned, mirrorAgentRun, SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import {
   formatSubagentTimeoutDescription,
   resolveSubagentModelPool,
   resolveSubagentTimeoutMs,
   type SubagentModelSource,
-} from '#/session/subagent/configSection';
+} from '#/features/subagent/session/configSection';
 import {
   BACKGROUND_AGENT_UNAVAILABLE,
   DEFAULT_PROFILE_NAME,
