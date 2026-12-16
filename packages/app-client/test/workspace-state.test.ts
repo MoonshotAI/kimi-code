@@ -175,6 +175,7 @@ function resetPromptStore(): void {
   for (const sid of Object.keys(store.queueBySession)) store.forgetPromptState(sid);
   for (const sid of Object.keys(store.inFlightBySession)) store.forgetPromptState(sid);
   store.queueBySession = {};
+  store.queuedBySession = {};
   store.inFlightBySession = {};
   store.optimisticMessagesBySession = {};
   store.setDraftEntry('newChat');
@@ -204,11 +205,11 @@ function resetSessionRuntimeStore(): void {
 }
 const pushFailureSpy = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
+  vi.stubGlobal('localStorage', createMemoryStorage());
+  for (const method of Object.values(apiMock)) method.mockReset();
   initClientApi(createFakeKimiWebApi(apiMock as never));
   setKimiClientDeps({ t });
   pushFailureSpy.mockClear();
-  apiMock.abortQueuedPrompt.mockReset();
-  apiMock.moveQueuedPrompt.mockReset();
   warningsStore().resetWarnings();
   resetWorkspacesStore();
   resetPromptStore();
@@ -228,6 +229,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
   setModeHooks(null);
@@ -314,13 +316,6 @@ function createMemoryStorage(): Storage {
   };
 }
 
-function installStorage(storage: Storage): void {
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: storage,
-  });
-}
-
 function workspace(id: string, root: string, name: string) {
   return {
     id,
@@ -361,11 +356,6 @@ function approvalRequest(approvalId: string): AppApprovalRequest {
 }
 
 describe('useWorkspaceState — abortCurrentPrompt', () => {
-  beforeEach(() => {
-    apiMock.abortPrompt.mockReset();
-    apiMock.cancelSession.mockReset();
-  });
-
   function abortDeps(promptId: string | undefined): WorkspaceRigDeps {
     return { ...createDeps(), promptIdToAbort: () => promptId, isMainTurnRunning: () => true };
   }
@@ -591,7 +581,7 @@ describe('useWorkspaceState — exportSession', () => {
   let revokeObjectURL: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    apiMock.exportSession.mockReset();
+    vi.useFakeTimers();
     clearTraceRecords();
     anchor = { href: '', download: '', click: vi.fn(), remove: vi.fn() };
     append = vi.fn();
@@ -605,8 +595,14 @@ describe('useWorkspaceState — exportSession', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     clearTraceRecords();
   });
+
+  async function expectExportReleased(): Promise<void> {
+    await vi.runAllTimersAsync();
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:session-export');
+  }
 
   it('downloads the returned ZIP and reclaims its temporary browser resources', async () => {
     const secret = 'PROMPT_TEXT_MUST_NOT_ENTER_EXPORT_REQUEST';
@@ -633,10 +629,7 @@ describe('useWorkspaceState — exportSession', () => {
     expect(append).toHaveBeenCalledWith(anchor);
     expect(anchor.click).toHaveBeenCalledOnce();
     expect(anchor.remove).toHaveBeenCalledOnce();
-    await vi.waitFor(() => {
-      expect(revokeObjectURL).toHaveBeenCalledOnce();
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:session-export');
-    });
+    await expectExportReleased();
   });
 
   it('keeps one request targeted at the session selected when export started', async () => {
@@ -656,9 +649,7 @@ describe('useWorkspaceState — exportSession', () => {
     resolveExport({ blob: new Blob(['zip']), fileName: 'sess_1.zip' });
     await expect(first).resolves.toBe(true);
     await expect(second).resolves.toBe(false);
-    await vi.waitFor(() => {
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:session-export');
-    });
+    await expectExportReleased();
 
     expect(apiMock.exportSession).toHaveBeenCalledTimes(1);
     expect(apiMock.exportSession).toHaveBeenCalledWith('sess_1', expect.any(String), {
@@ -678,10 +669,7 @@ describe('useWorkspaceState — exportSession', () => {
     await workspace.exportSession();
 
     expect(anchor.remove).toHaveBeenCalledOnce();
-    await vi.waitFor(() => {
-      expect(revokeObjectURL).toHaveBeenCalledOnce();
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:session-export');
-    });
+    await expectExportReleased();
     expect(pushFailureSpy).toHaveBeenCalledWith(
       'exportSession',
       expect.any(Error),
@@ -715,6 +703,7 @@ describe('useWorkspaceState — exportSession', () => {
     await expect(workspace.exportSession()).resolves.toBe(false);
     apiMock.exportSession.mockResolvedValue({ blob: new Blob(['zip']), fileName: 'sess_1.zip' });
     await expect(workspace.exportSession()).resolves.toBe(true);
+    await expectExportReleased();
   });
 
   it('maps the server archive-cap rejection to an actionable CLI fallback message', async () => {
@@ -812,15 +801,6 @@ describe('mergeWorkspaces', () => {
 });
 
 describe('kimi.workspaces — renameWorkspace', () => {
-  beforeEach(() => {
-    apiMock.updateWorkspace.mockReset();
-    installStorage(createMemoryStorage());
-  });
-
-  afterEach(() => {
-    installStorage(createMemoryStorage());
-  });
-
   it('renames via the daemon and applies the name locally', async () => {
     apiMock.updateWorkspace.mockResolvedValue(workspace('wd_1', '/abs/path', 'New'));
     resetClientState();
@@ -3469,14 +3449,6 @@ describe('useWorkspaceState — archiveSession backfill and cursor re-anchoring'
 });
 
 describe('useWorkspaceState — upsertWorkspacePreserveOrder hidden ids', () => {
-  beforeEach(() => {
-    installStorage(createMemoryStorage());
-  });
-
-  afterEach(() => {
-    installStorage(createMemoryStorage());
-  });
-
   it('clears a hidden entry when the same workspace id is re-added', () => {
     workspacesStore().hiddenWorkspaceIds = ['wd_x'];
 
@@ -4086,14 +4058,7 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
   });
 
   it('keeps a pinned backfill that lands during the background drain', async () => {
-    const store = new Map<string, string>([
-      ['kimi-web.pinned-sessions', JSON.stringify(['pin_1'])],
-    ]);
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => void store.set(key, value),
-      removeItem: (key: string) => void store.delete(key),
-    });
+    localStorage.setItem('kimi-web.pinned-sessions', JSON.stringify(['pin_1']));
     let resolvePage2: ((page: unknown) => void) | undefined;
     apiMock.listSessionGroups
       .mockResolvedValueOnce({
