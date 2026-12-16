@@ -364,7 +364,6 @@ const {
   sessionsForView,
   flatSessionsAll,
   unpinnedFlatSessionsAll: sidebarFlatSessionsAll,
-  workspaceGroups,
   pendingBySession,
   isMainTurnActive,
   recentSessionsForWorkspace: recentSessionRows,
@@ -374,16 +373,7 @@ const {
   loadMoreFlatSessions: loadMoreFlatSessionPages,
   ensureSidebarFlatSessions: ensureSidebarFlatSessionPages,
 } = useFlatSessions();
-const {
-  pinSession,
-  unpinSession,
-  unpinSessions,
-  togglePinSession,
-  pinWorkspace,
-  unpinWorkspace,
-  togglePinWorkspace,
-  reorderPinned,
-} = usePinnedOrdering();
+const { unpinSession, unpinSessions, unpinWorkspace } = usePinnedOrdering();
 
 function forgetSession(sessionId: string): void {
   sessionReadScope.forget(sessionId);
@@ -3556,8 +3546,6 @@ export function useKimiWebClient() {
     activeWorkspaceTrust,
     activeWorkspaceTrustError,
     activeWorkspaceTrustLoading,
-    sessionsForView,
-    workspaceGroups,
     flatSessions,
     flatSessionsHasMore: flatListHasMore,
     flatSessionsLoadingMore: computed(() => sessionListStore().flatSessionsLoadingMore),
@@ -3571,7 +3559,6 @@ export function useKimiWebClient() {
     draftEntry: computed(() => promptStore().draftEntry),
     draftEntryNonce: computed(() => promptStore().draftEntryNonce),
     mainView: computed(() => sessionShellStore().mainView),
-    pendingBySession,
     unreadBySession,
 
     turns,
@@ -3833,12 +3820,6 @@ export function useKimiWebClient() {
     deleteWorkspace,
     reorderWorkspaces,
     setWorkspaceSortMode,
-    pinWorkspace,
-    togglePinWorkspace,
-    reorderPinned,
-    pinSession,
-    unpinSession,
-    togglePinSession,
     archiveSession: sessionListStore().archiveSession,
     exportSession: sessionActions.exportSession,
     restoreSession: sessionListStore().restoreSession,
