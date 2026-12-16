@@ -1,10 +1,11 @@
 import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../src/client/sessionLifecycle';
 import { effectScope, nextTick, ref } from 'vue';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { destroyPanelBtwTab } from '../src/panel/panelPersistence';
 import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs } from '../src/composables';
 import { sideChatDrafts } from '../src/client/sideChatDrafts';
+import { showOnlyWorkspace } from '../src/testing/workspaceViews';
 import type {
   BrowserTabPayload,
   BtwTabPayload,
@@ -14,6 +15,8 @@ import type { AppTask } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, TurnFileChange } from '@moonshot-ai/app-core/client';
 
 const t = (key: string) => key;
+
+beforeEach(() => showOnlyWorkspace(null));
 
 const editChange: TurnFileChange = {
   path: '/repo/src/a.ts',
@@ -26,7 +29,6 @@ function createClient(overrides: Record<string, unknown> = {}) {
     turns: ref<ChatTurn[]>([]),
     activeAppTasks: ref<AppTask[]>([]),
     activeSessionId: ref<string | null>('session-1'),
-    activeWorkspaceId: ref<string | null>(null),
     auxiliaryConversations: {
       getEntry: vi.fn(() => undefined),
       activate: vi.fn(),
@@ -566,9 +568,9 @@ describe('usePanelTabs side chat tabs', () => {
 
   it('heals the empty composer by creating the parent session first', async () => {
     const activeSessionId = ref<string | null>(null);
+    showOnlyWorkspace('ws-1');
     const client = createClient({
       activeSessionId,
-      activeWorkspaceId: ref<string | null>('ws-1'),
       startSessionAndOpenSideChat: vi.fn(async () => {
         activeSessionId.value = 'created-1';
         return { sessionId: 'created-1', target: { agentId: 'btw-9', seq: 1 } };
@@ -589,9 +591,9 @@ describe('usePanelTabs side chat tabs', () => {
 
   it('binds the tab to the fork THIS create returned, not the list tail', async () => {
     const activeSessionId = ref<string | null>(null);
+    showOnlyWorkspace('ws-1');
     const client = createClient({
       activeSessionId,
-      activeWorkspaceId: ref<string | null>('ws-1'),
       startSessionAndOpenSideChat: vi.fn(async () => {
         activeSessionId.value = 'created-1';
         return { sessionId: 'created-1', target: { agentId: 'btw-1', seq: 1 } };
@@ -967,9 +969,9 @@ describe('usePanelTabs session snapshots', () => {
 describe('usePanelTabs draft promotion', () => {
   it('carries term and Browser tabs across a draft promotion instead of reporting them removed', async () => {
     const removed: string[] = [];
+    showOnlyWorkspace('ws-1');
     const client = createClient({
       activeSessionId: ref<string | null>(null),
-      activeWorkspaceId: ref<string | null>('ws-1'),
     });
     client.getDraftPromotion.mockReturnValue({ workspaceId: 'ws-1', sessionId: 'created-1' });
     const panel = usePanelTabs({
@@ -991,9 +993,9 @@ describe('usePanelTabs draft promotion', () => {
   });
 
   it('does NOT bump the interaction version on the promotion flip', async () => {
+    showOnlyWorkspace('ws-1');
     const client = createClient({
       activeSessionId: ref<string | null>(null),
-      activeWorkspaceId: ref<string | null>('ws-1'),
     });
     client.getDraftPromotion.mockReturnValue({ workspaceId: 'ws-1', sessionId: 'created-1' });
     const panel = createPanel(client);
@@ -1027,9 +1029,9 @@ describe('usePanelTabs draft promotion', () => {
 
   it('does not carry when the leaving draft workspace differs from the promotion record', async () => {
     const removed: string[] = [];
+    showOnlyWorkspace('ws-b');
     const client = createClient({
       activeSessionId: ref<string | null>(null),
-      activeWorkspaceId: ref<string | null>('ws-b'),
     });
     client.getDraftPromotion.mockReturnValue({ workspaceId: 'ws-a', sessionId: 'created-1' });
     const panel = usePanelTabs({
@@ -1051,9 +1053,9 @@ describe('usePanelTabs draft promotion', () => {
 describe('usePanelTabs workspace context', () => {
   it('parks tabs when the draft switches workspace', async () => {
     const removed: string[] = [];
+    showOnlyWorkspace('ws-a');
     const client = createClient({
       activeSessionId: ref<string | null>(null),
-      activeWorkspaceId: ref<string | null>('ws-a'),
     });
     const panel = usePanelTabs({
       client: client as never,
@@ -1063,7 +1065,7 @@ describe('usePanelTabs workspace context', () => {
     });
     panel.openTab('term', { ptyId: 'pty-1' });
 
-    client.activeWorkspaceId.value = 'ws-b';
+    showOnlyWorkspace('ws-b');
     await nextTick();
 
     expect(removed).toEqual([]);
@@ -1082,7 +1084,7 @@ describe('usePanelTabs workspace context', () => {
     });
     panel.openTab('file', { path: '/a.ts' });
 
-    client.activeWorkspaceId.value = 'ws-1';
+    showOnlyWorkspace('ws-1');
     await nextTick();
 
     expect(removed).toEqual([]);
@@ -1091,7 +1093,8 @@ describe('usePanelTabs workspace context', () => {
 
   it('a same-tick session+workspace switch parks without releasing resources', async () => {
     const removed: string[] = [];
-    const client = createClient({ activeWorkspaceId: ref<string | null>('ws-a') });
+    showOnlyWorkspace('ws-a');
+    const client = createClient();
     const panel = usePanelTabs({
       client: client as never,
       sideWidth: ref(280),
@@ -1101,7 +1104,7 @@ describe('usePanelTabs workspace context', () => {
     panel.openTab('file', { path: '/a.ts' });
 
     client.activeSessionId.value = 'session-2';
-    client.activeWorkspaceId.value = 'ws-b';
+    showOnlyWorkspace('ws-b');
     await nextTick();
 
     expect(removed).toEqual([]);
@@ -1480,7 +1483,8 @@ describe('durable browser panels', () => {
   });
 
   it('keeps draft tabs and transfers them to the promoted session', async () => {
-    const client = createClient({ activeSessionId: ref(null), activeWorkspaceId: ref('workspace-1') });
+    showOnlyWorkspace('workspace-1');
+    const client = createClient({ activeSessionId: ref(null) });
     const storage = persistence();
     const panel = usePanelTabs({ client, sideWidth: ref(280), t, browserPersistence: storage });
     await panel.browserPersistenceReady;
@@ -1623,7 +1627,7 @@ it('persists new panels after loading saved panels fails', async () => {
 it('destroys the active workspace draft and ignores its late persisted layout', async () => {
   const client = createClient();
   client.activeSessionId.value = null;
-  client.activeWorkspaceId.value = 'workspace-1';
+  showOnlyWorkspace('workspace-1');
   let finish!: (sessions: import('@moonshot-ai/app-core/client').BrowserPanelSession[]) => void;
   const storage = { load: () => new Promise<import('@moonshot-ai/app-core/client').BrowserPanelSession[]>(resolve => { finish = resolve; }), save: vi.fn(async () => {}), onError: vi.fn() };
   const removed = vi.fn();
@@ -1726,7 +1730,7 @@ describe('panel tab persistence', () => {
   it('removes persisted workspace snapshots even when its sessions were never loaded', async () => {
     const storage = memoryStorage();
     const client = createClient();
-    client.activeWorkspaceId.value = 'deleted-workspace';
+    showOnlyWorkspace('deleted-workspace');
     const firstScope = effectScope();
     const first = firstScope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
     first.openTab('diff', {});
@@ -1735,7 +1739,7 @@ describe('panel tab persistence', () => {
     expect(JSON.parse(storage.values.get('kimi-web.panel-tabs.v1:session-1')!).workspaceId).toBe('deleted-workspace');
     const secondClient = createClient();
     secondClient.activeSessionId.value = 'unrelated-session';
-    secondClient.activeWorkspaceId.value = 'other-workspace';
+    showOnlyWorkspace('other-workspace');
     const secondScope = effectScope();
     const second = secondScope.run(() => usePanelTabs({ client: secondClient, sideWidth: ref(280), t, storage }))!;
     second.openTab('diff', {});
@@ -1755,7 +1759,7 @@ describe('panel tab persistence', () => {
     await nextTick();
     notifySessionDestroyed('session-1');
     client.activeSessionId.value = null;
-    client.activeWorkspaceId.value = 'workspace-1';
+    showOnlyWorkspace('workspace-1');
     await nextTick();
     expect(storage.values.size).toBe(0);
     panel.openTab('diff', {});
@@ -1852,11 +1856,12 @@ describe('panel tab persistence', () => {
     await nextTick();
     panel.openTab('file', { path: '/two' });
     client.activeSessionId.value = null;
-    client.activeWorkspaceId.value = 'workspace';
+    showOnlyWorkspace('workspace');
     await nextTick();
     panel.openTab('term', { title: 'draft terminal' });
     await nextTick();
     scope.stop();
+    showOnlyWorkspace(null);
     const nextClient = createClient();
     const next = usePanelTabs({ client: nextClient, sideWidth: ref(280), t, storage });
     expect(next.activeTab.value?.payload).toEqual({ path: '/one' });
@@ -1865,7 +1870,7 @@ describe('panel tab persistence', () => {
     await nextTick();
     expect(next.activeTab.value?.payload).toEqual({ path: '/two' });
     nextClient.activeSessionId.value = null;
-    nextClient.activeWorkspaceId.value = 'workspace';
+    showOnlyWorkspace('workspace');
     await nextTick();
     expect(next.activeTab.value?.type).toBe('term');
   });

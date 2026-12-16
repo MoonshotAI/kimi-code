@@ -3548,9 +3548,6 @@ export function useKimiWebClient() {
     sessions,
     activeSessionId,
 
-    workspacesView,
-    visibleWorkspace,
-    activeWorkspaceId,
     sessionMentionsAvailable,
     sessionMentionCandidates,
     searchSessionMentions,

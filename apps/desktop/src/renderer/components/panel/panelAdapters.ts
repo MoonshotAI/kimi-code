@@ -26,7 +26,6 @@ import { focusAfterTabClose } from './tabCloseFocus';
 
 export interface PanelAdapterClient {
   activeSessionId: Ref<string | null>;
-  activeWorkspaceId: Ref<string | null>;
   status: Ref<{ cwd: string }>;
   turns: Ref<ChatTurn[]>;
   changes: Ref<{ path: string; status: string }[]>;
@@ -61,7 +60,7 @@ export interface PanelAdapterCtx {
 
 export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
   const { panel, client, filePreview } = ctx;
-  const { activePanelRoots } = useWorkspaceViews();
+  const { activeWorkspaceId, activePanelRoots } = useWorkspaceViews();
   const closeThis = () => {
     panel.closeTab(tab.id);
     focusAfterTabClose();
@@ -82,7 +81,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
     case 'file': {
       const payload = tab.payload as FileTabPayload;
       const sessionId = client.activeSessionId.value;
-      const workspaceId = client.activeWorkspaceId.value;
+      const workspaceId = activeWorkspaceId.value;
       const { root: panelRoot, roots } = activePanelRoots.value;
       const root = filesStore().resolveFileTreeRoot(workspaceId, roots, panelRoot);
       return {

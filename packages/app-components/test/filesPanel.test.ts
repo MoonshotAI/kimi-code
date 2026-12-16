@@ -6,7 +6,6 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 const fakes = vi.hoisted(() => ({
   client: null as unknown as {
     activeSessionId: Ref<string | null>;
-    activeWorkspaceId: Ref<string | null>;
     status: Ref<{ cwd: string }>;
     turns: Ref<unknown[]>;
     [key: string]: unknown;
@@ -21,6 +20,7 @@ const fakes = vi.hoisted(() => ({
     workspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
   },
   views: null as unknown as {
+    activeWorkspaceId: string | null;
     mergedWorkspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
     activePanelRoots: { root: string; roots: string[] };
   },
@@ -46,6 +46,7 @@ vi.mock('@moonshot-ai/app-client/composables', async () => {
   const { toRef } = await import('vue');
   return {
     useWorkspaceViews: () => ({
+      activeWorkspaceId: toRef(() => fakes.views.activeWorkspaceId),
       activePanelRoots: toRef(() => fakes.views.activePanelRoots),
       mergedWorkspaces: toRef(() => fakes.views.mergedWorkspaces),
     }),
@@ -114,7 +115,6 @@ beforeEach(() => {
   selectedRoots = reactive({});
   fakes.client = {
     activeSessionId: ref(null),
-    activeWorkspaceId: ref('w1'),
     status: ref({ cwd: '/repo' }),
     turns: ref([]),
     getFileDownloadUrl: vi.fn(),
@@ -144,6 +144,7 @@ beforeEach(() => {
     workspaces: items,
   });
   fakes.views = reactive({
+    activeWorkspaceId: 'w1',
     mergedWorkspaces: items,
     activePanelRoots: { root: '/repo', roots: ['/repo', '/extra-a'] },
   });
@@ -193,7 +194,7 @@ describe('FilesPanel draft preview scope', () => {
     expect(fakes.preview.openFilePreview).toHaveBeenCalledWith({ path: '/extra-a/a.txt' });
     fakes.preview.openFilePreview.mockClear();
 
-    fakes.client.activeWorkspaceId.value = 'w2';
+    fakes.views.activeWorkspaceId = 'w2';
     fakes.views.activePanelRoots = { root: '/repo', roots: ['/repo', '/extra-b'] };
     await nextTick();
 
@@ -204,7 +205,7 @@ describe('FilesPanel draft preview scope', () => {
   });
 
   it('retains the cwd preview key when no workspace ID is available', async () => {
-    fakes.client.activeWorkspaceId.value = null;
+    fakes.views.activeWorkspaceId = null;
     fakes.views.activePanelRoots = { root: '/repo', roots: ['/repo'] };
     previews.set('workspace:/repo', { path: 'legacy.txt' });
 

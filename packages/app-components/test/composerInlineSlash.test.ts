@@ -17,8 +17,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
-      activeWorkspaceId: vue.ref('ws-1'),
-      visibleWorkspace: vue.ref(null),
       activeSessionEnvironment: vue.ref('local'),
       activity: vue.ref('idle'),
       working: vue.ref(false),
@@ -62,7 +60,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
 import { useInlineSlashTrigger } from '@moonshot-ai/app-client/composables';
 import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import Composer from '../src/composer/Composer.vue';
@@ -113,6 +111,7 @@ function pressKey(key: string): void {
 }
 
 beforeEach(() => {
+  showOnlyWorkspace('ws-1');
   mobileViewport = false;
   const createStorage = (): Storage => {
     const storage = new Map<string, string>();

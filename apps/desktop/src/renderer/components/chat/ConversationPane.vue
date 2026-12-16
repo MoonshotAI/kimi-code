@@ -146,13 +146,16 @@ const pendingCompaction = client.pendingCompaction;
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
 const hasMoreMessages = client.hasMoreMessages;
 const loadingMore = client.loadingMoreMessages;
-const workspaces = client.workspacesView;
-const activeWorkspaceId = client.activeWorkspaceId;
+const {
+  workspacesView: workspaces,
+  activeWorkspaceId,
+  visibleWorkspace,
+  activePanelRoots: panelRoots,
+} = useWorkspaceViews();
 const draftEntry = client.draftEntry;
-const workspaceName = computed(() => client.visibleWorkspace.value?.name);
-const activeHostId = computed(() => client.visibleWorkspace.value?.hostId);
+const workspaceName = computed(() => visibleWorkspace.value?.name);
+const activeHostId = computed(() => visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
-const { activePanelRoots: panelRoots } = useWorkspaceViews();
 const sessionWorktree = client.activeSessionWorktree;
 const interruptible = computed(
   () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
@@ -160,7 +163,7 @@ const interruptible = computed(
 const turnError = computed(() => client.activeTurnError.value ?? null);
 const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
 const turnEnd = client.activeTurnEnd;
-const recentSessions = computed(() => client.recentSessionsForWorkspace(client.activeWorkspaceId.value));
+const recentSessions = computed(() => client.recentSessionsForWorkspace(activeWorkspaceId.value));
 
 const {
   trustDenied,

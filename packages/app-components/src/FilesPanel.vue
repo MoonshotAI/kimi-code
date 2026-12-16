@@ -19,19 +19,19 @@ const { t } = useI18n();
 
 const client = useKimiWebClient();
 const sessionId = computed(() => client.activeSessionId.value || null);
+const { activeWorkspaceId, activePanelRoots, mergedWorkspaces } = useWorkspaceViews();
 const workspace = computed(() => {
-  const id = client.activeWorkspaceId.value;
+  const id = activeWorkspaceId.value;
   return id === null ? undefined : mergedWorkspaces.value.find((w) => w.id === id);
 });
-const { activePanelRoots, mergedWorkspaces } = useWorkspaceViews();
 const cwd = computed(() => activePanelRoots.value.root);
 const registeredWorkspaceId = computed(() => {
-  const id = client.activeWorkspaceId.value;
+  const id = activeWorkspaceId.value;
   return id !== null && workspacesStore().workspaces.some((w) => w.id === id) ? id : undefined;
 });
 const fileTreeKey = computed(() => {
   if (sessionId.value !== null) return sessionId.value;
-  const workspaceId = client.activeWorkspaceId.value;
+  const workspaceId = activeWorkspaceId.value;
   if (workspaceId !== null) return `workspace:${workspaceId}`;
   return cwd.value ? `workspace:${cwd.value}` : null;
 });
@@ -40,11 +40,11 @@ const workspaceName = computed(() => workspace.value?.name ?? cwd.value.split(/[
 const treeRoots = computed(() => activePanelRoots.value.roots);
 
 const treeRoot = computed(() =>
-  filesStore().resolveFileTreeRoot(client.activeWorkspaceId.value, treeRoots.value, cwd.value),
+  filesStore().resolveFileTreeRoot(activeWorkspaceId.value, treeRoots.value, cwd.value),
 );
 
 function pickTreeRoot(root: string): void {
-  filesStore().selectFileTreeRoot(client.activeWorkspaceId.value, treeRoots.value, root, cwd.value);
+  filesStore().selectFileTreeRoot(activeWorkspaceId.value, treeRoots.value, root, cwd.value);
 }
 
 const TREE_OPEN_KEY = 'kimi-web.file-tree-open';
