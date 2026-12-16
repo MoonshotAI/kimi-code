@@ -1700,7 +1700,7 @@ defineExpose({ confirmDiscard });
   box-sizing: border-box;
 }
 .settings-region-header { justify-content: flex-end; padding-right: var(--space-5); }
-.settings-tabs-header { padding-inline: var(--space-3); }
+.settings-tabs-header { padding-inline: var(--space-3); flex: none; }
 .settings-dialog-title {
   margin: 0;
   font-family: var(--font-ui);
@@ -1724,9 +1724,11 @@ defineExpose({ confirmDiscard });
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: none;
 }
 .tab {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
   text-align: left;
@@ -1908,7 +1910,7 @@ defineExpose({ confirmDiscard });
   }
   .settings-region-header { padding: var(--space-3); }
   .body { padding-inline: var(--space-3); }
-  .tab { white-space: nowrap; flex: none; }
+  .tab { white-space: nowrap; }
   .row {
     align-items: flex-start;
     flex-direction: column;
