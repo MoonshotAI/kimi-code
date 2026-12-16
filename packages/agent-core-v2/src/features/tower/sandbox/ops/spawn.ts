@@ -55,11 +55,11 @@ import {
   resolveSubagentThinking,
   resolveSubagentTimeoutMs,
   wrapSubagentModelError,
-} from '#/session/subagent/configSection';
-import { emitAgentRunSpawned, mirrorAgentRun } from '#/session/subagent/mirrorAgentRun';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+} from '#/features/subagent/session/configSection';
+import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
-import type { SubagentHandle } from '#/agent/tools/agent/agentTool';
+import type { SubagentHandle } from '#/features/subagent/tools/agent/agentTool';
 
 import { newTowerStore, runningTowerAgentIds, TOWER_MAIN_AGENT_ONLY, TOWER_MODE_USER_ENABLED_ONLY } from './support';
 import { TowerSpawnInputSchema, type TowerSpawnInput } from '../schemas';

@@ -62,6 +62,7 @@ import {
   serializeToolResultOutput,
   stringValue,
 } from '../utils/event-payload';
+import { hasDetachableForegroundTaskFields } from '../utils/foreground-task';
 import {
   readGoalQueue,
   removeGoalQueueItem,
@@ -778,6 +779,7 @@ export class SessionEventHandler {
     if (event.fields['wait'] !== undefined && this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
+    this.syncForegroundTaskState(event);
     const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
     if (tc === undefined) return;
     if (event.output !== undefined) {
@@ -788,6 +790,24 @@ export class SessionEventHandler {
     if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(event.toolCallId) === status) return;
     this.toolStatuses.set(event.toolCallId, status);
     tc.appendProgress(status, { replace: event.fields['statusReplace'] === true });
+  }
+
+  private syncForegroundTaskState(event: ToolUpdatedEvent): void {
+    if (
+      hasDetachableForegroundTaskFields(event.fields) &&
+      event.status === 'running' &&
+      !event.detached
+    ) {
+      if (this.host.streamingUI.markForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+      return;
+    }
+    if (event.detached || event.status !== 'running') {
+      if (this.host.streamingUI.clearForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+    }
   }
 
   private handleToolResult(event: ToolResultEvent): void {

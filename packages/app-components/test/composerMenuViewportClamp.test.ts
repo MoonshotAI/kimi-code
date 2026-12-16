@@ -67,13 +67,11 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
-      activeWorkspaceId: vue.ref('ws-1'),
       activity: vue.ref('running'),
       working: clientState.working!,
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
       queued: vue.ref([]),
-      searchFiles: vi.fn(async () => []),
       uploadImage: vi.fn(),
       status: clientState.status!,
       thinking: clientState.thinking!,
@@ -236,6 +234,8 @@ let composerInstance: { openModelMenu?: (targetSid?: string) => void } | undefin
 async function installFakeClientApi(): Promise<void> {
   const { initClientApi } = await import('../../app-client/src/client/api');
   initClientApi(createFakeKimiWebApi());
+  const { showOnlyWorkspace } = await import('@moonshot-ai/app-client/testing');
+  showOnlyWorkspace('ws-1');
 }
 
 async function mountComposer(viewportWidth: number, viewportHeight: number): Promise<void> {

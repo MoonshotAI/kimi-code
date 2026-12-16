@@ -36,7 +36,7 @@ import type { AgentLoopRequestObserver, AgentRequestObservation } from '#/agent/
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentGoalService } from '#/features/goal/goalService';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService, type Turn } from '#/agent/loop/loop';
 import { IAgentScopeContext, agentContextOf } from '#/agent/scopeContext/scopeContext';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
@@ -47,18 +47,18 @@ import {
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import type { TurnStartedPayload } from '#/agent/loop/turnEvents';
 import type { TurnEndedPayload } from '#/agent/loop/turnOps';
-import { runAgentTurn } from '#/session/subagent/runAgentTurn';
+import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
 import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IEventBus } from '#/app/event/eventBus';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { abortedToolOutput, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { IConfigService } from '#/app/config/config';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { IFileService } from '#/app/file/fileService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
@@ -83,7 +83,7 @@ import {
   type TestAgentContext,
   type TestkitAgentFixtures,
 } from '../../harness';
-import { stubPluginService } from '../../app/plugin/stubs';
+import { stubPluginService } from '../../features/plugin/app/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { submitPromptTurn } from './stubs';

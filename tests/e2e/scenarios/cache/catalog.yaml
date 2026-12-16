@@ -67,10 +67,10 @@ entries:
       reason: the compaction request was too long, so the product retries it without the oldest messages
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
         case: auto-compacts over-window context by shrinking after the provider rejects the full history
       - kind: engine
-        test: packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
         case: reduces the compacted prefix and retries when compaction receives plain 413
 
   - id: A8
@@ -585,7 +585,7 @@ sources:
 
   - kind: rebuild
     name: replaceHistory compaction
-    file: packages/agent-core-v2/src/agent/fullCompaction/fullCompactionService.ts
+    file: packages/agent-core-v2/src/features/compaction/fullCompactionService.ts
     affects: request
     entries: [A3, A4, A7]
 

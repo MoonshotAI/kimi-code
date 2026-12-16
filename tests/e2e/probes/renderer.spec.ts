@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { readSidebar, RendererSurface } from '../surfaces/renderer';
+import { SecondTab } from '../surfaces/second-tab';
 
 function renderer(page: Page): RendererSurface {
   return new RendererSurface(page, '/project', async () => page, undefined, undefined);
@@ -47,6 +48,35 @@ function conversation(...turns: [string, string][]): string {
 test('a real empty sidebar can prove the list is empty', async ({ page }) => {
   await page.setContent('<aside><button>New Session</button></aside>');
   await renderer(page).expectSessions([]);
+});
+
+test('an empty draft proves absence even when the sidebar still shows the old question', async ({ page }) => {
+  const driver = renderer(page);
+  await page.setContent(`<aside>Earlier question</aside><div class="chat-scroll"><div class="empty-composer">${editor}</div></div>`);
+  await driver.expectTranscript('Earlier question', 0);
+  await expect(driver.expectTranscript('Earlier question')).rejects.toThrow(/^expectTranscript\(\) did not find/);
+});
+
+test('a visible editor alone cannot prove absence while the conversation is unavailable', async ({ page }) => {
+  await page.setContent(`<aside>Earlier question</aside><div class="chat-scroll">Loading</div>${editor}`);
+  await expect(renderer(page).expectTranscript('Earlier question', 0)).rejects.toThrow(/^expectTranscript\(\) could not read/);
+  await page.close();
+  await expect(renderer(page).expectTranscript('Earlier question', 0)).rejects.toThrow(/closed/i);
+});
+
+test('absence checks read earlier prompts and repeated replies, not the sidebar', async ({ page }) => {
+  const driver = renderer(page);
+  await page.setContent(`<aside>Elsewhere</aside>${conversation(['Earlier', reply('Same')], ['Later', reply('Same')])}`);
+  await driver.expectTranscript('Elsewhere', 0);
+  await expect(driver.expectTranscript('Earlier', 0)).rejects.toMatchObject({ text: 'Earlier', count: 1 });
+  await expect(driver.expectTranscript('Same', 0)).rejects.toMatchObject({ text: 'Same', count: 2 });
+});
+
+test('a second tab checks absence against its own transcript', async ({ page }) => {
+  const html = conversation(['In this tab', reply('Reply')]);
+  const tab = await SecondTab.open(page, `data:text/html,${encodeURIComponent(html)}`, '/project', 2);
+  await tab.expectTranscript('Elsewhere', 0);
+  await expect(tab.expectTranscript('In this tab', 0)).rejects.toMatchObject({ text: 'In this tab', count: 1 });
 });
 
 test('reply scope ends at the next prompt but transcript scope includes earlier turns', async ({ page }) => {
@@ -120,6 +150,87 @@ test('waitIdle observes both a streaming response and a queued message before re
   const driver = new AdvancingRenderer(page, '/project', async () => page, undefined, undefined);
   await driver.waitIdle();
   expect(readings.slice(0, 3)).toEqual([false, false, true]);
+});
+
+const failedTurn = '<div role="alert">First failure<button onclick="this.parentElement.remove()">Continue</button></div>';
+const continuedTurn = (blocks: string, id = 'task') => conversation([`<span data-turn-id="${id}">task</span>`, blocks]);
+
+function continueThrough(page: Page, frames: (string | null)[]): RendererSurface {
+  class ContinuingRenderer extends RendererSurface {
+    override async idle(): Promise<boolean> {
+      const idle = await super.idle();
+      const next = frames.shift();
+      if (next === null) await page.close();
+      else if (next !== undefined) await page.setContent(next);
+      return idle;
+    }
+  }
+  return new ContinuingRenderer(page, '/project', async () => page, undefined, undefined);
+}
+
+test('waitIdle does not mistake a pause after Continue for the new result', async ({ page }) => {
+  const original = continuedTurn(reply('Partial answer'));
+  const finished = continuedTurn(reply('Partial answer') + reply('Continued answer'));
+  const driver = continueThrough(page, [original, original, original + '<button>Interrupt</button>', finished]);
+  await page.setContent(original + failedTurn);
+  await driver.continue();
+  await driver.waitIdle();
+  expect(await page.getByText('Continued answer', { exact: true }).count()).toBe(1);
+  await driver.expectReply('Continued answer');
+});
+
+test('a lost continuation cannot pass on stale, disappearing or empty results', async ({ page }) => {
+  const old = reply('Earlier') + reply('Old answer');
+  const stop = row('<span role="status">Manually stopped</span>');
+  const remaining = continuedTurn(reply('Old answer') + reply(' ') + stop);
+  const driver = continueThrough(page, [remaining, remaining, remaining, null]);
+  await page.setContent(continuedTurn(old + stop) + failedTurn);
+  await driver.continue();
+  await expect(driver.waitIdle()).rejects.toThrow(/closed/i);
+});
+
+test('Continue rejects an answer to a different turn with the same question', async ({ page }) => {
+  const driver = renderer(page);
+  await page.setContent(continuedTurn('') + failedTurn);
+  await driver.continue();
+  await page.setContent(continuedTurn(reply('Unrelated answer'), 'other'));
+  await expect(driver.waitIdle()).rejects.toThrow('lost the original conversation');
+});
+
+test('Continue rejects another session even if the prompt ID is the same', async ({ page }) => {
+  const driver = renderer(page);
+  await page.goto('about:blank#/sessions/A');
+  await page.setContent(continuedTurn('') + failedTurn);
+  await driver.continue();
+  await page.goto('about:blank#/sessions/B');
+  await page.setContent(continuedTurn(reply('Wrong session')));
+  await expect(driver.waitIdle()).rejects.toThrow('lost the original conversation');
+});
+
+test('Continue can finish before a busy frame is observed and can fail a second time', async ({ page }) => {
+  const driver = renderer(page);
+  await page.setContent(continuedTurn('') + failedTurn);
+  await driver.continue();
+  await page.setContent(continuedTurn('') + failedTurn.replace('First failure', 'Second failure'));
+  await driver.waitIdle();
+  await driver.expectError('Second failure');
+  await driver.continue();
+  await page.setContent(continuedTurn(reply('Done')));
+  await driver.waitIdle();
+  await driver.expectReply('Done');
+});
+
+test('Continue keeps a pending decision visible and accepts a new stop', async ({ page }) => {
+  const driver = renderer(page);
+  await page.setContent(continuedTurn('') + failedTurn);
+  await driver.continue();
+  await page.setContent(continuedTurn('') + '<button>Approve</button><button>Reject</button>');
+  await expect(driver.waitIdle()).rejects.toThrow('found a pending approval');
+  await page.setContent(continuedTurn(row('<span role="status">Manually stopped</span>')));
+  await driver.waitIdle();
+  await driver.expectStopped();
+  await page.setContent(continuedTurn(''));
+  await driver.waitIdle();
 });
 
 async function terminalCloseDialog(page: Page, detail: string): Promise<void> {

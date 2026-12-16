@@ -31,8 +31,8 @@ import { AgentSwarmToolInputSchema } from '#/features/swarm/tools/agent-swarm/ag
 import AGENT_SWARM_DESCRIPTION from '../../../src/features/swarm/tools/agent-swarm/agent-swarm.md?raw';
 import { AgentSwarmTool } from '#/features/swarm/tools/agent-swarm/agentSwarmTool';
 import '#/features/swarm/swarmFeature';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import { SessionSubagentService } from '#/session/subagent/subagentService';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import { SessionSubagentService } from '#/features/subagent/session/subagentService';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';

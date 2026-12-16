@@ -123,13 +123,13 @@
     {"id": "121", "feature": "账户令牌失效后自动刷新并继续对话", "surfaces": ["desktop", "web"], "risk": "P0", "sources": ["setup:kimiAccount"], "tests": ["packages/agent-core-v2/test/features/providerCatalog/catalog/model/credential-recovery.test.ts"]},
     {"id": "122", "feature": "上下文增长时自动压缩并继续当前回合", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["lane:compaction"], "tests": ["tests/scenarios/auto-compaction.test.ts"]},
     {"id": "123", "feature": "持续对话时复用缓存前缀，日期、文件和分支变化不重写历史", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["tests/scenarios/prompt-cache.test.ts"]},
-    {"id": "124", "feature": "MCP 断线后重连，工具变化按需提示且保留已有工具清单", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/session/mcp/sessionMcpService.test.ts", "packages/agent-core-v2/test/mcpCore/connection-manager.test.ts"]},
+    {"id": "124", "feature": "MCP 断线后重连，工具变化按需提示且保留已有工具清单", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/features/mcp/session/sessionMcpService.test.ts", "packages/agent-core-v2/test/mcpCore/connection-manager.test.ts"]},
     {"id": "125", "feature": "后台子 agent 完成后自动回报并保留先前回答", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["lane:subagent"], "tests": ["packages/app-client/test/conversation-events.test.ts"]},
     {"id": "126", "feature": "粘贴会话链接并跳转到对应会话", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["verb:pasteSessionLink", "verb:followSessionLink", "verb:expectSessionTarget"], "tests": ["packages/app-client/test/session-references.test.ts", "packages/app-composer/test/runtime/session-link-paste.test.ts"]},
     {"id": "127", "feature": "看到 WaitFor 等待后台任务及被插话中断的状态", "surfaces": ["desktop", "web"], "risk": "P2", "tests": ["packages/app-components/test/toolCardState.test.ts"], "flag": "wait_for"},
     {"id": "128", "feature": "回合结束时执行 Stop hook，收到拦截理由后只续跑一次", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["setup:config.hooks"], "tests": ["packages/agent-core-v2/test/features/externalHooks/integration.test.ts"]},
-    {"id": "129", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/session/mcp/sessionMcpService.test.ts"]},
-    {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["lane:subagent"], "tests": ["packages/agent-core-v2/test/session/subagent/runAgentTurn.test.ts"]},
+    {"id": "129", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/features/mcp/session/sessionMcpService.test.ts"]},
+    {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["lane:subagent"], "tests": ["packages/agent-core-v2/test/features/subagent/session/runAgentTurn.test.ts"]},
     {"id": "131", "feature": "从侧栏选择并导入 CLI 会话，在 Desktop 打开原对话", "surfaces": ["desktop"], "risk": "P1", "sources": ["verb:importCliSession"], "tests": ["packages/app-components/test/cliSessionImportDialog.test.ts"]}
   ]
 }

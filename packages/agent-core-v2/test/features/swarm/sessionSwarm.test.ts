@@ -12,7 +12,7 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { AgentTaskLifecycleBridge, IAgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
+import { AgentTaskLifecycleBridge, IAgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
@@ -29,11 +29,11 @@ import {
   type AgentRunHandle,
   type AgentTaskStartHookContext,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import {
   type SpawnSubagentOptions,
   type SubagentSpawnPlanInput,
-} from '#/session/subagent/spawn';
+} from '#/features/subagent/session/spawn';
 import {
   ISessionMetadata,
   type AgentMeta,
@@ -41,7 +41,7 @@ import {
 } from '#/session/sessionMetadata/sessionMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
-import type { SubagentTaskInfo } from '#/agent/task/types';
+import type { SubagentTaskInfo } from '#/features/task/agent/types';
 import {
   AgentRunBatch,
   resolveSwarmMaxConcurrency,

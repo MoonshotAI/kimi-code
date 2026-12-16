@@ -20,7 +20,7 @@ import { requiresStrictThinkingValidation } from '#/features/providerCatalog/cat
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
-import { assertModelSupportsConfiguredEffort } from '#/session/subagent/configSection';
+import { assertModelSupportsConfiguredEffort } from '#/features/subagent/session/configSection';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';

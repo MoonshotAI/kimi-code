@@ -15,8 +15,8 @@ import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
-import { IAgentTaskService } from '#/agent/task/task';
+import { applyPrintModeConfigDefaults } from '#/features/task/agent/printDefaults';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { makeHookRunner } from '../features/externalHooks/runner-stub';
 import { stubLoopWithHooks } from '../agent/loop/stubs';
@@ -42,19 +42,19 @@ import {
   RESUME_WITH_MODEL_UNAVAILABLE,
   SubagentToolInputSchema,
   type SubagentToolInput,
-} from '#/agent/tools/agent/agent';
+} from '#/features/subagent/tools/agent/agent';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { DEFAULT_SUBAGENT_TIMEOUT_MS, SECONDARY_MODEL_SECTION, SUBAGENT_SECTION } from '#/session/subagent/configSection';
+import { DEFAULT_SUBAGENT_TIMEOUT_MS, SECONDARY_MODEL_SECTION, SUBAGENT_SECTION } from '#/features/subagent/session/configSection';
 import { Error2, ErrorCodes } from '#/errors';
-import { SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV } from '#/session/subagent/subagentScopeCache';
+import { SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV } from '#/features/subagent/session/subagentScopeCache';
 import { WATCH_ENV } from '#/human/utils/watch';
 import {
   NO_PARTIAL_OUTPUT,
   PARTIAL_OUTPUT_NOTICE,
-} from '#/agent/tools/agent/agentTool';
+} from '#/features/subagent/tools/agent/agentTool';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { runAgentTurn } from '#/session/subagent/runAgentTurn';
-import { emitAgentRunSpawned, mirrorAgentRun } from '#/session/subagent/mirrorAgentRun';
+import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
+import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import {
   IAgentLifecycleService,
@@ -67,7 +67,7 @@ import {
   type AgentTaskStopHookContext,
   ISessionSubagentService,
   type RunAgentOptions,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import { IEventBus } from '#/app/event/eventBus';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { Event2 } from '#/app/event/event2';
@@ -119,7 +119,7 @@ import {
   toolResultText,
 } from '../tools/fixtures/execute-tool';
 import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
-import type { SubagentPrepared } from '#/agent/tools/agent/agentTool';
+import type { SubagentPrepared } from '#/features/subagent/tools/agent/agentTool';
 import { IWebSearchTool } from '#/features/web/tools/web-search/web-search';
 import { stubAgentContext } from '../agent/agentContext/stubs';
 import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';

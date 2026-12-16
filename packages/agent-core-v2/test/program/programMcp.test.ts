@@ -20,7 +20,7 @@ import { ProgramMcp, type ProgramMcpLease } from '#/program/programMcp';
 import type { IProjectContext } from '#/project/projectContext/projectContext';
 import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import type { ProjectTrustChange } from '#/project/projectTrust/projectTrust';
-import { SessionMcpService } from '#/session/mcp/sessionMcpService';
+import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../_base/log/stubs';

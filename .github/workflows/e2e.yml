@@ -347,7 +347,8 @@ jobs:
     name: ACP (optional)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 35 || 15 }}
+    # Leave time for setup and report uploads even when the suite takes 14+ minutes.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 35 || 20 }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -367,6 +368,8 @@ jobs:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-acp
+          # Reuse compiled modules only within this job. Keep nightly timings and recording runs cold.
+          NODE_COMPILE_CACHE: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && env.E2E_RECORD == 'failure' && format('{0}/acp-compile-{1}-{2}', runner.temp, github.run_id, github.run_attempt) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -444,9 +447,7 @@ jobs:
           path: apps/kimi-code
       - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
       - name: Install a virtual display and the libraries Electron needs
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+        run: bash scripts/test-infra/install-desktop-deps.sh
       - name: Download the Electron binary before parallel cases start it
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Install the ffmpeg build Playwright records the Desktop videos with
@@ -589,7 +590,7 @@ jobs:
     if: ${{ github.event_name != 'push' }}
     needs: build
     runs-on: windows-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 60 || (matrix.surface == 'desktop' && matrix.shard == 1 && 50 || 40) }}
+    timeout-minutes: 60
     env:
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
     strategy:
@@ -723,7 +724,11 @@ jobs:
     needs: [gate, build]
     if: needs.gate.outputs.macos == 'true'
     runs-on: macos-15
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 80 || (matrix.shard == 1 && (matrix.surface == 'desktop' || matrix.surface == 'web') && 75 || 60) }}
+    timeout-minutes: >-
+      ${{ (github.event_name == 'schedule' || inputs.notify) && (matrix.surface == 'desktop' && matrix.shard == 1 && 100 || 80)
+          || (inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 80
+          || matrix.shard == 1 && (matrix.surface == 'desktop' || matrix.surface == 'web') && 75
+          || 60 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
@@ -733,7 +738,7 @@ jobs:
           - { surface: desktop, shard: 2, shards: 3 }
           - { surface: desktop, shard: 3, shards: 3 }
           - { surface: web, shard: 1, shards: 2, extraProjects: '--project=web-insecure' }
-          - { surface: web, shard: 2, shards: 2, extraProjects: '--project=web-insecure' }
+          - { surface: web, shard: 2, shards: 2, extraProjects: '--project=web-insecure', savePnpmStore: true }
           - { surface: tui, shard: 1, shards: 1 }
           - { surface: acp, shard: 1, shards: 1 }
     steps:
@@ -742,8 +747,25 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          cache: pnpm
+          package-manager-cache: false
+      - name: Locate the pnpm store shared with setup-node
+        id: pnpm-store
+        run: |
+          store=$(pnpm store path --silent)
+          arch=$(node -p 'process.arch')
+          printf 'path=%s\narch=%s\n' "$store" "$arch" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: pnpm-cache
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: node-cache-${{ runner.os }}-${{ steps.pnpm-store.outputs.arch }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile
+      - name: Save the store once before the scenarios start
+        if: matrix.savePnpmStore && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
@@ -1082,9 +1104,7 @@ jobs:
           path: apps/kimi-code
       - name: Install a virtual display and the libraries Electron needs
         if: ${{ matrix.name == 'desktop' }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+        run: bash scripts/test-infra/install-desktop-deps.sh
       - name: Download the Electron binary before parallel cases start it
         if: ${{ matrix.name == 'desktop' }}
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
@@ -1262,3 +1282,9 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           overwrite: true
+      - name: Show recent main push job durations separately from the nightly verdict
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || (inputs.notify && inputs.notify_dry_run && !inputs.notify_run_id)) }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/test-infra/push-budget.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json"

@@ -44,7 +44,7 @@ import { type IProviderCatalogService, ProviderCatalogService } from '#/features
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
-import { SECONDARY_MODEL_SECTION } from '#/session/subagent/configSection';
+import { SECONDARY_MODEL_SECTION } from '#/features/subagent/session/configSection';
 import type { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import type { ISessionWorkdir } from '#/session/workdir/workdir';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
