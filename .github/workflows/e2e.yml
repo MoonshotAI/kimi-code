@@ -163,6 +163,54 @@ env:
   E2E_RECORD: ${{ (contains(github.event.pull_request.labels.*.name, 'e2e-recordings') || inputs.recordings) && 'on' || 'failure' }}
 
 jobs:
+  acp-probe:
+    name: Compare ACP startup on one Linux runner (draft only)
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'codex/acp-e2e-runtime'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @moonshot-ai/kimi-code run build
+      - name: Cross progress reporting with a fresh compilation cache for each batch
+        working-directory: tests/e2e
+        env:
+          TESTKIT_CLI_BUILD: dist
+        run: |
+          python3 - <<'PY'
+          import json,os,subprocess,time
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'acp-check'
+          for i,arm in enumerate('ABDC'+'BCAD'+'CDBA'+'DACB'):
+              p=root/str(i)
+              p.mkdir(parents=True)
+              env={**os.environ,'E2E_RECORDS_DIR':str(p/'record'),'E2E_RESULTS_FILE':str(p/'summary.json')}
+              for k in ['GITHUB_STEP_SUMMARY','NODE_COMPILE_CACHE','E2E_PROGRESS_SOURCE']:
+                  env.pop(k,None)
+              if arm in 'BD':
+                  env['E2E_PROGRESS_SOURCE']='e2e-results-acp'
+              if arm in 'CD':
+                  env['NODE_COMPILE_CACHE']=str(p/'cache')
+              started=time.monotonic()
+              subprocess.run(['./node_modules/.bin/playwright','test','--project=acp','--project=acp-bare','--workers=2','self-test/wait-idle.spec.ts','scenarios/conversation/chinese-prompt-and-reply.spec.ts','scenarios/conversation/continues-after-restart.spec.ts'],env=env,check=True)
+              elapsed=round(time.monotonic()-started,3)
+              rows=[]
+              for f in (p/'record/records').rglob('*.json'):
+                  r=json.loads(f.read_text())
+                  assert r['attempt']['status']=='passed' and r['attempt']['retry']==0
+                  launch=next(s for s in r['steps'] if s.get('action')=='launch')
+                  rows.append([r['case']['project']+'/'+r['case']['id'],r['attempt']['durationMs'],launch['endMs']-launch['startMs']])
+              assert len(rows)==len(set(x[0] for x in rows))==24
+              print('ACP_PROBE '+json.dumps([i,arm,elapsed,sorted(rows)]),flush=True)
+          PY
+
   gate:
     name: Decide whether E2E runs
     if: >-
