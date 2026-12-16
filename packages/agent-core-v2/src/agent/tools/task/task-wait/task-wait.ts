@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 export const WAIT_FOR_MAX_TIMEOUT_S = 90;
 
@@ -24,5 +24,5 @@ export const WaitForInputSchema = z.object({
 
 export type WaitForInput = z.infer<typeof WaitForInputSchema>;
 
-export interface IWaitForTool extends AgentTool<WaitForInput> { readonly _serviceBrand: undefined }
+export interface IWaitForTool extends NativeAgentTool<WaitForInput> { readonly _serviceBrand: undefined }
 export const IWaitForTool = createDecorator<IWaitForTool>('waitForTool');

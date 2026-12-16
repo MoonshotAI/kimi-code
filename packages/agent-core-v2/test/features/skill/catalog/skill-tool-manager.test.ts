@@ -168,6 +168,7 @@ describe('ToolManager SkillTool registration with a structural catalog', () => {
     const skill = makeSkill('review');
     skills = {
       getSkill: (name) => (name === skill.name ? skill : undefined),
+      isDisabled: () => false,
       getPluginSkill: () => undefined,
       renderSkillPrompt: () => skill.content,
       listDefaultSkills: () => [skill],

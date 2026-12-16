@@ -12,7 +12,7 @@ export type Surface = (typeof SURFACES)[number];
 
 export type Platform = 'darwin' | 'linux' | 'win32';
 
-export const VARIANTS = { 'kitty-keyboard': 'tui', regular: 'tui', 'bare-editor': 'acp', 'insecure-origin': 'web' } as const satisfies Readonly<Record<string, Surface>>;
+export const VARIANTS = { 'kitty-keyboard': 'tui', regular: 'tui', dom: 'tui', 'bare-editor': 'acp', 'insecure-origin': 'web' } as const satisfies Readonly<Record<string, Surface>>;
 
 export type Variant = keyof typeof VARIANTS;
 
@@ -61,6 +61,9 @@ const PROJECTS_ON_THE_WEB = {
   ...NO_PROJECT_LIST,
   desktop: 'Desktop adds a project through the native folder picker; E2E leaves native dialogs to the main process unit tests.',
 };
+const SESSION_IN_USE_ELSEWHERE = {
+  acp: 'kimi acp has no "Session in use" prompt to retry from: it answers session/prompt with an error that names the other process, and the editor decides how to show it.',
+};
 const NO_RELOAD_OVER_ACP =
   'ACP has no request to reload a session, and kimi acp does not publish /reload among its commands, so an editor that sends it gets "Unknown ACP command".';
 const ONLY_THE_TERMINAL_UI_INITS = {
@@ -78,6 +81,12 @@ const ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD = {
 const NO_FILE_PICKER_IN_THE_TERMINAL = 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasteImage() covers.';
 const NO_PLUGINS_OVER_ACP =
   'kimi acp publishes no /plugins command and ACP has no request that installs, turns off or removes a plugin; an editor gets the plugins the user manages in the terminal UI or the app.';
+const MCP_AUTHORIZATION_OVER_ACP =
+  'kimi acp hands the authorization link of an MCP server to the editor only as text in the title of the authenticate tool call: it opens no browser, and ACP has no request that shows a link or a button to authorize with.';
+const PLUGIN_APPS_IN_THE_APP = {
+  tui: '/plugins in the terminal UI neither opens the authorization page of a plugin app after the install nor offers Connect for it; the terminal UI authorizes an MCP server only when the model calls its authenticate tool, which authorizeMcp() covers.',
+  acp: NO_PLUGINS_OVER_ACP,
+};
 const ONLY_THE_APP_SHOWS_TURN_CHANGES =
   'Only Desktop and Web put a card of the files a turn changed under its reply; the terminal UI and an ACP editor show each edit on its own tool call and no summary of the turn.';
 const ONLY_THE_APP_SHOWS_GIT_CHANGES =
@@ -93,6 +102,16 @@ const ONLY_THE_WEB_UI_HAS_AN_ADDRESS = {
   acp: 'An ACP editor starts the agent over stdio; there is no address a user opens it at.',
   desktop: 'Desktop opens its own window on the server it starts and gives that server a new port on every launch, so restart() already reopens it on another port.',
 };
+const ONLY_AN_EDITOR_RESUMES = {
+  tui: 'The terminal UI shows the conversation it replays itself; there is no editor that keeps it while the agent restarts.',
+  desktop: 'Desktop shows the conversation the server replays; there is no editor that keeps it while the agent restarts.',
+  web: 'The Web UI shows the conversation the server replays; there is no editor that keeps it while the agent restarts.',
+};
+const ONLY_THE_TERMINAL_UI_IS_RELAUNCHED_FROM_A_SHELL = {
+  acp: 'An ACP editor starts kimi acp itself; the user types no command to reopen a session.',
+  desktop: 'Desktop is opened from the system, not from a command the user types with a session ID or --session.',
+  web: 'The Web UI reopens a session from its address and session list, not from a command the user types.',
+};
 const NO_CONTINUE = {
   tui: 'The terminal UI has no way to continue a failed turn; a user sends another message instead.',
   acp: 'ACP has no request to continue a failed turn.',
@@ -105,6 +124,10 @@ const NO_ADD_DIR = {
 const ONLY_THE_APP_SHOWS_SUBAGENTS = {
   tui: 'The terminal UI has no dock of background agents and no view of a sub agent conversation; its /tasks browser lists sub agents with the other tasks and shows their recent activity.',
   acp: 'ACP has no request that lists the background agents or opens the conversation of one.',
+};
+const ONLY_THE_APP_DRAWS_THE_SWARM_CARD = {
+  tui: 'The driver does not drive Swarm in the terminal UI yet: /swarm asks its own start question, and the members show in an animated progress grid rather than as rows with a status.',
+  acp: 'ACP has no request that turns Swarm mode on, and an editor sees AgentSwarm as one tool call without a row per member.',
 };
 const ONLY_THE_APP_KEEPS_A_TASK_OPEN = {
   tui: "The terminal UI shows a task's output only in its /tasks dialog, which the user closes before going on with the conversation; nothing stays open beside the conversation or comes back after a restart.",
@@ -124,10 +147,9 @@ const ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE = {
   web: 'The web message input has no shell mode and the web UI cannot start a shell.',
 };
 const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser that agents control, and only its settings have a Browser page that turns that control off.';
-const SERVER_STOPS_APART_ONLY_ON_THE_WEB = {
+const NO_SEPARATE_SERVER = {
   tui: 'The terminal UI runs the engine in its own process; stopping it closes the conversation too.',
   acp: 'An ACP editor starts the agent over stdio; stopping the agent closes the connection the editor sends prompts over.',
-  desktop: 'Desktop runs its server inside the app, so the server stops only when the app quits; restart() covers that.',
 };
 const FEEDBACK_IN_A_DIALOG = {
   tui: 'The driver does not drive the panel the terminal UI opens for /feedback yet.',
@@ -137,12 +159,33 @@ const RATINGS_UNDER_REPLIES = {
   tui: 'The terminal UI has no buttons to rate one reply; it only asks now and then how the whole session went.',
   acp: 'ACP has no request that rates a reply; an editor draws its own conversation.',
 };
+const ONLY_DESKTOP_STARTS_A_LOCAL_SERVER = {
+  tui: 'The terminal UI runs the engine inside kimi itself and starts no local server, so there is no server to fail and no failure page to retry from.',
+  acp: 'kimi acp runs the engine inside the process the editor starts and starts no local server, so there is no server to fail and no failure page to retry from.',
+  web: 'kimi web is the server: when it cannot start, it prints the error in the terminal and exits before there is a page to show a failure or retry from.',
+};
+const SIGN_IN_BEFORE_THE_FIRST_MESSAGE = {
+  tui: 'Without a model the terminal UI starts in its sign-in state and asks for /login before the user sends anything, so no message waits behind a sign-in.',
+  acp: 'Without a model kimi acp answers session/new with authRequired, so the editor signs in before it has a session to send a message to.',
+};
 const PROVIDERS_IN_SETTINGS = {
   tui: 'The terminal UI adds a provider only from a catalog, its built-in list of known providers or an api.json registry; it has no form where the user types the address and the models of a provider.',
   acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
 };
 
+const WINDOWS_CONSOLE = {
+  absentBecause: ONLY_IN_A_SHELL,
+  unavailableOn: { linux: 'This action needs the Windows console.', darwin: 'This action needs the Windows console.' },
+} as const;
+
 export const VERBS = {
+  pasteWindowsImage: { on: ['tui'], ...WINDOWS_CONSOLE, checksInterface: false },
+  expectWindowsConsoleRestored: { on: ['tui'], ...WINDOWS_CONSOLE, checksInterface: true },
+  quoteReply: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
+  cancelBusySend: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: true },
+  editPastedText: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
+  pasteSessionLink: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
+  followSessionLink: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
   send: { on: SURFACES, checksInterface: false },
   pasteImage: {
     on: ['tui'],
@@ -164,6 +207,8 @@ export const VERBS = {
   openTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: false },
   expectTaskPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: true },
   expectSubagents: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
+  setSwarmMode: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: false },
+  expectSwarm: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: true },
   expectSubagentConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
   expectTurnChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_TURN_CHANGES, checksInterface: true },
@@ -198,6 +243,8 @@ export const VERBS = {
   submit: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: false },
   expectComposer: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
+  reconnect: { on: ['acp'], absentBecause: ONLY_AN_EDITOR_RESUMES, checksInterface: false, bySession: true },
+  relaunch: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_RELAUNCHED_FROM_A_SHELL, checksInterface: false, bySession: true },
   pinSession: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: false },
   expectPinned: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: true },
   newSession: { on: SURFACES, checksInterface: false },
@@ -216,6 +263,7 @@ export const VERBS = {
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   restoreSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   expectSessions: { on: SURFACES, checksInterface: true },
+  expectSessionTarget: { on: ['desktop', 'web'], absentBecause: 'The window exposes the current session and identifies the rendered reply the user selected.', checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
   removeWorkspace: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: false },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
@@ -233,6 +281,7 @@ export const VERBS = {
     checksInterface: true,
   },
   openSession: { on: SURFACES, checksInterface: false },
+  openBrokenSession: { on: SURFACES, checksInterface: true },
   searchSession: {
     on: ['tui', 'desktop', 'web'],
     absentBecause: { acp: 'ACP has no search: session/list takes only a folder and a cursor, and the editor filters the list itself.' },
@@ -251,6 +300,9 @@ export const VERBS = {
   installPlugin: { on: ['tui', 'desktop', 'web'], absentBecause: NO_PLUGINS_OVER_ACP, checksInterface: false },
   setPluginEnabled: { on: ['tui', 'desktop', 'web'], absentBecause: NO_PLUGINS_OVER_ACP, checksInterface: false },
   uninstallPlugin: { on: ['tui', 'desktop', 'web'], absentBecause: NO_PLUGINS_OVER_ACP, checksInterface: false },
+  authorizeMcp: { on: ['tui', 'desktop', 'web'], absentBecause: { acp: MCP_AUTHORIZATION_OVER_ACP }, checksInterface: true },
+  closeAuthorizationPage: { on: ['desktop', 'web'], absentBecause: PLUGIN_APPS_IN_THE_APP, checksInterface: true },
+  connectPluginApp: { on: ['desktop', 'web'], absentBecause: PLUGIN_APPS_IN_THE_APP, checksInterface: true },
   addDir: { on: ['tui'], absentBecause: NO_ADD_DIR, checksInterface: false },
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   takeOverBrowser: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
@@ -273,11 +325,19 @@ export const VERBS = {
   expectGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: true },
   expectTodos: { on: SURFACES, checksInterface: true },
   addProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
+  editProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   deleteProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   sendWithoutModel: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: true },
-  stopServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
-  startServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
-  sendWithoutServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: true },
+  sendWithoutSignIn: { on: ['desktop', 'web'], absentBecause: SIGN_IN_BEFORE_THE_FIRST_MESSAGE, checksInterface: true },
+  sendWithoutProject: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: true },
+  importCliSession: { on: ['desktop'], absentBecause: 'Only Desktop imports CLI sessions from the sidebar.', checksInterface: true },
+  sendWhileInUse: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
+  retrySend: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: false },
+  expectStartupFailure: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: true },
+  retryConnection: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: false },
+  stopServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: false },
+  startServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: false },
+  sendWithoutServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: true },
   signIn: { on: SURFACES, checksInterface: false },
   signOut: { on: SURFACES, checksInterface: false },
   sendFeedback: { on: ['desktop', 'web'], absentBecause: FEEDBACK_IN_A_DIALOG, checksInterface: true },
@@ -384,9 +444,11 @@ export function describeTool(expectation: ToolExpectation): string {
 }
 
 const FORK_TITLE = 'Fork: ';
+const IMPORTED_TITLE = '[imported] ';
 
 export function firstPromptOf(title: string): string {
-  return title.startsWith(FORK_TITLE) ? firstPromptOf(title.slice(FORK_TITLE.length)) : title;
+  if (title.startsWith(FORK_TITLE)) return firstPromptOf(title.slice(FORK_TITLE.length));
+  return title.startsWith(IMPORTED_TITLE) ? title.slice(IMPORTED_TITLE.length) : title;
 }
 
 export type SessionBadge = 'unread' | 'approval' | 'question' | 'none';
@@ -508,6 +570,10 @@ export type PageDialogAnswerer = 'agent' | 'user';
 
 export type SitePermissionSetting = 'Ask' | 'Allow' | 'Block';
 export type PlanModeState = 'on' | 'off';
+
+export type SwarmModeState = 'on' | 'off';
+
+export type SwarmMemberStatus = 'running' | 'finished';
 export type GoalAction = 'pause' | 'resume' | 'cancel';
 export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
 
@@ -529,6 +595,8 @@ export interface ProviderModel {
   readonly displayName?: string;
 }
 
+export type ProviderEdit = { readonly displayName: string } | { readonly apiKey: string };
+
 export interface CustomProvider {
   readonly name: string;
   readonly apiKey: string;
@@ -543,7 +611,14 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
 };
 
 interface VerbSignatures {
+  quoteReply(word: string, text: string): Promise<void>;
+  cancelBusySend(): Promise<void>;
+  editPastedText(original: string, edited: string, preview: string): Promise<void>;
+  pasteSessionLink(title: string, text: string): Promise<void>;
+  followSessionLink(title: string): Promise<void>;
   send(text: string): Promise<void>;
+  expectWindowsConsoleRestored(): Promise<void>;
+  pasteWindowsImage(text: string, width: number, height: number): Promise<void>;
   pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
   attach(path: string, text: string): Promise<void>;
@@ -557,6 +632,8 @@ interface VerbSignatures {
   openTask(description: string): Promise<void>;
   expectTaskPanel(expectation: TaskPanelExpectation): Promise<void>;
   expectSubagents(agents: readonly SubagentExpectation[]): Promise<void>;
+  setSwarmMode(state: SwarmModeState): Promise<void>;
+  expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void>;
   expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void>;
   expectComposerLayout(): Promise<void>;
   expectTurnChanges(files: TurnChanges): Promise<void>;
@@ -591,6 +668,8 @@ interface VerbSignatures {
   submit(text: string): Promise<void>;
   expectComposer(text: string): Promise<void>;
   reopenOnAnotherPort(): Promise<void>;
+  reconnect(): Promise<void>;
+  relaunch(how: Relaunch): Promise<void>;
   pinSession(): Promise<void>;
   expectPinned(): Promise<void>;
   newSession(): Promise<void>;
@@ -601,6 +680,7 @@ interface VerbSignatures {
   archiveSession(title: string): Promise<void>;
   restoreSession(title: string): Promise<void>;
   expectSessions(titles: readonly string[]): Promise<void>;
+  expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
   removeWorkspace(): Promise<void>;
   addWorkspace(): Promise<void>;
@@ -611,6 +691,7 @@ interface VerbSignatures {
   exit(): Promise<void>;
   expectTerminalRestored(): Promise<void>;
   openSession(title: string): Promise<void>;
+  openBrokenSession(title: string, problem: string): Promise<void>;
   searchSession(query: string, title: string): Promise<void>;
   reload(): Promise<void>;
   init(): Promise<void>;
@@ -621,6 +702,9 @@ interface VerbSignatures {
   installPlugin(name: string): Promise<void>;
   setPluginEnabled(name: string, enabled: boolean): Promise<void>;
   uninstallPlugin(name: string): Promise<void>;
+  authorizeMcp(server: string): Promise<void>;
+  closeAuthorizationPage(app: string): Promise<void>;
+  connectPluginApp(plugin: string, app: string): Promise<void>;
   addDir(path: string): Promise<void>;
   setBrowserControl(state: BrowserControl): Promise<void>;
   takeOverBrowser(): Promise<void>;
@@ -643,8 +727,16 @@ interface VerbSignatures {
   expectGoal(state: GoalState): Promise<void>;
   expectTodos(todos: readonly TodoItem[]): Promise<void>;
   addProvider(provider: CustomProvider): Promise<void>;
+  editProvider(name: string, change: ProviderEdit): Promise<void>;
   deleteProvider(name: string): Promise<void>;
   sendWithoutModel(text: string): Promise<void>;
+  sendWithoutSignIn(text: string): Promise<void>;
+  sendWithoutProject(text: string): Promise<void>;
+  importCliSession(title: string): Promise<void>;
+  sendWhileInUse(text: string, holder: string): Promise<void>;
+  retrySend(): Promise<void>;
+  expectStartupFailure(reason: string): Promise<void>;
+  retryConnection(): Promise<void>;
   stopServer(): Promise<void>;
   startServer(): Promise<void>;
   sendWithoutServer(text: string): Promise<void>;
@@ -659,6 +751,24 @@ export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };
 export type ProductOn<S extends Surface> = { readonly [Name in Verb as [S] extends [SurfacesOf<Name>] ? Name : never]: VerbSignatures[Name] };
 
 export type Product = ProductOn<Surface>;
+
+export const SECOND_CLIENT_VERBS = ['send', 'queue', 'expectApproval', 'approve', 'reject', 'stop', 'expectStopped', 'waitIdle', 'expectTool', 'expectReply', 'expectTranscript'] as const satisfies readonly Verb[];
+
+export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
+
+export type SecondClient = Pick<Actions, SecondClientVerb>;
+
+export const SECOND_TERMINAL_VERBS = [...SECOND_CLIENT_VERBS, 'exit', 'newSession', 'openSession'] as const satisfies readonly Verb[];
+
+export type SecondTerminalVerb = (typeof SECOND_TERMINAL_VERBS)[number];
+
+export type SecondTerminal = Pick<Actions, SecondTerminalVerb>;
+
+export interface SecondClientDriver extends SecondClient {
+  frame(): Promise<Frame>;
+  describe(): Promise<string>;
+  close(): Promise<void>;
+}
 
 export type Diagnostic = { readonly name: string; readonly body: string } | { readonly name: string; readonly path: string };
 
@@ -677,8 +787,11 @@ export type Frame = { readonly kind: 'image'; readonly png: Buffer } | { readonl
 
 type SessionVerb = { [Name in Verb]: (typeof VERBS)[Name] extends { readonly bySession: true } ? Name : never }[Verb];
 
+export type Relaunch = 'printed-resume-command' | { readonly pick: string; readonly model?: string };
+
 export interface ReopenState {
   readonly sessionId?: string;
+  readonly resumeCommand?: readonly string[];
   readonly port?: string;
   readonly size?: WindowSize;
   readonly models?: readonly string[];
@@ -689,6 +802,8 @@ export interface Reopen {
   readonly lastPrompt: string | undefined;
   readonly state: ReopenState;
   readonly anotherPort?: true;
+  readonly resume?: true;
+  readonly relaunch?: Relaunch;
 }
 
 export interface SurfaceControls {
@@ -701,6 +816,7 @@ export interface SurfaceControls {
   processId(): number | undefined;
   networkViolations(): Promise<readonly string[]>;
   diagnostics(): Promise<readonly Diagnostic[]>;
+  openSecondClient?(): Promise<SecondClientDriver>;
   mark(label: string): Promise<void>;
   recordings(): Promise<readonly Recording[]>;
 }
@@ -755,6 +871,15 @@ export interface SurfaceLaunch {
   readonly reopen?: Reopen;
   readonly variant?: Variant;
   readonly editorMcpServers?: readonly EditorMcpServer[];
+  readonly mcpAuthorization?: true;
   readonly terminalLagMs?: number;
+  readonly sessionLoadLagMs?: number;
   readonly configuredModel?: string;
+  readonly serverToken?: 'typed' | 'corrected';
+  readonly kimiCliMigration?: 'with-sessions';
+  readonly withoutProject?: true;
+  readonly serverFolderTaken?: true;
+  readonly secondTerminal?: true;
+  readonly windowsConsole?: true;
+  readonly windowsClipboard?: string;
 }

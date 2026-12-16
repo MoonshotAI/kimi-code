@@ -16,13 +16,15 @@ import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
-const { selectSession } = vi.hoisted(() => ({
+const { selectSession, toastSpy } = vi.hoisted(() => ({
   selectSession: vi.fn(async () => {}),
+  toastSpy: vi.fn(),
 }));
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@moonshot-ai/app-client/client')>()),
   useKimiWebClient: () => ({ selectSession }),
+  toast: toastSpy,
 }));
 
 import CliSessionImportDialog, {
@@ -293,6 +295,37 @@ describe('CliSessionImportDialog', () => {
     });
   });
 
+  it('shows a danger toast when every import fails and a warning toast on partial failure', async () => {
+    toastSpy.mockClear();
+    const items = [
+      candidate('s1', '会话一', '/Users/test/dev/kimi-code', 10),
+      candidate('s2', '会话二', '/Users/test/dev/kimi-code', 20),
+    ];
+    let failAll = true;
+    const importSessions = vi.fn(async (ids: string[]) => ({
+      results: ids.map((id, index) => (failAll || index > 0 ? { id, ok: false as const, error: 'boom' } : { id, ok: true as const })),
+      succeeded: failAll ? 0 : 1,
+      failed: failAll ? ids.length : ids.length - 1,
+    }));
+    mountDialog(items, { importSessions });
+    await store.openDialog();
+    await vi.waitFor(() => expect(sessionRows()).toHaveLength(2));
+
+    sessionRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await nextTick();
+    submitButton().click();
+    await vi.waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1));
+    expect(toastSpy.mock.calls[0]![0]).toMatchObject({ variant: 'danger' });
+
+    failAll = false;
+    expect(store.dialogOpen).toBe(true);
+    sessionRows()[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await nextTick();
+    submitButton().click();
+    await vi.waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(2));
+    expect(toastSpy.mock.calls[1]![0]).toMatchObject({ variant: 'warning' });
+  });
+
   it('imports sessions selected before a search even while the search hides them', async () => {
     const { importSessions } = mountDialog([
       candidate('s1', '修复 Windows Enter', '/Users/test/dev/kimi-code', 20),
@@ -458,4 +491,69 @@ describe('CliSessionImportDialog', () => {
     expect(document.querySelector('.cli-import-dialog__more-button')).toBeNull();
     expect(document.body.textContent).toContain('已选 1 项');
   });
+
+  it.each(['succeeds', 'fails'] as const)(
+    'pages through search results after a load more for the previous query %s late',
+    async (outcome) => {
+      const mira = '/Users/test/dev/mira';
+      const kimi = '/Users/test/dev/kimi-code';
+      const matches = Array.from({ length: 55 }, (_, i) => candidate(`m${i + 1}`, `match ${i + 1}`, kimi, i + 1));
+      const obsolete = deferred<{ total: number; groups: AppImportableSessionGroup[]; nextCursor?: string }>();
+      const listImportableSessions = vi
+        .fn()
+        .mockResolvedValueOnce({
+          total: 100,
+          groups: [groupOf(mira, [candidate('o1', '原列表第一条', mira, 1)], 100)],
+          nextCursor: 'orig-1',
+        })
+        .mockImplementationOnce(() => obsolete.promise)
+        .mockResolvedValueOnce({ total: 55, groups: [groupOf(kimi, matches.slice(0, 50), 55)], nextCursor: 'match-1' })
+        .mockResolvedValueOnce({ total: 55, groups: [groupOf(kimi, matches.slice(50), 55)] });
+      mountDialog([], { listImportableSessions });
+
+      await store.openDialog();
+      await vi.waitFor(() => expect(sessionRows()).toHaveLength(1));
+      document.querySelector<HTMLButtonElement>('.cli-import-dialog__more-button')!.click();
+      await nextTick();
+      expect(store.loadingMore).toBe(true);
+
+      vi.useFakeTimers();
+      const searchInput = document.querySelector<HTMLInputElement>('.cli-import-dialog__search-input')!;
+      searchInput.value = 'match';
+      searchInput.dispatchEvent(new Event('input'));
+      await vi.advanceTimersByTimeAsync(200);
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(sessionRows()).toHaveLength(50));
+
+      if (outcome === 'succeeds') {
+        obsolete.resolve({
+          total: 100,
+          groups: [groupOf(mira, [candidate('o2', '原列表第二页', mira, 2)], 100)],
+          nextCursor: 'orig-2',
+        });
+      } else {
+        obsolete.reject(new Error('load more failed'));
+      }
+      await obsolete.promise.catch(() => undefined);
+      await nextTick();
+
+      expect(store.loadingMore).toBe(false);
+      expect(store.loadMoreError).toBe(false);
+      expect(store.nextCursor).toBe('match-1');
+      const moreButton = document.querySelector<HTMLButtonElement>('.cli-import-dialog__more-button')!;
+      expect(moreButton.textContent?.trim()).toBe('加载更多');
+
+      moreButton.click();
+      await vi.waitFor(() => expect(sessionRows()).toHaveLength(55));
+      expect(listImportableSessions).toHaveBeenLastCalledWith({
+        target: 'desktop',
+        clientKinds: ['cli'],
+        q: 'match',
+        limit: 50,
+        cursor: 'match-1',
+      });
+      expect(sessionRows().map((row) => row.dataset['sessionId'])).toEqual(matches.map((item) => item.id));
+      expect(document.querySelector('.cli-import-dialog__more-button')).toBeNull();
+    },
+  );
 });

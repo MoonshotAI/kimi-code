@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve as resolveHostPath } from 'node:path';
 import { join, normalize } from 'pathe';
@@ -34,7 +34,7 @@ import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMd
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { executeLegacyTool } from '../toolExecutor/execute';
+import { executeAgentTool } from '../toolExecutor/execute';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAtomicDocumentStore, type IAtomicDocumentStore as AtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -45,7 +45,11 @@ import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { IWireService } from '#/wire/wire';
-import type { ExecutableTool, ToolExecution, ToolResult, ToolSource } from '#/tool/toolContract';
+import type { ToolSource } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 
@@ -141,6 +145,37 @@ describe('AgentProfileService.bind', () => {
     expect(svc.isRunnable()).toBe(true);
     expect(svc.getActiveToolNames()?.length).toBeGreaterThan(0);
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
+  });
+
+  it('keeps VCS metadata and node_modules collapsed and omits .DS_Store in the bound system prompt directory listing', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-bind-work-'));
+    try {
+      await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
+      await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
+      await mkdir(join(workDir, 'src'), { recursive: true });
+      await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
+      await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
+      await writeFile(join(workDir, 'package.json'), '{"name":"example-app"}\n', 'utf-8');
+      await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
+
+      ctx = await openTestAgent(hostEnvironmentServices(homeDir), { cwd: workDir });
+      const svc = ctx.get(IAgentLoopService);
+      await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+      const prompt = svc.getSystemPrompt();
+      expect(prompt).toContain('The directory listing of current working directory is:');
+      const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(
+        prompt,
+      );
+      expect(listingMatch?.[1]).toBe(
+        ['├── .git/', '├── node_modules/', '├── src/', '│   └── index.ts', '└── package.json'].join('\n'),
+      );
+      expect(listingMatch?.[1]).not.toContain('objects/');
+      expect(listingMatch?.[1]).not.toContain('.bin/');
+      expect(listingMatch?.[1]).not.toContain('.DS_Store');
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
   });
 
   it('injects session organization instructions on bind and re-render', async () => {
@@ -1550,14 +1585,14 @@ describe('AgentProfileService tool-pattern warnings', () => {
 
 });
 
-async function executeDirectToolCall(ctx: TestAgentContext, name: string): Promise<ToolResult> {
+async function executeDirectToolCall(ctx: TestAgentContext, name: string): Promise<AgentToolResultData> {
   const call: ToolCall = {
     type: 'function',
     id: `call_${name}`,
     name,
     arguments: '{}',
   };
-  const [result] = await executeLegacyTool(ctx.get(IAgentToolExecutorService), [call], {
+  const [result] = await executeAgentTool(ctx.get(IAgentToolExecutorService), [call], {
     signal: new AbortController().signal,
     turnId: 1,
   });
@@ -1565,7 +1600,7 @@ async function executeDirectToolCall(ctx: TestAgentContext, name: string): Promi
   return result.result;
 }
 
-class PolicyProbeTool implements ExecutableTool<Record<string, never>> {
+class PolicyProbeTool implements AgentCoreTool<Record<string, never>> {
   readonly description = 'Policy enforcement probe.';
   readonly parameters = { type: 'object', additionalProperties: false };
   calls = 0;
@@ -1575,14 +1610,13 @@ class PolicyProbeTool implements ExecutableTool<Record<string, never>> {
     readonly source?: ToolSource,
   ) {}
 
-  resolveExecution(): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { isError: false, output: 'executed' };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(ctx: { set(fields: { isError: boolean }): void }): ToolReturn {
+    this.calls += 1;
+    return okTextToolReturn(ctx, 'executed');
   }
 }
 
@@ -1618,6 +1652,7 @@ describe('agentsMdReminder seeding', () => {
       agentService(IAgentAgentsMdReminderService, {
         _serviceBrand: undefined,
         seedInjected,
+        settled: async () => {},
       }),
     );
     return ctx.get(IAgentLoopService);
@@ -1701,7 +1736,6 @@ describe('change-notifier belief seeding', () => {
       agentService(IAgentChangeNotifierService, {
         _serviceBrand: undefined,
         notifyAgentsMdChanges: async () => {},
-        notifySkillChanges: async () => {},
         notifySubagentChanges: async () => {},
         notifyWorkspaceDirsChanges: async () => {},
         notifyAllChanges: async () => {},

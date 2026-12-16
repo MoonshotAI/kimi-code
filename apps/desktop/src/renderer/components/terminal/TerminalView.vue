@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n';
 import { useIsDark, useFontPrefs, effectiveFontPrefs, quoteFontFamily } from '@moonshot-ai/app-core/composables';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
+import { readTerminalTheme, TERMINAL_MINIMUM_CONTRAST_RATIO } from '@moonshot-ai/app-ui';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import {
@@ -92,12 +93,6 @@ function onFocusOut(): void {
   setTerminalMenuFocus(false);
 }
 
-function tokenColor(name: string, fallback: string): string {
-  if (typeof document === 'undefined') return fallback;
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value === '' ? fallback : value;
-}
-
 function tokenPx(name: string, fallback: number): number {
   if (typeof document === 'undefined') return fallback;
   const probe = document.createElement('div');
@@ -109,23 +104,7 @@ function tokenPx(name: string, fallback: number): number {
   return Number.isFinite(px) && px > 0 ? px : fallback;
 }
 
-const theme = computed<ITheme>(() => {
-  const dark = isDark.value;
-  return {
-    background: tokenColor('--color-bg', dark ? '#121212' : '#ffffff'),
-    foreground: tokenColor('--color-text', dark ? '#e6edf3' : '#1f2328'),
-    cursor: tokenColor('--color-accent', '#7aa2ff'),
-    selectionBackground: tokenColor('--color-accent-soft', dark ? '#264f78' : '#c8e1ff'),
-    black: tokenColor('--color-term-black', dark ? '#484f58' : '#24292f'),
-    red: tokenColor('--color-danger', dark ? '#ff7b72' : '#cf222e'),
-    green: tokenColor('--color-success', dark ? '#7ee787' : '#116329'),
-    yellow: tokenColor('--color-warning', dark ? '#f2cc60' : '#9a6700'),
-    blue: tokenColor('--color-accent', dark ? '#7aa2ff' : '#0969da'),
-    magenta: tokenColor('--color-term-magenta', dark ? '#d2a8ff' : '#8250df'),
-    cyan: tokenColor('--color-term-cyan', dark ? '#76e3ea' : '#1b7c83'),
-    white: tokenColor('--color-text', dark ? '#e6edf3' : '#1f2328'),
-  };
-});
+const theme = computed<ITheme>(() => readTerminalTheme(isDark.value));
 
 function fitAndResize(): void {
   if (!term || !fitAddon || !hostRef.value) return;
@@ -172,6 +151,7 @@ async function initTerminal(): Promise<void> {
     letterSpacing: 0,
     scrollback: 4000,
     screenReaderMode: terminalScreenReader.value,
+    minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
     theme: theme.value,
   });
   const fit = new FitAddonCtor();

@@ -86,9 +86,8 @@ describe('SessionInitService', () => {
     const handles: Record<string, { id: string; accessor: { get: (id: unknown) => unknown } }> = {};
     const lifecycle = {
       _serviceBrand: undefined,
-      hooks: {
-        onWillStartAgentTask: { run: vi.fn(async () => {}) },
-      },
+      onWillStartAgentTask: () => ({ dispose: () => {} }),
+      runWillStartAgentTask: vi.fn(async () => {}),
       notifyAgentTaskStopped: vi.fn(),
       handleOf: vi.fn((agentId: string) => handles[agentId]),
       create: vi.fn(async () => stubAgentContext('agent-0', 1)),

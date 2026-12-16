@@ -136,6 +136,24 @@ test('names the step that raised the error of the attempt, not an earlier step w
   expect(record.failure?.step).toBe(3);
 });
 
+test('records the pending step when the attempt fails before Playwright reports its duration', () => {
+  const message = 'Browser tool page.element.click → PAGE_NOT_READY';
+  const record = buildRecord(input({
+    attempt: { ...input().attempt, status: 'failed' },
+    errors: [{ message }],
+    steps: [
+      step('检查浏览器对话框', 'test.step', 150, -1),
+      step('After Hooks', 'hook', 200, 200, {
+        steps: [step('收尾检查', 'test.step', 215, 20, { params: { action: 'closing' } })],
+      }),
+    ],
+  }));
+  expect(record.steps[0]).toMatchObject({ startMs: 150, endMs: 215, status: 'failed', interrupted: true });
+  expect(record.failure).toMatchObject({ step: 1, message });
+  expect(recordProblems(record)).toEqual([]);
+  expect(renderMarkdown(record)).toContain('| 检查浏览器对话框 | 中断 | 0.1 秒 | — |');
+});
+
 test('names the closing checks as the failed step when only they fail', () => {
   const problems = ['The workspace differs from what the scenario declared:\n- added stray.txt'];
   const steps = [...input().steps];
@@ -193,6 +211,29 @@ test('checks that the terminal replay marks every action step once and in order'
     'the replay has 0 step marker(s) for 1 action step(s); they first differ at action 1: the step is "用户发送「Append hi.」", the marker is null',
   ]);
   expect(buildRecord(input()).problems, '没有回放（Web、Desktop 或 E2E_RECORD=off）时不检查标记').toEqual([]);
+});
+
+test('checks the second terminal’s markers against its own actions across a main terminal restart', () => {
+  const first = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  const second = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  const reopened = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  first.mark('重启');
+  second.mark('另一个终端发送消息');
+  reopened.mark('检查回复');
+  const steps = [
+    step('另一个终端发送消息', 'test.step', 100, 10, { params: { action: 'secondTerminal.send' } }),
+    step('重启', 'test.step', 200, 10, { params: { action: 'restart' } }),
+    step('检查回复', 'test.step', 300, 10, { params: { action: 'expectReply' } }),
+  ];
+  const replays = [
+    { name: 'tui-1.cast', contentType: REPLAY_TYPES.cast, text: first.render() },
+    { name: 'tui-2.cast', contentType: REPLAY_TYPES.cast, text: reopened.render() },
+    { name: 'tui-second-terminal.cast', contentType: REPLAY_TYPES.cast, text: second.render() },
+  ];
+  expect(buildRecord(input({ steps, replays })).problems, '两边的回放分别按各自的步骤顺序核对').toEqual([]);
+  second.mark('多余的步骤');
+  replays[2] = { name: 'tui-second-terminal.cast', contentType: REPLAY_TYPES.cast, text: second.render() };
+  expect(buildRecord(input({ steps, replays })).problems, '第二个终端里多录的标记会被发现').toContainEqual(expect.stringContaining('2 step marker(s) for 1 action step(s)'));
 });
 
 test('puts the product log lines on the steps they were written in, and quotes the lines before the failure', () => {

@@ -115,6 +115,10 @@ interface Environment {
 
 interface ResultsFile {
   readonly schema: 2;
+  readonly runId?: string;
+  readonly attempt?: number;
+  readonly shardSource?: string;
+  readonly commit: string | null;
   readonly platform: NodeJS.Platform;
   readonly shard: Shard | null;
   readonly repeatEach: number;
@@ -149,6 +153,7 @@ const SURFACE_NAMES: Readonly<Record<Surface, string>> = { tui: 'TUI', acp: 'ACP
 const VARIANT_TITLES: Readonly<Record<Variant, string>> = {
   'kitty-keyboard': '终端支持 Kitty 键盘协议',
   regular: 'TUI 按普通模式运行',
+  dom: 'TUI 全屏模式用新渲染引擎',
   'bare-editor': '编辑器不声明 fs 和终端',
   'insecure-origin': '经局域网主机名的 HTTP 打开，页面不是安全上下文',
 };
@@ -362,6 +367,12 @@ export default class RunSummary {
     });
     const file: ResultsFile = {
       schema: 2,
+      ...(process.env['E2E_PROGRESS_SOURCE'] && {
+        runId: process.env['GITHUB_RUN_ID'],
+        attempt: Number(process.env['GITHUB_RUN_ATTEMPT']),
+        shardSource: process.env['E2E_PROGRESS_SOURCE'],
+      }),
+      commit: process.env['E2E_COMMIT'] ?? process.env['GITHUB_SHA'] ?? null,
       platform: process.platform,
       shard: this.shard,
       repeatEach,

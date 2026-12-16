@@ -1,9 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'immer';
 
 import { DisposableStore, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { createServices, type ServiceRegistration, type TestInstantiationService } from '#/_base/di/test';
-import { OrderedHookSlot } from '#/hooks';
+import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
+import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
+import { PromptSubmitHookSlot } from '#/agent/loop/promptSubmitHooks';
 import { IEventBus } from '#/app/event/eventBus';
 import type { Event2, Event2Class } from '#/app/event/event2';
 import type { LlmRequest, ModelCapability } from '@moonshot-ai/core/llm/request';
@@ -18,11 +22,9 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderHarness } from '../../features/reminder/stubs';
 import {
   IAgentLoopService,
-  type AfterStepContext,
-  type BeforeStepContext,
   type LoopRequestContent,
   type LoopSnapshot,
-  type PromptSubmitContext,
+  type LoopStepTool,
   type Turn,
 } from '#/agent/loop/loop';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
@@ -33,16 +35,20 @@ import { StubEffectiveProfileReader, stubToolExecutor, stubWire } from '../../ag
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type {
-  ExecutableTool,
-  ToolDisclosure,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ToolDisclosure } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import { runNativeTool, stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { executeLegacyTool, type LegacyExecutionResult } from '../../agent/toolExecutor/execute';
+import { executeAgentTool, type ExecutedAgentToolResult } from '../../agent/toolExecutor/execute';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
+import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
+import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { memoryOutputStore } from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { DYNAMIC_TOOL_SCHEMA_VARIANT, LOADABLE_TOOLS_VARIANT } from '#/features/toolSelect/dynamicTools';
@@ -68,10 +74,24 @@ import { registerLogServices } from '../../_base/log/stubs';
 import { IConfigService } from '#/app/config/config';
 import { stubConfigService } from '../../app/config/stubs';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
-import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { McpConnectionManager, type McpServerEntry } from '#/mcpCore/connection-manager';
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 import { registerStateServices } from '../../state/stubs';
 import { registerToolResultTruncationServices } from '../../agent/toolResultTruncation/stubs';
+
+function runSelectTools(
+  tool: SelectToolsTool,
+  names: readonly string[],
+  context: { readonly remind?: (message: ContextMessage) => void } = {},
+) {
+  return runNativeTool(tool, {
+    turnId: 1,
+    toolCallId: 'call-1',
+    args: { names: [...names] },
+    signal: new AbortController().signal,
+    ...context,
+  });
+}
 
 function toolsOf(message: Message | undefined) {
   return message?.role === 'system' ? message.tools : undefined;
@@ -146,7 +166,7 @@ function schemaMessage(...names: string[]): ContextMessage {
   };
 }
 
-class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
+class StubMcpTool implements AgentCoreTool<Record<string, unknown>> {
   description: string;
   calls = 0;
   readonly parameters: Record<string, unknown>;
@@ -163,31 +183,29 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
     };
   }
 
-  resolveExecution(): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { output: this.output };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(): ToolReturn {
+    this.calls += 1;
+    return textToolReturn(this.output);
   }
 }
 
-class EchoTool implements ExecutableTool<Record<string, unknown>> {
+class EchoTool implements AgentCoreTool<Record<string, unknown>> {
   readonly parameters: Record<string, unknown> = { type: 'object', additionalProperties: true };
   calls = 0;
 
   constructor(readonly name = 'Echo', readonly description = 'Echo input text.') {}
 
-  resolveExecution(): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { output: 'echo ok' };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(): ToolReturn {
+    this.calls += 1;
+    return textToolReturn('echo ok');
   }
 }
 
@@ -242,6 +260,22 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
     return toDisposable(() => {});
   }
 
+  canDispatchImmediately(): boolean {
+    return true;
+  }
+
+  moveQueued(): boolean {
+    return false;
+  }
+
+  registerSuspensionBarrier(): IDisposable {
+    return toDisposable(() => {});
+  }
+
+  acquireGate() {
+    return { dispose: () => {} };
+  }
+
   baselineTools(): readonly Tool[] {
     return [];
   }
@@ -291,10 +325,9 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
   async initializeHistory(_entries: readonly Message[]): Promise<void> {}
 
   readonly hooks: IAgentLoopService['hooks'] = {
-    onWillBeginStep: new OrderedHookSlot<BeforeStepContext>(),
-    onDidFinishStep: new OrderedHookSlot<AfterStepContext>(),
-    onBeforeSubmitPrompt: new OrderedHookSlot<PromptSubmitContext>(),
+    onBeforeSubmitPrompt: new PromptSubmitHookSlot(),
   };
+  readonly loopHooks = createLoopHookRegistry();
 
   submit(): never {
     throw new Error('unused in this suite');
@@ -312,8 +345,22 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
 
   suppressTaskNotifications(): void {}
 
-  registerToolBatchStarting(): IDisposable {
-    return toDisposable(() => {});
+  addLoopHook(registration: HookRegistration<LoopHooks>): IDisposable {
+    const id = this.loopHooks.addLoopHook(registration);
+    return toDisposable(() => {
+      this.loopHooks.remove(id);
+    });
+  }
+
+  addLoopImplementer(registration: HookImplementerRegistration<LoopHooks>): IDisposable {
+    const id = this.loopHooks.addLoopImplementer(registration);
+    return toDisposable(() => {
+      this.loopHooks.remove(id);
+    });
+  }
+
+  stepTools(): readonly LoopStepTool[] {
+    return [];
   }
 
   abortTool(): void {}
@@ -378,10 +425,6 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
   async close(): Promise<void> {}
 
   async quiesceAndClose(): Promise<void> {}
-
-  registerLoopErrorHandler(): IDisposable {
-    throw new Error('unused in this suite');
-  }
 }
 
 class FakeContextMemory extends FakeLoopService {
@@ -457,6 +500,7 @@ function registerSharedServices(
   }
   reg.defineInstance(IAgentScopeContext, scope);
   reg.definePartialInstance(IAgentToolPolicyService, {
+    isToolSupported: () => true,
     isToolActive: (name: string) => activeToolNames === undefined || activeToolNames.has(name),
     isToolDenied: (name: string) => deniedToolNames.has(name),
     getPolicyFingerprint: () => JSON.stringify([
@@ -494,7 +538,6 @@ function registerSharedServices(
     _serviceBrand: undefined,
     ready: Promise.resolve(),
     connectionManager: new McpConnectionManager(),
-    isBaselineServer: () => true,
   } satisfies ISessionMcpHandle);
   reg.define(IAgentToolRegistryService, AgentToolRegistryService);
   reg.define(IAgentToolSelectService, AgentToolSelectService);
@@ -585,10 +628,14 @@ function createExecutorHarness(): ExecutorHarness {
       reg.define(IAgentToolExecutorService, AgentToolExecutorService);
       reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
       registerToolResultTruncationServices(reg);
+      reg.definePartialInstance(IAgentToolDedupeService, {});
+      reg.definePartialInstance(IAgentExternalHooksService, {});
+      reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);
     },
     strict: true,
   });
   mountAnnouncements(ix);
+  ix.get(IAgentToolResultPipelineService);
   return {
     ix,
     sut: ix.get(IAgentToolSelectService),
@@ -640,12 +687,11 @@ function isNewAnnouncement(message: ContextMessage): boolean {
 
 async function announce(h: Harness, step = 1): Promise<string | undefined> {
   const before = h.contextMemory.appended.length;
-  await h.loop.hooks.onWillBeginStep.run({
-    turnId: 1,
-    step,
-    firstStepOfTurn: step === 1,
-    signal: new AbortController().signal,
-  });
+  await runStepStarting(
+    h.loop.loopHooks.hook,
+    { turnId: 1, step, messages: h.loop.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
   const announcement = h.contextMemory.appended.slice(before).find(isNewAnnouncement);
   h.contextMemory.landAppended();
   await resolveWith(h, {
@@ -688,8 +734,8 @@ async function announceAfterCompaction(h: Harness): Promise<string | undefined> 
 async function execute(
   h: ExecutorHarness,
   call: ToolCall,
-): Promise<readonly LegacyExecutionResult[]> {
-  const results = await executeLegacyTool(h.executor, [call], {
+): Promise<readonly ExecutedAgentToolResult[]> {
+  const results = await executeAgentTool(h.executor, [call], {
     signal: new AbortController().signal,
     turnId: 1,
   });
@@ -856,17 +902,11 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const execution = selectTools.resolveExecution({ names: [MCP_ALPHA] });
-    expect(execution.isError).toBeUndefined();
-    if (execution.isError === true) throw new Error('expected a runnable execution');
     const reminded: ContextMessage[] = [];
-    const result = await execution.execute({
-      turnId: 1,
-      toolCallId: 'call-1',
-      signal: new AbortController().signal,
+    const result = await runSelectTools(selectTools, [MCP_ALPHA], {
       remind: (message) => reminded.push(message),
     });
-    expect(result).toEqual({ output: `Loaded: ${MCP_ALPHA}` });
+    expect(result).toMatchObject({ output: `Loaded: ${MCP_ALPHA}` });
     expect(reminded).toHaveLength(1);
     expect(toolsOf(reminded[0])?.map((tool) => tool.name)).toEqual([MCP_ALPHA]);
     expect(reminded[0]?.origin).toEqual({ kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT });
@@ -1943,11 +1983,8 @@ describe('AgentToolSelectService.load', () => {
     registerMcp(h, new StubMcpTool(MCP_BETA));
     h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
 
-    const mixed = selectTools.resolveExecution({ names: [MCP_BETA, MCP_ALPHA, MCP_GONE] });
-    if (mixed.isError === true) throw new Error('expected a runnable execution');
-    expect(await mixed.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, [MCP_BETA, MCP_ALPHA, MCP_GONE])).toMatchObject({
       output: [
         `Loaded: ${MCP_BETA}`,
         `Already available: ${MCP_ALPHA}`,
@@ -1959,10 +1996,7 @@ describe('AgentToolSelectService.load', () => {
   it('returns an error when select_tools only receives unknown names', async () => {
     const h = createHarness();
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: [MCP_GONE] });
-    if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await unknownOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, [MCP_GONE])).toMatchObject({
       output:
         `Unknown tool: ${MCP_GONE}. ${UNKNOWN_SELECTION_REASON}` +
         'No additional tools can be loaded right now; use the tools you already have.' + NO_ALIAS_GUIDANCE,
@@ -1975,10 +2009,7 @@ describe('AgentToolSelectService.load', () => {
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     registerMcp(h, new StubMcpTool(MCP_BETA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: [MCP_GONE] });
-    if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await unknownOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, [MCP_GONE])).toMatchObject({
       output: `Unknown tool: ${MCP_GONE}. ${UNKNOWN_SELECTION_REASON}Loadable tools: ${MCP_ALPHA}, ${MCP_BETA}.${NO_ALIAS_GUIDANCE}`,
       isError: true,
     });
@@ -1996,10 +2027,7 @@ describe('AgentToolSelectService.load', () => {
     ];
     for (const name of names) registerMcp(h, new StubMcpTool(name));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: [MCP_GONE] });
-    if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await unknownOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, [MCP_GONE])).toMatchObject({
       output: `Unknown tool: ${MCP_GONE}. ${UNKNOWN_SELECTION_REASON}Select only exact names from the current announcements.${NO_ALIAS_GUIDANCE}`,
       isError: true,
     });
@@ -2008,10 +2036,7 @@ describe('AgentToolSelectService.load', () => {
   it('says so explicitly when nothing is loadable in the session', async () => {
     const h = createHarness();
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: ['some_unavailable_tool'] });
-    if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await unknownOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, ['some_unavailable_tool'])).toMatchObject({
       output:
         `Unknown tool: some_unavailable_tool. ${UNKNOWN_SELECTION_REASON}` +
         'No additional tools can be loaded right now; use the tools you already have.' + NO_ALIAS_GUIDANCE,
@@ -2100,10 +2125,7 @@ describe('AgentToolSelectService.load', () => {
     const h = createHarness();
     registerBuiltin(h, new EchoTool());
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const staticOnly = selectTools.resolveExecution({ names: ['Echo'] });
-    if (staticOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await staticOnly.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, ['Echo'])).toMatchObject({
       output:
         '"Echo" is already available — call it directly; ' +
         'select_tools is only for names in the <tools_added> announcements.',
@@ -2114,10 +2136,7 @@ describe('AgentToolSelectService.load', () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const casingMiss = selectTools.resolveExecution({ names: ['MCP__SRV__ALPHA'] });
-    if (casingMiss.isError === true) throw new Error('expected a runnable execution');
-    expect(await casingMiss.execute(ctx)).toEqual({
+    expect(await runSelectTools(selectTools, ['MCP__SRV__ALPHA'])).toMatchObject({
       output: `Unknown tool: MCP__SRV__ALPHA. ${UNKNOWN_SELECTION_REASON}Did you mean: ${MCP_ALPHA}? Use an exact listed name.`,
       isError: true,
     });
@@ -2161,9 +2180,7 @@ describe('AgentToolSelectService.load', () => {
       schemas: [],
     });
     const tool = h.ix.createInstance(SelectToolsTool);
-    const execution = tool.resolveExecution({ names: [MCP_GONE] });
-    if (execution.isError === true) throw new Error('expected a runnable execution');
-    expect(await execution.execute({ turnId: 1, toolCallId: 'call', signal: new AbortController().signal })).toEqual({
+    expect(await runSelectTools(tool, [MCP_GONE])).toMatchObject({
       output: `${reason}\n"${MCP_GONE}" has already failed selection 2 times. ` +
         'Stop retrying this name until its availability changes.',
       isError: true,
@@ -2205,13 +2222,8 @@ describe('AgentToolSelectService.load', () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
 
-    const variants = selectTools.resolveExecution({
-      names: ['mcp__Ghost__tool', 'mcp__ghost__tool'],
-    });
-    if (variants.isError === true) throw new Error('expected a runnable execution');
-    const result = await variants.execute(ctx);
+    const result = await runSelectTools(selectTools, ['mcp__Ghost__tool', 'mcp__ghost__tool']);
     expect(result.output).not.toContain('has already failed selection 2 times');
     expect(result.output).toContain(`Unknown tool: mcp__Ghost__tool. ${UNKNOWN_SELECTION_REASON}Loadable tools: ${MCP_ALPHA}.${NO_ALIAS_GUIDANCE}`);
     expect(result.output).toContain(`Unknown tool: mcp__ghost__tool. ${UNKNOWN_SELECTION_REASON}Loadable tools: ${MCP_ALPHA}.${NO_ALIAS_GUIDANCE}`);
@@ -2237,9 +2249,7 @@ describe('AgentToolSelectService consecutive failures', () => {
     h.sut.load(['first_guess']);
     h.sut.load(['second_guess']);
     const tool = h.ix.createInstance(SelectToolsTool);
-    const execution = tool.resolveExecution({ names: ['DisabledTool', MCP_GONE, 'third_guess'] });
-    if (execution.isError === true) throw new Error('expected a runnable execution');
-    const result = await execution.execute({ turnId: 1, toolCallId: 'call', signal: new AbortController().signal });
+    const result = await runSelectTools(tool, ['DisabledTool', MCP_GONE, 'third_guess']);
     expect(result.isError).toBe(true);
     expect(result.output).toContain('disabled by the current tool policy');
     expect(result.output).toContain('no longer registered');
@@ -2450,6 +2460,57 @@ describe('AgentToolSelectService missing tool wording', () => {
     const h = createExecutorHarness();
     const results = await execute(h, toolCall('call-1', MCP_GONE));
     expect(results[0]!.result.output).toBe(`Tool "${MCP_GONE}" not found`);
+  });
+
+  it.each(['loaded', 'inline'] as const)(
+    'reports a removed MCP server as permanently removed instead of reconnecting (%s)',
+    async (kind) => {
+      const h = createExecutorHarness();
+      if (kind === 'loaded') h.contextMemory.messages.push(schemaMessage(MCP_GONE));
+      vi.spyOn(h.ix.get(ISessionMcpHandle).connectionManager, 'list').mockReturnValue([
+        { name: 'srv', status: 'removed' } as McpServerEntry,
+      ]);
+
+      const results = await execute(h, toolCall('call-1', MCP_GONE));
+
+      expect(results[0]!.result.isError).toBe(true);
+      expect(results[0]!.result.output).toBe(
+        `MCP server for tool "${MCP_GONE}" has been removed ` +
+          '(plugin uninstalled or config deleted). Do not call this tool again.',
+      );
+    },
+  );
+
+  it('preserves the result of an in-flight MCP call that finishes after its server is removed', async () => {
+    const h = createExecutorHarness();
+    let markStarted!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const tool: AgentCoreTool<Record<string, unknown>> = stubNativeTool<Record<string, unknown>>({
+      name: MCP_GONE,
+      description: 'gated mcp tool',
+      parameters: { type: 'object', additionalProperties: true },
+      execute: async () => {
+        markStarted();
+        await gate;
+        return { output: 'completed output' };
+      },
+    });
+    const registration = h.registry.register(tool, { source: 'mcp', disclosure: 'inline' });
+    disposables.add(registration);
+    vi.spyOn(h.ix.get(ISessionMcpHandle).connectionManager, 'list').mockReturnValue([
+      { name: 'srv', status: 'removed' } as McpServerEntry,
+    ]);
+
+    const pending = execute(h, toolCall('call-inflight', MCP_GONE));
+    await started;
+    registration.dispose();
+    release();
+
+    const results = await pending;
+    expect(results[0]!.result.isError).toBeUndefined();
+    expect(results[0]!.result.output).toBe('completed output');
   });
 
   it('reports a loaded user tool that is no longer registered', async () => {

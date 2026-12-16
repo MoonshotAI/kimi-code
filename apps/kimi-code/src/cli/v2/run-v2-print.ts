@@ -13,6 +13,7 @@ import {
   IConfigService,
   IEventBus,
   IEventDispatcher,
+  IOAuthService,
   IOAuthToolkit,
   IProjectAliases,
   IProjectService,
@@ -52,7 +53,7 @@ import {
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { SDKRpcClientV2, type CreatedWorktree, type WorkspaceTrustMcpServerInfo } from '@moonshot-ai/kimi-code-sdk';
 import {
   initializeTelemetry,
@@ -203,15 +204,18 @@ export async function runV2Print(
   try {
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
-      telemetryService.addAppender(
-        createCloudAppender(services, {
-          deviceId,
-          appName: CLI_USER_AGENT_PRODUCT,
-          uiMode: PROMPT_UI_MODE,
-          model: opts.model ?? defaultModel,
-          getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
-        }),
-      );
+      const oauth = services.get(IOAuthService);
+      const getIdentity = () => oauth.getTelemetryIdentity();
+      const appender = createCloudAppender(services, {
+        deviceId,
+        appName: CLI_USER_AGENT_PRODUCT,
+        uiMode: PROMPT_UI_MODE,
+        model: opts.model ?? defaultModel,
+        getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+        getIdentity,
+      });
+      telemetryService.addAppender(appender);
+      void appender.refreshIdentity();
       const regionResolution = currentKimiRegionResolution();
       initializeTelemetry({
         homeDir,
@@ -226,6 +230,7 @@ export async function runV2Print(
         endpoint: () => currentKimiProfile().telemetryEndpoint,
         getAccessToken: async () =>
           (await auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+        getIdentity,
         onUnexpectedError: (error) => console.error('[unexpected]', error),
       });
     }
@@ -474,7 +479,7 @@ async function resolveNativeSession(
       throw new Error(`Session "${opts.session}" not found.`);
     }
     if (target.cwd !== undefined && !sameDir(target.cwd, workDir)) {
-      if (await canResumeAcrossDirs(services, workDir, target.workspaceId)) {
+      if (await canResumeAcrossDirs(services, workDir, target.projectId)) {
         if (isDirectory(target.cwd)) {
           stderr.write(`Switched to ${target.cwd} to resume this session.\n`);
         } else {
@@ -575,7 +580,7 @@ async function listTrustGatedMcpServers(
     target !== undefined &&
     (target.cwd === undefined ||
       sameDir(target.cwd, workDir) ||
-      (await canResumeAcrossDirs(client.engineAccessor, workDir, target.workspaceId)));
+      (await canResumeAcrossDirs(client.engineAccessor, workDir, target.projectId)));
   const { gatedMcpServers } = await client.getWorkspaceTrustInfo(workDir, {
     sessionId: canResume ? target.id : undefined,
     environmentId: opts.environment,

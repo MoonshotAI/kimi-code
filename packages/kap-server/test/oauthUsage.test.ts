@@ -10,13 +10,15 @@ import {
 import {
   managedUsageResultSchema,
   managedUserInfoResultSchema,
-  oauthManagedWorkspacesResultSchema,
-  oauthWorkspaceSwitchResponseSchema,
   type ManagedUsageResult,
   type ManagedUserInfoResult,
+} from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
+import {
+  oauthManagedWorkspacesResultSchema,
+  oauthWorkspaceSwitchResponseSchema,
   type OAuthManagedWorkspacesResult,
   type OAuthWorkspaceSwitchResponse,
-} from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
+} from '../src/protocol/rest-oauth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -73,6 +75,7 @@ describe('server-v2 GET /api/v1/oauth/usage', () => {
       switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -201,6 +204,7 @@ describe('server-v2 GET /api/v1/oauth/userinfo', () => {
       switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -335,6 +339,7 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
       }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
       ...overrides,

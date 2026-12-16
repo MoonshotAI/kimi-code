@@ -148,7 +148,7 @@ async function onSwitchToProduction(): Promise<void> {
     <template #head>
       <div class="re-head">
         <span class="re-title">{{ t('settings.runtimeEnvironmentTitle') }}</span>
-        <Badge v-if="runtimeEnv.appliedEnabled.value" variant="warning" size="sm" dot>
+        <Badge v-if="runtimeEnv.appliedEnabled.value" variant="neutral" size="sm" dot>
           {{ t('settings.runtimeEnvironmentActiveBadge') }}
         </Badge>
       </div>
@@ -181,7 +181,6 @@ async function onSwitchToProduction(): Promise<void> {
         <Button
           v-if="runtimeEnv.appliedEnabled.value"
           variant="secondary"
-          size="sm"
           type="button"
           :loading="savingAction === 'prod' && runtimeEnv.busy.value"
           :disabled="runtimeEnv.busy.value"
@@ -192,7 +191,6 @@ async function onSwitchToProduction(): Promise<void> {
         <Button
           class="re-submit"
           variant="primary"
-          size="sm"
           type="button"
           :loading="savingAction === 'enable' && runtimeEnv.busy.value"
           :disabled="submitDisabled"

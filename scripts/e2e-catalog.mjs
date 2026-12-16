@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { readCaseTable } from './checks/e2e-readme.mjs';
+import { repeatPlan, reportPlan, scenarioInventoryProblems } from './test-infra/plan.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const E2E = join(ROOT, 'tests/e2e');
@@ -14,6 +15,20 @@ const DEFINED_AT = 'defined at';
 const EXCLUSIONS = { surface: 'not run on surface', platform: 'not run on platform', variant: 'not run on variant' };
 const PROJECT_LINE = /\{\s*name: '([\w-]+)'.*\buse: \{([^}]*)\}/;
 const USE_FIELD = /\b(surface|variant): '([\w-]+)'/g;
+
+export function readCaseCatalog(path) {
+  if (path === undefined) return undefined;
+  try {
+    const catalog = JSON.parse(readFileSync(path, 'utf8'));
+    if (catalog?.schema !== SCHEMA || typeof catalog.commit !== 'string' || !Array.isArray(catalog.cases)) return undefined;
+    if (!catalog.cases.every(entry => typeof entry?.file === 'string' && typeof entry.title === 'string'
+      && entry.platforms !== null && typeof entry.platforms === 'object' && !Array.isArray(entry.platforms)
+      && Array.isArray(entry.projects) && entry.projects.every(option => typeof option?.project === 'string' && typeof option.runs === 'boolean'))) return undefined;
+    return catalog;
+  } catch {
+    return undefined;
+  }
+}
 
 export function projectsOf(config) {
   return config.split('\n').flatMap((line) => {
@@ -30,7 +45,7 @@ function kindOf(file) {
   return 'driver-test';
 }
 
-function caseId(file, title) {
+export function catalogCaseId({ file, title }) {
   return `${file.startsWith('scenarios/') ? file.slice('scenarios/'.length) : file} › ${title}`;
 }
 
@@ -78,7 +93,7 @@ export function buildCatalog({ list, projects, rowsOf, scenarioFeatures, journey
   for (const suite of list.suites ?? []) {
     const file = suite.file.replaceAll('\\', '/');
     for (const spec of specsOf(suite)) {
-      const id = caseId(file, spec.title);
+      const id = catalogCaseId({ file, title: spec.title });
       for (const test of spec.tests) {
         let entry = cases.get(id);
         if (entry === undefined) {
@@ -113,6 +128,7 @@ export function buildCatalog({ list, projects, rowsOf, scenarioFeatures, journey
     commit,
     generatedAt,
     projects,
+    journeys: journeys.map(({ id, surfaces, projects, golden }) => ({ id, surfaces, projects, golden })),
     cases: [...cases.values()].map(({ exclusions: _exclusions, ...rest }) => rest).toSorted((left, right) => left.id.localeCompare(right.id)),
     problems,
   };
@@ -171,6 +187,10 @@ export function main(args) {
     commit: process.env.E2E_COMMIT ?? process.env.GITHUB_SHA ?? gitCommit(),
     generatedAt: new Date().toISOString(),
   });
+  catalog.problems.push(...scenarioInventoryProblems(catalog.cases, featureMap.scenarios));
+  if (process.env.GITHUB_RUN_ID) catalog.runId = process.env.GITHUB_RUN_ID;
+  catalog.reports = reportPlan({ macos: process.env.E2E_RUN_MACOS !== 'false' });
+  if (process.env.E2E_REPEAT_DAY) catalog.repeat = repeatPlan(Number(process.env.E2E_REPEAT_DAY));
   mkdirSync(dirname(resolve(values.out)), { recursive: true });
   writeFileSync(values.out, `${JSON.stringify(catalog)}\n`);
   const counts = Object.groupBy(catalog.cases, (entry) => entry.kind);

@@ -72,6 +72,21 @@ describe('conversation over KAP', () => {
     expect(model.request(0)).toMatchObject({ lane: 'main', firstUserText: 'hi', metadata: { agentRole: 'main', stepReason: 'turn_start' } });
   });
 
+  test('reports the model behind each step in the step metrics of its last item', async ({ kap, model }) => {
+    model.script(bash('echo hi'), say('done'));
+    const session = await kap.createSession();
+
+    await kap.prompt(session.id, 'run it');
+    await kap.waitIdle(session.id);
+
+    const items = (await kap.turns(session.id))[0]?.items ?? [];
+    const debugged = items.filter((item) => item['debug'] !== undefined).map((item) => [item.type, item['debug']]);
+    expect(debugged).toEqual([
+      ['tool_call', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
+      ['assistant_message', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
+    ]);
+  });
+
   test('keeps streamed item ids in the persisted turn and reports the agent idle only after the turn ends', async ({ kap, model }) => {
     model.script(held('second-chunk', withUsage({ input: 10, output: 4 }, say(['hello ', 'world'])), 1));
     const socket = await kap.connect();
@@ -825,7 +840,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wire)).not.toContain('call_partial_never_ran');
   });
 
-  test('persists turn.ended before deferred token counting records and prompt.completed', async ({ kap, model }) => {
+  test('persists turn.ended before prompt.completed without deferred token counting records', async ({ kap, model }) => {
     model.script(withUsage({ input: 64, output: 12 }, say('counted answer')));
     const session = await kap.createSession();
     await kap.prompt(session.id, 'count this turn');
@@ -834,12 +849,11 @@ describe('conversation over KAP', () => {
     const wire = await readMainWireRecords(kap.home, session.id);
     const types = wire.map((record) => String(record['type']));
     const turnEnded = types.indexOf('turn.ended');
-    const tokenRecorded = types.indexOf('token_counting.turn_recorded');
     const promptCompleted = types.indexOf('prompt.completed');
     expect(turnEnded).toBeGreaterThanOrEqual(0);
-    expect(tokenRecorded).toBeGreaterThan(turnEnded);
-    expect(promptCompleted).toBeGreaterThan(tokenRecorded);
-    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'token_counting.turn_recorded', 'prompt.completed']);
+    expect(promptCompleted).toBeGreaterThan(turnEnded);
+    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'prompt.completed']);
+    expect(types.some((type) => type.startsWith('token_counting.'))).toBe(false);
   });
 
   test('replays identical turns after compaction, undo, fork and a server restart', async ({ kap, model }) => {

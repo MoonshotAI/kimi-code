@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAppearance, type ColorScheme } from '@moonshot-ai/app-core/composables';
-import { Button } from '@moonshot-ai/app-ui';
+import { Button, Link } from '@moonshot-ai/app-ui';
 import { availableLocales, setLocale, type LocaleCode } from '../../i18n';
 import { type OAuthLoginFlowCallbacks, type OAuthRegion } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
@@ -212,16 +212,17 @@ function onLoginSuccess(): void {
           {{ t('onboarding.login.finish') }}
         </Button>
         <div class="wiz-foot-actions">
-          <Button v-if="stepIndex > 0" variant="ghost" @click="back">
+          <Button v-if="stepIndex > 0" variant="secondary" size="lg" @click="back">
             {{ t('onboarding.back') }}
           </Button>
-          <Button
+          <Link
             v-if="!(step === 'login' && props.signedIn)"
-            variant="ghost"
+            variant="muted"
+            class="wiz-skip"
             @click="skip"
           >
             {{ step === 'login' ? t('onboarding.login.skip') : t('onboarding.skip') }}
-          </Button>
+          </Link>
         </div>
       </div>
     </div>
@@ -426,6 +427,10 @@ function onLoginSuccess(): void {
   gap: var(--space-3);
   min-height: 32px;
   align-items: center;
+}
+.wiz-skip {
+  min-height: 44px;
+  padding: 0 var(--space-2);
 }
 .wiz-primary {
   min-width: 140px;

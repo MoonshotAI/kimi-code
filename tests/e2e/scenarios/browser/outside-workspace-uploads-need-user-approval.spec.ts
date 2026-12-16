@@ -17,7 +17,7 @@ scenario(
     const allowed = outsideFile('outside-receipt.txt');
     model.script(
       ...openBrowserPage(`${site.origin}/upload`),
-      ...uploadBrowserFile(model, workspace.path('workspace-receipt.txt'), say('Workspace receipt uploaded.')),
+      ...uploadBrowserFile(model, { file: workspace.path('workspace-receipt.txt') }, say('Workspace receipt uploaded.')),
     );
     await product.send('Upload the workspace receipt.');
     await product.waitIdle();
@@ -32,7 +32,7 @@ scenario(
     model.script(
       ...uploadBrowserFile(
         model,
-        denied,
+        { file: denied, requiresApproval: true },
         (request) => held('deny-upload', browse('tab.get_state', browserTab(request))),
         held('denial-reported', say('The private notes were denied.')),
       ),
@@ -56,7 +56,7 @@ scenario(
     model.script(
       ...uploadBrowserFile(
         model,
-        allowed,
+        { file: allowed, requiresApproval: true },
         (request) => held('allow-upload', browse('tab.get_state', browserTab(request))),
         say('The outside receipt was uploaded once.'),
       ),

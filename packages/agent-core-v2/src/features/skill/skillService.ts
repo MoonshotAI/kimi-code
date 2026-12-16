@@ -217,13 +217,13 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
           } as PromptOrigin,
         },
       };
-      const { id } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
+      const { id, acceptedAs } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
       if (admission.cancellation !== undefined) this.loop.cancel({ promptId: id }, admission.cancellation);
       return {
         id,
         prepared,
-        steerable,
-        queued: !steerable && (status.state === 'running' || status.paused || status.queue.length > 0),
+        steerable: acceptedAs === 'steer',
+        queued: acceptedAs === 'queue',
       };
     } finally {
       admission.dispose();
@@ -304,6 +304,9 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
   private userActivatableSkill(input: PromptSkillActivation): SkillDefinition {
     const skill = this.catalog.catalog.getSkill(input.name, input.path);
     if (skill === undefined) {
+      if (this.catalog.catalog.isDisabled(input.name, input.path)) {
+        throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" is disabled`);
+      }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
     }
     if (!isUserActivatableSkillType(skill.metadata.type)) {

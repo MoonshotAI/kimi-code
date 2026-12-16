@@ -285,7 +285,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
 
       await client.sendPrompt(client.createPromptEnvelope({ text: 'first' }));
       await client.sendPrompt(client.createPromptEnvelope({ text: 'follow-up' }));
-      expect(submitPrompt).toHaveBeenCalledTimes(1);
+      expect(submitPrompt).toHaveBeenCalledTimes(2);
 
       handlers!.onConnectionChange(false);
       handlers!.onConnectionChange(true);
@@ -383,7 +383,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
             .map((part) => part.text)
             .join(''),
         ),
-      ).toEqual(['first', 'new local turn', 'follow-up']);
+      ).toEqual(['first', 'follow-up', 'new local turn']);
 
       await client.selectSession(stale.id);
       const { filesStore } = await import('../src/stores/files');

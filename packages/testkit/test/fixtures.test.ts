@@ -1,4 +1,5 @@
 import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { crc32, inflateSync } from 'node:zlib';
 
+import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -45,6 +47,7 @@ import {
 } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
+import { FAKE_MCP_OAUTH_APPROVE } from '#/fixtures/mcp-oauth';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
@@ -1819,7 +1822,144 @@ describe('fake MCP server', () => {
       await server.close();
     }
   });
+
+  it('asks for OAuth the way a real MCP server does and serves its tools only with the token issued after the user approves', async () => {
+    const server = await startFakeMcpHttpServer({ name: 'tracker', tools: [{ name: 'ping', reply: 'pong' }], oauth: true });
+    try {
+      const refused = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' });
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get('www-authenticate')).toBe(`Bearer error="invalid_token", resource_metadata="${server.origin}/.well-known/oauth-protected-resource/mcp"`);
+
+      const client = memoryOAuthClient('http://127.0.0.1:9/callback');
+      expect(await auth(client.provider, { serverUrl: server.url })).toBe('REDIRECT');
+      const page = await fetch(client.authorizationUrl());
+      const html = await page.text();
+      expect(html).toContain('<title>Authorize tracker</title>');
+      expect(html).toContain(`<button type="submit">${FAKE_MCP_OAUTH_APPROVE}</button>`);
+      const approval = await fetch(new URL(/action="([^"]+)"/.exec(html)![1]!, server.origin), { method: 'POST', body: new URLSearchParams({ request: /name="request" value="([^"]+)"/.exec(html)![1]! }), redirect: 'manual' });
+      expect(approval.status).toBe(302);
+      const callback = new URL(approval.headers.get('location')!);
+      expect(`${callback.origin}${callback.pathname}`).toBe('http://127.0.0.1:9/callback');
+      expect(callback.searchParams.get('state')).toBe(client.provider.state?.());
+      const code = callback.searchParams.get('code')!;
+
+      const wrongVerifier = await fetch(`${server.origin}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: 'not-the-verifier', client_id: client.clientId(), redirect_uri: 'http://127.0.0.1:9/callback' }) });
+      expect(wrongVerifier.status).toBe(400);
+      expect(await auth(client.provider, { serverUrl: server.url, authorizationCode: code })).toBe('AUTHORIZED');
+      await expect(auth(client.provider, { serverUrl: server.url, authorizationCode: code })).rejects.toThrow(/already used/);
+      expect(server.oauth).toMatchObject({ registrations: 1, approvals: 1 });
+      expect(server.oauth?.issuedTokens).toEqual([client.accessToken()]);
+
+      await expect(connectHttp(server.url, 'made-up-token')).rejects.toMatchObject({ code: 401 });
+      const connected = await connectHttp(server.url, client.accessToken());
+      try {
+        expect(await connected.callTool({ name: 'ping', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'pong' }] });
+      } finally {
+        await connected.close();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses an authorization request from an unregistered client or for an unregistered redirect URI', async () => {
+    const server = await startFakeMcpHttpServer({ tools: [], oauth: true });
+    try {
+      const unknown = await fetch(`${server.origin}/oauth/authorize?response_type=code&client_id=nobody&redirect_uri=http%3A%2F%2F127.0.0.1%3A9%2Fcallback&code_challenge=x&code_challenge_method=S256`);
+      expect(unknown.status).toBe(400);
+      expect(await unknown.text()).toContain('unknown client_id');
+      const registered = (await (await fetch(`${server.origin}/oauth/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:9/callback'] }) })).json()) as { client_id: string };
+      const elsewhere = await fetch(`${server.origin}/oauth/authorize?response_type=code&client_id=${registered.client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8%2Fcallback&code_challenge=x&code_challenge_method=S256`);
+      expect(elsewhere.status).toBe(400);
+      expect(await elsewhere.text()).toContain('was not registered');
+      await expect(startFakeMcpHttpServer({ tools: [], oauth: true, bearerToken: 'fixed' })).rejects.toThrow(/either a fixed bearerToken or oauth/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses requests that leave out the resource indicator or carry a malformed PKCE verifier, as the MCP authorization spec requires', async () => {
+    const server = await startFakeMcpHttpServer({ tools: [], oauth: true });
+    const redirectUri = 'http://127.0.0.1:9/callback';
+    try {
+      const { client_id: clientId } = (await (await fetch(`${server.origin}/oauth/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: [redirectUri] }) })).json()) as { client_id: string };
+      const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
+      const authorize = (query: Record<string, string>) =>
+        fetch(`${server.origin}/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirectUri, code_challenge_method: 'S256', ...query }).toString()}`);
+      const codeFor = async (challenge: string) => {
+        const html = await (await authorize({ code_challenge: challenge, resource: server.url })).text();
+        const approval = await fetch(`${server.origin}/oauth/approve`, { method: 'POST', body: new URLSearchParams({ request: /name="request" value="([^"]+)"/.exec(html)![1]! }), redirect: 'manual' });
+        return new URL(approval.headers.get('location')!).searchParams.get('code')!;
+      };
+      const exchange = (form: Record<string, string>) => fetch(`${server.origin}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, redirect_uri: redirectUri, ...form }) });
+      const verifier = 'a'.repeat(43);
+
+      const withoutResource = await authorize({ code_challenge: challengeOf(verifier) });
+      expect(withoutResource.status).toBe(400);
+      expect(await withoutResource.text()).toContain('resource');
+      const otherResource = await authorize({ code_challenge: challengeOf(verifier), resource: `${server.origin}/other` });
+      expect(otherResource.status).toBe(400);
+      const malformedChallenge = await authorize({ code_challenge: 'x', resource: server.url });
+      expect(malformedChallenge.status).toBe(400);
+      expect(await malformedChallenge.text()).toContain('code_challenge');
+
+      const missingVerifier = await exchange({ code: await codeFor(challengeOf('')), resource: server.url });
+      expect(missingVerifier.status).toBe(400);
+      const shortVerifier = await exchange({ code: await codeFor(challengeOf('abc')), code_verifier: 'abc', resource: server.url });
+      expect(shortVerifier.status).toBe(400);
+      expect(await shortVerifier.json()).toMatchObject({ error: 'invalid_grant' });
+      const tokenWithoutResource = await exchange({ code: await codeFor(challengeOf(verifier)), code_verifier: verifier });
+      expect(tokenWithoutResource.status).toBe(400);
+      expect(await exchange({ code: await codeFor(challengeOf(verifier)), code_verifier: verifier, resource: server.url })).toMatchObject({ status: 200 });
+      expect(server.oauth?.issuedTokens).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
 });
+
+interface MemoryOAuthClient {
+  readonly provider: OAuthClientProvider;
+  authorizationUrl(): URL;
+  clientId(): string;
+  accessToken(): string;
+}
+
+function memoryOAuthClient(redirectUrl: string): MemoryOAuthClient {
+  let client: Awaited<ReturnType<OAuthClientProvider['clientInformation']>>;
+  let tokens: Awaited<ReturnType<OAuthClientProvider['tokens']>>;
+  let verifier = '';
+  let authorizationUrl: URL | undefined;
+  const state = 'state-from-the-client';
+  return {
+    provider: {
+      redirectUrl,
+      clientMetadata: { redirect_uris: [redirectUrl], token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], response_types: ['code'], client_name: 'Testkit' },
+      state: () => state,
+      clientInformation: () => client,
+      saveClientInformation: (information) => {
+        client = information;
+      },
+      tokens: () => tokens,
+      saveTokens: (saved) => {
+        tokens = saved;
+      },
+      redirectToAuthorization: (url) => {
+        authorizationUrl = url;
+      },
+      saveCodeVerifier: (saved) => {
+        verifier = saved;
+      },
+      codeVerifier: () => verifier,
+    },
+    authorizationUrl: () => {
+      if (authorizationUrl === undefined) throw new Error('The client was never sent to the authorization page.');
+      return authorizationUrl;
+    },
+    clientId: () => client?.client_id ?? '',
+    accessToken: () => tokens?.access_token ?? '',
+  };
+}
 
 function stdioParams(entry: McpServerEntry): { command: string; args: string[] } {
   return { command: entry.command, args: [...entry.args] };

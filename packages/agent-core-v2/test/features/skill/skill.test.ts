@@ -5,6 +5,7 @@ import { basename } from 'pathe';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { SkillDisablePolicy } from '#/features/skill/catalog/skillDisablePolicy';
 import { summarizeSkill } from '#/features/skill/catalog/types';
 import { IAgentSkillService } from '#/features/skill/skillService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -14,7 +15,7 @@ import {
   ISkillTool,
   SkillToolInputSchema,
 } from '#/features/skill/tools/skill';
-import { executeTool } from '../../tools/fixtures/execute-tool';
+import { executeTool, toolResultText } from '../../tools/fixtures/execute-tool';
 import { stubSkill } from './catalog/stubs';
 import {
   InMemoryWireRecordPersistence,
@@ -69,6 +70,20 @@ describe('AgentSkillService', () => {
     await expect(ctx.get(IAgentSkillService).activate({ name: 'missing' })).rejects.toThrow(
       /not found/i,
     );
+  });
+
+  it('activate rejects a disabled skill without launching a turn', async () => {
+    const skills = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ name: 'commit', enabled: false }] }),
+    );
+    skills.register(COMMIT_SKILL);
+    ctx = await openTestAgent(skillServices(skills), { model: model() });
+
+    await expect(ctx.get(IAgentSkillService).activate({ name: 'commit' })).rejects.toThrow(
+      'Skill "commit" is disabled',
+    );
+    expect(model().requests()).toHaveLength(0);
+    expect(ctx.context.history()).toHaveLength(0);
   });
 
   it('activate waits for the catalog to be ready before resolving', async () => {
@@ -180,10 +195,32 @@ describe('SkillTool', () => {
       toolContext({ skill: 'missing' }),
     );
 
-    expect(result).toMatchObject({
-      isError: true,
-      output: 'Skill "missing" not found in the current skill listing.',
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { reason: 'Skill "missing" not found in the current skill listing.' },
     });
+    expect(toolResultText(result)).toBe('Skill "missing" not found in the current skill listing.');
+  });
+
+  it('returns a tool error when the skill is disabled by config', async () => {
+    const disabled = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ name: 'commit', enabled: false }] }),
+    );
+    disabled.register(COMMIT_SKILL);
+    await ctx.dispose();
+    ctx = await openTestAgent(skillServices(disabled));
+
+    const result = await executeTool(
+      ctx.get(ISkillTool),
+      toolContext({ skill: 'commit' }),
+    );
+
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { reason: 'Skill "commit" is disabled.' },
+    });
+    expect(toolResultText(result)).toBe('Skill "commit" is disabled.');
+    expect(ctx.context.history()).toHaveLength(0);
   });
 
   it('rejects skills that disable model invocation', async () => {
@@ -194,10 +231,13 @@ describe('SkillTool', () => {
       toolContext({ skill: 'private' }),
     );
 
-    expect(result).toMatchObject({
-      isError: true,
-      output: 'Skill "private" can only be triggered by the user (model invocation is disabled).',
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { reason: 'Skill "private" can only be triggered by the user (model invocation is disabled).' },
     });
+    expect(toolResultText(result)).toBe(
+      'Skill "private" can only be triggered by the user (model invocation is disabled).',
+    );
   });
 
   it('rejects non-inline skill types in the current v1 runtime', async () => {
@@ -208,10 +248,13 @@ describe('SkillTool', () => {
       toolContext({ skill: 'flow-only' }),
     );
 
-    expect(result).toMatchObject({
-      isError: true,
-      output: 'Skill "flow-only" is not an inline skill and cannot be invoked by the model in v1.',
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { reason: 'Skill "flow-only" is not an inline skill and cannot be invoked by the model in v1.' },
     });
+    expect(toolResultText(result)).toBe(
+      'Skill "flow-only" is not an inline skill and cannot be invoked by the model in v1.',
+    );
   });
 
   it('loads inline skills through the model-tool wrapper and truncates oversized content', async () => {
@@ -225,10 +268,9 @@ describe('SkillTool', () => {
       toolContext({ skill: 'oversized', args: 'src/app.ts' }),
     );
 
-    expect(result).toMatchObject({
-      output: 'Skill "oversized" loaded inline. Follow its instructions.',
-    });
-    expect(result.output).not.toContain('HEAD_MARKER');
+    expect(result.outcome).toEqual({ type: 'success' });
+    expect(toolResultText(result)).toBe('Skill "oversized" loaded inline. Follow its instructions.');
+    expect(toolResultText(result)).not.toContain('HEAD_MARKER');
     expect(ctx.context.history()).toHaveLength(0);
 
     await ctx.restorePersisted();

@@ -1,6 +1,7 @@
 import {
   isViewportTUI,
   TuiAltScreen,
+  TuiDomScreen,
   TuiMainScreen,
   type Component,
   type OverlayBounds,
@@ -10,6 +11,7 @@ import {
   type Terminal,
   type TerminalColorScheme,
   type TUI,
+  type TuiDomScreenOptions,
   type TuiInputListener,
   type TuiMainScreenRenderState,
   type TuiMode,
@@ -24,7 +26,7 @@ import { CLICK_GUARD_MS } from './constant/terminal';
 import { currentTheme } from './theme';
 import { formatErrorMessage } from './utils/event-payload';
 
-export type ActiveTuiRenderer = TuiMainScreen | TuiAltScreen;
+export type ActiveTuiRenderer = TuiMainScreen | TuiAltScreen | TuiDomScreen;
 
 export type TuiModeSwitchBlockReason =
   | 'shutting-down'
@@ -44,26 +46,27 @@ export interface InteractiveTuiOptions {
   readonly terminal: Terminal;
   readonly copyOnSelect: boolean;
   readonly wheelScrollLines?: WheelScrollLines;
+  readonly tuiDom?: boolean;
   readonly getUi: () => TUI;
 }
 
 export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiRenderer {
   if (options.mode === 'fullscreen') {
-    return new TuiAltScreen(options.terminal, undefined, undefined, {
+    const fullscreenOptions: TuiDomScreenOptions = {
       openUrl,
       refocusMouseGuardMs: CLICK_GUARD_MS,
       copyOnSelect: options.copyOnSelect,
       wheelScrollLines: options.wheelScrollLines,
       onRightClickPaste: () => {
         const ui = options.getUi();
-        if (!(ui instanceof TuiAltScreen)) return;
+        if (!isViewportTUI(ui)) return;
         const target = ui.getFocusedComponent();
         if (!target?.handleInput || clipboard?.getText === undefined) return;
         void clipboard
           .getText()
           .then((text) => {
             const currentUi = options.getUi();
-            if (!(currentUi instanceof TuiAltScreen)) return;
+            if (!isViewportTUI(currentUi)) return;
             if (!text || currentUi.getFocusedComponent() !== target) return;
             target.handleInput?.(`\u001B[200~${text}\u001B[201~`);
             currentUi.requestRender();
@@ -79,7 +82,10 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
           return formatErrorMessage(error);
         }
       },
-    });
+    };
+    return options.tuiDom === true
+      ? new TuiDomScreen(options.terminal, fullscreenOptions)
+      : new TuiAltScreen(options.terminal, undefined, undefined, fullscreenOptions);
   }
   return new TuiMainScreen(options.terminal);
 }
@@ -92,6 +98,7 @@ export interface TuiRendererSessionOptions {
   readonly copyOnSelect: boolean;
   readonly wheelScrollLines?: WheelScrollLines;
   readonly animationFrameRate?: number;
+  readonly tuiDom?: boolean;
   readonly createRenderer?: TuiRendererFactory;
 }
 
@@ -105,6 +112,7 @@ export class TuiRendererSession {
   readonly ui: TUI;
 
   private readonly createRenderer: TuiRendererFactory;
+  private readonly tuiDom: boolean;
   private activeRenderer: ActiveTuiRenderer;
   private mainScreenRenderState: TuiMainScreenRenderState | undefined;
   private preForceRenderMainState: TuiMainScreenRenderState | undefined;
@@ -116,6 +124,7 @@ export class TuiRendererSession {
 
   constructor(options: TuiRendererSessionOptions) {
     this.createRenderer = options.createRenderer ?? createInteractiveTui;
+    this.tuiDom = options.tuiDom ?? false;
     this.ui = createInteractiveTuiReference(
       () => this.activeRenderer,
       this.createInterceptedMethods(),
@@ -202,7 +211,7 @@ export class TuiRendererSession {
 
   exitToMainScreen(mountRegularLayout: () => void): void {
     const previous = this.activeRenderer;
-    if (!(previous instanceof TuiAltScreen)) {
+    if (!isViewportTUI(previous)) {
       this.ui.stop();
       return;
     }
@@ -233,7 +242,7 @@ export class TuiRendererSession {
   }
 
   private createBoundRenderer(options: InteractiveTuiOptions): ActiveTuiRenderer {
-    const renderer = this.createRenderer(options);
+    const renderer = this.createRenderer({ ...options, tuiDom: this.tuiDom });
     this.persistentOverlays.bindRenderer(renderer);
     return renderer;
   }

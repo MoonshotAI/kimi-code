@@ -14,6 +14,8 @@ import {
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import type { IPty } from 'node-pty';
 
+import { redactWebLogin } from '../support/diagnostics';
+
 const INTERRUPT = '\x03';
 
 export interface TerminalCommand {
@@ -148,6 +150,6 @@ export class TerminalProcess {
   describe(): string {
     const state = this.exitState === undefined ? 'running' : `exit=${String(this.exitState.code)} signal=${String(this.exitState.signal)}`;
     const output = this.screen.getScrollBuffer().map((row) => row.trimEnd()).join('\n').trim();
-    return [`${this.label} pid=${this.pid} ${state}`, 'terminal screen:', output === '' ? '(empty)' : output].join('\n');
+    return [`${this.label} pid=${this.pid} ${state}`, 'terminal screen:', output === '' ? '(empty)' : redactWebLogin(output)].join('\n');
   }
 }

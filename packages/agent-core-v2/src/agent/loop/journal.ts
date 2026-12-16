@@ -30,6 +30,7 @@ import {
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
+import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 
 import { CoreLoopEvent, turnOutcomeReason } from './coreLoopEvent';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
@@ -482,6 +483,7 @@ export class LoopJournal implements IDisposable {
         this.requestingStep = undefined;
         if (step === undefined) return;
         const assistant = step.assistant;
+        const modelStep = this.commit?.attribution.modelStep(this.agentId, event.turnId, event.step);
         this.ensureStepStarted(event.turnId, event.step, step);
         this.steps.delete(key);
         this.writeLoopEvent({
@@ -490,7 +492,7 @@ export class LoopJournal implements IDisposable {
           turnId: String(event.turnId),
           step: event.step,
           finishReason: stepFinishReason(event.outcome, assistant),
-          usage: assistant?.attributes?.usage,
+          usage: assistant?.attributes?.usage === undefined ? undefined : toPublicUsage(assistant.attributes.usage),
           llmFirstTokenLatencyMs: event.timing?.firstTokenLatencyMs ?? event.llmTiming?.llmFirstTokenLatencyMs,
           llmStreamDurationMs: event.timing?.streamDurationMs ?? event.llmTiming?.llmStreamDurationMs,
           llmRequestBuildMs: event.timing?.requestBuildMs,
@@ -501,6 +503,9 @@ export class LoopJournal implements IDisposable {
           messageId: assistant?.attributes?.messageId,
           providerFinishReason: assistant?.attributes?.finish?.finishReason ?? undefined,
           rawFinishReason: assistant?.attributes?.finish?.rawFinishReason ?? undefined,
+          provider: modelStep?.provider,
+          model: modelStep?.model,
+          requestId: modelStep?.requestId,
         });
         return;
       }

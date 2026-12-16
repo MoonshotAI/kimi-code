@@ -15,7 +15,10 @@ import type {
   GoalStatus,
 } from '#/features/goal/types';
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
-import { estimateTokens, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
+import {
+  estimateMessagesTokens as estimateTokensForMessages,
+  estimateTextTokens as estimateTokens,
+} from '@moonshot-ai/core/llm/context-usage';
 import {
   isNewerWireVersion,
   migrateV1_4ToV1_5,

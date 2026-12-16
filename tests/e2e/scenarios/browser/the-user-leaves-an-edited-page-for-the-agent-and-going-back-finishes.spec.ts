@@ -14,7 +14,7 @@ scenario(
       browse('tab.wait_for_load', (request) => ({ ...browserTab(request), state: 'complete' })),
       browse('page.elements.snapshot', browserTab),
       (request) => browse('page.element.type_text', { ...browserElement(request, 'textbox', 'Draft'), text: 'Unsaved notes' }),
-      browse('tab.go_back', browserTab),
+      browse('tab.go_back', browserTab, 'NAVIGATION_FAILED'),
       (request) => held('asked-to-leave', browse('tab.wait_for_load', { ...browserTab(request), state: 'complete' })),
       say('You left the editor and the tab went back.'),
     );

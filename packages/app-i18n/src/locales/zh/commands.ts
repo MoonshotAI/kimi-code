@@ -10,6 +10,7 @@ export default {
   compact: { desc: '压缩会话历史', argHint: '[说明]', requiresSession: '请先打开一个会话，再压缩会话历史' },
   compactQueue: {
     alreadyQueued: '已有排队中的 /compact',
+    busy: '会话正在生成中，请等待当前回合完成后再压缩。',
     compacting: '正在压缩上下文，请等待完成后再试',
     skippedAuto: '已跳过排队的 /compact：上下文刚被自动压缩',
   },

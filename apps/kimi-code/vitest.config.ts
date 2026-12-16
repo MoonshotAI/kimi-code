@@ -1,18 +1,9 @@
-import { resolve } from 'node:path';
-
 import { defineConfig } from 'vitest/config';
 
-const appRoot = import.meta.dirname;
+import { kimiCodeProjects } from './vitest.projects';
 
 export default defineConfig({
-  resolve: {
-    alias: {
-      '@': resolve(appRoot, 'src'),
-    },
-  },
   test: {
-    name: 'cli',
-    include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
-    setupFiles: ['test/setup.ts'],
+    projects: kimiCodeProjects,
   },
 });

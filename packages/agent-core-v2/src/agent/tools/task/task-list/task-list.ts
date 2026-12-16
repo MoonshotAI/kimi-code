@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 export const TaskListInputSchema = z.object({
   active_only: z
@@ -21,5 +21,5 @@ export const TaskListInputSchema = z.object({
 
 export type TaskListInput = z.infer<typeof TaskListInputSchema>;
 
-export interface ITaskListTool extends AgentTool<TaskListInput> { readonly _serviceBrand: undefined }
+export interface ITaskListTool extends NativeAgentTool<TaskListInput> { readonly _serviceBrand: undefined }
 export const ITaskListTool = createDecorator<ITaskListTool>('taskListTool');

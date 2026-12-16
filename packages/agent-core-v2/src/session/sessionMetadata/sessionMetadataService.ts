@@ -1,6 +1,4 @@
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { Error2, ErrorCodes } from '#/errors';
@@ -316,7 +314,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       this.mirror.record(
         buildSessionSummary({
           id: this.data.id,
-          workspaceId: this.ctx.workspaceId,
+          projectId: this.ctx.workspaceId,
           cwd: this.effectiveCwd,
           environmentId: this.data.environmentId,
           environmentCwd: this.data.environmentCwd,
@@ -491,11 +489,3 @@ export function toEpochMs(value: unknown): number {
   }
   return 0;
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionMetadata,
-  SessionMetadata,
-  ScopeActivation.OnScopeCreated,
-  'sessionMetadata',
-);

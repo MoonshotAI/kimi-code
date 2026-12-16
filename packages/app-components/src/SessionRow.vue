@@ -4,12 +4,13 @@ import { useI18n } from 'vue-i18n';
 import './lib/anchored-menu.css';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { copyTextToClipboard, isWorktreeSession, sessionLink, sessionLinksSupported } from '@moonshot-ai/app-core/lib';
-import { Badge, Icon, IconButton, Menu, MenuItem, Spinner, StatusDot, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Badge, Icon, IconButton, isImeKeyEvent, Menu, MenuItem, Spinner, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
 import { applySessionEmoji, splitSessionEmoji } from '@moonshot-ai/app-core/lib';
 import SessionEmojiPicker from './SessionEmojiPicker.vue';
 import WorkspaceIcon from './WorkspaceIcon.vue';
 import SessionHoverCard from './worktree/SessionHoverCard.vue';
 import SessionWorktreeIcon from './worktree/SessionWorktreeIcon.vue';
+import { pullRequestIcon, pullRequestStateKey } from './worktree/sessionDirectoryDisplay';
 import { useSessionHoverCard } from './sidebar/useSessionHoverCard';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { configStore, sessionsStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
@@ -263,7 +264,7 @@ function onPickerDocClick(e: MouseEvent): void {
 
 function onPickerKeydown(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return;
-  if (pickerRef.value?.isComposingKeyEvent(e)) return;
+  if (pickerRef.value?.isImeKeyEvent(e)) return;
   e.preventDefault();
   e.stopPropagation();
   closePicker();
@@ -309,7 +310,6 @@ const renameWrapRef = ref<HTMLElement | null>(null);
 const generatingTitle = ref(false);
 let beforeGenTitle = '';
 let lastGenFilledTitle: string | null = null;
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 async function startRename(): Promise<void> {
   closeMenu();
   closePicker();
@@ -337,12 +337,12 @@ function commitRename(): void {
   finishRename();
 }
 function onRenameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (generatingTitle.value) return;
   finishRename();
 }
 function onRenameEscape(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   cancelRename();
 }
 function cancelRename(): void {
@@ -545,8 +545,6 @@ function openPullRequest(): void {
                 :readonly="generatingTitle"
                 @keydown.enter.stop="onRenameEnter"
                 @keydown.esc.stop="onRenameEscape"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
                 @blur="commitRename"
               />
               <span v-if="generatingTitle" class="gen-dots" aria-hidden="true"><i /><i /><i /></span>
@@ -579,11 +577,11 @@ function openPullRequest(): void {
         v-if="showCompactPr && session.pullRequest"
         type="button"
         class="pr compact-pr"
-        :class="`pr--${session.pullRequest.state}`"
+        :class="`pr--${pullRequestStateKey(session.pullRequest.state)}`"
         :aria-label="`PR #${session.pullRequest.number}`"
         @click.stop="openPullRequest"
       >
-        <Icon :name="session.pullRequest.state === 'merged' ? 'git-merge' : 'git-pull-request'" size="sm" />
+        <Icon :name="pullRequestIcon(session.pullRequest.state)" size="sm" />
         <span>#{{ session.pullRequest.number }}</span>
       </button>
 
@@ -680,11 +678,11 @@ function openPullRequest(): void {
         v-if="session.pullRequest && !(compactPinned && renaming)"
         type="button"
         class="pr"
-        :class="`pr--${session.pullRequest.state}`"
+        :class="`pr--${pullRequestStateKey(session.pullRequest.state)}`"
         :aria-label="`PR #${session.pullRequest.number}`"
         @click.stop="openPullRequest"
       >
-        <Icon :name="session.pullRequest.state === 'merged' ? 'git-merge' : 'git-pull-request'" size="sm" />
+        <Icon :name="pullRequestIcon(session.pullRequest.state)" size="sm" />
         <span>#{{ session.pullRequest.number }}</span>
       </button>
     </div>
@@ -950,15 +948,25 @@ function openPullRequest(): void {
 }
 .pr--open,
 .pr--open:hover {
-  background: var(--color-success-soft);
-  border-color: var(--color-success-bd);
-  color: var(--color-success);
+  background: var(--color-pr-open-soft);
+  border-color: var(--color-pr-open-bd);
+  color: var(--color-pr-open);
 }
 .pr--merged,
 .pr--merged:hover {
-  background: var(--color-done-soft);
-  border-color: var(--color-done-bd);
-  color: var(--color-done);
+  background: var(--color-pr-merged-soft);
+  border-color: var(--color-pr-merged-bd);
+  color: var(--color-pr-merged);
+}
+.pr--closed,
+.pr--closed:hover,
+.pr--draft,
+.pr--draft:hover,
+.pr--unknown,
+.pr--unknown:hover {
+  background: var(--color-pr-draft-soft);
+  border-color: var(--color-pr-draft-bd);
+  color: var(--color-pr-draft);
 }
 .sub-text {
   flex: 1;

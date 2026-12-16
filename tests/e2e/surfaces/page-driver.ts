@@ -4,13 +4,14 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
 
 const OFFLINE_RULES = 'MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
+export const SERVER_TOKEN_DIALOG = 'Server token required';
 export const OFFLINE_NAMES = `--host-resolver-rules=${OFFLINE_RULES}`;
 export const LAN_HOSTNAME = 'kimi-host.test';
 export const OFFLINE_NAMES_WITH_LAN_HOST = [`--host-resolver-rules=MAP ${LAN_HOSTNAME} 127.0.0.1, ${OFFLINE_RULES}`, '--proxy-server=direct://'];
@@ -104,6 +105,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected abstract leaveSignInPage(url: string): Promise<void>;
 
+  protected abstract titleInBrowser(url: string): Promise<string>;
+
+  protected abstract approveInBrowser(url: string): Promise<void>;
+
+  protected abstract closeInBrowser(url: string): Promise<void>;
+
+  private readonly answeredInBrowser = new Set<string>();
+
   async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
     await this.window().signIn(ending);
     if (ending !== 'signed-in') return;
@@ -122,6 +131,26 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void> {
     return this.window().rateReply(reply, rating, feedback);
+  }
+
+  quoteReply(word: string, text: string): Promise<void> {
+    return this.window().quoteReply(word, text);
+  }
+
+  cancelBusySend(): Promise<void> {
+    return this.window().cancelBusySend();
+  }
+
+  editPastedText(original: string, edited: string, preview: string): Promise<void> {
+    return this.window().editPastedText(original, edited, preview);
+  }
+
+  pasteSessionLink(title: string, text: string): Promise<void> {
+    return this.window().pasteSessionLink(title, text);
+  }
+
+  followSessionLink(title: string): Promise<void> {
+    return this.window().followSessionLink(title);
   }
 
   send(text: string): Promise<void> {
@@ -206,6 +235,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   uninstallPlugin(name: string): Promise<void> {
     return this.window().uninstallPlugin(name);
+  }
+
+  authorizeMcp(server: string): Promise<void> {
+    return this.window().authorizeMcp(server);
+  }
+
+  closeAuthorizationPage(app: string): Promise<void> {
+    return this.window().closeAuthorizationPage(app);
+  }
+
+  connectPluginApp(plugin: string, app: string): Promise<void> {
+    return this.window().connectPluginApp(plugin, app);
   }
 
   stop(): Promise<void> {
@@ -332,6 +373,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectSessions(titles);
   }
 
+  expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void> {
+    return this.window().expectSessionTarget(reply, sessionId, replyId);
+  }
+
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {
     return this.window().expectSessionBadge(title, badge);
   }
@@ -372,6 +417,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().openSession(title);
   }
 
+  openBrokenSession(title: string, problem: string): Promise<void> {
+    return this.window().openBrokenSession(title, problem);
+  }
+
   searchSession(query: string, title: string): Promise<void> {
     return this.window().searchSession(query, title);
   }
@@ -404,6 +453,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setPlanMode(state);
   }
 
+  setSwarmMode(state: SwarmModeState): Promise<void> {
+    return this.window().setSwarmMode(state);
+  }
+
+  expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void> {
+    return this.window().expectSwarm(description, members);
+  }
+
   btw(question: string, reply: string): Promise<void> {
     return this.window().btw(question, reply);
   }
@@ -424,6 +481,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().addProvider(provider);
   }
 
+  editProvider(name: string, change: ProviderEdit): Promise<void> {
+    return this.window().editProvider(name, change);
+  }
+
   deleteProvider(name: string): Promise<void> {
     return this.window().deleteProvider(name);
   }
@@ -432,9 +493,29 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().sendWithoutModel(text);
   }
 
+  sendWithoutSignIn(text: string): Promise<void> {
+    return this.window().sendWithoutSignIn(text);
+  }
+
+  sendWithoutProject(text: string): Promise<void> {
+    return this.window().sendWithoutProject(text);
+  }
+
+  sendWhileInUse(text: string, holder: string): Promise<void> {
+    return this.window().sendWhileInUse(text, holder);
+  }
+
+  retrySend(): Promise<void> {
+    return this.window().retrySend();
+  }
+
   idle(): Promise<boolean> {
     return this.window().idle();
   }
+
+  abstract stopServer(): Promise<void>;
+  abstract startServer(): Promise<void>;
+  abstract sendWithoutServer(text: string): Promise<void>;
 
   protected sendUnanswered(text: string): Promise<void> {
     return this.window().sendWithoutServer(text);
@@ -460,6 +541,26 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected switchBrowserControl(enabled: boolean): Promise<void> {
     return this.window().setBrowserControl(enabled);
+  }
+
+  protected async enterServerToken(page: Page, token: string, corrected: boolean): Promise<void> {
+    const dialog = page.getByRole('dialog', { name: SERVER_TOKEN_DIALOG });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    if (corrected) {
+      await dialog.getByPlaceholder('Token').fill('incorrect-token');
+      await Promise.all([
+        page.waitForEvent('domcontentloaded', { timeout: TIMEOUTS.server }),
+        dialog.getByRole('button', { name: 'Connect' }).click(),
+      ]);
+      await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    }
+    await dialog.getByPlaceholder('Token').fill(token);
+    await dialog.getByRole('button', { name: 'Connect' }).click();
+    try {
+      await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+    } catch (error) {
+      throw new Error(`The window still asks for the server token after the user typed the token kimi web printed and pressed Connect.\n${await this.window().describe()}`, { cause: error });
+    }
   }
 
   protected async skipWelcome(page: Page): Promise<void> {
@@ -549,6 +650,15 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return { kind: 'image', png: await this.page.screenshot({ scale: 'css', caret: 'initial', timeout: TIMEOUTS.wait }) };
   }
 
+  protected shownAddress(): string {
+    if (this.page === undefined) throw new Error(`The ${this.name} page is not ready.`);
+    return this.page.url();
+  }
+
+  protected showScreen(page: Page): void {
+    this.page = page;
+  }
+
   protected show(page: Page, workspace: string, menus: MenuPage): void {
     this.page = page;
     const account = this.signInAccount;
@@ -559,6 +669,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
       account === undefined
         ? undefined
         : { account, opened: () => this.openedInBrowser(), visit: (url) => this.visitSignInPage(url), leave: (url) => this.leaveSignInPage(url) },
+      {
+        opened: () => this.openedInBrowser().filter((url) => !this.answeredInBrowser.has(url)),
+        title: (url) => this.titleInBrowser(url),
+        approve: async (url) => {
+          await this.approveInBrowser(url);
+          this.answeredInBrowser.add(url);
+        },
+        close: async (url) => {
+          await this.closeInBrowser(url);
+          this.answeredInBrowser.add(url);
+        },
+      },
     );
   }
 

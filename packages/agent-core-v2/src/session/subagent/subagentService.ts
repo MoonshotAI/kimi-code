@@ -1,11 +1,9 @@
 import { Service } from '#/_base/di/service';
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { Error2, ErrorCodes } from '#/errors';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  type IAgentScopeHandle,
-  ScopeActivation,
-  registerScopedService,
+  type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
 import { applyProfilePromptPrefix } from '#/app/agentProfileCatalog/promptPrefix';
@@ -26,13 +24,12 @@ import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { ILogService } from '#/_base/log/log';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
-import { createHooks } from '#/hooks';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 
 import {
   type AgentRunHandle,
   type AgentRunRequest,
-  type AgentTaskHooks,
+  type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
   type RunAgentOptions,
@@ -55,7 +52,18 @@ import { IProviderCatalogService } from '#/features/providerCatalog/catalog/prov
 export class SessionSubagentService extends Service implements ISessionSubagentService {
   declare readonly _serviceBrand: undefined;
 
-  readonly hooks = createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']);
+  private readonly startTaskListeners = new Set<(context: AgentTaskStartHookContext) => void | Promise<void>>();
+
+  onWillStartAgentTask(listener: (context: AgentTaskStartHookContext) => void | Promise<void>): IDisposable {
+    this.startTaskListeners.add(listener);
+    return toDisposable(() => {
+      this.startTaskListeners.delete(listener);
+    });
+  }
+
+  async runWillStartAgentTask(context: AgentTaskStartHookContext): Promise<void> {
+    await Promise.all([...this.startTaskListeners].map(async (listener) => listener(context)));
+  }
   private readonly onDidStopAgentTaskEmitter = this._register(
     new Emitter<AgentTaskStopHookContext>(),
   );
@@ -216,11 +224,3 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     return handle;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionSubagentService,
-  SessionSubagentService,
-  ScopeActivation.OnScopeCreated,
-  'subagent',
-);

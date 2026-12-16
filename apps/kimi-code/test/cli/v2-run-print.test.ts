@@ -29,6 +29,7 @@ import {
   IFlagService,
   ILogService,
   IMcpOAuthService,
+  IOAuthService,
   IOAuthToolkit,
   IProjectAliases,
   IProjectService,
@@ -87,9 +88,9 @@ vi.mock('@moonshot-ai/agent-core-v2', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
-  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-oauth')>(
-    '@moonshot-ai/kimi-code-oauth',
+vi.mock('@moonshot-ai/kimi-code-account', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-account')>(
+    '@moonshot-ai/kimi-code-account',
   );
   return {
     ...actual,
@@ -345,7 +346,7 @@ function makeFakeHarness(toolUpdates = false) {
         list: vi.fn(async () => ({ items: [] })),
         get: vi.fn(async (id: string) => ({
           id,
-          workspaceId: 'wd_v2',
+          projectId: 'wd_v2',
           cwd: process.cwd(),
           createdAt: 1,
           updatedAt: 1,
@@ -375,6 +376,7 @@ function makeFakeHarness(toolUpdates = false) {
       },
     ],
     [IOAuthToolkit, { getCachedAccessToken: vi.fn(async () => undefined) }],
+    [IOAuthService, { getTelemetryIdentity: vi.fn(async () => null) }],
     [IProviderCatalogService, { ready: Promise.resolve() }],
     [IEventService, { subscribe: vi.fn(() => ({ dispose: vi.fn() })) }],
     [ILogService, { warn: vi.fn() }],
@@ -1023,7 +1025,7 @@ describe('runV2Print', () => {
     const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
     index.get.mockResolvedValue({
       id: 'ses_other',
-      workspaceId: 'wd_other',
+      projectId: 'wd_other',
       cwd: otherDir,
       environmentCwd: otherDir,
       createdAt: 1,
@@ -1055,7 +1057,7 @@ describe('runV2Print', () => {
     const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
     index.get.mockResolvedValue({
       id: 'ses_gone',
-      workspaceId: 'wd_other',
+      projectId: 'wd_other',
       cwd: missing,
       environmentCwd: missing,
       createdAt: 1,
@@ -1087,7 +1089,7 @@ describe('runV2Print', () => {
     const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
     index.get.mockResolvedValue({
       id: 'ses_win',
-      workspaceId: 'wd_v2',
+      projectId: 'wd_v2',
       cwd: String.raw`C:\Work\App`,
       environmentCwd: String.raw`C:\Work\App`,
       createdAt: 1,
@@ -1174,6 +1176,7 @@ describe('runV2Print', () => {
       resolveRegion: expect.any(Function),
       endpoint: expect.any(Function),
       getAccessToken: expect.any(Function),
+      getIdentity: expect.any(Function),
       onUnexpectedError: expect.any(Function),
     });
     expect(mocks.setTelemetryContext).toHaveBeenCalledWith({ sessionId: 'ses_v2' });
@@ -1535,7 +1538,7 @@ describe('runV2Print', () => {
   describe('the trust warning of a resumed session', () => {
     const summary = (overrides: Record<string, unknown>) => ({
       id: 'ses_managed',
-      workspaceId: 'wm_managed',
+      projectId: 'wm_managed',
       cwd: process.cwd(),
       createdAt: 1,
       updatedAt: 1,
@@ -1720,7 +1723,7 @@ describe('runV2Print', () => {
         const { app, appServices } = makeFakeHarness();
         (appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> }).get.mockResolvedValue({
           id: 'ses_same',
-          workspaceId: 'wd_v2',
+          projectId: 'wd_v2',
           cwd: existingOtherDir,
         });
         mocks.bootstrap.mockReturnValue({ app });
@@ -1733,7 +1736,7 @@ describe('runV2Print', () => {
         const missingDir = join(existingOtherDir, 'deleted');
         (appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> }).get.mockResolvedValue({
           id: 'ses_gone',
-          workspaceId: 'wd_v2',
+          projectId: 'wd_v2',
           cwd: missingDir,
         });
         const stderrGone = writer();
@@ -1742,7 +1745,7 @@ describe('runV2Print', () => {
 
         (appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> }).get.mockResolvedValue({
           id: 'ses_other_project',
-          workspaceId: 'wd_different_project',
+          projectId: 'wd_different_project',
           cwd: existingOtherDir,
         });
         await expect(

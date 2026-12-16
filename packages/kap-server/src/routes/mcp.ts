@@ -1,5 +1,3 @@
-import type { ServerResponse } from 'node:http';
-
 import {
   ErrorCodes,
   IMcpManagementService,
@@ -13,13 +11,38 @@ import {
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import type { McpServerConfig } from '@moonshot-ai/agent-core-v2/mcpCore/config-schema';
-import { MAX_MCP_TIMEOUT_MS, McpTimeoutMsSchema } from '@moonshot-ai/agent-core-v2/mcpCore/config-schema';
 import type { McpServerConfigView } from '@moonshot-ai/agent-core-v2/mcpCore/configView';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { withClientDisconnectSignal } from '../lib/clientDisconnect';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
+import {
+  mcpAuthCancelBodySchema as authCancelBodySchema,
+  mcpAuthCompleteBodySchema as authCompleteBodySchema,
+  mcpAuthStatusesQuerySchema as authStatusesQuerySchema,
+  type GlobalMcpServerConfigWire,
+  globalMcpServerConfigSchema,
+  mcpInspectServersBodySchema as inspectServersBodySchema,
+  mcpManagedServerSchema,
+  type McpManagedServerWire,
+  mcpServerAuthBeginResultSchema,
+  type McpServerAuthBeginResultWire,
+  mcpServerAuthStatusSchema,
+  type McpServerAuthStatusWire,
+  mcpServerConfigBodySchema,
+  type McpServerConfigDataWire,
+  type McpServerConfigWire,
+  mcpServerInspectionSchema,
+  type McpServerInspectionWire,
+  mcpServerLocatorSchema,
+  type McpServerLocatorWire,
+  mcpServerNameParamSchema as serverNameParamSchema,
+  mcpServerScopedQuerySchema as serverScopedQuerySchema,
+  mcpServerTestResultSchema,
+  mcpTestServerBodySchema as testServerBodySchema,
+} from '../protocol/rest-mcp';
 
 interface McpRouteHost {
   get(
@@ -55,163 +78,6 @@ interface McpRouteHost {
     ) => Promise<void> | void,
   ): unknown;
 }
-
-const stringRecordSchema = z.record(z.string(), z.string());
-const serverNameSchema = z.string().min(1);
-
-const serverNameParamSchema = z.object({ name: serverNameSchema });
-
-const serverScopedQuerySchema = z.object({ cwd: z.string().min(1).optional() });
-
-const authStatusesQuerySchema = z.object({
-  cwd: z.string().min(1).optional(),
-  verify: z.enum(['true', 'false']).optional(),
-});
-
-const mcpServerCommonWireFields = {
-  enabled: z.boolean().optional(),
-  deferred: z.boolean().optional(),
-  startup_timeout_ms: McpTimeoutMsSchema.optional(),
-  tool_timeout_ms: McpTimeoutMsSchema.optional(),
-  enabled_tools: z.array(z.string()).optional(),
-  disabled_tools: z.array(z.string()).optional(),
-} as const;
-
-const mcpServerStdioWireSchema = z.object({
-  transport: z.literal('stdio'),
-  command: z.string().min(1),
-  args: z.array(z.string()).optional(),
-  env: stringRecordSchema.optional(),
-  cwd: z.string().optional(),
-  executor: z.enum(['local', 'kaos']).optional(),
-  environment_id: z.string().min(1).optional(),
-  ...mcpServerCommonWireFields,
-});
-
-const mcpServerHttpWireSchema = z.object({
-  transport: z.literal('http'),
-  url: z.string().url(),
-  headers: stringRecordSchema.optional(),
-  auth: z.literal('oauth').optional(),
-  bearer_token_env_var: z.string().min(1).optional(),
-  ...mcpServerCommonWireFields,
-});
-
-const mcpServerSseWireSchema = z.object({
-  transport: z.literal('sse'),
-  url: z.string().url(),
-  headers: stringRecordSchema.optional(),
-  auth: z.literal('oauth').optional(),
-  bearer_token_env_var: z.string().min(1).optional(),
-  ...mcpServerCommonWireFields,
-});
-
-const globalMcpServerConfigSchema = z.discriminatedUnion('transport', [
-  mcpServerStdioWireSchema.extend({ name: serverNameSchema }),
-  mcpServerHttpWireSchema.extend({ name: serverNameSchema }),
-  mcpServerSseWireSchema.extend({ name: serverNameSchema }),
-]);
-
-const mcpServerConfigBodySchema = z.discriminatedUnion('transport', [
-  mcpServerStdioWireSchema,
-  mcpServerHttpWireSchema,
-  mcpServerSseWireSchema,
-]);
-
-const testServerBodySchema = z.object({
-  name: serverNameSchema.optional(),
-  server: globalMcpServerConfigSchema.optional(),
-  cwd: z.string().min(1).optional(),
-});
-
-const mcpServerLocatorSchema = z.discriminatedUnion('source', [
-  z.object({ source: z.literal('global'), name: serverNameSchema }),
-  z.object({
-    source: z.literal('plugin'),
-    plugin_id: z.string().min(1),
-    server_name: z.string().min(1),
-  }),
-]);
-type McpServerLocatorWire = z.infer<typeof mcpServerLocatorSchema>;
-
-const inspectServersBodySchema = z.object({
-  targets: z.array(mcpServerLocatorSchema).optional(),
-  cwd: z.string().min(1).optional(),
-});
-
-const authCompleteBodySchema = z.object({
-  flow_id: z.string().min(1),
-  timeout_ms: z.number().int().min(1).max(MAX_MCP_TIMEOUT_MS).optional(),
-});
-
-const authCancelBodySchema = z.object({ flow_id: z.string().min(1) });
-
-const mcpServerSourceSchema = z.enum(['global', 'plugin', 'caller']);
-
-const mcpServerAuthStateSchema = z.enum([
-  'not-applicable',
-  'bearer-token',
-  'oauth-required',
-  'oauth-authorized',
-  'oauth-expired',
-  'unavailable',
-]);
-
-const mcpServerConfigDataSchema = z.union([
-  mcpServerStdioWireSchema.extend({ env_keys: z.array(z.string()).optional() }),
-  mcpServerHttpWireSchema.extend({ header_keys: z.array(z.string()).optional() }),
-  mcpServerSseWireSchema.extend({ header_keys: z.array(z.string()).optional() }),
-]);
-type McpServerConfigDataWire = z.infer<typeof mcpServerConfigDataSchema>;
-
-const mcpManagedServerSchema = z.object({
-  name: z.string(),
-  config: mcpServerConfigDataSchema,
-  source: mcpServerSourceSchema,
-  origin: z.string(),
-  mutable: z.boolean(),
-  plugin: z.object({ id: z.string(), name: z.string() }).optional(),
-});
-type McpManagedServerWire = z.infer<typeof mcpManagedServerSchema>;
-
-const mcpServerTestResultSchema = z.object({
-  success: z.boolean(),
-  output: z.string(),
-});
-
-const mcpServerAuthStatusSchema = z.object({
-  name: z.string(),
-  auth_status: mcpServerAuthStateSchema,
-});
-type McpServerAuthStatusWire = z.infer<typeof mcpServerAuthStatusSchema>;
-
-const mcpServerInspectionSchema = z.object({
-  server_id: z.string(),
-  locator: mcpServerLocatorSchema,
-  runtime_name: z.string(),
-  canonical_url: z.string().optional(),
-  origin: mcpServerSourceSchema,
-  config: mcpServerConfigDataSchema,
-  enabled: z.boolean(),
-  editable: z.boolean(),
-  auth_status: mcpServerAuthStateSchema,
-  checked_at: z.number().optional(),
-  error: z.string().optional(),
-});
-type McpServerInspectionWire = z.infer<typeof mcpServerInspectionSchema>;
-
-const mcpServerAuthBeginResultSchema = z.union([
-  z.object({
-    status: z.literal('authorization-required'),
-    flow_id: z.string(),
-    authorization_url: z.string(),
-  }),
-  z.object({ status: z.literal('already-authorized') }),
-]);
-type McpServerAuthBeginResultWire = z.infer<typeof mcpServerAuthBeginResultSchema>;
-
-type McpServerConfigWire = z.infer<typeof mcpServerConfigBodySchema>;
-type GlobalMcpServerConfigWire = z.infer<typeof globalMcpServerConfigSchema>;
 
 function fromMcpServerConfigWire(wire: McpServerConfigWire): McpServerConfig {
   const common = {
@@ -653,23 +519,16 @@ export function registerMcpRoutes(app: McpRouteHost, core: Scope): void {
       tags: ['mcp'],
     },
     async (req, reply) => {
-      const { raw } = reply as unknown as { raw: ServerResponse };
-      const disconnect = new AbortController();
-      const onClose = (): void => {
-        if (raw.writableFinished) return;
-        disconnect.abort();
-      };
-      raw.once('close', onClose);
       try {
-        await management().completeServerAuth(
-          { flowId: req.body.flow_id, timeoutMs: req.body.timeout_ms },
-          { signal: disconnect.signal },
+        await withClientDisconnectSignal(reply, (signal) =>
+          management().completeServerAuth(
+            { flowId: req.body.flow_id, timeoutMs: req.body.timeout_ms },
+            { signal },
+          ),
         );
         reply.send(okEnvelope(null, req.id));
       } catch (error) {
         sendMappedError(reply, req.id, error);
-      } finally {
-        raw.off('close', onClose);
       }
     },
   );

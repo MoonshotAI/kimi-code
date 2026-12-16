@@ -7,6 +7,7 @@ import type {
   ThinkingLevel,
 } from '@moonshot-ai/app-core/api';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { MainView } from '@moonshot-ai/app-core/lib';
 
 export type { GitStatusEntry } from '@moonshot-ai/app-core/api';
 
@@ -52,10 +53,7 @@ export interface PromptEnvelopeContent {
 export interface QueuedPrompt extends PromptEnvelope {
   id?: string;
   editText?: string;
-  kind?: 'prompt' | 'compact';
-  instruction?: string;
   enqueuedAt?: number;
-  compactRetries?: number;
 }
 
 export type ManagedMembership = 'member' | 'free' | null;
@@ -98,5 +96,5 @@ export interface ExtendedState extends KimiClientState {
   doneSessionsLoading: boolean;
   doneSessionsLoadingMore: boolean;
   doneSessionsSeeded: boolean;
-  mainView: 'chat' | 'sessionAdmin';
+  mainView: MainView;
 }

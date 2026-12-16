@@ -1,14 +1,14 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { matchesGlobRuleSubject } from '#/tool/rule-match';
-import { type ToolExecution } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { type AgentToolContext, type AgentToolFields, IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskHistoryService } from '#/agent/task/taskService';
 import { agentTaskInfo } from '#/agent/task/handler';
 import type { AgentTaskInfo } from '#/agent/task/task';
 import { TERMINAL_STATUSES } from '#/agent/task/types';
 import { formatTaskRecord } from '#/agent/task/tools/format';
+import { taskToolPreparation } from '#/agent/tools/task/taskPrepared';
 import { ITaskListTool, TaskListInputSchema, type TaskListInput } from './task-list';
 import TASK_LIST_DESCRIPTION from './task-list.md?raw';
 
@@ -30,33 +30,28 @@ export class TaskListTool implements ITaskListTool {
     @IAgentTaskHistoryService private readonly history: IAgentTaskHistoryService,
   ) {}
 
-  resolveExecution(args: TaskListInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<TaskListInput>): ToolPreparation<AgentToolPrepared> {
     const listScope = (args.active_only ?? true) ? 'active' : 'all';
-    return {
-      description: 'Listing background tasks',
-      approvalRule: this.name,
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, listScope),
-      execute: async () => {
-        const activeOnly = args.active_only ?? true;
-        const tasks = this.toolExecutor.handlers().flatMap((handler) => {
-          if (handler.snapshot().fields.task === undefined) return [];
-          const info = agentTaskInfo(handler);
-          return activeOnly && TERMINAL_STATUSES.has(info.status) ? [] : [info];
-        });
-        const ids = new Set(tasks.map((task) => task.taskId));
-        for (const info of this.history.list(false)) {
-          if (ids.has(info.taskId)) continue;
-          if (activeOnly && TERMINAL_STATUSES.has(info.status)) continue;
-          tasks.push(info);
-        }
-        const limited = tasks.slice(0, args.limit ?? 20);
-        return {
-          output: formatTaskList(limited, activeOnly),
-          isError: false,
-        };
-      },
-    };
+    return taskToolPreparation(this.name, 'Listing background tasks', listScope);
+  }
+
+  execute(
+    ctx: ToolExecuteContext<TaskListInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): ToolReturn {
+    const { args } = ctx;
+    const activeOnly = args.active_only ?? true;
+    const tasks = this.toolExecutor.handlers().flatMap((handler) => {
+      if (handler.snapshot().fields.task === undefined) return [];
+      const info = agentTaskInfo(handler);
+      return activeOnly && TERMINAL_STATUSES.has(info.status) ? [] : [info];
+    });
+    const ids = new Set(tasks.map((task) => task.taskId));
+    for (const info of this.history.list(false)) {
+      if (ids.has(info.taskId)) continue;
+      if (activeOnly && TERMINAL_STATUSES.has(info.status)) continue;
+      tasks.push(info);
+    }
+    const limited = tasks.slice(0, args.limit ?? 20);
+    return okTextToolReturn(ctx, formatTaskList(limited, activeOnly));
   }
 }
-
-registerAgentToolService(ITaskListTool, TaskListTool, { name: 'TaskList', domain: 'agentTask' });

@@ -6,8 +6,10 @@ import { closeHistory } from 'prosemirror-history';
 import { splitBlock } from 'prosemirror-commands';
 import { analyzeLeadingSlashCommand, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { buildAttachmentWithTextInsertion, buildMentionInsertion, buildQuoteInsertion, buildTextRangeReplacement, collectSkillMentions, composerSchema, degradeForeignAttachmentLinks, docText, docToText, inlineRunEndOffset, inlineRunStartOffset, mayStartWithSlashCommand, normalizedDocText, parseClipboardText, posToTextOffset, serializeClipboardSlice, textOffsetToPos, textToDoc, type AttachmentAttrs, type MentionAttrs, type PastedTextAttrs, type QuoteAttrs, type SkillMentionRef } from '../model';
-import { isLongPastedText, linkBareSessionUrls, pastedTextNode } from '../model';
+import { buildLinkInsertion, isLongPastedText, linkBareSessionUrls, pastedTextNode } from '../model';
 import { buildPastedTextPill, type PastedTextMeta } from '../features/pasted-text/pill';
+import { buildLinkPill, updateLinkPillElement } from '../features/link/pill';
+import { boundLinkLabel, parseHttpUrl, parseSingleHttpUrl, type LinkAttrs } from '../features/link/url';
 import { orderedDocAttachments } from '../features/attachment/registry';
 import {
   activateAttachmentStep,
@@ -132,6 +134,73 @@ class QuoteNodeView {
   constructor(node: PMNode) {
     this.dom = buildQuotePill(node.attrs as QuoteAttrs);
   }
+}
+
+class LinkNodeView {
+  readonly dom: HTMLElement;
+  private readonly type: PMNode['type'];
+
+  constructor(node: PMNode) {
+    this.type = node.type;
+    this.dom = buildLinkPill(node.attrs as LinkAttrs);
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type !== this.type) return false;
+    updateLinkPillElement(this.dom, node.attrs as LinkAttrs);
+    return true;
+  }
+
+  ignoreMutation(): boolean {
+    return true;
+  }
+}
+
+function parseUriListUrl(raw: string): string | undefined {
+  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('#'));
+  return lines.length === 1 && parseHttpUrl(lines[0]!) !== null ? lines[0] : undefined;
+}
+
+interface ClipboardLink {
+  href: string;
+  label?: string;
+}
+
+function parseHtmlLink(raw: string): ClipboardLink | null {
+  if (!/<a\s/i.test(raw) || typeof DOMParser === 'undefined') return null;
+  const doc = new DOMParser().parseFromString(raw, 'text/html');
+  const anchors = doc.body.querySelectorAll('a[href]');
+  if (anchors.length !== 1) return null;
+  const anchor = anchors[0]!;
+  const text = anchor.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+  if ((doc.body.textContent?.replace(/\s+/g, ' ').trim() ?? '') !== text) return null;
+  const href = anchor.getAttribute('href') ?? '';
+  if (parseHttpUrl(href) === null) return null;
+  return { href, label: text === '' || text === href ? undefined : text };
+}
+
+function sameHttpHref(a: string, b: string): boolean {
+  return a === b || (a !== '' && b !== '' && parseHttpUrl(a)?.href === parseHttpUrl(b)?.href);
+}
+
+function clipboardLinkData(data: DataTransfer | null): ClipboardLink | null {
+  if (!data) return null;
+  const plain = data.getData('text/plain');
+  const plainTrimmed = plain.trim();
+  const plainNormalized = plain.replace(/\s+/g, ' ').trim();
+  const uriList = parseUriListUrl(data.getData('text/uri-list'));
+  const html = data.getData('text/html');
+  const htmlLink = html !== '' ? parseHtmlLink(html) : null;
+  if (
+    htmlLink !== null &&
+    (plainNormalized === '' || plainNormalized === htmlLink.label || sameHttpHref(plainTrimmed, htmlLink.href)) &&
+    (uriList === undefined || sameHttpHref(uriList, htmlLink.href))
+  ) {
+    return htmlLink;
+  }
+  if (parseSingleHttpUrl(plain) !== null) return { href: plainTrimmed };
+  if (uriList !== undefined) return { href: uriList };
+  return null;
 }
 
 export function createComposerEditor(host: HTMLElement, options: ComposerEditorOptions): ComposerEditorApi {
@@ -365,6 +434,43 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
     updateComposerChrome();
   };
 
+  const resolveLinkLabels = (href: string, initialLabel: string): void => {
+    const resolver = options.resolveLinkTitle;
+    if (resolver === undefined) return;
+    void resolver(href).then((rawLabel) => {
+      if (destroyed || rawLabel === null) return;
+      const trimmed = rawLabel.replace(/\s+/g, ' ').trim();
+      if (trimmed === '') return;
+      const label = boundLinkLabel(trimmed);
+      if (label === initialLabel) return;
+      const positions: number[] = [];
+      view.state.doc.descendants((node, pos) => {
+        if (node.type !== composerSchema.nodes.link) return true;
+        const attrs = node.attrs as LinkAttrs;
+        if (attrs.href === href && attrs.label === initialLabel && attrs.customLabel !== true) positions.push(pos);
+        return false;
+      });
+      if (positions.length === 0) return;
+      const tr = view.state.tr;
+      for (const pos of positions) {
+        const node = tr.doc.nodeAt(pos);
+        if (node?.type === composerSchema.nodes.link) {
+          tr.setNodeMarkup(pos, undefined, { ...(node.attrs as LinkAttrs), label });
+        }
+      }
+      view.dispatch(tr.setMeta('addToHistory', false));
+    }).catch(() => {});
+  };
+
+  const insertClipboardLink = (link: ClipboardLink, at?: number): boolean => {
+    const insertion = buildLinkInsertion(view.state, link.href, { label: link.label, from: at, to: at });
+    if (insertion === null) return false;
+    const { attrs } = insertion;
+    view.dispatch(insertion.tr);
+    if (attrs.customLabel !== true) resolveLinkLabels(attrs.href, attrs.label);
+    return true;
+  };
+
   const leadingSlashCommand = (state: EditorState) => {
     if (!recognizeSlashCommands || !mayStartWithSlashCommand(docText(state.doc))) return null;
     return analyzeLeadingSlashCommand(normalizedDocText(state.doc), slashCommands);
@@ -433,6 +539,7 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       },
       quote: (node) => new QuoteNodeView(node),
       pasted_text: (node) => new PastedTextNodeView(node, options.pastedTextMeta),
+      link: (node) => new LinkNodeView(node),
     },
     handleKeyDown: (_view, event) => options.handleKeyDown(event),
     handleDOMEvents: {
@@ -479,6 +586,11 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
         event.preventDefault();
         return true;
       }
+      const linkData = clipboardLinkData(event.clipboardData);
+      if (linkData !== null && insertClipboardLink(linkData)) {
+        event.preventDefault();
+        return true;
+      }
       const plain = event.clipboardData?.getData('text/plain');
       if (plain) {
         event.preventDefault();
@@ -512,6 +624,14 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
         return true;
       }
       if (moved) return false;
+      const linkData = clipboardLinkData(event.dataTransfer);
+      if (linkData !== null) {
+        const dropPos = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        if (dropPos && insertClipboardLink(linkData, dropPos.pos)) {
+          event.preventDefault();
+          return true;
+        }
+      }
       const text = event.dataTransfer?.getData('text/plain');
       if (text) {
         event.preventDefault();
@@ -535,7 +655,7 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
   }
   workModeLaneQuery?.addEventListener('change', scheduleComposerChromeUpdate);
   scheduleComposerChromeUpdate();
-  registerComposerEditorView(view.dom, view);
+  registerComposerEditorView(view.dom, view, options.resolveLinkTitle);
 
   const releaseAttachmentTooltipResolver = setAttachmentTooltipResolver((attId) => {
     const entry = resourceEntry(attId);

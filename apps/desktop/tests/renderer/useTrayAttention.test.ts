@@ -19,6 +19,7 @@ describe('buildTrayAttention', () => {
       approvals: 0,
       questions: 0,
       items: [],
+      recentItems: [],
     });
   });
 
@@ -67,7 +68,10 @@ describe('buildTrayAttention', () => {
       { ghost: true, s1: false },
       { ghost: { approvals: 2, questions: 1 } },
     );
-    expect(result).toEqual({ unread: 0, approvals: 0, questions: 0, items: [] });
+    expect(result.unread).toBe(0);
+    expect(result.approvals).toBe(0);
+    expect(result.questions).toBe(0);
+    expect(result.items).toEqual([]);
   });
 
   it('falls back to the list-level pendingInteraction when details are not loaded', () => {
@@ -89,6 +93,32 @@ describe('buildTrayAttention', () => {
     ]);
     expect(result.approvals).toBe(4);
     expect(result.questions).toBe(1);
+  });
+
+  it('takes the 5 most recent non-archived visible sessions, excluding attention items', () => {
+    const sessions = [7, 1, 6, 2, 5, 3, 4, 0].map((i) => ({
+      id: `s${i}`,
+      title: `会话 ${i}`,
+      updatedAt: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(),
+    }));
+    const allIds = sessions.map((s) => s.id);
+    const result = buildTrayAttention(
+      [
+        ...sessions,
+        { id: 'archived', title: '已归档', updatedAt: new Date(Date.UTC(2026, 11, 20)).toISOString(), archived: true },
+        { id: 'hidden', title: '不可见', updatedAt: new Date(Date.UTC(2026, 11, 21)).toISOString() },
+      ],
+      new Set([...allIds, 'archived']),
+      { s7: true },
+      { s6: { approvals: 1, questions: 0 } },
+      new Map(allIds.map((id) => [id, `项目-${id}`])),
+    );
+    expect(result.recentItems).toEqual([5, 4, 3, 2, 1].map((i) => ({
+      sessionId: `s${i}`,
+      title: `会话 ${i}`,
+      workspaceName: `项目-s${i}`,
+      updatedAt: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(),
+    })));
   });
 });
 
@@ -120,6 +150,7 @@ describe('createTrayAttentionReporter', () => {
       approvals: 0,
       questions: 0,
       items: [{ sessionId: 's1', title: '会话一', unread: true, approvals: 0, questions: 0 }],
+      recentItems: [],
     });
 
     unread.value = { s1: true, s2: true };
@@ -130,6 +161,7 @@ describe('createTrayAttentionReporter', () => {
       approvals: 0,
       questions: 0,
       items: [{ sessionId: 's1', title: '会话一', unread: true, approvals: 0, questions: 0 }],
+      recentItems: [],
     });
 
     unread.value = {};
@@ -139,6 +171,7 @@ describe('createTrayAttentionReporter', () => {
       approvals: 0,
       questions: 0,
       items: [],
+      recentItems: [{ sessionId: 's1', title: '会话一', workspaceName: '', updatedAt: '' }],
     });
   });
 
@@ -157,24 +190,28 @@ describe('createTrayAttentionReporter', () => {
     expect(bridge.setTrayAttention).toHaveBeenCalledTimes(1);
   });
 
-  it('does not re-push when a tick produces an identical payload (clock re-sort)', async () => {
+  it('does not re-push when a relative-time tick leaves raw session timestamps unchanged', async () => {
     const tick = ref(0);
-    const unread = ref<Record<string, boolean>>({ s1: true });
     const bridge = { setTrayAttention: vi.fn() };
     createTrayAttentionReporter(
       bridge,
       computed(() => {
-        void tick.value;
-        return buildTrayAttention([{ id: 's1', title: '会话一' }], ALL_VISIBLE('s1'), unread.value, {});
+        const relativeLabel = tick.value === 0 ? '刚刚' : '1m';
+        void relativeLabel;
+        return buildTrayAttention(
+          [
+            { id: 's1', title: '未读会话', updatedAt: '2026-12-13T10:00:00.000Z' },
+            { id: 's2', title: '最近会话', updatedAt: '2026-12-13T09:00:00.000Z' },
+          ],
+          ALL_VISIBLE('s1', 's2'),
+          { s1: true },
+          {},
+        );
       }),
     );
     expect(bridge.setTrayAttention).toHaveBeenCalledTimes(1);
 
     tick.value += 1;
-    await nextTick();
-    expect(bridge.setTrayAttention).toHaveBeenCalledTimes(1);
-
-    unread.value = { s1: true, s2: true };
     await nextTick();
     expect(bridge.setTrayAttention).toHaveBeenCalledTimes(1);
   });
