@@ -534,8 +534,11 @@ onBeforeUnmount(() => {
           <div v-if="followMain" class="sm-model-row">
             <div class="sm-model-head">
               <div class="sm-line1">
-                <div class="sm-title">
-                  <span class="sm-name">{{ t('settings.secondaryModelFollowMain') }}</span>
+                <div class="sm-model-info">
+                  <div class="sm-title">
+                    <span class="sm-name">{{ t('settings.secondaryModelFollowMain') }}</span>
+                  </div>
+                  <div class="sm-follow-hint">{{ t('settings.secondaryModelFollowRowHint') }}</div>
                 </div>
                 <div class="sm-controls">
                   <IconButton
@@ -549,7 +552,6 @@ onBeforeUnmount(() => {
                   </IconButton>
                 </div>
               </div>
-              <div class="sm-follow-hint">{{ t('settings.secondaryModelFollowRowHint') }}</div>
             </div>
           </div>
 
@@ -562,15 +564,36 @@ onBeforeUnmount(() => {
           >
             <div class="sm-model-head">
               <div class="sm-line1">
-                <div class="sm-title">
-                  <span class="sm-name">{{ optionLabel(item.alias) }}</span>
-                  <span v-if="optionProvider(item.alias)" class="sm-provider">{{ optionProvider(item.alias) }}</span>
-                  <Badge v-if="!isKnownModel(item.alias)" class="sm-provider-badge" variant="warning" size="sm">
-                    {{ t('settings.secondaryModelUnavailable') }}
-                  </Badge>
-                  <Badge v-else-if="item.providerLocked" class="sm-provider-badge" variant="neutral" size="sm">
-                    {{ t('settings.secondaryModelAllProviderModels') }}
-                  </Badge>
+                <div class="sm-model-info">
+                  <div class="sm-title">
+                    <span class="sm-name">{{ optionLabel(item.alias) }}</span>
+                    <span v-if="optionProvider(item.alias)" class="sm-provider">{{ optionProvider(item.alias) }}</span>
+                    <Badge v-if="!isKnownModel(item.alias)" class="sm-provider-badge" variant="warning" size="sm">
+                      {{ t('settings.secondaryModelUnavailable') }}
+                    </Badge>
+                    <Badge v-else-if="item.providerLocked" class="sm-provider-badge" variant="neutral" size="sm">
+                      {{ t('settings.secondaryModelAllProviderModels') }}
+                    </Badge>
+                  </div>
+                  <Tooltip
+                    v-if="editingDescAlias !== item.alias"
+                    :text="descTruncated[item.alias] ? item.description : null"
+                    placement="bottom"
+                    :max-lines="12"
+                  >
+                    <div
+                      class="sm-second"
+                      :class="{ 'is-empty': !item.description }"
+                      role="button"
+                      tabindex="0"
+                      @click="onDescTriggerClick(item.alias, $event)"
+                      @keydown.enter.prevent="startEditDesc(item.alias)"
+                      @keydown.space.prevent="startEditDesc(item.alias)"
+                      @pointerenter="onDescPointerEnter(item.alias, $event)"
+                    >
+                      {{ item.description || t('settings.secondaryModelAddDescription') }}
+                    </div>
+                  </Tooltip>
                 </div>
                 <div v-if="editingDescAlias !== item.alias" class="sm-controls">
                   <template v-if="isKnownModel(item.alias)">
@@ -610,26 +633,7 @@ onBeforeUnmount(() => {
                   </IconButton>
                 </div>
               </div>
-              <Tooltip
-                v-if="editingDescAlias !== item.alias"
-                :text="descTruncated[item.alias] ? item.description : null"
-                placement="bottom"
-                :max-lines="12"
-              >
-                <div
-                  class="sm-second"
-                  :class="{ 'is-empty': !item.description }"
-                  role="button"
-                  tabindex="0"
-                  @click="onDescTriggerClick(item.alias, $event)"
-                  @keydown.enter.prevent="startEditDesc(item.alias)"
-                  @keydown.space.prevent="startEditDesc(item.alias)"
-                  @pointerenter="onDescPointerEnter(item.alias, $event)"
-                >
-                  {{ item.description || t('settings.secondaryModelAddDescription') }}
-                </div>
-              </Tooltip>
-              <div v-else class="sm-editor sm-desc-editor">
+              <div v-if="editingDescAlias === item.alias" class="sm-editor sm-desc-editor">
                 <Textarea
                   v-model="descDraft"
                   class="sm-desc-ta"
@@ -819,18 +823,23 @@ onBeforeUnmount(() => {
 .sm-model-head {
   display: flex;
   flex-direction: column;
-  gap: var(--space-05);
-  padding: var(--space-3) 0;
+  gap: var(--space-2);
+  padding: calc(var(--space-2) + var(--space-05)) 0;
 }
 .sm-line1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  min-height: var(--space-8);
+}
+.sm-model-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-05);
 }
 .sm-title {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   display: flex;
@@ -916,9 +925,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-}
-.sm-desc-editor {
-  margin-top: var(--space-1);
 }
 .sm-editor-actions {
   display: flex;

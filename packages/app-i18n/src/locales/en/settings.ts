@@ -355,7 +355,7 @@ export default {
   secondaryModelRuleHint: 'With multiple candidates, choose which model subagents use by task type',
   secondaryModelRuleAdd: 'Add',
   secondaryModelRuleEdit: 'Edit',
-  secondaryModelRulePlaceholder: 'For example: prefer low-cost models for routine coding, and higher-tier models for complex reasoning or cross-review',
+  secondaryModelRulePlaceholder: 'Prefer low-cost models for routine coding, and higher-tier models for complex reasoning or cross-review',
   secondaryModelRuleExpand: 'Show all',
   secondaryModelRuleCollapse: 'Show less',
   telemetry: 'Help improve Kimi Code',
