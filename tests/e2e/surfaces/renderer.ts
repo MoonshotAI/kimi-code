@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
+import { usingClipboard } from './clipboard';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -579,7 +580,7 @@ interface BackgroundReports {
   readonly unreported: number;
 }
 
-export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
+export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>, 'stopServer' | 'startServer'> {
   private readonly page: Page;
   private readonly workspace: string;
   private readonly menus: MenuPage;
@@ -702,6 +703,108 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if (await this.userMenu(account.nickname).isVisible()) return 'signed-in';
       return undefined;
     });
+  }
+
+  async quoteReply(word: string, text: string): Promise<void> {
+    const verb = 'quoteReply()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    const target = this.replies().getByText(word, { exact: true });
+    if ((await target.count()) !== 1) throw new Error(`${verb} needs one matching reply paragraph.`);
+    await target.dblclick({ position: { x: 5, y: 8 }, timeout: TIMEOUTS.wait });
+    await this.press(verb, ADD_TO_CHAT, this.page.getByRole('menuitem', { name: ADD_TO_CHAT, exact: true }));
+    await this.expectComposer(word);
+    const before = await this.conversationSize();
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(text);
+    await this.enter(`${word} ${text}`, before);
+    this.steered = [];
+  }
+
+  async cancelBusySend(): Promise<void> {
+    const held = this.inUse;
+    if (!held) throw new Error('cancelBusySend() needs sendWhileInUse() first.');
+    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
+    await this.press('cancelBusySend()', CANCEL, ask.getByRole('button', { name: CANCEL, exact: true }));
+    await ask.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    await this.expectComposer(held.text);
+    this.inUse = undefined;
+  }
+
+  private async pastePlainText(verb: string, text: string, copiedId?: string): Promise<void> {
+    await this.press(verb, 'Search', this.sidebar().getByRole('button', { name: SEARCH }));
+    const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
+    const input = dialog.getByPlaceholder(SEARCH_DIALOG, { exact: true });
+    await this.fill(verb, 'the plain-text search field', input, text);
+    if (copiedId) {
+      await input.press('End');
+      await input.press('ControlOrMeta+v');
+    }
+    if (await input.inputValue() !== text + (copiedId ?? '')) throw new Error(`${verb} could not prepare the expected plain text.`);
+    await input.selectText();
+    await input.press('ControlOrMeta+x');
+    if (await input.inputValue() !== '') throw new Error(`${verb} did not cut the selected text.`);
+    await input.press('Escape');
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('ControlOrMeta+v');
+    await this.wait('the paste to reach the message input', async () => (await this.composerText()) !== '' || undefined);
+  }
+
+  async editPastedText(original: string, edited: string, preview: string): Promise<void> {
+    const verb = 'editPastedText()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    await usingClipboard(() => this.pastePlainText(verb, original));
+    const block = this.composer().locator('.pasted-text-pill');
+    if (!(await block.isVisible())) throw new Error(`${verb} needs an expandable pasted text block.`);
+    await this.press(verb, 'the pasted text block', block);
+    await this.press(verb, 'View text', this.page.getByRole('button', { name: 'View text', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Pasted text', exact: true });
+    const input = dialog.getByRole('textbox');
+    if ((await input.inputValue({ timeout: TIMEOUTS.wait })) !== original) throw new Error(`${verb} opened different text from the clipboard.`);
+    await input.fill(edited);
+    await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    const label = block.locator('.quote-pill-name');
+    await this.wait('the saved text in the preview', async () => (await label.innerText({ timeout: TIMEOUTS.wait })).startsWith(preview) || undefined);
+    await this.focusComposer(verb);
+    await this.pressSend();
+    await this.wait('the edited pasted text in the conversation', async () =>
+      (await this.userRows().locator('.pasted-text-pill').filter({ hasText: preview }).isVisible()) && (await this.composerText()) === '' || undefined);
+    this.steered = [];
+  }
+
+  async pasteSessionLink(title: string, text: string): Promise<void> {
+    const verb = 'pasteSessionLink()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    const target = await this.closedSession(verb, title);
+    await usingClipboard(async () => {
+      const menu = await this.sessionMenu(verb, target);
+      await this.press(verb, 'Copy session ID', menu.getByRole('menuitem', { name: 'Copy session ID', exact: true }));
+      await menu.getByRole('menuitem', { name: 'Copied', exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+      await menu.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+      await this.pastePlainText(verb, 'kimi-code://sessions/', target);
+    });
+    await this.composer().locator('.mention-session').getByText(title, { exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(` ${text}`);
+    await this.pressSend();
+    await this.wait('the session link and comment in the same sent message', async () =>
+      (await this.userRows().filter({ hasText: text }).locator('.mention-session').getByText(title, { exact: true }).isVisible()) || undefined);
+    this.steered = [];
+  }
+
+  async followSessionLink(title: string): Promise<void> {
+    const verb = 'followSessionLink()';
+    const target = await this.closedSession(verb, title);
+    const link = this.userRows().locator('.mention-session').filter({ hasText: title });
+    if ((await link.count()) !== 1) throw new Error(`${verb} needs one link to the requested session.`);
+    await this.press(verb, 'the session in the sent message', link);
+    await this.showOpenedSession(verb, title, target);
   }
 
   async send(text: string): Promise<void> {
@@ -2367,6 +2470,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
+  async expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void> {
+    const active = this.openSessionId();
+    if (!active || active !== sessionId) throw new Error(`expectSessionTarget() expected session ${sessionId}, but the window shows ${String(active)}.`);
+    const row = this.conversation().locator('.a-msg[data-turn-id]').filter({ has: this.page.getByText(reply, { exact: true }) });
+    if ((await row.count()) !== 1) throw new Error('expectSessionTarget() needs a unique visible reply in the open conversation.');
+    if (replyId === undefined) return;
+    const actual = await row.getAttribute('data-turn-id', { timeout: TIMEOUTS.wait });
+    if (!actual || actual !== replyId) throw new Error(`expectSessionTarget() expected reply ${replyId}, but the selected answer belongs to ${String(actual)}.`);
+  }
+
   async expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {
     const rows = await this.sessionRows();
     const matching = rows.filter((row) => row.title === title);
@@ -3012,6 +3125,27 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     this.steered = [];
   }
 
+  async importCliSession(title: string): Promise<void> {
+    const verb = 'importCliSession()';
+    await this.press(verb, 'List options', this.sidebar().getByRole('button', { name: 'List options', exact: true }));
+    await this.press(verb, 'Import Sessions', this.sidebar().getByRole('menuitem', { name: 'Import Sessions', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Import Kimi Code CLI sessions' });
+    const item = dialog.getByRole('button', { name: title, exact: true });
+    await this.wait('the list of sessions to import', async () =>
+      (await item.count()) > 0 || await dialog.getByText('No Kimi Code CLI sessions to import', { exact: true }).isVisible() ? true : undefined);
+    if ((await item.count()) !== 1) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
+      throw new Error(`${verb} needs one CLI session titled ${JSON.stringify(title)}.`);
+    }
+    await this.press(verb, title, item);
+    await this.press(verb, 'Import (1)', dialog.getByRole('button', { name: 'Import (1)', exact: true }));
+    await this.wait('the selected CLI session to be imported', async () => {
+      if (await this.page.getByText('Import failed. Please try again later.', { exact: true }).isVisible()) throw new Error('importCliSession() saw the import fail.');
+      return (await dialog.isVisible()) ? undefined : true;
+    });
+    await this.wait('the imported session to open', async () => (await this.userMessages(1, title).count()) === 1 ? true : undefined);
+  }
+
   async sendWhileInUse(text: string, holder: string): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`sendWhileInUse() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
@@ -3260,6 +3394,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait(`${JSON.stringify(text)} to leave the conversation and come back to the message input`, async () =>
       (await this.conversationSize()) === before && (await this.composerText()) === text && (await this.idle()) ? true : undefined,
     );
+    await this.wait('the restored draft and connection error to be visible without overlapping', async () => {
+      if ((await failures.count()) <= earlier) return undefined;
+      const [draft, error] = await Promise.all([this.composer().boundingBox(), failures.last().boundingBox()]);
+      if (!draft || !error) return undefined;
+      return error.y + error.height <= draft.y || draft.y + draft.height <= error.y ||
+        error.x + error.width <= draft.x || draft.x + draft.width <= error.x || undefined;
+    });
   }
 
   private async openSettings(verb: string, tab: string): Promise<Locator> {

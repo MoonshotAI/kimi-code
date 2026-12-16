@@ -64,6 +64,7 @@ import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Reco
 import { productEnv } from './environment';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
+import { windowsLauncher } from './windows-console';
 import { sessionMismatch } from './session-list';
 import { approveAuthorizationPage, authorizationPageTitle, loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { lagged } from './terminal-lag';
@@ -2295,6 +2296,19 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     throw this.failure(`expectShellOutput() found no line ${JSON.stringify(line)} in the output of ${JSON.stringify(command)}: ${got}`, settled.over);
   }
 
+  async expectWindowsConsoleRestored(): Promise<void> {
+    if (!this.left) throw new Error('expectWindowsConsoleRestored() needs exit() first.');
+    const match = this.exitStatus?.exec(this.output);
+    if (!match) throw this.failure('The launcher did not report the CLI exit.', await this.read());
+    const line = this.output.slice(match.index).replaceAll(TERMINAL_ESCAPE, '');
+    const modes = /modes=(\d+),(\d+)\./.exec(line);
+    if (!modes || Number(modes[1]) === 0 || modes[1] !== modes[2]) {
+      throw this.failure(`Windows console input mode was not restored: ${line.slice(0, 96)}`, await this.read());
+    }
+    await this.terminal.flush();
+    if (this.terminal.isAlternateScreen()) throw this.failure('The CLI left the alternate screen open.', await this.read());
+  }
+
   async expectTerminalRestored(): Promise<void> {
     if (!this.left) throw new Error('expectTerminalRestored() reads the shell after the CLI has left; call exit() first.');
     const exitStatus = this.exitStatus;
@@ -2405,6 +2419,22 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       return this.sentMessage(screen, current, text) && latestUserMessage(current)?.startsWith(text) === true && latestTurn(current).length > 0 ? ('sent' as const) : undefined;
     });
     if (outcome === 'still') throw this.failure('retrySend() chose Retry, but the session was still in use: the terminal UI asked whether to take it over.', await this.read());
+    this.steered = [];
+  }
+
+  async pasteWindowsImage(text: string, width: number, height: number): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) throw this.failure('pasteWindowsImage() needs an idle product.', screen);
+    this.assertEmptyInput('pasteWindowsImage()', screen);
+    this.write(paste(`${text} `));
+    await this.wait('the question before Alt+V', current => composerText(current) === text ? true : undefined);
+    this.write('\x1bv');
+    const held = await this.wait('a pasted Windows image in the input', current => {
+      const now = composerText(current) ?? '';
+      return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
+    });
+    if (!held.endsWith(`(${width}×${height})]`)) throw this.failure(`The pasted image did not match ${width}×${height}: ${held}`, await this.read());
+    await this.enter(held, screen);
     this.steered = [];
   }
 
@@ -3992,7 +4022,7 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, mcpAuthorization, terminalLagMs, configuredModel, kimiCliMigration, secondTerminal, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, mcpAuthorization, terminalLagMs, configuredModel, kimiCliMigration, secondTerminal, windowsConsole, windowsClipboard, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
@@ -4030,7 +4060,13 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   let exitMarker: string | undefined;
   let pty: IPty;
   if (process.platform === 'win32') {
-    pty = spawn(process.execPath, args, options);
+    if (windowsConsole || windowsClipboard) {
+      exitMarker = `WIN_EXIT_${randomUUID()}=`;
+      const probe = await windowsLauncher(home, args, exitMarker, windowsClipboard);
+      pty = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probe], options);
+    } else {
+      pty = spawn(process.execPath, args, options);
+    }
   } else {
     exitMarker = `E2E_CLI_EXIT_${randomUUID()}=`;
     await writeFile(launcher, [[process.execPath, ...args].map(quote).join(' '), `printf '\\n${exitMarker}%s\\n' "$?"`, 'stty -a', ''].join('\n'));
