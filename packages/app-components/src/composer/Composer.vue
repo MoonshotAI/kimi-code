@@ -63,7 +63,7 @@ import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/bro
 import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
 import { composerSnapshotDocument, docToText } from '@moonshot-ai/app-composer/model';
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
-import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
+import { clearCache as clearTextMeasureCache, measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -2892,12 +2892,21 @@ watch(
   { immediate: true },
 );
 
+// Bundled CJK font subsets load only once Chinese text renders, after the first
+// measurement; pretext caches widths per font string, so drop them and re-measure.
+function remeasureMenuDescriptionsAfterFontLoad(): void {
+  clearTextMeasureCache();
+  scheduleMenuDescriptionMeasure();
+}
+
 onMounted(() => {
   scheduleMenuDescriptionMeasure();
   void document.fonts?.ready.then(scheduleMenuDescriptionMeasure);
+  document.fonts?.addEventListener('loadingdone', remeasureMenuDescriptionsAfterFontLoad);
 });
 
 onUnmounted(() => {
+  document.fonts?.removeEventListener('loadingdone', remeasureMenuDescriptionsAfterFontLoad);
   if (menuMeasureFrame !== null) {
     window.cancelAnimationFrame(menuMeasureFrame);
     menuMeasureFrame = null;
