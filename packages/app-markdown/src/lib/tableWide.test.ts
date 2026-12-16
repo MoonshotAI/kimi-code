@@ -663,40 +663,42 @@ describe('table edge resize', () => {
   function setupWide() {
     const host = new StubElement();
     host.rectLeft = 200;
-    host.rectRight = 1400;
-    host.clientWidth = 1200;
+    host.rectRight = 2000;
+    host.clientWidth = 1800;
     const wrapper = makeWrapperInHost(host);
+    wrapper.hostContext = { clientWidth: 720 } as HTMLElement;
     stubOf(wrapper).rectLeft = 600;
     stubOf(wrapper).rectRight = 1447;
     stubOf(wrapper).rectHeight = 360;
     ensureTableWideToggle(wrapper, LABELS);
     chipOf(wrapper).click();
-    return { wrapper, right: hostOf(wrapper).querySelector('.md-table-edge-right')! };
+    return { host, wrapper, right: hostOf(wrapper).querySelector('.md-table-edge-right')! };
   }
 
-  it('drags the right edge below prose width keeping the left edge fixed, clamping to 360px and safe right bound', () => {
+  it('only creates an enabled right handle and keeps width above prose minimum with fixed left edge', () => {
     const { wrapper, right } = setupWide();
+    expect(hostOf(wrapper).querySelector('.md-table-edge-left')).toBeNull();
+    expect(right).not.toBeNull();
     expect(right.hidden).toBe(false);
     right.emit('pointerdown', { clientX: 1447, button: 0, pointerId: 1 });
-    right.emit('pointermove', { clientX: 1220, pointerId: 1 });
-    expect(wrapper.classList.contains('is-user-resized')).toBe(true);
-    expect(wrapper.classList.contains('md-table-resizing')).toBe(true);
-    expect(wrapper.style.width).toBe('620px');
+    expect(wrapper.style.width).toBe('847px');
     expect(wrapper.style.left).toBe('400px');
-    right.emit('pointermove', { clientX: 500, pointerId: 1 });
-    expect(wrapper.style.width).toBe('360px');
-    right.emit('pointermove', { clientX: 2000, pointerId: 1 });
-    expect(wrapper.style.width).toBe('748px');
-    right.emit('pointerup', { clientX: 2000, pointerId: 1 });
+    right.emit('pointermove', { clientX: 1647, pointerId: 1 });
+    expect(wrapper.style.width).toBe('1047px');
+    expect(wrapper.style.left).toBe('400px');
+    right.emit('pointermove', { clientX: 100, pointerId: 1 });
+    expect(wrapper.style.width).toBe('720px');
+    expect(wrapper.style.left).toBe('400px');
+    right.emit('pointerup', { clientX: 100, pointerId: 1 });
     expect(wrapper.classList.contains('md-table-resizing')).toBe(false);
   });
 
   it('resets manual size on restore and returns to default fit-content when widened again', () => {
     const { wrapper, right } = setupWide();
     right.emit('pointerdown', { clientX: 1447, button: 0, pointerId: 1 });
-    right.emit('pointermove', { clientX: 1300, pointerId: 1 });
-    right.emit('pointerup', { clientX: 1300, pointerId: 1 });
-    expect(wrapper.style.width).toBe('700px');
+    right.emit('pointermove', { clientX: 1650, pointerId: 1 });
+    right.emit('pointerup', { clientX: 1650, pointerId: 1 });
+    expect(wrapper.style.width).toBe('1050px');
 
     chipOf(wrapper).click();
     expect(wrapper.classList.contains(TABLE_WIDE_CLASS)).toBe(false);
@@ -711,55 +713,34 @@ describe('table edge resize', () => {
     expect(right.hidden).toBe(false);
   });
 
-  it('keeps manual size while the wrapper is hidden and clamps again once visible', () => {
+  it('keeps manual size while hidden and restores saved user size on a remounted widened wrapper', () => {
     const { wrapper, right } = setupWide();
     right.emit('pointerdown', { clientX: 1447, button: 0, pointerId: 1 });
-    right.emit('pointermove', { clientX: 1220, pointerId: 1 });
-    right.emit('pointerup', { clientX: 1220, pointerId: 1 });
-    expect(wrapper.style.width).toBe('620px');
-    expect(wrapper.style.left).toBe('400px');
+    right.emit('pointermove', { clientX: 1347, pointerId: 1 });
+    right.emit('pointerup', { clientX: 1347, pointerId: 1 });
+    expect(wrapper.style.width).toBe('747px');
 
     const box = stubOf(wrapper);
     box.rectLeft = 0;
     box.rectRight = 0;
     box.rectHeight = 0;
     StubResizeObserver.instances[0]!.fire();
-    expect(wrapper.style.width).toBe('620px');
+    expect(wrapper.style.width).toBe('747px');
     expect(wrapper.style.left).toBe('400px');
 
-    box.rectLeft = 1300;
-    box.rectRight = 1920;
-    box.rectHeight = 360;
-    StubResizeObserver.instances[0]!.fire();
-    expect(wrapper.style.width).toBe('620px');
-    expect(wrapper.style.left).toBe('528px');
-  });
-
-  it('saves and restores manual table size on a remounted widened wrapper', () => {
-    const { wrapper, right } = setupWide();
-    right.emit('pointerdown', { clientX: 1447, button: 0, pointerId: 1 });
-    right.emit('pointermove', { clientX: 1300, pointerId: 1 });
-    right.emit('pointerup', { clientX: 1300, pointerId: 1 });
     const saved = readTableUserSize(wrapper);
-    expect(saved).toEqual({ width: '700px', left: '400px' });
-
+    expect(saved).toEqual({ width: '747px', left: '400px' });
     const nextHost = new StubElement();
     nextHost.rectLeft = 200;
-    nextHost.rectRight = 1400;
-    nextHost.clientWidth = 1200;
+    nextHost.rectRight = 2000;
+    nextHost.clientWidth = 1800;
     const next = makeWrapperInHost(nextHost);
-    stubOf(next).rectLeft = 600;
-    stubOf(next).rectRight = 1447;
-    stubOf(next).rectHeight = 360;
     ensureTableWideToggle(next, LABELS);
-    expect(readTableUserSize(next)).toBeNull();
-
     toggleTableWide(next, LABELS);
     restoreTableUserSize(next, saved);
     expect(next.classList.contains('is-user-resized')).toBe(true);
-    expect(next.style.width).toBe('700px');
-    expect(next.style.left).toBe('400px');
-
+    expect(next.style.width).toBe('747px');
+    expect(readTableUserSize(next)).toEqual(saved);
     toggleTableWide(next, LABELS);
     expect(readTableUserSize(next)).toBeNull();
   });

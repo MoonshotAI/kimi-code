@@ -100,48 +100,59 @@ export function positionTableActions(wrapper: HTMLElement): void {
   syncTableEdgeHandles(wrapper);
 }
 
-const TABLE_MIN_USER_WIDTH = 360;
 const TABLE_SAFE_LEFT_GAP = 20;
 const TABLE_SAFE_RIGHT_GAP = 52;
+const TABLE_BAND_RESERVE = 72;
+const TABLE_FALLBACK_CAP = 1440;
+const TABLE_MIN_LAST_COL = 64;
 const HANDLE_ACTIVE_CLASS = 'md-table-handle-active';
 
 interface TableEdgeResizeSession {
-  side: 'left' | 'right';
   handle: HTMLElement;
   pointerId: number;
   startX: number;
-  anchorX: number;
-  startWidth: number;
+  anchorLeftX: number;
+  startOuterW: number;
+  borderX: number;
+  baseCols: number[];
+  minOuterW: number;
 }
 
-const wrapperHandles = new WeakMap<HTMLElement, { left: HTMLElement; right: HTMLElement }>();
+interface TableUserModel {
+  baseCols: number[];
+  borderX: number;
+  cols: number[];
+}
+
+const wrapperHandles = new WeakMap<HTMLElement, HTMLElement>();
 const activeEdgeResizes = new Map<HTMLElement, TableEdgeResizeSession>();
+const wrapperUserModels = new WeakMap<HTMLElement, TableUserModel>();
+const wrapperColgroups = new WeakMap<HTMLElement, { table: HTMLTableElement; custom: HTMLElement; original: HTMLElement | null }>();
 
 function syncTableEdgeHandles(wrapper: HTMLElement): void {
-  const handles = wrapperHandles.get(wrapper);
+  const handle = wrapperHandles.get(wrapper);
   const host = wrapper.parentElement;
-  if (!handles || !host) return;
+  if (!handle || !host) return;
   const wide = wrapper.classList.contains(TABLE_WIDE_CLASS);
-  handles.left.hidden = !wide;
-  handles.right.hidden = !wide;
+  handle.hidden = !wide;
   if (!wide) {
-    handles.left.classList.toggle(HANDLE_ACTIVE_CLASS, false);
-    handles.right.classList.toggle(HANDLE_ACTIVE_CLASS, false);
+    handle.classList.toggle(HANDLE_ACTIVE_CLASS, false);
     return;
   }
   const wr = wrapper.getBoundingClientRect();
   const hr = host.getBoundingClientRect();
-  const top = wr.top - hr.top + 6;
-  const height = Math.max(0, wr.height - 22);
-  handles.left.style.left = `${wr.left - hr.left - 6}px`;
-  handles.right.style.left = `${wr.right - hr.left - 6}px`;
-  handles.left.style.top = `${top}px`;
-  handles.right.style.top = `${top}px`;
-  handles.left.style.height = `${height}px`;
-  handles.right.style.height = `${height}px`;
+  handle.style.left = `${wr.right - hr.left - 6}px`;
+  handle.style.top = `${wr.top - hr.top + 6}px`;
+  handle.style.height = `${Math.max(0, wr.height - 22)}px`;
 }
 
-function tableResizeLimits(wrapper: HTMLElement): { safeLeft: number; safeRight: number; maxW: number } {
+function proseMinOuterWidth(wrapper: HTMLElement): number {
+  const msg = wrapper.closest('.msg') as HTMLElement | null;
+  const w = (msg ? msg.clientWidth : 0) || 0;
+  return Math.max(0, w);
+}
+
+function tableResizeLimits(wrapper: HTMLElement): { leftLimit: number; rightLimit: number; capW: number; minOuterW: number } {
   let pane = wrapper.parentElement ?? wrapper;
   for (let el = wrapper.parentElement; el; el = el.parentElement) {
     const containerType = getComputedStyle(el).containerType ?? '';
@@ -156,18 +167,99 @@ function tableResizeLimits(wrapper: HTMLElement): { safeLeft: number; safeRight:
   const padR = Number.parseFloat(cs.paddingRight) || 0;
   const contentLeft = paneRect.left + (pane.clientLeft || 0) + padL;
   const contentW = Math.max(1, pane.clientWidth - padL - padR);
-  const maxW = Math.max(1, contentW - TABLE_SAFE_LEFT_GAP - TABLE_SAFE_RIGHT_GAP);
-  const safeLeft = contentLeft + TABLE_SAFE_LEFT_GAP;
-  return { safeLeft, safeRight: safeLeft + maxW, maxW };
+  const rawCap = getComputedStyle(wrapper) as CSSStyleDeclaration;
+  const wideCapVar = typeof rawCap.getPropertyValue === 'function' ? rawCap.getPropertyValue('--p-table-wide-max') : '';
+  const wideCapPx = Number.parseFloat(wideCapVar) || TABLE_FALLBACK_CAP;
+  const capW = Math.max(1, Math.min(Math.max(1, contentW - TABLE_BAND_RESERVE), wideCapPx));
+  return {
+    leftLimit: contentLeft + TABLE_SAFE_LEFT_GAP,
+    rightLimit: Math.max(contentLeft + TABLE_SAFE_LEFT_GAP + 1, contentLeft + contentW - TABLE_SAFE_RIGHT_GAP),
+    capW,
+    minOuterW: proseMinOuterWidth(wrapper),
+  };
 }
 
-function applyUserTableSize(wrapper: HTMLElement, width: number, clientLeft: number): void {
+function hostContentLeft(wrapper: HTMLElement): number {
   const host = wrapper.parentElement;
-  if (!host) return;
+  if (!host) return 0;
   const cs = getComputedStyle(host);
-  const hostContentLeft = host.getBoundingClientRect().left + (host.clientLeft || 0) + (Number.parseFloat(cs.paddingLeft) || 0);
-  wrapper.style.width = `${Math.round(width * 10) / 10}px`;
-  wrapper.style.left = `${Math.round((clientLeft - hostContentLeft) * 10) / 10}px`;
+  return host.getBoundingClientRect().left + (host.clientLeft || 0) + (Number.parseFloat(cs.paddingLeft) || 0);
+}
+
+function applyUserOuter(wrapper: HTMLElement, width: number, clientLeft: number): void {
+  wrapper.style.width = `${width}px`;
+  wrapper.style.left = `${clientLeft - hostContentLeft(wrapper)}px`;
+}
+
+function computeUserCols(baseCols: number[], tableW: number): number[] {
+  const n = baseCols.length;
+  if (n === 0) return [];
+  const baseSum = baseCols.reduce((a, b) => a + b, 0);
+  if (tableW >= baseSum || n === 1) {
+    return [...baseCols.slice(0, n - 1), Math.max(0, tableW - baseSum + baseCols[n - 1]!)];
+  }
+  const lastFloor = Math.min(TABLE_MIN_LAST_COL, baseCols[n - 1]!);
+  const maxLastShrink = Math.max(0, baseCols[n - 1]! - lastFloor);
+  const totalShrink = baseSum - tableW;
+  const lastShrink = Math.min(totalShrink, maxLastShrink);
+  const lastW = baseCols[n - 1]! - lastShrink;
+  const prefixBudget = tableW - lastW;
+  const prefixBase = baseCols.slice(0, n - 1);
+  const prefixSum = prefixBase.reduce((a, b) => a + b, 0);
+  if (prefixSum <= 0 || prefixBudget <= 0 || baseSum <= 0) {
+    return baseCols.map(w => (w / (baseSum || 1)) * Math.max(0, tableW));
+  }
+  return [...prefixBase.map(w => (w / prefixSum) * prefixBudget), lastW];
+}
+
+function tableElementOf(wrapper: HTMLElement): HTMLTableElement | null {
+  return wrapper.querySelector('table') as HTMLTableElement | null;
+}
+
+function firstRowCells(table: HTMLTableElement): HTMLElement[] {
+  const rows = table.rows;
+  const row = rows && rows.length > 0 ? rows[0] : null;
+  if (!row || !row.cells) return [];
+  return Array.from(row.cells) as HTMLElement[];
+}
+
+function measureCols(cells: HTMLElement[]): number[] {
+  return cells.map(cell => cell.getBoundingClientRect().width);
+}
+
+function renderUserCols(wrapper: HTMLElement, model: TableUserModel): void {
+  const table = tableElementOf(wrapper);
+  if (!table || model.cols.length === 0 || model.cols.every(w => w <= 0)) return;
+  let entry = wrapperColgroups.get(wrapper);
+  if (!entry || entry.table !== table || !entry.custom.parentNode) {
+    const original = table.querySelector('colgroup') as HTMLElement | null;
+    const custom = document.createElement('colgroup');
+    if (original && original.parentElement === table) {
+      table.replaceChild(custom, original);
+    } else {
+      const ref = table.querySelector('thead') ?? table.firstChild;
+      table.insertBefore(custom, ref);
+    }
+    entry = { table, custom, original };
+    wrapperColgroups.set(wrapper, entry);
+  }
+  const custom = entry.custom;
+  while (custom.firstChild) custom.removeChild(custom.firstChild);
+  for (const w of model.cols) {
+    const col = document.createElement('col');
+    col.style.width = `${w}px`;
+    custom.appendChild(col);
+  }
+}
+
+function restoreOriginalColgroup(wrapper: HTMLElement): void {
+  const entry = wrapperColgroups.get(wrapper);
+  if (!entry) return;
+  if (entry.custom.parentNode === entry.table) {
+    if (entry.original) entry.table.replaceChild(entry.original, entry.custom);
+    else entry.table.removeChild(entry.custom);
+  }
+  wrapperColgroups.delete(wrapper);
 }
 
 function finishEdgeResizeSession(wrapper: HTMLElement, session: TableEdgeResizeSession): void {
@@ -188,48 +280,62 @@ function onEdgeResizeWindowBlur(): void {
   }
 }
 
+function maxOuterForLeft(limits: ReturnType<typeof tableResizeLimits>, leftX: number): number {
+  return Math.max(1, Math.min(limits.capW, limits.rightLimit - leftX));
+}
+
 function moveTableEdgeResize(wrapper: HTMLElement, event: PointerEvent): void {
   const session = activeEdgeResizes.get(wrapper);
   if (!session || event.pointerId !== session.pointerId) return;
   event.preventDefault();
   const dx = event.clientX - session.startX;
-  const { safeLeft, safeRight, maxW } = tableResizeLimits(wrapper);
-  if (session.side === 'right') {
-    const limit = Math.max(1, Math.min(maxW, safeRight - session.anchorX));
-    const minW = Math.min(TABLE_MIN_USER_WIDTH, limit);
-    const width = Math.min(Math.max(session.startWidth + dx, minW), limit);
-    applyUserTableSize(wrapper, width, session.anchorX);
-  } else {
-    const limit = Math.max(1, Math.min(maxW, session.anchorX - safeLeft));
-    const minW = Math.min(TABLE_MIN_USER_WIDTH, limit);
-    const width = Math.min(Math.max(session.startWidth - dx, minW), limit);
-    applyUserTableSize(wrapper, width, session.anchorX - width);
+  const limits = tableResizeLimits(wrapper);
+  const maxAllowed = maxOuterForLeft(limits, session.anchorLeftX);
+  const minAllowed = Math.min(session.minOuterW, maxAllowed);
+  const outerW = Math.min(Math.max(session.startOuterW + dx, minAllowed), maxAllowed);
+  applyUserOuter(wrapper, outerW, session.anchorLeftX);
+  const model = wrapperUserModels.get(wrapper);
+  if (model) {
+    model.cols = computeUserCols(model.baseCols, Math.max(0, outerW - model.borderX));
+    renderUserCols(wrapper, model);
   }
   positionTableActions(wrapper);
 }
 
-function startTableEdgeResize(wrapper: HTMLElement, side: 'left' | 'right', event: PointerEvent): void {
-  if (event.button !== 0 || !wrapper.classList.contains(TABLE_WIDE_CLASS) || activeEdgeResizes.has(wrapper)) return;
-  const handles = wrapperHandles.get(wrapper);
-  const handle = side === 'left' ? handles?.left : handles?.right;
-  if (!handle) return;
+function startTableEdgeResize(wrapper: HTMLElement, event: PointerEvent): void {
+  const handle = wrapperHandles.get(wrapper);
+  if (event.button !== 0 || !wrapper.classList.contains(TABLE_WIDE_CLASS) || activeEdgeResizes.has(wrapper) || !handle) return;
   event.preventDefault();
   event.stopPropagation();
 
   const rect = wrapper.getBoundingClientRect();
+  const table = tableElementOf(wrapper);
+  const cells = table ? firstRowCells(table) : [];
+  const baseCols = measureCols(cells);
+  const sumCols = baseCols.reduce((a, b) => a + b, 0);
+  const startTableW = sumCols > 0 && table ? table.getBoundingClientRect().width : rect.width;
+  const borderX = Math.max(0, rect.width - startTableW);
   const session: TableEdgeResizeSession = {
-    side,
     handle,
     pointerId: event.pointerId,
     startX: event.clientX,
-    anchorX: side === 'left' ? rect.right : rect.left,
-    startWidth: rect.width,
+    anchorLeftX: rect.left,
+    startOuterW: rect.width,
+    borderX,
+    baseCols,
+    minOuterW: Math.min(proseMinOuterWidth(wrapper), rect.width),
   };
   wrapper.classList.toggle(TABLE_USER_RESIZED_CLASS, true);
   wrapper.classList.toggle(TABLE_RESIZING_CLASS, true);
   handle.classList.toggle(HANDLE_ACTIVE_CLASS, true);
-  applyUserTableSize(wrapper, rect.width, rect.left);
+  applyUserOuter(wrapper, session.startOuterW, session.anchorLeftX);
+  if (baseCols.length > 0 && sumCols > 0) {
+    const model: TableUserModel = { baseCols, borderX, cols: baseCols.slice() };
+    wrapperUserModels.set(wrapper, model);
+    renderUserCols(wrapper, model);
+  }
   activeEdgeResizes.set(wrapper, session);
+  positionTableActions(wrapper);
   if (typeof handle.setPointerCapture === 'function') {
     try { handle.setPointerCapture(event.pointerId); } catch {}
   }
@@ -248,6 +354,8 @@ function endTableEdgeResizeSession(wrapper: HTMLElement, event?: PointerEvent): 
 function resetTableUserSize(wrapper: HTMLElement): void {
   const session = activeEdgeResizes.get(wrapper);
   if (session) finishEdgeResizeSession(wrapper, session);
+  restoreOriginalColgroup(wrapper);
+  wrapperUserModels.delete(wrapper);
   wrapper.classList.toggle(TABLE_USER_RESIZED_CLASS, false);
   wrapper.classList.toggle(TABLE_RESIZING_CLASS, false);
   wrapper.style.width = '';
@@ -257,11 +365,13 @@ function resetTableUserSize(wrapper: HTMLElement): void {
 export interface TableUserSize {
   width: string;
   left: string;
+  cols?: number[];
 }
 
 export function readTableUserSize(wrapper: HTMLElement): TableUserSize | null {
   if (!wrapper.classList.contains(TABLE_USER_RESIZED_CLASS) || !wrapper.style.width || !wrapper.style.left) return null;
-  return { width: wrapper.style.width, left: wrapper.style.left };
+  const model = wrapperUserModels.get(wrapper);
+  return { width: wrapper.style.width, left: wrapper.style.left, ...(model ? { cols: model.cols.slice() } : {}) };
 }
 
 export function restoreTableUserSize(wrapper: HTMLElement, size: TableUserSize | null | undefined): void {
@@ -269,6 +379,14 @@ export function restoreTableUserSize(wrapper: HTMLElement, size: TableUserSize |
   wrapper.classList.toggle(TABLE_USER_RESIZED_CLASS, true);
   wrapper.style.width = size.width;
   wrapper.style.left = size.left;
+  const rawW = Number.parseFloat(size.width) || 0;
+  if (size.cols && size.cols.length > 0) {
+    const sumCols = size.cols.reduce((x, y) => x + y, 0);
+    const bW = rawW > sumCols ? rawW - sumCols : 0;
+    const model: TableUserModel = { baseCols: size.cols.slice(), borderX: bW, cols: size.cols.slice() };
+    wrapperUserModels.set(wrapper, model);
+    renderUserCols(wrapper, model);
+  }
   positionTableActions(wrapper);
 }
 
@@ -276,21 +394,29 @@ function clampUserTableWidth(wrapper: HTMLElement): void {
   if (!wrapper.classList.contains(TABLE_WIDE_CLASS) || !wrapper.classList.contains(TABLE_USER_RESIZED_CLASS) || activeEdgeResizes.has(wrapper)) return;
   const rect = wrapper.getBoundingClientRect();
   if (rect.width <= 0) return;
-  const { safeLeft, safeRight, maxW } = tableResizeLimits(wrapper);
-  const width = Math.min(rect.width, maxW);
-  const left = Math.min(Math.max(rect.left, safeLeft), safeRight - width);
-  if (Math.abs(width - rect.width) > 0.5 || Math.abs(left - rect.left) > 0.5) {
-    applyUserTableSize(wrapper, width, left);
+  const limits = tableResizeLimits(wrapper);
+  const span = Math.max(1, limits.rightLimit - limits.leftLimit);
+  const wMin = Math.min(limits.minOuterW, span);
+  const wMax = Math.max(wMin, Math.min(limits.capW, span));
+  const width = Math.min(Math.max(rect.width, wMin), wMax);
+  const leftX = Math.min(Math.max(rect.left, limits.leftLimit), Math.max(limits.leftLimit, limits.rightLimit - width));
+  if (Math.abs(width - rect.width) > 0.5 || Math.abs(leftX - rect.left) > 0.5) {
+    applyUserOuter(wrapper, width, leftX);
+    const model = wrapperUserModels.get(wrapper);
+    if (model) {
+      model.cols = computeUserCols(model.baseCols, Math.max(0, width - model.borderX));
+      renderUserCols(wrapper, model);
+    }
     positionTableActions(wrapper);
   }
 }
 
-function createTableEdgeHandle(side: 'left' | 'right', wrapper: HTMLElement): HTMLElement {
+function createTableEdgeHandle(wrapper: HTMLElement): HTMLElement {
   const handle = document.createElement('div');
-  handle.className = `${TABLE_EDGE_HANDLE_CLASS} ${side === 'left' ? 'md-table-edge-left' : 'md-table-edge-right'}`;
+  handle.className = `${TABLE_EDGE_HANDLE_CLASS} md-table-edge-right`;
   handle.setAttribute('aria-hidden', 'true');
   handle.hidden = true;
-  handle.addEventListener('pointerdown', event => startTableEdgeResize(wrapper, side, event as PointerEvent));
+  handle.addEventListener('pointerdown', event => startTableEdgeResize(wrapper, event as PointerEvent));
   handle.addEventListener('pointermove', event => moveTableEdgeResize(wrapper, event as PointerEvent));
   handle.addEventListener('pointerup', event => endTableEdgeResizeSession(wrapper, event as PointerEvent));
   handle.addEventListener('pointercancel', event => endTableEdgeResizeSession(wrapper, event as PointerEvent));
@@ -338,11 +464,10 @@ function destroyTableWideToggle(wrapper: HTMLElement): void {
   if (frame !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
   actionsFrames.delete(wrapper);
   wrapperLabels.delete(wrapper);
-  const handles = wrapperHandles.get(wrapper);
-  if (handles) {
+  const handle = wrapperHandles.get(wrapper);
+  if (handle) {
     resetTableUserSize(wrapper);
-    handles.left.remove();
-    handles.right.remove();
+    handle.remove();
     wrapperHandles.delete(wrapper);
   }
   const actions = wrapperActions.get(wrapper);
@@ -434,11 +559,9 @@ export function ensureTableWideToggle(
   wrapperActions.set(wrapper, actions);
   actionedWrappers.set(wrapper, wrapper.closest('.md') ?? host);
 
-  const leftHandle = createTableEdgeHandle('left', wrapper);
-  const rightHandle = createTableEdgeHandle('right', wrapper);
-  host.appendChild(leftHandle);
-  host.appendChild(rightHandle);
-  wrapperHandles.set(wrapper, { left: leftHandle, right: rightHandle });
+  const handle = createTableEdgeHandle(wrapper);
+  host.appendChild(handle);
+  wrapperHandles.set(wrapper, handle);
 
   const observer = new ResizeObserver(() => {
     positionTableActions(wrapper);
