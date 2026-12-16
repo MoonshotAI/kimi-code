@@ -4146,7 +4146,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   align-items: center;
   width: fit-content;
   max-width: 100%;
-  margin: 0 0 var(--space-2);
+  margin: 0 0 var(--space-2) auto;
   padding: var(--space-2) var(--space-3);
   gap: var(--space-2);
   font-family: var(--font-ui);
