@@ -1,6 +1,6 @@
 import { ErrorCodes, isError2 } from '#/errors';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
-import { resolveSubagentScopeEvictTimeoutMs } from '#/session/subagent/subagentScopeCache';
+import { resolveSubagentScopeEvictTimeoutMs } from '#/features/subagent/session/subagentScopeCache';
 
 import type { CreateAgentOptions, IAgentLifecycleService } from './agentLifecycle';
 

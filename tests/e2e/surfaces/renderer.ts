@@ -60,6 +60,7 @@ import {
   type ReplyRating,
   type TurnChanges,
 } from '../support/verbs';
+import { MissingPlugin, MY_PLUGINS, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
 import { waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
@@ -157,10 +158,6 @@ const SUBAGENT_MODEL = 'Subagent model';
 const SUBAGENT_EFFORT = 'Thinking effort';
 const MODEL_DEFAULT_EFFORT = 'Model default';
 const PLUGINS_SETTINGS = 'Plugins';
-const MY_PLUGINS = 'My plugins';
-const PLUGIN_ROW = 'article.plugin-row';
-const PLUGIN_ROW_NAME = '.plugin-row__name';
-const PLUGINS_LOAD_ERROR = '.pp-load-error';
 const INSTALL_PLUGIN = 'Install';
 const PLUGIN_ENABLED = 'Enabled';
 const PLUGIN_MORE_ACTIONS = 'More actions';
@@ -528,6 +525,11 @@ interface ConversationView {
   readonly earlier: 'none' | 'button' | 'loading';
 }
 
+export function allRatingRowsVisible(view: ConversationView | undefined): boolean {
+  return view?.earlier === 'none' && view.first?.position === 1 && view.first.size === view.count &&
+    view.last?.position === view.count && view.last.size === view.count;
+}
+
 function attributesOf(rows: Locator, name: string): Promise<(string | null)[]> {
   return rows.evaluateAll((elements, attribute) => elements.map((element) => element.getAttribute(attribute)), name);
 }
@@ -590,6 +592,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private inUse: { readonly text: string; readonly before: number } | undefined;
   private terminalReadable = false;
   private reports: BackgroundReports | undefined;
+  private continuation: {
+    readonly session: string | undefined;
+    readonly prompt: string;
+    readonly replies: readonly string[];
+    readonly stops: number;
+  } | undefined;
   private readonly kimi: RendererSignIn | undefined;
   private readonly opener: RendererBrowser | undefined;
 
@@ -1697,14 +1705,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async closeAuthorizationPage(app: string): Promise<void> {
-    const url = await this.wait(`the browser to show the authorization page of ${app}`, async () => {
+    const wanted = authorizationPageTitle(app);
+    const result = await this.wait(`the browser to show the authorization page of ${app}`, async () => {
+      const titles: string[] = [];
       for (const opened of this.browser.opened().toReversed()) {
-        if (!/^https?:\/\//u.test(opened) || this.isSignInPage(opened)) continue;
-        if ((await this.browser.title(opened)) === authorizationPageTitle(app)) return opened;
+        if (opened === this.page.url() || !/^https?:\/\//u.test(opened) || this.isSignInPage(opened)) continue;
+        const title = await this.browser.title(opened);
+        if (title === wanted) return { url: opened };
+        titles.push(title);
       }
-      return undefined;
+      return titles.length > 0 && titles.every((title) => /^Authorize \S/u.test(title)) ? { titles } : undefined;
     });
-    await this.browser.close(url);
+    if (result.url === undefined) {
+      throw new Error(`closeAuthorizationPage() expected ${JSON.stringify(wanted)}, but the browser shows ${JSON.stringify(result.titles)}.\n${await this.describe()}`);
+    }
+    await this.browser.close(result.url);
   }
 
   async connectPluginApp(plugin: string, app: string): Promise<void> {
@@ -1753,14 +1768,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return this.kimi?.account.signIns().some((login) => opensVerification(url, login)) === true;
   }
 
-  private async pluginRow(verb: string, settings: Locator, name: string, view: 'marketplace' | 'installed'): Promise<Locator> {
+  private async pluginRow(verb: string, settings: Locator, name: string, view: PluginView): Promise<Locator> {
     const named = settings.locator(PLUGIN_ROW).filter({ has: this.page.locator(PLUGIN_ROW_NAME).getByText(name, { exact: true }) });
-    const failed = await this.wait(`the ${view === 'marketplace' ? 'marketplace' : 'installed plugins'} to list ${JSON.stringify(name)}`, async () => {
-      const error = settings.locator(PLUGINS_LOAD_ERROR);
-      if (await error.isVisible()) return squashed((await error.textContent()) ?? '');
-      return (await named.count()) === 1 ? '' : undefined;
-    });
-    if (failed !== '') throw new Error(`${verb} saw the plugins list fail to load: ${JSON.stringify(failed)}\n${await this.describe()}`);
+    const label = `the ${view === 'marketplace' ? 'marketplace' : 'installed plugins'} to list ${JSON.stringify(name)}`;
+    const listing = await this.wait(label, () => readPlugins(settings, view));
+    if ('error' in listing) throw new Error(`${verb} saw the plugins list fail to load: ${JSON.stringify(listing.error)}\n${await this.describe()}`);
+    if (!listing.names.includes(name)) {
+      throw new MissingPlugin(verb, view, name, listing.names, await this.describe());
+    }
+    if ((await named.count()) !== 1) throw new Error(`${verb} cannot identify a unique row for ${JSON.stringify(name)}.\n${await this.describe()}`);
     return named;
   }
 
@@ -1820,14 +1836,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async waitIdle(): Promise<void> {
+    const pending = this.continuation;
     let ask: Ask | undefined;
-    await this.settle('the turn to end', async () => {
+    const label = pending ? 'a new reply, failure or stop after Continue' : 'the turn to end';
+    await this.settle(label, async () => {
       ask = await this.askShown();
-      return ask !== undefined;
+      return ask !== undefined || (pending !== undefined && this.openSessionId() !== pending.session);
+    }, [], async () => {
+      if (!(await this.idle())) return false;
+      if (!pending) return true;
+      if ((await this.failureCards().count()) > 0 || (await this.stoppedMarks()) > pending.stops) return true;
+      const replies = await this.replyTexts();
+      return replies.length > pending.replies.length || replies.some(text => !pending.replies.includes(text));
     });
+    if (pending && (this.openSessionId() !== pending.session || (await this.latestPromptId()) !== pending.prompt)) {
+      throw new Error(`waitIdle() lost the original conversation after Continue.\n${await this.describe()}`);
+    }
     if (ask === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (ask === 'approval') throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${await this.describe()}`);
     if (ask === 'plan') throw new Error(`waitIdle() found the turn waiting: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
+    this.continuation = undefined;
   }
 
   async expectTool(expectation: ToolExpectation): Promise<void> {
@@ -1897,8 +1925,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const card = await failure.elementHandle({ timeout: TIMEOUTS.wait });
     const pressed = await failure.getByRole('button', { name: CONTINUE, exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
     if (card === null || pressed === null) throw new Error(`continue() lost the failed turn before it could press Continue.\n${await this.describe()}`);
+    const session = this.openSessionId();
+    const prompt = await this.latestPromptId();
+    if (!prompt) throw new Error(`continue() could not identify the failed turn.\n${await this.describe()}`);
+    const replies = await this.replyTexts();
+    const stops = await this.stoppedMarks();
     await pressed.click({ timeout: TIMEOUTS.wait });
     await card.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    this.continuation = { session, prompt, replies, stops };
   }
 
   async pinSession(): Promise<void> {
@@ -2065,6 +2099,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       async () => (await this.idle()) && (await this.page.locator(`${MENTION_SEARCHING}${SHOWN}`).count()) === 0,
     );
     if (offered === 'over') {
+      if ((await option.count()) > 0) throw new Error(`mention() could not identify a unique, settled option for ${JSON.stringify(path)}.`);
       const shown = await this.page.getByRole('option').and(this.page.locator(SHOWN)).allTextContents();
       throw new Error(`mention() typed @${name}, but the @ menu does not offer ${JSON.stringify(path)} once. It offers: ${JSON.stringify(shown)}.\n${await this.describe()}`);
     }
@@ -3351,8 +3386,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       .filter({ has: this.page.getByRole('button', { name: RATING_BUTTON }) });
     const found = await this.wait(`the reply ${JSON.stringify(reply)} to show its rating buttons`, async () => {
       const count = await rows.count();
-      return count > 0 ? count : undefined;
+      if (count > 0) return count;
+      const view = await this.readView();
+      if (!allRatingRowsVisible(view)) return undefined;
+      if (!(await this.conversation().getByRole('button', { name: RATING_BUTTON }).first().isVisible())) return undefined;
+      const mentions = this.conversation().locator(`:scope > ${ROW}`).filter({ hasText: containing(reply) });
+      return (await mentions.count()) === 0 ? 0 : undefined;
     });
+    if (found === 0) throw new Error(`${verb} found no such reply in the conversation.\n${await this.describe()}`);
     if (found > 1) throw new Error(`${verb} found ${found} replies that say ${JSON.stringify(reply)}; rate a reply whose text is unique.\n${await this.describe()}`);
     const row = rows.first();
     const button = (name: string): Locator => row.getByRole('button', { name, exact: true });
@@ -4000,6 +4041,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private turnItems(): Locator {
     return this.userRows().last().locator('xpath=following-sibling::*[@role="listitem"]');
+  }
+
+  private async latestPromptId(): Promise<string | undefined> {
+    const [id] = await attributesOf(this.userRows().last().locator('[data-turn-id]'), 'data-turn-id');
+    return id ?? undefined;
+  }
+
+  private async replyTexts(): Promise<string[]> {
+    return (await this.replies().allTextContents()).map(squashed).filter(Boolean);
   }
 
   private replies(): Locator {
