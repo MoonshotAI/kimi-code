@@ -81,7 +81,7 @@ function sessionCountOf(g: WorkspaceGroup): number {
 }
 .mpv-search-wrap {
   flex: none;
-  padding: var(--space-1) var(--space-4) var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-2);
 }
 .mpv-search {
   display: flex;
