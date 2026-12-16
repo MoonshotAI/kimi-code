@@ -24,6 +24,13 @@ describe('request debug figures', () => {
     expect(requestTps({ usage: usage(0, 0, 0, 0), timing: { stream_ms: 500 } })).toBeUndefined();
     expect(requestTps({ timing: { stream_ms: 500 } })).toBeUndefined();
   });
+
+  it('omits TPS when output arrives in a brief burst after a much longer wait for first token', () => {
+    expect(requestTps({ usage: usage(0, 0, 0, 355), timing: { first_token_ms: 8471, stream_ms: 126 } })).toBeUndefined();
+    expect(requestTps({ usage: usage(0, 0, 0, 416), timing: { first_token_ms: 32058, stream_ms: 234 } })).toBeUndefined();
+    expect(requestTps({ usage: usage(0, 0, 0, 507), timing: { first_token_ms: 5031, stream_ms: 6594 } })).toBeCloseTo(76.9, 1);
+    expect(requestTps({ usage: usage(0, 0, 0, 20), timing: { first_token_ms: 200, stream_ms: 50 } })).toBe(400);
+  });
 });
 
 describe('formatStepMs', () => {

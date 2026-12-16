@@ -70,6 +70,17 @@ describe('formatStepDebugTiming', () => {
     );
   });
 
+  it('omits TPS when output arrives in a brief burst after a much longer wait for first token', () => {
+    const result = formatStepDebugTiming({
+      llmFirstTokenLatencyMs: 8471,
+      llmStreamDurationMs: 126,
+      usage: { output: 355 },
+    });
+    expect(result).toBe(
+      '[Debug] TTFT: 8.5s | 355 tokens in 126ms (buffered stream; TPS not measurable)',
+    );
+  });
+
   it('computes TPS once the streamed window reaches the reliability threshold', () => {
     const result = formatStepDebugTiming({
       llmFirstTokenLatencyMs: 200,

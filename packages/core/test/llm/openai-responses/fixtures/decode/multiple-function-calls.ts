@@ -48,7 +48,7 @@ export default {
       },
     },
     { type: 'toolCallEnd', index: 'item_2' },
-    { type: 'finish', finish: { finishReason: 'completed', rawFinishReason: 'completed' } },
+    { type: 'finish', finish: { finishReason: 'tool_calls', rawFinishReason: 'completed' } },
   ],
   replay: {
     response: {

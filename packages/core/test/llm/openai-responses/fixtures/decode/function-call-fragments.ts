@@ -29,7 +29,14 @@ export default {
       output_index: 1,
       item: { ...item, arguments: '{"city":"sf"}' },
     },
-    { type: 'response.completed', response: { id: 'resp-1', status: 'completed' } },
+    {
+      type: 'response.completed',
+      response: {
+        id: 'resp-1',
+        status: 'completed',
+        output: [{ ...item, arguments: '{"city":"sf"}' }],
+      },
+    },
   ],
   expected: [
     {
@@ -52,7 +59,7 @@ export default {
     },
     { type: 'toolCallEnd', index: 'item_1' },
     { type: 'messageId', messageId: 'resp-1' },
-    { type: 'finish', finish: { finishReason: 'completed', rawFinishReason: 'completed' } },
+    { type: 'finish', finish: { finishReason: 'tool_calls', rawFinishReason: 'completed' } },
   ],
   replay: {
     response: {
@@ -73,7 +80,7 @@ export default {
       },
       { type: 'toolCallEnd', index: 'item_1' },
       { type: 'messageId', messageId: 'resp-1' },
-      { type: 'finish', finish: { finishReason: 'completed', rawFinishReason: 'completed' } },
+      { type: 'finish', finish: { finishReason: 'tool_calls', rawFinishReason: 'completed' } },
     ],
   },
 } satisfies OpenAIResponsesDecodeFixture;

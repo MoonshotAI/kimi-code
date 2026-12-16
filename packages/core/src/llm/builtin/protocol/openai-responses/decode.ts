@@ -245,12 +245,22 @@ function readResponsesFailedResponseError(response: RawObject):
   return undefined;
 }
 
+function responseOutputHasFunctionCall(response: RawObject | undefined): boolean {
+  if (response === undefined) return false;
+  const output = readObjectArrayField(response, 'output');
+  return output?.some((item) => readStringField(item, 'type') === 'function_call') ?? false;
+}
+
 function normalizeResponsesFinish(
   status: string | undefined,
   incompleteReason: string | undefined,
+  hasFunctionCall: boolean,
 ): FinishInfo {
   if (status === 'completed') {
-    return { finishReason: 'completed', rawFinishReason: 'completed' };
+    return {
+      finishReason: hasFunctionCall ? 'tool_calls' : 'completed',
+      rawFinishReason: 'completed',
+    };
   }
   if (status === 'incomplete') {
     if (incompleteReason === 'max_output_tokens') {
@@ -338,6 +348,7 @@ export function replay(response: RawResponse): RawChunk[] {
 export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
   const functionCallArgumentsByIndex = new Map<number | string, string>();
   let unindexedFunctionCallArguments: string | undefined;
+  let sawFunctionCall = false;
 
   const hasFunctionCallArguments = (streamIndex: number | string | undefined): boolean =>
     streamIndex === undefined
@@ -450,6 +461,7 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         if (item.type !== 'function_call') {
           return;
         }
+        sawFunctionCall = true;
         const streamIndex = responseStreamIndex(item.itemId, outputIndex);
         setFunctionCallArguments(streamIndex, item.arguments ?? '');
         sink.onDelta({
@@ -469,6 +481,7 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
           return;
         }
         if (item.type === 'function_call') {
+          sawFunctionCall = true;
           const streamIndex = responseStreamIndex(item.itemId, outputIndex);
           if (typeof item.arguments === 'string') {
             for (const part of finalArgumentsSuffix(streamIndex, item.arguments, type)) {
@@ -480,6 +493,7 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         return;
       }
       case 'response.function_call_arguments.delta': {
+        sawFunctionCall = true;
         const streamIndex = responseStreamIndex(
           readStringField(event, 'item_id'),
           readNumberField(event, 'output_index'),
@@ -490,6 +504,7 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         return;
       }
       case 'response.function_call_arguments.done': {
+        sawFunctionCall = true;
         const functionArguments = requireStringField(event, 'arguments', type);
         const streamIndex = responseStreamIndex(
           readStringField(event, 'item_id'),
@@ -516,7 +531,11 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
             ? undefined
             : readStringField(incompleteDetails, 'reason');
         sink.onFinish(
-          normalizeResponsesFinish(status ?? type.slice('response.'.length), reason),
+          normalizeResponsesFinish(
+            status ?? type.slice('response.'.length),
+            reason,
+            sawFunctionCall || responseOutputHasFunctionCall(eventResponse),
+          ),
         );
         return;
       }

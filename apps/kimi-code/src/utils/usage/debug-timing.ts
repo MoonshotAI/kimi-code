@@ -19,6 +19,19 @@ export interface StepTimingInput {
 }
 
 const MIN_STREAM_MS_FOR_TPS = 50;
+const MIN_DECODE_SAMPLE_MS = 1000;
+const MIN_BURST_TTFT_MS = 1000;
+const MIN_BURST_TTFT_RATIO = 4;
+
+function isBufferedBurst(input: StepTimingInput, streamMs: number): boolean {
+  const firstTokenMs = input.llmFirstTokenLatencyMs;
+  return (
+    firstTokenMs !== undefined &&
+    streamMs < MIN_DECODE_SAMPLE_MS &&
+    firstTokenMs >= MIN_BURST_TTFT_MS &&
+    firstTokenMs >= streamMs * MIN_BURST_TTFT_RATIO
+  );
+}
 
 export function formatStepDebugTiming(input: StepTimingInput): string | undefined {
   const latency = input.llmFirstTokenLatencyMs;
@@ -28,14 +41,18 @@ export function formatStepDebugTiming(input: StepTimingInput): string | undefine
   const parts: string[] = [`TTFT: ${formatTtft(input)}`];
   const outputTokens = input.usage?.output;
   if (outputTokens !== undefined && outputTokens > 0) {
-    if (streamMs >= MIN_STREAM_MS_FOR_TPS) {
+    if (streamMs < MIN_STREAM_MS_FOR_TPS) {
+      parts.push(
+        `${outputTokens} tokens in ${formatDuration(streamMs)} (stream too short for TPS)`,
+      );
+    } else if (isBufferedBurst(input, streamMs)) {
+      parts.push(
+        `${outputTokens} tokens in ${formatDuration(streamMs)} (buffered stream; TPS not measurable)`,
+      );
+    } else {
       const tps = (outputTokens / (streamMs / 1000)).toFixed(1);
       parts.push(
         `TPS: ${tps} tok/s (${outputTokens} tokens in ${formatDuration(streamMs)}${formatDecodeSplit(input)})`,
-      );
-    } else {
-      parts.push(
-        `${outputTokens} tokens in ${formatDuration(streamMs)} (stream too short for TPS)`,
       );
     }
   }
