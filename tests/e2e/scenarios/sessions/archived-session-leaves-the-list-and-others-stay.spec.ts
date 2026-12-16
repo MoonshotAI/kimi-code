@@ -10,6 +10,7 @@ scenario(
 
     await product.send('Alpha question');
     await product.expectReply('Alpha reply.');
+    await product.waitIdle();
     await product.newSession();
     await product.send('Beta question');
     await product.expectReply('Beta reply.');

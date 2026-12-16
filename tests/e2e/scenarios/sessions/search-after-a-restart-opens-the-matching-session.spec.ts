@@ -14,9 +14,11 @@ scenario(
 
     await product.send(HARBOR);
     await product.expectReply('Harbor plan ready.');
+    await product.waitIdle();
     await product.newSession();
     await product.send(MEADOW);
     await product.expectReply('Meadow notes ready.');
+    await product.waitIdle();
     await product.newSession();
     await product.send(SUMMIT);
     await product.expectReply('Summit list ready.');
