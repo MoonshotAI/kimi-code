@@ -65,6 +65,7 @@ import { productEnv } from './environment';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { windowsLauncher } from './windows-console';
+import { MissingPlugin } from './plugin-list';
 import { sessionMismatch } from './session-list';
 import { approveAuthorizationPage, authorizationPageTitle, loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { lagged } from './terminal-lag';
@@ -1481,6 +1482,10 @@ function isReply(block: Block, isGroup: IsGroup): boolean {
   return block.mark === DONE_MARK && !TOOL_CARD.test(block.head) && !isGroup(block);
 }
 
+export function answeredMessage(screen: Screen, text: string): boolean {
+  return squash(latestUserMessage(screen) ?? '') === squash(text) && latestTurn(screen).some((block) => isReply(block, noGroups));
+}
+
 function showsReply(screen: Screen, text: string, isGroup: IsGroup = noGroups): boolean {
   return latestTurn(screen).some((block) => isReply(block, isGroup) && squash(block.text).includes(squash(text)));
 }
@@ -2181,11 +2186,22 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const name = path.slice(path.lastIndexOf('/') + 1);
     const names = (choice: MentionChoice): boolean => choice.label === name && showsPath(choice.path, path);
     for (const key of `@${name}`) this.write(key);
-    const offered = await this.wait(`the @ menu to offer ${JSON.stringify(path)}`, (current) => {
-      if (composerText(current) !== `@${name}`) return undefined;
-      const choices = mentionChoices(current);
-      return choices.some(names) ? choices : undefined;
-    });
+    let offered: readonly MentionChoice[];
+    try {
+      offered = await this.wait(`the @ menu to offer ${JSON.stringify(path)}`, (current) => {
+        if (composerText(current) !== `@${name}`) return undefined;
+        const choices = mentionChoices(current);
+        return choices.some(names) ? choices : undefined;
+      });
+    } catch (error) {
+      if (!(error instanceof Error && error.cause instanceof WaitTimeoutError) || error.cause.cause !== undefined || this.exitCode() !== undefined) throw error;
+      const current = await this.readPainted();
+      if (!this.turnOver(current) || composerText(current) !== `@${name}` || this.exitCode() !== undefined) throw error;
+      offered = mentionChoices(current);
+      if (!offered.some(names)) {
+        throw this.failure(`mention() typed @${name}, but the @ menu does not offer ${JSON.stringify(path)} once. It offers: ${JSON.stringify(offered)}.`, current);
+      }
+    }
     const target = offered.findIndex(names);
     if (offered.findLastIndex(names) !== target) {
       throw this.failure(`mention() found ${JSON.stringify(path)} more than once in the @ menu.`, await this.read());
@@ -2390,7 +2406,18 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('sendWhileInUse()', screen);
     this.write(paste(text));
     this.write(KEYS.enter);
-    const prompt = await this.wait(`the terminal UI to say the session is in use by another ${holder} instead of sending ${JSON.stringify(text)}`, (current) => inUsePrompt(current));
+    const prompt = await this.wait(`the terminal UI to say the session is in use by another ${holder} instead of sending ${JSON.stringify(text)}`, (current) => {
+      const asked = inUsePrompt(current);
+      if (asked !== undefined) return asked;
+      return this.sentMessage(screen, current, text) && answeredMessage(current, text) ? ('answered' as const) : undefined;
+    });
+    if (prompt === 'answered') {
+      this.prompted = true;
+      this.turn = { since: screen };
+      this.queued = [];
+      this.recalled = undefined;
+      throw this.failure(`sendWhileInUse() sent ${JSON.stringify(text)} and the product answered it: it did not say the session is in use by another ${holder}.`, await this.read());
+    }
     if (prompt.title !== SESSION_IN_USE) {
       throw this.failure(`sendWhileInUse() expected the ${JSON.stringify(SESSION_IN_USE)} prompt, but the terminal UI shows ${JSON.stringify(prompt.title)}.`, await this.read());
     }
@@ -2967,7 +2994,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
         await this.closePlugins();
         throw this.failure(`${verb} found the marketplace unavailable: ${shown.unavailable}`, await this.read());
       }
-      seen.push(...shown.rows.map((row) => `${row.name} (${row.status})`));
+      seen.push(...shown.rows.map((row) => row.name));
       if (shown.rows.some((row) => row.name === name)) {
         found = shown;
         break;
@@ -2976,8 +3003,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const row = found?.rows.find((entry) => entry.name === name);
     if (found === undefined || row === undefined || !PLUGIN_INSTALLABLE.test(row.status)) {
       await this.closePlugins();
-      const problem = row === undefined ? `waited for the marketplace to list ${JSON.stringify(name)}, but it lists ${JSON.stringify(seen)}` : `found ${JSON.stringify(name)} already installed: ${row.status}`;
-      throw this.failure(`${verb} ${problem}.`, await this.read());
+      if (row === undefined) throw new MissingPlugin(verb, 'marketplace', name, seen, await this.describe());
+      throw this.failure(`${verb} found ${JSON.stringify(name)} already installed: ${row.status}.`, await this.read());
     }
     await this.pluginCursorTo(name, found);
     this.write(KEYS.enter);
@@ -3003,11 +3030,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const row = panel.rows.find((entry) => entry.name === name);
     if (row === undefined || row.status === wanted) {
       await this.closePlugins();
-      const problem =
-        row === undefined
-          ? `waited for the installed plugins to list ${JSON.stringify(name)}, but they list ${JSON.stringify(panel.rows.map((entry) => entry.name))}`
-          : `asked to turn ${name} ${enabled ? 'on' : 'off'}, but it is already ${enabled ? 'on' : 'off'}`;
-      throw this.failure(`${verb} ${problem}.`, await this.read());
+      if (row === undefined) throw new MissingPlugin(verb, 'installed', name, panel.rows.map((entry) => entry.name), await this.describe());
+      throw this.failure(`${verb} asked to turn ${name} ${enabled ? 'on' : 'off'}, but it is already ${enabled ? 'on' : 'off'}.`, await this.read());
     }
     await this.pluginCursorTo(name, panel);
     this.write(KEYS.togglePlugin);
@@ -3025,7 +3049,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const { before, panel } = await this.openPlugins(verb);
     if (!panel.rows.some((entry) => entry.name === name)) {
       await this.closePlugins();
-      throw this.failure(`${verb} waited for the installed plugins to list ${JSON.stringify(name)}, but they list ${JSON.stringify(panel.rows.map((entry) => entry.name))}.`, await this.read());
+      throw new MissingPlugin(verb, 'installed', name, panel.rows.map((entry) => entry.name), await this.describe());
     }
     await this.pluginCursorTo(name, panel);
     this.write(KEYS.removePlugin);
@@ -3048,7 +3072,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(KEYS.enter);
     const opened = await this.wait('the plugins panel to open', (current) => {
       const panel = pluginsPanel(current);
-      if (panel?.tab === 'installed') return { panel };
+      if (panel?.tab === 'installed' && !panel.loading) return { panel };
       return this.appeared(before, current, (shown) => pluginNotices(shown, (line) => PLUGIN_COMMAND_FAILED.test(line)).length) ? { failed: pluginNotices(this.since(before, current), (line) => PLUGIN_COMMAND_FAILED.test(line)).at(-1) } : undefined;
     });
     if ('failed' in opened) throw this.failure(`${verb} could not open the plugins panel: ${opened.failed}`, await this.read());
