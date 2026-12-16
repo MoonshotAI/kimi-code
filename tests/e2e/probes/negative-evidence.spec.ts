@@ -28,6 +28,16 @@ test('plugin absence needs the right loaded view and a readable list or explicit
   }
 });
 
+test('a marketplace refresh may show an empty view before it publishes the fixture catalog', async ({ page }) => {
+  const panel = page.locator('main');
+  await page.setContent(`<main>${marketplace}<div class="pp-loading">Loading</div></main>`);
+  expect(await readPlugins(panel, 'marketplace')).toBeUndefined();
+  await page.setContent(`<main>${marketplace}<div class="pp-view">No plugins found</div></main>`);
+  expect(await readPlugins(panel, 'marketplace')).toBeUndefined();
+  await page.setContent(`<main>${marketplace}${listed}</main>`);
+  expect(await readPlugins(panel, 'marketplace')).toEqual({ names: ['Release Kit'] });
+});
+
 test('plugin names in a diagnostic cannot stand in for a list the driver read', () => {
   const observed = { view: 'marketplace', plugin: 'Ghost Kit', offered: ['Release Kit'] };
   const timeout = new Error('Timed out waiting for the marketplace to list "Ghost Kit"\nPage: Release Kit');

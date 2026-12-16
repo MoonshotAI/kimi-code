@@ -23,8 +23,8 @@ export async function readPlugins(settings: Locator, view: PluginView): Promise<
   const names = (await rows.locator(PLUGIN_ROW_NAME).allInnerTexts()).map((text) => text.trim());
   if (names.some((value) => !value) || names.length !== (await rows.count())) return undefined;
   if (!names.length) {
-    const empty = view === 'installed' ? 'No plugins installed' : 'No plugins found';
-    if (!(await panel.getByText(empty, { exact: true }).isVisible())) return undefined;
+    if (view === 'marketplace') return undefined;
+    if (!(await panel.getByText('No plugins installed', { exact: true }).isVisible())) return undefined;
   }
   return { names };
 }
