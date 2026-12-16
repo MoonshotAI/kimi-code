@@ -10,6 +10,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openProject: [workspaceId: string];
+  menu: [workspaceId: string];
 }>();
 
 const { t } = useI18n();
@@ -48,21 +49,28 @@ function sessionCountOf(g: WorkspaceGroup): number {
       </div>
       <div v-if="visibleGroups.length === 0" class="mpv-empty">{{ t('workspace.noWorkspace') }}</div>
       <div class="mpv-list">
-        <button
+        <div
           v-for="g in visibleGroups"
           :key="g.workspace.id"
-          type="button"
           class="mpv-card"
-          @click="emit('openProject', g.workspace.id)"
         >
-          <span class="mpv-icon"><Icon name="folder-closed" size="lg" /></span>
-          <span class="mpv-body">
-            <span class="mpv-name">{{ g.workspace.name }}</span>
-            <span class="mpv-path">{{ g.workspace.shortPath || g.workspace.root }}</span>
-          </span>
-          <span class="mpv-count">{{ t('mobile.chatCountLabel', { n: sessionCountOf(g) }, sessionCountOf(g)) }}</span>
-          <Icon class="mpv-chev" name="chevron-right" size="sm" aria-hidden="true" />
-        </button>
+          <button type="button" class="mpv-open" @click="emit('openProject', g.workspace.id)">
+            <span class="mpv-icon"><Icon name="folder-closed" size="lg" /></span>
+            <span class="mpv-body">
+              <span class="mpv-name">{{ g.workspace.name }}</span>
+              <span class="mpv-path">{{ g.workspace.shortPath || g.workspace.root }}</span>
+            </span>
+            <span class="mpv-count">{{ t('mobile.chatCountLabel', { n: sessionCountOf(g) }, sessionCountOf(g)) }}</span>
+          </button>
+          <button
+            type="button"
+            class="mpv-more"
+            :aria-label="t('sidebar.options')"
+            @click.stop="emit('menu', g.workspace.id)"
+          >
+            <Icon name="dots-horizontal" size="lg" />
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -123,20 +131,41 @@ function sessionCountOf(g: WorkspaceGroup): number {
 .mpv-card {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
   width: 100%;
   min-height: 68px;
-  padding: var(--space-3);
-  border: none;
+  padding: 0 var(--space-2) 0 0;
   border-radius: var(--radius-xl);
   background: var(--color-surface-sunken);
   box-sizing: border-box;
+}
+.mpv-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 var(--space-3) var(--space-3);
+  border: none;
+  background: transparent;
   text-align: left;
   cursor: pointer;
   font-family: var(--font-ui);
 }
-.mpv-card:active {
-  opacity: 0.85;
+.mpv-more {
+  flex: none;
+  width: 36px;
+  height: 40px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.mpv-more:active {
+  background: var(--color-hover);
 }
 .mpv-icon {
   flex: none;

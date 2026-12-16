@@ -2698,6 +2698,7 @@ function openPr(url: string): void {
       @rename-session="(id, title) => renameSession(id, title)"
       @archive-session="(id) => void archiveSessionWithToast(id)"
       @delete-session="(id) => void deleteSessionWithToast(id)"
+      @delete-workspace="(id) => void confirmDeleteWorkspace(id)"
       @load-more="(id) => void loadMoreSessions(id)"
       @ensure-flat-sessions="void ensureFlatSessions()"
       @load-more-flat-sessions="void loadMoreFlatSessions()"

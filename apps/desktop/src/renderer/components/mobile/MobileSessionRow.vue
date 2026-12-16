@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session } from '../../types';
 import { Icon } from '@moonshot-ai/app-ui';
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     session: Session;
     active?: boolean;
@@ -20,52 +19,10 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   select: [sessionId: string];
-  longPress: [session: Session];
+  menu: [session: Session];
 }>();
 
 const { t } = useI18n();
-
-const LONG_PRESS_MS = 480;
-let pressTimer: ReturnType<typeof setTimeout> | undefined;
-let suppressClick = false;
-let startX = 0;
-let startY = 0;
-
-function clearPressTimer(): void {
-  if (pressTimer !== undefined) {
-    clearTimeout(pressTimer);
-    pressTimer = undefined;
-  }
-}
-
-function onPointerDown(e: PointerEvent): void {
-  suppressClick = false;
-  if (e.button !== 0) return;
-  clearPressTimer();
-  startX = e.clientX;
-  startY = e.clientY;
-  pressTimer = setTimeout(() => {
-    pressTimer = undefined;
-    suppressClick = true;
-    emit('longPress', props.session);
-  }, LONG_PRESS_MS);
-}
-
-function onPointerMove(e: PointerEvent): void {
-  if (pressTimer === undefined) return;
-  if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) clearPressTimer();
-}
-
-function onClick(): void {
-  clearPressTimer();
-  if (suppressClick) {
-    suppressClick = false;
-    return;
-  }
-  emit('select', props.session.id);
-}
-
-onUnmounted(clearPressTimer);
 </script>
 
 <template>
@@ -73,13 +30,7 @@ onUnmounted(clearPressTimer);
     <button
       type="button"
       class="s-row-btn"
-      @click="onClick"
-      @pointerdown="onPointerDown"
-      @pointerup="clearPressTimer"
-      @pointerleave="clearPressTimer"
-      @pointercancel="clearPressTimer"
-      @pointermove="onPointerMove"
-      @contextmenu.prevent
+      @click="emit('select', session.id)"
     >
       <span class="s-top">
         <span class="s-title">{{ session.title }}</span>
@@ -92,6 +43,15 @@ onUnmounted(clearPressTimer);
         <span v-if="session.lastPrompt?.trim()" class="s-prev m-ellipsis">{{ session.lastPrompt.trim() }}</span>
       </span>
     </button>
+    <button
+      type="button"
+      class="s-more"
+      :aria-label="t('sidebar.options')"
+      :title="t('sidebar.options')"
+      @click.stop="emit('menu', session)"
+    >
+      <Icon name="dots-horizontal" size="lg" />
+    </button>
   </div>
 </template>
 
@@ -99,6 +59,9 @@ onUnmounted(clearPressTimer);
 
 <style scoped>
 .s-item {
+  position: relative;
+  display: flex;
+  align-items: center;
   border-bottom: var(--p-hairline) solid var(--color-line);
 }
 .s-item:last-child {
@@ -109,10 +72,12 @@ onUnmounted(clearPressTimer);
   border-radius: var(--radius-lg);
   border-bottom-color: transparent;
   margin: 2px -8px;
+  padding: 0 6px 0 8px;
 }
 .s-row-btn {
+  flex: 1;
+  min-width: 0;
   display: block;
-  width: 100%;
   padding: 11px 0;
   background: none;
   border: none;
@@ -120,18 +85,38 @@ onUnmounted(clearPressTimer);
   cursor: pointer;
   font-family: var(--font-ui);
   user-select: none;
-  -webkit-touch-callout: none;
   box-sizing: border-box;
 }
 .s-item.cur .s-row-btn {
-  padding-left: 10px;
-  padding-right: 10px;
+  padding-left: 4px;
+}
+.s-more {
+  position: absolute;
+  top: 8px;
+  right: 2px;
+  width: 34px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 1;
+}
+.s-more:active {
+  background: var(--color-hover);
 }
 .s-top {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  padding-right: 36px;
 }
 .s-title {
   flex: 1;

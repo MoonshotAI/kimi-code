@@ -45,6 +45,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   select: [sessionId: string];
   createInWorkspace: [workspaceId: string];
+  menuProject: [workspaceId: string];
   rename: [id: string, title: string];
   archive: [id: string];
   delete: [id: string];
@@ -264,6 +265,14 @@ function deleteFromSheet(id: string): void {
             >
               <Icon name="plus" size="sm" />
             </button>
+            <button
+              type="button"
+              class="grp-more"
+              :aria-label="t('sidebar.options')"
+              @click.stop="emit('menuProject', group.workspace.id)"
+            >
+              <Icon name="dots-horizontal" size="sm" />
+            </button>
             <Icon
               class="grp-chev"
               name="chevron-down"
@@ -282,7 +291,7 @@ function deleteFromSheet(id: string): void {
               :show-project="false"
               :attention-count="attentionBySession[s.id] ?? 0"
               @select="(id) => emit('select', id)"
-              @long-press="openSessionSheet"
+              @menu="openSessionSheet"
             />
             <div v-if="canExpand(group, items) || canCollapse(group)" class="mshow-more-row">
               <button
@@ -326,7 +335,7 @@ function deleteFromSheet(id: string): void {
             :show-project="!isFixedProject"
             :attention-count="attentionBySession[s.id] ?? 0"
             @select="(id) => emit('select', id)"
-            @long-press="openSessionSheet"
+            @menu="openSessionSheet"
           />
         </div>
         <div v-if="!isFixedProject && flatHasMore" class="mshow-more-row">
@@ -484,9 +493,12 @@ function deleteFromSheet(id: string): void {
   flex: 1;
   min-width: 0;
 }
-.grp-add {
+.grp-add,
+.grp-more {
   width: 28px;
   height: 28px;
+  margin: 0;
+  padding: 0;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -495,6 +507,9 @@ function deleteFromSheet(id: string): void {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+.grp-more:active {
+  background: var(--color-hover);
 }
 .grp-chev {
   flex: none;

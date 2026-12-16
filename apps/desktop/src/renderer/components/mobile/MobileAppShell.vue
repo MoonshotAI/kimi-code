@@ -6,10 +6,11 @@ import type { Session, WorkspaceGroup } from '../../types';
 import type { ConversationStatus } from '../../types';
 import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
 import type { RcDevice } from '@moonshot-ai/app-core/lib';
-import { deviceUrl, withRcQuery } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, deviceUrl, withRcQuery } from '@moonshot-ai/app-core/lib';
+import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useIsWideMobile } from '@moonshot-ai/app-client/composables';
 import { AddWorkspaceDialog, BottomSheet } from '@moonshot-ai/app-components';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Avatar, Button, Icon, Input } from '@moonshot-ai/app-ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import MobileTabBar, { type MobileTabKey } from './MobileTabBar.vue';
 import MobileSessionListView from './MobileSessionListView.vue';
@@ -17,7 +18,7 @@ import MobileProjectsView from './MobileProjectsView.vue';
 import MobileDevicesView from './MobileDevicesView.vue';
 import MobileDeviceDetail from './MobileDeviceDetail.vue';
 import MobileChatHeader from './MobileChatHeader.vue';
-import { Avatar } from '@moonshot-ai/app-ui';
+import { buildMobileUrl, parseMobileLocation, type NarrowDetail, type OverlayPage } from './mobileRoute';
 
 const props = withDefaults(
   defineProps<{
@@ -60,6 +61,7 @@ const emit = defineEmits<{
   renameSession: [id: string, title: string];
   archiveSession: [id: string];
   deleteSession: [id: string];
+  deleteWorkspace: [workspaceId: string];
   loadMore: [workspaceId: string];
   ensureFlatSessions: [];
   loadMoreFlatSessions: [];
@@ -70,20 +72,17 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-type OverlayPage =
-  | { kind: 'projectSessions'; workspaceId: string }
-  | { kind: 'deviceDetail'; deviceId: string }
-  | { kind: 'addProject' };
-
-type NarrowDetail = { kind: 'chat' } | OverlayPage;
-
 type WideOverlay =
   | { kind: 'deviceDetail'; deviceId: string }
   | { kind: 'addProject' };
 
 const isWideMobile = useIsWideMobile();
-const activeTab = ref<MobileTabKey>('sessions');
-const narrowDetail = ref<NarrowDetail | null>(null);
+const initialNav =
+  typeof window !== 'undefined'
+    ? parseMobileLocation({ pathname: window.location.pathname, search: window.location.search })
+    : { narrow: null, activeTab: 'sessions' as MobileTabKey };
+const activeTab = ref<MobileTabKey>(initialNav.activeTab);
+const narrowDetail = ref<NarrowDetail | null>(initialNav.narrow);
 const wideProjectFilterId = ref<string | null>(null);
 const wideOverlay = ref<WideOverlay | null>(null);
 
@@ -99,8 +98,50 @@ function onMultiTouchMove(event: TouchEvent): void {
   if (event.touches.length > 1) event.preventDefault();
 }
 
+let skipNextUrlSync = false;
+
+function writeMobileUrl(mode: 'push' | 'replace'): void {
+  if (typeof window === 'undefined' || !window.history) return;
+  const target = buildMobileUrl(
+    { pathname: window.location.pathname, search: window.location.search, hash: window.location.hash },
+    narrowDetail.value,
+    activeTab.value,
+  );
+  const current = window.location.pathname + window.location.search + window.location.hash;
+  if (current === target) return;
+  const state = { ...(window.history.state ?? {}) };
+  if (mode === 'push') window.history.pushState(state, '', target);
+  else window.history.replaceState(state, '', target);
+}
+
+function onPopState(): void {
+  if (typeof window === 'undefined') return;
+  skipNextUrlSync = true;
+  const parsed = parseMobileLocation({
+    pathname: window.location.pathname,
+    search: window.location.search,
+  });
+  activeTab.value = parsed.activeTab;
+  narrowDetail.value = parsed.narrow;
+}
+
+watch(
+  [narrowDetail, activeTab, () => props.activeId],
+  () => {
+    if (skipNextUrlSync) {
+      skipNextUrlSync = false;
+      return;
+    }
+    writeMobileUrl('replace');
+  },
+  { flush: 'post' },
+);
+
 onMounted(() => {
   void rc.open();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('popstate', onPopState);
+  }
   if (typeof document === 'undefined') return;
   const viewportMeta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
   if (viewportMeta) {
@@ -128,6 +169,9 @@ watch(
 );
 
 onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('popstate', onPopState);
+  }
   if (typeof document !== 'undefined') {
     document.body.classList.remove('m-duo-wide');
     document.body.classList.remove('m-disable-zoom');
@@ -181,12 +225,20 @@ const chatHeaderSubtitle = computed(() => {
 function onSelectTab(tab: MobileTabKey): void {
   activeTab.value = tab;
   narrowDetail.value = null;
+  writeMobileUrl('replace');
+}
+
+function backToList(tab?: MobileTabKey): void {
+  if (tab !== undefined) activeTab.value = tab;
+  narrowDetail.value = null;
+  writeMobileUrl('replace');
 }
 
 function onPickSession(sessionId: string): void {
   emit('selectSession', sessionId);
   if (!isWideMobile.value) {
-    narrowDetail.value = { kind: 'chat' };
+    narrowDetail.value = { kind: 'chat', sessionId };
+    writeMobileUrl('push');
   } else {
     wideOverlay.value = null;
   }
@@ -196,6 +248,7 @@ function onCreateSession(): void {
   emit('newSession');
   if (!isWideMobile.value) {
     narrowDetail.value = { kind: 'chat' };
+    writeMobileUrl('push');
   } else {
     wideOverlay.value = null;
   }
@@ -205,6 +258,7 @@ function onCreateInWorkspace(workspaceId: string): void {
   emit('createInWorkspace', workspaceId);
   if (!isWideMobile.value) {
     narrowDetail.value = { kind: 'chat' };
+    writeMobileUrl('push');
   } else {
     wideProjectFilterId.value = null;
     wideOverlay.value = null;
@@ -217,6 +271,7 @@ function onOpenProject(workspaceId: string): void {
     activeTab.value = 'projects';
   } else {
     narrowDetail.value = { kind: 'projectSessions', workspaceId };
+    writeMobileUrl('push');
   }
 }
 
@@ -225,6 +280,7 @@ function onOpenDevice(deviceId: string): void {
     wideOverlay.value = { kind: 'deviceDetail', deviceId };
   } else {
     narrowDetail.value = { kind: 'deviceDetail', deviceId };
+    writeMobileUrl('push');
   }
 }
 
@@ -233,6 +289,7 @@ function openAddProject(): void {
     wideOverlay.value = { kind: 'addProject' };
   } else {
     narrowDetail.value = { kind: 'addProject' };
+    writeMobileUrl('push');
   }
 }
 
@@ -240,8 +297,69 @@ function closeOverlay(): void {
   if (isWideMobile.value) {
     wideOverlay.value = null;
   } else {
-    narrowDetail.value = null;
+    backToList();
   }
+}
+
+const client = useKimiWebClient();
+const wsMenuId = ref<string | null>(null);
+const wsMenuMode = ref<'menu' | 'rename'>('menu');
+const wsRenameValue = ref('');
+
+const wsMenuTarget = computed(() =>
+  props.groups.find((g) => g.workspace.id === wsMenuId.value)?.workspace,
+);
+
+function openProjectMenu(workspaceId: string): void {
+  const group = props.groups.find((g) => g.workspace.id === workspaceId);
+  wsMenuId.value = workspaceId;
+  wsMenuMode.value = 'menu';
+  wsRenameValue.value = group?.workspace.name ?? '';
+}
+
+function closeProjectMenu(): void {
+  wsMenuId.value = null;
+}
+
+function onProjectMenuCreateSession(): void {
+  const id = wsMenuId.value;
+  closeProjectMenu();
+  if (id) onCreateInWorkspace(id);
+}
+
+function openProjectRename(): void {
+  if (!wsMenuTarget.value) return;
+  wsRenameValue.value = wsMenuTarget.value.name;
+  wsMenuMode.value = 'rename';
+}
+
+async function submitProjectRename(): Promise<void> {
+  const name = wsRenameValue.value.trim();
+  if (!wsMenuId.value || !name) return;
+  try {
+    await client.renameWorkspace(wsMenuId.value, name);
+    closeProjectMenu();
+  } catch {
+    toast({ variant: 'danger', title: t('devices.renameFailed') });
+  }
+}
+
+async function copyProjectPath(): Promise<void> {
+  const root = wsMenuTarget.value?.root;
+  if (!root) return;
+  const ok = await copyTextToClipboard(root);
+  closeProjectMenu();
+  if (ok) toast({ variant: 'success', title: t('remoteControl.copied') });
+}
+
+function removeProject(): void {
+  const id = wsMenuId.value;
+  closeProjectMenu();
+  if (!id) return;
+  if (narrowDetail.value?.kind === 'projectSessions' && narrowDetail.value.workspaceId === id) {
+    backToList('projects');
+  }
+  emit('deleteWorkspace', id);
 }
 
 const activeOverlay = computed<OverlayPage | null>(() => {
@@ -412,10 +530,11 @@ defineExpose({ openAddProject });
               @load-more="(id) => emit('loadMore', id)"
               @ensure-flat-sessions="emit('ensureFlatSessions')"
               @load-more-flat-sessions="emit('loadMoreFlatSessions')"
+              @menu-project="openProjectMenu"
             />
           </div>
           <div v-show="activeTab === 'projects'" class="ms-tab-pane">
-            <MobileProjectsView :groups="groups" @open-project="onOpenProject" />
+            <MobileProjectsView :groups="groups" @open-project="onOpenProject" @menu="openProjectMenu" />
           </div>
           <div v-show="activeTab === 'devices'" class="ms-tab-pane">
             <MobileDevicesView :controller="rc" @open-device="onOpenDevice" />
@@ -448,12 +567,12 @@ defineExpose({ openAddProject });
         :show-back="!isWideMobile"
         :can-manage-session="Boolean(activeId)"
         :pinned="pinnedIds.includes(activeId)"
-        @back="narrowDetail = null"
+        @back="backToList()"
         @toggle-pin="emit('togglePin', activeId)"
         @set-permission="(m) => emit('setPermission', m)"
         @rename="(title) => emit('renameSession', activeId, title)"
-        @archive="emit('archiveSession', activeId); narrowDetail = null"
-        @delete-session="emit('deleteSession', activeId); narrowDetail = null"
+        @archive="emit('archiveSession', activeId); backToList()"
+        @delete-session="emit('deleteSession', activeId); backToList()"
       />
     </div>
 
@@ -489,6 +608,7 @@ defineExpose({ openAddProject });
           @load-more="(id) => emit('loadMore', id)"
           @ensure-flat-sessions="emit('ensureFlatSessions')"
           @load-more-flat-sessions="emit('loadMoreFlatSessions')"
+          @menu-project="openProjectMenu"
         />
         <MobileDeviceDetail
           v-else-if="activeOverlay.kind === 'deviceDetail'"
@@ -530,6 +650,50 @@ defineExpose({ openAddProject });
             <span class="ms-switch-name">{{ d.alias }}</span>
             <span class="ms-switch-meta">{{ t('remoteControl.online') }}</span>
           </button>
+        </div>
+      </BottomSheet>
+
+      <BottomSheet
+        class="ms-ws-sheet"
+        :model-value="wsMenuId !== null"
+        :title="wsMenuMode === 'rename' ? t('sidebar.rename') : (wsMenuTarget?.name ?? '')"
+        :show-back="wsMenuMode === 'rename'"
+        @update:model-value="(open) => { if (!open) closeProjectMenu(); }"
+        @back="wsMenuMode = 'menu'"
+      >
+        <div v-if="wsMenuMode === 'menu'" class="ms-ws-menu">
+          <button type="button" class="m-sheet-row" @click="onProjectMenuCreateSession">
+            <Icon name="chat-new" size="md" />
+            <span>{{ t('workspace.newInGroup') }}</span>
+          </button>
+          <button type="button" class="m-sheet-row" @click="openProjectRename">
+            <Icon name="pencil" size="md" />
+            <span>{{ t('sidebar.rename') }}</span>
+          </button>
+          <button type="button" class="m-sheet-row" @click="void copyProjectPath()">
+            <Icon name="copy" size="md" />
+            <span>{{ t('sidebar.copyPath') }}</span>
+          </button>
+          <button type="button" class="m-sheet-row is-danger" @click="removeProject">
+            <Icon name="trash" size="md" />
+            <span>{{ t('sidebar.removeWorkspace') }}</span>
+          </button>
+        </div>
+        <div v-else class="ms-ws-rename">
+          <Input
+            v-model="wsRenameValue"
+            size="md"
+            :placeholder="t('sidebar.rename')"
+            @keydown.enter="void submitProjectRename()"
+          />
+          <Button
+            variant="primary"
+            size="md"
+            :disabled="!wsRenameValue.trim()"
+            @click="void submitProjectRename()"
+          >
+            {{ t('remoteControl.save') }}
+          </Button>
         </div>
       </BottomSheet>
     </Teleport>
@@ -843,6 +1007,17 @@ defineExpose({ openAddProject });
   flex-direction: column;
 }
 
+.ms-ws-menu {
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--space-3) var(--space-3);
+}
+.ms-ws-rename {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4) calc(var(--space-3) + var(--safe-bottom, 0px));
+}
 .ms-switch-list {
   display: flex;
   flex-direction: column;

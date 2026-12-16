@@ -119,6 +119,7 @@ afterEach(() => {
   app = null;
   host.remove();
   document.body.classList.remove('m-duo-wide');
+  window.history.replaceState(null, '', '/');
   window.localStorage.clear();
   vi.unstubAllGlobals();
 });
