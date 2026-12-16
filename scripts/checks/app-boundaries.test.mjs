@@ -14,6 +14,7 @@ const PINIA_STORE = 'packages/app-client/src/stores/pinia.ts';
 const MENU = 'apps/desktop/src/main/shell/menu.ts';
 const BROWSER_TAB = 'apps/desktop/src/renderer/components/browser/PanelBrowserTab.vue';
 const CONVERSATION = 'apps/desktop/src/renderer/components/chat/ConversationPane.vue';
+const CLIENT_FACADE = 'packages/app-client/src/client/useKimiWebClient.ts';
 
 function measure(sources) {
   const files = Object.keys(sources).toSorted();
@@ -180,7 +181,7 @@ await test('stores cannot import each other, while stores/index.ts, stores/pinia
     [WORKSPACES_STORE]: 'export const workspacesStore = () => ({});',
     [PINIA_STORE]: 'export const clientPinia = {};',
     'packages/app-client/src/stores/index.ts': 'export { useSessionsStore } from "./sessions";\nexport { useWorkspacesStore } from "./workspaces";',
-    'packages/app-client/src/client/useKimiWebClient.ts': 'import { sessionsStore } from "../stores/sessions";',
+    'packages/app-client/src/client/sessionRoute.ts': 'import { sessionsStore } from "../stores/sessions";',
   });
   assert.deepEqual(counts, { 'store-cross-import': { [SESSIONS_STORE]: 1 } });
 });
@@ -252,6 +253,29 @@ await test('runtime cycles only count cross-package cycles and ignore type-only 
     'packages/app-client/src/client/index.ts': 'export type * from "@moonshot-ai/app-core/lib/a"; export const b = () => 1;',
   });
   assert.deepEqual(typeStar, {});
+});
+
+await test('the legacy client facade counts its lines and the fields useKimiWebClient returns', () => {
+  const counts = measure({
+    [CLIENT_FACADE]: [
+      'const shared = { d: 4 };',
+      'function helper() {',
+      '  return { ignored: true };',
+      '}',
+      'export function useKimiWebClient() {',
+      '  return { a: 1, b, c() {}, ...shared };',
+      '}',
+      '',
+    ].join('\n'),
+    'packages/app-client/src/client/other.ts': 'export function useKimiWebClient() {\n  return { a: 1 };\n}\n',
+  });
+  assert.deepEqual(counts, {
+    'facade-lines': { [CLIENT_FACADE]: 7 },
+    'facade-fields': { [CLIENT_FACADE]: 4 },
+  });
+  const report = formatReport(compareCounts(counts, { ...counts, 'facade-fields': { [CLIENT_FACADE]: 5 } })).join('\n');
+  assert.match(report, /facade-fields in packages\/app-client\/src\/client\/useKimiWebClient\.ts: 4 → 5/);
+  assert.match(report, /let components destructure that hook/);
 });
 
 await test('findRuntimeCycles sorts cycles by size and breaks ties deterministically', () => {

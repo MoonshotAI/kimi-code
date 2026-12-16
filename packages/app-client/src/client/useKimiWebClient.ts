@@ -231,13 +231,15 @@ import type {
 
 export type { ColorScheme, FontScale } from '@moonshot-ai/app-core/composables';
 
-safeRemove(STORAGE_KEYS.codeFont);
-safeRemove(STORAGE_KEYS.accent);
-safeRemove(STORAGE_KEYS.theme);
-safeRemove(STORAGE_KEYS.notifyOnComplete);
-safeRemove(STORAGE_KEYS.notifyOnQuestion);
-safeRemove(STORAGE_KEYS.notifyOnApproval);
-safeRemove(STORAGE_KEYS.soundOnComplete);
+const LEGACY_PREFERENCE_KEYS = [
+  STORAGE_KEYS.codeFont,
+  STORAGE_KEYS.accent,
+  STORAGE_KEYS.theme,
+  STORAGE_KEYS.notifyOnComplete,
+  STORAGE_KEYS.notifyOnQuestion,
+  STORAGE_KEYS.notifyOnApproval,
+  STORAGE_KEYS.soundOnComplete,
+];
 
 export type {
   ExtendedState,
@@ -488,13 +490,11 @@ function clearActiveUnread(): void {
   }
 }
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key === STORAGE_KEYS.unread || event.key === STORAGE_KEYS.manualUnread) {
-      sessionViewsStore().reloadUnread();
-      clearActiveUnread();
-    }
-  });
+function onUnreadStorageChange(event: StorageEvent): void {
+  if (event.key === STORAGE_KEYS.unread || event.key === STORAGE_KEYS.manualUnread) {
+    sessionViewsStore().reloadUnread();
+    clearActiveUnread();
+  }
 }
 
 function recoverStaleConnection(): void {
@@ -511,16 +511,29 @@ function recoverStaleConnection(): void {
   }
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
-    clearActiveUnread();
-    recoverStaleConnection();
-  });
+function onDocumentVisibilityChange(): void {
+  if (document.visibilityState !== 'visible') return;
+  clearActiveUnread();
+  recoverStaleConnection();
 }
-if (typeof window !== 'undefined') {
-  window.addEventListener('focus', recoverStaleConnection);
-  window.addEventListener('online', recoverStaleConnection);
+
+function listenToPageEvents(): () => void {
+  const hasWindow = typeof window !== 'undefined';
+  const hasDocument = typeof document !== 'undefined';
+  if (hasWindow) {
+    window.addEventListener('storage', onUnreadStorageChange);
+    window.addEventListener('focus', recoverStaleConnection);
+    window.addEventListener('online', recoverStaleConnection);
+  }
+  if (hasDocument) document.addEventListener('visibilitychange', onDocumentVisibilityChange);
+  return () => {
+    if (hasWindow) {
+      window.removeEventListener('storage', onUnreadStorageChange);
+      window.removeEventListener('focus', recoverStaleConnection);
+      window.removeEventListener('online', recoverStaleConnection);
+    }
+    if (hasDocument) document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
+  };
 }
 
 function setActiveSessionId(id: string | undefined): void {
@@ -577,9 +590,6 @@ const {
   loadMoreFlatSessions: loadMoreFlatSessionPages,
   ensureSidebarFlatSessions: ensureSidebarFlatSessionPages,
 } = useFlatSessions();
-observeSessionMoves();
-observeUnseenWorkspaces();
-observeWorkspaceRecency();
 const {
   pinSession,
   unpinSession,
@@ -785,11 +795,10 @@ function readInjectedOnboarded(): boolean {
   return new URLSearchParams(window.location.search).get('kimi_onboarded') === '1';
 }
 const injectedOnboarded = readInjectedOnboarded();
-if (injectedOnboarded && !loadOnboarded()) saveOnboarded(true);
 const onboarded = ref<boolean>(injectedOnboarded || loadOnboarded());
-followUiPreferences([UI_PREFERENCE_KEYS.onboardingCompleted], () => {
+function reloadOnboarded(): void {
   onboarded.value = injectedOnboarded || loadOnboarded();
-});
+}
 function setOnboarded(done: boolean): void {
   onboarded.value = done;
   saveOnboarded(done);
@@ -1676,16 +1685,6 @@ function scheduleSessionRowRefresh(sessionId: string): void {
     }
   })();
   sessionRowRefreshBySession.set(sessionId, task);
-}
-
-if (import.meta.hot) {
-  import.meta.hot.dispose(() => {
-    taskClock.dispose();
-    workspaceBoot.cancel();
-    sessionReadScope.reset();
-    workspaceReadScope.reset();
-    sessionViewsStore().stopSessionTimeClock();
-  });
 }
 
 function toUiQuestion(q: AppQuestionRequest): UIQuestion {
@@ -3384,52 +3383,63 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 });
 
 const { confirm } = useConfirmDialog();
-configureWorkspaceHooks(persistSessionProfile);
 const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
-setConfigHooks({
-  pushOperationFailure,
-  pushConfigWarnings: warningsStore().pushConfigWarnings,
-});
-setUiPreferencesHooks({ pushOperationFailure });
-setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
-setHostsHooks({
-  onHostsChanged: ({ removed, becameDisabled }) => {
-    if (removed.length > 0) {
-      const removedWorkspaces = removeHostWorkspaces(removed);
-      for (const workspaceId of removedWorkspaces) {
-        refreshedSkillRootsByWorkspace.delete(workspaceId);
-        modelProvider.invalidateSkillsForWorkspace(workspaceId);
+
+function installStoreHooks(): () => void {
+  const resetWorkspaceHooks = configureWorkspaceHooks(persistSessionProfile);
+  setConfigHooks({
+    pushOperationFailure,
+    pushConfigWarnings: warningsStore().pushConfigWarnings,
+  });
+  setUiPreferencesHooks({ pushOperationFailure });
+  setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
+  setHostsHooks({
+    onHostsChanged: ({ removed, becameDisabled }) => {
+      if (removed.length > 0) {
+        const removedWorkspaces = removeHostWorkspaces(removed);
+        for (const workspaceId of removedWorkspaces) {
+          refreshedSkillRootsByWorkspace.delete(workspaceId);
+          modelProvider.invalidateSkillsForWorkspace(workspaceId);
+        }
+        const removedSessions = sessionListStore().removeHostSessions(removed, removedWorkspaces);
+        for (const sessionId of removedSessions) {
+          modelProvider.invalidateSkillsForSession(sessionId);
+          forgetSession(sessionId);
+        }
       }
-      const removedSessions = sessionListStore().removeHostSessions(removed, removedWorkspaces);
-      for (const sessionId of removedSessions) {
-        modelProvider.invalidateSkillsForSession(sessionId);
-        forgetSession(sessionId);
+      if (becameDisabled.length > 0) {
+        handleUnavailableHosts(becameDisabled);
       }
-    }
-    if (becameDisabled.length > 0) {
-      handleUnavailableHosts(becameDisabled);
-    }
-  },
-});
-setSessionListHooks({
-  pushOperationFailure,
-  onSessionsArchivedLocally: async (ids) => {
-    const idSet = new Set(ids);
-    for (const id of ids) forgetSession(id);
-    if (rawState.activeSessionId !== undefined && idSet.has(rawState.activeSessionId)) {
-      await sessionRoute.leaveSession();
-    }
-  },
-  onSessionDeletedLocally: async (id) => {
-    persistComposerDraftSnapshot(id, '');
-    forgetSession(id);
-    sessionAdmin.dropSession(id);
-    notifySessionDestroyed(id);
-    notifySessionDeleted(id);
-    if (rawState.activeSessionId === id) await sessionRoute.leaveSession();
-  },
-  notify: warningsStore().pushWarning,
-});
+    },
+  });
+  setSessionListHooks({
+    pushOperationFailure,
+    onSessionsArchivedLocally: async (ids) => {
+      const idSet = new Set(ids);
+      for (const id of ids) forgetSession(id);
+      if (rawState.activeSessionId !== undefined && idSet.has(rawState.activeSessionId)) {
+        await sessionRoute.leaveSession();
+      }
+    },
+    onSessionDeletedLocally: async (id) => {
+      persistComposerDraftSnapshot(id, '');
+      forgetSession(id);
+      sessionAdmin.dropSession(id);
+      notifySessionDestroyed(id);
+      notifySessionDeleted(id);
+      if (rawState.activeSessionId === id) await sessionRoute.leaveSession();
+    },
+    notify: warningsStore().pushWarning,
+  });
+  return () => {
+    resetWorkspaceHooks();
+    setConfigHooks(null);
+    setUiPreferencesHooks(null);
+    setAuthHooks(null);
+    setHostsHooks(null);
+    setSessionListHooks(null);
+  };
+}
 
 const sessionAdmin = useSessionAdmin({
   pushOperationFailure,
@@ -3765,8 +3775,40 @@ function onApprovalRequested(sid: string, approval: AppApprovalRequest): void {
   });
 }
 
-export function useKimiWebClient() {
+let stopKimiClient: (() => void) | null = null;
+
+export function startKimiClient(): () => void {
+  if (stopKimiClient !== null) return stopKimiClient;
+  for (const key of LEGACY_PREFERENCE_KEYS) safeRemove(key);
+  const stopPageEvents = listenToPageEvents();
+  const stopObservers = [observeSessionMoves(), observeUnseenWorkspaces(), observeWorkspaceRecency()];
+  if (injectedOnboarded && !loadOnboarded()) saveOnboarded(true);
+  const stopFollowingOnboarded = followUiPreferences([UI_PREFERENCE_KEYS.onboardingCompleted], reloadOnboarded);
+  const uninstallStoreHooks = installStoreHooks();
   sessionViewsStore().ensureSessionTimeClock();
+  const stop = (): void => {
+    if (stopKimiClient !== stop) return;
+    stopKimiClient = null;
+    stopPageEvents();
+    for (const stopObserver of stopObservers) stopObserver();
+    stopFollowingOnboarded();
+    uninstallStoreHooks();
+    sessionViewsStore().stopSessionTimeClock();
+    workspaceBoot.cancel();
+  };
+  stopKimiClient = stop;
+  return stop;
+}
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    stopKimiClient?.();
+    taskClock.dispose();
+  });
+}
+
+export function useKimiWebClient() {
+  if (stopKimiClient === null) throw new Error('Call startKimiClient() before useKimiWebClient().');
 
   return {
     workspace,
