@@ -467,33 +467,33 @@ describe("TuiDomScreen text selection", () => {
 		const screen = new Screen(40, 10);
 		try {
 			const rows = [
-				["阶段", "核心交付内容"],
-				["TB2", "原生 TextBlock 与跨消息干净复制"],
-				["TB3", "顶层 Popover 补全"],
+				["版本", "核心交付内容"],
+				["1.0", "基础 Component 与跨平台终端适配"],
+				["2.0", "插件 Sidebar 布局"],
 			];
 			assert.deepStrictEqual((await screen.show(assistantMessage(table([8, 20], rows, [1, 2, 1])))).slice(1, 9), [
 				" ● ┌──────────┬──────────────────────┐",
-				"   │ 阶段     │ 核心交付内容         │",
+				"   │ 版本     │ 核心交付内容         │",
 				"   ├──────────┼──────────────────────┤",
-				"   │ TB2      │ 原生 TextBlock 与跨  │",
-				"   │          │ 消息干净复制         │",
+				"   │ 1.0      │ 基础 Component 与跨  │",
+				"   │          │ 平台终端适配         │",
 				"   ├──────────┼──────────────────────┤",
-				"   │ TB3      │ 顶层 Popover 补全    │",
+				"   │ 2.0      │ 插件 Sidebar 布局    │",
 				"   └──────────┴──────────────────────┘",
 			]);
 
 			assert.strictEqual(
 				await screen.select([3, 1], [38, 8]),
-				"阶段\t核心交付内容\nTB2\t原生 TextBlock 与跨消息干净复制\nTB3\t顶层 Popover 补全",
+				"版本\t核心交付内容\n1.0\t基础 Component 与跨平台终端适配\n2.0\t插件 Sidebar 布局",
 			);
 			assert.deepStrictEqual(screen.highlighted().slice(1, 9), [
 				"",
-				"阶段核心交付内容",
+				"版本核心交付内容",
 				"",
-				"TB2原生 TextBlock 与跨",
-				"消息干净复制",
+				"1.0基础 Component 与跨",
+				"平台终端适配",
 				"",
-				"TB3顶层 Popover 补全",
+				"2.0插件 Sidebar 布局",
 				"",
 			]);
 		} finally {
