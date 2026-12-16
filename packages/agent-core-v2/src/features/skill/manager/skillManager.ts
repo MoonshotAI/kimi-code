@@ -1,6 +1,6 @@
 import { createDecorator, IInstantiationService, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { IConfigService, ConfigTarget } from '#/app/config/config';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ErrorCodes, Error2 } from '#/errors';
 import { SKILLS_SECTION, type SkillConfigEntry, type SkillsConfig } from '#/features/skill/catalog/configSection';

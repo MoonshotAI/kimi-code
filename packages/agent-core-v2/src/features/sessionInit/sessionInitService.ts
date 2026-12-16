@@ -11,8 +11,8 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ErrorCodes, Error2 } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { emitAgentRunSpawned, mirrorAgentRun } from '#/session/subagent/mirrorAgentRun';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
 import { ISessionInitService } from './sessionInit';
 import { DEFAULT_INIT_PROMPT, initCompletionReminder } from './profile/init';

@@ -38,7 +38,8 @@ async function freshFacade() {
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const { dismissToastByKey, onToast, toast } = await import('../src/client/toast');
   const events: ToastEvent[] = [];
   const off = onToast((event) => events.push(event));

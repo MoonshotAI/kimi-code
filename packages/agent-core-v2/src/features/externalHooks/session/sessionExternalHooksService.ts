@@ -15,7 +15,7 @@ import {
   type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import {
   type SessionCloseReason,
   type SessionCreateSource,

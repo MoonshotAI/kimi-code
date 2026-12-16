@@ -4,7 +4,7 @@ import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 

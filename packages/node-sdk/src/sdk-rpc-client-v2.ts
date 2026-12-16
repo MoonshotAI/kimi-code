@@ -139,12 +139,12 @@ import { workDirToPin } from '@moonshot-ai/agent-core-v2/session/workspaceContex
 import { ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { IEventDispatcher } from '@moonshot-ai/agent-core-v2/state/eventDispatcher';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/handler';
+import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import { AgentStatusUpdated } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageEvents';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2/features/tower/towerRateLimit';
 import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
-import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
+import { loadMcpServers } from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
 import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';

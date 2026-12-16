@@ -22,7 +22,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionInitService } from '#/features/sessionInit/sessionInit';
 import { SessionInitService } from '#/features/sessionInit/sessionInitService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 
 const WORK_DIR = '/project';

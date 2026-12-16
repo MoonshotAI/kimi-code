@@ -48,7 +48,7 @@ import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
+import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { type UsageRecordedContext } from '#/features/usage/agent/usage';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';

@@ -1,6 +1,7 @@
 import type { ServiceClassRecipe } from '#/_base/di/fiber';
 import { AuthFeature } from '#/features/auth/authFeature';
 import { BtwFeature } from '#/features/btw/btwFeature';
+import { CompactionFeature } from '#/features/compaction/compactionFeature';
 import { CronFeature } from '#/features/cron/cronFeature';
 import { DateChangeFeature } from '#/features/dateChange/dateChangeFeature';
 import { DebugFeature } from '#/features/debug/debugFeature';
@@ -11,8 +12,10 @@ import { FileHistoryFeature } from '#/features/fileHistory/fileHistoryFeature';
 import { GoalFeature } from '#/features/goal/goalFeature';
 import { InteractionFeature } from '#/features/interaction/interactionFeature';
 import { InterruptionReminderFeature } from '#/features/interruptionReminder/interruptionReminderFeature';
+import { McpFeature } from '#/features/mcp/mcpFeature';
 import { NotifyFeature } from '#/features/notify/notifyFeature';
 import { PlanFeature } from '#/features/plan/planFeature';
+import { PluginFeature } from '#/features/plugin/pluginFeature';
 import { PromptPredictionFeature } from '#/features/promptPrediction/promptPredictionFeature';
 import { ProviderCatalogFeature } from '#/features/providerCatalog/providerCatalogFeature';
 import { ReminderFeature } from '#/features/reminder/reminderFeature';
@@ -20,7 +23,9 @@ import { SessionExportFeature } from '#/features/sessionExport/sessionExportFeat
 import { SessionInitFeature } from '#/features/sessionInit/sessionInitFeature';
 import { SessionTitleFeature } from '#/features/sessionTitle/sessionTitleFeature';
 import { SkillFeature } from '#/features/skill/skillFeature';
+import { SubagentFeature } from '#/features/subagent/subagentFeature';
 import { SwarmFeature } from '#/features/swarm/swarmFeature';
+import { TaskFeature } from '#/features/task/taskFeature';
 import { TodoFeature } from '#/features/todo/todoFeature';
 import { TokenCountingFeature } from '#/features/tokenCounting/tokenCountingFeature';
 import { ToolSelectFeature } from '#/features/toolSelect/toolSelectFeature';
@@ -39,11 +44,14 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   PromptPredictionFeature,
   DateChangeFeature,
   PlanFeature,
+  PluginFeature,
   FileHistoryFeature,
   ExternalHooksFeature,
   DebugEventsFeature,
   SwarmFeature,
+  SubagentFeature,
   GoalFeature,
+  TaskFeature,
   UsageFeature,
   ToolSelectFeature,
   CronFeature,
@@ -59,4 +67,6 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   SessionInitFeature,
   TodoFeature,
   NotifyFeature,
+  CompactionFeature,
+  McpFeature,
 ];

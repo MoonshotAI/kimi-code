@@ -4,6 +4,7 @@ import type { PromptEnvelope } from '../client';
 import { registerArchivedSettingsOpener, registerModelPickerOpener } from '../contracts';
 import { workspacesStore } from '../stores/workspaces';
 import { useIsMobile } from './useIsMobile';
+import { useWorkspaceViews } from './useWorkspaceViews';
 import { registerWorktreeSettingsOpener } from './useWorktreeManageDialogs';
 import { openDialogCount } from '@moonshot-ai/app-ui';
 import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';
@@ -155,6 +156,7 @@ export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boole
 
 export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   const client = useKimiWebClient();
+  const { activeWorkspaceId } = useWorkspaceViews();
   const isMobile = useIsMobile();
   if (!stateInitialized) {
     stateInitialized = true;
@@ -250,10 +252,10 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     showAddWorkspace.value = false;
     const pending = pendingWorkspaceSubmit.value;
     pendingWorkspaceSubmit.value = null;
-    const wsId = client.activeWorkspaceId.value;
+    const wsId = activeWorkspaceId.value;
     if (pending && wsId) {
       await client.ensureWorkspaceTrust(wsId, { background: false });
-      if (client.activeSessionId.value || client.activeWorkspaceId.value !== wsId || client.activeWorkspaceTrust.value !== true) {
+      if (client.activeSessionId.value || activeWorkspaceId.value !== wsId || client.activeWorkspaceTrust.value !== true) {
         deps?.restorePendingComposer(pending);
         return true;
       }

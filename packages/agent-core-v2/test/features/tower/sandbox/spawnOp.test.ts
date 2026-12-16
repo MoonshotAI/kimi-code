@@ -39,11 +39,11 @@ import {
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
   type SecondaryModelConfig,
-} from '#/session/subagent/configSection';
+} from '#/features/subagent/session/configSection';
 import {
   ISessionSubagentService,
   type AgentRunHandle,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 import { stubAgentContext } from '../../../agent/agentContext/stubs';

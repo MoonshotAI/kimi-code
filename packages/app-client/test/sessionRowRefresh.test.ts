@@ -149,7 +149,8 @@ describe('sessionRowRefresh on activity moments', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi(initial, connection, getSession, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('s_1');
@@ -189,7 +190,8 @@ describe('sessionRowRefresh on activity moments', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi(initial, connection, getSession, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('live-x');
@@ -235,7 +237,8 @@ describe('sessionRowRefresh on activity moments', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi(initial, connection, getSession, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('live-start');
@@ -266,7 +269,8 @@ describe('sessionRowRefresh on activity moments', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi(initial, connection, getSession, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('s_1');

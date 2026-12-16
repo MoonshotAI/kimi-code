@@ -12,7 +12,7 @@ import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
 import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { findGitWorkTree } from '#/app/git/workTree';
-import { loadMcpServersDetailed, resolveMcpJsonPaths } from '#/app/mcpConfig/configLoader';
+import { loadMcpServersDetailed, resolveMcpJsonPaths } from '#/features/mcp/app/mcpConfig/configLoader';
 import type { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import {
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,

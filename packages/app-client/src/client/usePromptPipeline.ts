@@ -47,7 +47,6 @@ import type { UseModelProviderState, PersistSessionProfilePatch } from './useMod
 import type { UseSideChat, SideChatTarget } from './useSideChat';
 import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import type {
-  ExtendedState,
   PromptAttachment,
   PromptEnvelope,
   PromptEnvelopeContent,
@@ -93,7 +92,7 @@ export interface PromptPipelineDeps {
   watchDraftEntry: () => () => boolean;
 }
 
-export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps) {
+export function usePromptPipeline(deps: PromptPipelineDeps) {
   const {
     sideChat,
     modelProvider,
@@ -113,7 +112,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     watchDraftEntry,
   } = deps;
   const { pushOperationFailure } = useWarningActions();
-  const { visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
+  const { activeWorkspaceId, visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
   const pushSendFailure = createSendFailureNotifier({
     pushOperationFailure,
     mapSendAuthFailure,
@@ -377,7 +376,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const draftThinkingWrite = draftThinkingExplicit ? draftThinking : undefined;
     if (draftThinkingWrite !== undefined) {
       modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
-      markThinkingPending(rawState, sid);
+      markThinkingPending(modeStore(), sid);
     }
     markDraftPromotion({ workspaceId, sessionId: sid });
     modeStore().draftThinkingExplicit = false;
@@ -820,6 +819,22 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     flushQueueHead(sid);
   }
 
+  async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
+    const sid = sessionsStore().activeSessionId;
+    if (!sid) {
+      const wsId = activeWorkspaceId.value;
+      if (!wsId) return;
+      await startSessionAndSendPrompt(wsId, createPromptEnvelope({ text }));
+      return;
+    }
+    const busy = activity.value !== 'idle' || promptStore().inFlightBySession[sid] === true;
+    if (busy && (modeStore().towerModeBySession?.[sid] ?? false)) {
+      await steerPrompt(createPromptEnvelope({ text }));
+      return;
+    }
+    await sendPrompt(createPromptEnvelope({ text }), editText);
+  }
+
   async function steerPrompt(
     prompt: PromptEnvelope,
     editText?: string,
@@ -1104,6 +1119,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     wouldEnqueuePrompt,
     wouldSteerPrompt,
     sendPrompt,
+    sendTowerPrompt,
     resumeQueueIfIdle,
     steerPrompt,
     steerQueued,
