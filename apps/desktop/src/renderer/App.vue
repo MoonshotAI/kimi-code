@@ -2230,7 +2230,6 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   }
   switch (cmd) {
     case '/new':
-    case '/clear':
       setSessionIntent('slash_command');
       handleCreateSession();
       break;
@@ -2246,12 +2245,6 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       break;
     case '/undo':
       void client.undo();
-      break;
-    case '/status':
-      showStatusPanel.value = true;
-      break;
-    case '/login':
-      openLogin();
       break;
     default: {
       const space = cmd.indexOf(' ');

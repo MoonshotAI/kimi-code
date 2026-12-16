@@ -155,7 +155,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     query.value = token.query;
     const menuSkills = token.query === '' ? sortSkillsForMenu(skills(), (skill) => skill, currentDir?.()) : skills();
     const all = buildSlashItems(menuSkills, { towerEnabled: towerEnabled?.() === true, extraBuiltins: extraBuiltins?.() });
-    const candidates = token.inline ? all.filter((item) => item.isSkill === true) : all.filter((item) => item.name !== '/clear' && item.name !== '/login' && item.name !== '/status');
+    const candidates = token.inline ? all.filter((item) => item.isSkill === true) : all;
     const lowerQuery = token.query.toLowerCase();
     if (
       token.query.includes('/') &&
