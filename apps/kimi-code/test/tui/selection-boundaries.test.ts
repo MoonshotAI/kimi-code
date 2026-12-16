@@ -326,7 +326,7 @@ describe('selection boundaries on the DOM host', () => {
     }
   });
 
-  it('starts nothing from a press on the activity line and keeps the selection there is', async () => {
+  it('starts nothing from a press on the activity line and ends the selection there is', async () => {
     const { state, vt } = await mountDom();
     try {
       const top = rowOf(vt, 'answer line 13');
@@ -338,7 +338,7 @@ describe('selection boundaries on the DOM host', () => {
       expect(activity).toBeGreaterThan(0);
       expect(screenRows(vt)[0]).toContain('❯ the question');
       expect(await select(vt, [5, activity], [5, 0])).toBeUndefined();
-      expect(highlightedRows(vt)).toEqual(['answer']);
+      expect(highlightedRows(vt)).toEqual([]);
     } finally {
       state.ui.stop();
     }
@@ -427,14 +427,14 @@ describe('selection boundaries on the DOM host', () => {
     }
   });
 
-  it('starts nothing from a press on the footer and keeps the selection', async () => {
+  it('starts nothing from a press on the footer and ends the selection', async () => {
     const { state, vt } = await mountDom();
     try {
       const top = rowOf(vt, 'answer line 13');
       expect(await select(vt, [3, top], [8, top])).toBe('answer');
       const footer = rowOf(vt, '/tmp/kimi-test');
       expect(await select(vt, [3, footer], [8, top])).toBeUndefined();
-      expect(highlightedRows(vt)).toEqual(['answer']);
+      expect(highlightedRows(vt)).toEqual([]);
     } finally {
       state.ui.stop();
     }

@@ -481,7 +481,7 @@ describe('transcript elements on the DOM host', () => {
     screen.stop();
   });
 
-  it('skips collapsed thought groups and copies expanded grouped thoughts cleanly', async () => {
+  it('skips collapsed thought groups, ends a selection pressed on their summary, and copies expanded grouped thoughts cleanly', async () => {
     const { state, vt, screen } = await mount();
     state.transcriptContainer.setPresentationOptions({
       fullscreen: true,
@@ -515,8 +515,8 @@ describe('transcript elements on the DOM host', () => {
       [CHROME_GUTTER + 11, summaryRow],
     );
     expect(onSummary).toBeUndefined();
-    expect(screen.hasActiveSelection()).toBe(true);
-    expect(vt.getCell(CHROME_GUTTER + 3, rowOf(vt, 'explain your plan')).inverse).toBe(true);
+    expect(screen.hasActiveSelection()).toBe(false);
+    expect(vt.getCell(CHROME_GUTTER + 3, rowOf(vt, 'explain your plan')).inverse).toBe(false);
 
     await click(vt, summaryRow, CHROME_GUTTER + 4);
     expect(rowOf(vt, 'Second hard line.')).toBeGreaterThan(rowOf(vt, '● Thought for 3s'));

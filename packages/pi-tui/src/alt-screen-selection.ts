@@ -154,7 +154,11 @@ export class TextSelection<P> {
 		this.dragged = false;
 		this.pressedUrl = range ? undefined : this.model.linkAt(x, y);
 		this.startedSelection = anchor !== undefined;
-		if (!anchor) return;
+		// A press anywhere ends the selection there is, as in a terminal, even where it cannot start one.
+		if (!anchor) {
+			this.clearRange();
+			return;
+		}
 		this.granularity = range ? (clickCount === 2 ? "word" : "line") : "character";
 		this.initialRange = range;
 		this.anchor = range?.start ?? anchor;

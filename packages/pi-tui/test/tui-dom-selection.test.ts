@@ -977,15 +977,15 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
-	it("starts no selection from a press in a box set to none, and keeps the selection there is", async () => {
+	it("starts no selection from a press in a box set to none, and ends the selection there is", async () => {
 		const screen = new Screen(30, 4);
 		try {
 			await screen.show(userMessage("short question"), box({ paddingLeft: 1, userSelect: "none" }, block("status line")));
-			assert.strictEqual(await screen.select([1, 0], [7, 0]), "short");
 			assert.strictEqual(await screen.select([4, 1], [12, 0]), undefined);
+			assert.strictEqual(await screen.select([1, 0], [7, 0]), "short");
 			assert.strictEqual(await screen.click([0, 1]), undefined);
-			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["short", ""]);
-			assert.strictEqual(await screen.copy(), "short");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["", ""]);
+			assert.strictEqual(await screen.copy(), undefined);
 		} finally {
 			screen.stop();
 		}
