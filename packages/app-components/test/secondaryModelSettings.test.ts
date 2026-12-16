@@ -327,9 +327,12 @@ describe('SecondaryModelSettings', () => {
 
     const editingRow = modelRow('Kimi K2');
     expect(editingRow.querySelector('.sm-line1 .sm-controls')).toBeNull();
-    expect(maybeButtonWithText('取消', editingRow)).toBeDefined();
-    expect(maybeButtonWithText('保存', editingRow)).toBeDefined();
+    const editorActions = editingRow.querySelector('.sm-desc-editor .sm-editor-actions');
+    expect(editorActions).not.toBeNull();
+    expect(maybeButtonWithText('取消', editorActions!)).toBeDefined();
+    expect(maybeButtonWithText('保存', editorActions!)).toBeDefined();
     const textarea = editingRow.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(textarea.getAttribute('rows')).toBe('2');
     expect(document.activeElement).toBe(textarea);
     textarea.value = '改成代码评审';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
@@ -340,6 +343,23 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
     expect(updates).toHaveLength(0);
     expect(modelRow('Kimi K2').textContent).toContain('擅长推理');
+
+    modelRow('Kimi K2').querySelector<HTMLElement>('.sm-second')!.click();
+    await nextTick();
+    const shortcutTa = modelRow('Kimi K2').querySelector<HTMLTextAreaElement>('textarea')!;
+    shortcutTa.value = '快捷键保存描述';
+    shortcutTa.dispatchEvent(new Event('input', { bubbles: true }));
+    shortcutTa.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
+    await nextTick();
+    expect(document.activeElement).toBe(modelRow('Kimi K2').querySelector('.sm-second'));
+    expect(updates.at(-1)).toEqual({
+      models: {
+        'kimi/k2': { description: '快捷键保存描述', effort: 'max' },
+        'kimi/highspeed': '快速检索',
+      },
+    });
+
+    await editDescription('Kimi K2', '擅长推理');
 
     await editDescription('Kimi Highspeed', '  深度调试\n多行合并  ');
     expect(updates.at(-1)).toEqual({
@@ -453,12 +473,19 @@ describe('SecondaryModelSettings', () => {
     buttonWithText('添加').click();
     await nextTick();
     expect(updates.at(-1)).toEqual({ followMain: true, models: { 'kimi/highspeed': '适合检索' } });
+    expect(host.querySelector('.sm-rule-row .sm-rule-trigger')).toBeNull();
+    const ruleActions = host.querySelector('.sm-rule-body .sm-editor-actions');
+    expect(ruleActions).not.toBeNull();
+    expect(maybeButtonWithText('取消', ruleActions!)).toBeDefined();
+    expect(maybeButtonWithText('保存', ruleActions!)).toBeDefined();
 
     const ruleTa = host.querySelector<HTMLTextAreaElement>('textarea.sm-rule-ta')!;
+    expect(ruleTa.getAttribute('rows')).toBe('3');
     ruleTa.value = '  常规编码用 Highspeed，复杂推理用主模型  ';
     ruleTa.dispatchEvent(new Event('input', { bubbles: true }));
     ruleTa.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
     await nextTick();
+    expect(document.activeElement).toBe(host.querySelector('.sm-rule-saved-text'));
 
     const savedRule = '常规编码用 Highspeed，复杂推理用主模型';
     expect(updates.at(-1)).toEqual({
@@ -792,5 +819,25 @@ describe('SecondaryModelSettings async config writes', () => {
       models: { 'kimi/k2': '', 'kimi/highspeed': '', 'acme/plain': '' },
     });
     expect(modelRow('Plain Model')).toBeDefined();
+  });
+
+  it('clears lastEmitted when the server echoes config with different key order so later external reloads sync', async () => {
+    const { config } = mount({ followMain: true, models: { 'kimi/k2': '' } }, (_patch, _apply) => {
+      config.value = {
+        models: { 'kimi/k2': '', 'kimi/highspeed': '' },
+        followMain: true,
+      };
+    });
+
+    await openDropdown();
+    menuOption('Kimi Highspeed').click();
+    await nextTick();
+    trigger().click();
+    await nextTick();
+
+    config.value = { models: { 'acme/plain': '外部更新' } };
+    await nextTick();
+    expect(trigger().textContent?.trim()).toBe('Plain Model');
+    expect(modelRow('Plain Model').textContent).toContain('外部更新');
   });
 });

@@ -156,8 +156,22 @@ function effortOptionsFor(alias: string): Array<{ value: string; label: string }
   return values.map((value) => ({ value, label: effortLabel(value) }));
 }
 
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value !== null && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).toSorted()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) sorted[key] = canonicalize(entry);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 function signatureOf(value: AppConfig['secondaryModel']): string {
-  return JSON.stringify(value ?? null);
+  if (!value || Object.keys(value).length === 0) return 'null';
+  return JSON.stringify(canonicalize(value));
 }
 
 function emitConfig(next: AppConfig['secondaryModel']): void {
@@ -290,6 +304,44 @@ function onEffortChange(alias: string, effort: string): void {
   emitSelection();
 }
 
+function hasActiveTextSelection(container: EventTarget | null): boolean {
+  if (!(container instanceof Node)) return false;
+  const selection = window.getSelection?.();
+  if (!selection || selection.isCollapsed || selection.toString().length === 0) return false;
+  return (
+    (selection.anchorNode !== null && container.contains(selection.anchorNode)) ||
+    (selection.focusNode !== null && container.contains(selection.focusNode))
+  );
+}
+
+function focusDescTrigger(alias: string): void {
+  void nextTick(() => {
+    measureListScroll();
+    const rows = sectionRef.value?.querySelectorAll<HTMLElement>('.sm-model-row[data-alias]');
+    const row = [...(rows ?? [])].find((el) => el.dataset.alias === alias);
+    row?.querySelector<HTMLElement>('.sm-second')?.focus({ preventScroll: true });
+  });
+}
+
+function focusRuleTrigger(): void {
+  void nextTick(() => {
+    const target =
+      ruleSavedTextRef.value ??
+      sectionRef.value?.querySelector<HTMLButtonElement>('.sm-rule-trigger');
+    target?.focus({ preventScroll: true });
+  });
+}
+
+function onDescTriggerClick(alias: string, event: MouseEvent): void {
+  if (hasActiveTextSelection(event.currentTarget)) return;
+  startEditDesc(alias);
+}
+
+function onRuleTextClick(event: MouseEvent): void {
+  if (hasActiveTextSelection(event.currentTarget)) return;
+  openRuleEditor();
+}
+
 function startEditDesc(alias: string): void {
   const item = items.value.find((entry) => entry.alias === alias);
   if (!item || editingDescAlias.value === alias) return;
@@ -299,20 +351,25 @@ function startEditDesc(alias: string): void {
   descEditOriginal = item.description;
   descDraft.value = item.description;
   void nextTick(() => {
-    const el = sectionRef.value?.querySelector<HTMLTextAreaElement>('.sm-model-row.is-editing .sm-desc-ta');
-    el?.closest('.sm-model-row')?.scrollIntoView({ block: 'nearest' });
-    el?.focus({ preventScroll: true });
+    measureListScroll();
+    const row = sectionRef.value?.querySelector<HTMLElement>('.sm-model-row.is-editing');
+    row?.scrollIntoView({ block: 'nearest' });
+    row?.querySelector<HTMLTextAreaElement>('.sm-desc-ta')?.focus({ preventScroll: true });
   });
 }
 
-function cancelEditDesc(): void {
+function cancelEditDesc(restoreFocus = false): void {
+  const alias = editingDescAlias.value;
   editingDescAlias.value = null;
+  if (restoreFocus && alias !== null) focusDescTrigger(alias);
+  else void nextTick(measureListScroll);
 }
 
-function onDescKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Enter' || event.shiftKey || isComposingKeyEvent(event)) return;
-  event.preventDefault();
-  saveDesc();
+function onEditorSaveShortcut(event: KeyboardEvent, save: () => void): void {
+  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isComposingKeyEvent(event)) {
+    event.preventDefault();
+    save();
+  }
 }
 
 function shouldSkipBlurSave(event: FocusEvent): boolean {
@@ -327,15 +384,19 @@ function onDescBlur(event: FocusEvent): void {
   saveDesc();
 }
 
-function saveDesc(): void {
+function saveDesc(restoreFocus = false): void {
   const alias = editingDescAlias.value;
   if (alias === null) return;
   const description = normalizeSecondaryModelDescription(descDraft.value);
   editingDescAlias.value = null;
   const current = items.value.find((item) => item.alias === alias);
-  if (!current || current.description === description) return;
-  items.value = items.value.map((item) => (item.alias === alias ? { ...item, description } : item));
-  emitSelection();
+  if (current && current.description !== description) {
+    items.value = items.value.map((item) => (item.alias === alias ? { ...item, description } : item));
+    emitSelection();
+  } else {
+    void nextTick(measureListScroll);
+  }
+  if (restoreFocus) focusDescTrigger(alias);
 }
 
 function onDescPointerEnter(alias: string, event: PointerEvent): void {
@@ -358,15 +419,9 @@ function openRuleEditor(): void {
   });
 }
 
-function cancelRuleEdit(): void {
+function cancelRuleEdit(restoreFocus = false): void {
   ruleEditing.value = false;
-}
-
-function onRuleKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isComposingKeyEvent(event)) {
-    event.preventDefault();
-    saveRule();
-  }
+  if (restoreFocus) focusRuleTrigger();
 }
 
 function onRuleBlur(event: FocusEvent): void {
@@ -374,15 +429,17 @@ function onRuleBlur(event: FocusEvent): void {
   saveRule();
 }
 
-function saveRule(): void {
+function saveRule(restoreFocus = false): void {
   if (!ruleEditing.value) return;
   const nextRule = ruleDraft.value.trim();
   ruleEditing.value = false;
   ruleExpanded.value = false;
-  if (nextRule === rule.value) return;
-  rule.value = nextRule;
-  emitSelection();
+  if (nextRule !== rule.value) {
+    rule.value = nextRule;
+    emitSelection();
+  }
   void nextTick(measureRuleClamp);
+  if (restoreFocus) focusRuleTrigger();
 }
 
 function toggleRuleExpanded(): void {
@@ -499,6 +556,7 @@ onBeforeUnmount(() => {
           <div
             v-for="item in items"
             :key="item.alias"
+            :data-alias="item.alias"
             class="sm-model-row"
             :class="{ 'is-editing': editingDescAlias === item.alias }"
           >
@@ -563,7 +621,7 @@ onBeforeUnmount(() => {
                   :class="{ 'is-empty': !item.description }"
                   role="button"
                   tabindex="0"
-                  @click="startEditDesc(item.alias)"
+                  @click="onDescTriggerClick(item.alias, $event)"
                   @keydown.enter.prevent="startEditDesc(item.alias)"
                   @keydown.space.prevent="startEditDesc(item.alias)"
                   @pointerenter="onDescPointerEnter(item.alias, $event)"
@@ -571,38 +629,36 @@ onBeforeUnmount(() => {
                   {{ item.description || t('settings.secondaryModelAddDescription') }}
                 </div>
               </Tooltip>
-              <div v-else class="sm-desc-editor">
+              <div v-else class="sm-editor sm-desc-editor">
                 <Textarea
                   v-model="descDraft"
                   class="sm-desc-ta"
                   size="sm"
-                  :rows="1"
+                  :rows="2"
                   :autosize="true"
                   :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
                   :aria-label="t('settings.secondaryModelEditDescription')"
-                  @keydown="onDescKeydown"
-                  @keydown.esc.stop="cancelEditDesc"
+                  @keydown="onEditorSaveShortcut($event, () => saveDesc(true))"
+                  @keydown.esc.stop="cancelEditDesc(true)"
                   @blur="onDescBlur"
                   @compositionstart="handleCompositionStart"
                   @compositionend="handleCompositionEnd"
                 />
-                <div class="sm-desc-actions">
+                <div class="sm-editor-actions">
                   <Button
                     variant="secondary"
-                    size="xs"
                     data-sm-skip-blur-save
                     @pointerdown.prevent
                     @mousedown.prevent
-                    @click="cancelEditDesc"
+                    @click="cancelEditDesc(false)"
                   >
                     {{ t('common.cancel') }}
                   </Button>
                   <Button
                     variant="primary"
-                    size="xs"
                     @pointerdown.prevent
                     @mousedown.prevent
-                    @click="saveDesc"
+                    @click="saveDesc(false)"
                   >
                     {{ t('settings.secondaryModelSave') }}
                   </Button>
@@ -618,46 +674,48 @@ onBeforeUnmount(() => {
           {{ t('settings.secondaryModelRuleLabel') }}
           <span class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
         </span>
-        <Button v-if="!ruleEditing" variant="secondary" @click="openRuleEditor">
+        <Button v-if="!ruleEditing" class="sm-rule-trigger" variant="secondary" @click="openRuleEditor">
           {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
         </Button>
-        <div v-else class="sm-btn-group">
-          <Button
-            variant="secondary"
-            data-sm-skip-blur-save
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="cancelRuleEdit"
-          >
-            {{ t('common.cancel') }}
-          </Button>
-          <Button
-            variant="primary"
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="saveRule"
-          >
-            {{ t('settings.secondaryModelSave') }}
-          </Button>
-        </div>
       </div>
 
       <div v-if="ruleEditing" class="sm-rule-body">
-        <Textarea
-          ref="ruleTextareaRef"
-          v-model="ruleDraft"
-          class="sm-rule-ta"
-          size="sm"
-          :rows="1"
-          :autosize="true"
-          :placeholder="t('settings.secondaryModelRulePlaceholder')"
-          :aria-label="t('settings.secondaryModelRuleLabel')"
-          @keydown="onRuleKeydown"
-          @keydown.esc.stop="cancelRuleEdit"
-          @blur="onRuleBlur"
-          @compositionstart="handleCompositionStart"
-          @compositionend="handleCompositionEnd"
-        />
+        <div class="sm-editor">
+          <Textarea
+            ref="ruleTextareaRef"
+            v-model="ruleDraft"
+            class="sm-rule-ta"
+            size="sm"
+            :rows="3"
+            :autosize="true"
+            :placeholder="t('settings.secondaryModelRulePlaceholder')"
+            :aria-label="t('settings.secondaryModelRuleLabel')"
+            @keydown="onEditorSaveShortcut($event, () => saveRule(true))"
+            @keydown.esc.stop="cancelRuleEdit(true)"
+            @blur="onRuleBlur"
+            @compositionstart="handleCompositionStart"
+            @compositionend="handleCompositionEnd"
+          />
+          <div class="sm-editor-actions">
+            <Button
+              variant="secondary"
+              data-sm-skip-blur-save
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="cancelRuleEdit(false)"
+            >
+              {{ t('common.cancel') }}
+            </Button>
+            <Button
+              variant="primary"
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="saveRule(false)"
+            >
+              {{ t('settings.secondaryModelSave') }}
+            </Button>
+          </div>
+        </div>
       </div>
 
       <div v-else-if="rule" class="sm-rule-body">
@@ -668,7 +726,7 @@ onBeforeUnmount(() => {
             :class="{ 'is-expanded': ruleExpanded }"
             role="button"
             tabindex="0"
-            @click="openRuleEditor"
+            @click="onRuleTextClick"
             @keydown.enter.prevent="openRuleEditor"
             @keydown.space.prevent="openRuleEditor"
           >
@@ -717,7 +775,7 @@ onBeforeUnmount(() => {
 }
 .sm-model-list-wrap {
   --sm-list-indent: var(--space-4);
-  --sm-scrollbar-w: 6px;
+  --sm-scrollbar-w: var(--space-1-5);
   position: relative;
   margin-inline: calc(var(--space-4) + var(--sm-list-indent)) var(--space-4);
   border-top: var(--p-hairline) solid var(--color-line);
@@ -728,7 +786,7 @@ onBeforeUnmount(() => {
   position: absolute;
   left: calc(-1 * var(--sm-list-indent));
   right: 0;
-  height: 24px;
+  height: var(--space-6);
   pointer-events: none;
   z-index: 1;
 }
@@ -761,15 +819,15 @@ onBeforeUnmount(() => {
 .sm-model-head {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 10px 0;
+  gap: var(--space-05);
+  padding: var(--space-3) 0;
 }
 .sm-line1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  min-height: 32px;
+  min-height: var(--space-8);
 }
 .sm-title {
   flex: 1;
@@ -777,7 +835,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 .sm-name {
   flex: 0 1 auto;
@@ -785,7 +843,7 @@ onBeforeUnmount(() => {
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
-  line-height: 20px;
+  line-height: var(--leading-normal);
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -796,7 +854,7 @@ onBeforeUnmount(() => {
 .sm-second {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: var(--leading-normal);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -812,7 +870,7 @@ onBeforeUnmount(() => {
 }
 .sm-provider::before {
   content: '·';
-  margin-right: 6px;
+  margin-right: var(--space-1-5);
   opacity: 0.65;
 }
 .sm-provider-badge {
@@ -822,7 +880,7 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 .sm-effort {
   width: 112px;
@@ -853,54 +911,26 @@ onBeforeUnmount(() => {
 .sm-second.is-empty:hover {
   color: var(--color-accent);
 }
-.sm-desc-editor {
+.sm-editor {
   display: flex;
-  align-items: flex-start;
-  gap: 6px;
+  flex-direction: column;
+  gap: var(--space-2);
   min-width: 0;
 }
-.sm-desc-actions,
-.sm-btn-group {
-  flex: none;
-  display: inline-flex;
+.sm-desc-editor {
+  margin-top: var(--space-1);
+}
+.sm-editor-actions {
+  display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
-.sm-desc-actions {
-  margin: -4px 0;
+.sm-desc-ta {
+  max-height: 132px;
 }
-.sm-model-row .sm-desc-ta,
-.sm-rule-body .sm-rule-ta {
-  --sm-field-inset-x: 6px;
-  --sm-field-inset-y: 3px;
-  display: block;
-  min-height: 0;
-  padding: calc(var(--sm-field-inset-y) - 1px) calc(var(--sm-field-inset-x) - 1px);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-xs);
-  background: var(--color-surface-overlay);
-  box-shadow: none;
-  resize: none;
-}
-.sm-model-row .sm-desc-ta:focus,
-.sm-rule-body .sm-rule-ta:focus {
-  border-color: var(--color-accent);
-  box-shadow: none;
-}
-.sm-model-row .sm-desc-ta {
-  flex: 1;
-  width: auto;
-  margin: calc(-1 * var(--sm-field-inset-y)) 0 calc(-1 * var(--sm-field-inset-y)) calc(-1 * var(--sm-field-inset-x));
-  max-height: 96px;
-  font-size: var(--text-xs);
-  line-height: 18px;
-}
-.sm-rule-body .sm-rule-ta {
-  width: calc(100% + 2 * var(--sm-field-inset-x));
-  margin: calc(-1 * var(--sm-field-inset-y)) calc(-1 * var(--sm-field-inset-x));
+.sm-rule-ta {
   max-height: 186px;
-  font-size: var(--text-sm);
-  line-height: 20px;
 }
 .sm-desc-ta.is-autosize,
 .sm-rule-ta.is-autosize {
@@ -921,8 +951,8 @@ onBeforeUnmount(() => {
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   color: var(--color-text-muted);
-  line-height: 20px;
-  max-height: 80px;
+  line-height: var(--leading-normal);
+  max-height: calc(4 * 1em * var(--leading-normal));
   overflow: hidden;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -942,7 +972,7 @@ onBeforeUnmount(() => {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 22px;
+  height: var(--space-6);
   background: linear-gradient(transparent, var(--color-surface));
   pointer-events: none;
 }
@@ -954,8 +984,8 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  margin-top: 6px;
-  padding: 2px 0;
+  margin-top: var(--space-1-5);
+  padding: var(--space-05) 0;
   border: none;
   background: transparent;
   color: var(--color-text-muted);
@@ -967,8 +997,8 @@ onBeforeUnmount(() => {
   color: var(--color-text);
 }
 .sm-rule-toggle :deep(svg) {
-  width: 12px;
-  height: 12px;
+  width: var(--space-3);
+  height: var(--space-3);
   transition: transform var(--duration-base) var(--ease-out);
 }
 .sm-rule-toggle.is-expanded :deep(svg) {
