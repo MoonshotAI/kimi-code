@@ -24,7 +24,6 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
-import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
@@ -138,11 +137,6 @@ function registerTowerToolServices(target: TestInstantiationService): void {
     target.set(tool.id, new SyncDescriptor(tool.ctor));
   }
   target.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
-  target.set(IAgentToolActivationService, {
-    _serviceBrand: undefined,
-    activate: async () => {},
-    activeToolDescriptions: () => [],
-  });
   if (target.get(IAgentToolPolicyService) === undefined) {
     target.set(IAgentToolPolicyService, { isToolActive: () => true } as unknown as IAgentToolPolicyService);
   }

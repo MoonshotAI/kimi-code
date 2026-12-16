@@ -8,7 +8,6 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { AgentPermissionModeService } from '#/agent/permissionMode/permissionModeService';
-import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -73,11 +72,6 @@ describe('SessionPermissionModeCoordinator', () => {
       } as unknown as IAgentToolExecutorService);
       agentIx.set(IAgentToolPolicyService, { isToolActive: () => true } as unknown as IAgentToolPolicyService);
       agentIx.set(IAgentToolRegistryService, { list: () => [] } as unknown as IAgentToolRegistryService);
-      agentIx.set(IAgentToolActivationService, {
-        _serviceBrand: undefined,
-        activate: async () => {},
-        activeToolDescriptions: () => [],
-      });
       agentIx.stub(IFlagService, stubFlag(false));
       agentIx.set(IAgentTowerService, new SyncDescriptor(AgentTowerService));
       agentIx.get(IAgentTowerService);

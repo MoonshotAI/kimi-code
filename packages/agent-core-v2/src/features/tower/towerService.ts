@@ -2,7 +2,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
-import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
+import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
@@ -17,7 +17,6 @@ import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import {
   denyToolExecution,
   IAgentToolApprovalService,
@@ -153,7 +152,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
-    @IInstantiationService private readonly instantiation: IInstantiationService,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
     @ISessionContext private readonly sessionCtx: ISessionContext,
@@ -1258,11 +1257,8 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private async reconcileRestoredTools(): Promise<void> {
     if (this.agentCtx.agentId !== 'main' || !this.canUseTowerExec()) return;
     this.migrateRestoredActiveTools();
-    await this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolActivationService).activate());
     const info = this.toolPolicy.isToolActive(TOWER_EXEC_TOOL_NAME)
-      ? this.instantiation.invokeFunction((accessor) =>
-          accessor.get(IAgentToolRegistryService).list().find((entry) => entry.name === TOWER_EXEC_TOOL_NAME),
-        )
+      ? this.toolRegistry.list().find((entry) => entry.name === TOWER_EXEC_TOOL_NAME)
       : undefined;
     if (info === undefined) {
       if (!this.isActive) return;
