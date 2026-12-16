@@ -663,7 +663,7 @@ const persistedModelCount = computed(() => {
         <Button v-if="props.mode === 'edit'" variant="secondary" danger :disabled="deleting" @click="requestDelete">
           {{ t('providers.deleteProvider') }}
         </Button>
-        <Button v-if="registry !== undefined" variant="outline" :disabled="deleting" @click="confirmRemoveRegistry">
+        <Button v-if="registry !== undefined" variant="secondary" danger :disabled="deleting" @click="confirmRemoveRegistry">
           {{ t('providers.registry.remove') }}
         </Button>
         <span class="spacer" />
