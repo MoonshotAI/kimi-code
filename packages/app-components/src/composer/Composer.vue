@@ -88,7 +88,7 @@ import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/compo
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, promptStore } from '@moonshot-ai/app-client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -1921,8 +1921,12 @@ function dispatchBuiltinCommand(
 }
 
 function handleRunningSend(delivery: 'steer' | 'queue'): void {
-  if (sending.value) return;
   const decision = currentSubmitDecision();
+  if (sending.value) {
+    const sid = sessionId.value;
+    if (delivery !== 'queue' || starting.value || !sid || !promptStore().serverHasQueuedPendingSubmissions(sid)) return;
+    if (decision.kind !== 'submit' && decision.kind !== 'multi-skill-activation') return;
+  }
   const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
   if (
     !isCompact &&

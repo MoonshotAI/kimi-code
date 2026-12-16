@@ -118,7 +118,6 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     pushOperationFailure,
     mapSendAuthFailure,
   });
-  const pendingSubmitBySession = new Map<string, { promise: Promise<void>; resolve: () => void }>();
   const unsentPrompts = new Map<string, { stopped: boolean }>();
   const importedHeldFailures = new Set<string>();
   const sentToWorktreeHold = new Map<string, { promptId: string; prompt: PromptEnvelope }>();
@@ -576,37 +575,18 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     return true;
   }
 
-  const submitsInFlightBySession = new Map<string, number>();
   const reordersInFlightBySession = new Map<string, number>();
   const reorderChainBySession = new Map<string, Promise<void>>();
 
-  function beginSubmitFlight(sid: string): {
-    sessionGenAtEntry: number;
-    endFlight: () => void;
-  } {
-    let resolveSubmitReady!: () => void;
-    const submitReady = {
-      promise: new Promise<void>((resolve) => {
-        resolveSubmitReady = resolve;
-      }),
-      resolve: () => resolveSubmitReady(),
-    };
-    pendingSubmitBySession.set(sid, submitReady);
+  function beginSubmitFlight(sid: string, promptId?: string) {
     const sessionGenAtEntry = permissionsStore().sessionTeardownGenFor(sid);
     permissionsStore().noteSubmitPrepStart(sid);
-    submitsInFlightBySession.set(sid, (submitsInFlightBySession.get(sid) ?? 0) + 1);
-    promptStore().setInFlight(sid, true);
+    const submission = promptStore().beginSubmission(sid, promptId);
     return {
       sessionGenAtEntry,
+      hasOthers: submission.hasOthers,
       endFlight: () => {
-        submitReady.resolve();
-        if (pendingSubmitBySession.get(sid) === submitReady) pendingSubmitBySession.delete(sid);
-        const remaining = (submitsInFlightBySession.get(sid) ?? 1) - 1;
-        if (remaining > 0) submitsInFlightBySession.set(sid, remaining);
-        else {
-          submitsInFlightBySession.delete(sid);
-          promptStore().setInFlight(sid, false);
-        }
+        submission.finish();
         permissionsStore().noteSubmitPrepEnd(sid);
       },
     };
@@ -629,11 +609,11 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     },
   ): Promise<'ok' | 'rejected' | 'queued'> {
     if (opts?.throughWorktreeHold === true ? worktreeBlocksSend(sid) : queueHeld(sid)) return 'rejected';
-    const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
+    const promptId = opts?.deliveryAttempt?.promptId ?? newPromptId();
+    const { sessionGenAtEntry, hasOthers, endFlight } = beginSubmitFlight(sid, promptId);
     const { text, skills } = prompt;
     let delivery = opts?.delivery ?? 'queue';
     const tempId = nextOptimisticMsgId();
-    const promptId = opts?.deliveryAttempt?.promptId ?? newPromptId();
     const unsent = { stopped: false };
     unsentPrompts.set(promptId, unsent);
     let outcome: 'ok' | 'rejected' | 'queued' | null = null;
@@ -656,7 +636,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
         opts?.throughWorktreeHold !== true &&
         delivery !== 'steer' &&
         (activity.value !== 'idle' ||
-          (submitsInFlightBySession.get(sid) ?? 0) > 1 ||
+          hasOthers() ||
           promptStore().isContinueTurnStarting(sid) ||
           isMainTurnRunning?.(sid) === true ||
           isCompacting?.(sid) === true ||

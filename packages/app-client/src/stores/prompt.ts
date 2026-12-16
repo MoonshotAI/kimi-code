@@ -20,6 +20,7 @@ export function movedQueue(
 export const usePromptStore = defineStore('kimi.prompt', () => {
   const queueBySession = ref<Record<string, readonly AppQueuedInput[]>>({});
   const confirmedQueueBySession = new Map<string, readonly AppQueuedInput[]>();
+  const pendingSubmissions = new Map<string, Set<{ promptId?: string }>>();
   const queueSnapshotWaiters = new Map<string, Set<string>>();
   const pendingCompactionBySession = ref<Record<string, PendingCompaction>>({});
 
@@ -220,6 +221,34 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     inFlightBySession.value = { ...inFlightBySession.value, [sid]: value };
   }
 
+  function beginSubmission(sid: string, promptId?: string) {
+    const pending = pendingSubmissions.get(sid) ?? new Set<{ promptId?: string }>();
+    const submission = { promptId };
+    pending.add(submission);
+    pendingSubmissions.set(sid, pending);
+    setInFlight(sid, true);
+    return {
+      hasOthers: () => pending.size > 1,
+      finish: () => {
+        pending.delete(submission);
+        if (pending.size > 0 || pendingSubmissions.get(sid) !== pending) return;
+        pendingSubmissions.delete(sid);
+        setInFlight(sid, false);
+      },
+    };
+  }
+
+  function serverHasQueuedPendingSubmissions(sid: string): boolean {
+    const pending = pendingSubmissions.get(sid);
+    const confirmed = confirmedQueueBySession.get(sid);
+    if (!pending?.size || !confirmed?.length || queueSnapshotWaiters.has(sid)) return false;
+    const ids = new Set(confirmed.map(input => input.promptId));
+    for (const { promptId } of pending) {
+      if (promptId === undefined || !ids.has(promptId)) return false;
+    }
+    return true;
+  }
+
   function addOptimisticMessage(sid: string, message: AppMessage): void {
     optimisticMessagesBySession.value = {
       ...optimisticMessagesBySession.value,
@@ -373,6 +402,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   function clearInFlight(sid: string): void {
+    pendingSubmissions.delete(sid);
     if (inFlightBySession.value[sid] === undefined) return;
     const next = { ...inFlightBySession.value };
     delete next[sid];
@@ -410,6 +440,8 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     noteCompactionSettled,
     hasUnsettledCompaction,
     setInFlight,
+    beginSubmission,
+    serverHasQueuedPendingSubmissions,
     addOptimisticMessage,
     setOptimisticMessages,
     removeOptimisticMessage,
