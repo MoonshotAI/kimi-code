@@ -17,7 +17,7 @@ function launched(request: ModelRequest, callId: string): string {
 const files = { 'north.ready': '', 'south.ready': '' };
 
 scenario('reads a live log and stops only the approved task from a list of two commands', { workspace: files }, async ({ product, model, workspace }) => {
-  const gate = 'while [ ! -f release.txt ]; do sleep 0.1; done';
+  const gate = `node -e "const fs = require('node:fs'); const watcher = fs.watch('.', check); function check() { if (fs.existsSync('release.txt')) watcher.close(); } check();"`;
   const north = 'Watch the north route';
   const south = 'Watch the south route';
   model.script(
