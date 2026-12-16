@@ -333,16 +333,17 @@ function onLogout(): void {
           </button>
           <div class="pref-inset-sep" />
 
-          <button type="button" class="pref-row pref-line-btn pref-conversation-entry" @click="view = 'conversation'">
-            <span class="pref-row-main row-inline">{{ t('mobile.tabSessions') }}</span>
-            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
-          </button>
-          <div class="pref-inset-sep" />
-
           <div class="pref-line pref-lang-line">
             <span class="pref-line-label">{{ t('sidebar.language') }}</span>
             <LanguageSwitcher size="sm" panel="mobile_settings" />
           </div>
+        </div>
+
+        <div class="pref-card">
+          <button type="button" class="pref-row pref-line-btn pref-conversation-entry" @click="view = 'conversation'">
+            <span class="pref-row-main row-inline">{{ t('mobile.tabSessions') }}</span>
+            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
         </div>
 
         <div class="m-pref-version">

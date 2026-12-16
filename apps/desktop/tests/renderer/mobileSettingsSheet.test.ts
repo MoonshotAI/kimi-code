@@ -531,6 +531,10 @@ describe('mobile settings conversation subpage and version footer', () => {
     const home = document.querySelector<HTMLElement>('.pref-home')!;
     const entry = home.querySelector<HTMLButtonElement>('.pref-conversation-entry');
     expect(entry).not.toBeNull();
+    const card = entry!.closest('.pref-card');
+    expect(card).not.toBeNull();
+    expect(card!.textContent).not.toContain('外观');
+    expect(card!.textContent).not.toContain('语言');
     expect(home.querySelector('.pref-conversation-sub')).toBeNull();
 
     entry!.click();
