@@ -118,15 +118,22 @@ function providerEntryFromToml(data: Record<string, unknown>): Record<string, un
   return out;
 }
 
-export const providersToToml = (value: unknown, rawSnake: unknown): unknown => {
+function entriesToToml(
+  value: unknown,
+  rawSnake: unknown,
+  entryToToml: (entry: Record<string, unknown>, rawEntry: unknown) => Record<string, unknown>,
+): unknown {
   if (!isPlainObject(value)) return value;
   const rawSub = cloneRecord(rawSnake);
   const out: Record<string, unknown> = {};
   for (const [name, entry] of Object.entries(value)) {
-    out[name] = isPlainObject(entry) ? providerEntryToToml(entry, rawSub[name]) : entry;
+    out[name] = isPlainObject(entry) ? entryToToml(entry, rawSub[name]) : entry;
   }
   return out;
-};
+}
+
+export const providersToToml = (value: unknown, rawSnake: unknown): unknown =>
+  entriesToToml(value, rawSnake, providerEntryToToml);
 
 function providerEntryToToml(
   provider: Record<string, unknown>,
@@ -194,26 +201,22 @@ export const providerRegistriesFromToml = (rawSnake: unknown): unknown => {
   return out;
 };
 
-export const providerRegistriesToToml = (value: unknown, rawSnake: unknown): unknown => {
-  if (!isPlainObject(value)) return value;
-  const rawSub = cloneRecord(rawSnake);
-  const out: Record<string, unknown> = {};
-  for (const [id, entry] of Object.entries(value)) {
-    if (!isPlainObject(entry)) {
-      out[id] = entry;
-      continue;
-    }
-    const merged = cloneRecord(rawSub[id]);
-    for (const key of PROVIDER_REGISTRY_OPTIONAL_FIELDS) {
-      if (entry[key] === undefined) delete merged[camelToSnake(key)];
-    }
-    for (const [key, field] of Object.entries(entry)) {
-      setDefined(merged, camelToSnake(key), field);
-    }
-    out[id] = merged;
+export const providerRegistriesToToml = (value: unknown, rawSnake: unknown): unknown =>
+  entriesToToml(value, rawSnake, providerRegistryEntryToToml);
+
+function providerRegistryEntryToToml(
+  registry: Record<string, unknown>,
+  rawRegistry: unknown,
+): Record<string, unknown> {
+  const out = cloneRecord(rawRegistry);
+  for (const key of PROVIDER_REGISTRY_OPTIONAL_FIELDS) {
+    if (registry[key] === undefined) delete out[camelToSnake(key)];
+  }
+  for (const [key, field] of Object.entries(registry)) {
+    setDefined(out, camelToSnake(key), field);
   }
   return out;
-};
+}
 
 registerConfigSection(PROVIDER_REGISTRIES_SECTION, ProviderRegistriesSectionSchema, {
   defaultValue: {},

@@ -104,6 +104,41 @@ async function loadConfig(core: Scope): Promise<IConfigService> {
   return config;
 }
 
+interface WritableProvider {
+  readonly config: IConfigService;
+  readonly providers: ProvidersSection;
+  readonly target: NonNullable<ProvidersSection[string]>;
+}
+
+function withWritableProvider(
+  core: Scope,
+  providerId: string,
+  reply: { send(payload: unknown): unknown },
+  requestId: string,
+  write: (provider: WritableProvider) => Promise<void>,
+): Promise<void> {
+  return enqueueProviderWrite(async () => {
+    const config = await loadConfig(core);
+    const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+    const target = providers[providerId];
+    if (target === undefined) {
+      reply.send(errEnvelope(ErrorCode.PROVIDER_NOT_FOUND, `provider ${providerId} does not exist`, requestId));
+      return;
+    }
+    if (target.oauth !== undefined) {
+      reply.send(
+        errEnvelope(
+          ErrorCode.PROVIDER_OAUTH_MANAGED,
+          `provider ${providerId} is managed by OAuth login; use POST /oauth/logout instead`,
+          requestId,
+        ),
+      );
+      return;
+    }
+    await write({ config, providers, target });
+  });
+}
+
 async function loadDiscovery(core: Scope): Promise<IProviderDiscoveryService> {
   await core.accessor.get(IConfigService).ready;
   return core.accessor.get(IProviderDiscoveryService);
@@ -325,31 +360,8 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'replaceProvider',
     },
     async (req, reply) => {
-      await enqueueProviderWrite(async () => {
-        const config = await loadConfig(core);
-        const { provider_id } = req.params;
-        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-        const target = providers[provider_id];
-        if (target === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_NOT_FOUND,
-              `provider ${provider_id} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (target.oauth !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_OAUTH_MANAGED,
-              `provider ${provider_id} is managed by OAuth login; use POST /oauth/logout instead`,
-              req.id,
-            ),
-          );
-          return;
-        }
+      const { provider_id } = req.params;
+      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers, target }) => {
         if (target.registry !== undefined) {
           const error = await replaceRegistryProvider(config, providers, provider_id, target, req.body);
           if (error !== undefined) {
@@ -756,31 +768,8 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'deleteProvider',
     },
     async (req, reply) => {
-      await enqueueProviderWrite(async () => {
-        const config = await loadConfig(core);
-        const { provider_id } = req.params;
-        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-        const target = providers[provider_id];
-        if (target === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_NOT_FOUND,
-              `provider ${provider_id} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (target.oauth !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_OAUTH_MANAGED,
-              `provider ${provider_id} is managed by OAuth login; use POST /oauth/logout instead`,
-              req.id,
-            ),
-          );
-          return;
-        }
+      const { provider_id } = req.params;
+      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers }) => {
 
         const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
         const restProviders = { ...providers };
