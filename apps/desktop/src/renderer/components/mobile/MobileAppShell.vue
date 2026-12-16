@@ -455,6 +455,16 @@ const listSharedProps = computed(() => ({
   activeWorkspaceId: props.activeWorkspaceId,
   activeId: props.activeId,
   attentionBySession: props.attentionBySession,
+  onSelect: onPickSession,
+  onCreateInWorkspace: onCreateInWorkspace,
+  onMenuProject: openProjectMenu,
+  onRename: (id: string, title: string) => emit('renameSession', id, title),
+  onArchive: (id: string) => emit('archiveSession', id),
+  onDelete: (id: string) => emit('deleteSession', id),
+  onTogglePin: (id: string) => emit('togglePin', id),
+  onLoadMore: (id: string) => emit('loadMore', id),
+  onEnsureFlatSessions: () => emit('ensureFlatSessions'),
+  onLoadMoreFlatSessions: () => emit('loadMoreFlatSessions'),
 }));
 
 defineExpose({ openAddProject });
@@ -485,15 +495,6 @@ defineExpose({ openAddProject });
             :fixed-workspace-id="wideProjectFilterId"
             :show-mode-switch="false"
             :show-search="false"
-            @select="onPickSession"
-            @create-in-workspace="onCreateInWorkspace"
-            @rename="(id, title) => emit('renameSession', id, title)"
-            @archive="(id) => emit('archiveSession', id)"
-            @delete="(id) => emit('deleteSession', id)"
-            @toggle-pin="(id) => emit('togglePin', id)"
-            @load-more="(id) => emit('loadMore', id)"
-            @ensure-flat-sessions="emit('ensureFlatSessions')"
-            @load-more-flat-sessions="emit('loadMoreFlatSessions')"
           />
         </div>
       </template>
@@ -551,16 +552,6 @@ defineExpose({ openAddProject });
             <MobileSessionListView
               v-bind="listSharedProps"
               :compact="isWideMobile"
-              @select="onPickSession"
-              @create-in-workspace="onCreateInWorkspace"
-              @rename="(id, title) => emit('renameSession', id, title)"
-              @archive="(id) => emit('archiveSession', id)"
-              @delete="(id) => emit('deleteSession', id)"
-              @toggle-pin="(id) => emit('togglePin', id)"
-              @load-more="(id) => emit('loadMore', id)"
-              @ensure-flat-sessions="emit('ensureFlatSessions')"
-              @load-more-flat-sessions="emit('loadMoreFlatSessions')"
-              @menu-project="openProjectMenu"
             />
           </div>
           <div v-show="activeTab === 'projects'" class="ms-tab-pane">
@@ -632,16 +623,6 @@ defineExpose({ openAddProject });
           v-bind="listSharedProps"
           :fixed-workspace-id="activeOverlay.workspaceId"
           :show-mode-switch="false"
-          @select="onPickSession"
-          @create-in-workspace="onCreateInWorkspace"
-          @rename="(id, title) => emit('renameSession', id, title)"
-          @archive="(id) => emit('archiveSession', id)"
-          @delete="(id) => emit('deleteSession', id)"
-          @toggle-pin="(id) => emit('togglePin', id)"
-          @load-more="(id) => emit('loadMore', id)"
-          @ensure-flat-sessions="emit('ensureFlatSessions')"
-          @load-more-flat-sessions="emit('loadMoreFlatSessions')"
-          @menu-project="openProjectMenu"
         />
         <MobileDeviceDetail
           v-else-if="activeOverlay.kind === 'deviceDetail'"

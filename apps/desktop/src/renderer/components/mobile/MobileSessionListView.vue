@@ -11,6 +11,7 @@ import { SESSIONS_EXPAND_BATCH } from '@moonshot-ai/app-client/client';
 import { BottomSheet } from '@moonshot-ai/app-components';
 import { Button, Icon, Input, SegmentedControl } from '@moonshot-ai/app-ui';
 import MobileSessionRow from './MobileSessionRow.vue';
+import MobileSessionGroup from './MobileSessionGroup.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -180,23 +181,6 @@ function displayLimitFor(g: WorkspaceGroup): number {
   return visibleLimits.value.get(g.workspace.id) ?? g.initialCount;
 }
 
-function visibleSessions(group: WorkspaceGroup, items: Session[]): Session[] {
-  const head = items.slice(0, displayLimitFor(group));
-  if (props.activeId && !head.some((s) => s.id === props.activeId)) {
-    const active = items.find((s) => s.id === props.activeId);
-    if (active) return [...head, active];
-  }
-  return head;
-}
-
-function canExpand(group: WorkspaceGroup, items: Session[]): boolean {
-  return items.length > displayLimitFor(group) || group.hasMore || group.loadingMore;
-}
-
-function canCollapse(group: WorkspaceGroup): boolean {
-  return displayLimitFor(group) > group.initialCount;
-}
-
 function onExpand(group: WorkspaceGroup): void {
   const next = displayLimitFor(group) + SESSIONS_EXPAND_BATCH;
   const limits = new Map(visibleLimits.value);
@@ -301,73 +285,23 @@ function deleteFromSheet(id: string): void {
         </div>
         <div v-show="!pinnedSectionCollapsed" class="msl-pinned-body">
           <template v-for="item in visiblePinnedItems" :key="item.key">
-            <div v-if="item.kind === 'workspace'" class="grp msl-pinned-grp">
-              <div
-                class="grp-hd"
-                role="button"
-                tabindex="0"
-                @click="toggleCollapse(item.group.workspace.id)"
-                @keydown.enter="toggleCollapse(item.group.workspace.id)"
-              >
-                <Icon class="grp-folder" name="folder-closed" size="md" />
-                <span class="grp-name">{{ item.group.workspace.name }}</span>
-                <span class="grp-sp" />
-                <button
-                  type="button"
-                  class="grp-add"
-                  :aria-label="t('workspace.newInGroup')"
-                  @click.stop="emit('createInWorkspace', item.group.workspace.id)"
-                >
-                  <Icon name="plus" size="sm" />
-                </button>
-                <button
-                  type="button"
-                  class="grp-more"
-                  :aria-label="t('sidebar.options')"
-                  @click.stop="emit('menuProject', item.group.workspace.id)"
-                >
-                  <Icon name="dots-horizontal" size="sm" />
-                </button>
-                <Icon
-                  class="grp-chev"
-                  name="chevron-down"
-                  size="sm"
-                  :style="{ transform: isCollapsed(item.group.workspace.id) ? 'rotate(-90deg)' : 'rotate(0deg)' }"
-                />
-              </div>
-              <div v-show="!isCollapsed(item.group.workspace.id)" class="grp-body">
-                <div v-if="item.items.length === 0" class="mempty small">{{ t('sidebar.noSessions') }}</div>
-                <MobileSessionRow
-                  v-for="s in visibleSessions(item.group, item.items)"
-                  :key="s.id"
-                  :session="s"
-                  :active="s.id === activeId"
-                  :show-project="false"
-                  :attention-count="attentionBySession[s.id] ?? 0"
-                  @select="(id) => emit('select', id)"
-                  @menu="openSessionSheet"
-                />
-                <div v-if="canExpand(item.group, item.items) || canCollapse(item.group)" class="mshow-more-row">
-                  <button
-                    v-if="canExpand(item.group, item.items)"
-                    type="button"
-                    class="mshow-more"
-                    :disabled="item.group.loadingMore"
-                    @click.stop="onExpand(item.group)"
-                  >
-                    {{ item.group.loadingMore ? t('sidebar.loadingMore') : t('sidebar.showMore') }}
-                  </button>
-                  <button
-                    v-if="canCollapse(item.group)"
-                    type="button"
-                    class="mshow-more"
-                    @click.stop="onCollapse(item.group.workspace.id)"
-                  >
-                    {{ t('sidebar.showLess') }}
-                  </button>
-                </div>
-              </div>
-            </div>
+            <MobileSessionGroup
+              v-if="item.kind === 'workspace'"
+              class="msl-pinned-grp"
+              :group="item.group"
+              :items="item.items"
+              :display-limit="displayLimitFor(item.group)"
+              :active-id="activeId"
+              :collapsed="isCollapsed(item.group.workspace.id)"
+              :attention-by-session="attentionBySession"
+              @toggle="toggleCollapse(item.group.workspace.id)"
+              @create-in-workspace="(id) => emit('createInWorkspace', id)"
+              @menu-project="(id) => emit('menuProject', id)"
+              @select="(id) => emit('select', id)"
+              @session-menu="openSessionSheet"
+              @expand="onExpand(item.group)"
+              @collapse="onCollapse(item.group.workspace.id)"
+            />
             <div v-else class="msl-pinned-row">
               <MobileSessionRow
                 :session="item.session"
@@ -386,74 +320,23 @@ function deleteFromSheet(id: string): void {
         <div v-if="filteredGroups.length === 0 && !hasVisiblePinned" class="mempty">
           {{ normalizedQuery ? t('mobile.noMatchingSessions') : t('workspace.noWorkspace') }}
         </div>
-        <div v-for="{ group, items } in filteredGroups" :key="group.workspace.id" class="grp">
-          <div
-            class="grp-hd"
-            role="button"
-            tabindex="0"
-            @click="toggleCollapse(group.workspace.id)"
-            @keydown.enter="toggleCollapse(group.workspace.id)"
-          >
-            <Icon class="grp-folder" name="folder-closed" size="md" />
-            <span class="grp-name">{{ group.workspace.name }}</span>
-            <span class="grp-sp" />
-            <button
-              type="button"
-              class="grp-add"
-              :aria-label="t('workspace.newInGroup')"
-              @click.stop="emit('createInWorkspace', group.workspace.id)"
-            >
-              <Icon name="plus" size="sm" />
-            </button>
-            <button
-              type="button"
-              class="grp-more"
-              :aria-label="t('sidebar.options')"
-              @click.stop="emit('menuProject', group.workspace.id)"
-            >
-              <Icon name="dots-horizontal" size="sm" />
-            </button>
-            <Icon
-              class="grp-chev"
-              name="chevron-down"
-              size="sm"
-              :style="{ transform: isCollapsed(group.workspace.id) ? 'rotate(-90deg)' : 'rotate(0deg)' }"
-            />
-          </div>
-
-          <div v-show="!isCollapsed(group.workspace.id)" class="grp-body">
-            <div v-if="items.length === 0" class="mempty small">{{ t('sidebar.noSessions') }}</div>
-            <MobileSessionRow
-              v-for="s in visibleSessions(group, items)"
-              :key="s.id"
-              :session="s"
-              :active="s.id === activeId"
-              :show-project="false"
-              :attention-count="attentionBySession[s.id] ?? 0"
-              @select="(id) => emit('select', id)"
-              @menu="openSessionSheet"
-            />
-            <div v-if="canExpand(group, items) || canCollapse(group)" class="mshow-more-row">
-              <button
-                v-if="canExpand(group, items)"
-                type="button"
-                class="mshow-more"
-                :disabled="group.loadingMore"
-                @click.stop="onExpand(group)"
-              >
-                {{ group.loadingMore ? t('sidebar.loadingMore') : t('sidebar.showMore') }}
-              </button>
-              <button
-                v-if="canCollapse(group)"
-                type="button"
-                class="mshow-more"
-                @click.stop="onCollapse(group.workspace.id)"
-              >
-                {{ t('sidebar.showLess') }}
-              </button>
-            </div>
-          </div>
-        </div>
+        <MobileSessionGroup
+          v-for="{ group, items } in filteredGroups"
+          :key="group.workspace.id"
+          :group="group"
+          :items="items"
+          :display-limit="displayLimitFor(group)"
+          :active-id="activeId"
+          :collapsed="isCollapsed(group.workspace.id)"
+          :attention-by-session="attentionBySession"
+          @toggle="toggleCollapse(group.workspace.id)"
+          @create-in-workspace="(id) => emit('createInWorkspace', id)"
+          @menu-project="(id) => emit('menuProject', id)"
+          @select="(id) => emit('select', id)"
+          @session-menu="openSessionSheet"
+          @expand="onExpand(group)"
+          @collapse="onCollapse(group.workspace.id)"
+        />
       </template>
 
       <template v-else>
@@ -596,77 +479,8 @@ function deleteFromSheet(id: string): void {
   display: none;
 }
 
-.mempty {
-  padding: var(--space-6) var(--space-4);
-  text-align: center;
-  color: var(--color-text-faint);
-  font-size: var(--text-sm);
-}
-.mempty.small {
-  padding: var(--space-2) 0 var(--space-3);
-  text-align: left;
-  font-size: var(--text-xs);
-}
-
 .slist {
   padding: 2px 20px 20px;
-}
-.grp {
-  margin-top: var(--space-1);
-}
-.grp-hd {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 12px 20px 6px;
-  box-sizing: border-box;
-  cursor: pointer;
-  user-select: none;
-}
-.grp-folder {
-  flex: none;
-  color: var(--color-text-muted);
-}
-.grp-name {
-  flex: none;
-  max-width: 62%;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.grp-sp {
-  flex: 1;
-  min-width: 0;
-}
-.grp-add,
-.grp-more {
-  width: 28px;
-  height: 28px;
-  margin: 0;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-.grp-more:active {
-  background: var(--color-hover);
-}
-.grp-chev {
-  flex: none;
-  color: var(--color-text-faint);
-  transition: transform 0.18s ease;
-}
-.grp-body {
-  padding: 0 20px 0 52px;
 }
 .msl-pinned {
   margin-bottom: var(--space-1);
@@ -678,36 +492,11 @@ function deleteFromSheet(id: string): void {
   margin-top: 0;
 }
 
-.mshow-more-row {
-  display: flex;
-  align-items: center;
-  padding: var(--space-1) 0;
-}
-.mshow-more {
-  min-height: 34px;
-  padding: 0 var(--space-2);
-  background: none;
-  border: none;
-  border-radius: var(--radius-md);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.mshow-more:active {
-  background: var(--color-hover);
-}
-
 .msl--compact .msl-controls {
   padding: 0 var(--space-3) var(--space-2);
 }
 .msl--compact .slist {
   padding: 2px 12px 20px;
-}
-.msl--compact .grp-hd {
-  padding: 10px 14px 5px;
-}
-.msl--compact .grp-body {
-  padding: 0 12px 0 36px;
 }
 .msl--compact .msl-pinned-row {
   padding: 0 12px;
