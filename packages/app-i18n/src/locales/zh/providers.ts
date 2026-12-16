@@ -60,7 +60,6 @@ export default {
     title: '模型配置',
     maxOutputSize: '最大输出 Token',
     supportEfforts: '思考等级',
-    supportEffortsHint: '回车添加，悬停右上角可删除',
     effortLabel: '思考等级 {index}',
     addEffort: '添加思考等级',
     removeEffort: '删除思考等级',

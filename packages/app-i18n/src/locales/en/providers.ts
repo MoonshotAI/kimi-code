@@ -60,7 +60,6 @@ export default {
     title: 'Model settings',
     maxOutputSize: 'Max output tokens',
     supportEfforts: 'Thinking levels',
-    supportEffortsHint: 'Press Enter to add; hover a level to remove it',
     effortLabel: 'Thinking level {index}',
     addEffort: 'Add thinking level',
     removeEffort: 'Remove thinking level',

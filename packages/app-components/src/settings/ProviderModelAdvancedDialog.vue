@@ -190,7 +190,7 @@ function confirm(): void {
           />
         </Field>
       </div>
-      <Field :label="t('providers.advanced.supportEfforts')" :hint="t('providers.advanced.supportEffortsHint')">
+      <Field :label="t('providers.advanced.supportEfforts')">
         <div class="pmad-efforts">
           <div v-for="(item, index) in efforts" :key="item.id" class="pmad-effort">
             <Input

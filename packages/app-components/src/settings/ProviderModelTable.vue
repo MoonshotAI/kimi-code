@@ -151,7 +151,7 @@ function confirmAdvanced(
           :tooltip="t('providers.advanced.button')"
           @click="openAdvanced(row)"
         >
-          <Icon name="settings" size="sm" />
+          <Icon name="sliders" size="sm" />
         </IconButton>
         <IconButton
           size="sm"
