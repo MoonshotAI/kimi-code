@@ -1332,4 +1332,7 @@ body.m-duo-wide .global-preview.mobile.expanded {
 .app.mobile .tp .tp-body .hl-code {
   font-size: calc(var(--md-b1) - 2px);
 }
+.app.mobile .u-turn .u-bub {
+  font-size: var(--md-b1);
+}
 </style>
