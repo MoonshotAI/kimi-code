@@ -19,6 +19,51 @@ import {
 describe('LLM streamed tool-call boundaries', () => {
   const server = useAimockServer();
 
+  it.each([
+    { initial: '{"x":', remaining: '1}' },
+    { initial: '', remaining: '{"x":1}' },
+    { initial: undefined, remaining: '{"x":1}' },
+  ])('waits for interleaved arguments after a header with $initial', async ({ initial, remaining }) => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      sse: {
+        events: [
+          openAIChunk({
+            reasoning_content: '',
+            tool_calls: [{ index: 0, id: 'a', type: 'function', function: { name: 'first', arguments: initial } }],
+          }),
+          openAIChunk({
+            reasoning_content: '',
+            tool_calls: [{ index: 1, id: 'b', type: 'function', function: { name: 'second', arguments: '{}' } }],
+          }),
+          openAIChunk({
+            reasoning_content: '',
+            tool_calls: [{ index: 0, function: { arguments: remaining } }],
+          }),
+          openAIChunk({}, { finishReason: 'tool_calls', usage: { prompt_tokens: 2, completion_tokens: 4 } }),
+        ],
+      },
+    }));
+    const argumentsAtEnd: unknown[] = [];
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+      onEvent: (event) => {
+        if (event.type === 'llm.delta.tool_call_end' && event.index === 0) {
+          argumentsAtEnd.push(event.toolCall.arguments);
+        }
+      },
+    });
+    expect(argumentsAtEnd).toEqual(['{"x":1}']);
+    const ends = result.events.filter((event) => event.type === 'llm.delta.tool_call_end');
+    expect(ends).toHaveLength(2);
+    for (const call of doneOutcome(result.outcome).message.toolCalls) {
+      const end = ends.find((event) => event.toolCall.id === call.id);
+      expect(end?.toolCall.arguments).toBe(call.arguments);
+      expect(end?.toolCall.argumentsError).toBeUndefined();
+    }
+    expect(ends.find((event) => event.index === 0)?.toolCall.arguments).toBe('{"x":1}');
+  });
+
   it('as a user, I want every streamed tool call to emit one complete tool_call_end', async () => {
     server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
       sse: {
