@@ -538,7 +538,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     return registry;
   }
 
-  it('imports every valid registry entry with a source blob and full model metadata', async () => {
+  it('imports every valid registry entry into one provider registry with full model metadata', async () => {
     const registry = serveRegistry(REGISTRY_DOC);
     await boot();
     const { status, body } = await postJson<{
@@ -555,11 +555,13 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     const config = await readConfigToml();
     const providers = config['providers'] as Record<string, Record<string, unknown>>;
     expect(providers['bad-entry']).toBeUndefined();
-    expect(providers['acme-claude']).toMatchObject({
+    expect(providers['acme-claude']).toEqual({
       type: 'anthropic',
       base_url: 'https://acme.example/anthropic',
-      api_key: 'tok-1',
-      source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'tok-1' },
+      registry: 'internal-example',
+    });
+    expect(config['provider_registries']).toEqual({
+      'internal-example': { url: REGISTRY_URL, api_key: 'tok-1' },
     });
     const models = config['models'] as Record<string, Record<string, unknown>>;
     expect(models['acme-claude/claude-opus']).toMatchObject({
@@ -637,7 +639,14 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     const after = await readConfigToml();
     const providers = after['providers'] as Record<string, Record<string, unknown>>;
     expect(providers['acme-claude']).toBeUndefined();
-    expect(providers['acme-gpt']?.['api_key']).toBe('tok-2');
+    expect(providers['acme-gpt']).toEqual({
+      type: 'openai',
+      base_url: 'https://acme.example/v1',
+      registry: 'internal-example',
+    });
+    expect(after['provider_registries']).toEqual({
+      'internal-example': { url: REGISTRY_URL, api_key: 'tok-2' },
+    });
     const models = after['models'] as Record<string, Record<string, unknown>>;
     expect(models['acme-claude/claude-opus']).toBeUndefined();
     expect(models['acme-gpt/gpt-x']).toEqual({

@@ -168,12 +168,12 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const { host, config, discovery, events, providers, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         ...staticProviders,
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+          registry: 'reg',
         },
       },
       models: staticModels,
@@ -233,12 +233,12 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const { host, config, discovery, events, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         ...staticProviders,
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+          registry: 'reg',
         },
       },
       models: {
@@ -306,12 +306,12 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     }
 
     const retiringSections: Record<string, unknown> = {
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         ...staticProviders,
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+          registry: 'reg',
         },
       },
       models: {
@@ -470,15 +470,11 @@ describe('refreshProviderModels write behavior', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const { host, discovery } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: {},
@@ -712,15 +708,11 @@ describe('refreshProviderModels write behavior', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const { host, config, discovery, providers, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: {
@@ -780,6 +772,7 @@ describe('refreshProviderModels api_key_env credentials', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const { host, discovery, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         'moonshot-cn': {
           type: 'kimi',
@@ -788,8 +781,7 @@ describe('refreshProviderModels api_key_env credentials', () => {
         },
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+          registry: 'reg',
         },
       },
       models: {},

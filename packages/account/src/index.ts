@@ -231,6 +231,7 @@ export type {
 } from './open-platform';
 
 export {
+  allocateProviderRegistryId,
   applyCustomRegistryEntries,
   applyCustomRegistryProvider,
   capabilitiesFromCustomEntry,
@@ -240,8 +241,12 @@ export {
   CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT,
   customRegistryReplacementKeys,
   fetchCustomRegistry,
+  findProviderRegistryId,
+  providerRegistryEnvMissingMessage,
+  providerRegistryIdOf,
   removeCustomRegistryEntries,
   removeCustomRegistryProvider,
+  resolveProviderRegistryApiKey,
 } from './custom-registry';
 export type {
   CustomRegistryModelEntry,
@@ -249,8 +254,10 @@ export type {
   CustomRegistryProviderType,
   CustomRegistryRemoval,
   CustomRegistryReplacementKeys,
-  CustomRegistrySource,
+  CustomRegistryRequest,
+  CustomRegistryTarget,
   FetchCustomRegistryOptions,
+  ManagedKimiProviderRegistry,
 } from './custom-registry';
 
 export {

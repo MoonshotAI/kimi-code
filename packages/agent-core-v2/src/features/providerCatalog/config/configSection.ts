@@ -65,7 +65,6 @@ export const ProviderConfigSchema = z.object({
   apiKeyEnv: z.string().optional(),
   oauth: OAuthRefSchema.optional(),
   env: StringRecordSchema.optional(),
-  source: z.record(z.string(), z.unknown()).optional(),
   registry: z.string().optional(),
 });
 

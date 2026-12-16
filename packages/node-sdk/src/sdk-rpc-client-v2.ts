@@ -1202,14 +1202,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   override async removeProvider(providerId: string): Promise<KimiConfig> {
     await this.configReady;
-    const [providers, models, defaultModel, defaultProvider] = await Promise.all([
+    const [providers, providerRegistries, models, defaultModel, defaultProvider] = await Promise.all([
       this.klient.global.config.inspect<Record<string, unknown>>('providers'),
+      this.klient.global.config.inspect<Record<string, unknown>>('providerRegistries'),
       this.klient.global.config.inspect<Record<string, Record<string, unknown>>>('models'),
       this.klient.global.config.inspect<string>('defaultModel'),
       this.klient.global.config.inspect<string>('defaultProvider'),
     ]);
     const plan = planProviderRemoval({
       providers: providers.userValue,
+      providerRegistries: providerRegistries.userValue,
       models: models.userValue,
       defaultModel: defaultModel.userValue,
       defaultProvider: defaultProvider.userValue,
@@ -1219,6 +1221,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       providers: plan.providers,
       models: plan.models,
     };
+    if (plan.providerRegistries !== undefined) {
+      sections['providerRegistries'] = plan.providerRegistries;
+    }
     if (plan.clearDefaultModel) {
       sections['defaultModel'] = undefined;
     }

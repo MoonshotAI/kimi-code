@@ -400,7 +400,6 @@ merge_all_available_skills = true
     # key: string
     # oauth_host: string
   # env: record<string, string>
-  # source: record<string, any>
   # registry: string
 
 # ##########################################################################

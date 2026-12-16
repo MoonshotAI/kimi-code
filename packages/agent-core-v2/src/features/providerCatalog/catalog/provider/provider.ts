@@ -23,7 +23,6 @@ export interface ProviderConfig {
   apiKeyEnv?: string;
   oauth?: OAuthRef;
   env?: Record<string, string>;
-  source?: Record<string, unknown>;
   registry?: string;
 }
 

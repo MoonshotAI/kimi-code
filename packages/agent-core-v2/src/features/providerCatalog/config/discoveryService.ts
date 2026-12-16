@@ -20,12 +20,14 @@ import {
   type ModelSource,
   type OAuthRef,
   type ProviderConfig,
+  type ProviderRegistriesSection,
 } from '#/features/providerCatalog/catalog/provider/provider';
 import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
 
 import {
   DEFAULT_MODEL_SECTION,
   MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
   THINKING_SECTION,
 } from './configSection';
@@ -182,12 +184,15 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     const defaultModel = this.config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
     const thinking =
       this.config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
+    const providerRegistries =
+      this.config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
     const visibleModels = withoutKeys(models, exclusion.models);
     const excludedDefaultModel = exclusion.defaultModel;
     const excludedDefaultRecord =
       excludedDefaultModel !== undefined ? models[excludedDefaultModel] : undefined;
     return {
       providers: withoutKeys(providers, exclusion.providers) as ManagedKimiConfigShape['providers'],
+      providerRegistries: structuredClone(providerRegistries),
       models: (excludedDefaultModel !== undefined && excludedDefaultRecord !== undefined
         ? { ...visibleModels, [excludedDefaultModel]: excludedDefaultRecord }
         : visibleModels) as ManagedKimiConfigShape['models'],
