@@ -1,4 +1,9 @@
-import { AltScreenModes, BEGIN_SYNCHRONIZED_OUTPUT, END_SYNCHRONIZED_OUTPUT } from "./alt-screen-modes.ts";
+import {
+	AltScreenModes,
+	BEGIN_SYNCHRONIZED_OUTPUT,
+	END_SYNCHRONIZED_OUTPUT,
+	WINDOWS_MOUSE_RETRY_DELAYS_MS,
+} from "./alt-screen-modes.ts";
 import {
 	AltScreenSearchComponent,
 	AltScreenSearchIndex,
@@ -236,6 +241,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private selectionInitialRange?: SelectionRange;
 	private lastClick?: ClickTarget;
 	private selectionDragPointer?: { x: number; y: number };
+	private readonly mouseRetryTimers = new Set<ReturnType<typeof setTimeout>>();
 	private selectionAutoScrollDirection: -1 | 0 | 1 = 0;
 	private selectionAutoScrollTimer?: NodeJS.Timeout;
 	private selectionPressActive = false;
@@ -375,6 +381,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override beforeTerminalStart(): void {
+		this.clearMouseRetryTimers();
 		this.stopSelectionAutoScroll();
 		this.selectionPressActive = false;
 		this.stopScrollbarHover();
@@ -401,7 +408,34 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.terminal.write(this.modes.enter());
 	}
 
+	protected override afterTerminalStart(): void {
+		if (!this.enableMouseTracking() || process.platform !== "win32") return;
+		for (const delayMs of WINDOWS_MOUSE_RETRY_DELAYS_MS) {
+			let timer: ReturnType<typeof setTimeout>;
+			timer = setTimeout(() => {
+				this.mouseRetryTimers.delete(timer);
+				this.enableMouseTracking();
+			}, delayMs);
+			timer.unref?.();
+			this.mouseRetryTimers.add(timer);
+		}
+	}
+
+	private enableMouseTracking(): boolean {
+		if (this.stopped || !this.modes.active) return false;
+		const sequence = this.modes.enableMouse();
+		if (!sequence) return false;
+		this.terminal.write(sequence);
+		return true;
+	}
+
+	private clearMouseRetryTimers(): void {
+		for (const timer of this.mouseRetryTimers) clearTimeout(timer);
+		this.mouseRetryTimers.clear();
+	}
+
 	protected override beforeTerminalStop(_options: TuiStopOptions): void {
+		this.clearMouseRetryTimers();
 		this.closeSearch();
 		this.stopSelectionAutoScroll();
 		this.selectionPressActive = false;
