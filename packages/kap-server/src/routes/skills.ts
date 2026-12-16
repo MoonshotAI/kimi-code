@@ -57,7 +57,7 @@ import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
 import { parseActionSuffix } from './action-suffix';
 import { sendEnvironmentError } from '../lib/environmentError';
-import { beginPromptAttempt, type PromptAttempt } from './prompts';
+import { submitPromptOnce } from '../services/promptReceipts';
 import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
@@ -287,36 +287,25 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         return;
       }
 
-      let attempt: PromptAttempt;
       try {
-        attempt = beginPromptAttempt(session_id, req.body.prompt_id, { route: 'skills', tail, body: req.body });
-        if (attempt.earlier !== undefined) {
-          reply.send(okEnvelope(await attempt.earlier, req.id));
-          return;
-        }
-      } catch (error) {
-        sendMappedError(reply, req, error);
-        return;
-      }
-
-      try {
-        const held = await holdSkillActivationForWorktree(core, session_id, attempt.id, parsed.id, req.body);
-        if (held !== undefined) attempt.enqueued();
-        const response =
-          held ??
-          (await runSkillActivation(core, session_id, parsed.id, req.body, attempt.id, {
+        const response = await submitPromptOnce(core, session_id, req.body.prompt_id, {
+          route: 'skills', tail, body: req.body,
+        }, async (attempt) => {
+          const held = await holdSkillActivationForWorktree(core, session_id, attempt.id, parsed.id, req.body);
+          if (held !== undefined) {
+            attempt.enqueued();
+            return held;
+          }
+          return runSkillActivation(core, session_id, parsed.id, req.body, attempt.id, {
             requestId: req.id,
-            onEnqueued: () => {
-              attempt.enqueued();
-            },
+            onEnqueued: attempt.enqueued,
             onActivated: () => {
               requestLog(req)?.info({ session_id, skill_name: parsed.id }, 'skill activated');
             },
-          }));
-        attempt.succeed(response);
+          });
+        });
         reply.send(okEnvelope(response, req.id));
       } catch (error) {
-        attempt.fail(error);
         sendMappedError(reply, req, error);
       }
     },

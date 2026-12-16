@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 import {
@@ -15,7 +14,6 @@ import {
   IEventBus,
   IEventService,
   IFileService,
-  ISessionManager,
   ISessionMediaStore,
   ISessionMetadata,
   ISessionSkillCatalog,
@@ -26,7 +24,6 @@ import {
   type PromptOrigin,
   type PromptState,
   type PromptWithSkillsResult,
-  newMessageId,
   ISessionContext,
   reloadOnStale,
   resumeSessionById,
@@ -39,6 +36,7 @@ import {
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { ErrorCode } from '../protocol/error-codes';
+import { stopBeforeHandOff, submitPromptOnce, UNSTOPPABLE_HAND_OFF, type PromptHandOff } from '../services/promptReceipts';
 import { projectPromptContentParts, projectUserContent } from '../services/messages/messageProjection';
 import {
   legacyPromptSubmissionSchema,
@@ -157,9 +155,6 @@ async function assertActivatableSkills(
 }
 
 export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, conversations?: ConversationService): void {
-  core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
-    promptAttempts.delete(event.sessionId);
-  });
   const listRoute = defineRoute(
     {
       method: 'GET',
@@ -200,33 +195,23 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
       const { accepted_as: _acceptedAs, turn_id: _turnId, ...item } = response as Record<string, unknown>;
       return item;
     };
-    let attempt: PromptAttempt;
     try {
-      attempt = beginPromptAttempt(session_id, promptId, {
+      const response = await submitPromptOnce(core, session_id, promptId, {
         route: directSteer ? 'steer' : 'prompts',
         body,
-      }, { stoppableBeforeHandOff: !directSteer });
-      if (attempt.earlier !== undefined) {
-        reply.send(okEnvelope(toData(await attempt.earlier), req.id));
-        return;
-      }
-    } catch (error) {
-      sendMappedError(reply, req, error);
-      return;
-    }
-    const clientKind = callerClientKind(core, req.headers);
-    try {
-      const held = directSteer
-        ? undefined
-        : await holdSubmissionForWorktree(core, session_id, attempt.id, body as PromptSubmission, clientKind, () => attempt.handOff());
-      if (held !== undefined) attempt.enqueued();
-      const response = held === undefined
-        ? await runPromptSubmission(core, session_id, body as PromptSubmission, attempt.id, directSteer, attempt, clientKind, conversations)
-        : { ...held, accepted_as: 'queue' as const };
-      attempt.succeed(response);
+      }, async (attempt) => {
+        const clientKind = callerClientKind(core, req.headers);
+        if (!directSteer) {
+          const held = await holdSubmissionForWorktree(core, session_id, attempt.id, body, clientKind, attempt.handOff);
+          if (held !== undefined) {
+            attempt.enqueued();
+            return { ...held, accepted_as: 'queue' as const };
+          }
+        }
+        return runPromptSubmission(core, session_id, body, attempt.id, directSteer, attempt, clientKind, conversations);
+      });
       reply.send(okEnvelope(toData(response), req.id));
     } catch (error) {
-      attempt.fail(error);
       sendMappedError(reply, req, error);
     }
   };
@@ -459,7 +444,7 @@ async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
   try {
     resolved.prompt.cancel({ promptId: id });
   } catch (error) {
-    if (!isError2(error) || error.code !== ErrorCodes.PROMPT_NOT_FOUND || !stopBeforeHandOff(session_id, id)) throw error;
+    if (!isError2(error) || error.code !== ErrorCodes.PROMPT_NOT_FOUND || !stopBeforeHandOff(core, session_id, id)) throw error;
   }
   requestLog(req)?.info({ session_id, prompt_id: id }, 'prompt aborted');
   reply.send(okEnvelope({ aborted: true }, req.id));
@@ -750,108 +735,6 @@ async function conversationTurnId(
       resolve(find());
     });
   });
-}
-
-export interface PromptHandOff {
-  handOff(): boolean;
-  reopenHandOff(): void;
-  enqueued(): void;
-}
-
-const UNSTOPPABLE_HAND_OFF: PromptHandOff = { handOff: () => false, reopenHandOff: () => {}, enqueued: () => {} };
-
-export interface PromptAttempt extends PromptHandOff {
-  readonly id: string;
-  readonly earlier?: Promise<unknown>;
-  succeed(response: unknown): void;
-  fail(error: unknown): void;
-}
-
-interface PromptAttemptRecord {
-  readonly fingerprint: string;
-  readonly response: Promise<unknown>;
-  settled: boolean;
-  beforeHandOff?: { stopped: boolean };
-}
-
-const PROMPT_ATTEMPTS_PER_SESSION = 256;
-const promptAttempts = new Map<string, Map<string, PromptAttemptRecord>>();
-
-export function beginPromptAttempt(
-  sessionId: string,
-  promptId: string | undefined,
-  request: unknown,
-  options: { readonly stoppableBeforeHandOff?: boolean } = {},
-): PromptAttempt {
-  if (promptId === undefined) return { id: newMessageId(), ...UNSTOPPABLE_HAND_OFF, succeed: () => {}, fail: () => {} };
-  if (promptId.length === 0) throw new Error2(ErrorCodes.REQUEST_INVALID, 'prompt_id must not be empty');
-  let attempts = promptAttempts.get(sessionId);
-  if (attempts === undefined) {
-    attempts = new Map();
-    promptAttempts.set(sessionId, attempts);
-  }
-  const fingerprint = createHash('sha256').update(canonicalJson(request)).digest('hex');
-  const earlier = attempts.get(promptId);
-  if (earlier !== undefined) {
-    if (earlier.fingerprint !== fingerprint) {
-      throw new Error2(ErrorCodes.PROMPT_ID_CONFLICT, `prompt_id '${promptId}' is already used by a different request`);
-    }
-    return { id: promptId, earlier: earlier.response, ...UNSTOPPABLE_HAND_OFF, succeed: () => {}, fail: () => {} };
-  }
-  let resolve!: (response: unknown) => void;
-  let reject!: (error: unknown) => void;
-  const response = new Promise<unknown>((settleOk, settleError) => {
-    resolve = settleOk;
-    reject = settleError;
-  });
-  const beforeHandOff = options.stoppableBeforeHandOff === true ? { stopped: false } : undefined;
-  const record: PromptAttemptRecord = { fingerprint, response, settled: false, beforeHandOff };
-  const settle = (): void => {
-    record.settled = true;
-  };
-  response.then(settle, settle);
-  attempts.set(promptId, record);
-  for (const [oldest, candidate] of attempts) {
-    if (attempts.size <= PROMPT_ATTEMPTS_PER_SESSION) break;
-    if (candidate.settled) attempts.delete(oldest);
-  }
-  let enqueued = false;
-  return {
-    id: promptId,
-    handOff: () => {
-      record.beforeHandOff = undefined;
-      return beforeHandOff?.stopped === true;
-    },
-    reopenHandOff: () => {
-      record.beforeHandOff = beforeHandOff;
-    },
-    enqueued: () => {
-      enqueued = true;
-    },
-    succeed: resolve,
-    fail: (error) => {
-      if (!enqueued && attempts.get(promptId)?.response === response) {
-        attempts.delete(promptId);
-        if (attempts.size === 0 && promptAttempts.get(sessionId) === attempts) promptAttempts.delete(sessionId);
-      }
-      reject(error);
-    },
-  };
-}
-
-function stopBeforeHandOff(sessionId: string, promptId: string): boolean {
-  const record = promptAttempts.get(sessionId)?.get(promptId);
-  if (record?.beforeHandOff === undefined || record.settled) return false;
-  record.beforeHandOff.stopped = true;
-  return true;
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, field: unknown) =>
-    field !== null && typeof field === 'object' && !Array.isArray(field)
-      ? Object.fromEntries(Object.entries(field).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : field,
-  );
 }
 
 export function watchPromptSettlements(events: IEventBus): {

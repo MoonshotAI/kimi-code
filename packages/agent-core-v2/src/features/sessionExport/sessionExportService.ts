@@ -43,6 +43,7 @@ import { FILE_HISTORY_BLOB_PREFIX } from '#/features/fileHistory/fileHistoryServ
 const EXCLUDED_SESSION_DIRS: ReadonlySet<string> = new Set([
   FILE_HISTORY_BLOB_PREFIX,
   SESSION_PRESENCE_DIR,
+  'kap-receipts',
 ]);
 const SESSION_LOG_REL = 'logs/kimi-code.log';
 const GLOBAL_LOG_REL = 'logs/global/kimi-code.log';
