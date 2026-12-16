@@ -80,11 +80,15 @@ export class AssistantMessageComponent implements DomComponent {
       return;
     }
 
-    if (this.markdown === undefined || this.markdownTransient !== transient) {
+    if (this.markdown === undefined) {
       this.setMarkdown(this.createMarkdown(displayText, transient), transient);
       return;
     }
 
+    if (this.markdownTransient !== transient) {
+      this.markdownTransient = transient;
+      this.markdown.setTheme(createMarkdownTheme({ transient }));
+    }
     this.markdown.setText(displayText);
   }
 

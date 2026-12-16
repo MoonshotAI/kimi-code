@@ -75,7 +75,7 @@ export class Markdown extends Container implements DomComponent {
   private sourceText: string;
   private readonly paddingX: number;
   private readonly paddingY: number;
-  private readonly theme: MarkdownTheme;
+  private theme: MarkdownTheme;
   private readonly defaultTextStyle?: DefaultTextStyle;
   private readonly options: KimiMarkdownOptions;
   private structure: MarkdownStructure | undefined;
@@ -104,6 +104,16 @@ export class Markdown extends Container implements DomComponent {
     this.sourceText = text;
     this.structure = undefined;
     this.childCache = undefined;
+    if (this.element !== undefined) this.updateElement(this.element);
+  }
+
+  setTheme(theme: MarkdownTheme): void {
+    this.theme = theme;
+    this.structure = undefined;
+    this.childCache = undefined;
+    for (const child of this.children) {
+      if (child instanceof PiMarkdown) child.setTheme(theme);
+    }
     if (this.element !== undefined) this.updateElement(this.element);
   }
 

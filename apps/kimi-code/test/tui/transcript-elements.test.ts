@@ -458,6 +458,25 @@ describe('transcript elements on the DOM host', () => {
     }
   });
 
+  it('keeps the text selected in a reply when the reply stops streaming', async () => {
+    const { state, vt, screen } = await mount();
+    addUser(state, 'u1', 'question');
+    const reply = 'first answer\n\n```ts\nconst x = 1\n```';
+    const assistant = addAssistant(state, reply, true);
+    screen.renderNow();
+    await vt.flush();
+    const row = rowOf(vt, 'first answer');
+    const start = CHROME_GUTTER + 2;
+    expect(await drag(vt, [start, row], [start + 4, row])).toBe('first');
+
+    assistant.updateContent(reply);
+    screen.requestRender();
+    await vt.waitForRender();
+    expect(screen.hasActiveSelection()).toBe(true);
+    expect(vt.getCell(start, row).inverse).toBe(true);
+    screen.stop();
+  });
+
   it('copies a Mermaid diagram from the copy button of a mounted reply', async () => {
     const { state, vt, screen } = await mount();
     const assistant = addAssistant(state, 'Diagram:\n\n```mermaid\nflowchart LR\n  A-->B\n```');
