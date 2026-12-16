@@ -25,7 +25,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
 import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
-import { filterListedSessions, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import { isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import {
   classifySessionEnvironment,
   sessionWorktreeBlocksSend,
@@ -88,7 +88,7 @@ import {
   type ConversationTurnHeader,
   type ModelContextSnapshot,
 } from '@moonshot-ai/app-core/conversation';
-import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useAppearance, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { shouldNotifyCompletion } from '../composables/useNotification';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
@@ -124,13 +124,13 @@ import { useFlatSessions } from '../composables/useFlatSessions';
 import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { useSessionViews } from '../composables/useSessionViews';
 import { useSidebarSessionLists } from '../composables/useSidebarSessionLists';
+import { useSessionMentionSearch } from '../composables/useSessionMentionSearch';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
 import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
-import { sessionMentionCandidates as buildSessionMentionCandidates, sessionMentionTitle, type SessionMentionCandidate } from '../lib/sessionReferences';
 import { useSessionAdmin } from './useSessionAdmin';
 import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
 import { useDocumentTitle } from '../composables/useDocumentTitle';
@@ -320,7 +320,6 @@ const {
   activeWorkspaceId,
   visibleWorkspace,
   mergedWorkspaces,
-  workspacesView,
   workspaceById,
 } = useWorkspaceViews();
 const { reconcileOrder, observeWorkspaceRecency } = useWorkspaceRecency();
@@ -2512,49 +2511,13 @@ async function mapSendAuthFailure(err: unknown, sid?: string): Promise<ChatGateV
   return verdict;
 }
 
-const SESSION_MENTION_SEARCH_PAGE_SIZE = 50;
-
-function mentionCandidatesFrom(sessions: readonly AppSession[]): SessionMentionCandidate[] {
-  return buildSessionMentionCandidates({
-    sessions,
-    activeSessionId: sessionsStore().activeSessionId,
-    activeWorkspaceId: activeWorkspaceId.value,
-    workspaceName: (id) => workspacesView.value.find((workspace) => workspace.id === id)?.name,
-    formatTime: (iso) => formatTime(t, iso),
-  });
-}
-
-const sessionMentionsAvailable = computed(
-  () => useSessionMentions().sessionMentions.value && visibleWorkspace.value?.hostId === undefined,
-);
-
-const sessionMentionCandidates = computed<SessionMentionCandidate[]>(() => {
-  if (!sessionMentionsAvailable.value) return [];
-  const _trackedClock = sessionViewsStore().sessionTimeClock;
-  return mentionCandidatesFrom(filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value));
-});
-
-function sessionLinkTitle(sessionId: string): string | undefined {
-  const session = sessionsStore().sessions.find((candidate) => candidate.id === sessionId);
-  return session === undefined ? undefined : sessionMentionTitle(session);
-}
-
-async function loadSessionLinkTitle(sessionId: string): Promise<string | undefined> {
-  try {
-    return sessionMentionTitle(await getClientApi().getSession(sessionId, { background: true }));
-  } catch {
-    return undefined;
-  }
-}
-
-async function searchSessionMentions(query: string, options: { signal: AbortSignal }): Promise<SessionMentionCandidate[]> {
-  if (!sessionMentionsAvailable.value) return [];
-  const page = await getClientApi().listSessions(
-    { query, pageSize: SESSION_MENTION_SEARCH_PAGE_SIZE, hasPrompt: true, localOnly: true },
-    options,
-  );
-  return mentionCandidatesFrom(page.items);
-}
+const {
+  sessionMentionsAvailable,
+  sessionMentionCandidates,
+  searchSessionMentions,
+  sessionLinkTitle,
+  loadSessionLinkTitle,
+} = useSessionMentionSearch();
 
 const activeWorkspaceTrust = computed<boolean | undefined>(() => {
   const store = workspacesStore();

@@ -63,6 +63,7 @@ export * from './useWorkspaceViews';
 export * from './useFlatSessions';
 export * from './useSessionViews';
 export * from './useSidebarSessionLists';
+export * from './useSessionMentionSearch';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
